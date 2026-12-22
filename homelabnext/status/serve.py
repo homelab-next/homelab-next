@@ -7,10 +7,11 @@ Read-only by construction: the handler answers ``GET`` and ``HEAD`` (every other
 
 - **released** (:data:`~homelabnext.status.views.RELEASED_ROUTES`, ceiling ``clear``): ``/``,
   ``/index.html``, ``/status.json`` and the agent summary pages and exports, for every viewer,
-  each through its release transform (a release that fails is ``500``).  ``/`` alone has a second
-  reader: with a HUD configured, a viewer who passes the front door (granted ``red``) gets the HUD
-  instead (:mod:`homelabnext.status.hud`); no other request does, and ``/index.html`` and
-  ``/status.json`` never do;
+  each through its release transform (a release that fails is ``500``).  ``/`` and ``/index.html``
+  alone have a second reader: with a HUD configured, a viewer who passes the front door (granted
+  ``red``) gets the HUD (:mod:`homelabnext.status.hud`) or its named view
+  (:mod:`homelabnext.status.hud_panels`) instead; no other request does, and ``/status.json``
+  never does;
 - **withheld** (:data:`~homelabnext.status.views.WITHHELD_ROUTES`, ``red``): the strategy,
   projects, orchestration, baselines, map and directory pages, the HUD's lists (``/hud``) and the
   maps' script, ``403``
@@ -511,9 +512,10 @@ def make_server(
     lists under ``/hud`` (a withheld route).  ``/`` answers by the viewer's grant: a request that
     passes the trusted front door and holds a viewer group gets the HUD (access-logged); every
     other request, and every request when no HUD or no front door is configured, gets the public
-    page below, byte for byte.  ``/index.html`` and ``/status.json`` are never the HUD.
+    page below, byte for byte.  ``/index.html`` answers by the same grant with
+    the HUD's named view.  ``/status.json`` is never either.
 
-    The public view: ``/`` (for every request the HUD does not take), ``/index.html`` and
+    The public view: ``/`` and ``/index.html`` (for every request the HUD does not take) and
     ``/status.json`` are the document through its release transform
     (``releases``, default the hub's registry: ADR-0033 decision 7), for every request.  Their
     ceiling is ``clear``, so a request through the trusted front door gets the same fields (the
@@ -671,15 +673,20 @@ def make_server(
                 return
             route, _, query = self.path.partition("?")
             client = self._client()
-            if route == "/" and hud is not None and agents is not None:
-                # the one route with two readers: a request that passes the front door and holds
-                # a viewer group is granted red and gets the HUD; everyone else, and every request
-                # when no HUD is configured, gets the public page below, untouched
+            if route in ("/", "/index.html") and hud is not None and agents is not None:
+                # the two routes with two readers: a request that passes the front door and holds
+                # a viewer group is granted red and gets the HUD (/) or the named view
+                # (/index.html); everyone else, and every request when no HUD is configured, gets
+                # the public page below, untouched
                 decision = agents.authorize(client, self.headers)
                 if decision.allowed:
-                    reply = hud.root(query, document(), decision.user or "")
+                    user, named = decision.user or "", route != "/"
+                    if named:
+                        reply = hud.panels(document(), at=route)
+                    else:
+                        reply = hud.root(query, document(), user)
                     if agents.access_log is not None:
-                        agents.access_log.append_throttled(decision.user or "", "hud")
+                        agents.access_log.append_throttled(user, "index.html" if named else "hud")
                     self._reply(*reply)
                     return
             if route in ("/", "/index.html", "/status.json"):

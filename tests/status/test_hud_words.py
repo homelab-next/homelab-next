@@ -185,7 +185,10 @@ def test_group_sentences_follow_the_table():
     ok = r("alpha", "ok", ratio=0.5, sentence="30m, under the limit")
     bad = r("beta", "warn", sentence="late")
     kw = {"n_sources": 2, "noun": "tables", "missing": (), "now": T0}
-    assert W.group_words([], [], **kw) == ("No reading yet.", "no reading yet")
+    assert W.group_words([], [], **kw) == ("Connected, but no data yet.", "no data yet")
+    assert W.group_words([], [], **kw, empty="Nothing is wrong") == (
+        "Nothing is wrong.", "nothing listed"
+    )  # fmt: skip
     assert W.group_words([ok], [], **kw)[0] == "alpha: 30m, under the limit."
     assert W.group_words([ok, ok], [], **kw)[0] == (
         "All 2 tables are OK. Closest to its limit: alpha: 30m, under the limit."
@@ -195,11 +198,20 @@ def test_group_sentences_follow_the_table():
         "1 of 2 tables need attention. Worst: beta: late.", "1 of 2 need attention"
     )  # fmt: skip
     s, short = W.group_words([ok], [("src", iso(T0 - 7200))], **kw)
-    assert s == "The hub cannot read 1 of 2 sources here; the oldest silence began 2h 0m ago."
+    at = W.clock_text(iso(T0 - 7200))
+    assert s == f"No fresh data from src since {at} (2h 0m ago). The other reading is OK."
     assert short == "cannot read 1 of 2"
+    # never read is a different fact from gone quiet
+    s, short = W.group_words([ok, bad], [("src", "")], **kw)
+    assert s == "Not connected yet: src. 1 of 2 tables need attention."
+    assert short == "1 of 2 not connected"
+    assert W.group_words([], [("a", ""), ("b", "")], **kw) == (
+        "Not connected yet: a, b.", "not connected yet"
+    )  # fmt: skip
     kw["missing"] = ("open cases",)
-    assert W.group_words([ok, ok], [], **kw)[0].endswith("; open cases: no source yet.")
-    assert W.unmapped_words() == ("no source yet", "no source yet")
+    assert W.group_words([ok, ok], [], **kw)[0].endswith("; open cases: not connected yet.")
+    assert W.unmapped_words() == ("Not connected yet.", "not connected yet")
+    assert W.unmapped_words("a feed.")[0] == "Not connected yet: a feed."
 
 
 # ---------------------------------------------------------------- trend, normal range, spark

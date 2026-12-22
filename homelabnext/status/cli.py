@@ -573,6 +573,8 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             file=sys.stderr,
         )
     approvals = _approvals_site(agents_cfg, clock)
+    registers = _registers_site(args, clock)
+    names = _names(reg, getattr(args, "guests", None), registers)
     served = approvals is not None
     document = DocumentMemo(
         lambda: _document(args, reg, specs, views, clock, site, approvals=served, maps=maps),
@@ -591,11 +593,13 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             strategy=_strategy_site(args, clock),
             projects=_projects_site(args, clock),
             orchestration=_orchestration_site(args, clock),
-            registers=_registers_site(args, clock),
+            registers=registers,
             baselines=_baseline_site(args),
             approvals=approvals,
             maps=maps,
-            hud=_hud_site(views, specs, agents_cfg, clock, getattr(args, "hud_history", None)),
+            hud=_hud_site(
+                views, specs, agents_cfg, clock, getattr(args, "hud_history", None), names
+            ),
             tls=tls,
             plain_http=args.plain_http,
             max_per_client=args.max_per_client,
@@ -817,7 +821,19 @@ def _approvals_site(cfg, clock: Callable[[], float]):
     return ApprovalsSite.from_settings(cfg.approvals, cfg.front_door, clock=clock)
 
 
-def _hud_site(views, specs, agents_cfg, clock: Callable[[], float], history_path=None):
+def _names(reg, guests, registers):
+    """The plain names of the signed-in pages: hosts from the registry, guests from ``--guests``,
+    criteria from the ``--registers`` page (read per page: the register changes under us)."""
+    from .names import Names, guest_names
+
+    return Names(
+        guests=guest_names(guests),
+        hosts={h.address: h.name for h in reg.hosts.values()},
+        criteria=registers.criterion_titles if registers is not None else None,
+    )
+
+
+def _hud_site(views, specs, agents_cfg, clock: Callable[[], float], history_path=None, names=None):
     """The HUD home page when the views file has a ``hud:`` block and a front door is configured
     (the tier at ``/`` is decided by the front door; without one, ``/`` is the public page)."""
     if not views.get("hud") or agents_cfg is None or agents_cfg.front_door is None:
@@ -829,7 +845,7 @@ def _hud_site(views, specs, agents_cfg, clock: Callable[[], float], history_path
         from .hud_history import HudHistory
 
         history = HudHistory(history_path, clock=clock)
-    return HudSite(views, specs, clock=clock, history=history)
+    return HudSite(views, specs, clock=clock, history=history, names=names)
 
 
 def _positive_int(text: str) -> int:

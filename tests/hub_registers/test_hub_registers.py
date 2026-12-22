@@ -409,36 +409,78 @@ def test_runbook_gotchas_are_shown(regs):
 
 def test_invariants_merge_live_results_and_collapse_the_reds(regs):
     html = _get(_site(regs), "/invariants")
-    assert "1 failing</b>, 1 not yet tested, 2 holding, of 4 live criteria" in html
+    assert "1 failing</b>, 1 never run, 0 not yet tested, 2 holding, of 4 live criteria" in html
     assert "drift=2" in html and "ok=1" in html
-    assert "2 pass, 1 fail, 0 error, 1 untested, 0 deferred" in html
-    assert "auto checks last run 2026-11-22" in html
+    assert (
+        "2 holding, 1 broken, 0 could not measure, 1 never run, 0 not checked yet, 0 on hold"
+        in html
+    )
+    assert "the machine checks last ran on 2026-11-22" in html
     assert "<details open>" not in html  # reds are no longer forced open
-    # the evidence's first line is in the summary of a non-pass row, not the second line
-    assert "</span> <code>drift=2</code></summary>" in html
+    # the evidence's first line is on the card of one that does not hold, not the second line
+    assert "<p>Why: <code>drift=2</code></p>" in html
     assert html.index("<code>A-02") < html.index("<code>A-03") < html.index("<code>A-01")
     assert "A-02" not in _get(_site(regs), "/invariants", "status=pass").split("</div></div>")[-1]
     assert "A-04" in _get(_site(regs), "/invariants", "pillar=A&status=pass")
 
 
-def test_invariants_grid_has_one_row_per_pillar_and_one_cell_per_criterion(regs):
+def _criteria_cards(html):
+    """``(state class, id)`` of every criterion card, in page order."""
+    return re.findall(r'<div class="hcard (\w+)" id="([^"]+)">', html)
+
+
+def test_invariants_have_one_row_per_pillar_and_one_worded_card_per_criterion(regs):
     html = _get(_site(regs), "/invariants")
     assert html.count('<div class="prow ') == 1 and 'class="prow fail"' in html
     assert "2/4 hold" in html and "<b>A</b> &mdash; Foundation" in html
-    cells = re.findall(r'<a class="cell (\w+)" href="([^"]+)"', html)
-    assert [c for c, _ in cells] == ["pass", "fail", "untested", "pass"]
-    assert cells[1][1] == "/invariants?id=A-02#A-02"
-    assert ">01</a>" in html  # the pillar prefix is dropped from the short id
+    assert _criteria_cards(html) == [
+        ("fail", "A-02"), ("unknown", "A-03"), ("ok", "A-01"), ("ok", "A-04")
+    ]  # fmt: skip
+    # an id is never alone: the criterion in words, its verdict and when it was measured
+    for cid, title, word in (
+        ("A-01", "auto passes", "HOLDS"), ("A-02", "auto red", "BROKEN"),
+        ("A-03", "auto unseen", "NEVER RUN"), ("A-04", "manual", "HOLDS"),
+    ):  # fmt: skip
+        card = html[html.index(f'id="{cid}"') :].split("<details>")[0]
+        assert f"<code>{cid}</code> {title}</b>" in card and f">{word}</span>" in card
+    assert ">01</a>" not in html
+    assert "the last run (2026-11-22) brought no result for it" in html
+    assert "last run 2026-11-22, the same result since 2026-11-22 01:00" in html
 
 
-def test_a_cell_links_to_its_criterion_and_the_drill_down_shows_every_field(regs):
+def test_a_criterion_is_called_by_its_title_else_by_its_first_sentence(regs):
+    doc = yaml.safe_load((regs / "invariants.yml").read_text())
+    crit = {c["id"]: c for c in doc["criteria"]}
+    crit["A-01"]["title"] = "Backups are <fresh>"
+    crit["A-02"]["statement"] = (
+        "Every <code>copy</code> of node-a.example is under 2.5 h old. Because it matters."
+    )
+    crit["A-03"]["statement"] = "word " * 60
+    _dump(regs / "invariants.yml", doc)
+    site = _site(regs)
+    titles = site.criterion_titles()
+    assert titles["A-01"] == "Backups are <fresh>"
+    assert titles["A-02"] == "Every copy of node-a.example is under 2.5 h old"
+    assert titles["A-03"].endswith("...") and len(titles["A-03"]) <= 120
+    html = _get(site, "/invariants")
+    assert "Backups are &lt;fresh&gt;</b>" in html and "<fresh>" not in html
+    assert '<p class="what">auto passes</p>' in html  # the statement stays, under the title
+
+
+def test_criterion_titles_of_an_unreadable_register_are_empty(tmp_path):
+    root = tmp_path / "none"
+    root.mkdir()
+    assert _site(root).criterion_titles() == {}
+    (root / "invariants.yml").write_text("{not yaml: [")
+    assert _site(root).criterion_titles() == {}
+
+
+def test_the_drill_down_shows_every_field(regs):
     html = _get(_site(regs), "/invariants", "id=A-02")
     for text in ("auto red", "drift hides", "run it", "exit 0", "drift=2", "second line",
-                 "2026-11-22T01:00:00", "last seen 2026-11-23", "fix the drift"):  # fmt: skip
+                 "since 2026-11-22 01:00", "last seen 2026-11-23", "fix the drift"):  # fmt: skip
         assert text in html, text
-    assert 'class="cell fail on"' in html and 'id="A-02"' in html
-    assert "id=A-03#A-03" in html  # the grid stays; the list does not
-    assert html.count('id="A-03"') == 0
+    assert 'id="A-02"' in html and html.count('id="A-03"') == 0
     assert "no criterion matches" in _get(_site(regs), "/invariants", "id=NOPE")
 
 
@@ -465,13 +507,15 @@ def test_a_criterion_of_an_undeclared_pillar_still_gets_a_row(tmp_path):
     assert html.count('<div class="prow ') == 2 and "1/1 hold" in html
 
 
-def test_missing_results_show_a_banner_and_no_red_cells(tmp_path):
+def test_missing_results_show_a_banner_and_nothing_red(tmp_path):
     root = tmp_path / "r"
     _write(root, results=False)
     html = _get(_site(root), "/invariants")
     assert "NO LIVE RESULTS" in html
-    assert 'class="cell fail' not in html and 'class="prow fail"' not in html
-    assert 'class="prow warn"' in html and html.count('class="cell untested"') == 3
+    assert 'class="hcard fail"' not in html and 'class="prow fail"' not in html
+    # no results file is not "never run": the hub cannot tell
+    assert 'class="prow warn"' in html and html.count(">NOT CHECKED YET</span>") == 3
+    assert ">NEVER RUN</span>" not in html
 
 
 def test_invariants_all_holding_and_missing_results(tmp_path):
@@ -479,7 +523,10 @@ def test_invariants_all_holding_and_missing_results(tmp_path):
     _write(root, results=False)
     html = _get(_site(root), "/invariants")
     assert "NO LIVE RESULTS" in html and "invariants.results.json not found" in html
-    assert "1 pass, 0 fail, 0 error, 3 untested, 0 deferred" in html
+    assert (
+        "1 holding, 0 broken, 0 could not measure, 0 never run, 3 not checked yet, 0 on hold"
+        in html
+    )
     doc = yaml.safe_load((root / "invariants.yml").read_text())
     doc["criteria"] = [c for c in doc["criteria"] if c["evidence"] == "manual"]
     _dump(root / "invariants.yml", doc)
@@ -1009,10 +1056,8 @@ def test_criteria_sort_numerically_by_id_within_a_pillar(tmp_path):
     root = tmp_path / "r"
     _live_shaped(root)
     html = _get(_site(root), "/invariants")
-    cells = re.findall(r'<a class="cell \w+" href="/invariants\?id=([^#"]+)#', html)
-    assert cells == ["N-01", "N-02", "N-03", "N-04", "N-05", "N-06", "N-07", "N-10", "N-27",
-                     "N-28", "N-37", "N-58", "N-x"]  # fmt: skip
-    listing = re.findall(r'<div class="pane" id="(N-[^"]+)"', html)
+    listing = [cid for _, cid in _criteria_cards(html)]
+    assert len(listing) == 13
     fails = [c for c in listing if c in ("N-27", "N-28")]
     assert listing[:2] == fails == ["N-27", "N-28"]  # reds first, then by id
     untested = [c for c in listing if c not in ("N-27", "N-28", "N-37", "N-58", "N-02", "N-x")]
@@ -1023,12 +1068,19 @@ def test_status_chips_filter_the_tiles_and_all_clears(tmp_path):
     root = tmp_path / "r"
     _live_shaped(root)
     html = _get(_site(root), "/invariants")
-    for label in ("pass (3)", "fail (2)", "error (0)", "untested (7)", "deferred (1)"):
+    for label in (
+        "holding (3)",
+        "broken (2)",
+        "could not measure (0)",
+        "never run (7)",
+        "not checked yet (0)",
+        "on hold (1)",
+    ):
         assert label in html, label
     assert 'href="/invariants?status=fail"' in html
     only = _get(_site(root), "/invariants", "status=fail")
-    assert re.findall(r'<div class="pane" id="([^"]+)"', only) == ["N-27", "N-28"]
-    assert "<b>fail (2)</b>" in only and 'href="/invariants"' in only  # "all" clears
+    assert [cid for _, cid in _criteria_cards(only)] == ["N-27", "N-28"]
+    assert "<b>broken (2)</b>" in only and 'href="/invariants"' in only  # "all" clears
     assert "<script" not in only
 
 
@@ -1038,10 +1090,17 @@ def test_headline_states_the_parts_not_one_contradictory_total(tmp_path):
     html = _get(_site(root), "/invariants")
     assert "NOT HOLDING" not in html
     assert (
-        '<b class="s fail">2 failing</b>, 7 not yet tested, 3 holding, of 12 live criteria' in html
+        '<b class="s fail">2 failing</b>, 7 never run, 0 not yet tested, 3 holding, '
+        "of 12 live criteria" in html
     )
-    assert "N &mdash; New lab (node-a)</a>: 2 failing, 7 not yet tested, 3 holding." in html
-    assert "3 pass, 2 fail, 0 error, 7 untested, 1 deferred" in html
+    assert (
+        "N &mdash; New lab (node-a)</a>: 2 failing, 7 never run, 0 not yet tested, 3 holding."
+        in html
+    )
+    assert (
+        "3 holding, 2 broken, 0 could not measure, 7 never run, 0 not checked yet, 1 on hold"
+        in html
+    )
 
 
 def test_a_zero_failing_count_is_not_red(tmp_path):
@@ -1049,5 +1108,5 @@ def test_a_zero_failing_count_is_not_red(tmp_path):
     _live_shaped(root)
     (root / "invariants.results.json").write_text(json.dumps({"results": {}}))
     html = _get(_site(root), "/invariants")
-    assert "0 failing, 12 not yet tested, 0 holding, of 12 live criteria" in html
+    assert "0 failing, 12 never run, 0 not yet tested, 0 holding, of 12 live criteria" in html
     assert '<b class="s fail">0 failing' not in html
