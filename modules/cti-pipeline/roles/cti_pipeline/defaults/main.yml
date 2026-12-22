@@ -112,8 +112,7 @@ cti_pipeline_claude_cli: ""
 # Declaring the CLI with the guard off fails readiness.
 cti_pipeline_prompt_guard: true
 # enforce: a refused prompt is not sent. observe: the would-be refusal is recorded and the call goes
-# through (the first days on real prompts); a call whose argument shape is not the allowed one is
-# refused in both
+# through (the first days on real prompts), a call whose argument shape is not the allowed one included
 cti_pipeline_prompt_guard_mode: enforce
 # the other settings of the check (max_bytes, raw_log_max_lines, raw_log_max_share,
 # raw_log_share_min_lines, denylist_file, allow): written to the guard's settings file; never `mode`
