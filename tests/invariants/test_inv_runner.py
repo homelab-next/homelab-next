@@ -149,6 +149,65 @@ def test_two_new_reds_are_one_message(tmp_path):
     assert len(s.sent) == 1 and "F-01" in s.sent[0][1] and "F-02" in s.sent[0][1]
 
 
+def _routed_run(tmp_path, criteria, *, name="run"):
+    """``hnx invariants run`` of ``criteria`` ({id: (command, route or None)}) with a notify command
+    that records each message it is given; returns the messages of this run."""
+    reg = tmp_path / "invariants.yml"
+    entries = []
+    for cid, (command, route) in criteria.items():
+        entry = {
+            "id": cid,
+            "statement": f"statement of {cid}",
+            "evidence": "auto",
+            "observable": command,
+            "expected": "exit 0",
+            "remediation": "repair the thing",
+        }
+        entries.append(entry if route is None else {**entry, "route": route})
+    reg.write_text(json.dumps({"criteria": entries}))
+    log = tmp_path / f"{name}.log"
+    notify = tmp_path / f"{name}.sh"
+    notify.write_text(f'#!/bin/sh\nprintf "%s\\n%s\\n\\0" "$1" "$2" >> "{log}"\n')
+    notify.chmod(0o755)
+    args = ["run", str(reg), "--state", str(tmp_path / "state.json"), "--notify-cmd", str(notify)]
+    inv_main([*args, "--notify-ceiling", "red", "--standing-after-h", "0"])
+    return [m for m in log.read_text().split("\0") if m] if log.exists() else []
+
+
+def test_a_seat_criterion_is_never_put_into_a_message(tmp_path):
+    mixed = {"F-01": ("exit 1", "phone"), "F-02": ("exit 1", "seat"), "F-03": ("exit 100", "seat")}
+    first = _routed_run(tmp_path, mixed)
+    assert [m.splitlines()[0] for m in first] == ["Invariant newly broken", "Invariants still red"]
+    assert all("F-01" in m and "F-02" not in m and "F-03" not in m for m in first)
+    doc = json.loads((tmp_path / "invariants.results.json").read_text())["results"]
+    assert [doc[i]["status"] for i in ("F-01", "F-02", "F-03")] == ["fail", "fail", "error"]
+    # all recover: only the phone one is announced
+    green = {i: ("true", route) for i, (_, route) in mixed.items()}
+    recovered = _routed_run(tmp_path, green, name="green")
+    assert recovered == ["Invariant recovered\nF-01 recovered\n"]
+
+
+def test_only_seat_reds_send_nothing(tmp_path):
+    seat = {"F-02": ("exit 1", "seat"), "F-03": ("exit 100", "seat")}
+    assert _routed_run(tmp_path, seat) == []
+    assert _routed_run(tmp_path, dict.fromkeys(seat, ("true", "seat")), name="green") == []
+
+
+def test_a_register_without_route_pages_every_criterion(tmp_path):
+    sent = _routed_run(tmp_path, {"F-01": ("exit 1", None), "F-02": ("exit 100", None)})
+    assert [m.splitlines()[0] for m in sent] == ["Invariant newly broken", "Invariants still red"]
+    assert all("F-01" in m and "F-02" in m for m in sent)
+
+
+@pytest.mark.parametrize("bad", ["sear", "", None])
+def test_an_unknown_route_refuses_the_register(tmp_path, bad):
+    reg = tmp_path / "invariants.yml"
+    entry = {"id": "F-01", "statement": "s" * 12, "evidence": "auto", "observable": "true"}
+    entry |= {"expected": "exit 0", "remediation": "x" * 12, "route": bad}
+    reg.write_text(json.dumps({"criteria": [entry]}))
+    assert inv_main(["run", str(reg), "--no-notify"]) == 2
+
+
 def test_baseline_records_without_paging(tmp_path):
     st, s = tmp_path / "s.json", Sender()
     page_changes(doc_of(F_01="fail"), st, s, baseline=True)
