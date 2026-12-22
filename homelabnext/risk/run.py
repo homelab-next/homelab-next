@@ -56,10 +56,11 @@ from .coverage import (
     read_source_newest,
 )
 from .entities import group_by_entity
-from .expected import ExpectedChange, split_expected
+from .expected import ExpectedChange, read_applies, split_expected
 from .intake import IntakeResult, plan_spans, read_range, run_intake
 from .ledger import OBSERVATION_DAYS, Ledger
 from .model import Observation, Score, hour_of, utc
+from .pairs import update_pairs
 from .score import score as score_entity
 from .settings import WINDOWS, RiskSettings
 from .tactics import source as attack_source
@@ -70,6 +71,9 @@ HOUR = timedelta(hours=1)
 MAX_BACKFILL_HOURS = OBSERVATION_DAYS * 24  # older hours would be pruned as soon as they were read
 _GRANT = RedGrant(
     "risk-score", "counts, names, times and finding titles; read to score, never sent"
+)
+_PAIRS_GRANT = RedGrant(
+    "risk-score", "program names, pids and times of process starts; kept as base names, never sent"
 )
 
 
@@ -252,6 +256,23 @@ def _problems(cfg: RiskSettings, intake: IntakeResult, coverage_error: str) -> l
     return out
 
 
+def _pairs(cfg: RiskSettings, ledger: Ledger, lake: Any, now: datetime) -> dict[str, Any] | None:
+    if cfg.process_pairs is None:
+        return None
+    change = cfg.expected_change
+    applies = None if change is None else read_applies(change.applies_file, now)
+    return update_pairs(
+        ledger,
+        lambda sql, params: raw_query(lake, _PAIRS_GRANT, sql, params),
+        lake,
+        cfg.catalog,
+        cfg.process_pairs,
+        applies,
+        change,
+        now,
+    )
+
+
 def _remember(
     ledger: Ledger,
     started: datetime,
@@ -304,6 +325,12 @@ def run_once(
         summary = _summary(
             cfg, now, intake, coverage, problems, scores if not problems else [], stored, extra
         )
+        pairs = _pairs(cfg, ledger, lake, now)
+        if pairs is not None:  # after the scores: a failed read loses no score, and fails the run
+            summary["process_pairs"] = pairs
+            if not pairs["ok"]:
+                problems.append(f"process pairs: {pairs['error']}")
+                summary["ok"] = False
         _remember(ledger, started, clock, now, summary, coverage)
         return RunResult(True, not problems, summary)
 

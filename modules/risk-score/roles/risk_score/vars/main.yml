@@ -51,3 +51,8 @@ risk_score_expected_change_settings:
   live_paths: "{{ risk_score_expected_change_live_paths }}"
   live_lag_minutes: "{{ risk_score_expected_change_live_lag_minutes | float }}"
   never_paths: "{{ risk_score_expected_change_never_paths }}"
+risk_score_process_pairs_settings:
+  process_keys: "{{ risk_score_process_pairs_keys }}"
+  learn_days: "{{ risk_score_process_pairs_learn_days | int }}"
+  max_pairs_per_host: "{{ risk_score_process_pairs_max_per_host | int }}"
+  backfill_days: "{{ risk_score_process_pairs_backfill_days | int }}"

@@ -55,6 +55,7 @@ read as a finding, not as a clean one.
 hnx risk top [--window 24|168] [--json]    blind hosts first, then hosts by score
 hnx risk explain HOST [--window] [--at T]  the tree behind one score
 hnx risk coverage [--json]                 who can be seen; exit 1 when any host is blind
+hnx risk pairs [--days N] [--host H]       new parent/child program pairs (when switched on)
 hnx risk backfill --hours N                read history once (needs the lake)
 ```
 

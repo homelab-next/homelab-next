@@ -37,6 +37,7 @@ from homelabnext.lake.errors import LakeError
 
 from .coverage import CoverageError, load_expected
 from .ledger import Ledger, LedgerError
+from .pairs import pairs_view, render_pairs
 from .report import (
     NotScored,
     coverage_view,
@@ -98,6 +99,11 @@ def _parser() -> argparse.ArgumentParser:
     window(p)
     p.add_argument("entity")
     p.add_argument("--at", type=iso_when, help="the moment (default: the newest snapshot)")
+    p = sub.add_parser("pairs", help="new parent/child program pairs per host, from the ledger")
+    common(p)
+    p.add_argument("--days", type=int, default=1, help="new in the last N days read")
+    p.add_argument("--host")
+    p.add_argument("--json", action="store_true")
     p = sub.add_parser("check", help="load the settings and the expected list; no lake, no ledger")
     common(p)
     p = sub.add_parser("export", help="write a consistent copy of the ledger (0600)")
@@ -178,6 +184,10 @@ def _state(ns: argparse.Namespace, settings: RiskSettings) -> int:
 
 
 def _read(ns: argparse.Namespace, settings: RiskSettings) -> int:
+    if ns.cmd == "pairs" and (settings.process_pairs is None or ns.days < 1):
+        why = "--days is 1 or more" if ns.days < 1 else "switched off (no process_pairs section)"
+        print(f"hnx risk: process pairs: {why}", file=sys.stderr)
+        return 2
     ledger = _ledger(settings, create=False)
     if ledger is None:
         return 1
@@ -192,6 +202,20 @@ def _read(ns: argparse.Namespace, settings: RiskSettings) -> int:
         else:
             sys.stdout.write(render_coverage(view))
         return 1 if (view["blind"] or view["run_finished"] is None) else 0
+    if ns.cmd == "pairs":
+        assert settings.process_pairs is not None  # checked above
+        view = pairs_view(
+            ledger,
+            settings.process_pairs,
+            [e.name for e in load_expected(settings.expected)],
+            days=ns.days,
+            host=ns.host,
+        )
+        if ns.json:
+            print(json.dumps(view, indent=2, sort_keys=True))
+        else:
+            sys.stdout.write(render_pairs(view))
+        return 0 if view["last_day"] is not None else 1
     if ns.cmd == "top":
         view = top(ledger, settings.score, window_hours=ns.window)
         if ns.json:
