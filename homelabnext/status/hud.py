@@ -840,7 +840,12 @@ class HudSite:
         if r is None or r.state in ("stale", "unknown"):
             spec = ctx.specs.get(sid)
             name = (
-                W.name_of({"module": spec.module, "item": item}, spec)
+                W.name_of(
+                    {"module": spec.module, "item": item},
+                    spec,
+                    ctx.item_title(sid, item),
+                    str(ctx.source_words(sid).get("title") or ""),
+                )
                 if spec is not None
                 else f"{sid} / {item}"
             )

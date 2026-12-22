@@ -204,6 +204,7 @@ def test_an_event_is_called_what_the_product_calls_it_not_by_its_id(lab):
 
 def test_a_title_loses_its_full_stop_and_nothing_else():
     assert W.heading("The disk is full.") == "The disk is full"
+    assert W.heading("Disk full (db1).") == "Disk full (db1)" and W.heading("95 %.") == "95 %"
     assert W.heading(" Full... ") == "Full..." and W.heading("Really?") == "Really?"
     assert W.heading("...") == "..." and W.heading("") == ""
 

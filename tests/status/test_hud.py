@@ -827,6 +827,15 @@ def test_a_pin_with_no_reading_yet_is_unknown_and_says_never_read(tmp_path):
     assert "? UNKNOWN" in block
 
 
+def test_a_pin_with_no_reading_keeps_the_labs_title(tmp_path):
+    lab = Lab(tmp_path, history=True)
+    pin = lab.views["hud"]["pins"][0]
+    said = lab.views["words"]["sources"].setdefault(pin["source"], {"title": "Some source"})
+    assert "Every door is shut" not in _pinned_block(lab.root())
+    said["items"] = {pin["item"]: "Every door is shut"}
+    assert "Every door is shut" in _pinned_block(lab.root())
+
+
 def test_a_pin_naming_an_unknown_source_is_refused_by_the_views_check():
     registry = load(REGISTRY)
     specs = sources_from_registry(registry)

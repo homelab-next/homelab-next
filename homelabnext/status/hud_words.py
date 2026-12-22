@@ -50,6 +50,8 @@ _NAMES = {
 }
 #: the same with a plain name for the item (a guest's name, a criterion's title), its id kept
 _LABELLED = {
+    "table-snapshot-age": "newest data in {label} ({item})",
+    "job-last-run": "scheduled job {label} ({item})",
     "backup-snapshot-age": "newest backup of {label} ({item})",
     "drill-records": "last proven restore of {label} ({item})",
     "invariants-results": "{label} ({item})",
@@ -267,7 +269,7 @@ def _bare(text: str) -> str:
 
 def heading(title: str) -> str:
     """A title without its full stop: a colon and a sentence follow it in the lines."""
-    return re.sub(r"(?<=\w)\.$", "", title.strip())
+    return re.sub(r"(?<=[^.\s])\.$", "", title.strip())
 
 
 def _titled(row: Mapping[str, Any]) -> str:
