@@ -13,6 +13,15 @@
   loop_control:
     label: "{{ item.path }}"
 
+- name: The textfile directory exists (the host exporter serves the .prom files in it)
+  ansible.builtin.file:
+    path: "{{ intel_ingest_textfile_dir }}"
+    state: directory
+    owner: "{{ intel_ingest_owner }}"
+    group: "{{ intel_ingest_owner_group }}"
+    mode: "0755"
+  when: intel_ingest_textfile_dir | length > 0
+
 - name: Install the script
   ansible.builtin.copy:
     src: hnx_intel_ingest.py

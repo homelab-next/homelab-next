@@ -26,6 +26,7 @@
         - "/etc/systemd/system/hnx-{{ intel_ingest_logical_id }}.timer"
         - "{{ intel_ingest_config_dir | default('/etc/hnx/' ~ intel_ingest_logical_id) }}/credentials"
         - /usr/local/libexec/homelabnext/hnx-intel-ingest
+        - "{{ intel_ingest_textfile_dir | default('/var/lib/homelabnext-textfile') }}/hnx_intel_ingest.prom"
     - name: Reload systemd
       ansible.builtin.command:
         argv: [systemctl, daemon-reload]

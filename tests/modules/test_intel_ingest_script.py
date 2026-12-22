@@ -4,8 +4,8 @@
 Ported from the old lab's job's own tests (the walk's state machine is unchanged), plus the module's
 TLS rules: a pin per host or a CA file, never unverified.
 
-The tests inject a fake MISP (FakeMisp) and a fake Cortex (FakeCortex) via the
-`fetch_page_fn` / `cortex_ingest_fn` / `save_state_fn` seams on walk_type, so
+The tests put a fake MISP (FakeMisp) behind `http_json` and inject a fake Cortex (FakeCortex) via the
+`cortex_ingest_fn` / `save_state_fn` seams on walk_type, so
 there is no network, no filesystem, and the real STATE_FILE path is never
 touched. The point of these tests is the state machine: watermark advancement,
 in_progress checkpointing, resume-from-saved-page, and that Cortex sees the
@@ -39,24 +39,33 @@ SPEC.loader.exec_module(mod)  # type: ignore[union-attr]
 # Fakes.
 # ---------------------------------------------------------------------------
 class FakeMisp:
-    """A tiny MISP that returns a canned set of (id, value) attributes per type,
-    paginated id-desc exactly the way the live restSearch does."""
+    """The platform behind ``http_json``, so the real ``fetch_page`` builds the request and reads
+    the reply.  It answers as the platform's attribute search does: ordered by ``order`` alone
+    (ascending id without it; ``sort`` and ``direction`` mean nothing)."""
 
-    def __init__(self, per_type: dict[str, list[tuple[int, str]]], *, page_size: int = 1000):
+    def __init__(self, monkeypatch, per_type: dict[str, list[tuple[int, str]]]):
         self.per_type = per_type
-        self.page_size = page_size
-        self.calls: list[tuple[str, int]] = []
-        self.fail_on: tuple[str, int] | None = None  # (type, page) to simulate a transient failure
+        self.calls: list[tuple[str, int]] = []  # pages
+        self.probes: list[tuple[str, int]] = []  # one-row requests
+        self.ignore_order = None  # or "asc" / "desc": what it answers whatever is asked
+        self.hidden: set[int] = set()  # ids the one-row request shows and the pages do not
+        monkeypatch.setattr(mod, "http_json", self.http_json)
 
-    def fetch_page(self, misp_url: str, authkey: str, misp_type: str, page: int) -> list:
-        self.calls.append((misp_type, page))
-        if self.fail_on == (misp_type, page):
-            raise RuntimeError("simulated MISP outage")
-        all_attrs = sorted(self.per_type.get(misp_type, []), key=lambda t: t[0], reverse=True)
-        start = (page - 1) * self.page_size
-        end = start + self.page_size
-        slice_ = all_attrs[start:end]
-        return [{"id": str(i), "value": v} for i, v in slice_]
+    def http_json(self, url, headers, body):
+        misp_type, limit, page = body["type"], body["limit"], body["page"]
+        (self.probes if limit == 1 else self.calls).append((misp_type, page))
+        order = self.ignore_order or body.get("order", "").rpartition(" ")[2]
+        rows = sorted(self.per_type.get(misp_type, []), reverse=order == "desc")
+        if limit != 1:
+            rows = [r for r in rows if r[0] not in self.hidden]
+        rows = rows[(page - 1) * limit : page * limit]
+        return {"response": {"Attribute": [{"id": str(i), "value": v} for i, v in rows]}}
+
+    def add(self, misp_type: str, *ids: int) -> None:
+        self.per_type.setdefault(misp_type, []).extend((i, f"d{i}.example.com") for i in ids)
+
+    def delete(self, misp_type: str, *ids: int) -> None:
+        self.per_type[misp_type] = [r for r in self.per_type[misp_type] if r[0] not in ids]
 
 
 class FakeCortex:
@@ -98,9 +107,9 @@ def _in_memory_saver(dest: dict) -> callable:
 def test_cold_walk_ingests_all_and_advances_watermark(monkeypatch):
     monkeypatch.setattr(mod, "PAGE_SIZE", 5)
     monkeypatch.setattr(mod, "BATCH_SIZE", 3)
-    misp = FakeMisp(
+    FakeMisp(
+        monkeypatch,
         {"domain": [(i, f"d{i}.example.com") for i in range(1, 13)]},  # 12 rows, pages of 5
-        page_size=5,
     )
     cortex = FakeCortex()
     state = {}
@@ -113,7 +122,6 @@ def test_cold_walk_ingests_all_and_advances_watermark(monkeypatch):
         "u",
         "p",
         state,
-        fetch_page_fn=misp.fetch_page,
         cortex_ingest_fn=cortex.ingest,
         save_state_fn=_in_memory_saver(saved),
     )
@@ -128,10 +136,7 @@ def test_cold_walk_ingests_all_and_advances_watermark(monkeypatch):
 def test_warm_walk_fetches_only_one_page(monkeypatch):
     monkeypatch.setattr(mod, "PAGE_SIZE", 5)
     monkeypatch.setattr(mod, "BATCH_SIZE", 3)
-    misp = FakeMisp(
-        {"domain": [(i, f"d{i}.example.com") for i in range(1, 13)]},
-        page_size=5,
-    )
+    misp = FakeMisp(monkeypatch, {"domain": [(i, f"d{i}.example.com") for i in range(1, 13)]})
     cortex = FakeCortex()
     state = {"domain": {"watermark_id": 12, "in_progress": None}}
     saved: dict = {}
@@ -143,7 +148,6 @@ def test_warm_walk_fetches_only_one_page(monkeypatch):
         "u",
         "p",
         state,
-        fetch_page_fn=misp.fetch_page,
         cortex_ingest_fn=cortex.ingest,
         save_state_fn=_in_memory_saver(saved),
     )
@@ -158,13 +162,10 @@ def test_warm_walk_fetches_only_one_page(monkeypatch):
 def test_resume_from_saved_page(monkeypatch):
     monkeypatch.setattr(mod, "PAGE_SIZE", 5)
     monkeypatch.setattr(mod, "BATCH_SIZE", 3)
-    misp = FakeMisp(
-        {"domain": [(i, f"d{i}.example.com") for i in range(1, 13)]},
-        page_size=5,
-    )
+    misp = FakeMisp(monkeypatch, {"domain": [(i, f"d{i}.example.com") for i in range(1, 13)]})
     cortex = FakeCortex()
-    # Pretend pages 1 (ids 12..8) and 2 (ids 7..3) were already done last run.
-    state = {"domain": {"watermark_id": 0, "in_progress": {"page": 3, "newest_id": 12}}}
+    # Pretend pages 1 (ids 1..5) and 2 (ids 6..10) were already done last run.
+    state = {"domain": {"watermark_id": 0, "in_progress": {"page": 3, "newest_id": 10}}}
     saved: dict = {}
     n, complete = mod.walk_type(
         "https://misp",
@@ -174,12 +175,11 @@ def test_resume_from_saved_page(monkeypatch):
         "u",
         "p",
         state,
-        fetch_page_fn=misp.fetch_page,
         cortex_ingest_fn=cortex.ingest,
         save_state_fn=_in_memory_saver(saved),
     )
     assert complete is True
-    # Resumed at page 3, which has ids 2..1 (the last two). So n == 2, not 12.
+    # Resumed at page 3, which has ids 11 and 12 (the last two). So n == 2, not 12.
     assert n == 2
     assert misp.calls == [("domain", 3)]
     assert state["domain"]["watermark_id"] == 12
@@ -190,10 +190,7 @@ def test_deadline_pauses_walk_and_saves_state(monkeypatch):
     """A deadline that fires mid-walk pauses cleanly and saves in_progress."""
     monkeypatch.setattr(mod, "PAGE_SIZE", 5)
     monkeypatch.setattr(mod, "BATCH_SIZE", 3)
-    misp = FakeMisp(
-        {"domain": [(i, f"d{i}.example.com") for i in range(1, 13)]},
-        page_size=5,
-    )
+    FakeMisp(monkeypatch, {"domain": [(i, f"d{i}.example.com") for i in range(1, 13)]})
     cortex = FakeCortex()
     state = {}
     saved: dict = {}
@@ -218,7 +215,6 @@ def test_deadline_pauses_walk_and_saves_state(monkeypatch):
             "u",
             "p",
             state,
-            fetch_page_fn=misp.fetch_page,
             cortex_ingest_fn=ingest_then_signal,
             save_state_fn=_in_memory_saver(saved),
         )
@@ -259,7 +255,7 @@ def test_lean_params_present_in_fetch_page_body(monkeypatch):
         return {"response": {"Attribute": []}}
 
     monkeypatch.setattr(mod, "http_json", _fake_http_json)
-    mod.fetch_page("https://misp", "k", "domain", 1)
+    mod.fetch_page("https://misp", "k", "domain", 1, descending=True)
     for key in mod.MISP_LEAN_PARAMS:
         assert key in captured_body, f"lean param {key!r} missing from restSearch body"
         assert captured_body[key] == 0, (
@@ -445,7 +441,7 @@ def test_a_value_that_cannot_be_a_node_is_skipped_not_batched():
 def test_a_value_the_store_refuses_fails_only_itself_and_the_page_still_checkpoints(monkeypatch):
     monkeypatch.setattr(mod, "PAGE_SIZE", 5)
     monkeypatch.setattr(mod, "BATCH_SIZE", 10)
-    misp = FakeMisp({"domain": [(i, f"d{i}.example.com") for i in range(1, 6)]}, page_size=5)
+    FakeMisp(monkeypatch, {"domain": [(i, f"d{i}.example.com") for i in range(1, 6)]})
 
     class Picky(FakeCortex):
         def ingest(self, cortex_url, user, password, query):
@@ -456,8 +452,256 @@ def test_a_value_the_store_refuses_fails_only_itself_and_the_page_still_checkpoi
     cortex, saved = Picky(), {}
     _n, complete = mod.walk_type(
         "https://misp", "k", "domain", "https://cortex", "u", "p", {},
-        fetch_page_fn=misp.fetch_page, cortex_ingest_fn=cortex.ingest,
+        cortex_ingest_fn=cortex.ingest,
         save_state_fn=_in_memory_saver(saved),
     )  # fmt: skip
     assert complete is True and saved["domain"]["watermark_id"] == 5
     assert sorted(cortex.all_values()) == sorted(f"d{i}.example.com" for i in (1, 2, 4, 5))
+
+
+# ---------------------------------------------------------------------------
+# Order, deletions and arrivals under the walk, and the backlog gauges.
+# ---------------------------------------------------------------------------
+def _walk(state, cortex, ingest=None, misp_type="domain"):
+    return mod.walk_type(
+        "https://misp", "k", misp_type, "https://cortex", "u", "p", state,
+        cortex_ingest_fn=ingest or cortex.ingest, save_state_fn=_in_memory_saver({}),
+    )  # fmt: skip
+
+
+def _pause_after(monkeypatch, state, cortex, batches=1):
+    """Walk until ``batches`` batches are written, then stop as on a signal."""
+    seen = []
+
+    def ingest(*a):
+        cortex.ingest(*a)
+        seen.append(1)
+        if len(seen) >= batches:
+            monkeypatch.setattr(mod, "_exit_requested", True)
+
+    monkeypatch.setattr(mod, "_exit_requested", False)
+    _n, complete = _walk(state, cortex, ingest)
+    monkeypatch.setattr(mod, "_exit_requested", False)
+    assert complete is False
+
+
+def _ids(cortex):
+    return {int(v.split(".")[0][1:]) for v in cortex.all_values()}
+
+
+@pytest.fixture
+def small(monkeypatch):
+    monkeypatch.setattr(mod, "PAGE_SIZE", 5)
+    monkeypatch.setattr(mod, "BATCH_SIZE", 10)
+    return monkeypatch
+
+
+def test_a_later_run_takes_only_the_new_rows(small):
+    misp, cortex, state = FakeMisp(small, {}), FakeCortex(), {}
+    misp.add("domain", *range(1, 13))
+    _walk(state, cortex)
+    misp.add("domain", *range(13, 20))
+    cortex.queries.clear()
+    assert _walk(state, cortex) == (7, True)
+    assert _ids(cortex) == set(range(13, 20))
+    assert state["domain"] == {"watermark_id": 19, "in_progress": None}
+
+
+def test_the_first_walk_resumes_at_its_saved_page_in_ascending_order(small):
+    misp, cortex = FakeMisp(small, {}), FakeCortex()
+    misp.add("sha256", *range(1, 18))
+    state = {"sha256": {"watermark_id": 0, "in_progress": {"page": 3, "newest_id": 10}}}
+    assert _walk(state, cortex, misp_type="sha256") == (7, True)
+    assert _ids(cortex) == set(range(11, 18))
+    assert misp.calls == [("sha256", 3), ("sha256", 4)]
+    assert state["sha256"]["watermark_id"] == 17
+
+
+def test_rows_that_arrive_during_a_later_walk_are_taken_by_the_next_one(small):
+    misp, cortex, state = FakeMisp(small, {}), FakeCortex(), {"domain": {"watermark_id": 2}}
+    misp.add("domain", *range(1, 21))
+    _pause_after(small, state, cortex)
+    assert state["domain"]["in_progress"] == {"page": 2, "newest_id": 20, "low_id": 16}
+    misp.add("domain", *range(21, 33))  # more than two pages of them
+    _walk(state, cortex)
+    assert set(range(3, 21)) <= _ids(cortex)
+    assert state["domain"] == {"watermark_id": 20, "in_progress": None}
+    _walk(state, cortex)
+    assert set(range(3, 33)) == _ids(cortex)
+    assert state["domain"]["watermark_id"] == 32
+
+
+@pytest.mark.parametrize("gone", [(20,), (20, 19, 18), tuple(range(9, 21))])
+def test_no_row_is_skipped_when_read_rows_are_deleted_under_a_later_walk(small, gone):
+    misp, cortex, state = FakeMisp(small, {}), FakeCortex(), {"domain": {"watermark_id": 2}}
+    misp.add("domain", *range(1, 21))
+    _pause_after(small, state, cortex, batches=2)  # ids 20..11 read
+    misp.delete("domain", *gone)
+    assert _walk(state, cortex)[1] is True
+    assert set(range(3, 21)) - set(gone) <= _ids(cortex)
+    assert state["domain"] == {"watermark_id": 20, "in_progress": None}
+
+
+@pytest.mark.parametrize("gone", [(1,), (1, 2, 3), tuple(range(1, 10))])
+def test_no_row_is_skipped_when_read_rows_are_deleted_under_the_first_walk(small, gone):
+    misp, cortex, state = FakeMisp(small, {}), FakeCortex(), {}
+    misp.add("domain", *range(1, 13))
+    _pause_after(small, state, cortex, batches=2)  # ids 1..10 read
+    misp.delete("domain", *gone)  # the last case leaves the saved page empty
+    assert _walk(state, cortex)[1] is True
+    assert set(range(1, 13)) - set(gone) <= _ids(cortex)
+    assert state["domain"] == {"watermark_id": 12, "in_progress": None}
+
+
+def test_a_saved_later_walk_with_nothing_to_check_it_against_starts_over(small):
+    misp, cortex = FakeMisp(small, {}), FakeCortex()
+    misp.add("domain", *range(1, 13))
+    state = {"domain": {"watermark_id": 2, "in_progress": {"page": 2, "newest_id": 2}}}
+    _walk(state, cortex)
+    assert _ids(cortex) == set(range(3, 13)) and state["domain"]["watermark_id"] == 12
+
+
+@pytest.mark.parametrize(
+    ("watermark", "answers"), [(2, "asc"), (0, "desc")], ids=["later walk", "first walk"]
+)
+def test_a_platform_that_ignores_the_order_is_refused_and_the_state_stays(
+    small, watermark, answers
+):
+    misp, cortex = FakeMisp(small, {}), FakeCortex()
+    misp.add("domain", *range(1, 13))
+    misp.ignore_order = answers
+    state = {"domain": {"watermark_id": watermark, "in_progress": None}}
+    with pytest.raises(
+        RuntimeError, match=r"domain: asked for Attribute.id (asc|desc), but page 1 has id"
+    ):
+        _walk(state, cortex)
+    assert state == {"domain": {"watermark_id": watermark, "in_progress": None}}
+    assert cortex.queries == []
+
+
+def test_an_id_twice_in_a_page_is_refused(small):
+    misp = FakeMisp(small, {"domain": [(4, "a.example.com"), (4, "b.example.com")]})
+    with pytest.raises(RuntimeError, match="id 4 followed by id 4"):
+        mod.fetch_page("https://misp", "k", "domain", 1, descending=True)
+    assert misp.calls
+
+
+@pytest.mark.parametrize("watermark", [0, 5])
+@pytest.mark.parametrize("rows", [[], [7]])
+def test_a_type_with_zero_or_one_row(small, watermark, rows):
+    misp, cortex = FakeMisp(small, {}), FakeCortex()
+    misp.add("domain", *rows)
+    state = {"domain": {"watermark_id": watermark, "in_progress": None}}
+    assert _walk(state, cortex) == (len(rows), True)
+    assert state["domain"] == {"watermark_id": max([watermark, *rows]), "in_progress": None}
+
+
+def test_the_small_types_are_walked_before_the_big_hash_types():
+    assert list(mod.TYPE_MAP) == [
+        "ip-src", "ip-dst", "domain", "hostname", "url", "email-src", "email-dst",
+        "md5", "sha1", "sha256",
+    ]  # fmt: skip
+
+
+def _job(tmp_path, monkeypatch):
+    """The whole job over the fake platform, with its state under ``tmp_path``."""
+    monkeypatch.setattr(mod, "STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr(mod, "PAGE_SIZE", 5)
+    monkeypatch.setattr(mod, "_exit_requested", False)
+    monkeypatch.setattr(mod.signal, "signal", lambda *a: None)
+    cortex = FakeCortex()
+    monkeypatch.setitem(mod.walk_type.__kwdefaults__, "cortex_ingest_fn", cortex.ingest)
+    for name in ("SOURCE_URL", "SOURCE_KEY", "GRAPH_URL", "GRAPH_USER", "GRAPH_PASSWORD"):
+        monkeypatch.setenv(f"INGEST_{name}", "https://x.example")
+    return FakeMisp(monkeypatch, {}), cortex
+
+
+def _gauges(tmp_path, misp_type="domain"):
+    out = {}
+    for line in (tmp_path / "metrics.prom").read_text().splitlines():
+        if f'{{type="{misp_type}"}}' in line and not line.startswith("#"):
+            name, value = line.split(" ")
+            out[name.split("{")[0].removeprefix("hnx_intel_ingest_")] = int(value)
+    return out
+
+
+def test_a_run_publishes_what_it_knows_per_type(tmp_path, monkeypatch):
+    misp, _cortex = _job(tmp_path, monkeypatch)
+    misp.add("domain", *range(1, 8))
+    assert mod.main([]) == 0
+    assert _gauges(tmp_path) == {
+        "rows_last_run": 7, "watermark_id": 7, "newest_id": 7,
+        "walk_unfinished": 0, "behind_runs": 0,
+    }  # fmt: skip
+    assert _gauges(tmp_path, "sha256")["newest_id"] == 0
+
+
+def test_runs_that_end_with_newer_rows_left_behind_are_counted(tmp_path, monkeypatch):
+    misp, _cortex = _job(tmp_path, monkeypatch)
+    misp.add("domain", *range(1, 8))
+    mod.main([])
+    misp.add("domain", 8, 9)
+    misp.hidden = {8, 9}  # the walk ends green and never sees them
+    mod.main([])
+    assert _gauges(tmp_path)["behind_runs"] == 1
+    mod.main([])
+    assert _gauges(tmp_path)["behind_runs"] == 2
+    misp.hidden = set()
+    mod.main([])
+    assert _gauges(tmp_path)["behind_runs"] == 0
+
+
+def test_an_unfinished_walk_keeps_the_time_it_was_first_left(tmp_path, monkeypatch):
+    misp, cortex = _job(tmp_path, monkeypatch)
+    misp.add("ip-src", *range(1, 13))
+    monkeypatch.setitem(
+        mod.walk_type.__kwdefaults__,
+        "cortex_ingest_fn",
+        lambda *a: monkeypatch.setattr(mod, "_exit_requested", True),
+    )
+    since = []
+    for now in (1000, 2000):
+        monkeypatch.setattr(mod, "_exit_requested", False)
+        monkeypatch.setattr(mod.time, "time", lambda now=now: now)
+        assert mod.main([]) == 2
+        since.append(_gauges(tmp_path, "ip-src")["walk_unfinished_since_timestamp_seconds"])
+        assert _gauges(tmp_path, "ip-src")["walk_unfinished"] == 1
+    assert since == [1000, 1000]
+    monkeypatch.setitem(mod.walk_type.__kwdefaults__, "cortex_ingest_fn", cortex.ingest)
+    monkeypatch.setattr(mod, "_exit_requested", False)
+    assert mod.main([]) == 0
+    assert "walk_unfinished_since_timestamp_seconds" not in _gauges(tmp_path, "ip-src")
+
+
+def test_a_refused_type_fails_the_run_and_the_other_types_still_run(tmp_path, monkeypatch):
+    misp, cortex = _job(tmp_path, monkeypatch)
+    misp.add("ip-src", 1, 2)
+    misp.add("domain", 3)
+    real = misp.http_json
+
+    def ignores_order_for_ip_src(url, headers, body):
+        misp.ignore_order = "desc" if body["type"] == "ip-src" else None
+        return real(url, headers, body)
+
+    monkeypatch.setattr(mod, "http_json", ignores_order_for_ip_src)
+    with pytest.raises(RuntimeError, match="first: ip-src"):
+        mod.main([])
+    assert _ids(cortex) == {3}
+    assert "ip-src" not in mod.load_state()
+    assert "rows_last_run" not in _gauges(tmp_path, "ip-src")
+
+
+def test_publishing_copies_the_metrics_and_refuses_a_link(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "STATE_FILE", tmp_path / "state.json")
+    out = tmp_path / "textfile" / "hnx_intel_ingest.prom"
+    out.parent.mkdir()
+    assert mod.main(["--publish-metrics", str(out)]) == 0 and not out.exists()  # no run yet
+    (tmp_path / "metrics.prom").write_text("a 1\n")
+    assert mod.main(["--publish-metrics", str(out)]) == 0
+    assert out.read_text() == "a 1\n" and out.stat().st_mode & 0o777 == 0o644
+    (tmp_path / "secret").write_text("not for the exporter\n")
+    (tmp_path / "metrics.prom").unlink()
+    (tmp_path / "metrics.prom").symlink_to(tmp_path / "secret")
+    with pytest.raises(OSError):
+        mod.main(["--publish-metrics", str(out)])
+    assert out.read_text() == "a 1\n"

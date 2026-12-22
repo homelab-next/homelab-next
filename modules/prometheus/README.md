@@ -208,6 +208,16 @@ the forwarder behaves exactly as before.
   http needs `prometheus_event_intake_allow_plain_http: true`, as the notify endpoint does.
   The deploy's `--test` posts no event.
 
+## Indicator ingest alerts
+
+Rule group `hnx-intel-ingest`, on the textfile gauges of module `intel-ingest` (its README, "Backlog
+metrics"); a host without the job never fires them.
+
+| Alert | Fires when | For | Severity |
+|---|---|---|---|
+| `IntelIngestBehind` | a type's last two finished walks left the platform's newest id above the watermark | 0 | warning |
+| `IntelIngestWalkUnfinished` | one walk of a type has been unfinished for over 14 days | 0 | warning |
+
 ## Hardware alerts
 
 A rule group `hnx-hardware`, always rendered (a host without a family never fires its rules), on the

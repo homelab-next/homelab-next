@@ -77,6 +77,10 @@ argument_specs:
         description: Per-run wall-clock cap in seconds; a run that cannot finish pauses on its checkpoint
           and the next run resumes.
         default: 7200
+      intel_ingest_textfile_dir:
+        type: str
+        description: The host exporter's textfile directory for the backlog gauges (empty means no metrics).
+        default: /var/lib/homelabnext-textfile
       intel_ingest_state_seed_file:
         type: str
         description: 'A walk state installed ONLY when the state directory holds none (create-only); empty:

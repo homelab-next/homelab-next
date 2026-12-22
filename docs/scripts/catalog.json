@@ -1728,7 +1728,7 @@
       "installs_to": "/usr/local/libexec/homelabnext/hnx-intel-ingest",
       "kind": "job",
       "language": "python",
-      "outputs": "graph nodes, the state file, and journal lines",
+      "outputs": "graph nodes, the state file, per-type backlog metrics (textfile), and journal lines",
       "owner": "operator",
       "path": "modules/intel-ingest/roles/intel_ingest/files/hnx_intel_ingest.py",
       "purpose": "Pull the threat-intel platform's actionable indicators per type and write them as graph nodes, resuming from an atomically saved per-page checkpoint.",

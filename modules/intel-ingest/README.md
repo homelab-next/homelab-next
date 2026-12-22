@@ -14,19 +14,50 @@ It is the old lab's `misp-cortex-ingest`, ported with its walk unchanged.
 | Config secrets | the dedicated platform key, the graph account's password, the lab CA (names in `module.yml`) |
 | Egress | none declared: both services are slots the module requires |
 
-## The walk (LL-504, kept as it was)
+## The walk (LL-504)
 
-Per attribute type, newest first, page by page (1000 rows), each page written to the graph store in
+A type's first walk reads everything, oldest first. Every later walk reads newest first and stops at the
+watermark. Types are walked in this order: `ip-src`, `ip-dst`, `domain`, `hostname`, `url`, `email-src`,
+`email-dst`, `md5`, `sha1`, `sha256`. The platform orders its reply only by the `order` parameter, and
+the job checks each reply's order: a wrong one fails that type and leaves its state where it was.
+
+Per attribute type, page by page (1000 rows), each page is written to the graph store in
 chained batches of 100 and then **checkpointed atomically** (`tmp` + rename) before the next page.
-The state is `{type: {watermark_id, in_progress: null | {page, newest_id}}}`: the watermark is the
-highest attribute id fully ingested; `in_progress` is where a stopped walk resumes. A run stops
-cleanly at the wall-clock cap (`intel_ingest_max_runtime_s`, exit 2, which the unit accepts as
-progress) or on SIGTERM, and the next run resumes at the saved page. Re-ingesting a value is a
+The state is `{type: {watermark_id, in_progress: null | {page, newest_id, low_id}}}`: every attribute up
+to the watermark is taken; `in_progress` is where a stopped walk resumes. When a walk ends, the
+watermark becomes the highest id the first walk saw, or the highest id on the first page of a later
+walk, so rows that arrive during it are taken by the next one. Re-ingesting a value is a
 no-op in the graph (set semantics), so a crash between a write and its checkpoint only repeats a page.
+
+Pages are offsets, so rows deleted on the platform can move unread rows into an earlier page. Before
+using a page after the first, the job reads the one row in front of it and steps back a page if the
+walk has not covered that row. (A deletion together with as many new rows, both between those two
+requests, would not be seen.) A row that only becomes actionable after the watermark passed its id is
+not picked up.
 
 The walk pages by offset, so a cold type is expensive (that is what the checkpoint and the cap are
 for, and why this state is worth keeping). **Do not start a cold walk of the big types on a
 guest that is also importing**: the platform's database is the shared bottleneck.
+
+## How long a run is
+
+- One run is bounded by time only: `intel_ingest_max_runtime_s` (default 7200 seconds). It is checked
+  before each page, so the page in hand finishes. Each page is up to 1000 rows, written in batches of
+  100 (both fixed in the script).
+- A stopped run keeps its place: the state is saved after every page, and the next run (the timer,
+  `intel_ingest_oncalendar`, daily) resumes there. A large backlog is taken over several runs.
+- For shorter or longer runs, a site sets `intel_ingest_max_runtime_s` (at least 60). For more runs a
+  day, it sets `intel_ingest_oncalendar`.
+
+## Backlog metrics
+
+After each run the job writes gauges per `type` to `hnx_intel_ingest.prom` in
+`intel_ingest_textfile_dir` (empty: none): `hnx_intel_ingest_rows_last_run` (absent for a failed type),
+`_watermark_id`, `_newest_id` (asked of the platform before the walk), `_walk_unfinished`,
+`_walk_unfinished_since_timestamp_seconds` and `_behind_runs`. The guest's exporter serves them when the
+site sets `node_exporter_textfile_dir` to that directory. The two alerts are in
+[`modules/prometheus`](../prometheus/README.md). The counters are in `state/backlog.json`, which is not
+exported: after a restore they start again.
 
 ## TLS: ordinary verification, both services
 

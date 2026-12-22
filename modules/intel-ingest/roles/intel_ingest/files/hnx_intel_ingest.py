@@ -7,7 +7,7 @@
 #   owner: operator
 #   trigger: [timer:intel_ingest/intel-ingest, role:intel_ingest]
 #   inputs: the platform's attribute search and the graph store's query API over HTTPS (credentials and URLs from the environment), the state file
-#   outputs: graph nodes, the state file, and journal lines
+#   outputs: graph nodes, the state file, per-type backlog metrics (textfile), and journal lines
 #   installs_to: /usr/local/libexec/homelabnext/hnx-intel-ingest
 #   exit:
 #     "0": walked every type to the end
@@ -31,14 +31,17 @@ set every single day forever (confirmed: unpaginated single-type pulls for
 script before pagination was added; even paginated, a `last`-based version
 of this script took ~40+ minutes on its very first run and would keep
 paying that cost daily). MISP's attribute `id` is a genuine immutable
-auto-increment primary key, so instead: page through each type sorted
-`id desc` and stop as soon as an id <= the last-seen state value is hit --
-only genuinely NEW attribute rows ever get fetched on subsequent runs.
+auto-increment primary key, so instead: a type's first walk reads all of it in
+`id asc` order, and every later walk reads `id desc` and stops as soon as an id
+<= the watermark is hit -- only new attribute rows are fetched on later runs.
+restSearch takes its order from the `order` parameter only (it ignores `sort` and
+`direction`, and without `order` answers oldest first), so each reply's order is
+checked and a wrong one fails the type.
 
 RESUMABILITY + CPU CAP + WATERMARK (LL-504, 2026-10-15). The id-desc +
 hit_known_territory shape above is correct for warm steady-state (next-day
 runs do one page per type and stop). It is NOT cheap when state.json has
-no entry for a type -- a cold walk pages id-desc through the entire table,
+no entry for a type -- a cold walk pages through the entire table,
 and MISP's restSearch translates `page=N, limit=1000` to a MariaDB
 `LIMIT 1000 OFFSET N*1000`, which rescans N*1000 rows per page. For the
 'domain' type (315k rows) that regresses to O(N^2) scan work and pins the
@@ -66,10 +69,12 @@ also where the STATE_FILE pattern itself is borrowed from.
 """
 
 import argparse
+import itertools
 import json
 import os
 import signal
 import ssl
+import stat
 import sys
 import time
 import urllib.error
@@ -80,18 +85,19 @@ from urllib.parse import urlparse
 
 # MISP attribute type -> Synapse node form. Anything not in this map is
 # skipped -- deliberately conservative, only types with an obvious 1:1
-# Synapse core-model form.
+# Synapse core-model form.  The order is the order of the walk: the small and short-lived types
+# first, so a run that stops at its time cap has not left them waiting behind the big hash types.
 TYPE_MAP = {
     "ip-src": "inet:ipv4",
     "ip-dst": "inet:ipv4",
     "domain": "inet:fqdn",
     "hostname": "inet:fqdn",
     "url": "inet:url",
+    "email-src": "inet:email",
+    "email-dst": "inet:email",
     "md5": "hash:md5",
     "sha1": "hash:sha1",
     "sha256": "hash:sha256",
-    "email-src": "inet:email",
-    "email-dst": "inet:email",
 }
 
 STATE_FILE = Path(
@@ -331,9 +337,18 @@ def http_json(url: str, headers: dict, body: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Fetch + Cortex ingest.
 # ---------------------------------------------------------------------------
-def fetch_page(misp_url: str, authkey: str, misp_type: str, page: int) -> list:
-    """Fetch ONE page of ONE type with the lean body. Returns the raw Attribute list
-    (empty when the page is past the end). restSearch per-type (not list of types) because
+def fetch_page(
+    misp_url: str,
+    authkey: str,
+    misp_type: str,
+    page: int,
+    *,
+    descending: bool,
+    limit: int | None = None,
+) -> list:
+    """Fetch ONE page of ONE type with the lean body, in attribute id order. Returns the raw
+    Attribute list (empty when the page is past the end), and raises when its ids are not
+    strictly in the order asked for. restSearch per-type (not list of types) because
     MISP's own controller 500s whenever `url` + any hash type share one `type` filter
     array (confirmed live) -- isolated per type is the sidestep."""
     headers = {
@@ -347,14 +362,22 @@ def fetch_page(misp_url: str, authkey: str, misp_type: str, page: int) -> list:
             "returnFormat": "json",
             "to_ids": 1,
             "type": misp_type,
-            "limit": PAGE_SIZE,
+            "limit": limit or PAGE_SIZE,
             "page": page,
-            "sort": "id",
-            "direction": "desc",
+            # `order` is the only ordering restSearch applies; `sort`/`direction` are ignored
+            "order": f"Attribute.id {'desc' if descending else 'asc'}",
         }
     )
     data = http_json(f"{misp_url}/attributes/restSearch", headers, body)
-    return data.get("response", {}).get("Attribute", [])
+    rows = data.get("response", {}).get("Attribute", [])
+    ids = [int(r["id"]) for r in rows]
+    for before, after in itertools.pairwise(ids):
+        if before == after or (before < after) == descending:
+            raise RuntimeError(
+                f"{misp_type}: asked for {body['order']}, but page {page} has id {before} "
+                f"followed by id {after}"
+            )
+    return rows
 
 
 def storm_quote(value: str) -> str:
@@ -493,9 +516,16 @@ def walk_type(
     cortex_ingest_fn=cortex_storm_ingest,
     save_state_fn=save_state,
 ) -> tuple[int, bool]:
-    """Walk one type id-desc, ingesting each page to Cortex immediately and checkpointing
-    after each successful page ingest. On restart, resume from the saved in_progress page.
-    Watermark advances only when the walk reaches known territory (end of fetch).
+    """Walk one type, ingesting each page to Cortex immediately and checkpointing after each
+    successful page ingest. On restart, resume from the saved in_progress page. A type's first
+    walk (watermark 0) goes oldest first over all of it; later walks go newest first down to the
+    watermark. The watermark advances only when a walk ends, to `newest_id`: the highest id the
+    first walk saw, or the highest id on a later walk's FIRST page (rows that arrive during that
+    walk are above it and are taken by the next one).
+
+    Pages are offsets, so a row deleted from the part already read moves unread rows back into
+    an earlier page. Before a page after the first is used, the one row in front of it is read:
+    if the walk has not covered that row's id, the walk steps back a page.
 
     The injected `fetch_page_fn` / `cortex_ingest_fn` / `save_state_fn` arguments are the
     seam the tests substitute to drive this against a fake MISP + a fake Cortex + an
@@ -506,7 +536,20 @@ def walk_type(
     in_progress = entry.get("in_progress") or {}
     page = int(in_progress.get("page") or 1)
     newest_id_seen = int(in_progress.get("newest_id") or watermark_id)
+    descending = watermark_id > 0
+    # The lowest id a newest-first walk has read (None: no page yet).  An oldest-first walk needs
+    # no second number: what it has read ends at newest_id.
+    low_id = in_progress.get("low_id")
+    if descending and low_id is None:
+        page = 1  # nothing to check a saved page against: read the walk again from its start
     total_this_type = 0
+
+    def checkpoint(next_page: int) -> None:
+        cursor = {"page": next_page, "newest_id": newest_id_seen}
+        if low_id is not None:
+            cursor["low_id"] = low_id
+        state[misp_type] = {"watermark_id": watermark_id, "in_progress": cursor}
+        save_state_fn(state)
 
     if page > 1:
         print(
@@ -517,11 +560,7 @@ def walk_type(
 
     while True:
         if shutdown_requested():
-            state[misp_type] = {
-                "watermark_id": watermark_id,
-                "in_progress": {"page": page, "newest_id": newest_id_seen},
-            }
-            save_state_fn(state)
+            checkpoint(page)
             why = "deadline" if (_deadline_t and time.monotonic() >= _deadline_t) else "signal"
             print(
                 f"[!] {misp_type}: paused on page {page} due to {why}; state saved for resume",
@@ -529,9 +568,30 @@ def walk_type(
             )
             return total_this_type, False
 
-        batch = fetch_page_fn(misp_url, misp_authkey, misp_type, page)
+        batch = fetch_page_fn(misp_url, misp_authkey, misp_type, page, descending=descending)
+        if page > 1:
+            # read after the page, so a deletion between the two reads is seen as well
+            front = fetch_page_fn(
+                misp_url,
+                misp_authkey,
+                misp_type,
+                (page - 1) * PAGE_SIZE,
+                descending=descending,
+                limit=1,
+            )
+            front_id = int(front[0]["id"]) if front else None
+            if front_id is None or (front_id < low_id if descending else front_id > newest_id_seen):
+                print(
+                    f"[.] {misp_type}: rows left the part already read; back to page {page - 1}",
+                    file=sys.stderr,
+                )
+                page -= 1
+                checkpoint(page)
+                continue
         if not batch:
             break
+        if descending and low_id is None:
+            newest_id_seen = max(watermark_id, int(batch[0]["id"]))
 
         pairs: list[tuple[str, str]] = []
         hit_known_territory = False
@@ -542,7 +602,8 @@ def walk_type(
                 break
             if attr.get("value"):
                 pairs.append((misp_type, attr["value"]))
-            newest_id_seen = max(newest_id_seen, attr_id)
+            if not descending:
+                newest_id_seen = max(newest_id_seen, attr_id)
 
         if pairs:
             batches = list(chunked(pairs, BATCH_SIZE))
@@ -577,11 +638,10 @@ def walk_type(
             total_this_type += len(pairs)
 
         # Intra-type checkpoint: next invocation resumes at page+1 if we die here.
-        state[misp_type] = {
-            "watermark_id": watermark_id,
-            "in_progress": {"page": page + 1, "newest_id": newest_id_seen},
-        }
-        save_state_fn(state)
+        if descending:
+            lowest = int(batch[-1]["id"])
+            low_id = lowest if low_id is None else min(low_id, lowest)
+        checkpoint(page + 1)
 
         if hit_known_territory or len(batch) < PAGE_SIZE:
             break
@@ -597,6 +657,106 @@ def walk_type(
 
 
 # ---------------------------------------------------------------------------
+# Backlog metrics: a walk that ends green while rows pile up above its watermark must show.
+# ---------------------------------------------------------------------------
+def newest_id(misp_url: str, authkey: str, misp_type: str) -> int:
+    """The platform's highest attribute id of the type (0 when it has none): one call, one row."""
+    rows = fetch_page(misp_url, authkey, misp_type, 1, descending=True, limit=1)
+    return int(rows[0]["id"]) if rows else 0
+
+
+def backlog_update(
+    previous: dict, state: dict, newest: dict, rows: dict, finished: set, now: int
+) -> dict:
+    """Per type: what this run knows.  ``behind_runs`` counts finished walks in a row that left
+    the platform's newest id (asked before the walk) above the watermark; a run that did not
+    finish the type's walk leaves the count alone, and an unfinished walk resets it."""
+    out: dict = {}
+    for t in TYPE_MAP:
+        entry = state.get(t) or {}
+        before = previous.get(t) or {}
+        unfinished = bool(entry.get("in_progress"))
+        rec = {
+            "watermark_id": int(entry.get("watermark_id") or 0),
+            "unfinished": unfinished,
+            "unfinished_since": (before.get("unfinished_since") or now) if unfinished else None,
+            "behind_runs": int(before.get("behind_runs") or 0),
+            "newest_id": newest.get(t),
+            "rows": rows.get(t),
+        }
+        if unfinished:
+            rec["behind_runs"] = 0
+        elif t in finished and t in newest:
+            rec["behind_runs"] = rec["behind_runs"] + 1 if newest[t] > rec["watermark_id"] else 0
+        out[t] = rec
+    return out
+
+
+_GAUGES = (
+    ("rows_last_run", "rows", "Attribute rows taken by the last run."),
+    ("watermark_id", "watermark_id", "Every attribute up to this id is taken."),
+    ("newest_id", "newest_id", "The platform's highest attribute id, asked before the walk."),
+    ("walk_unfinished", "unfinished", "1: a walk is stopped part way."),
+    (
+        "walk_unfinished_since_timestamp_seconds",
+        "unfinished_since",
+        "End of the first run that left the present walk unfinished.",
+    ),
+    ("behind_runs", "behind_runs", "Finished walks in a row that left newer rows behind."),
+)
+
+
+def metrics_text(backlog: dict) -> str:
+    lines = []
+    for name, key, text in _GAUGES:
+        metric = f"hnx_intel_ingest_{name}"
+        lines += [f"# HELP {metric} {text}", f"# TYPE {metric} gauge"]
+        # a value the run does not know has no series
+        lines += [
+            f'{metric}{{type="{t}"}} {int(r[key])}'
+            for t, r in backlog.items()
+            if r[key] is not None
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def write_backlog(state: dict, newest: dict, rows: dict, finished: set) -> None:
+    path = STATE_FILE.with_name("backlog.json")
+    try:
+        previous = json.loads(path.read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        previous = {}  # only the two counters are carried over, and they start again
+    backlog = backlog_update(previous, state, newest, rows, finished, int(time.time()))
+    for target, content in (
+        (path, json.dumps(backlog, indent=2, sort_keys=True)),
+        (STATE_FILE.with_name("metrics.prom"), metrics_text(backlog)),
+    ):
+        tmp = target.with_name(target.name + ".tmp")
+        tmp.write_text(content)
+        tmp.replace(target)
+
+
+def publish_metrics(destination: Path) -> int:
+    """Copy the last run's metrics into the host exporter's textfile directory.  The unit runs
+    this step privileged (the job's account cannot write there), so the source, which that
+    account can replace, is opened without following a link and must be a plain file."""
+    try:
+        fd = os.open(STATE_FILE.with_name("metrics.prom"), os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return 0  # no run has finished yet
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise RuntimeError("the metrics file is not a plain file")
+        data = source.read(1024 * 1024)
+    tmp = destination.with_name(destination.name + ".tmp")
+    tmp.write_bytes(data)
+    tmp.chmod(0o644)
+    tmp.replace(destination)
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Entrypoint.
 # ---------------------------------------------------------------------------
 def main(argv: list | None = None) -> int:
@@ -607,7 +767,14 @@ def main(argv: list | None = None) -> int:
         action="store_true",
         help="Discard existing state.json and walk every type from id=0. Default is incremental.",
     )
+    parser.add_argument(
+        "--publish-metrics",
+        metavar="FILE",
+        help="Only copy the last run's metrics to FILE (the exporter's textfile) and exit.",
+    )
     args = parser.parse_args(argv)
+    if args.publish_metrics:
+        return publish_metrics(Path(args.publish_metrics))
 
     misp_url = os.environ["INGEST_SOURCE_URL"]
     misp_authkey = os.environ["INGEST_SOURCE_KEY"]
@@ -631,6 +798,19 @@ def main(argv: list | None = None) -> int:
     failed_type = None
     bailed_early = False
     t_start = time.monotonic()
+    newest: dict[str, int] = {}
+    rows = dict.fromkeys(TYPE_MAP, 0)
+    finished: set[str] = set()
+
+    # asked before any walk, so a healthy walk always ends at or above it
+    for misp_type in TYPE_MAP:
+        if shutdown_requested():
+            break
+        try:
+            newest[misp_type] = newest_id(misp_url, misp_authkey, misp_type)
+        except Exception as e:
+            print(f"[!] {misp_type}: {e}", file=sys.stderr)
+            failed_type = failed_type or misp_type
 
     for misp_type in TYPE_MAP:
         if shutdown_requested():
@@ -647,6 +827,9 @@ def main(argv: list | None = None) -> int:
                 state,
             )
             total += n
+            rows[misp_type] = n
+            if complete:
+                finished.add(misp_type)
             if n:
                 print(
                     f"[+] {misp_type}: ingested {n} node(s), watermark -> {state[misp_type]['watermark_id']}"
@@ -658,8 +841,10 @@ def main(argv: list | None = None) -> int:
             # Keep going on remaining types -- same blast-radius discipline as LL-059.
             print(f"[!] {misp_type}: {e}", file=sys.stderr)
             failed_type = failed_type or misp_type
+            del rows[misp_type]  # not known for a walk that failed part way
             continue
 
+    write_backlog(state, newest, rows, finished)
     duration = time.monotonic() - t_start
     if bailed_early:
         print(

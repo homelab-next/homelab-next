@@ -642,6 +642,28 @@ tests:
       - eval_time: 10m
         alertname: UpsUnreadable
         exp_alerts: []
+  - name: an ingest type behind for two finished runs fires, one behind for one does not
+    interval: 1m
+    input_series:
+      - {series: 'hnx_intel_ingest_behind_runs{instance="a", type="ip-dst"}', values: '2x10'}
+      - {series: 'hnx_intel_ingest_behind_runs{instance="a", type="url"}', values: '1x10'}
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: IntelIngestBehind
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, type: ip-dst}
+            exp_annotations: {summary: "a indicator ingest of ip-dst: its last 2 finished runs left newer rows behind the watermark"}
+  - name: a walk unfinished for over 14 days fires, a younger one does not
+    interval: 1h
+    input_series:
+      - {series: 'hnx_intel_ingest_walk_unfinished_since_timestamp_seconds{instance="a", type="sha256"}', values: '0x400'}
+      - {series: 'hnx_intel_ingest_walk_unfinished_since_timestamp_seconds{instance="a", type="sha1"}', values: '864000x400'}
+    alert_rule_test:
+      - eval_time: 15d
+        alertname: IntelIngestWalkUnfinished
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, type: sha256}
+            exp_annotations: {summary: "a indicator ingest of sha256: one walk has been unfinished for over 14 days"}
   - name: a reboot pending for over the window fires, a cleared one does not, and a host that flipped back to 0 recently does not
     interval: 1m
     input_series:

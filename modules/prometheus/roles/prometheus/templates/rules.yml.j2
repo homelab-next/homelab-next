@@ -258,6 +258,26 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} SIEM alert delivery is not measured (no siem_alert_outbox_files series): a stall would be silent; check the SIEM guest's liveness timer and its textfile"
 {% endraw %}
+  # Threat-intel ingest backlog (module intel-ingest, textfile metrics hnx_intel_ingest_*): the job can end
+  # green while rows wait. A host without the job exposes none of these.
+  - name: hnx-intel-ingest
+    rules:
+      - alert: IntelIngestBehind
+        expr: hnx_intel_ingest_behind_runs >= 2
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} indicator ingest of {{ $labels.type }}: its last {{ $value }} finished runs left newer rows behind the watermark"
+{% endraw %}
+      - alert: IntelIngestWalkUnfinished
+        expr: time() - hnx_intel_ingest_walk_unfinished_since_timestamp_seconds > 14 * 86400
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} indicator ingest of {{ $labels.type }}: one walk has been unfinished for over 14 days"
+{% endraw %}
   # Hardware (README "Hardware alerts"): the host exporter's own temperature sensors, and the families the
   # hardware-metrics control writes (pools, the board's sensors and event log, GPUs, the hypervisor's guests).
   # A host without a family exposes nothing of it, so the rule never fires there.

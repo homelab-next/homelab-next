@@ -50,6 +50,7 @@ def pv(tmp_path: Path, **kw) -> dict:
         "config_dir": str(tmp_path / "etc"),
         "data_root": str(tmp_path / "data"),
         "bin_dir": str(tmp_path / "bin"),
+        "textfile_dir": str(tmp_path / "textfile"),
         "unit_dir": str(tmp_path / "units"),
         "last_run_dir": str(tmp_path / "last-run"),
         "last_run_group": GROUP,
@@ -107,6 +108,11 @@ def test_main_installs_the_job_with_no_secret_in_any_world_readable_file(first):
     assert "NoNewPrivileges=yes" in service and "CapabilityBoundingSet=\n" in service
     assert f"ReadWritePaths={tmp_path}/data/state" in service
     assert f"EnvironmentFile={logins}" in service
+    publish = (
+        "ExecStopPost=+/usr/local/libexec/homelabnext/hnx-intel-ingest --publish-metrics "
+        f"{tmp_path}/textfile/hnx_intel_ingest.prom"
+    )
+    assert publish in service and (tmp_path / "textfile").is_dir()
     timer = (tmp_path / "units" / "hnx-ingest.timer").read_text()
     assert "OnCalendar=*-*-* 13:00:00 UTC" in timer and "Persistent=true" in timer
     assert "OnBootSec=" not in timer and "OnUnitActiveSec=" not in timer

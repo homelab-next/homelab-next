@@ -4,7 +4,8 @@ network connection.
 
 It reads attributes and nothing else: one search path, no method that adds, edits or reports a
 sighting back.  The request is the lean body the ingest uses (every join and extra fetch off, only
-type, value and id wanted), one type per call, newest id first.  The key comes from an owner-only
+type, value and id wanted), one type per call, newest id first (asked with ``order``; restSearch
+ignores ``sort`` and ``direction``, so each page's order is checked).  The key comes from an owner-only
 file and never appears in an error text; the platform is reached over verified https, no redirect
 followed, no proxy.
 
@@ -15,6 +16,7 @@ recorded anywhere in this repository), so :meth:`IntelReader.page` always return
 
 from __future__ import annotations
 
+import itertools
 import json
 import urllib.error
 import urllib.request
@@ -84,8 +86,7 @@ class IntelReader:
             "type": type_,
             "limit": limit,
             "page": page,
-            "sort": "id",
-            "direction": "desc",
+            "order": "Attribute.id desc",
         }
         req = urllib.request.Request(
             self._url,
@@ -123,4 +124,10 @@ class IntelReader:
                 out.append(Attribute(int(r["id"]), str(r["type"]), str(r["value"]), None))
             except (KeyError, TypeError, ValueError):
                 raise IntelError("an attribute in the reply lacks an id, type or value") from None
+        for before, after in itertools.pairwise(out):
+            if before.id <= after.id:
+                raise IntelError(
+                    f"{type_}: asked for Attribute.id desc, but page {page} has id {before.id} "
+                    f"followed by id {after.id}"
+                )
         return out

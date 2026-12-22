@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The threat-intel -> graph-store indicator ingest as one module role (modules/intel-ingest): a
 # stdlib script and a daily timer. It pulls the actionable indicators (to_ids attributes) of the
-# threat-intel platform per type, id-descending and page by page, and writes them as graph nodes
+# threat-intel platform per type, by attribute id and page by page, and writes them as graph nodes
 # tagged by their source; its state is a per-type watermark plus an in-progress page checkpoint,
 # written atomically after every page, so a run that is stopped (the wall-clock cap, a signal, a
 # restart of either service) resumes where it stopped instead of re-paging a 41-million-row table.
@@ -38,6 +38,9 @@ intel_ingest_graph_ca_ref: secret:intel-ingest/graph-ca
 # run resumes
 intel_ingest_oncalendar: "*-*-* 13:00:00 UTC"
 intel_ingest_max_runtime_s: 7200
+# the host exporter's textfile directory for the per-type backlog gauges (empty: none); the guest's
+# exporter reads it when the site sets node_exporter_textfile_dir to the same directory
+intel_ingest_textfile_dir: /var/lib/homelabnext-textfile
 # an existing walk state (the old lab's state.json, or an export's) installed ONLY when the state
 # directory holds none: create-only, never replaces a live state. It must be this module's form.
 intel_ingest_state_seed_file: ""

@@ -22,6 +22,10 @@ TimeoutStopSec=5min
 SuccessExitStatus=2
 Nice=10
 ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ intel_ingest_last_run_dir }} --group {{ intel_ingest_last_run_group }} --job timer:intel_ingest/intel-ingest --unit %n --calendar "{{ intel_ingest_oncalendar }}" --delay 0
+{% if intel_ingest_textfile_dir | length > 0 %}
+# the backlog gauges, into the host exporter's textfile directory (privileged: the job's account cannot write there)
+ExecStopPost=+/usr/local/libexec/homelabnext/hnx-intel-ingest --publish-metrics {{ intel_ingest_textfile_dir }}/hnx_intel_ingest.prom
+{% endif %}
 {% if hnx_module_slice | default('') %}
 Slice={{ hnx_module_slice }}
 {% endif %}
