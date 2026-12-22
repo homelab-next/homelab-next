@@ -82,7 +82,7 @@
                 "account": {"type": "string", "minLength": 1, "maxLength": 256}
               },
               "additionalProperties": false,
-              "description": "Where the record is in the source, for a person to find it again. Shown to people; never used to route, which goes by the detection id. The intake's dedup also tells rules apart by it."
+              "description": "Where the record is in the source, for a person to find it again. Shown to people; never used to route or to deduplicate, which go by the detection id."
             },
             "evidence_table": {
               "$ref": "https://schemas.example.internal/homelabnext/ids/logical-id/1.0#/$defs/table_id"
