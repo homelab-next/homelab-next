@@ -18,7 +18,7 @@ argument_specs:
         default: []
       update_relay_plain_url_max:
         type: int
-        description: The longest URL, in characters, a plain_http_only client may ask for (64 to 4096).
+        description: The longest URL, in characters, a plain_http_only client may ask for, counted after percent-decoding (64 to 4096).
         default: 512
       update_relay_image:
         type: str

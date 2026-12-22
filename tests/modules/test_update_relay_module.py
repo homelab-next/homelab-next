@@ -241,6 +241,8 @@ PLAIN = [
     {"name": "alpha", "address": A, "domains": ["deb.example.com"], "plain_http_only": True},
 ]
 _PLAIN_DENIES = [
+    # first, and by name only: the private-destination rule below makes Squid resolve the name, and a lookup carries data out
+    "http_access deny client-alpha-src !client-alpha-dst",
     "http_access deny client-alpha-src update_relay_connect",
     "http_access deny client-alpha-src !update_relay_get_head",
     "http_access deny client-alpha-src update_relay_long_url",
@@ -254,8 +256,9 @@ def test_a_plain_http_client_is_denied_before_any_allow_and_its_neighbour_keeps_
     assert _render(tmp_path, PLAIN).returncode == 0
     lines = _lines((tmp_path / "squid.conf").read_text())
     rules = [ln for ln in lines if ln.startswith("http_access")]
-    first_allow = min(i for i, ln in enumerate(rules) if " allow " in ln)
-    assert rules[first_allow - len(_PLAIN_DENIES) : first_allow] == _PLAIN_DENIES
+    resolves = rules.index("http_access deny update_relay_private_dst")
+    assert rules[resolves - len(_PLAIN_DENIES) : resolves] == _PLAIN_DENIES
+    assert rules[resolves - len(_PLAIN_DENIES) - 1] == "http_access deny update_relay_ip_literal"
     assert not [ln for ln in rules if "deny client-beta" in ln]
     assert "http_access allow client-beta-src client-beta-dst" in rules
     assert "acl update_relay_get_head method GET HEAD" in lines

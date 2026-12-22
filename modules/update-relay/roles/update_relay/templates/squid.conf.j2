@@ -65,7 +65,9 @@ acl client-{{ c.name }}-dst dstdomain {{ d }}
 {% set plain = update_relay_clients | selectattr('plain_http_only', 'defined') | selectattr('plain_http_only') | sort(attribute='name') %}
 {% if plain %}
 # clients held to plain http (plain_http_only): a CONNECT tunnel carries what the relay cannot read, so it is refused; a request may
-# only read (GET, HEAD), carries no body and has a short URL
+# only read (GET, HEAD), carries no body and has a short URL. Their rules stand before the private-destination rule, which makes Squid
+# resolve the name: an unlisted name is refused first, without a lookup (a lookup of a chosen name carries data out). The URL length is
+# counted after percent-decoding.
 acl update_relay_get_head method GET HEAD
 acl update_relay_long_url url_regex ^.{{ '{' }}{{ update_relay_plain_url_max | int + 1 }}{{ '}' }}
 acl update_relay_has_body req_header Content-Length ^0*[1-9]
@@ -79,14 +81,15 @@ http_access deny update_relay_connect !update_relay_port_443
 http_access deny !update_relay_connect !update_relay_port_80
 http_access deny !update_relay_connect !update_relay_plain_http
 http_access deny update_relay_ip_literal
-http_access deny update_relay_private_dst
 {% for c in plain %}
+http_access deny client-{{ c.name }}-src !client-{{ c.name }}-dst
 http_access deny client-{{ c.name }}-src update_relay_connect
 http_access deny client-{{ c.name }}-src !update_relay_get_head
 http_access deny client-{{ c.name }}-src update_relay_long_url
 http_access deny client-{{ c.name }}-src update_relay_has_body
 http_access deny client-{{ c.name }}-src update_relay_chunked
 {% endfor %}
+http_access deny update_relay_private_dst
 {% for c in update_relay_clients | sort(attribute='name') %}
 http_access allow client-{{ c.name }}-src client-{{ c.name }}-dst
 {% endfor %}
