@@ -20,14 +20,20 @@
 from __future__ import annotations
 
 import copy
+import http.client
+import http.server
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
+import jinja2
 import pytest
 import yaml
 
@@ -277,24 +283,44 @@ def test_without_a_strip_the_spoof_check_fails(monkeypatch, dropped):
 
 
 # ----------------------------------------------------------------------------- the Caddyfile
+# documentation addresses: a proxy, the client it names, and an address a client forges
+PROXY = "192.0.2.1"  # no-raw-endpoint: allow a documentation-range proxy
+CLIENT = "203.0.113.7"  # no-raw-endpoint: allow a documentation-range client
+FORGED = "198.51.100.9"  # no-raw-endpoint: allow a documentation-range forged entry
 
 
-def _role_caddyfile() -> str:
+def _role_vars(**over) -> dict:
     role = MODULE / "roles" / "caddy"
     v = {**ld.load_yaml(role / "defaults" / "main.yml"), **ld.load_yaml(role / "vars" / "main.yml")}
-    v["caddy_logical_id"] = "edge"
+    v.update(caddy_logical_id="edge", **over)
+    # the one Jinja expression among them, rendered as Ansible does
+    block = jinja2.Environment().from_string(v["caddy_trusted_proxies_block"]).render(v)
+    v["caddy_trusted_proxies_block"] = block
+    return v
+
+
+def _role_caddyfile(**over) -> str:
+    role = MODULE / "roles" / "caddy"
+    v = _role_vars(**over)
     text = (role / "templates" / "Caddyfile.j2").read_text()
     assert "{%" not in text  # plain substitutions only, so no Jinja is needed to render it here
     return re.sub(r"\{\{ ([a-z_]+) \}\}", lambda m: str(v[m[1]]), text)
 
 
-def test_caddy_adapts_the_role_caddyfile_with_the_generated_sites(tmp_path):
+@pytest.mark.parametrize("trusted", [[], [f"{PROXY}/32"]], ids=["default", "trusted-proxy"])
+def test_caddy_adapts_the_role_caddyfile_with_the_generated_sites(tmp_path, trusted):
     binary = caddy_binary()
     files = generate(
         load_registry(TWO_LAB), ["caddy"], {"edge_hosts": ["edge-01", "core-01", "idp-01"]}
     )
     sites = files["caddy"]["caddy/sites.caddy"]
-    (tmp_path / "Caddyfile").write_text(_role_caddyfile())
+    over = {"caddy_trusted_proxies": trusted, "caddy_client_ip_header": "Cf-Connecting-Ip"}
+    if trusted:  # what tasks/render.yml does to the sites then
+        v = _role_vars(**over)
+        sites = re.sub(
+            v["caddy_site_log_pattern"], lambda _: v["caddy_site_forwarded_strip"], sites
+        )
+    (tmp_path / "Caddyfile").write_text(_role_caddyfile(**over))
     (tmp_path / "sites.caddy").write_text(sites)
     r = subprocess.run(
         [binary, "adapt", "--config", str(tmp_path / "Caddyfile"), "--adapter", "caddyfile"],
@@ -313,6 +339,14 @@ def test_caddy_adapts_the_role_caddyfile_with_the_generated_sites(tmp_path):
     assert https["automatic_https"] == {"disable_certificates": True, "disable_redirects": True}
     assert https["tls_connection_policies"] == [{"certificate_selection": {"any_tag": ["cert0"]}}]
     assert https["protocols"] == ["h1", "h2"]
+    # nothing decides on the address a header names
+    assert '"client_ip"' not in json.dumps(https["routes"])
+    if trusted:
+        assert https["trusted_proxies"] == {"source": "static", "ranges": trusted}
+        assert https["trusted_proxies_strict"] == 1
+        assert https["client_ip_headers"] == ["Cf-Connecting-Ip"]
+    else:
+        assert not {"trusted_proxies", "trusted_proxies_strict", "client_ip_headers"} & set(https)
     hosts = [h for r_ in https["routes"] for m in r_.get("match", []) for h in m.get("host", [])]
     assert sorted(hosts) == ["hub.example.internal", "sso.example.internal"]
     for route in https["routes"]:
@@ -338,6 +372,75 @@ def test_caddy_adapts_the_role_caddyfile_with_the_generated_sites(tmp_path):
         "request>uri"
     ]["actions"]
     assert enc["fields"]["request>headers>Cookie"]["filter"] == "replace"
+
+
+@pytest.mark.parametrize("trusted", [True, False], ids=["from-the-proxy", "from-anyone-else"])
+def test_only_a_trusted_peer_names_the_client_and_upstreams_get_the_same_headers(tmp_path, trusted):
+    """The role's own `servers` lines and header strip on the real binary, on loopback: the log's
+    client_ip is Cf-Connecting-Ip only when the direct peer is trusted (else the spoofed headers
+    are ignored), remote_ip stays the peer, and the upstream sees no client-chosen X-Forwarded-*."""
+    binary = caddy_binary()
+    seen: list[dict] = []
+
+    class Upstream(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append({k.lower(): v for k, v in self.headers.items()})
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    upstream = http.server.HTTPServer((LOOPBACK, 0), Upstream)
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    with socket.socket() as s:
+        s.bind((LOOPBACK, 0))
+        port = s.getsockname()[1]
+    # the client connects from loopback: trusted itself, or only a documentation address is
+    proxy = f"{LOOPBACK}/32" if trusted else f"{PROXY}/32"
+    v = _role_vars(caddy_trusted_proxies=[proxy], caddy_client_ip_header="Cf-Connecting-Ip")
+    log = tmp_path / "access.log"
+    (tmp_path / "Caddyfile").write_text(
+        "{\n\tadmin off\n\tauto_https off\n\tpersist_config off\n"
+        "\tservers {\n\t\tprotocols h1" + v["caddy_trusted_proxies_block"] + "\n\t}\n}\n"
+        f"http://:{port} {{\n\tbind {LOOPBACK}\n{v['caddy_site_forwarded_strip']}"
+        f"\treverse_proxy {LOOPBACK}:{upstream.server_port}\n"
+        f"\tlog {{\n\t\toutput file {log}\n\t}}\n}}\n"
+    )
+    headers = {
+        "Cf-Connecting-Ip": CLIENT,
+        "X-Forwarded-For": f"{FORGED}, {CLIENT}",
+        "X-Forwarded-Host": "evil.example.test",
+        "X-Forwarded-Proto": "gopher",
+    }
+    proc = subprocess.Popen(
+        [binary, "run", "--config", str(tmp_path / "Caddyfile"), "--adapter", "caddyfile"],
+        env={"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path)},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        for _ in range(100):
+            try:
+                c = http.client.HTTPConnection(LOOPBACK, port, timeout=5)
+                c.request("GET", "/", headers=headers)
+                assert c.getresponse().status == 204
+                break
+            except ConnectionRefusedError:
+                assert proc.poll() is None, "caddy stopped"
+                time.sleep(0.1)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+        upstream.shutdown()
+        upstream.server_close()
+    (line,) = [json.loads(x) for x in log.read_text().splitlines()]
+    assert line["request"]["remote_ip"] == LOOPBACK
+    assert line["request"]["client_ip"] == (CLIENT if trusted else LOOPBACK)
+    (got,) = seen
+    assert got["x-forwarded-for"] == LOOPBACK
+    assert got["x-forwarded-host"] == f"{LOOPBACK}:{port}"
+    assert got["x-forwarded-proto"] == "http"
 
 
 # ----------------------------------------------------------------------------- lint

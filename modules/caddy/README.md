@@ -85,6 +85,47 @@ Data root `caddy_data_root` (`/var/lib/hnx-modules/caddy`, `root:<caddy_gid>` 07
 (lego's account, key and certificates; root, 0700), `acme-env/` (the DNS token; root, 0700),
 `export/`.
 
+## A proxy in front of the edge (off by default)
+
+A tunnel connector on the edge host reaches the edge as the gateway of the edge's compose network,
+so that is all the access log says of the caller. Two variables fix it:
+
+```yaml
+caddy_trusted_proxies: ["<gateway>/32"]  # the proxy's address as the edge sees it
+caddy_client_ip_header: Cf-Connecting-Ip  # the header it puts the client in
+```
+
+They add `trusted_proxies static`, `trusted_proxies_strict` and `client_ip_headers` to the global
+`servers` options. Entries are addresses or networks, IPv4 /24 or IPv6 /64 or narrower, never the
+all-zero address. In the access log `request.remote_ip` stays the direct peer and
+`request.client_ip` (what the log pipeline takes) is the client.
+
+**Finding the address.** On the edge host,
+`docker network inspect caddy_default -f '{{(index .IPAM.Config 0).Gateway}}'`, and it must equal
+`request.remote_ip` of a request known to have come through the tunnel. Trust it as a /32. Docker
+may give a recreated network another subnet: the log then shows the gateway again, so re-check.
+
+**Check first** that a request from the local network is logged with the caller's own address as
+`remote_ip`. If it shows the gateway (a proxy or NAT in the way of the published port), do not
+set this: every such client would be trusted.
+
+- **Who can use the trust**: every process and container on the edge host that reaches the
+  published port from that address, not only the connector. Any of them can choose the logged
+  `client_ip`; `remote_ip` still shows the gateway.
+- **Spoofed headers from anyone else** (a client of the local network) are ignored: `client_ip` is
+  its own address. The header must be one the proxy always overwrites (Cloudflare does so for
+  `Cf-Connecting-Ip`) or appends to (`X-Forwarded-For`, read from the right), never one it passes
+  through unchanged. With `X-Forwarded-For`, keep the trusted list to the proxy's own address: a
+  caller inside a wider range is skipped, and an address it forged further left is logged instead.
+- **Nothing that decides changes.** The role and the generator write no `client_ip` or
+  `remote_ip` matcher and no rate limit; one that limits a site to the local network must use
+  `remote_ip`. The auth proxy still gets `X-Real-IP` = the direct peer.
+- **Upstreams get the same headers as without the setting.** Caddy would pass a trusted proxy's
+  `X-Forwarded-For`, `-Host` and `-Proto` on, and the first `X-Forwarded-For` entries are the
+  client's choice, so each site deletes the three first: upstreams see the direct peer (and
+  through a tunnel still the gateway). `Cf-Connecting-Ip` passes through as it always has; no
+  upstream may trust it.
+
 ## What `caddy_auth_proxy` does
 
 oauth2-proxy as the forward-auth check and the sign-in only: no upstream (`static://202`),
@@ -251,8 +292,8 @@ HNX_CADDY=$PWD/caddy hnx conform --root <homelab-next checkout> run edge \
 ```
 
 Findings: `forwarded-for-appended` (SHOULD) fails by design. Caddy trusts a client's
-`X-Forwarded-For` only from a configured `trusted_proxies` (the edge has none, it is the first
-proxy), so it replaces the header with the connection's address rather than appending to it.
+`X-Forwarded-For` only from a configured `trusted_proxies` (the edge has none by default, it is
+the first proxy, and with one its sites drop the header first), so it replaces the header with the connection's address rather than appending to it.
 Every MUST passes, and a strip removed from the configuration fails `spoofed-identity-header-stripped`
 (the module's test holds that).
 
@@ -301,7 +342,8 @@ Every MUST passes, and a strip removed from the configuration fails `spoofed-ide
   `state`, `id_token` and `session_state`. The host's SIEM agent reads the file (one marked localfile
   block in its configuration, added only when the agent is installed, as the IDS and zeek modules do);
   the manager's `archives.json` carries each line to the log pipeline, whose `http_activity` mapping
-  takes the client (`request.client_ip`), the site (`request.host`), the method, `request.uri`, the
+  takes the client (`request.client_ip`; `request.remote_ip`, the direct peer, is kept beside it,
+  and the two differ only behind a [trusted proxy](#a-proxy-in-front-of-the-edge-off-by-default)), the site (`request.host`), the method, `request.uri`, the
   status and the bytes sent. The default logger no longer carries access lines, only warnings and errors.
 - **The suite does not prove** the auth proxy's 403 for a signed-in user outside a site's allowed
   groups (the contract has no such check); the generator's tests pin the `allowed_groups`
