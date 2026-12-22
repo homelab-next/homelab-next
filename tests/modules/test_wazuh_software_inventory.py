@@ -10,6 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import yaml
+
 SCRIPT = (
     Path(__file__).resolve().parents[2] / "modules/wazuh/roles/wazuh/files/hnx_wazuh_software.py"
 )
@@ -96,6 +98,33 @@ def test_a_manager_that_cannot_be_read_keeps_the_old_file(tmp_path: Path, monkey
     assert sw.main(args) == 0
     assert "siem_browser_extension_info{" in out.read_text()
     assert sw.main([*args, "--agent", "gone"]) == 1
+
+
+def test_a_changed_product_filter_removes_the_old_metrics_before_the_new_run() -> None:
+    role = SCRIPT.parents[1]
+    unit = (role / "templates/hnx-wazuh-software.service.j2").read_text()
+    out = "{{ wazuh_textfile_dir }}/siem_software.prom"
+    # the filter is part of the unit, so a changed list is a changed unit
+    assert "wazuh_software_inventory_products" in unit and f"--out {out} " in unit
+    block = next(
+        t["block"]
+        for t in yaml.safe_load((role / "tasks/software.yml").read_text())
+        if t["name"] == "Install the software inventory writer and its units"
+    )
+    remove = [
+        i
+        for i, t in enumerate(block)
+        if t.get("ansible.builtin.file", {}) == {"path": out, "state": "absent"}
+    ]
+    start = [
+        i
+        for i, t in enumerate(block)
+        if "hnx-wazuh-software.service" in t.get("ansible.builtin.command", {}).get("argv", [])
+    ]
+    assert len(remove) == 1 and len(start) == 1 and remove[0] < start[0]
+    for changed in ("wazuh_software_units", "wazuh_software_writer"):
+        assert f"{changed} is changed" in block[remove[0]]["when"]
+        assert changed in [t.get("register") for t in block[: remove[0]]]
 
 
 def test_an_agent_with_only_an_operating_system_was_not_measured() -> None:
