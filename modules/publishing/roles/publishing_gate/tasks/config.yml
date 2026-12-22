@@ -8,3 +8,34 @@
     owner: "{{ publishing_gate_root_owner }}"
     group: "{{ publishing_gate_root_owner }}"
     mode: "0644"
+
+# The run's counts for the node exporter (homelabnext.publishing.metrics).  The file exists before the
+# first run so that the link never dangles (the exporter reports a dangling one as a scrape error).  The
+# exporter's directory is shared: it is created when absent and otherwise left as it is.
+- name: The run's textfile and its link in the exporter's directory
+  when: publishing_gate_textfile_dir != ''
+  block:
+    - name: The run's own directory for it
+      ansible.builtin.file:
+        path: "{{ publishing_gate_metrics_dir }}"
+        state: directory
+        owner: "{{ publishing_gate_user }}"
+        group: "{{ publishing_gate_group }}"
+        mode: "0755"
+    - name: The run's textfile exists (the run replaces it)
+      ansible.builtin.copy:
+        content: ""
+        dest: "{{ publishing_gate_metrics_file }}"
+        owner: "{{ publishing_gate_user }}"
+        group: "{{ publishing_gate_group }}"
+        mode: "0644"
+        force: false
+    - name: The exporter's textfile directory exists
+      ansible.builtin.file:
+        path: "{{ publishing_gate_textfile_dir }}"
+        state: directory
+    - name: The link the exporter reads
+      ansible.builtin.file:
+        src: "{{ publishing_gate_metrics_file }}"
+        dest: "{{ publishing_gate_textfile_link }}"
+        state: link

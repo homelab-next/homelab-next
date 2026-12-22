@@ -13,4 +13,5 @@
   read_write_paths:
     - /var/lib/hnx-modules/publishing/state
     - /var/lib/hnx-modules/publishing/staging
+    - /var/lib/hnx-modules/publishing/metrics
   pages_directly: false

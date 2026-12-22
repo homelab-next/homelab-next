@@ -56,11 +56,33 @@ unknown file type, a non-UTF-8 text file) blocks. For each item:
    by the loader and the role. The deny-list, TLP and secret shapes cannot be named there.
 
 A blocked item is **refused and logged**: `state/gate.jsonl` records the rule and the file, never the text
-that matched. The run exits 1 and pages once through the notify pair (`Publishing: an item was blocked by the
+that matched. The run exits 3 (below) and, where a notify URL is set, pages once through the notify pair (`Publishing: an item was blocked by the
 gate` / `Publishing: the gate passes every item again`), state-diffed, never per run.
 
 A read from the object store (GET, HEAD) that the network or the server (429, 5xx) failed is asked again
 after 2, 5 and 10 s; a write is never repeated. Once a run has lost 180 s to failed reads it stops asking again.
+
+### Exit codes and counts
+
+| exit | meaning |
+|---|---|
+| 0 | nothing refused, nothing failed |
+| 1 | a technical failure (the store, the deploy, an unreadable source), with or without a refusal |
+| 2 | the configuration cannot be used |
+| 3 | the gate refused an item and nothing failed: a decision for whoever repairs it, not a fault |
+
+The unit fails on 1, 2 and 3. Each run that reaches its report (except one by hand with `--mode`) also
+writes `metrics/publishing.prom`, linked into the node exporter's textfile directory
+(`publishing_gate_textfile_dir`, empty turns it off). Numbers and gate rule names only:
+
+| metric | |
+|---|---|
+| `hnx_publishing_last_run_timestamp_seconds` | the last run; its age shows a run that dies before its report |
+| `hnx_publishing_last_success_timestamp_seconds` | the last run without a technical failure; 0: none yet |
+| `hnx_publishing_refusing_since_timestamp_seconds` | since when every run has had a refused item; 0: none. A new build that replaces a refused one and is refused too does not restart it, and a failed run does not end it |
+| `hnx_publishing_items_refused`, `..._by_rule{rule}` | items refused in the last run, in all and by rule |
+| `hnx_publishing_items_failed` | items or sources that failed for a technical reason |
+| `hnx_publishing_notice_send_failed`, `..._failures_total` | a notice could not be sent |
 
 ## What the gate reads, and what it is
 
@@ -301,7 +323,7 @@ Start the lab in `stage`; move to `dry-run` to compare the computed feed with th
 
 ### Shadow pass criteria (the `stage` window)
 
-* every scheduled run ends with exit code 0 or a **blocked** item that is understood (a blocked item is the gate
+* every scheduled run ends with exit code 0 or 3, a **blocked** item that is understood (a blocked item is the gate
   working; an unexplained one is a defect in a producer or a rule);
 * **real episodes pass the gate in `stage`**: MP3 files produced by the real ffmpeg/libmp3lame pipeline (its
   ID3 tag, encoder string and any cover art), not only hand-built fixtures, must come out `ok` with the real

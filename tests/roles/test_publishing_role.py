@@ -33,6 +33,7 @@ def role_vars(tmp_path: Path, **kw) -> dict:
         "publishing_gate_cred_src_dir": str(tmp_path / "etc" / "credentials"),
         "publishing_gate_export_dir": str(tmp_path / "export"),
         "publishing_gate_root_owner": USER,
+        "publishing_gate_textfile_dir": str(tmp_path / "textfile"),
     }
     v.update(kw)
     return v
@@ -601,3 +602,27 @@ def test_the_configuration_carries_the_named_disabled_posture_rules(tmp_path):
     run_role(tmp_path, ROLE, "config", v)
     doc = json.loads((tmp_path / "etc" / "publishing.json").read_text())
     assert doc["posture_rules_disabled"] == ["affected-assets"] and doc["posture_rules"] is True
+
+
+def test_the_run_has_a_textfile_the_exporter_reads_through_a_link(tmp_path):
+    (tmp_path / "etc").mkdir()
+    r = run_role(tmp_path, ROLE, "config", good(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    doc = json.loads((tmp_path / "etc" / "publishing.json").read_text())
+    target = tmp_path / "var" / "metrics" / "publishing.prom"
+    assert doc["metrics_file"] == str(target) and target.read_text() == ""
+    link = tmp_path / "textfile" / "hnx_publishing.prom"
+    assert link.is_symlink() and link.resolve() == target.resolve()
+    # a second apply keeps what the last run wrote
+    target.write_text("x 1\n")
+    assert run_role(tmp_path, ROLE, "config", good(tmp_path)).returncode == 0
+    assert target.read_text() == "x 1\n"
+
+
+def test_an_empty_textfile_directory_turns_the_counts_off(tmp_path):
+    (tmp_path / "etc").mkdir()
+    v = {**good(tmp_path), "publishing_gate_textfile_dir": ""}
+    r = run_role(tmp_path, ROLE, "config", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "metrics_file" not in json.loads((tmp_path / "etc" / "publishing.json").read_text())
+    assert not (tmp_path / "textfile").exists()
