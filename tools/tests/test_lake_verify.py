@@ -35,6 +35,8 @@ class _Engine(http.server.ThreadingHTTPServer):
         super().__init__(("localhost", 0), _Handler)
         self.counts, self.summaries, self.statements, self.auth = counts, summaries or {}, [], []
         self.catalog = catalog  # the tables the catalog lists (information_schema), or None for the reference's
+        self.files = {}  # table -> the paths its $files and $manifests name
+        self.moved = {}  # table -> a current snapshot other than the reference's
         self.broken_history = set(broken_history)  # tables whose $all_manifests cannot be read
 
 
@@ -67,6 +69,25 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                                   "errorName": "GENERIC_INTERNAL_ERROR"}}  # fmt: skip
             else:
                 body = {"columns": [{"name": "n"}], "data": [[7]]}
+            raw = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+        f = re.search(r'"(\w+)"\."(\w+)\$(refs|files)"', sql)
+        if f:
+            name = f"{f.group(1)}.{f.group(2)}"
+            if f.group(3) == "refs":
+                snaps = [s for (t, s) in self.server.counts if t == name]
+                body = {
+                    "columns": [{"name": "s"}],
+                    "data": [[self.server.moved.get(name, snaps[0])]],
+                }
+            else:
+                data = [["manifest" if x.endswith(".avro") else "file", x]
+                        for x in self.server.files.get(name, [])]  # fmt: skip
+                body = {"columns": [{"name": "k"}, {"name": "p"}], "data": data}
             raw = json.dumps(body).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(raw)))
@@ -322,3 +343,59 @@ def test_all_catalog_tables_ignores_only_when_deciding_what_is_extra(
     # --only limits the reference run to cti.nrd; cape.ioc is still in the reference, so not an extra
     assert _run(tmp_path, monkeypatch, e, ARCHIVE, "--only", "cti.nrd", "--all-catalog-tables") == 0
     assert "0 readable, 0 failing" in capsys.readouterr().out
+
+
+# ------------------------------------------------------- every file is in the listing (LL-586)
+
+FILES = {
+    "cape.ioc": ["s3://b/cape/ioc/data/1.parquet", "s3://b/cape/ioc/metadata/m0.avro"],
+    "cti.nrd": ["s3://b/cti/nrd/data/1.parquet", "s3://b/cti/nrd/metadata/m0.avro"],
+}
+EVERY = [p for paths in FILES.values() for p in paths]
+COUNTS = {
+    ("cape.ioc", 4344198482287195337): 116045,
+    ("cti.nrd", 8244950033341841439): 28680210,
+}
+
+
+def _with_listing(tmp_path, monkeypatch, engine, paths, files=FILES, moved=()):
+    e = engine(COUNTS)
+    e.files = files
+    e.moved = dict(moved)
+    listing = tmp_path / "keys.txt"
+    listing.write_text("".join(f"2026-11-22 10:00:00 100 {p[len('s3://b/') :]}\n" for p in paths))
+    return _run(tmp_path, monkeypatch, e, ARCHIVE, "--listing", str(listing))
+
+
+def test_every_data_file_and_manifest_in_the_listing_passes(tmp_path, monkeypatch, engine):
+    assert _with_listing(tmp_path, monkeypatch, engine, EVERY) == 0
+
+
+@pytest.mark.parametrize("gone", FILES["cti.nrd"])
+def test_a_deleted_data_file_or_manifest_fails_though_the_count_is_equal(
+    tmp_path, monkeypatch, engine, capsys, gone
+):
+    held = [p for p in EVERY if p != gone]
+    assert _with_listing(tmp_path, monkeypatch, engine, held) == 1
+    out = capsys.readouterr().out
+    assert "MISSING  cti.nrd" in out and f"1 of 2 file(s) not in the listing, first: {gone}" in out
+
+
+@pytest.mark.parametrize("named", [[], FILES["cti.nrd"][:1], FILES["cti.nrd"][1:]])
+def test_a_table_with_rows_needs_a_data_file_and_a_manifest_named(
+    tmp_path, monkeypatch, engine, capsys, named
+):
+    files = {**FILES, "cti.nrd": named}
+    assert _with_listing(tmp_path, monkeypatch, engine, EVERY, files) == 1
+    assert "no data file or no manifest for a table of 28680210 rows" in capsys.readouterr().out
+
+
+def test_a_table_past_the_reference_snapshot_is_not_a_pass(tmp_path, monkeypatch, engine, capsys):
+    held = EVERY
+    assert _with_listing(tmp_path, monkeypatch, engine, held, moved={"cti.nrd": 1}) == 1
+    assert "MISSING  cti.nrd" in capsys.readouterr().out
+
+
+def test_an_empty_listing_is_refused_before_any_statement(tmp_path, monkeypatch, engine, capsys):
+    assert _with_listing(tmp_path, monkeypatch, engine, []) == 2
+    assert "refusing a vacuous check" in capsys.readouterr().err

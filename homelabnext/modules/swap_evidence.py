@@ -40,9 +40,11 @@ The paths above are the repository's (:data:`REPO`).  A private overlay keeps th
 ``lab/swaps/``), and ``hnx modules swap-gate --overlay DIR`` runs :func:`gate` over that layout with
 ``DIR`` as the git root.  Nothing else changes: the evidence is the base commit's, the head table
 goes through :func:`read_head`, every unreadable input is :class:`EvidenceError`.  The one
-difference is the golden suites: an overlay carries none, so they are the installed package's
+difference is the golden suites: they are the installed package's
 (:data:`homelabnext.golden.pins.DEFAULT_SUITES`), the same trusted code that does the checking and
-that CI installs from the pinned checkout, never a file of the change.
+that CI installs from the pinned checkout, never a file of the change. An overlay with a role of its
+own (LL-637) declares a suite for it in ``lab/golden-suites/`` (``*.yml``), run beside the
+installed ones and read from the base like all evidence; it cannot reuse the name of another suite.
 """
 
 from __future__ import annotations
@@ -59,6 +61,10 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+import yaml
+
+from homelabnext.golden import pins as gp
+from homelabnext.golden.tasks import load_suite
 from homelabnext.models.store import Store, StoreError
 from homelabnext.modules import loader as ld
 from homelabnext.modules.swap import ModelEvidence
@@ -107,7 +113,7 @@ SWAPS = "examples/swaps"
 @dataclass(frozen=True)
 class Layout:
     """Where the gate's inputs are, relative to the git root.  ``suites=None`` means the installed
-    package's golden suites (an overlay has none of its own); a tuple is read from the base."""
+    package's golden suites (and ``extra_suites``); a tuple is read from the base."""
 
     roles: str
     store: str
@@ -115,6 +121,8 @@ class Layout:
     evals: str
     swaps: str
     suites: tuple[str, ...] | None
+    #: with ``suites=None``: a directory of further golden suites (``*.yml``), read from the base
+    extra_suites: str | None = None
 
 
 #: the repository's layout (the module constants above)
@@ -127,6 +135,7 @@ OVERLAY = Layout(
     "lab/model-evals",
     "lab/swaps",
     None,
+    "lab/golden-suites",
 )
 _RECORD_SUFFIXES = (".json", ".yml", ".yaml")
 _TIMEOUT = 60
@@ -214,12 +223,14 @@ def read_base(root: Path, base: str, rel: str, *, missing_ok: bool = False) -> b
     return _blob(root, sha, rel, rows[0])
 
 
-def _base_dir(root: Path, sha: str, rel: str) -> list[tuple[str, bytes]]:
-    """Every ``*.json`` directly in directory ``rel`` at ``sha`` (none when it is absent)."""
+def _base_dir(
+    root: Path, sha: str, rel: str, suffix: str = ".json", what: str = "reports"
+) -> list[tuple[str, bytes]]:
+    """Every ``*<suffix>`` directly in directory ``rel`` at ``sha`` (none when it is absent)."""
     rel = _rel(rel)
-    rows = [r for r in _ls(root, sha, rel + "/") if r[4].endswith(".json")]
+    rows = [r for r in _ls(root, sha, rel + "/") if r[4].endswith(suffix)]
     if len(rows) > MAX_EVALS:
-        raise EvidenceError(f"{rel} at {sha[:12]}: over {MAX_EVALS} reports")
+        raise EvidenceError(f"{rel} at {sha[:12]}: over {MAX_EVALS} {what}")
     return [(r[4], _blob(root, sha, r[4], r)) for r in rows]
 
 
@@ -256,6 +267,7 @@ def from_git(
     reports: Sequence[str] = REPORTS,
     evals: str | None = EVALS,
     suites: Sequence[str] | None = SUITES,
+    extra_suites: str | None = None,
     extra_reports: Sequence[Path] = (),
     require_live: bool = True,
     workdir: Path | None = None,
@@ -263,7 +275,9 @@ def from_git(
     """The evidence for a swap from ``base`` to the working tree of ``root`` (see the module
     docstring).  ``store=None`` gives no store, which live evidence then refuses.  The base's
     suites are written under ``workdir`` (a private temporary directory, removed with the
-    evidence, when None), since the report check reads them by path."""
+    evidence, when None), since the report check reads them by path. With ``suites=None``,
+    ``extra_suites`` names a directory of the base whose ``*.yml`` suites run beside the
+    installed ones."""
     sha = resolve_base(root, base)
     before = _table(read_base(root, sha, roles), f"{roles} at {sha[:12]}")
     head = read_head(root, roles)
@@ -291,6 +305,10 @@ def from_git(
         except ld.Unreadable as exc:
             raise EvidenceError(f"{path}: {exc}") from None
     suite_bytes = [(rel, read_base(root, sha, rel)) for rel in suites or ()]
+    declared = []
+    if suites is None and extra_suites is not None:
+        declared = _base_dir(root, sha, extra_suites, ".yml", "golden suites")
+        suite_bytes += declared
     owned = workdir is None
     out = Path(tempfile.mkdtemp(prefix="hnx-swap-suites-")) if owned else workdir
     suite_paths = []
@@ -302,6 +320,9 @@ def from_git(
         suite_paths.append(p)
     # suites=None: no base copy, ModelEvidence's own default (the installed golden suites)
     given = {} if suites is None else {"suites": tuple(suite_paths)}
+    if declared:
+        given = {"suites": (*gp.DEFAULT_SUITES, *suite_paths)}
+        _refuse_shared_names(given["suites"], f"{extra_suites} at {sha[:12]}")
     ev = ModelEvidence(
         before=before,
         after=after,
@@ -313,6 +334,17 @@ def from_git(
     if owned:
         weakref.finalize(ev, shutil.rmtree, out, True)
     return ev
+
+
+def _refuse_shared_names(suites: Sequence[Path], where: str) -> None:
+    """A report keys its results by suite name, so a declared suite under a shipped one's name
+    would take its place."""
+    try:
+        names = Counter(load_suite(p).name for p in suites)
+    except (OSError, ValueError, yaml.YAMLError) as exc:  # TaskError is a ValueError
+        raise EvidenceError(f"{where}: {exc}") from None
+    if shared := sorted(n for n, count in names.items() if count > 1):
+        raise EvidenceError(f"{where}: more than one suite is named {', '.join(shared)}")
 
 
 def changed_paths(root: Path, sha: str | None, spec: list[str]) -> list[str]:
@@ -576,6 +608,7 @@ def gate(
             reports=layout.reports,
             evals=layout.evals,
             suites=layout.suites,
+            extra_suites=layout.extra_suites,
             workdir=Path(tmp),
         )
         trust = _trust_changes(_json(old, roles), _json(head, roles)) if old and head else {}

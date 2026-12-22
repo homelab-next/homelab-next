@@ -435,6 +435,14 @@ def test_verify_fails_on_a_missing_statistics_file_the_ll586_class(tmp_path, cat
     assert code == 1 and "MISSING" in out and "x.stats" in out
 
 
+@pytest.mark.parametrize("kind", ["statistics", "partition-statistics"])
+def test_each_kind_of_statistics_path_is_required(kind):
+    doc = meta("cti", "a", 7, ()) | {
+        kind: [{"snapshot-id": 7, "statistics-path": "s3://b/x.stats"}]
+    }
+    assert "s3://b/x.stats" in cr.named_objects(doc, loc("cti", "a"))[0]
+
+
 def test_verify_fails_on_a_different_snapshot_a_different_location_and_a_missing_table(
     tmp_path, cat, capsys
 ):
