@@ -128,6 +128,8 @@ allow:
     reason: "the two names of the IdP realm format the idp_realm generator renders (ADR-0034 decision 2: the realm is the reference IdP's own import format): its registry impl and its user-profile component; every other module takes them from here"
   - path: "homelabnext/conform/adapters/keycloak.py"
     reason: "the shared conformance adapter of the idp slot's provider module (modules/keycloak), on the product's own admin and OIDC endpoints; a provider's adapter lives in homelabnext.conform.adapters until module code is loaded (docs/modules.md, the adapter allowlist), as the ntfy adapter's debt is in the baseline"
+  - path: "tests/modules/test_stop_grace.py"
+    reason: "the rule that every module's database has time to stop: it matches the database images by the names their products publish and lists, by module id, the services it must find, so that a change that hides one from it fails"
   - path: "tests/modules/test_keycloak_module.py"
     reason: "the tests of the idp provider module (modules/keycloak): its manifest, conformance target and an overlay that selects it, by the module's id, which is its product's name"
   - path: "tests/modules/keycloak_stand_in.py"
