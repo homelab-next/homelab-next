@@ -161,11 +161,8 @@ def check_inventory(specs: Any, exposure: Any) -> list[str]:
         key = p.get("key", [])
         if not isinstance(key, Sequence) or isinstance(key, str):
             bad.append(f"{who}: key is a list of label names")
-        rows = declared.count((str(p["asset_id"]), str(p["item"])))
-        if rows != 1:  # the inventory takes reach and login from that one row
-            bad.append(
-                f"{who}: item {p['item']} on {p['asset_id']} has {rows} exposure rows, not 1"
-            )
+        if (str(p["asset_id"]), str(p["item"])) not in declared:
+            bad.append(f"{who}: no exposure row for item {p['item']} on {p['asset_id']}")
     return bad
 
 

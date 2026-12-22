@@ -706,5 +706,25 @@ def test_an_inventory_entry_needs_a_declared_row_and_an_http_url() -> None:
     assert len(bad) == 3
     spec = _spec_row(asset_id="desk-01", item="browsers")
     assert len(check_inventory([{**spec, "url": "http://x.test/?q=a b"}], exposure)) == 1
-    assert len(check_inventory([spec], exposure * 2)) == 1
+    assert check_inventory([{**spec, "item": "other"}], exposure)
     assert check_inventory({"a": 1}, exposure) == ["software_inventory is a list"]
+
+
+def test_inventory_rows_take_the_most_reachable_declared_row_and_keep_versioned_ones() -> None:
+    def row(service, reach, version="", agent_input=False):
+        return {"asset_id": "desk-01", "item": "browsers", "service": service, "reach": reach,
+                "version": version, "agent_input": agent_input}  # fmt: skip
+
+    inputs = {"exposure": [row("admin", "host_local", "1.0", True), row("browsers", "internet")]}
+    thing = {
+        "asset_id": "desk-01",
+        "item": "browsers",
+        "name": "Ex",
+        "product": "Ex",
+        "version": "2",
+    }
+    rows, _ = dg.exposure_rows(inputs, {}, [thing])
+    assert [(r["service"], r["reach"], r["agent_input"]) for r in rows] == [
+        ("admin", "host_local", True),
+        ("browsers/Ex", "internet", True),
+    ]

@@ -171,9 +171,16 @@ def _inventory_rows(
     rows: Sequence[Mapping[str, Any]], installed: Sequence[Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
     """``installed`` (``{asset_id, item, name, product, version, checked_at}``) as exposure rows:
-    each takes reach, login and the rest from the declared row of its item on its asset, and that
-    row (one per item and asset, ``check_inventory``) goes when it had no version of its own."""
-    base = {(r["asset_id"], r["item"]): r for r in rows}
+    each takes reach, login and the rest from the most reachable declared row of its item on its
+    asset (and reads agent input if any of them does).  A declared row of that item goes when it had
+    no version of its own; one with a version stays beside the inventory."""
+    base: dict[tuple[str, str], Mapping[str, Any]] = {}
+    for r in sorted(rows, key=lambda r: REACH.index(r["reach"])):
+        key = (r["asset_id"], r["item"])
+        if key not in base:
+            base[key] = r
+        elif r["agent_input"]:
+            base[key] = {**base[key], "agent_input": True}
     grouped: dict[tuple[str, str], set[str]] = {}
     for x in installed:
         if (x["asset_id"], x["item"]) in base:
