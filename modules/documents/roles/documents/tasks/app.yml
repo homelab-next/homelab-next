@@ -35,6 +35,8 @@
               start_period: 5s
           app:
             image: "{{ documents_repository }}"
+            # the SQLite database, the search index and a document being consumed are in data/: not killed at 10 s
+            stop_grace_period: 60s
             tag: "{{ documents_tag }}"
             digest: "{{ documents_digest }}"
             user: "{{ documents_app_uid | int }}:{{ documents_app_gid | int }}"

@@ -90,16 +90,18 @@ def role_variables(role):
     return variables
 
 
-def databases():
+def databases(modules=MODULES):
     """{(module, service): spec} of every service that runs a database image on a data folder, and the unresolved ones."""
     found, unresolved = {}, []
-    for app in sorted(MODULES.glob("*/roles/*/tasks/app.yml")):
+    for app in sorted(modules.glob("*/roles/*/tasks/app.yml")):
         module, role = app.parts[-5], app.parents[1]
         variables = role_variables(role)
         for name, service in spec_services(yaml.safe_load(app.read_text())):
             names = image_names(str(service["image"]), variables)
             if not names and (module, name) not in APPLICATION_IMAGES:
                 unresolved.append((module, name, service["image"]))
+            elif names & DATABASE_IMAGES and not isinstance(service.get("volumes", []), list):
+                unresolved.append((module, name, service["volumes"]))  # volumes built by a template: cannot be judged
             elif names & DATABASE_IMAGES and data_volumes(service):
                 found[module, name] = service
     return found, unresolved
@@ -111,7 +113,7 @@ def without_grace(found):
 
 def test_every_database_of_every_module_has_a_stop_grace_period():
     found, unresolved = databases()
-    assert not unresolved, f"image not resolvable through the role's defaults and vars: {unresolved}"
+    assert not unresolved, f"image or volumes this test cannot read through the role's defaults and vars: {unresolved}"
     missing = EXPECTED - set(found)
     assert not missing, f"the rule no longer sees {sorted(missing)}: fix the test, or drop them from EXPECTED"
     assert not without_grace(found), (
@@ -119,22 +121,38 @@ def test_every_database_of_every_module_has_a_stop_grace_period():
     )
 
 
-@pytest.mark.parametrize(
-    ("image", "volume", "grace", "reported"),
-    [
-        ("{{ x_repository }}", "{{ x_data_root }}/pg:/var/lib/postgresql/data", None, True),
-        ("{{ x_image.split('@')[0].rsplit(':', 1)[0] }}", "{{ x_data_root }}/pg:/data", None, True),
-        ("{{ x_repository }}", "{{ x_data_root }}/pg:/var/lib/postgresql/data", "60s", False),
-        ("{{ x_repository }}", "{{ x_data_root }}/run/redis:/run/redis", None, False),
-        ("{{ x_repository }}", "{{ x_data_root }}/conf:/etc/conf:ro", None, False),
-    ],
-)  # fmt: skip
-def test_the_rule_reports_a_database_without_one(image, volume, grace, reported):
-    variables = {
+def module_tree(root, service):
+    role = root / "x" / "roles" / "x"
+    for folder in ("tasks", "defaults"):
+        (role / folder).mkdir(parents=True)
+    spec = {"x_app": {"compose_app_spec": {"services": {"db": service}}}}
+    (role / "tasks" / "app.yml").write_text(yaml.safe_dump([{"ansible.builtin.set_fact": spec}]))
+    defaults = {
         "x_repository": "{{ x_image.split('@')[0] }}",
         "x_image": "docker.example.com/library/postgres:17@sha256:abc",
     }
-    service = {"image": image, "volumes": [volume], **({"stop_grace_period": grace} if grace else {})}
-    assert image_names(image, variables) == {"postgres"}
-    found = {("x", "db"): service} if data_volumes(service) else {}
+    (role / "defaults" / "main.yml").write_text(yaml.safe_dump(defaults))
+    return root
+
+
+DATA = "{{ x_data_root }}/pg:/var/lib/postgresql/data"
+
+
+@pytest.mark.parametrize(
+    ("image", "volumes", "grace", "reported", "unreadable"),
+    [
+        ("{{ x_repository }}", [DATA], None, True, False),
+        ("{{ x_image.split('@')[0].rsplit(':', 1)[0] }}", [DATA], None, True, False),
+        ("{{ x_repository }}", [DATA], "60s", False, False),
+        ("{{ x_repository }}", ["{{ x_data_root }}/run/redis:/run/redis"], None, False, False),
+        ("{{ x_repository }}", ["{{ x_data_root }}/conf:/etc/conf:ro"], None, False, False),
+        ("docker.example.com/library/nginx:1", [DATA], None, False, False),
+        ("{{ x_elsewhere }}", [DATA], None, False, True),
+        ("{{ x_repository }}", "{{ [x_data_root ~ '/pg:/data'] }}", None, False, True),
+    ],
+)  # fmt: skip
+def test_the_rule_reports_a_database_without_one(tmp_path, image, volumes, grace, reported, unreadable):
+    service = {"image": image, "volumes": volumes, **({"stop_grace_period": grace} if grace else {})}
+    found, unresolved = databases(module_tree(tmp_path, service))
     assert (without_grace(found) == [("x", "db")]) is reported
+    assert bool(unresolved) is unreadable

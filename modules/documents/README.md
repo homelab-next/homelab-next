@@ -220,7 +220,7 @@ UI) to the port, nothing else. There is no egress grant and no public route to m
 
 ## Time to stop
 
-`broker` has 60 s to stop (`stop_grace_period`); the runtime's own 10 s can kill a service that is still writing
+`broker` and `app` (its SQLite database and search index) have 60 s to stop (`stop_grace_period`); the runtime's own 10 s can kill a service that is still writing
 out. A platform installed before this has containers that are still killed after 10 s, and the converge that
 recreates them (once) stops them with that old value. Before that one converge, on the guest, in `documents_dir`:
 `sudo docker compose stop --timeout 60`. The converge starts the services again.
