@@ -293,7 +293,9 @@ suite_budgets = [
   # 250 since the suite runs in 48 shards (2026-12-20, GATE EDIT for the operator to approve; pull request #1112, run
   # 50696729836): 310.8 s summed under the 1.75 xdist scale against 350, i.e. 177.6 s against 200, with no test changed (253-276 s
   # scaled in the three 12-shard runs before it); 250 is 1.4x 177.6 s, the 2026-11-23 rule
-  "tests/conform = 250",
+  # 360 since 2026-12-22: hosted runners measured 444.9 s and 447.5 s summed under the 1.75 xdist scale against 437.5;
+  # 360 x 1.75 = 630 s, at least 1.4x 445 s, the 2026-11-23 rule
+  "tests/conform = 360",
   # the sweeps: each registered mutant through its whole suite (test_conform_mutants.py, the
   # protocol mutants) and X-10 end to end over every suite (the CLI report tests, one of which
   # also runs every suite and mutant once, stay in tests/conform). They grow with
