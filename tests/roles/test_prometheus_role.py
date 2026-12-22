@@ -654,14 +654,14 @@ tests:
           - exp_labels: {severity: warning, instance: a}
             exp_annotations: {summary: "a indicator ingest: 2 event(s) still unread after more than two finished runs"}
   - name: a first pass that records no event for two days fires, a moving or finished one does not
-    interval: 1h
+    interval: 1m
     input_series:
-      - {series: 'hnx_intel_ingest_first_pass_done{instance="a"}', values: '0x80'}
-      - {series: 'hnx_intel_ingest_first_pass_done{instance="b"}', values: '0x80'}
-      - {series: 'hnx_intel_ingest_first_pass_done{instance="c"}', values: '1x80'}
-      - {series: 'hnx_intel_ingest_last_recorded_timestamp_seconds{instance="a"}', values: '0x80'}
-      - {series: 'hnx_intel_ingest_last_recorded_timestamp_seconds{instance="b"}', values: '172800x80'}
-      - {series: 'hnx_intel_ingest_last_recorded_timestamp_seconds{instance="c"}', values: '0x80'}
+      - {series: 'hnx_intel_ingest_first_pass_done{instance="a"}', values: '0x3660'}
+      - {series: 'hnx_intel_ingest_first_pass_done{instance="b"}', values: '0x3660'}
+      - {series: 'hnx_intel_ingest_first_pass_done{instance="c"}', values: '1x3660'}
+      - {series: 'hnx_intel_ingest_last_recorded_timestamp_seconds{instance="a"}', values: '0x3660'}
+      - {series: 'hnx_intel_ingest_last_recorded_timestamp_seconds{instance="b"}', values: '172800x3660'}
+      - {series: 'hnx_intel_ingest_last_recorded_timestamp_seconds{instance="c"}', values: '0x3660'}
     alert_rule_test:
       - eval_time: 60h
         alertname: IntelIngestFirstPassStuck
@@ -669,10 +669,10 @@ tests:
           - exp_labels: {severity: warning, instance: a}
             exp_annotations: {summary: "a indicator ingest: the first pass over all events has read none in two days (the unit's journal)"}
   - name: an ingest that last finished over two days ago fires, a younger one does not
-    interval: 1h
+    interval: 1m
     input_series:
-      - {series: 'hnx_intel_ingest_last_finished_timestamp_seconds{instance="a"}', values: '0x80'}
-      - {series: 'hnx_intel_ingest_last_finished_timestamp_seconds{instance="b"}', values: '172800x80'}
+      - {series: 'hnx_intel_ingest_last_finished_timestamp_seconds{instance="a"}', values: '0x3660'}
+      - {series: 'hnx_intel_ingest_last_finished_timestamp_seconds{instance="b"}', values: '172800x3660'}
     alert_rule_test:
       - eval_time: 60h
         alertname: IntelIngestStale

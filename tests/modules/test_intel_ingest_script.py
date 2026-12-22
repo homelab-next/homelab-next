@@ -15,6 +15,7 @@ import importlib.util
 import io
 import json
 import pathlib
+import re
 import socket
 import ssl
 import subprocess
@@ -903,7 +904,7 @@ def test_a_value_the_store_refuses_fails_only_itself_and_the_event_is_recorded(j
     real = job.cortex.ingest
 
     def picky(url, user, password, query):
-        if "d2.example.com" in query:
+        if re.search(r"\bd2\.", query):
             raise mod.BadValue("BadTypeValu")
         real(url, user, password, query)
 
