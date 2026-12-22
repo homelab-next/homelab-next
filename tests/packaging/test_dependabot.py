@@ -77,3 +77,22 @@ def test_every_manifest_in_the_tree_is_watched():
     for ecosystem, dirs in want.items():
         assert sorted(dirs - set(_dirs(ecosystem))) == [], ecosystem
     assert (ROOT / ".pre-commit-config.yaml").is_file() and "/" in _dirs("pre-commit")
+
+
+def test_weekly_updates_are_grouped_and_the_planned_only_image_is_not():
+    """One pull request is one full CI run: each of these ecosystems groups everything, for version updates only (a security
+    update stays single and immediate).  The one application updated only by plan keeps an entry of its own that no group
+    may take."""
+    for ecosystem, dirs in (
+        ("pip", "/constraints"),
+        ("github-actions", "/"),
+        ("docker", "/modules/tts/image"),
+    ):
+        [entry] = [
+            u for u in UPDATES if u["package-ecosystem"] == ecosystem and dirs in u["directories"]
+        ]
+        [group] = entry["groups"].values()
+        assert group == {"patterns": ["*"]}, ecosystem
+    patch_only = [u for u in UPDATES if u["package-ecosystem"] == "docker" and u.get("ignore")]
+    [planned] = [u for u in patch_only if "groups" not in u]
+    assert len(planned["directories"]) == 1
