@@ -80,11 +80,11 @@ func acceptanceEvent(source string, j *store.Job, at time.Time) (events.Event, b
 // verifyAcceptance runs the profile's acceptance contract over a run that exited cleanly, records
 // the result on the job and returns the failure reason when the run must fail: the contract is in
 // enforce mode and rejected it. In shadow mode, or with no contract, it returns "" and the job's
-// state is untouched.
-func (sch *Scheduler) verifyAcceptance(job *store.Job, prof *profile.Profile, res *backends.Result, start time.Time) string {
+// state is untouched. The result is returned too (zero with no contract).
+func (sch *Scheduler) verifyAcceptance(job *store.Job, prof *profile.Profile, res *backends.Result, start time.Time) (string, accept.Result) {
 	c := sch.cfg.Acceptance[job.AgentKey]
 	if c == nil {
-		return ""
+		return "", accept.Result{}
 	}
 	r := c.Evaluate(accept.Input{
 		TreeRoot: sch.cfg.TreeRoot, Prefix: prof.FindingsPrefix(job.Shadow), Start: start,
@@ -96,7 +96,7 @@ func (sch *Scheduler) verifyAcceptance(job *store.Job, prof *profile.Profile, re
 	sch.logf("queue: run=%s agent=%s acceptance %s mode=%s verdict=%s failed=%v unchecked=%v",
 		job.RunID, job.AgentKey, r.State, r.Mode, r.Verdict, r.Failed, r.Unchecked)
 	if r.State == accept.StateRejected && c.Mode == accept.ModeEnforce {
-		return c.FailureReason(r)
+		return c.FailureReason(r), r
 	}
-	return ""
+	return "", r
 }

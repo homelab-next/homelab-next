@@ -4,7 +4,7 @@ summary_of: outline:sha256:16a943a11ecd382a
 ---
 # ADR-0009: A bus only at the reaction seam; telemetry stays direct and control stays typed RPC
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-22)
 - **Date:** 2026-10-15
 - **Related:** ADR-0001, ADR-0003, ADR-0005, ADR-0017, ADR-0033
 - **Amended:** 2026-11-01: the three event classes and the two sanctioned publish paths (the

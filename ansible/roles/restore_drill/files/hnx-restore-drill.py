@@ -455,7 +455,7 @@ def drill_guest(cfg, guest, store, secrets, at=None):
     loop = mnt = None
     # true from a successful mount until a successful umount: teardown goes by this record, not only
     # by asking the kernel afterwards (os.path.ismount answered "not a mount point" for a live mount
-    # on guest:hnx-staging, so its umount was skipped and the loop and scratch were left behind)
+    # on one guest, so its umount was skipped and the loop and scratch were left behind)
     mount_live = False
     problems = []
     services = {}

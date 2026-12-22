@@ -73,7 +73,9 @@ control host). Everything else has a default; the ones that size the service:
 
 | Setting | Meaning |
 |---|---|
-| `orchestration_acceptance_dir` | a directory already on the host of acceptance contracts, `<agent_key>.yml` each ([the schema](../../docs/orchestration-controller.md)); empty: no run is verified. `controller check` refuses an invalid one before `controller.yaml` is written. Contracts are read at start, and a changed contract alone restarts nothing: restart the unit. The role renders no `tree_root`, so checks that read findings stay unchecked |
+| `orchestration_acceptance_dir` | a directory already on the host of acceptance contracts, `<agent_key>.yml` each ([the schema](../../docs/orchestration-controller.md)); empty: no run is verified. `controller check` refuses an invalid one before `controller.yaml` is written. Contracts are read at start, and a changed contract alone restarts nothing: restart the unit. Checks that read findings need `orchestration_tree_root` |
+| `orchestration_tree_root` | the shared tree's root on the host (the findings directories lie under it: `orchestration_scope.findings_root` plus each profile's path scope). The role grants no access: the site gives the service user read access. Empty: no findings check, finding checks unchecked |
+| `orchestration_findings_check` | with a tree root: `record` (default) logs a job that wrote no finding and changes nothing; `enforce` fails it. A contract whose finding check allows none (`min: 0`) exempts its profile |
 | `orchestration_concurrency` | jobs running at once over every backend (the admission pass is once a second) |
 | `orchestration_backends` | the pool, in order (the first is the local backend): `{name, role, max_concurrent, max_context, weight, tags, needs_interlock, endpoint, health_url, load_probe_urls, context_length}` |
 | `needs_interlock` (per backend) | calls to that backend take **one exclusive lease** (a lock file under the unit's runtime directory) released when the holder's session ends; `orchestration_interlock_wait_timeout_seconds` is how long a job waits for it before falling over to the next backend |

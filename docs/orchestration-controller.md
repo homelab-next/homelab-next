@@ -1110,7 +1110,9 @@ minutes before, 1.0 s now).
   stays, the duplicate check's key and the dispatch's input, bounded at submit. Nothing prunes the usage directory: it grows by one
   file per session, and a site prunes the files of finished runs on its own schedule.
 - **The findings check** (with `tree_root` set, for a profile with a findings prefix for the lane):
-  a clean exit with no file newer than the dispatch (and not dated past now) directly in that
+  `findings_check: record` logs what it would have failed and changes nothing (`enforce`, the
+  default, fails the job), and a profile whose acceptance contract has a finding check that passes
+  with no finding (`min: 0`) is exempt for a run the contract does not reject. A clean exit with no file newer than the dispatch (and not dated past now) directly in that
   directory fails the job (`handler-error`); a missing directory counts as unwritten. The directory
   is opened through an `os.Root` at the tree root, so the prefix cannot lead outside it, and a link
   in place of the prefix's own directory fails the check. A prefix several runs share, concurrent

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/registers/agent_roster/1.0",
   "title": "Agent roster of record",
-  "x-draft": "ADR-0043 (proposed): the roster of record of decision 9; read by `hnx cutover roster check`; not frozen, may change before acceptance",
+  "x-draft": "ADR-0043 (accepted 2026-12-22): the roster of record of decision 9; read by `hnx cutover roster check`; not frozen, may change",
   "description": "The one authoritative list of agent keys and membership (ADR-0043 decision 9). Per agent: its key (the lab's existing key, never renamed), charter, profile, schedule and ledger row. An agent that is not carried is listed with status `dropped` and a reason, so a name found anywhere else is either listed or visibly dropped. Compiled profiles, broker manifests and keyring sources stay authoritative for their own fields; the status hub's roster is a display and a different file.",
   "type": "object",
   "properties": {

@@ -628,6 +628,16 @@ def test_config_installs_the_collector_its_units_runs_it_once_and_is_idempotent(
         "systemctl daemon-reload", f"systemctl enable --now {timer}", started]  # fmt: skip
 
 
+def test_config_keeps_the_mode_of_a_textfile_directory_that_is_already_there(tmp_path):
+    shared = tmp_path / "textfile"
+    shared.mkdir()
+    # with an ACL the group part is its mask: 0755 would take the others' write right
+    shared.chmod(0o775)
+    r = run_role(tmp_path, "hardware_metrics", "config", _vars(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert shared.stat().st_mode & 0o777 == 0o775
+
+
 def test_config_under_check_on_a_fresh_host_asks_nothing_it_cannot_answer(tmp_path):
     """The dry run of a first install: the unit does not exist, so the timer is neither enabled
     nor started, and the run does not fail on it."""

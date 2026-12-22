@@ -105,6 +105,8 @@ type Config struct {
 	// TreeRoot, when set, turns on the findings check: a job that ends cleanly but wrote nothing
 	// under its profile's findings prefix for its lane fails (handler-error).
 	TreeRoot string
+	// FindingsRecordOnly makes the findings check log what it would have failed and fail nothing.
+	FindingsRecordOnly bool
 	// GatewayTagPrefix prefixes the run id in the gateway tag (events.gateway_tag_prefix). The
 	// outbox's event builder must be given the same prefix (OutboxEventBuilder).
 	GatewayTagPrefix string

@@ -22,7 +22,7 @@ names and keyed values, cloud keys, PEM blocks, API tokens and high-entropy stri
 real identifiers: a project's or a person's own names (host names, domains, paths) belong in a
 deny-list file given at run time (env ``HNX_DENYLIST`` or ``--denylist``, never committed) of
 literal terms or ``re:`` regexes; terms from it are never echoed back, only their line number in
-the file.
+the file.  A scan without one says so on stderr; its exit status is the same.
 
 What is scanned: inside a git work tree, the files ``git ls-files`` reports (tracked plus untracked
 files that are not ignored); elsewhere, a directory walk that skips ``build``, ``dist`` and virtual
@@ -914,6 +914,11 @@ def stale_exemptions(
     return out
 
 
+NO_DENYLIST_NOTE = (
+    "leak_scan: no deny-list (HNX_DENYLIST or --denylist): own names and terms were not checked"
+)
+
+
 def load_denylist(path: str | None) -> list[tuple[int, re.Pattern[str]]]:
     """Return ``[(line_number, regex)]``; raises ConfigError when unusable."""
     if not path:
@@ -1377,6 +1382,8 @@ def main(argv: list[str] | None = None) -> int:
     problems: list[str] = []
     try:
         denylist = load_denylist(args.denylist)
+        if not denylist and not args.check_authors:  # which reads no terms
+            print(NO_DENYLIST_NOTE, file=sys.stderr)
         exemptions = load_exemptions(args.exemptions)
         used: set[int] = set()
         scanned: set[str] = set()

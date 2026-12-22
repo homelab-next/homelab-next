@@ -721,7 +721,7 @@ that this is not written down yet. A section of the top row keeps its colour and
 of the cards behind it are with whom. Two or more machines for which backup readings say the same
 sentence, and leave the same to do, are one card. Its worded lists live under
 `/hud/list` (a withheld route: `403` without the front door, access-logged), and every link on the
-page goes to a page that exists.
+page goes to a page that exists. Its menu is the same as on every other page, in a bar at the top.
 
 **The named view** (`homelabnext.status.hud_panels`, at `/index.html` and `/hud/panels` for the same
 viewers) is the panels of the menu in the style of the home page's cards. A card has a title, one

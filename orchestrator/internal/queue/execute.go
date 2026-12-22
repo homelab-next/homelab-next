@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/accept"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/backends"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/inference"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
@@ -117,7 +118,8 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 		sch.fail(ctx, d, res, err, class, attempt)
 		return
 	}
-	if reason := sch.verifyAcceptance(job, prof, res, d.start); reason != "" {
+	reason, verified := sch.verifyAcceptance(job, prof, res, d.start)
+	if reason != "" {
 		sch.logf("queue: run=%s agent=%s %s", runID, job.AgentKey, reason)
 		if uerr := sch.cfg.Store.UpdateExecutionResult(runID, res.UsedCloud, res.LocalAttempts, reason, boundText(res.Response, MaxResponseBytes)); uerr != nil {
 			sch.logf("queue: run=%s cannot record the result: %v", runID, uerr)
@@ -127,7 +129,17 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 		}
 		return
 	}
-	if ok, checked := sch.findingWritten(prof, job.Shadow, d.start); checked && !ok {
+	// A contract whose finding check allows no finding (min 0) says a quiet run writes none, unless
+	// the contract rejected this run (a PAGE answer that needs a finding, say), in either mode.
+	ok, checked := sch.findingWritten(prof, job.Shadow, d.start)
+	quiet := sch.cfg.Acceptance[job.AgentKey].AllowsNoFinding() && verified.State != accept.StateRejected
+	missing := checked && !ok && !quiet
+	if missing && sch.cfg.FindingsRecordOnly {
+		sch.logf("queue: run=%s agent=%s findings check: wrote nothing under %s; it would fail (findings_check: record)",
+			runID, job.AgentKey, prof.FindingsPrefix(job.Shadow))
+		missing = false
+	}
+	if missing {
 		reason := store.FailureHandlerError + ": the run ended cleanly but wrote nothing under its findings prefix " + prof.FindingsPrefix(job.Shadow)
 		sch.logf("queue: run=%s agent=%s %s", runID, job.AgentKey, reason)
 		if uerr := sch.cfg.Store.UpdateExecutionResult(runID, res.UsedCloud, res.LocalAttempts, reason, ""); uerr != nil {

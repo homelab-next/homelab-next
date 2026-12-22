@@ -4,7 +4,7 @@ summary_of: outline:sha256:721a3e2d31f4e38b
 ---
 # ADR-0046: Repository governance: agents are not the operator
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-22; the GitHub App build is January)
 - **Date:** 2026-11-07
 - **Related:** ADR-0011 decision 3 (the three leak layers), ADR-0021 decisions 5 and 7 (the deploy
   and the pin), ADR-0026 decision 1 (CODEOWNERS owns `/orchestrator/`), ADR-0027 (the module review

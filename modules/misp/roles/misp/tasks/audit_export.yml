@@ -60,14 +60,22 @@
         last_run_group: "{{ misp_audit_export_last_run_group }}"
         last_run_writer: "{{ misp_audit_export_last_run_writer }}"
 
-    - name: The textfile directory exists
+    # The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+    # made only when it is missing, an existing one is never chowned or chmodded.
+    - name: Look for the textfile directory
+      ansible.builtin.stat:
+        path: "{{ misp_audit_export_textfile_dir }}"
+      register: misp_audit_export_textfile_stat
+      when: misp_audit_export_textfile_dir | length > 0
+
+    - name: Create the textfile directory when it is missing
       ansible.builtin.file:
         path: "{{ misp_audit_export_textfile_dir }}"
         state: directory
         owner: "{{ misp_owner }}"
         group: "{{ misp_group }}"
         mode: "0755"
-      when: misp_audit_export_textfile_dir | length > 0
+      when: misp_audit_export_textfile_dir | length > 0 and not misp_audit_export_textfile_stat.stat.exists
 
     - name: Install the rotation rule
       ansible.builtin.template:

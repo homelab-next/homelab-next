@@ -1,12 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
 # The server's data check as textfile metrics of the guest's host exporter (README, "The data check").
 # Nothing here touches the container, its data or its configuration.
-- name: Ensure the script's and the textfile directories exist
+- name: Ensure the script's directory exists
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
     mode: "0755"
-  loop: ["{{ garage_scrub_metrics_libexec_dir }}", "{{ garage_scrub_metrics_dir }}"]
+  loop: ["{{ garage_scrub_metrics_libexec_dir }}"]
+
+# The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+# made only when it is missing, an existing one is never chowned or chmodded.
+- name: Look for the textfile directory
+  ansible.builtin.stat:
+    path: "{{ garage_scrub_metrics_dir }}"
+  register: garage_scrub_metrics_dir_stat
+
+- name: Create the textfile directory when it is missing
+  ansible.builtin.file:
+    path: "{{ garage_scrub_metrics_dir }}"
+    state: directory
+    mode: "0755"
+  when: not garage_scrub_metrics_dir_stat.stat.exists
 
 - name: Install the shared last-run writer and the record directory (role last_run)
   ansible.builtin.include_role:

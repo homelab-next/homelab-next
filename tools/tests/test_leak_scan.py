@@ -175,6 +175,27 @@ def test_denylist_matches_without_echoing_term(tmp_path: Path):
     assert run_scan(str(f), env={"HNX_DENYLIST": str(deny)}).returncode == 0
 
 
+@pytest.mark.parametrize(("planted", "code"), [("nothing here\n", 0), ("host 10." + "1.2.3\n", 1)])
+def test_a_scan_without_a_denylist_says_so_and_keeps_its_exit_status(
+    tmp_path: Path, planted: str, code: int
+):
+    f = tmp_path / "x.txt"
+    f.write_text(planted)
+    deny = tmp_path / "deny"
+    deny.write_text("zebrafish\n")
+    for args, stdin in (((str(f),), None), (("--stdin",), planted)):
+        bare = run_scan(*args, stdin=stdin)
+        unset = run_scan(*args, stdin=stdin, env={"HNX_DENYLIST": ""})
+        listed = run_scan(*args, stdin=stdin, env={"HNX_DENYLIST": str(deny)})
+        assert bare.returncode == unset.returncode == listed.returncode == code, bare.stderr
+        for r in (bare, unset):
+            assert [ln for ln in r.stderr.splitlines() if "deny-list" in ln] == [
+                "leak_scan: no deny-list (HNX_DENYLIST or --denylist):"
+                " own names and terms were not checked"
+            ]
+        assert "deny-list" not in listed.stderr
+
+
 def test_denylist_word_boundaries(tmp_path: Path):
     deny = tmp_path / "deny.txt"
     deny.write_text("acme\n")

@@ -1,6 +1,6 @@
 ---
-summary: "The scoped vault server: line, section and search reads, newest-first listing, verdicts, proposals waiting, a loopback listener and state writes."
-summary_of: outline:sha256:178e348aaf13e230
+summary: "The scoped vault server: line, section and search reads, newest-first lists, verdicts, waiting proposals, loopback, group-readable findings, state writes."
+summary_of: outline:sha256:aaef7c0b3549c8dd
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The scoped vault server: lines, sections, search and state files
@@ -149,6 +149,14 @@ as before, because a loopback connection has a table entry too (local = the peer
 server, both loopback). PARLEY's settings accept only loopback server URLs, so its server URL is
 `http://<loopback address>:<listen_port>/mcp`; the deployment's firewall must not open the port to other
 hosts on loopback's behalf (loopback is not reachable from another host).
+
+## A reader of findings: `findings_group_readable`
+
+Everything the server writes is its user's alone (mode 0600). `findings_group_readable: true` (top level,
+default false) creates findings and verdicts, and only those, mode 0640. The server's group can then read
+them, and a default access list (POSIX ACL) on the findings directory can grant one named reader, which a
+0600 create would mask out. Proposals and state-file records stay 0600. The orchestration controller's
+findings check is such a reader ([orchestration-controller.md](orchestration-controller.md)).
 
 ## State files: `write_state_file(path, body, expected_revision)`
 

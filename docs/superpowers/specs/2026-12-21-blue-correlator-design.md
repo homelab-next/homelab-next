@@ -121,7 +121,7 @@ it never copies raw event text into a record.
 |---|---|---|
 | `soc.detection_finding` | rule hits: asset, rule id, techniques, time. The main input | in this tree |
 | `soc.novelty_finding` | advisory novelty findings ([ADR-0036](../../adr/0036-behavioural-novelty-baselines-are-deterministic-and-advisory.md)) | in this tree; `TODO: operator confirms` it is written at this site |
-| `retro.sighting` | late indicator sightings ("found later, not caught at the time") | named in ADR-0063, which is still *proposed* |
+| `retro.sighting` | late indicator sightings ("found later, not caught at the time") | named in ADR-0063, which is accepted |
 | `soc.agent_audit` | agent tool calls with tactic and technique (the `audit-trail` module) | in this tree |
 | `soc.vulnerability_finding` | context only: is the asset known-vulnerable to the technique's CVE | in this tree |
 | `soc.dns_activity`, `soc.network_activity` | resolving an indicator to the assets that touched it, for `indicator-fanout` only | in this tree |

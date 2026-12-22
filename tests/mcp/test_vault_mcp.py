@@ -650,6 +650,23 @@ def test_frontmatter_values_cannot_inject_fields(vault, served):
     assert meta["title"] == odd
 
 
+def test_a_title_reads_the_same_in_the_raw_note(vault, served):
+    """People read the note as text (an approval card shows it whole): a dash stays a dash. What could
+    pass for something else (a direction mark, a line separator, a delete character) is escaped."""
+    title = "Größe \u2014 “x” \U0001f600"
+    odd = "a\u202eb\u2028c\u00a0d"
+    for said, raw in ((title, f'title: "{title}"'), (odd, 'title: "a\\u202eb\\u2028c\\u00a0d"')):
+        err, out = tool(served(), "write_finding", {"title": said, "status": "s", "body": "b"})
+        assert not err
+        assert raw in (vault / "outbox" / out["path"]).read_text(encoding="utf-8").split("\n")
+        assert front(vault, out["path"])[0]["title"] == said
+    hidden = {"title": "a\U000e0041b\uffff", "status": "s", "body": "b"}
+    text = (vault / "outbox" / tool(served(), "write_finding", hidden)[1]["path"]).read_text(
+        "utf-8"
+    )
+    assert 'title: "a\\ufffdb\\ufffd"' in text
+
+
 def test_write_finding_bounds_and_types(served):
     srv = served()
     good = {"title": "t", "status": "s", "body": "b"}
@@ -2188,6 +2205,45 @@ def test_a_configured_folder_nobody_wrote_yet_lists_as_empty(vault, served):
     assert not err and out["entries"] == [] and out["total"] == 0
     err, text = tool(srv, "list_vault_files", {"prefix": "agents/findings/example/typo/"})
     assert err and text == "not found"
+
+
+# ---------------------------------------------------------------- findings_group_readable
+
+
+@pytest.mark.parametrize("umask", [0o027, 0o077])
+@pytest.mark.parametrize("on, mode", [(False, 0o600), (True, 0o640)])
+def test_findings_group_readable_widens_findings_and_nothing_else(vault, served, on, mode, umask):
+    old = os.umask(umask)
+    try:
+        srv = served(findings_group_readable=on)
+        finding = tool(srv, "write_finding", {"title": "t", "status": "s", "body": "b"})[1]["path"]
+        args = {"type": "config-change", "status": "pending", "title": "t", "body": "b",
+                "severity": "low", **UNSURE}  # fmt: skip
+        proposal = tool(srv, "write_proposal", args)[1]["path"]
+    finally:
+        os.umask(old)
+    assert (vault / "outbox" / finding).stat().st_mode & 0o777 == mode
+    assert (vault / "outbox" / proposal).stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("on, mode", [(False, 0o600), (True, 0o640)])
+def test_findings_group_readable_covers_verdicts(tmp_path, judge, on, mode):
+    old = os.umask(0o027)
+    srv = Srv(*make_vault(tmp_path, judge, callers=verdict_doc()["callers"],
+                          findings_group_readable=on))  # fmt: skip
+    try:
+        args = {"proposal": "p1.md", "verdict": "VALIDATED", "body": "1) reason"}
+        path = tool(srv, "write_verdict", args)[1]["path"]
+    finally:
+        srv.close()
+        os.umask(old)
+    assert (judge / "outbox" / path).stat().st_mode & 0o777 == mode
+
+
+def test_findings_group_readable_is_true_or_false(tmp_path, vault):
+    doc = write_settings(tmp_path, root=str(vault), findings_group_readable="yes")
+    with pytest.raises(SettingsError, match="findings_group_readable is true or false"):
+        load_settings(doc)
 
 
 def test_a_decided_proposal_is_not_waiting_although_the_outbox_keeps_its_copy(tmp_path, vault):

@@ -34,10 +34,18 @@
         group: "{{ publishing_gate_group }}"
         mode: "0644"
         force: false
-    - name: The exporter's textfile directory exists
+    # The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+    # made only when it is missing, an existing one is never chowned or chmodded.
+    - name: Look for the textfile directory
+      ansible.builtin.stat:
+        path: "{{ publishing_gate_textfile_dir }}"
+      register: publishing_gate_textfile_stat
+    - name: Create the exporter's textfile directory when it is missing
       ansible.builtin.file:
         path: "{{ publishing_gate_textfile_dir }}"
         state: directory
+        mode: "0755"
+      when: not publishing_gate_textfile_stat.stat.exists
     - name: The link the exporter reads
       ansible.builtin.file:
         src: "{{ publishing_gate_metrics_file }}"

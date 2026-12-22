@@ -3,12 +3,26 @@
 - name: Validate the settings
   ansible.builtin.include_tasks: validate.yml
 
-- name: Ensure the configuration, libexec and textfile directories exist
+- name: Ensure the configuration and libexec directories exist
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
     mode: "0755"
-  loop: ["{{ hardware_metrics_conf_dir }}", "{{ hardware_metrics_libexec_dir }}", "{{ hardware_metrics_textfile_dir }}"]
+  loop: ["{{ hardware_metrics_conf_dir }}", "{{ hardware_metrics_libexec_dir }}"]
+
+# The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+# made only when it is missing, an existing one is never chowned or chmodded.
+- name: Look for the textfile directory
+  ansible.builtin.stat:
+    path: "{{ hardware_metrics_textfile_dir }}"
+  register: hardware_metrics_textfile_stat
+
+- name: Create the textfile directory when it is missing
+  ansible.builtin.file:
+    path: "{{ hardware_metrics_textfile_dir }}"
+    state: directory
+    mode: "0755"
+  when: not hardware_metrics_textfile_stat.stat.exists
 
 - name: Install the collector
   ansible.builtin.copy:

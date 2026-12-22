@@ -13,14 +13,22 @@
   loop_control:
     label: "{{ item.path }}"
 
-- name: The textfile directory exists (the host exporter serves the .prom files in it)
+# The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+# made only when it is missing, an existing one is never chowned or chmodded.
+- name: Look for the textfile directory
+  ansible.builtin.stat:
+    path: "{{ intel_ingest_textfile_dir }}"
+  register: intel_ingest_textfile_stat
+  when: intel_ingest_textfile_dir | length > 0
+
+- name: Create the textfile directory when it is missing (the host exporter serves the .prom files in it)
   ansible.builtin.file:
     path: "{{ intel_ingest_textfile_dir }}"
     state: directory
     owner: "{{ intel_ingest_owner }}"
     group: "{{ intel_ingest_owner_group }}"
     mode: "0755"
-  when: intel_ingest_textfile_dir | length > 0
+  when: intel_ingest_textfile_dir | length > 0 and not intel_ingest_textfile_stat.stat.exists
 
 - name: The metrics file in it is the job's (it writes it while it runs; the directory stays root's)
   ansible.builtin.file:

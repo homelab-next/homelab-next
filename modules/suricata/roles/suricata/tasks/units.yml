@@ -98,11 +98,19 @@
         last_run_group: "{{ suricata_last_run_group }}"
         last_run_writer: "{{ suricata_last_run_writer }}"
 
-    - name: The textfile directory exists
+    # The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+    # made only when it is missing, an existing one is never chowned or chmodded.
+    - name: Look for the textfile directory
+      ansible.builtin.stat:
+        path: "{{ suricata_textfile_dir }}"
+      register: suricata_textfile_stat
+
+    - name: Create the textfile directory when it is missing
       ansible.builtin.file:
         path: "{{ suricata_textfile_dir }}"
         state: directory
         mode: "0755"
+      when: not suricata_textfile_stat.stat.exists
 
     - name: Install the metrics script
       ansible.builtin.copy:

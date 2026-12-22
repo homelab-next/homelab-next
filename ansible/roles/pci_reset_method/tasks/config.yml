@@ -6,7 +6,7 @@
 - name: Validate the settings
   ansible.builtin.include_tasks: readiness.yml
 
-- name: Ensure the rules, configuration, libexec and textfile directories exist
+- name: Ensure the rules, configuration and libexec directories exist
   ansible.builtin.file:
     path: "{{ item.path }}"
     state: directory
@@ -17,7 +17,20 @@
     - {path: "{{ pci_reset_method_rules_dir }}"}
     - {path: "{{ pci_reset_method_conf_dir }}"}
     - {path: "{{ pci_reset_method_libexec_dir }}", mode: "0755"}
-    - {path: "{{ pci_reset_method_textfile_dir }}", mode: "0755"}
+
+# The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+# made only when it is missing, an existing one is never chowned or chmodded.
+- name: Look for the textfile directory
+  ansible.builtin.stat:
+    path: "{{ pci_reset_method_textfile_dir }}"
+  register: pci_reset_method_textfile_stat
+
+- name: Create the textfile directory when it is missing
+  ansible.builtin.file:
+    path: "{{ pci_reset_method_textfile_dir }}"
+    state: directory
+    mode: "0755"
+  when: not pci_reset_method_textfile_stat.stat.exists
 
 - name: Write the udev rule
   ansible.builtin.template:

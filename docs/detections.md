@@ -16,6 +16,7 @@ covers the parts that are not already in ADR-0006; the layout and lint rules the
 detections/
   sigma/<tactic>/<slug>.yml        one rule, Sigma subset
   fixtures/<slug>/{must_fire,must_not_fire,evasion}/*.json
+  evtx_fixtures/                   optional: recorded event-log files and their map (see below)
   mappings/generic.yml             Sigma field name -> dotted path in the fixtures' event shape
   mappings/<backend>.yml           optional: the same for one engine's decoded event shape
   attack_snapshots/<backend>.yml   the engine's bundled ATT&CK ids (see below)
@@ -263,6 +264,23 @@ through the deployed manager's rule tester and fails on a missed must-fire, a fi
 and a deployed rule with no engine fixture of either kind: the binding's base, the sibling order
 and the decoder's field names are only proved there. `lint` reports orphan engine fixtures and
 malformed ones.
+
+**Recorded-event fixtures.** `evtx_fixtures/evtx-fixture-map.yml` lists Windows event-log files
+(`.evtx`, each with its sha256 and record count) recorded while a technique ran, and the `det:` ids that must fire
+on each. `python -m homelabnext.detections fixtures run-evtx` (`--map FILE`, `--out report.json`)
+needs no engine and no host: it reshapes every record the way the engine's Windows event decoder
+names and stores it, compiles each rule with the tree's logsource bindings as `compile` does, and
+reads the compiled rule against the records its Sigma logsource admits (the channel of a
+`service`, the event id of a `category`; a sample's optional `event_ids` narrows further). Each
+det id comes out `caught`, `missed` or `unscorable` (a changed, unreadable or short-read file, a
+rule the bindings cannot carry or no engine is sent, a logsource a record's header cannot answer,
+no record the logsource admits, a record with payload that is not reshaped). Exit 0 all caught, 1 a miss,
+2 a bad map, 100 could not measure: a run that could not measure is never reported as a miss.
+`lint` checks the map without reading a record (files present and unchanged, ids resolve, nothing
+unlisted). It does not replace the engine's own proof: the base rule a binding chains from and a
+sibling that takes the event first are only seen on the engine. The reader is the `python-evtx`
+package (`pip install 'homelabnext[evtx]'`). The public tree carries no recorded file; a site
+keeps its corpus, under the corpus's own licence, in its own tree.
 
 `map --base N` starts a new map's numbers at `N` (an existing map continues after its highest
 number, live or retired); `compile <backend> --out FILE` writes the bundle to a file.
