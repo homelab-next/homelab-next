@@ -52,6 +52,8 @@ suricata_logrotate_max_size: 2G
 suricata_logrotate_keep: 3
 suricata_systemctl_cli: systemctl
 suricata_cli: suricata
+# the EXTERNAL_NET address group (see suricata_enroll): "!$HOME_NET", or "any" so that inbound signatures also match between enrolled guests
+suricata_external_net: "!$HOME_NET"
 suricata_suricatasc_cli: suricatasc
 # the SIEM agent reads the alert-only log: the role writes the localfile block when the agent's
 # configuration file exists (the agent is its own control); it never installs the agent

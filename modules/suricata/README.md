@@ -49,6 +49,8 @@ guest. It is not a container: a capture needs the host's NICs and raw sockets, w
 * Host vars for the sensor host: `suricata_capture_interfaces` (the NICs, by their stable names),
   and `suricata_guests`, which the baseline-playbook target already computes for the
   `network-sensor` control (`suricata_enroll_guests`; the same list).
+* Optional: `suricata_external_net`, what the rules call `$EXTERNAL_NET`. `!$HOME_NET` (default): inbound signatures never match
+  between two enrolled guests. `any`: they do, and outbound signatures also match that traffic, so expect more alerts.
 * No secrets: the module has no credential.
 
 ## Re-homing the old-lab sensor mini PC (physical host)

@@ -17,6 +17,11 @@ argument_specs:
         elements: dict
         description: The enrolled guests, as suricata_enroll takes them (id, name, fqdn, ip, zone and any extra_addresses); every address becomes HOME_NET.
         required: true
+      suricata_external_net:
+        type: str
+        description: 'The EXTERNAL_NET address group: every address outside HOME_NET, or any (inbound signatures then also match between enrolled guests).'
+        default: "!$HOME_NET"
+        choices: ["!$HOME_NET", any]
       suricata_package_version: &id003
         type: str
         description: The pinned OS package version of the engine.
