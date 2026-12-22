@@ -6,12 +6,13 @@ agent would otherwise work out by reading hundreds of files. **Off by default.**
 
 | Tool | Answers | Reads |
 |---|---|---|
-| `schedule_facts(section?)` | profiles against the run schedule, agents never run or last failed, queue, guests per node | repository mirror, controller |
+| `schedule_facts(section?)` | profiles against the run schedule, agents with no real run or whose last one failed, queue, guests per node | repository mirror, controller |
 | `proposal_scorecard(since?, min_sample?)` | adjudication verdicts per agent; `flag` = contradicted at twice the fleet rate or more | snapshot `agents/findings/adjudication/`, repository |
 | `proposal_duplicates()` | rule ids in the titles of two open proposals, or of an open and a decided one | snapshot `proposed/`, `human/{approved,completed,denied}/` |
 | `stale_tasking()` | open tasking items a finding already cites as resolved; approved proposals an open `HOLD` names | snapshot `tasking/queue.md`, `agents/findings/`, `agents/state/`, `human/approved/` |
 
-A source that cannot be read is an error naming it, never an empty answer. The last three are candidates to
+A source that cannot be read is an error, or is named in `not_measured` when the rest could be answered; it is
+never an empty answer. The last three are candidates to
 judge: the server changes nothing (tasking changes go through [`hnx tasking mcp`](../../docs/mcp-tasking.md)).
 
 ## What the overlay adds
@@ -19,7 +20,9 @@ judge: the server changes nothing (tasking changes go through [`hnx tasking mcp`
 - the selection of `agent-facts` with its `server` role on the guest that holds the vault snapshot, the
   repository mirror and the agents;
 - `agent_facts_enable: true` and the values of `roles/agent_facts/defaults/main.yml` (address, port, vault
-  root, repository paths, controller URL, `agent_facts_groups`, `agent_facts_callers`);
+  root, repository paths, controller URL, `agent_facts_groups`, `agent_facts_callers`). The unit reaches literal
+  addresses only, so the controller URL names one (listen address or `agent_facts_ip_allow`), and no source may
+  sit in a home directory;
 - the secret `agent-facts/read-token`, and its sha256 in the controller's tokens file as a caller of scope
   `read` and no other;
 - the vault folders above must be in the snapshot: some vault lane has to read them;

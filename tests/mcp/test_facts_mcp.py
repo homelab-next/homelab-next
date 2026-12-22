@@ -184,7 +184,7 @@ def test_schedule_summary(facts):
     assert got["profiles"] == 3
     assert got["scheduled_without_profile"] == ["gone"]
     assert got["profile_without_schedule"] == ["sweeper"]
-    assert got["agents_never_run"] == ["sweeper"]
+    assert got["agents_without_a_real_run"] == ["sweeper"]
     assert got["agents_last_failed"] == ["area-lead"]
     assert got["queue_by_state"] == {"queued": 1}
     assert got["guests_by_node"] == {"node-a": 1}
@@ -195,6 +195,7 @@ def test_jobs_skip_shadow_and_unfinished_runs(facts):
     row = facts.schedule_facts({"section": "jobs"})["jobs"]["lead"]
     assert row == {
         "runs_seen": 2,
+        "history_cut": False,
         "last_state": "done",
         "last_finished_at": "2027-01-10T10:00:00Z",
         "last_age_s": 7200,
@@ -254,6 +255,35 @@ def test_scorecard(facts, snap):
     assert {r["agent"]: r["judgement"] for r in again["agents"]}["area-lead"] == "flag"
     later = facts.proposal_scorecard({"since": "2027-01-10"})
     assert later["adjudications_scored"] == 0 and later["not_scored"]["before_since"] == 10
+
+
+def test_the_author_is_the_proposal_not_an_agent_its_slug_names(facts, snap):
+    adj = snap / "agents/findings/adjudication"
+    for i, name in enumerate(("2027-01-02-lead-fold-area-lead-in.md", "2027-01-03-x.md")):
+        (adj / f"a{i}.md").write_text(note({"verdict": "STALE", "proposal": name}))
+    (snap / "proposed/2027-01-03-x.md").write_text(note({"agent": "sweeper"}))
+    rows = {r["agent"]: r for r in facts.proposal_scorecard({})["agents"]}
+    assert rows["lead"]["adjudications"] == 1 and rows["sweeper"]["adjudications"] == 1
+    assert rows["area-lead"]["adjudications"] == 0
+
+
+def test_an_unreadable_note_is_not_measured(facts, snap):
+    locked = snap / "agents/findings/adjudication/l.md"
+    locked.write_text("x\n")
+    locked.chmod(0)
+    assert "could not be read" in facts.proposal_scorecard({})["not_measured"]
+    assert "could not be read" in facts.stale_tasking({})["not_measured"]
+
+
+def test_shadow_runs_do_not_hide_an_older_real_run(facts):
+    pages = {
+        None: {"jobs": [{"state": "done", "shadow": True}], "next_before_seq": 7},
+        "7": {"jobs": [{"state": "failed", "finished_at": "2027-01-10T11:00:00Z"}]},
+    }
+    facts._get = lambda s, path, query: json.dumps(pages[query.get("before_seq")]).encode()
+    assert facts._jobs(["lead"])["lead"]["last_state"] == "failed"
+    pages["7"] = {"jobs": [], "next_before_seq": 7}
+    assert facts._jobs(["lead"])["lead"]["history_cut"] is True
 
 
 def test_duplicates(facts, snap):

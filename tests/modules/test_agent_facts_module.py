@@ -57,7 +57,7 @@ def test_the_module_is_an_off_by_default_read_only_feature():
     v = defaults()
     assert v["agent_facts_enable"] is False and DOC["config"]["enable"]["default"] is False
     assert v["agent_facts_listen_host"] == "" and v["agent_facts_callers"] == []
-    assert DOC["config"]["read_token"]["default"] == v["agent_facts_read_token_ref"]
+    assert DOC["config"]["read_token"]["default"] == v["agent_facts_read_cred"]
 
 
 @pytest.mark.static
@@ -110,6 +110,18 @@ def test_the_rendered_unit_and_settings(tmp_path):
         assert line in unit.splitlines(), line
     settings = facts_mcp.load_settings(tmp_path / "facts.yml")
     assert settings.listen_port == 9198 and settings.callers[0].tools == ("stale_tasking",)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"agent_facts_controller_url": "https://controller.invalid"},
+        {"agent_facts_repo": "/home/someone/repo.git"},
+    ],
+)
+def test_what_the_unit_could_not_reach_is_refused(tmp_path, bad):
+    r = run_role(tmp_path, str(ROLE), "readiness", site(tmp_path, **bad))
+    assert r.returncode != 0 and "literal address" in r.stdout
 
 
 def test_enabled_without_its_inputs_is_refused(tmp_path):

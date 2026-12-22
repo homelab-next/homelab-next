@@ -90,7 +90,9 @@ NOTE_MAX = 1 << 20
 QUEUE_MAX = 4 << 20
 ROWS_MAX = 100
 #: jobs asked of the controller per agent, and the largest answer read
+PROPOSAL_DIRS = ("proposed/", "human/approved/", "human/completed/", "human/denied/")
 JOB_LIMIT = 50
+JOB_PAGES = 10
 BODY_MAX = 4 << 20
 _IN_FLIGHT = ("queued", "admitted", "running", "awaiting_inference")
 _RULE_TOKEN = re.compile(r"(?i)\brule[_ ]?(?:id)?[:\s#]*(\d{3,6})")
@@ -238,6 +240,13 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def _not_measured(unread: int, missing: Sequence[str]) -> str:
+    parts = [f"{d} is not in the snapshot" for d in missing]
+    if unread:
+        parts.append(f"{unread} note(s) could not be read")
+    return "; ".join(parts)
 
 
 def _read_token(path: str) -> str:
@@ -419,16 +428,25 @@ class Facts:
         now = self._now()
         out = {}
         for key in keys:
-            doc = self._controller_json("/jobs", {"agent": key, "limit": str(JOB_LIMIT)})
-            rows = doc.get("jobs") if isinstance(doc, dict) else None
-            if not isinstance(rows, list):
-                raise ToolError("controller /jobs: not a job list")
-            real = [j for j in rows if isinstance(j, dict) and not j.get("shadow")]
-            last = next((j for j in real if j.get("state") not in _IN_FLIGHT), None)
+            query, seen, last, pages = {"agent": key, "limit": str(JOB_LIMIT)}, 0, None, 0
+            while True:
+                doc = self._controller_json("/jobs", query)
+                rows = doc.get("jobs") if isinstance(doc, dict) else None
+                if not isinstance(rows, list):
+                    raise ToolError("controller /jobs: not a job list")
+                real = [j for j in rows if isinstance(j, dict) and not j.get("shadow")]
+                seen, pages = seen + len(real), pages + 1
+                last = next((j for j in real if j.get("state") not in _IN_FLIGHT), None)
+                before = doc.get("next_before_seq")
+                if last or not before or pages >= JOB_PAGES:
+                    break
+                query = {**query, "before_seq": str(before)}
             finished = (last.get("finished_at") or last.get("created_at")) if last else None
             when = _when({"date": str(finished or "")})
             out[key] = {
-                "runs_seen": len(real),
+                "runs_seen": seen,
+                # older jobs were not read, so "no finished run" is not "never ran"
+                "history_cut": bool(not last and before),
                 "last_state": last.get("state") if last else None,
                 "last_finished_at": finished,
                 "last_age_s": int((now - when).total_seconds()) if when else None,
@@ -465,7 +483,10 @@ class Facts:
             "profiles": len(keys),
             "scheduled_without_profile": sorted(scheduled - set(keys)),
             "profile_without_schedule": sorted(set(keys) - scheduled),
-            "agents_never_run": sorted(k for k, j in jobs.items() if j["last_state"] is None),
+            "agents_without_a_real_run": sorted(
+                k for k, j in jobs.items() if j["last_state"] is None and not j["history_cut"]
+            ),
+            "agents_history_cut": sorted(k for k, j in jobs.items() if j["history_cut"]),
             "agents_last_failed": sorted(
                 k for k, j in jobs.items() if j["last_state"] in ("failed", "budget_killed")
             ),
@@ -529,17 +550,27 @@ class Facts:
         for entry in self._schedule(commit):
             modes[entry["agent_key"]].append(bool(entry.get("shadow")))
         roster = sorted(set(self._profiles(commit)) | set(modes))
-        # longest first, and only whole names: "lead" must not claim "j1-lead"'s notes
+        # the name after the date, longest first: a slug may mention other agents
         names = [
-            (a, re.compile(rf"(?<![a-z0-9]){re.escape(a)}(?![a-z0-9])"))
+            (a, re.compile(rf"\d{{4}}-\d\d-\d\d-(?:\d{{4}}-)?{re.escape(a)}(?![a-z0-9])"))
             for a in sorted(roster, key=len, reverse=True)
         ]
         tally: dict[str, Counter[str]] = defaultdict(Counter)
-        unmatched = no_verdict = excluded = 0
+        unmatched = no_verdict = excluded = unread = 0
+        missing = []
         snap = self._snapshot()
         try:
+            proposals: dict[str, str] = {}
+            for directory in PROPOSAL_DIRS:
+                try:
+                    proposals.update({n[len(directory) :]: n for n in self._notes(snap, directory)})
+                except ToolError:
+                    missing.append(directory)
             for note in self._notes(snap, ADJUDICATION):
-                front = self._front(snap, note) or {}
+                front = self._front(snap, note)
+                if front is None:
+                    unread += 1
+                    continue
                 verdict = _verdict(front)
                 if not verdict:
                     no_verdict += 1
@@ -549,8 +580,14 @@ class Facts:
                     if when is None or when < since:
                         excluded += 1
                         continue
-                subject = f"{front.get('proposal', '')} {note.rsplit('/', 1)[1]}"
-                agent = next((a for a, rx in names if rx.search(subject)), None)
+                subject = (front.get("proposal") or note).rsplit("/", 1)[-1]
+                author = ""
+                if subject in proposals:
+                    author = (self._front(snap, proposals[subject]) or {}).get("agent", "")
+                if author:
+                    agent = author if author in roster else None
+                else:
+                    agent = next((a for a, rx in names if rx.match(subject)), None)
                 if agent is None:
                     unmatched += 1
                     continue
@@ -589,6 +626,7 @@ class Facts:
             "fleet_contradicted_rate": round(baseline, 3),
             "min_sample": min_sample,
             "agents": rows,
+            "not_measured": _not_measured(unread, missing),
             "not_scored": {
                 "no_known_agent": unmatched,
                 "no_known_verdict": no_verdict,
@@ -629,6 +667,7 @@ class Facts:
         return {
             "scanned": scanned,
             "unread": unread,
+            "not_measured": _not_measured(unread, []),
             "open_twice": _capped(twice),
             "open_and_already_decided": _capped(again),
             "method": "rule ids in titles only: a duplicate phrased without one is not seen",
@@ -657,7 +696,9 @@ class Facts:
             "candidates": _capped(rows),
             "held_approved": held,
             "searched": {**searched, "not_searched": not_searched},
-            "not_measured": held_note,
+            "not_measured": "; ".join(
+                filter(None, [held_note, _not_measured(searched["unread"], not_searched)])
+            ),
             "method": "an id directly followed by a resolution word; confirm before closing",
         }
 
