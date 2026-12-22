@@ -341,7 +341,7 @@ def test_an_item_that_is_its_own_text_as_an_id_is_shown_as_the_text(lab):
     item = re.sub(r"[^A-Za-z0-9._:/@-]+", "-", text)
     lab.rec("metrics-targets", d(item, "fail", text))
     part = view(page(lab), "modules")
-    assert "<b>Two devices use the address node-a, check both.</b>" in part
+    assert "<b>Two devices use the address node-a, check both</b>" in part
     assert "Two-devices-use" not in text_of(part)
 
 

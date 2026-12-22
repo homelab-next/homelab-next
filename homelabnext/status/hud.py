@@ -198,7 +198,7 @@ class Ctx:
                 text=self.names.text,
             )
             if title := (self.details.get(r.key) or {}).get("title"):
-                r = replace(r, name=self.names.text(str(title)))  # the item is only its id
+                r = replace(r, name=W.heading(self.names.text(str(title))))  # the item is an id
             self.readings[r.key] = r
 
     def source_words(self, sid: str) -> Mapping[str, Any]:

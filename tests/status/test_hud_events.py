@@ -202,6 +202,18 @@ def test_an_event_is_called_what_the_product_calls_it_not_by_its_id(lab):
         assert "Queue-is-flooded" not in text_of(body)
 
 
+def test_a_title_loses_its_full_stop_and_nothing_else():
+    assert W.heading("The disk is full.") == "The disk is full"
+    assert W.heading(" Full... ") == "Full..." and W.heading("Really?") == "Really?"
+    assert W.heading("...") == "..." and W.heading("") == ""
+
+
+def test_no_line_has_a_full_stop_and_a_colon_together(lab):
+    lab.rec(SOURCE, *drafts(entry(title="The disk is full.", last=iso(lab.clock() - 60))))
+    text = text_of(view(page(lab), "modules"))
+    assert "The disk is full" in text and "The disk is full." not in text
+
+
 def test_an_event_without_facts_says_so_and_a_plain_check_does_not(lab):
     lab.rec(SOURCE, *drafts(entry()))
     lab.rec("invariants", d("X-01", "fail", "too old"))
