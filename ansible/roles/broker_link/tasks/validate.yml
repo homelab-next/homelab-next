@@ -11,6 +11,9 @@
       - broker_link_user is match(broker_link_account_pattern)
       - broker_link_group is match(broker_link_account_pattern)
       - broker_link_socket_mode in ['0660', '0600']
+      - broker_link_socket_user == '' or broker_link_socket_user is match(broker_link_account_pattern)
+      - broker_link_socket_user == '' or broker_link_socket_mode == '0600'
+      - broker_link_socket_user != broker_link_user
       - broker_link_max_connections | int >= 1 and broker_link_max_connections | int <= 64
       - >-
         [broker_link_socket_dir, broker_link_state_dir, broker_link_unit_dir]
@@ -19,5 +22,6 @@
       broker_link: needs a link name (lower-case, digits and hyphens), the broker host, the user the broker
       maps to the caller (a `broker_remote_peers` login there), the host's pinned public key line (`name
       ssh-ed25519 AAAA...`, never trusted on first use), a secret:<name> reference for the private key,
-      plain account and group names, absolute canonical paths, a socket mode of 0660 or 0600 and 1 to 64
+      plain account and group names, absolute canonical paths, a socket mode of 0660 or 0600 (0600 when
+      broker_link_socket_user names the caller) and 1 to 64
       connections at once

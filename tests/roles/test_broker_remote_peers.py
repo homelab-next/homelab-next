@@ -5,7 +5,12 @@ relay to the socket and nothing else.  The role creates accounts and reloads ssh
 here is the input validation (each refusal shown failing on a bad input), the rendered drop-in and
 key line, and that a plain peer keeps its nologin account."""
 
+import contextlib
 import ipaddress
+import socket
+import subprocess
+import threading
+import time
 
 import pytest
 import yaml
@@ -70,6 +75,9 @@ def test_broker_refuses_a_remote_peer_that_could_do_more_than_relay(tmp_path):
         {"broker_remote_home": "/var"},
         {"broker_remote_sshd_dropin": "/etc/ssh/sshd_config"},
         {"broker_remote_socat": "socat"},
+        {"broker_remote_relay_wait_s": 0},
+        {"broker_remote_relay_wait_s": 3601},
+        {"broker_remote_relay_wait_s": "1; id"},
     ])  # fmt: skip
 
 
@@ -98,7 +106,7 @@ def test_broker_remote_peer_may_run_the_socket_relay_alone(tmp_path):
     other = dict(PEER, user="hnx-agent-two")
     files = _render(tmp_path, "broker", {**BROKER, "broker_remote_peers": [PEER, other]})
     conf = files["sshd-remote.conf"]
-    cmd = "ForceCommand /usr/bin/socat STDIO UNIX-CONNECT:/run/hnx-broker/broker.sock"
+    cmd = "ForceCommand /usr/bin/socat -t 600 STDIO UNIX-CONNECT:/run/hnx-broker/broker.sock"
     body = [line.strip() for line in conf.splitlines() if line.strip() and not line.startswith("#")]
     block = ["DisableForwarding yes", "PermitListen none", "PermitTTY no", "PermitTunnel no",
              "PermitUserRC no", cmd]  # fmt: skip
@@ -106,7 +114,7 @@ def test_broker_remote_peer_may_run_the_socket_relay_alone(tmp_path):
     task = _task("Each remote peer's one key", "remote_peers.yml")["ansible.builtin.copy"]
     assert task["content"] == (
         "restrict,from=\"{{ item['from'] | join(',') }}\","
-        'command="{{ broker_remote_socat }} STDIO UNIX-CONNECT:{{ broker_socket }}" {{ item.pubkey }}\n'
+        'command="{{ broker_remote_socat }} -t {{ broker_remote_relay_wait_s }} STDIO UNIX-CONNECT:{{ broker_socket }}" {{ item.pubkey }}\n'
     )
     assert task["owner"] == "root" and task["mode"] == "0644"  # root's: the login cannot edit it
     # with no remote peer there is no Match block at all
@@ -194,3 +202,34 @@ def pwd_names():
     import pwd
 
     return {e.pw_name for e in pwd.getpwall()}
+
+
+@pytest.mark.requires_tool("socat")
+def test_the_relay_delivers_an_answer_slower_than_socats_own_half_second(tmp_path):
+    """The client half-closes after its request. The forced command's `-t` keeps the relay up for the
+    answer; without it (the negative case) the same slow answer is lost."""
+    path = str(tmp_path / "s")
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(path)
+    server.listen(2)
+
+    def answer_late():
+        for _ in range(2):
+            conn, _addr = server.accept()
+            with conn:
+                while conn.recv(4096):
+                    pass
+                time.sleep(1.5)
+                with contextlib.suppress(OSError):
+                    conn.sendall(b"late\n")
+
+    threading.Thread(target=answer_late, daemon=True).start()
+
+    def relay(*options):
+        argv = ["socat", *options, "STDIO", f"UNIX-CONNECT:{path}"]
+        return subprocess.run(argv, input=b"request\n", capture_output=True, timeout=30).stdout
+
+    defaults = yaml.safe_load((TASKS.parent / "defaults" / "main.yml").read_text())
+    with server:
+        assert relay("-t", str(defaults["broker_remote_relay_wait_s"])) == b"late\n"
+        assert relay() == b""

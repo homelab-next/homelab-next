@@ -12,6 +12,9 @@ What it writes: the socket's group and the relay's user (no shell, no home); the
 `<name>.socket` and `<name>@.service`, hardened as the StackStorm role's; and starts the socket (restarted
 when a unit changed; `broker_link_start: false` writes the files only). Only members of
 `broker_link_group` open the socket (`broker_link_socket_mode` 0660, or 0600 for the relay's user alone).
+A caller that may not join a group (an `agent_users` account is in its own group and the clients group only) is
+named in `broker_link_socket_user`: it owns the socket (mode 0600), the directory is 0755, and the relay still
+runs as its own user with its own key, which the caller cannot read.
 
 Include it from another role with the required values (name, host, ssh user, host key, key ref, socket dir,
 user, group, state dir). The PARLEY role does so when `parley_broker_link_host` is set.

@@ -37,12 +37,16 @@ argument_specs:
         required: true
       broker_link_group: &group
         type: str
-        description: The socket's system group; the caller's unit joins it and nobody else reaches the socket.
+        description: The socket's system group; the caller's unit joins it and nobody else reaches the socket (unless broker_link_socket_user names the one caller).
         required: true
       broker_link_socket_mode: &mode
         type: str
         description: The socket's mode (0660 or 0600).
         default: "0660"
+      broker_link_socket_user: &sockuser
+        type: str
+        description: "A local user that alone may open the socket (mode 0600, its directory 0755); empty: the relay's user and broker_link_group."
+        default: ""
       broker_link_max_connections: &maxconn
         type: int
         description: How many connections the socket accepts at once (1 to 64); each is one ssh login.
