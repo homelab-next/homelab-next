@@ -3514,6 +3514,23 @@
     },
     {
       "exit": {
+        "0": "imported"
+      },
+      "id": "vector-become-env",
+      "inputs": "a decoded event and the sudo processes already seen",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the event without the values",
+      "owner": "platform",
+      "path": "modules/vector/roles/vector/files/hnx_modules/vector/become_env.py",
+      "purpose": "Take the values of a rollout task's environment out of an event before anything is made of it.",
+      "status": "active",
+      "trigger": [
+        "role:vector"
+      ]
+    },
+    {
+      "exit": {
         "0": "copied",
         "1": "a path is a link, a special file or not where it must be (the reason on stderr)",
         "2": "usage error"
