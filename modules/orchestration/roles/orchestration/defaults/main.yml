@@ -254,9 +254,9 @@ orchestration_gateway_id: ""
 orchestration_gateway_path: /v1
 orchestration_gateway_key_ref: secret:orchestration/gateway-key
 # A read right, off by default (kind profile only): the gateway's telemetry reader key (its spec's `telemetry_reader`), which may call
-# GET /v1/usage and no model. With it the controller reads a run's own records (by the run's tag: status and error code) to corroborate
-# a budget or context refusal and the session's progress; a run that makes no progress within stall_timeout_s can then be stopped. It
-# is not a budget: the gateway and the broker enforce budgets. The key sees every caller's records. "" (default): no file, no read.
+# GET /v1/usage and /metrics and no model. With it the controller reads a run's own records (by the run's tag: status and error code) to
+# corroborate a budget or context refusal. It stops no run (this role leaves liveness at cpu) and is not a budget: the gateway and the
+# broker enforce budgets. The key sees every caller's records. "" (default): no file, no read.
 orchestration_gateway_usage_key_ref: ""
 # Explicit opt-in, LAN only, for an events forwarder or a gateway that has no TLS: the bearer token
 # or the gateway key then travels in clear. Off: the role refuses either over plain http.
