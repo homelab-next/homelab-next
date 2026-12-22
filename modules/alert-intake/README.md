@@ -16,7 +16,7 @@ through the `cases` contract, and pages for a new high-severity one.
 | Needs | `cap:case-management` (provisional), `cap:notify`, `cap:secrets` |
 | Host role | `server`: kind `vm`, baseline `base`, 1 vCPU, 512 MB. Place it where the SIEM, the case store and the notifier all answer |
 | Role | `alert_intake`: a stdlib script and one systemd service. No container, no runtime release |
-| Config secrets | the webhook token, the case store's key and CA, the notification token (names in `module.yml`) |
+| Config secrets | the webhook token, the case store's key and CA, the notification token, and the events intake token when events are on (names in `module.yml`) |
 | Egress | none declared: the case store and the notifier are slots the module requires |
 
 ## The webhook
@@ -27,7 +27,7 @@ body one `homelabnext.alert.created` 1.4 event (CloudEvents structured JSON, `sc
 
 | Answer | Meaning |
 |---|---|
-| 202 | handled: `{alert, count, paged, case, duplicate}` |
+| 202 | handled: `{alert, severity_id, count, paged, case, duplicate}` |
 | 400 | malformed (the schema's checks, spelled out in the script) |
 | 401 | missing or wrong token |
 | 403 | the event's `source` is not `alert_intake_allowed_source` (the SIEM's): only the SIEM may raise an alert |
@@ -47,6 +47,32 @@ body one `homelabnext.alert.created` 1.4 event (CloudEvents structured JSON, `sc
 5. **Canary**: a detection id under `alert_intake_canary_prefix` (default `det:canary`) is recorded, dismissed with the
    reason `canary` and never pages (ADR-0049's E-01 canary starts here; the daily criterion is the SIEM
    module's to schedule).
+
+## An event for a triage agent
+
+Off by default. With **`alert_intake_event_intake_url`** set (the events intake's POST URL, path `/v1/events`,
+[events](../../docs/events.md)) each NEW alert (count 1) that is not a canary, whatever its severity, is also
+announced as one `homelabnext.ops.alert.firing` event of source `svc:alert-intake`, so that a StackStorm rule can
+start a triage agent at once ([docs/stackstorm.md](../../docs/stackstorm.md), D03).
+
+- **No alert text.** `data` is `alert_ref` (`alert:SecurityAlert@<case store alert id>`), `alertname`
+  `SecurityAlert`, `instance` (the alert id), `severity` (info and low are `info`, medium and high `warning`,
+  critical `critical`) and `active_at` (the SIEM event's time). Never the title, an entity or a rule: whoever
+  caused the alert chose those. An alert id outside the schema's character set is not posted, only logged.
+- **After the record and the page, and after the answer.** The SIEM gets its 202 first; a slow or dead events
+  intake delays and fails nothing. A failed post is one log line (the alert and the status or error class, no
+  token, no reply).
+- **One attempt, in practice.** The post follows the 202, and `modules/wazuh`'s sender does not deliver an answered
+  event again. A failed post therefore starts no agent for that alert; the agent that the next alert starts reads the
+  waiting alerts itself, and a site should also run it on a schedule. Should the same SIEM event come again, it is
+  posted with the same id; one already accepted (or answered `409`) is not posted twice. Alerts finished before the
+  events were switched on are not announced.
+- **Token and TLS.** `alert_intake_event_intake_auth_ref` (`secret:alert-intake/event-intake-token`) is read only
+  when the URL is set and written to the root-only `credentials/logins.env` beside the other tokens. The URL is
+  https, or plain http to loopback only (no opt-in for the LAN); `alert_intake_event_intake_ca_ref` names a
+  private CA (empty: the system roots). No redirect and no proxy.
+- **The events intake needs** a publisher entry `{name: alert-intake, token: secret:<the same>, types:
+  [homelabnext.ops.alert.firing], sources: [svc:alert-intake]}`.
 
 ## What a person sees on the alert
 
@@ -76,7 +102,7 @@ and the key itself to a root-only environment file under the variable the refere
   `alert_intake_listen_address`, `alert_intake_allowed_source`, `alert_intake_cases_adapter`,
   `alert_intake_adapter_file`, `alert_intake_homelabnext_dir`, `alert_intake_cases_url`, `alert_intake_notify_url`,
   `alert_intake_notify_topic` (and `alert_intake_notify_plaintext: true` for a notifier reached over plain http);
-- firewall rules: the webhook port from the SIEM only; the case store's port and the notifier's out;
+- firewall rules: the webhook port from the SIEM only; the case store's port and the notifier's out (and the events intake's, with events on);
 - the four secrets in the secret store (webhook token, case store key and CA, notification token); the case store
   key may be the provider's own, by the overlay's grant;
 - the SIEM's integration: its URL and token (the SIEM module's README has the contract it posts).

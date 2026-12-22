@@ -25,6 +25,7 @@ ALL = (
     "agent-escalate",
     "agent-job-escalate",
     "alert-diagnose",
+    "security-alert-diagnose",
     "agent-accepted-page",
     "agent-rejected-escalate",
 )
@@ -260,6 +261,7 @@ RUNNABLE = (
     "proposal-validate-vault",
     "alert-diagnose",
     "crash-loop-triage",
+    "security-alert-diagnose",
     *(_cti.pack_name(t[0]) for t in _cti.TIMERS),
     "watch-cti-freshness",
     "watch-honeypot-lake",

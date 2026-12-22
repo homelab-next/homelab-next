@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+# D03: a new security alert in the case store starts one security-triage job at once.  The pack never
+# runs an agent: it asks the broker to put one job on the orchestration controller's queue, which
+# admits it by priority against live load.  The event is homelabnext.ops.alert.firing from the SIEM's
+# alert webhook (modules/alert-intake); it names the case store's alert id and nothing else of the
+# alert, because alert text is chosen by whoever caused the alert.  The step therefore sends NO
+# task_description, as D01 does (alert-diagnose.yml): a job's task_description replaces the profile's
+# default task, so it would strip the agent of its instructions; the agent's standing task reads the
+# alerts from the case store itself.  That makes one job enough for a burst: the rule coalesces on
+# the source, so every alert inside the window folds into the job already queued
+# (workflows/stackstorm.yml).  The event id is the idempotency key, so a redelivered event cannot
+# queue a second job.  Priority 65 is ahead of D01's metrics triage (70) and yields to interactive
+# work (the controller's default is 50, a lower number starts first).
+pack: security-alert-diagnose
+version: 1
+description: Queue one security-triage job when the alert intake records a new security alert.
+trigger:
+  event: homelabnext.ops.alert.firing
+  where:
+    - {ref: $event.source, equals: "svc:alert-intake"}  # the producer: the SIEM's alert webhook
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: submit
+    kind: action
+    action: agent.job.submit
+    target: svc:orchestrator
+    params:
+      agent_key: security-triage
+      idempotency_key: $event.id
+      priority: 65
+fixtures:
+  - name: new-security-alert-queues-a-triage-job
+    event:
+      specversion: "1.0"
+      id: evt-security-alert-0001
+      source: svc:alert-intake
+      type: homelabnext.ops.alert.firing
+      time: "2026-01-01T00:00:00Z"
+      data:
+        alert_ref: alert:SecurityAlert@42
+        alertname: SecurityAlert
+        severity: warning
+        instance: "42"
+        active_at: "2026-01-01T00:00:00Z"
+    expect:
+      calls:
+        - action: agent.job.submit
+          target: svc:orchestrator
+          params:
+            agent_key: security-triage
+            idempotency_key: evt-security-alert-0001
+            priority: 65
+          result: executed
+  - name: metrics-alert-not-triggered
+    event:
+      specversion: "1.0"
+      id: evt-security-alert-0002
+      source: svc:metrics
+      type: homelabnext.ops.alert.firing
+      time: "2026-01-01T00:00:00Z"
+      data:
+        alert_ref: alert:DiskAlmostFull@host-a.example:9100
+        alertname: DiskAlmostFull
+        active_at: "2026-01-01T00:00:00Z"
+    expect:
+      triggered: false
+      calls: []

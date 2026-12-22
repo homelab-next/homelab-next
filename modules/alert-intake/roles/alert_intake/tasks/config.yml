@@ -80,7 +80,9 @@
   loop: >-
     {{ [{'dest': alert_intake_cases_ca_file, 'value': lookup('hnx_secret', alert_intake_cases_ca_ref)}]
        + ([{'dest': alert_intake_notify_ca_file, 'value': lookup('hnx_secret', alert_intake_notify_ca_ref)}]
-          if alert_intake_notify_ca_ref != '' else []) }}
+          if alert_intake_notify_ca_ref != '' else [])
+       + ([{'dest': alert_intake_event_intake_ca_file, 'value': lookup('hnx_secret', alert_intake_event_intake_ca_ref)}]
+          if alert_intake_event_intake_url != '' and alert_intake_event_intake_ca_ref != '' else []) }}
   loop_control:
     label: "{{ item.dest }}"
   no_log: true
@@ -110,6 +112,7 @@
       ALERT_INTAKE_TOKEN={{ lookup('hnx_secret', alert_intake_webhook_login_ref) }}
       ALERT_INTAKE_NOTIFY_TOKEN={{ lookup('hnx_secret', alert_intake_notify_login_ref) }}
       {{ alert_intake_cases_env_name }}={{ lookup('hnx_secret', alert_intake_cases_key_ref) }}
+      {{ 'ALERT_INTAKE_EVENT_TOKEN=' ~ lookup('hnx_secret', alert_intake_event_intake_auth_ref) if alert_intake_event_intake_url != '' else '' }}
     dest: "{{ alert_intake_logins_env_file }}"
     owner: "{{ alert_intake_owner }}"
     group: "{{ alert_intake_owner_group }}"

@@ -124,6 +124,18 @@ argument_specs:
         type: str
         description: A detection id under this prefix is recorded, dismissed with the reason canary and never pages.
         default: det:canary
+      alert_intake_event_intake_url:
+        type: str
+        description: 'Alert events, off by default: the events intake''s POST URL (hnx events intake, path /v1/events; https, or plain http to loopback). Set, each new alert that is not a canary is announced as one homelabnext.ops.alert.firing event of source svc:alert-intake, with ids, a severity and a time and no alert text.'
+        default: ''
+      alert_intake_event_intake_auth_ref:
+        type: str
+        description: 'secret: reference of this service''s token at the events intake (its publishers entry allows the type homelabnext.ops.alert.firing and the source svc:alert-intake); read only when the URL is set, written to the root-only credentials file.'
+        default: secret:alert-intake/event-intake-token
+      alert_intake_event_intake_ca_ref:
+        type: str
+        description: 'secret: reference of the CA certificate for the https events intake; empty: the system roots.'
+        default: ''
       alert_intake_restore_source:
         type: str
         description: The directory a prior export wrote (state.json); the restore hook REPLACES the live state with it.

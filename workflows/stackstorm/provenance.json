@@ -1,5 +1,5 @@
 {
-  "binding": "sha256:5c9b7418962504eef4db974b528f04044556eac89860919ea1d177fe3698a4f0",
+  "binding": "sha256:e66d232b8a344e2a561ec42a0ceaa21029f31ca270934ba3af9ab0e409c15de9",
   "packs": {
     "agent-accepted-page": {
       "digest": "sha256:fe3301b4886f176938d11650e1276ca4d970713bd6d4a2d9e543a923073655b3",
@@ -31,6 +31,10 @@
     },
     "proposal-validate-vault": {
       "digest": "sha256:8188923164593f9fca9c7937385eace6b3c0715d6afba90933886df1afc47bcd",
+      "mode": "shadow"
+    },
+    "security-alert-diagnose": {
+      "digest": "sha256:91b86d7885d2ba27807a54778719daedcf068bd0eb7781268891c53f766c1fa2",
       "mode": "shadow"
     }
   }

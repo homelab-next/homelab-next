@@ -145,6 +145,13 @@ PLATFORM_SOURCES: tuple[Declared, ...] = (
         source_only=True,
     ),
     Declared(
+        "alert-intake",
+        "the SIEM's alert webhook (modules/alert-intake): it emits one "
+        "homelabnext.ops.alert.firing per new security alert (security-alert-diagnose); a "
+        "sidecar of the site's SIEM with no registry row; an event source only, never a target",
+        source_only=True,
+    ),
+    Declared(
         "records",
         "the records store the escalation lane writes into (agent-escalate, agent-job-escalate "
         "through the site's escalation.file handler): part of the platform's records, not a "
