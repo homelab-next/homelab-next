@@ -5,6 +5,8 @@
       - misp_logical_id is match('^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z')
       - misp_core_image is match(misp_pinned_ref_pattern)
       - misp_modules_image is match(misp_pinned_ref_pattern)
+      - misp_nginx_image is match(misp_pinned_ref_pattern)
+      - misp_nginx_tag is match(misp_v_version_pattern)
       - misp_db_image is match(misp_pinned_ref_pattern)
       - misp_redis_image is match(misp_pinned_ref_pattern)
       - misp_core_tag is match(misp_core_derived_tag_pattern if misp_core_repository in misp_core_build_repositories else misp_v_version_pattern)
@@ -43,7 +45,8 @@
       - (misp_tls_cert_ref == '') == (misp_tls_key_ref == '')
       - misp_innodb_buffer_pool_size is match(misp_size_pattern)
       - >-
-        [misp_db_mem_limit, misp_core_mem_limit, misp_modules_mem_limit, misp_redis_mem_limit]
+        [misp_db_mem_limit, misp_core_mem_limit, misp_modules_mem_limit, misp_redis_mem_limit,
+         misp_nginx_mem_limit]
         | reject('match', misp_mem_pattern) | list | length == 0
       - misp_expected_min_counts is mapping
       - misp_expected_min_counts | list | difference(misp_count_keys) | length == 0
@@ -58,8 +61,8 @@
       - misp_restore_files_sha256 == '' or misp_restore_files_sha256 is match(misp_sha256_pattern)
       - misp_health_timeout | int > 0 and misp_ready_timeout | int > 0 and misp_import_timeout | int > 0
     fail_msg: >-
-      misp: a registry id, four images pinned by tag and digest (the application and the modules
-      service a v-prefixed version, the database and the cache a plain one), the guest's IPv4 address
+      misp: a registry id, five images pinned by tag and digest (the application, its web server and
+      the modules service a v-prefixed version, the database and the cache a plain one), the guest's IPv4 address
       to publish on (not all interfaces), a port, absolute canonical directories, a timezone, an https
       base URL or empty, an administrator email and organisation, consumers that are mappings with
       email and key_ref only (distinct emails), distinct secret: references, a buffer pool like 10G,

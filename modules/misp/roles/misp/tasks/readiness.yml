@@ -21,4 +21,14 @@
       ansible.builtin.assert:
         that: misp_zstd.rc == 0
         fail_msg: "misp: zstd is not installed on the guest (the export and import hooks need it; add the package to the guest's baseline)"
+    - name: Find openssl (it makes the self-signed certificate when the site gives none)
+      ansible.builtin.command:
+        argv: [which, openssl]
+      register: misp_openssl
+      changed_when: false
+      failed_when: false
+    - name: Refuse a guest without openssl
+      ansible.builtin.assert:
+        that: misp_openssl.rc == 0
+        fail_msg: "misp: openssl is not installed on the guest (add the package to the guest's baseline)"
   tags: [readiness]

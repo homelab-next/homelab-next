@@ -23,7 +23,10 @@
 - name: The helper succeeded
   ansible.builtin.assert:
     that: misp_helper_result.rc | default(1) == 0
-    fail_msg: "misp: {{ misp_helper_cmd }} failed: {{ misp_helper_result.stderr | default('') | trim | truncate(500) }}"
+    # the helper's own reason, else Ansible's (an async launch that failed never ran the helper)
+    fail_msg: >-
+      misp: {{ misp_helper_cmd }} failed: {{ (misp_helper_result.stderr | default('') | trim
+      or misp_helper_result.msg | default('') | trim) | truncate(500) }}
 
 - name: Read what the helper reported
   ansible.builtin.set_fact:

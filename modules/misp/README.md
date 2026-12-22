@@ -11,27 +11,38 @@ domain; those live in the private overlay.
 | | |
 |---|---|
 | Slot | `threat-intel` (provisional: no contract or suite yet), stateful, object-tree export |
-| Product | MISP v2.5.44 with its modules service v3.0.9, MariaDB 10.11.19, Valkey 7.2.14: four images, each pinned by tag **and** digest (`role:misp/misp_*_image` in `tools/pin_freshness.py`) |
+| Product | MISP v2.5.54 with its modules service v3.0.9, MariaDB 10.11.19, Valkey 7.2.14: five images (the web server is its own, at the application's version), each pinned by tag **and** digest (`role:misp/misp_*_image` in `tools/pin_freshness.py`) |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 4 vCPU, 28 GiB, 120 GB |
 | Role | `misp` (role interface v1), a wrapper of the core `compose_app` |
 | Secrets | `secret:misp/{admin-password, admin-api-key, mysql-password, mysql-root-password, redis-password, encryption-key, gpg-passphrase}`; every consumer's key is a reference the site names (below) |
 | Egress | the internet: the feeds' own sites. **Every feed is untrusted input** |
-| Public route | **none** in the row. The platform serves HTTPS on its own port with a certificate from the lab's internal CA (`misp_tls_cert_ref`, `misp_tls_key_ref`, the default for any site; the image's self-signed one is the fallback); a site that fronts it adds the route and the grant itself |
+| Public route | **none** in the row. The platform serves HTTPS on its own port with a certificate from the lab's internal CA (`misp_tls_cert_ref`, `misp_tls_key_ref`, the default for any site; a self-signed one the role makes is the fallback); a site that fronts it adds the route and the grant itself |
 
-The pins are the versions of the instance this module carries over, on purpose: a database dump
-loads into the engine and the schema version it was taken on, and the application never migrates
-backwards (the upgrade hook refuses an older target).
+The modules service, database and cache pins are the versions of the instance this module carries
+over, on purpose: a database dump loads into the same engine. The application is newer (a security
+release): it migrates the dump's schema forward when it first starts, and never backwards (the
+upgrade hook refuses an older target).
 
 ## What the role does
 
-`roles/misp` renders one `compose_app` project of four services:
+`roles/misp` renders one `compose_app` project of five services, wired as upstream's `docker-compose.yml` wires them
+(misp-docker commit `eb289ffa3b14d3a4d523ce5c79205b504cea7703`, which built the pinned v2.5.54 images):
 
-- `misp-core`, the application (nginx, PHP and the supervisor that runs its background workers),
-  published on `misp_bind:misp_port` (the guest's own address, never all interfaces) and nowhere else;
+- `misp-nginx`, the web server, published on `misp_bind:misp_port` (the guest's own address, never
+  all interfaces) and nowhere else. It runs as uid 101 with no capability, serves the static files
+  from its own image and passes PHP to the application over FastCGI;
+- `misp-core`, the application (PHP-FPM on port 9002 and the supervisor that runs its background
+  workers), as uid 33, group 0 (no published port);
 - `misp-modules`, the enrichment and import/export modules service (no published port);
 - `db`, MariaDB with the buffer pool (`misp_innodb_buffer_pool_size`) and packet size a 40 million
   row attribute table needs (no published port);
 - `redis`, the Valkey cache with a password, no snapshots (no published port).
+
+Before a start the role does what upstream's `misp-core-init` does: in a throwaway container of the
+application's image, without a network, it gives `configs/`, `logs/`, `files/` and `gnupg/` to
+`33:0` (every file, where upstream looks only at the top directory; the application and its web server
+are stopped first if anything has to change). Only the owner changes, not the modes. `ssl/` is `root:101` mode 0750, the key `root:101` mode 0640: never
+readable by everyone, and not by the application at all.
 
 Every container drops all capabilities but the few its entrypoint needs, runs `no-new-privileges`,
 carries a memory limit and joins the role's slice (`cgroup_parent`), whose **CPU quota and memory
@@ -58,24 +69,20 @@ starts `misp-workers:*` after every start (main, the end of an export, the end o
 
 Three things the image does that a role has to know, each met by running the pinned images:
 
-- **Healthy long before ready.** The application answers its heartbeat, and every container reports
-  healthy, minutes before the first start has built the schema and created the first account. The
-  role therefore waits for the database to hold its first account, then for the entrypoint's
-  `INIT | Done` line **of this start** (logs since the container's own start time, so an earlier
-  start's line is never counted), before it touches an API key.
-- **A first start can leave the web tier broken.** The entrypoint ends with
-  `supervisorctl restart php-fpm`; against the pinned image that restart left the first PHP master
-  running (the new one stops with "Another FPM instance seems to already listen") and the survivor
-  had cached the table list from before the schema updates, so every API call was an internal error
-  (`Table bookmarks ... was not found`). The role asks the API with the administrator's key and
-  **restarts the application once** when the answer is an internal error (a second start of an
-  initialised database, seconds); a start that is already good is left alone, and an application that
-  still answers with an error after the restart fails the run.
-- **The entrypoint owns its mounts.** It takes the ownership of the configuration, logs, files and
-  key directories (the configuration is mode 0770 for the web server's user). The role only
-  **creates** those directories and never holds them to an owner or a mode; holding them to root's
-  fought the entrypoint (a second run failed on the chown, and as root it would have locked the
-  application out of its own configuration).
+- **Ready late.** PHP-FPM listens only after the entrypoint has set up the schema and the settings,
+  and prints `MISP | Starting PHP FPM` just before; the first account can still be a moment away. The
+  role waits for the heartbeat through the web server, for the database to hold its first account and
+  for that line **of this start** (logs since the container's own start time, so an earlier start's
+  line is never counted), before it touches an API key.
+- **A start can leave the chain broken.** Against the real v2.5.44 image a first start left PHP with
+  a stale table list (every API call an internal error), and a web server that outlives the
+  application's container can keep its old address (502). The role asks the API with the
+  administrator's key and **restarts once** what is at fault (the application for a 500, the web
+  server for a 502); a start that is already good is left alone, and one that still does not answer
+  fails the run.
+- **The application's directories belong to its user.** The role creates them and gives them to
+  `33:0` (above) without changing their modes; holding them to root would lock the application out of
+  its own configuration.
 
 The supervisor's control socket needs the credentials the image's entrypoint sets for it; an exec
 does not inherit them, so the role passes the image's own fixed defaults (local to the container,
@@ -98,7 +105,7 @@ therefore **sets** keys from secrets and **asks the API** whether each is alread
       key_ref: secret:<ns>/misp-enrich-key
   ```
 
-For each account the role calls `/users/view/me` with the key from **inside the application
+For each account the role calls `/users/view/me` with the key from **inside the web server's
 container against its own loopback**; only when that is not accepted does it run
 `cake user change_authkey`, with the address and key in the environment of that one command (a PHP wrapper builds the
 console's arguments from the environment, so the key is in no process's argv). Every API call
@@ -110,13 +117,13 @@ trusted. Rotating a key is changing the secret and running again.
 
 | Hook | What it checks or does |
 |---|---|
-| `readiness` (also the module's preflight) | the container engine, `zstd`, the settings, and every credential in its form: each password and the encryption key 16 to 128 of `A-Z a-z 0-9 . _ ~ -`, each API key exactly 40 of `A-Z a-z 0-9`, all distinct; a reference with no value is **named** |
+| `readiness` (also the module's preflight) | the container engine, `zstd`, `openssl`, the settings, and every credential in its form: each password and the encryption key 16 to 128 of `A-Z a-z 0-9 . _ ~ -`, each API key exactly 40 of `A-Z a-z 0-9`, all distinct; a reference with no value is **named** |
 | `health` | every container running and healthy; the published port accepts a connection; the sign-in page answers 200; a call with **no key** and a call with a **key that is no account's** are refused (401/403: the platform is private); every account's own key is accepted and the version the API reports **is the pinned one**; at least five workers RUNNING; the database holds at least `misp_expected_min_counts`. Read-only |
-| `export` | the application **stopped** for the dump (the counts are then the dump's own), `mariadb-dump --single-transaction` of every table but `audit_logs`, compressed with zstd into `export/.new/`; the dump must decompress whole and end with the dump's completion line; `manifest.json` (format `misp-export-1`, version, tables, counts, the dump's size and sha256) and `listing.jsonl`; renamed to `export/latest` only when whole (the previous copy is kept on failure); the application is started again, and its workers, whatever happened |
+| `export` | the application and its web server **stopped** for the dump (the counts are then the dump's own), `mariadb-dump --single-transaction` of every table but `audit_logs`, compressed with zstd into `export/.new/`; the dump must decompress whole and end with the dump's completion line; `manifest.json` (format `misp-export-1`, version, tables, counts, the dump's size and sha256) and `listing.jsonl`; renamed to `export/latest` only when whole (the previous copy is kept on failure); the application is started again, and its workers, whatever happened |
 | `backup` | the backup manifest naming the data root (and so the last export) |
 | `restore` | see "Importing the old instance" |
 | `feeds_resync` | queues `fetchFromAllFeeds` and `cacheFeeds/all` through the API as the administrator; the platform's workers do the fetching |
-| `upgrade` | refuses a target not pinned by tag and digest, of another repository, or **older than the running version** (for the application and the modules service), then records the bump; the playbook exports first |
+| `upgrade` | refuses a target not pinned by tag and digest, of another repository, or **older than the running version** (for the application, its web server and the modules service; the application from v2.5.53 on, the web server at its version), then records the bump; the playbook exports first |
 
 `export` stops the application for the length of the dump (minutes for a database of this size) and
 reports `changed` on every run.
@@ -165,19 +172,20 @@ account: nothing secret is on the host or a command line) and appends each new r
 
 ## Own image with a newer PHP
 
-The upstream image's PHP is older than the fix for CVE-2026-109618. `image/Dockerfile` builds the
+The upstream image's PHP (8.4.28 in v2.5.54) is older than the fix for CVE-2026-109618. `image/Dockerfile` builds the
 same upstream image (same reference and digest) with only Debian's `php8.4` packages upgraded to one
-exact version. The application, user, entrypoint, command and ports are the upstream's. Using it is
+exact version (as root for that step only). The application, user, entrypoint, command and ports are
+the upstream's. The web server's image has no PHP and is used as upstream ships it. Using it is
 optional: with the upstream pin the role works as before.
 
 **Build** (a checkout of this repository, on a machine with the network and the containerd image store):
 
 ```bash
-docker build --provenance=false --sbom=false -t localhost/hnx-misp-core:v2.5.44-php8.4.29 modules/misp/image
-docker run --rm --network none --entrypoint php localhost/hnx-misp-core:v2.5.44-php8.4.29 -v
-docker image inspect --format '{{.Id}}' localhost/hnx-misp-core:v2.5.44-php8.4.29      # sha256:<digest>, the pin
-docker save -o hnx-misp-core-v2.5.44-php8.4.29.tar localhost/hnx-misp-core:v2.5.44-php8.4.29
-sha256sum hnx-misp-core-v2.5.44-php8.4.29.tar
+docker build --provenance=false --sbom=false -t localhost/hnx-misp-core:v2.5.54-php8.4.29 modules/misp/image
+docker run --rm --network none --entrypoint php localhost/hnx-misp-core:v2.5.54-php8.4.29 -v
+docker image inspect --format '{{.Id}}' localhost/hnx-misp-core:v2.5.54-php8.4.29      # sha256:<digest>, the pin
+docker save -o hnx-misp-core-v2.5.54-php8.4.29.tar localhost/hnx-misp-core:v2.5.54-php8.4.29
+sha256sum hnx-misp-core-v2.5.54-php8.4.29.tar
 ```
 
 The build stops if a PHP package or `php -v` ends up older than wanted, or if any other package
@@ -188,8 +196,8 @@ you built and saved.
 **Pin** (copy the archive to the guest first):
 
 ```yaml
-misp_core_image: localhost/hnx-misp-core:v2.5.44-php8.4.29@sha256:<digest>
-misp_core_image_archive: /var/lib/hnx-images/hnx-misp-core-v2.5.44-php8.4.29.tar
+misp_core_image: localhost/hnx-misp-core:v2.5.54-php8.4.29@sha256:<digest>
+misp_core_image_archive: /var/lib/hnx-images/hnx-misp-core-v2.5.54-php8.4.29.tar
 misp_core_image_archive_sha256: <sha256>
 ```
 
@@ -201,14 +209,71 @@ target). Before it writes the new pin the role compares `php -v` in the applicat
 `php -v` of the pinned image and refuses an older one, also with `misp_start=false`, since a later
 start uses what was written. This refuses a converge on the upstream pin when PHP was upgraded by
 hand inside the container, since recreating it would undo that. A first install has no container and
-nothing to compare. A container whose PHP cannot be read (stopped, restarting) is not guessed at:
-the role refuses the upstream pin and says which state it is in (`-e misp_allow_older_php=true` goes
-on). It lets the lab's own image replace it and says the PHP could not be read, so a PHP upgraded
+nothing to compare. A stopped container is judged by the PHP of the image it was created
+from, unless `docker diff` shows PHP's files changed inside it (an upgrade by hand). Then, and for a
+container whose PHP cannot be read (restarting), nothing is guessed: the role refuses the upstream
+pin and says which state it is in (`-e misp_allow_older_php=true` goes on). It lets the lab's own image replace it and says the PHP could not be read, so a PHP upgraded
 inside that container beyond the image's would be lost.
 
 **Go back:** pin the previous reference and converge. If its PHP is older (the upstream image), the
 role refuses; `-e misp_allow_older_php=true` for that one run accepts it, and brings the old PHP's
 holes back with it.
+
+## Upgrading to v2.5.54 from the one-container layout (v2.5.44)
+
+Upstream split the application from its web server in v2.5.53. An existing install upgrades in place:
+
+```bash
+ansible-playbook -i <inventory> modules/misp/playbooks/upgrade.yml \
+  -e misp_target_core_image=<v2.5.54 pin, upstream's or the lab's own> \
+  -e misp_target_nginx_image=<the role's default misp_nginx_image> \
+  -e misp_target_modules_image=<the role's default misp_modules_image, or the current pin>
+```
+
+**Before it:** free disk for two more compressed dumps, the images, and the migration's own working
+space in the database. A site with its own image builds and copies the v2.5.54 one first, sets
+`misp_core_image_archive` and `misp_core_image_archive_sha256` to it, and gives its reference as the
+core target.
+
+It pulls the target images (nothing is stopped if that fails), exports the database from the running
+old version, keeps that copy as `export/pre-upgrade-2.5.44-<time>/`, stops the application, gives its
+files (written as `www-data` and root) to `33:0`, keeps the certificate pair in `ssl/`, makes it
+readable to the web server's group and starts the new project; the application migrates the schema.
+
+**Right after it,** move the site's own pins (`misp_core_image`, and the archive settings) to what
+was upgraded to, before any later converge: the role refuses a version older than v2.5.53.
+
+**Downtime.** The application is away while the dump is written, and again from the ownership step
+until it has started. v2.5.44 and v2.5.54 share one database schema version (159): no long table
+migration on this step, only one short data update (allowedlist to warninglist). On a test instance
+with a few events the whole playbook took about four minutes, the new application printing its ready
+line about two minutes after its container started; the dump of a large database takes as long as it
+takes and has not been timed here. `up` gives the application four hours to become healthy (more when
+`misp_ready_timeout` is larger), for a later version that does migrate large tables.
+
+**If it fails,** run the same command again. Once the compose file names the target image (or a newer
+version) the playbook takes **no** export (a half-migrated database must not replace the way back),
+names the newest pre-upgrade copy, or says that there is none, and converges; an application that is
+still migrating is left running. It stops instead when the container is older than the compose file
+(written and never started) and there is no pre-upgrade copy of the container's version. Watch it with
+`docker compose -f <misp_dir>/docker-compose.yml logs -f misp-core`.
+
+**Disk, and who deletes.** The pre-upgrade copy shares its blocks with `export/latest` until the next
+export, then holds one compressed dump of its own. No run of the role removes it: the operator does,
+once the new version has been accepted.
+
+**The way back.** The migrated schema cannot go back, so going back is a fresh install of the old
+version from the export the upgrade took, and everything written since is lost:
+
+1. keep `export/pre-upgrade-2.5.44-<time>/` (dump, `manifest.json`, `listing.jsonl`) and the data root;
+2. `docker compose -f <misp_dir>/docker-compose.yml down`, then move the data root aside (keep it);
+3. with this repository at the last commit before the split (module version 2.5.44) and the old pin,
+   install into an empty data root, with the **same encryption key** secret;
+4. run its `restore` hook with that dump, its sha256 and the manifest's counts. Attachments:
+   `(cd <old data root> && tar -cf <file> files/[0-9]*)` as `misp_restore_files_tar`.
+
+The audit log is not in the export (it stays in the data root moved aside), and the GnuPG key is new
+unless `gnupg/` is copied over.
 
 ## Importing the old instance
 
@@ -261,8 +326,8 @@ database that already holds events, attributes or objects.
 ### What the dump does not carry, and the cost of that
 
 The old instance's Redis state (queued jobs, sessions: nothing to keep), its `audit_logs`, its
-GnuPG key ring (a new key is made from `misp-gpg-passphrase`) and its TLS certificate (the image
-makes a new self-signed one after every rebuild unless the internal-CA pair below is given). A user's sessions end; an API key does not, because auth keys are rows.
+GnuPG key ring (a new key is made from `misp-gpg-passphrase`) and its TLS certificate (a rebuild
+makes a new self-signed one unless the internal-CA pair below is given). A user's sessions end; an API key does not, because auth keys are rows.
 
 ## Consumers to repoint
 
@@ -278,16 +343,21 @@ alone**:
 
 **TLS.** Give the platform a certificate from the lab's internal CA: `misp_tls_cert_ref` and
 `misp_tls_key_ref` (secrets `secret:misp/tls-cert`, `secret:misp/tls-key`, PEM) are written to
-`ssl/cert.pem` and `ssl/key.pem` and the application is restarted when they change, so consumers
+`ssl/cert.pem` and `ssl/key.pem` and the web server is restarted when they change (their content,
+group or mode), so consumers
 trust the CA and never a pinned self-signed certificate, which no dump carries and which is new
-after every rebuild. Without the pair the image makes its own on first start (consumers that
+after every rebuild. Without the pair the role keeps the one in `ssl/` or makes one (consumers that
 verify TLS must then pin it from `ssl/`, or go through the lab's edge proxy, which terminates TLS
 itself). Then stop the old instance (the decommission plan's retire step: a clean shutdown
 and a seven-day soak, never a delete).
 
+A site that renews the pair itself, not through the two references, writes `ssl/cert.pem` as
+`root:101` mode 0644 and `ssl/key.pem` as `root:101` mode 0640 (never world-readable), then restarts
+`misp-nginx` (`docker compose -f <misp_dir>/docker-compose.yml restart misp-nginx`), not `misp-core`.
+
 ## Overlay needs
 
-- a guest (the slot's `server` role placed on it) with `docker_engine` and `zstd`;
+- a guest (the slot's `server` role placed on it) with `docker_engine`, `zstd` and `openssl`;
 - the selection `slots.threat-intel: [{provider: misp, instance: <id>, placement: {server: <host>}}]`
   with an egress grant `egress.misp.server: [internet]`;
 - the lab registry row as bound (`registry/services.yml`, renamed to the instance);

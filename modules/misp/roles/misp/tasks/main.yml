@@ -2,6 +2,15 @@
 - name: Validate the inputs
   ansible.builtin.include_tasks: validate.yml
 
+- name: Refuse a version this layout cannot run, or a web server of another version
+  ansible.builtin.assert:
+    that:
+      - misp_core_version_tag[1:] is version(misp_split_layout_version, '>=')
+      - misp_nginx_tag == misp_core_version_tag
+    fail_msg: >-
+      misp: the role runs the application from v{{ misp_split_layout_version }} on, with a web server of the same
+      version: misp_core_image is {{ misp_core_version_tag }} and misp_nginx_image is {{ misp_nginx_tag }}
+
 - name: Refuse a missing or malformed credential before a container sees it
   ansible.builtin.include_tasks: credentials.yml
 
@@ -18,8 +27,18 @@
 - name: Create the data directories
   ansible.builtin.include_tasks: dirs.yml
 
-- name: Put the internal-CA certificate in place
+- name: Fetch the images before anything is stopped
+  ansible.builtin.include_tasks: pull.yml
+  vars:
+    misp_pull_images: ["{{ misp_core_image }}", "{{ misp_nginx_image }}", "{{ misp_modules_image }}", "{{ misp_db_image }}", "{{ misp_redis_image }}"]
+  when: misp_start | bool
+
+- name: Put the certificate in place
   ansible.builtin.include_tasks: tls.yml
+
+- name: Give the data directories to the application's user
+  ansible.builtin.include_tasks: own.yml
+  when: misp_start | bool
 
 # The passwords reach only the env_files (0600). The application takes the database account, the
 # cache password, the administrator's first password and key, the encryption key and the GnuPG
@@ -62,30 +81,55 @@
     compose_app_bind_roots: ["{{ misp_dir }}", "{{ misp_data_root }}"]
   no_log: true
 
-- name: Restart the application when its certificate changed (it reads it at start)
+- name: Restart the web server when its certificate changed (it reads it at start)
   ansible.builtin.command:
-    argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", restart, misp-core]
-  when: misp_start | bool and misp_tls_files is changed
+    argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", restart, misp-nginx]
+  when: misp_start | bool and (misp_tls_files is changed or misp_tls_made is changed or misp_tls_perms is changed)
   changed_when: true
 
+- name: Point the probes at the web server
+  ansible.builtin.include_tasks: layout.yml
+
+# a 502 ends the wait too: the web server starts only once the application is healthy, so it means
+# it holds the address the application's replaced container had
 - name: Wait for the application to answer (its first start builds the schema)
   ansible.builtin.command:
-    argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", exec, -T, -e, HNX_PATH, misp-core, sh, -c, "{{ misp_api_status_script }}"]
+    argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", exec, -T, -e, HNX_PATH, "{{ misp_web_service }}", sh, -c, "{{ misp_api_status_script }}"]
     expand_argument_vars: false
   environment:
     HNX_PATH: /users/heartbeat
   register: misp_up
-  until: misp_up.rc == 0 and misp_up.stdout | trim == '200'
+  until: misp_up.rc == 0 and misp_up.stdout | trim in ['200', '502']
   retries: "{{ ((misp_ready_timeout | int) / 10) | int }}"
   delay: 10
   changed_when: false
   failed_when: false
   when: misp_start | bool
 
+- name: Restart the web server once when it cannot reach the application
+  when: misp_start | bool and misp_up.stdout | default('') | trim == '502'
+  block:
+    - name: Restart it
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", restart, misp-nginx]
+      changed_when: true
+    - name: Wait for the application to answer through it
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", exec, -T, -e, HNX_PATH, misp-nginx, sh, -c, "{{ misp_api_status_script }}"]
+        expand_argument_vars: false
+      environment:
+        HNX_PATH: /users/heartbeat
+      register: misp_up_again  # its own name: a skipped task's register replaces the variable
+      until: misp_up_again.rc == 0 and misp_up_again.stdout | trim == '200'
+      retries: "{{ ((misp_ready_timeout | int) / 10) | int }}"
+      delay: 10
+      changed_when: false
+      failed_when: false
+
 - name: Refuse to go on when it never answered
   ansible.builtin.assert:
-    that: misp_up.stdout | default('') | trim == '200'
-    fail_msg: "misp: the application did not answer within {{ misp_ready_timeout }} seconds of the start (docker compose logs misp-core)"
+    that: misp_up_again.stdout | default(misp_up.stdout | default('')) | trim == '200'
+    fail_msg: "misp: the application did not answer within {{ misp_ready_timeout }} seconds of the start (docker compose logs misp-core misp-nginx)"
   when: misp_start | bool
 
 # The application answers its heartbeat (and its containers report healthy) minutes before its first

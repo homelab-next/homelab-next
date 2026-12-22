@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-# The threat-intel provider (modules/misp): one compose_app project of four containers: the
-# application (nginx, PHP and the supervisor that runs its background workers), its modules service,
-# MariaDB and a Valkey cache. The pins are the versions the old instance runs (application v2.5.44,
-# modules v3.0.9, MariaDB 10.11.19, Valkey 7.2.14), so a database dump from it loads into the same
-# engine. Required, with no default (the site's): misp_logical_id (the instance's registry id),
-# misp_admin_email and misp_admin_org (the first account's address and the organisation; on an
-# import they must be the dump's own).
-misp_core_image: "ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86"
+# The threat-intel provider (modules/misp): one compose_app project of five containers: the
+# application (PHP-FPM and the supervisor that runs its background workers), its web server (nginx),
+# its modules service, MariaDB and a Valkey cache. The application is pinned at v2.5.54 (a security release; it
+# migrates an older database's schema forward when it first starts). The modules service (v3.0.9),
+# MariaDB (10.11.19) and Valkey (7.2.14) are the versions the old instance runs, so a database dump
+# from it loads into the same engine. Required, with no default (the site's): misp_logical_id (the
+# instance's registry id), misp_admin_email and misp_admin_org (the first account's address and the
+# organisation; on an import they must be the dump's own).
+misp_core_image: "ghcr.io/misp/misp-docker/misp-core:v2.5.54@sha256:9b03c586f77447a9df5ed05d27824d80480689d2e83a11cc4b06e023d0a7acfd"
+# The application's web server, a container of its own (upstream's layout from v2.5.53: the core image
+# is PHP-FPM only). It serves the static files from its own copy of the application's source, so its
+# version is the application's: move the two together.
+misp_nginx_image: "ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588"
 # The lab's own image with a newer PHP (modules/misp/image/Dockerfile; README, "Own image with a
 # newer PHP") is pinned in misp_core_image as <repository>:<version>-php<php version>@sha256:<digest>,
 # the repository one of these. It is on no registry: misp_core_image_archive names a `docker save` of it
@@ -46,9 +51,9 @@ misp_gpg_passphrase_ref: secret:misp/gpg-passphrase
 # secret on every run (a key the application stores only as a hash), so a consumer's key is the
 # site's, never a value read back. Every key is distinct and none is the administrator's.
 # The server certificate and key (PEM) from the lab's internal CA, by reference; both or neither. They
-# are written to ssl/ (cert.pem, key.pem), where the application reads them. Empty: the image makes a
-# self-signed one on its first start, which is in no dump and is new after every rebuild, so a
-# consumer that pinned it breaks: set these for any site whose consumers verify TLS.
+# are written to ssl/ (cert.pem, key.pem), where the web server reads them. Empty: the pair already
+# there is kept, else the role makes a self-signed one, which is in no dump and is new after every
+# rebuild, so a consumer that pinned it breaks: set these for any site whose consumers verify TLS.
 misp_tls_cert_ref: ""
 misp_tls_key_ref: ""
 misp_consumers: []
@@ -59,6 +64,7 @@ misp_db_mem_limit: 16g
 misp_core_mem_limit: 6g
 misp_modules_mem_limit: 2g
 misp_redis_mem_limit: 1g
+misp_nginx_mem_limit: 192m
 # the minimum row counts health and export hold the database to (a mapping of events, attributes,
 # objects, galaxy_clusters, feeds, users to a count; empty: not checked). After an import set it to
 # the source's, so a platform that lost its data is never "healthy" empty.

@@ -230,6 +230,7 @@ SOURCES: dict[str, tuple[str, str]] = {
     "role:velociraptor_server/velociraptor_server_image": ("github", "Velocidex/velociraptor"),
     "role:velociraptor_client/velociraptor_client_version": ("github", "Velocidex/velociraptor"),
     "role:misp/misp_core_image": ("github", "MISP/MISP"),
+    "role:misp/misp_nginx_image": ("github", "MISP/MISP"),
     "role:misp/misp_modules_image": ("github", "MISP/misp-modules"),
     "role:misp/misp_db_image": (
         "none",
@@ -582,11 +583,15 @@ NOTES: dict[str, str] = {
         "target), so export the data directory first (the upgrade playbook does)"
     ),
     "role:misp/misp_core_image": (
-        "an image (modules/misp): bump the tag and its digest together with role:misp/misp_modules_image, "
-        "with product.version in modules/misp/module.yml and the lab registry's version; the same or a "
+        "an image (modules/misp): bump the tag and its digest together with role:misp/misp_nginx_image (the same "
+        "version) and role:misp/misp_modules_image, with product.version in modules/misp/module.yml and the lab registry's version; the same or a "
         "newer version only (the application migrates its schema forward on first start and cannot go "
         "back; the role refuses an older target), so export the database first (the upgrade playbook does); "
         "move modules/misp/image/Dockerfile's FROM with it (and rebuild the lab's own image where one is used)"
+    ),
+    "role:misp/misp_nginx_image": (
+        "an image (modules/misp): the application's web server; its tag is the application's version, so "
+        "bump it together with role:misp/misp_core_image (the role refuses two versions)"
     ),
     "role:misp/misp_modules_image": (
         "an image (modules/misp): bump the tag and its digest together with role:misp/misp_core_image; "

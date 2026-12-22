@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 argument_specs:
   main:
-    short_description: Run the threat-intel platform as one compose_app project (application, modules,
-      database, cache) with secrets from references, the background workers started and every account's
+    short_description: Run the threat-intel platform as one compose_app project (application, web server,
+      modules, database, cache) with secrets from references, the background workers started and every account's
       API key set.
     options:
       misp_recovery:
@@ -24,8 +24,8 @@ argument_specs:
       misp_core_image:
         type: str
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
-          e.g. v2.5.44).
-        default: ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+          e.g. v2.5.54).
+        default: ghcr.io/misp/misp-docker/misp-core:v2.5.54@sha256:9b03c586f77447a9df5ed05d27824d80480689d2e83a11cc4b06e023d0a7acfd
       misp_core_build_repositories:
         type: list
         elements: str
@@ -43,6 +43,11 @@ argument_specs:
         type: bool
         description: Replace a running container by an image with an older PHP (going back on purpose).
         default: false
+      misp_nginx_image:
+        type: str
+        description: repository:tag@sha256:<digest> of the application's web server (the same version as
+          the application).
+        default: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588
       misp_modules_image:
         type: str
         description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
@@ -121,7 +126,7 @@ argument_specs:
       misp_tls_cert_ref:
         type: str
         description: 'secret: reference of the server certificate (PEM) from the lab CA; with tls_key_ref
-          or neither (empty: the image makes a self-signed one).'
+          or neither (empty: the pair already in ssl/, else a self-signed one the role makes).'
         default: ''
       misp_tls_key_ref:
         type: str
@@ -153,6 +158,10 @@ argument_specs:
         type: str
         description: The cache container's memory limit.
         default: 1g
+      misp_nginx_mem_limit:
+        type: str
+        description: The web server's memory limit.
+        default: 192m
       misp_expected_min_counts:
         type: dict
         description: Minimum row counts health and export hold the database to (events, attributes, objects,
@@ -290,8 +299,8 @@ argument_specs:
       misp_core_image:
         type: str
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
-          e.g. v2.5.44).
-        default: ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+          e.g. v2.5.54).
+        default: ghcr.io/misp/misp-docker/misp-core:v2.5.54@sha256:9b03c586f77447a9df5ed05d27824d80480689d2e83a11cc4b06e023d0a7acfd
       misp_core_build_repositories:
         type: list
         elements: str
@@ -309,6 +318,11 @@ argument_specs:
         type: bool
         description: Replace a running container by an image with an older PHP (going back on purpose).
         default: false
+      misp_nginx_image:
+        type: str
+        description: repository:tag@sha256:<digest> of the application's web server (the same version as
+          the application).
+        default: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588
       misp_modules_image:
         type: str
         description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
@@ -387,7 +401,7 @@ argument_specs:
       misp_tls_cert_ref:
         type: str
         description: 'secret: reference of the server certificate (PEM) from the lab CA; with tls_key_ref
-          or neither (empty: the image makes a self-signed one).'
+          or neither (empty: the pair already in ssl/, else a self-signed one the role makes).'
         default: ''
       misp_tls_key_ref:
         type: str
@@ -419,6 +433,10 @@ argument_specs:
         type: str
         description: The cache container's memory limit.
         default: 1g
+      misp_nginx_mem_limit:
+        type: str
+        description: The web server's memory limit.
+        default: 192m
       misp_expected_min_counts:
         type: dict
         description: Minimum row counts health and export hold the database to (events, attributes, objects,
@@ -555,8 +573,8 @@ argument_specs:
       misp_core_image:
         type: str
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
-          e.g. v2.5.44).
-        default: ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+          e.g. v2.5.54).
+        default: ghcr.io/misp/misp-docker/misp-core:v2.5.54@sha256:9b03c586f77447a9df5ed05d27824d80480689d2e83a11cc4b06e023d0a7acfd
       misp_core_build_repositories:
         type: list
         elements: str
@@ -574,6 +592,11 @@ argument_specs:
         type: bool
         description: Replace a running container by an image with an older PHP (going back on purpose).
         default: false
+      misp_nginx_image:
+        type: str
+        description: repository:tag@sha256:<digest> of the application's web server (the same version as
+          the application).
+        default: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588
       misp_modules_image:
         type: str
         description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
@@ -652,7 +675,7 @@ argument_specs:
       misp_tls_cert_ref:
         type: str
         description: 'secret: reference of the server certificate (PEM) from the lab CA; with tls_key_ref
-          or neither (empty: the image makes a self-signed one).'
+          or neither (empty: the pair already in ssl/, else a self-signed one the role makes).'
         default: ''
       misp_tls_key_ref:
         type: str
@@ -684,6 +707,10 @@ argument_specs:
         type: str
         description: The cache container's memory limit.
         default: 1g
+      misp_nginx_mem_limit:
+        type: str
+        description: The web server's memory limit.
+        default: 192m
       misp_expected_min_counts:
         type: dict
         description: Minimum row counts health and export hold the database to (events, attributes, objects,
@@ -819,8 +846,8 @@ argument_specs:
       misp_core_image:
         type: str
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
-          e.g. v2.5.44).
-        default: ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+          e.g. v2.5.54).
+        default: ghcr.io/misp/misp-docker/misp-core:v2.5.54@sha256:9b03c586f77447a9df5ed05d27824d80480689d2e83a11cc4b06e023d0a7acfd
       misp_core_build_repositories:
         type: list
         elements: str
@@ -838,6 +865,11 @@ argument_specs:
         type: bool
         description: Replace a running container by an image with an older PHP (going back on purpose).
         default: false
+      misp_nginx_image:
+        type: str
+        description: repository:tag@sha256:<digest> of the application's web server (the same version as
+          the application).
+        default: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588
       misp_modules_image:
         type: str
         description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
@@ -916,7 +948,7 @@ argument_specs:
       misp_tls_cert_ref:
         type: str
         description: 'secret: reference of the server certificate (PEM) from the lab CA; with tls_key_ref
-          or neither (empty: the image makes a self-signed one).'
+          or neither (empty: the pair already in ssl/, else a self-signed one the role makes).'
         default: ''
       misp_tls_key_ref:
         type: str
@@ -948,6 +980,10 @@ argument_specs:
         type: str
         description: The cache container's memory limit.
         default: 1g
+      misp_nginx_mem_limit:
+        type: str
+        description: The web server's memory limit.
+        default: 192m
       misp_expected_min_counts:
         type: dict
         description: Minimum row counts health and export hold the database to (events, attributes, objects,
@@ -1084,8 +1120,8 @@ argument_specs:
       misp_core_image:
         type: str
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
-          e.g. v2.5.44).
-        default: ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+          e.g. v2.5.54).
+        default: ghcr.io/misp/misp-docker/misp-core:v2.5.54@sha256:9b03c586f77447a9df5ed05d27824d80480689d2e83a11cc4b06e023d0a7acfd
       misp_core_build_repositories:
         type: list
         elements: str
@@ -1103,6 +1139,11 @@ argument_specs:
         type: bool
         description: Replace a running container by an image with an older PHP (going back on purpose).
         default: false
+      misp_nginx_image:
+        type: str
+        description: repository:tag@sha256:<digest> of the application's web server (the same version as
+          the application).
+        default: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588
       misp_modules_image:
         type: str
         description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
@@ -1181,7 +1222,7 @@ argument_specs:
       misp_tls_cert_ref:
         type: str
         description: 'secret: reference of the server certificate (PEM) from the lab CA; with tls_key_ref
-          or neither (empty: the image makes a self-signed one).'
+          or neither (empty: the pair already in ssl/, else a self-signed one the role makes).'
         default: ''
       misp_tls_key_ref:
         type: str
@@ -1213,6 +1254,10 @@ argument_specs:
         type: str
         description: The cache container's memory limit.
         default: 1g
+      misp_nginx_mem_limit:
+        type: str
+        description: The web server's memory limit.
+        default: 192m
       misp_expected_min_counts:
         type: dict
         description: Minimum row counts health and export hold the database to (events, attributes, objects,
@@ -1349,8 +1394,8 @@ argument_specs:
       misp_core_image:
         type: str
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
-          e.g. v2.5.44).
-        default: ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+          e.g. v2.5.54).
+        default: ghcr.io/misp/misp-docker/misp-core:v2.5.54@sha256:9b03c586f77447a9df5ed05d27824d80480689d2e83a11cc4b06e023d0a7acfd
       misp_core_build_repositories:
         type: list
         elements: str
@@ -1368,6 +1413,11 @@ argument_specs:
         type: bool
         description: Replace a running container by an image with an older PHP (going back on purpose).
         default: false
+      misp_nginx_image:
+        type: str
+        description: repository:tag@sha256:<digest> of the application's web server (the same version as
+          the application).
+        default: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588
       misp_modules_image:
         type: str
         description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
@@ -1446,7 +1496,7 @@ argument_specs:
       misp_tls_cert_ref:
         type: str
         description: 'secret: reference of the server certificate (PEM) from the lab CA; with tls_key_ref
-          or neither (empty: the image makes a self-signed one).'
+          or neither (empty: the pair already in ssl/, else a self-signed one the role makes).'
         default: ''
       misp_tls_key_ref:
         type: str
@@ -1478,6 +1528,10 @@ argument_specs:
         type: str
         description: The cache container's memory limit.
         default: 1g
+      misp_nginx_mem_limit:
+        type: str
+        description: The web server's memory limit.
+        default: 192m
       misp_expected_min_counts:
         type: dict
         description: Minimum row counts health and export hold the database to (events, attributes, objects,
@@ -1614,8 +1668,8 @@ argument_specs:
       misp_core_image:
         type: str
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
-          e.g. v2.5.44).
-        default: ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+          e.g. v2.5.54).
+        default: ghcr.io/misp/misp-docker/misp-core:v2.5.54@sha256:9b03c586f77447a9df5ed05d27824d80480689d2e83a11cc4b06e023d0a7acfd
       misp_core_build_repositories:
         type: list
         elements: str
@@ -1633,6 +1687,11 @@ argument_specs:
         type: bool
         description: Replace a running container by an image with an older PHP (going back on purpose).
         default: false
+      misp_nginx_image:
+        type: str
+        description: repository:tag@sha256:<digest> of the application's web server (the same version as
+          the application).
+        default: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588
       misp_modules_image:
         type: str
         description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
@@ -1711,7 +1770,7 @@ argument_specs:
       misp_tls_cert_ref:
         type: str
         description: 'secret: reference of the server certificate (PEM) from the lab CA; with tls_key_ref
-          or neither (empty: the image makes a self-signed one).'
+          or neither (empty: the pair already in ssl/, else a self-signed one the role makes).'
         default: ''
       misp_tls_key_ref:
         type: str
@@ -1743,6 +1802,10 @@ argument_specs:
         type: str
         description: The cache container's memory limit.
         default: 1g
+      misp_nginx_mem_limit:
+        type: str
+        description: The web server's memory limit.
+        default: 192m
       misp_expected_min_counts:
         type: dict
         description: Minimum row counts health and export hold the database to (events, attributes, objects,
@@ -1864,6 +1927,10 @@ argument_specs:
         type: str
         description: The application image to bump to (repository:tag@sha256:<digest>).
         required: true
+      misp_target_nginx_image:
+        type: str
+        description: The web server to move to (tag and digest; the application's version).
+        required: true
       misp_target_modules_image:
         type: str
         description: The modules image to bump to (repository:tag@sha256:<digest>).
@@ -1886,8 +1953,8 @@ argument_specs:
       misp_core_image:
         type: str
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
-          e.g. v2.5.44).
-        default: ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+          e.g. v2.5.54).
+        default: ghcr.io/misp/misp-docker/misp-core:v2.5.54@sha256:9b03c586f77447a9df5ed05d27824d80480689d2e83a11cc4b06e023d0a7acfd
       misp_core_build_repositories:
         type: list
         elements: str
@@ -1905,6 +1972,11 @@ argument_specs:
         type: bool
         description: Replace a running container by an image with an older PHP (going back on purpose).
         default: false
+      misp_nginx_image:
+        type: str
+        description: repository:tag@sha256:<digest> of the application's web server (the same version as
+          the application).
+        default: ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588
       misp_modules_image:
         type: str
         description: repository:tag@sha256:<digest> of the modules service image (e.g. v3.0.9).
@@ -1983,7 +2055,7 @@ argument_specs:
       misp_tls_cert_ref:
         type: str
         description: 'secret: reference of the server certificate (PEM) from the lab CA; with tls_key_ref
-          or neither (empty: the image makes a self-signed one).'
+          or neither (empty: the pair already in ssl/, else a self-signed one the role makes).'
         default: ''
       misp_tls_key_ref:
         type: str
@@ -2015,6 +2087,10 @@ argument_specs:
         type: str
         description: The cache container's memory limit.
         default: 1g
+      misp_nginx_mem_limit:
+        type: str
+        description: The web server's memory limit.
+        default: 192m
       misp_expected_min_counts:
         type: dict
         description: Minimum row counts health and export hold the database to (events, attributes, objects,

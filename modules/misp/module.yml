@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The threat-intel provider on MISP (docs/modules.md; README.md beside this file): a threat
-# intelligence sharing platform run as one compose_app project of four containers (the application,
-# its modules service, MariaDB and a Valkey cache), every image pinned by tag and digest. Local
+# intelligence sharing platform run as one compose_app project of five containers (the application,
+# its web server, its modules service, MariaDB and a Valkey cache), every image pinned by tag and digest. Local
 # accounts of its own; every API key is a secret by reference. Feeds are untrusted input by design:
 # egress is the internet, and nothing on the guest trusts what a feed delivers. No public route.
 # Every real value (the guest, its address, the names, the secret values, the dump's path) is the
@@ -10,8 +10,8 @@ manifest_version: "1.0"
 id: misp
 kind: provider
 title: Threat-intelligence platform on MISP
-description: Fills the threat-intel slot with MISP, one compose_app project (application, modules,
-  MariaDB, Valkey) with every image pinned by digest, secrets by reference, the background workers
+description: Fills the threat-intel slot with MISP, one compose_app project (application, web server,
+  modules, MariaDB, Valkey) with every image pinned by digest, secrets by reference, the background workers
   started on every container lifetime, API keys set from secrets for the administrator and each
   consumer, a mysqldump export and an import that verifies event, attribute, object, galaxy and feed
   counts against the source's.
@@ -22,7 +22,7 @@ version: 0.1.0
 origin: {kind: in-tree}
 product:
   name: misp
-  version: 2.5.44
+  version: 2.5.54
 licence:
   kind: open-source
   spdx: AGPL-3.0-only
@@ -58,7 +58,7 @@ credentials:
   - secret: secret:misp/tls-cert
     identity: certificate
     holder: provider
-    purpose: the server certificate (PEM) from the lab's internal CA; read only when misp_tls_cert_ref is set (else the image makes a self-signed one no dump carries)
+    purpose: the server certificate (PEM) from the lab's internal CA; read only when misp_tls_cert_ref is set (else the role makes a self-signed one on the guest, kept there; no dump carries it)
   - secret: secret:misp/tls-key
     identity: private-key
     holder: provider
@@ -77,7 +77,7 @@ requires:
       guest:
         baselines: [base]
       roles: [role:misp]
-      purpose: runs the four containers (docker_engine applied first, compose_app renders them); the database, the attachments and the export live on this guest's disk
+      purpose: runs the five containers (docker_engine applied first, compose_app renders them); the database, the attachments and the export live on this guest's disk
 provides:
   slots:
     threat-intel:
@@ -107,7 +107,7 @@ data:
     retention: {keep: forever}
 lifecycle:
   install: {playbook: playbooks/install.yml}
-  upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest) of the application and its modules service, same or newer version: validated and recorded, the database exported, then converged; the application migrates its own schema on first start"}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest) of the application, its web server and its modules service, same or newer version: validated and recorded, the database exported, then converged; the application migrates its own schema on first start"}
   remove:
     playbook: playbooks/remove.yml
     export_first: true

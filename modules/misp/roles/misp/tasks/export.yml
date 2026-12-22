@@ -8,6 +8,88 @@
 # It is built in export/.new and renamed into place only when the dump is whole: it decompresses,
 # ends with the dump's completion line, and the database holds at least the counts the site expects.
 # A failure leaves the previous latest in place.
+- name: Read the version and the containers of the deployment on disk
+  ansible.builtin.include_tasks:
+    file: layout.yml
+    apply:
+      tags: [export]
+  tags: [export]
+
+# A second run of an upgrade finds a deployment that already names the target (the same image, or a
+# newer version): its database may be half migrated, and a dump of it would replace the way back.
+# The same version in another image (a newer PHP) is exported like any other upgrade.
+- name: Decide whether there is anything an upgrade's export may dump
+  ansible.builtin.set_fact:
+    misp_export_skip: >-
+      {{ misp_export_for_upgrade | length > 0 and misp_disk_version | length > 0
+         and (misp_disk_image == misp_export_for_upgrade
+              or misp_disk_version is version(misp_export_for_upgrade.split('@')[0].rsplit(':', 1)[1].split('-php')[0][1:], '>')) }}
+  tags: [export]
+
+- name: Say what an upgrade finds instead of taking its export again
+  when: misp_export_skip | bool
+  tags: [export]
+  block:
+    - name: Find the application container, running or stopped
+      ansible.builtin.command:
+        argv: [docker, ps, --all, --quiet, --filter, label=com.docker.compose.project=misp,
+               --filter, label=com.docker.compose.service=misp-core, --filter, label=com.docker.compose.oneoff=False]
+      register: misp_export_container
+      changed_when: false
+      check_mode: false
+    - name: Read which image it was created from
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, "{{ '{{.Config.Image}}' }}", "{{ misp_export_container.stdout_lines | first }}"]
+      register: misp_export_container_image
+      changed_when: false
+      check_mode: false
+      when: misp_export_container.stdout_lines | length > 0
+    - name: Look for the copies earlier upgrades kept
+      ansible.builtin.find:
+        paths: "{{ misp_data_root }}/export"
+        patterns: "pre-upgrade-*"
+        file_type: directory
+      register: misp_export_kept
+    - name: Note the container's version and the copies taken of it
+      ansible.builtin.set_fact:
+        misp_export_behind: "{{ running | length > 0 and running is version(misp_disk_version, '<') }}"
+        misp_export_copies: >-
+          {{ misp_export_kept.files | map(attribute='path')
+             | select('search', '/pre-upgrade-' ~ (running | regex_escape if running is version(misp_disk_version, '<') else '[^/]+')
+                      ~ '-[0-9]{8}T[0-9]{6}Z$') | list
+             if running | length > 0 else misp_export_kept.files | map(attribute='path') | list }}
+      vars:
+        running: >-
+          {{ (misp_export_container_image.stdout | default('') | regex_findall(':v([0-9]+[.][0-9]+[.][0-9]+)')
+             + ['']) | first }}
+    # a compose file written and never started, and no copy of what the container has: the database
+    # is still that version's and undumped. With its copy (an upgrade that ended between writing the
+    # file and `up`) the re-run goes on
+    - name: Refuse a compose file that is ahead of the container without a copy of its version
+      ansible.builtin.assert:
+        that: not (misp_export_behind | bool) or misp_export_copies | length > 0
+        fail_msg: >-
+          misp: {{ misp_dir }}/docker-compose.yml names v{{ misp_disk_version }} but the application's container is
+          older: the file was written and never started, so the database has not been migrated, and there is no
+          {{ misp_data_root }}/export/pre-upgrade-* copy of the container's version. Nothing was changed. Write the
+          old compose file back (with the release of this repository that wrote it) and run the upgrade again, or
+          take a copy of the database yourself before converging.
+    - name: Say that no export is taken, and where the copy of the version before is
+      ansible.builtin.debug:
+        msg: >-
+          misp: no export: {{ misp_dir }}/docker-compose.yml already names v{{ misp_disk_version }}, the target of this
+          upgrade or newer.
+          {% if newest | length > 0 %}The newest copy taken before an upgrade is
+          {{ misp_export_copies | select('search', newest ~ '$') | first }}.
+          {% else %}WARNING: NO COPY of the version before exists under {{ misp_data_root }}/export
+          (the pins were moved and converged without the upgrade playbook, or the copy was removed): there is
+          NO WAY BACK from this export.{% endif %}
+      vars:
+        # by the time in the name, not the version before it
+        newest: >-
+          {{ misp_export_copies | map('regex_search', '[0-9]{8}T[0-9]{6}Z$')
+             | select | sort | last | default('') }}
+
 - block:
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
@@ -37,7 +119,7 @@
         mode: "0700"
     - name: Stop the application (the dump and the counts are then one state)
       ansible.builtin.command:
-        argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", stop, misp-core]
+        argv: "{{ ['docker', 'compose', '-f', misp_dir ~ '/docker-compose.yml', 'stop'] + misp_app_services }}"
       changed_when: true
     - name: Dump the database (then prove the dump decompresses whole and ends with its completion line)
       ansible.builtin.include_tasks: helper.yml
@@ -84,7 +166,7 @@
       ansible.builtin.copy:
         dest: "{{ misp_data_root }}/export/.new/manifest.json"
         content: >-
-          {{ {'format': 'misp-export-1', 'version': misp_core_version_tag[1:], 'excluded_tables': ['audit_logs'],
+          {{ {'format': 'misp-export-1', 'version': misp_disk_version or misp_core_version_tag[1:], 'excluded_tables': ['audit_logs'],
               'tables': misp_tables.stdout | trim | int, 'counts': misp_counts,
               'dump': {'file': 'dump.sql.zst', 'size': misp_export_dump.stat.size, 'sha256': misp_export_dump.stat.checksum}}
              | to_nice_json(sort_keys=true) }}
@@ -130,10 +212,17 @@
       ansible.builtin.file:
         path: "{{ misp_data_root }}/export/.previous"
         state: absent
+    # hard links: no space while latest is this copy, and no later export writes into these files
+    - name: Keep the copy taken for an upgrade under a name of its own (the way back)
+      ansible.builtin.command:
+        argv: [cp, -a, -l, -T, "{{ misp_data_root }}/export/latest",
+               "{{ misp_data_root }}/export/pre-upgrade-{{ misp_disk_version }}-{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}"]
+      changed_when: true
+      when: misp_export_for_upgrade | length > 0
   always:
     - name: Start the application again (whatever happened)
       ansible.builtin.command:
-        argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", up, -d, --wait, misp-core]
+        argv: "{{ ['docker', 'compose', '-f', misp_dir ~ '/docker-compose.yml', 'up', '-d', '--wait'] + misp_app_services }}"
       changed_when: true
       when: misp_start | bool
     - name: Settle the application (its start finishes; restarted once when it came up broken)
@@ -142,4 +231,5 @@
     - name: Start the background workers again (autostart is off in the image, LL-386)
       ansible.builtin.include_tasks: workers.yml
       when: misp_start | bool
+  when: not (misp_export_skip | bool)
   tags: [export]
