@@ -66,6 +66,9 @@ type Deployment struct {
 	Priority int `json:"priority,omitempty"`
 
 	inflight atomic.Int64 // requests being attempted on it now (least-in-flight balancing)
+	// empty streams in a row, and until when (unix ns) the deployment rests for them (stream.go)
+	emptyRun  atomic.Int32
+	restUntil atomic.Int64
 }
 
 // RoleLimits is one budget for a whole role, across all its deployments.

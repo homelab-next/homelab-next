@@ -66,7 +66,8 @@ func TestGatewayMetricsStartAtZero(t *testing.T) {
 	if v, ok := got["hnx_gateway_usage_records_dropped_total"]; !ok || v != 0 {
 		t.Errorf("dropped: %v %v", v, ok)
 	}
-	if want := 4*len(outcomes) + 5*len(attemptResults) + 1; len(got) != want {
+	// plus each deployment's empty-stream, broken-stream and resting series
+	if want := 4*len(outcomes) + 5*len(attemptResults) + 5*3 + 1; len(got) != want {
 		t.Errorf("%d series, want %d: %v", len(got), want, got)
 	}
 }

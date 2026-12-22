@@ -65,6 +65,8 @@ type result struct {
 	// upstreamErr: the bounded, scrubbed summary of the upstream's error reply that ended the
 	// call (upstream_error.go); on the usage record when the upstream's refusal was the answer
 	upstreamErr string
+	emptyStream bool   // a stream failed before anything of it reached the caller
+	broken      string // why a stream failed after part of it reached the caller
 }
 
 func failed(format string, a ...any) result { return result{reason: fmt.Sprintf(format, a...)} }
@@ -72,6 +74,7 @@ func failed(format string, a ...any) result { return result{reason: fmt.Sprintf(
 // attemptTimer cancels an attempt once it has waited the timeout: for the whole reply, or (a
 // stream) for each next event, since reset is called per event.
 type attemptTimer struct {
+	caller context.Context // the caller's request: done when the caller hung up
 	ctx    context.Context
 	cancel context.CancelFunc
 	timer  *time.Timer
@@ -80,8 +83,10 @@ type attemptTimer struct {
 
 func newAttemptTimer(parent context.Context, d time.Duration) *attemptTimer {
 	ctx, cancel := context.WithCancel(parent)
-	return &attemptTimer{ctx: ctx, cancel: cancel, timer: time.AfterFunc(d, cancel), d: d}
+	return &attemptTimer{caller: parent, ctx: ctx, cancel: cancel, timer: time.AfterFunc(d, cancel), d: d}
 }
+
+func (a *attemptTimer) callerGone() bool { return a.caller.Err() != nil }
 
 func (a *attemptTimer) reset() { a.timer.Reset(a.d) }
 
@@ -155,15 +160,15 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, cl *call, d *De
 		return failed("upstream HTTP %d (no redirect is followed)", st)
 	}
 	// the upstream accepted the call and may have generated its answer: if the gateway throws the
-	// reply away (malformed, over the cap, over the reply budget, a stream that broke before its
-	// first chunk), the attempt is still charged
+	// reply away (malformed, over the cap, over the reply budget, a stream that failed before its
+	// first content), the attempt is still charged
 	defer func() { res.upstreamOK = true }()
 	isSSE := strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream")
 	switch {
 	case cl.stream && isSSE && d.Protocol == "anthropic":
-		return s.relayAnthropicStream(w, resp, cl, at)
+		return s.relayAnthropicStream(w, resp, cl, at, s.secrets.upstreamKey(d))
 	case cl.stream && isSSE:
-		return s.relayOpenAIStream(w, resp, cl, at)
+		return s.relayOpenAIStream(w, resp, cl, at, s.secrets.upstreamKey(d))
 	case isSSE:
 		return failed("an event stream answered a request that did not ask for one")
 	case cl.stream:

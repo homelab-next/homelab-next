@@ -15,6 +15,9 @@ import (
 const (
 	metricRequests = "hnx_gateway_requests_total"
 	metricAttempts = "hnx_gateway_upstream_attempts_total"
+	metricEmpty    = "hnx_gateway_upstream_empty_streams_total"
+	metricBroken   = "hnx_gateway_upstream_broken_streams_total"
+	metricResting  = "hnx_gateway_deployment_resting"
 )
 
 // Call outcomes (metricRequests' outcome label): every recorded call is exactly one.
@@ -39,6 +42,11 @@ type requestKey struct{ role, outcome string }
 
 type attemptKey struct{ role, deployment, result string }
 
+type streamKey struct {
+	role, deployment string
+	broken           bool // failed after part of it reached the caller; else before
+}
+
 // counters are the gateway's per-role call outcomes and per-deployment attempt results since it
 // started. Every label value comes from the config (a role alias, a deployment id) or a fixed set,
 // so the series are bounded; a request naming an unknown role is a 400 and is never counted.
@@ -50,10 +58,11 @@ type counters struct {
 	mu       sync.Mutex
 	requests map[requestKey]uint64
 	attempts map[attemptKey]uint64
+	streams  map[streamKey]uint64
 }
 
 func newCounters(cfg *Config) *counters {
-	c := &counters{requests: map[requestKey]uint64{}, attempts: map[attemptKey]uint64{}}
+	c := &counters{requests: map[requestKey]uint64{}, attempts: map[attemptKey]uint64{}, streams: map[streamKey]uint64{}}
 	if cfg == nil {
 		return c
 	}
@@ -65,6 +74,8 @@ func newCounters(cfg *Config) *counters {
 			for _, r := range attemptResults {
 				c.attempts[attemptKey{alias, d.ID, r}] = 0
 			}
+			c.streams[streamKey{alias, d.ID, false}] = 0
+			c.streams[streamKey{alias, d.ID, true}] = 0
 		}
 	}
 	return c
@@ -97,6 +108,63 @@ func (c *counters) attempt(role, deployment string, answered bool) {
 	c.mu.Lock()
 	c.attempts[attemptKey{role, deployment, r}]++
 	c.mu.Unlock()
+}
+
+func (c *counters) streamFailure(role, deployment string, broken bool) {
+	c.mu.Lock()
+	c.streams[streamKey{role, deployment, broken}]++
+	c.mu.Unlock()
+}
+
+// writeStreams emits the two stream failure families, series sorted.
+func (c *counters) writeStreams(m *metrics.Writer) {
+	c.mu.Lock()
+	keys := make([]streamKey, 0, len(c.streams))
+	vals := map[streamKey]uint64{}
+	for k, v := range c.streams {
+		keys = append(keys, k)
+		vals[k] = v
+	}
+	c.mu.Unlock()
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].role != keys[j].role {
+			return keys[i].role < keys[j].role
+		}
+		return keys[i].deployment < keys[j].deployment
+	})
+	for _, f := range []struct {
+		name, help string
+		broken     bool
+	}{
+		{metricEmpty, "Streams that ended, broke or reported an error before any content, so the next deployment was tried.", false},
+		{metricBroken, "Streams that failed after content had reached the caller, who got an error event.", true},
+	} {
+		m.Family(f.name, "counter", f.help)
+		for _, k := range keys {
+			if k.broken == f.broken {
+				m.Sample(f.name, float64(vals[k]), metrics.Label{Name: "role", Value: k.role},
+					metrics.Label{Name: "deployment", Value: k.deployment})
+			}
+		}
+	}
+}
+
+// writeResting emits 1 for a deployment that rests for its empty streams, else 0.
+func (s *Server) writeResting(m *metrics.Writer) {
+	m.Family(metricResting, "gauge", "1 while a deployment rests for empty streams in a row (it is then tried last).")
+	if s.cfg == nil {
+		return
+	}
+	now := s.now()
+	for _, alias := range sortedKeys(s.cfg.Roles) {
+		for _, d := range nonNil(s.cfg.Roles[alias]) {
+			v := 0.0
+			if d.resting(now) {
+				v = 1
+			}
+			m.Sample(metricResting, v, metrics.Label{Name: "role", Value: alias}, metrics.Label{Name: "deployment", Value: d.ID})
+		}
+	}
 }
 
 // write emits both families in the Prometheus text format, series sorted, so a scrape is
@@ -161,6 +229,8 @@ func (s *Server) metricsPage(w http.ResponseWriter, c *caller) {
 	var b bytes.Buffer
 	m := metrics.NewWriter(&b)
 	s.counters.write(m)
+	s.counters.writeStreams(m)
+	s.writeResting(m)
 	usage := "hnx_gateway_usage_records_dropped_total"
 	m.Family(usage, "counter", "Usage records lost since the gateway started (a full queue or a write error).")
 	var dropped uint64

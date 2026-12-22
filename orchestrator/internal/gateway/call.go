@@ -42,7 +42,8 @@ type call struct {
 	// outcome, for the usage record
 	status     int
 	errorCode  string
-	upstreamEr string // the upstream's error summary, when its refusal was the answer
+	upstreamEr string // the upstream's error summary, when its refusal or failed stream was the answer
+	streamEr   string // the last attempt's empty stream: the reason on the record if nothing served
 	servedRole string
 	deployment string
 	usage      tokenUsage

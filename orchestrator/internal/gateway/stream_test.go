@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	roleChunk = `{"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}],"error":null}`
+	textChunk = `{"choices":[{"index":0,"delta":{"content":"partial"}}]}`
+	stopChunk = `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`
+	ramError  = `{"error":{"message":"engine reported RAM critical (710 MiB free < 1024 MiB hard floor): request stopped","type":"server_error"}}`
+	usageZero = `{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":0,"total_tokens":5}}`
+)
+
+// events answers 200 with an event stream of the given data payloads and then ends it. A payload
+// that begins "event:" is written as it is.
+func events(data ...string) func(http.ResponseWriter, *http.Request, map[string]any) {
+	return func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, d := range data {
+			if !strings.HasPrefix(d, "event:") {
+				d = "data: " + d
+			}
+			fmt.Fprintf(w, "%s\n\n", d)
+		}
+	}
+}
+
+func (f *fixture) streamChat(extra ...any) reply {
+	f.t.Helper()
+	return f.do("POST", "/v1/chat/completions", agentKey, chatBody("chat-a", append([]any{"stream", true}, extra...)...))
+}
+
+func streamSeries(name, deployment string) string {
+	return name + `{deployment="` + deployment + `",role="chat-a"}`
+}
+
+func TestStreamWithoutAnAnswerFailsOverToTheNextDeployment(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		data []string
+	}{
+		{"role only, then the end", []string{roleChunk}},
+		{"role only, then [DONE]", []string{roleChunk, "[DONE]"}},
+		{"role only, then an error", []string{roleChunk, ramError}},
+		{"role only, then an error and [DONE]", []string{roleChunk, ramError, "[DONE]"}},
+		{"role only, then a named error event", []string{roleChunk, "event: error\ndata: " + `{"message":"boom"}`}},
+		{"a finish_reason of error", []string{roleChunk, `{"choices":[{"index":0,"delta":{},"finish_reason":"error"}]}`, "[DONE]"}},
+		{"a stop with nothing and no usage", []string{roleChunk, stopChunk, "[DONE]"}},
+		{"role only, then garbage", []string{roleChunk, "<<garbage>>"}},
+		{"empty delta values", []string{`{"choices":[{"index":0,"delta":{"role":"assistant","content":null,"tool_calls":[],"reasoning_content":""}}]}`, "[DONE]"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.up1.set(events(c.data...))
+			r := f.streamChat()
+			if r.status != 200 || len(f.up2.calls()) != 1 || !strings.Contains(string(r.body), "two") ||
+				strings.Contains(string(r.body), "error\":{") || strings.Count(string(r.body), `"role":"assistant","content":""`) != 0 {
+				t.Fatalf("%d calls %d %s", r.status, len(f.up2.calls()), r.body)
+			}
+			rec := f.records()[0]
+			if rec["deployment"] != "chat-a-2" || rec["status"] != 200.0 || rec["output_tokens"] != 7.0 {
+				t.Fatalf("record %v", rec)
+			}
+			got := f.scrape(adminKey)
+			if got[streamSeries(metricEmpty, "chat-a-1")] != 1 || got[att("chat-a", "chat-a-1", attemptFailed)] != 1 {
+				t.Fatalf("metrics %v", got)
+			}
+		})
+	}
+}
+
+// A model may answer with nothing, or with no text: none of these is a failure.
+func TestStreamThatIsAnAnswerIsNotFailedOver(t *testing.T) {
+	delta := func(d, finish string) string {
+		return `{"choices":[{"index":0,"delta":` + d + `,"finish_reason":` + finish + `}]}`
+	}
+	for _, c := range []struct {
+		name string
+		data []string
+		want string
+	}{
+		{"nothing, with usage", []string{roleChunk, stopChunk, usageZero, "[DONE]"}, `"finish_reason":"stop"`},
+		{"nothing, max_tokens ran out, no usage", []string{roleChunk, delta("{}", `"length"`), "[DONE]"}, `"finish_reason":"length"`},
+		{"nothing, content filter", []string{roleChunk, delta("{}", `"content_filter"`), "[DONE]"}, "content_filter"},
+		{"a tool call only", []string{roleChunk, delta(`{"tool_calls":[{"index":0,"id":"c1","function":{"name":"f","arguments":"{}"}}]}`, "null"),
+			delta("{}", `"tool_calls"`), "[DONE]"}, `"name":"f"`},
+		{"reasoning only", []string{roleChunk, delta(`{"reasoning_content":"hmm"}`, "null"), stopChunk, "[DONE]"}, "hmm"},
+		{"complete, with no [DONE]", []string{textChunk, stopChunk}, "partial"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.up1.set(events(c.data...))
+			r := f.streamChat()
+			data := sseData(r.body)
+			if r.status != 200 || len(f.up2.calls()) != 0 || !strings.Contains(string(r.body), c.want) ||
+				data[len(data)-1] != "[DONE]" {
+				t.Fatalf("%d calls %d %s", r.status, len(f.up2.calls()), r.body)
+			}
+			if rec := f.records()[0]; rec["deployment"] != "chat-a-1" || rec["status"] != 200.0 || rec["error_code"] != nil {
+				t.Fatalf("record %v", rec)
+			}
+		})
+	}
+}
+
+func TestStreamFailingAfterContentReachesTheCallerAsAnError(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		data   []string
+		reason string
+	}{
+		{"an error event", []string{textChunk, ramError, "[DONE]"}, "RAM critical"},
+		{"the end without a finish_reason", []string{textChunk}, "ended before it was complete"},
+		{"garbage", []string{textChunk, "<<garbage>>"}, "not JSON"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.up1.set(events(c.data...))
+			r := f.streamChat()
+			data := sseData(r.body)
+			if r.status != 200 || len(f.up2.calls()) != 0 || !strings.Contains(data[0], "partial") ||
+				!strings.Contains(data[len(data)-1], codeStreamBroken) || strings.Contains(string(r.body), "[DONE]") ||
+				strings.Contains(string(r.body), "RAM") {
+				t.Fatalf("%d calls %d %s", r.status, len(f.up2.calls()), r.body)
+			}
+			rec := f.records()[0]
+			why, _ := rec["upstream_error"].(string)
+			if rec["status"] != 502.0 || rec["error_code"] != codeStreamBroken || rec["cost_usd"] != nil ||
+				!strings.Contains(why, "chat-a-1") || !strings.Contains(why, c.reason) {
+				t.Fatalf("record %v", rec)
+			}
+			got := f.scrape(adminKey)
+			if got[streamSeries(metricBroken, "chat-a-1")] != 1 || got[streamSeries(metricEmpty, "chat-a-1")] != 0 ||
+				got[req("chat-a", outcomeError)] != 1 {
+				t.Fatalf("metrics %v", got)
+			}
+		})
+	}
+}
+
+func TestStreamFailingAfterContentIsAnErrorEventOnTheMessagesRoute(t *testing.T) {
+	f := newFixture(t)
+	f.up1.set(events(textChunk, ramError))
+	r := f.do("POST", "/v1/messages", agentKey, map[string]any{"model": "chat-a", "max_tokens": 16, "stream": true,
+		"messages": []any{map[string]any{"role": "user", "content": "hi"}}})
+	body := string(r.body)
+	if !strings.Contains(body, "partial") || !strings.Contains(body, "event: error") || strings.Contains(body, "message_stop") {
+		t.Fatalf("%d %s", r.status, body)
+	}
+}
+
+func TestEveryDeploymentEmptyIsA502ThatNamesTheReason(t *testing.T) {
+	f := newFixture(t)
+	for _, u := range []*upstream{f.up1, f.up2, f.up3} {
+		u.set(events(roleChunk, ramError))
+	}
+	r := f.streamChat()
+	if _, code := r.errCode(t); r.status != 502 || code != "upstream_unavailable" || strings.Contains(string(r.body), "RAM") {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	rec := f.records()[0]
+	why, _ := rec["upstream_error"].(string)
+	if rec["status"] != 502.0 || rec["deployment"] != nil || !strings.Contains(why, "chat-b-1") || !strings.Contains(why, "RAM critical") {
+		t.Fatalf("record %v", rec)
+	}
+}
+
+func TestDeploymentRestsAfterEmptyStreamsInARow(t *testing.T) {
+	f := newFixture(t)
+	call := func() {
+		t.Helper()
+		if r := f.streamChat(); r.status != 200 {
+			t.Fatalf("%d %s", r.status, r.body)
+		}
+		f.waitIdle()
+	}
+	resting := func() float64 { return f.scrape(adminKey)[streamSeries(metricResting, "chat-a-1")] }
+	good := openAIBackend("hello from one")
+	// two empty, one whole, two empty: never three in a row
+	for _, h := range []func(http.ResponseWriter, *http.Request, map[string]any){
+		events(roleChunk), events(roleChunk), good, events(roleChunk), events(roleChunk)} {
+		f.up1.set(h)
+		call()
+	}
+	if n := len(f.up1.calls()); n != 5 || resting() != 0 {
+		t.Fatalf("%d calls, resting %v", n, resting())
+	}
+	call() // the third in a row
+	if n := len(f.up1.calls()); n != 6 || resting() != 1 {
+		t.Fatalf("%d calls, resting %v", n, resting())
+	}
+	call()
+	if n := len(f.up1.calls()); n != 6 {
+		t.Fatalf("a resting deployment was tried first: %d calls", n)
+	}
+	// it is still asked when the others fail, before the fallback role
+	f.up1.set(good)
+	f.up2.set(status(503))
+	r := f.streamChat()
+	if !strings.Contains(string(r.body), "one") || len(f.up3.calls()) != 0 {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	f.waitIdle()
+	if resting() != 0 {
+		t.Fatal("a whole reply did not end the rest")
+	}
+	// after the rest it takes traffic again, and one more empty stream rests it at once
+	f.up2.set(openAIBackend("hello from two"))
+	f.up1.set(events(roleChunk))
+	call()
+	call()
+	call()
+	before := len(f.up1.calls())
+	f.clock.Advance(emptyStreamRest + time.Second)
+	if resting() != 0 {
+		t.Fatal("still resting after the rest")
+	}
+	call()
+	if len(f.up1.calls()) != before+1 || resting() != 1 {
+		t.Fatalf("%d calls, resting %v", len(f.up1.calls())-before, resting())
+	}
+}
+
+// A caller that hangs up before the first content says nothing about the deployment.
+func TestCallerHangingUpBeforeContentIsNotAnEmptyStream(t *testing.T) {
+	f := newFixture(t)
+	asked := make(chan struct{})
+	f.up1.set(func(w http.ResponseWriter, r *http.Request, b map[string]any) {
+		events(roleChunk)(w, r, b)
+		_ = http.NewResponseController(w).Flush()
+		close(asked)
+		<-r.Context().Done()
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, f.gw.URL+"/v1/chat/completions",
+		strings.NewReader(string(mustJSON(chatBody("chat-a", "stream", true)))))
+	req.Header.Set("Authorization", "Bearer "+agentKey)
+	go func() { <-asked; cancel() }()
+	if resp, err := http.DefaultClient.Do(req); err == nil {
+		_, _ = io.ReadAll(resp.Body)
+		resp.Body.Close()
+		t.Fatal("the caller was answered before any content")
+	}
+	rec := f.records()
+	if len(rec) != 1 || rec[0]["status"] != float64(statusClientGone) {
+		t.Fatalf("record %v", rec)
+	}
+	if got := f.scrape(adminKey); got[streamSeries(metricEmpty, "chat-a-1")] != 0 {
+		t.Fatalf("metrics %v", got)
+	}
+}
+
+func TestAnthropicStreamWithoutAnAnswer(t *testing.T) {
+	const (
+		start = `{"type":"message_start","message":{"id":"m1","usage":{"input_tokens":3,"output_tokens":0}}}`
+		text  = `{"type":"content_block_delta","delta":{"type":"text_delta","text":"partial"}}`
+		ended = `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":0}}`
+		stop  = `{"type":"message_stop"}`
+		boom  = `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`
+	)
+	for _, c := range []struct {
+		name   string
+		data   []string
+		status float64
+		code   any
+	}{
+		{"start, then an error", []string{start, boom}, 502, "upstream_unavailable"},
+		{"start, then the end", []string{start}, 502, "upstream_unavailable"},
+		{"stop with no stop_reason", []string{start, stop}, 502, "upstream_unavailable"},
+		{"an empty answer", []string{start, ended, stop}, 200, nil},
+		{"text, then an error", []string{start, text, boom}, 502, codeStreamBroken},
+		{"text, then the end", []string{start, text}, 502, codeStreamBroken},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.anth.set(events(c.data...))
+			r := f.do("POST", "/v1/chat/completions", agentKey, chatBody("cloud", "stream", true), "X-HNX-TLP", "clear")
+			rec := f.records()[0]
+			if rec["status"] != c.status || rec["error_code"] != c.code {
+				t.Fatalf("record %v body %s", rec, r.body)
+			}
+			if done := strings.Contains(string(r.body), "[DONE]"); done != (c.status == 200) {
+				t.Fatalf("[DONE] %v: %s", done, r.body)
+			}
+		})
+	}
+}

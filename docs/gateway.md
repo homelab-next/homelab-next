@@ -27,7 +27,7 @@ It reads `gateway/gateway.json`, rendered by `hnx gen gateway render`
 | `POST /v1/embeddings` | any key (telemetry: 403) | embeddings |
 | `POST /v1/systemone` | any key (telemetry: 403) | a decision model's noul questions (role kind `decision`, below) |
 | `GET /v1/usage?start=&end=[&tag=]` | admin, telemetry | usage records in a time range |
-| `GET /metrics` | admin, telemetry | Prometheus counters: `hnx_gateway_requests_total{role,outcome}` (outcome `ok`, `refused`, `client_gone` or `error`), `hnx_gateway_upstream_attempts_total{role,deployment,result}` (`answered` or `failed`) and `hnx_gateway_usage_records_dropped_total`; every configured role and deployment starts at 0, so a role that never succeeds has an `ok` series of 0 |
+| `GET /metrics` | admin, telemetry | Prometheus counters: `hnx_gateway_requests_total{role,outcome}` (outcome `ok`, `refused`, `client_gone` or `error`), `hnx_gateway_upstream_attempts_total{role,deployment,result}` (`answered` or `failed`), the stream failure series (below, "Streaming failover") and `hnx_gateway_usage_records_dropped_total`; every configured role and deployment starts at 0, so a role that never succeeds has an `ok` series of 0 |
 
 Everything else is a 404. The code is `orchestrator/internal/gateway`, standard library only. It
 follows ADR-0038 with the four departures its security review made, recorded as R15 to R18 in
@@ -158,7 +158,7 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   the call's own reservation), not a 429; send a smaller `max_tokens` (or `n`). After the reply the reservation is released
   and the real usage spent. An attempt whose upstream answered 2xx but whose reply the gateway
   threw away (malformed, over the 16 MiB cap, over the reply budget, a stream that broke before
-  its first chunk) is charged its reservation estimate on the key and the attempted role, since
+  its first content) is charged its reservation estimate on the key and the attempted role, since
   the upstream may have generated it; an upstream error status (429, 5xx, 401/403) costs nothing. A fallback role reserves the same way. A restart starts every window
   again, and two gateway processes would each allow the full budget.
 - **Routing.** Deployments in config order, no shuffle. A connection error, timeout, upstream 429,
@@ -223,12 +223,30 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   set one, and it applies to cloud deployments only. Redirects are never followed (a 3xx is an
   eligible failure): following one would carry the provider key (`x-api-key` is not stripped by Go
   on a cross-host redirect) to wherever `Location` points.
-- **Streaming failover** happens only before the first byte reaches the caller: the gateway reads
-  the upstream stream until its first real chunk (OpenAI) or `message_start` (Anthropic) before it
-  sends headers. After that, an upstream error or a chunk it cannot rewrite ends the stream; it is
-  never spliced onto another deployment's answer. Before the first byte, an upstream that answers a
-  stream request with a non-SSE 2xx, or whose first chunk carries `error` and no `choices`, is a
-  failed attempt and the next deployment is tried. A reply or stream with no usage is counted as
+- **Streaming failover** happens only before any part of an answer reaches the caller. The gateway
+  holds a stream back, headers included, until its first content: for OpenAI, a delta with anything
+  but the role (text, `tool_calls`, `reasoning_content`, `refusal` and the like); for Anthropic, the
+  first text or the `stop_reason`. A stream that ends, breaks, times out or carries an error (an
+  `error` field that is not null, an `error` event, `finish_reason: "error"`) before that is a failed
+  attempt and the next deployment is tried, as is a stream request answered with a non-SSE 2xx.
+- **An empty answer stays possible.** A stream that ends in order with no content is the answer when
+  it has a `finish_reason` and either a usage report (the gateway asks every OpenAI deployment for
+  one) or a reason that explains the emptiness (`length`, as with `max_tokens` 0 or 1, or
+  `content_filter`). Without both it is a failed attempt. A tool-call-only or reasoning-only reply
+  is content.
+- **After content was sent** the reply is never spliced onto another deployment's answer. If the
+  stream then fails (an error, a broken or unreadable stream, an end with no `finish_reason` and no
+  `[DONE]`), the caller gets an error event (`upstream_stream_broken`, on `/v1/messages` an `error`
+  event) and no `[DONE]`. The usage record has `status` 502, `error_code` `upstream_stream_broken`
+  and the reason in `upstream_error`, although the caller's HTTP status was already 200.
+- **A deployment that gives 3 empty or failed-before-content streams in a row rests for 2 minutes**:
+  it is tried only after the role's other deployments (still before any fallback role), so it takes
+  no traffic while another can answer. A whole reply ends the run. After the rest it takes traffic
+  again, and one more such stream rests it at once. `hnx_gateway_upstream_empty_streams_total`,
+  `hnx_gateway_upstream_broken_streams_total` and `hnx_gateway_deployment_resting` (all by role and
+  deployment) show it, and the log has `deployment resting`. When every deployment fails this way
+  the answer is the usual 502, and its record names the last such reason in `upstream_error`.
+- A reply or stream with no usage is counted as
   an estimate: input `ceil(request body bytes / 4)`, output `ceil(content bytes / 4)`,
   `usage_estimated: true`.
 - **Anthropic translation.** System and developer messages become `system` (joined by a blank
@@ -244,7 +262,7 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   `model_role`, `served_role`, `deployment`, token counts, `cache_read_tokens`/`cache_hit` null
   when upstream reports none, `cost_usd` (null when the call did not succeed), `ttft_ms`,
   `duration_ms`, `fallbacks`, the TLP verdict, `count` and `aggregated_overflow`; and, on a call the upstream
-  refused, `upstream_error`, above). Names and numbers only, never prompt or reply text. The admin and telemetry keys are recorded as `@admin` and `@telemetry`.
+  refused or whose stream failed, `upstream_error`, above). Names and numbers only, never prompt or reply text. The admin and telemetry keys are recorded as `@admin` and `@telemetry`.
   - `count` is 1, except on a refusal at admission (scope, TLP, limits): identical refusals, those
     that agree on every field but `ts`, `turn_id`, `duration_ms` and `count` (so the key, tag,
     roles, status, error code and the whole TLP verdict), are merged into at most one record per
