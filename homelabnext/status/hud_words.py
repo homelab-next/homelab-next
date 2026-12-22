@@ -189,6 +189,8 @@ def meaning(state: str, value: Any, limit: Limit) -> str:
     v = _num(value)
     if limit.rule:
         return limit.rule
+    if v is None:  # nothing was measured: "under the warning line" would be a false comparison
+        return ""
     if unit is None or unit in YES_NO or (warn is None and fail is None):
         return ""
     w = value_text(warn, unit) if warn is not None else ""
@@ -204,7 +206,7 @@ def meaning(state: str, value: Any, limit: Limit) -> str:
         return ""
     if state == "ok":
         if w:
-            ratio = v / warn if v is not None and warn else None
+            ratio = v / warn if warn else None
             if ratio is None:
                 line = f"under the {w} warning line"
             elif ratio > 1:
@@ -221,7 +223,7 @@ def meaning(state: str, value: Any, limit: Limit) -> str:
     if state == "warn":
         return f"over the {w} warning line" + (f"; fails at {f}" if f else "")
     if state == "fail":
-        if f and v is not None and fail is not None and v > fail:
+        if f and fail is not None and v > fail:
             return f"over the {f} limit"
         return f"failed; its limit is {f or w}"
     return ""

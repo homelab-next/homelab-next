@@ -54,6 +54,16 @@ def test_an_age_reading_is_written_with_its_unit_and_its_limit(state, value, phr
     assert r.name == "newest data in alpha"
 
 
+@pytest.mark.parametrize("state", ["ok", "warn", "fail"])
+def test_a_reading_without_a_value_is_never_compared_with_its_limit(state):
+    s = _age_spec(warn_after_s=3600, fail_after_s=86400)
+    limit = W.limit_of(s, {})
+    row = {**_row(state, None), "summary": "kept on purpose, no backup policy"}
+    r = W.reading(row, s, limit, None, now=T0)
+    assert (r.meaning, r.sentence) == ("", "kept on purpose, no backup policy")
+    assert W.meaning(state, 0, limit)  # a measured zero is a value
+
+
 def test_only_a_warning_bound_and_only_a_fail_bound_are_worded():
     only_warn = W.limit_of(_age_spec(warn_after_s=3600), {})
     assert W.meaning("warn", 4000, only_warn) == "over the 1h 0m warning line"
