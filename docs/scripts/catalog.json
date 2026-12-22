@@ -3495,7 +3495,8 @@
     },
     {
       "exit": {
-        "0": "the run finished (the scanner's own status is in last-run)"
+        "0": "the run finished and last-run holds the scanner's status (the service fails the job when that is not 0)",
+        "1": "last-run could not be written"
       },
       "id": "trivy-scan",
       "inputs": "the role's rendered settings (baked into this file)",
