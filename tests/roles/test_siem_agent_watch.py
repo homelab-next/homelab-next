@@ -20,6 +20,31 @@ VENDOR = "<ossec_config>\n  <syscheck><disabled>no</disabled></syscheck>\n</osse
 BLOCK = re.compile(
     r"<!-- BEGIN homelabnext siem-agent -->(.*)<!-- END homelabnext siem-agent -->", re.S
 )
+IGNORED = [
+    ".dpkg-new$|.dpkg-old$|.dpkg-dist$|.dpkg-tmp$|.dpkg-bak$",
+    ".ucf-new$|.ucf-old$|.ucf-dist$",
+    ".swp$",
+    "~$",
+]
+
+
+def sregex(pattern: str, text: str) -> bool:
+    """The agent's own matching for type="sregex": pieces split at every |, each a plain substring
+    unless it starts with ^ or ends with $. No other character is special."""
+    for piece in pattern.split("|"):
+        start, end = piece.startswith("^"), piece.endswith("$")
+        plain = piece[start : len(piece) - end]
+        if start and end:
+            hit = text == plain
+        elif start:
+            hit = text.startswith(plain)
+        elif end:
+            hit = text.endswith(plain)
+        else:
+            hit = plain in text
+        if hit:
+            return True
+    return False
 
 
 def setup(tmp_path, **kw):
@@ -62,13 +87,9 @@ def test_fim_paths_and_the_audit_log_are_written_once(tmp_path):
         "/etc/cron.d",
         "/etc/systemd/system",
         "/etc/profile.d",
+        "/var/spool/cron/crontabs",
     ]
-    assert [i.text for i in root.iter("ignore")] == [
-        r"\.dpkg-(new|old|dist|tmp|bak)$",
-        r"\.ucf-(new|old|dist)$",
-        r"\.swp$",
-        "~$",
-    ]
+    assert [i.text for i in root.iter("ignore")] == IGNORED
     assert all(i.get("type") == "sregex" for i in root.iter("ignore"))
     assert sched == ["/usr/local/bin", "/usr/local/sbin"]
     assert [x.text for x in root.iter("location")] == ["/var/log/audit/audit.log"]
@@ -78,6 +99,39 @@ def test_fim_paths_and_the_audit_log_are_written_once(tmp_path):
     again = run_role(tmp_path, ROLE, "main", v)
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
     assert conf.read_text() == text
+
+
+@pytest.mark.static
+@pytest.mark.parametrize(
+    ("path", "ignored"),
+    [
+        ("/etc/cron.d/job.dpkg-new", True),
+        ("/etc/pam.d/common-auth.dpkg-bak", True),
+        ("/etc/ssh/sshd_config.ucf-dist", True),
+        ("/etc/profile.d/.x.sh.swp", True),
+        ("/etc/profile.d/x.sh~", True),
+        # seen live: a word inside a name hid the file from every report
+        ("/etc/systemd/system/threshold.service", False),
+        ("/etc/systemd/system/tmp-clean.service", False),
+        ("/etc/profile.d/distcc.sh", False),
+        ("/usr/bin/systemd-tmpfiles", False),
+        ("/etc/cron.d/dpkg-new-job", False),
+    ],
+)
+def test_only_package_and_editor_leftovers_are_ignored(path, ignored):
+    defaults = yaml.safe_load((ROLES / ROLE / "defaults" / "main.yml").read_text())
+    patterns = defaults["siem_agent_watch_fim_ignore"]
+    assert patterns == IGNORED
+    assert any(sregex(p, path) for p in patterns) is ignored
+
+
+def test_a_host_adds_a_folder_without_repeating_the_defaults(tmp_path):
+    v = setup(tmp_path, siem_agent_watch_fim_realtime_extra_paths=["/srv/app/uploads"])
+    r = run_role(tmp_path, ROLE, "main", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    root = managed(Path(v["siem_agent_watch_config_file"]))
+    real = [d.text for d in root.iter("directories") if d.get("realtime") == "yes"]
+    assert real[-1] == "/srv/app/uploads" and "/etc/ssh" in real and len(real) == 9
 
 
 def test_the_manager_is_never_allowed_to_run_commands(tmp_path):
@@ -121,7 +175,13 @@ def test_the_audit_log_is_a_source_only_where_the_guest_has_one(tmp_path, over, 
         {"siem_agent_watch_fim_paths": ["/etc/<x>"]},
         {"siem_agent_watch_fim_paths": ["/usr/local/bin</directories><x/>"]},
         {"siem_agent_watch_fim_realtime_paths": ["relative/path"]},
+        {"siem_agent_watch_fim_realtime_extra_paths": ["/srv/<x>"]},
         {"siem_agent_watch_fim_ignore": ["x</ignore><y/>"]},
+        # the engine splits these at the | and ignores every path that holds "old"
+        {"siem_agent_watch_fim_ignore": [r"\.dpkg-(new|old|dist)$"]},
+        {"siem_agent_watch_fim_ignore": [".bak$|old"]},
+        {"siem_agent_watch_fim_ignore": [".bak$|"]},
+        {"siem_agent_watch_fim_ignore": ["$"]},
         {"siem_agent_watch_auditd": "sometimes"},
         {"siem_agent_watch_audit_log": "audit.log"},
     ],
