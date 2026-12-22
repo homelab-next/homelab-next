@@ -17,7 +17,7 @@
                       | --plain-http]
                      [--strategy DIR] [--projects DIR]
                      [--orchestration-source FILE]
-                     [--registers DIR]
+                     [--registers DIR] [--briefs DIR]
                      [--guests DIR --guests-site SITE [--guests-registry FILE]]
                      [--maps ROOT] [--invariants-results FILE] [--roster FILE]
                      [--mcp-catalog DIR]
@@ -139,6 +139,7 @@ def _document(args, reg, specs, views, clock, site=None, *, approvals=False, map
         projects=projects,
         orchestration=orchestration,
         registers=registers,
+        brief=bool(getattr(args, "briefs", None)),
     )
 
 
@@ -352,6 +353,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         help="a directory of register files (kanban.yml, lessons.yml, runbooks.yml, "
         "invariants.yml, invariants.results.json, meta.json): serve the Kanban, Lessons, "
         "Runbooks and Invariants pages (docs/status.md, section 'Register pages')",
+    )
+    p.add_argument(
+        "--briefs",
+        help="the folder `hnx brief write` keeps its dated documents in: serve the daily brief "
+        "page and its archive (docs/status.md, section 'Daily brief page')",
     )
     map_opts(p)
     agents_opt(p)
@@ -592,6 +598,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             projects=_projects_site(args, clock),
             orchestration=_orchestration_site(args, clock),
             registers=_registers_site(args, clock),
+            brief=_brief_site(args, clock),
             baselines=_baseline_site(args),
             approvals=approvals,
             maps=maps,
@@ -774,6 +781,15 @@ def _orchestration_site(args, clock: Callable[[], float]):
         clock=clock,
         note=lambda text: print(text, file=sys.stderr),
     )
+
+
+def _brief_site(args, clock: Callable[[], float]):
+    """The daily brief pages for ``--briefs DIR``, or None."""
+    if not getattr(args, "briefs", None):
+        return None
+    from .brief import BriefSite
+
+    return BriefSite(args.briefs, clock=clock)
 
 
 def _registers_site(args, clock: Callable[[], float]):

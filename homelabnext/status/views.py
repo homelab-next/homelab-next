@@ -101,6 +101,8 @@ PAGE_PANELS = {
     "lessons": "/lessons",
     "runbooks": "/runbooks",
     "invariants": "/invariants",
+    # the daily brief and its archive (homelabnext.status.brief), served with ``--briefs DIR``
+    "brief": "/brief",
 }
 STRATEGY_PANELS = frozenset({"strategy", "requirements", "objectives", "rfis"})
 MAP_PANELS = frozenset({"topology", "dataflow", "architecture", "roadmap"})
@@ -108,6 +110,7 @@ DIRECTORY_PANELS = frozenset({"links", "schedule", "roster", "mcp-servers"})
 #: the pages :class:`homelabnext.status.maps.MapSite` serves and ``hnx status render`` writes
 GENERATED_PANELS = MAP_PANELS | DIRECTORY_PANELS
 REGISTER_PANELS = frozenset({"kanban", "lessons", "runbooks", "invariants"})
+BRIEF_PANELS = frozenset({"brief"})
 PRIVATE_PANELS = frozenset({"agent-detail", "agent-access-log", "approvals"})
 PRIVATE_GROUP = "private"
 #: the TLP ceiling of each tier (ADR-0033 decision 8): anonymous readers of the public view and
@@ -129,6 +132,7 @@ WITHHELD_PANELS = (
     )
     | GENERATED_PANELS
     | REGISTER_PANELS
+    | BRIEF_PANELS
 )
 #: the eight sections of the HUD's top row, in display order (``hud.sections`` keys)
 HUD_SECTIONS = (
@@ -592,7 +596,10 @@ def _page_available(
     projects: bool = False,
     orchestration: bool = False,
     registers: bool = False,
+    brief: bool = False,
 ) -> bool:
+    if panel in BRIEF_PANELS:
+        return brief
     if panel in REGISTER_PANELS:
         return registers
     if panel in GENERATED_PANELS:
@@ -625,6 +632,7 @@ def build_status(
     projects: bool = False,
     orchestration: bool = False,
     registers: bool = False,
+    brief: bool = False,
 ) -> dict[str, Any]:
     """The ``status.json`` document (see the module docstring).  ``agents``: the summary tier's
     sessions (``{"sessions", "counts"}``) when an activity store is configured, else None.
@@ -663,6 +671,7 @@ def build_status(
                     projects=projects,
                     orchestration=orchestration,
                     registers=registers,
+                    brief=brief,
                 ),
             }
             if v.get("group"):

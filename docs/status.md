@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only status hub: sources, views, status.json, events, agent activity, the collector, the mTLS edge hop, Approvals and the register pages.'
-summary_of: outline:sha256:55a8bcdd65f534e2
+summary_of: outline:sha256:d00c769c69695c6f
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -843,6 +843,19 @@ shown as text.
 **Withheld.** Private group, `red`, served only through the trusted front door and in no public
 view; the menu entry shows as unavailable (not an error) when `--registers` is not given. They
 are served live only: `hnx status render` does not write them.
+
+### Daily brief page
+
+`hnx status serve --briefs DIR` adds `/brief` and `/brief/archive`, in the private tier only (the
+`brief` panel, `tlp: red`; role variable `status_hub_briefs_dir`). The folder is the one
+`hnx brief write` keeps one dated document a day in ([Daily brief](brief.md)); the page only reads
+it and never asks a source.
+
+`/brief` shows the newest day (`?date=YYYY-MM-DD` for another): the summary and who wrote it, what
+needs you, then every section with its state as a word: WORKING, STALE, EMPTY, FAILED or NOT
+CONNECTED. `/brief/archive` lists every day, newest first, and names a day with no brief. When the
+newest brief ends more than 36 hours ago the page says so. A missing, oversized or malformed file
+is a banner on its page. It is made for a narrow screen: cards, no wide table, no script, no form.
 
 ### Baselines page
 
