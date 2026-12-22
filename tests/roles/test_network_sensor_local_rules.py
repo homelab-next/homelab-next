@@ -82,7 +82,8 @@ GOOD_RULE = 'alert dns $HOME_NET any -> any any (msg:"a"; dns.query; content:"a.
 
 def _local_conditions() -> list[str]:
     tasks = yaml.safe_load(VALIDATE)
-    conds = [c for t in tasks for c in t["ansible.builtin.assert"]["that"] if LOCAL in c]
+    asserts = [t["ansible.builtin.assert"] for t in tasks if "ansible.builtin.assert" in t]
+    conds = [c for a in asserts for c in a["that"] if LOCAL in c]
     assert conds, "the validate task has no local-rules condition"
     return conds
 
