@@ -239,7 +239,9 @@ class Ctx:
 
     def expects_details(self, r: Reading) -> bool:
         spec = self.specs.get(r.source)
-        return bool(spec is not None and spec.mapping.get("details"))
+        return bool(
+            spec is not None and spec.mapping.get("details") and not spec.mapping.get("builtin")
+        )
 
     def facts(self, r: Reading) -> list[tuple[str, str]]:
         """``(word, value)`` of every fact the event brought with it, in reading order."""

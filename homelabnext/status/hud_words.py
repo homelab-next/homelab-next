@@ -16,6 +16,7 @@ The limits are the ones the source's registry mapping already holds (``warn_afte
 from __future__ import annotations
 
 import html
+import json
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -303,25 +304,44 @@ _ANSWERED = re.compile(r"^https?://\S+: HTTP ([0-9]{3})$")
 _EXPECTED = {"eq": "", "min": "at least ", "max": "at most "}
 
 
-def _number(text: str) -> str:
+#: a result as JSON that was cut to the length of a summary, so that it no longer parses
+_CUT_JSON = re.compile(r'(?:\{\s*"[^"]*"\s*:|\[\s*[{\["]).*\.\.\.', re.S)
+
+
+def _is_json(text: str) -> bool:
     try:
-        v = float(text)
-    except ValueError:
-        return text
-    return str(int(v)) if v.is_integer() or abs(v) >= 100 else f"{v:.2f}".rstrip("0").rstrip(".")
+        return isinstance(json.loads(text), dict | list)
+    except (ValueError, RecursionError):
+        return bool(_CUT_JSON.fullmatch(text))
+
+
+def _found(raw: str, limit: float) -> str:
+    """A measured number, rounded for reading; as it was written when the rounded one would stand
+    on another side of the limit than the real one."""
+    value = float(raw)
+    rounded = round(value) if value.is_integer() or abs(value) >= 100 else round(value, 2)
+    same_side = (rounded > limit, rounded < limit) == (value > limit, value < limit)
+    return str(rounded) if same_side else raw
 
 
 def _plain_check(text: str) -> str:
-    """``count(...) = 3 (want eq 0)`` -> ``3 found, none expected``; any other text as it is."""
+    """``count(...) = 3 (want eq 0)`` -> ``3 found, none expected``; any other text as it is.
+    The limit is never rounded, and an answer is named without a judgement: the verdict stands
+    beside it, and some addresses must answer 401."""
     if m := _PROBED.fullmatch(text):
-        found, how, want = _number(m.group(1)), m.group(2).lower(), _number(m.group(3))
-        expected = "none" if (how, want) == ("eq", "0") else f"{_EXPECTED[how]}{want}"
+        try:
+            limit = float(m.group(3))
+            found = _found(m.group(1), limit)
+        except (ValueError, OverflowError):
+            return text
+        how = m.group(2).lower()
+        expected = "none" if how == "eq" and limit == 0 else f"{_EXPECTED[how]}{m.group(3)}"
         return f"{found} found, {expected} expected"
     if m := _ANSWERED.fullmatch(text):
-        return f"it answers ({m.group(1)})" if m.group(1) < "400" else f"error {m.group(1)}"
+        return f"the answer was HTTP {m.group(1)}"
     if text.endswith(": connected") and " " not in text[:-11]:
         return "it accepts connections"
-    if text.startswith(("{", "[")):
+    if text.startswith(("{", "[")) and _is_json(text):
         return "the result stands in the technical text"
     return text
 

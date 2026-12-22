@@ -83,7 +83,7 @@ def test_the_first_selector_that_finds_something_counts_and_nothing_is_guessed()
 
 def test_entries_of_one_kind_become_one_reading_with_first_last_and_count():
     got = drafts(
-        entry(ident=1, last="2026-01-03T00:00:00Z", host="node-b", text="the newest", sev="low"),
+        entry(ident=1, last="2026-01-03T00:00:00Z", host="node-b", text="the newest"),
         entry(ident=2, last="2026-01-01T00:00:00Z", host="node-a", count=5),
         entry("Something else", ident=3),
     )
@@ -97,6 +97,64 @@ def test_entries_of_one_kind_become_one_reading_with_first_last_and_count():
         "id": "3",
         "title": "Something else",
     }
+
+
+def test_a_red_reading_never_carries_the_words_of_an_entry_that_is_fine():
+    red = {"last": "2026-01-01T00:00:00Z", "host": "node-a", "user": "mallory"}
+    fine = {"last": "2026-01-05T00:00:00Z", "host": "node-b", "user": "backup-svc", "count": 9}
+    entries = [
+        entry(ident=1, text="attack", **red),
+        entry(ident=2, text="resolved, all fine", sev="low", **fine),
+    ]
+    for given in (entries, entries[::-1]):
+        (one,) = drafts(*given)
+        assert (one.state, one.summary) == ("fail", "attack")
+        assert one.details == {
+            "first": red["last"], "last": red["last"], "count": 1,
+            "host": "node-a", "account": "mallory", "id": "1", "title": "Odd sign-in",
+        }  # fmt: skip
+
+
+def test_facts_that_differ_are_all_named_and_a_count_of_nothing_adds_nothing():
+    (one,) = drafts(entry(user="b", count=0), entry(user="a", count=3), entry(user="b"))
+    assert one.details["account"] == "a, b" and one.details["count"] == 4
+
+
+def test_without_a_time_the_entry_the_product_lists_first_speaks():
+    (one,) = drafts(entry(ident=2, text="listed first"), entry(ident=1, text="listed second"))
+    assert (one.summary, one.details["id"], one.details["count"]) == ("listed first", "2", 2)
+    assert not {"first", "last"} & set(one.details)
+    (dated,) = drafts(entry(ident=2), entry(ident=1, last="2026-01-01T00:00:00Z", text="dated"))
+    assert dated.summary == "dated"  # a known time goes before none
+
+
+def test_two_titles_that_make_the_same_id_stay_two_readings():
+    for a, b in (("Вход", "Сбой"), ("a b", "a, b"), ("t" * 128 + "1", "t" * 128 + "2")):
+        got = drafts(entry(a, ident=1), entry(b, ident=2))
+        assert [g.details["title"] for g in got] == [a, b]
+        assert len({g.item for g in got}) == 2 and all(len(g.item) <= 128 for g in got)
+        again = drafts(entry(b, ident=2), entry(a, ident=1))
+        assert {g.item for g in again} == {g.item for g in got}  # whatever the order
+    assert [g.item for g in drafts(entry("a b"), entry("a b"))] == ["a-b"]
+
+
+@pytest.mark.parametrize("never", ["0001-01-01T00:00:00Z", "1970-01-01T00:00:00Z"])
+def test_a_product_that_writes_a_zero_time_means_no_time(never):
+    (one,) = drafts(entry(first=never, last="2026-01-02T00:00:00Z"))
+    assert "first" not in one.details and one.details["last"] == "2026-01-02T00:00:00Z"
+
+
+def test_half_a_surrogate_pair_reaches_neither_page_nor_link(lab):
+    (one,) = drafts({**entry("Broken \ud800 title", host="node\udfff"), "id": "\ud800"})
+    lab.rec(SOURCE, one)
+    assert "Broken ? title" in lab.list(f"source={SOURCE}&item={one.item}")
+
+
+def test_a_built_in_mapper_promises_no_details(lab):
+    spec = lab.site.specs[SOURCE]
+    lab.site.specs[SOURCE] = replace(spec, mapping={"builtin": "agent-push", "details": WANTED})
+    lab.rec(SOURCE, d("node-a", "fail", "too old"))
+    assert "details delivered" not in lab.list(f"source={SOURCE}&item=node-a")
 
 
 def test_a_mapping_without_details_is_what_it_was():
@@ -249,6 +307,18 @@ def test_the_product_link_is_made_from_the_registry_and_checked():
     assert cli._opens(views, registry) == {}
 
 
+def test_a_link_into_a_product_must_be_one_a_browser_opens():
+    registry = load(REGISTRY)
+    name = next(n for n, svc in registry.services.items() if svc.scheme == "https")
+    svc = replace(registry.services[name], protocol="ssh", public_hostname=None)
+    registry = replace(registry, services={**registry.services, name: svc})
+    said = {"title": "A", "open": {"service": name, "path": "/x", "title": "Open it"}}
+    views = {"words": {"sources": {SOURCE: said}}}
+    specs = sources_from_registry(load(REGISTRY))
+    assert any("speaks ssh" in p for p in words_problems(views, specs, registry))
+    assert not words_problems(views, specs, load(REGISTRY))
+
+
 @pytest.mark.parametrize(
     "raw, said",
     [
@@ -260,12 +330,25 @@ def test_the_product_link_is_made_from_the_registry_and_checked():
             "pass at 2026-01-01T00:00:00Z: count(up) = 12 (want min 1)",
             "12 found, at least 1 expected",
         ),
-        ("pass: time() - max(x) = 2541.6 (want max 10800)", "2541 found, at most 10800 expected"),
+        ("pass: time() - max(x) = 2541.6 (want max 10800)", "2542 found, at most 10800 expected"),
         ("fail: a / b = 0.25 (want eq 1)", "0.25 found, 1 expected"),
-        ("pass: https://a.example/health: HTTP 200", "it answers (200)"),
-        ("fail: [exit 1] https://a.example/health: HTTP 502", "error 502"),
+        ("pass: https://a.example/health: HTTP 200", "the answer was HTTP 200"),
+        ("fail: [exit 1] https://a.example/health: HTTP 502", "the answer was HTTP 502"),
+        # the verdict is not in the sentence: an address may have to refuse
+        ("fail: https://a.example/admin: HTTP 200", "the answer was HTTP 200"),
+        ("fail: a = 0.004 (want eq 0.001)", "0.004 found, 0.001 expected"),
+        ("fail: a = 0.004 (want eq 0)", "0.004 found, none expected"),
+        ("fail: a = 0.999 (want min 1)", "0.999 found, at least 1 expected"),
+        ("fail: a = 10800.4 (want max 10800)", "10800.4 found, at most 10800 expected"),
+        ("fail: a = 10900.4 (want max 10800)", "10900 found, at most 10800 expected"),
+        ("fail: a = 1.2.3 (want eq 0)", "a = 1.2.3 (want eq 0)"),
         ("pass: a.example:443: connected", "it accepts connections"),
         ('pass: {"jobs": {}}', "the result stands in the technical text"),
+        ('fail: [exit 1] [{"a": 1}, {"b": 2}]', "the result stands in the technical text"),
+        ('fail: {"jobs": {"x": "a very long...', "the result stands in the technical text"),
+        ("critical: [FIRING:2] DiskFull on node-a", "[FIRING:2] DiskFull on node-a"),
+        ("[node-a] backup failed", "[node-a] backup failed"),
+        ("{{host}} unreachable", "{{host}} unreachable"),
         ("fail: 3 = many (want eq few)", "3 = many (want eq few)"),
         ("fail: two hosts did not answer", "two hosts did not answer"),
     ],
