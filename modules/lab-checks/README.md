@@ -27,6 +27,10 @@ Set `lab_checks_standing_after_h: N` (0 = off, the default) and the run also sen
 The time each was first seen red is kept beside the state file (`<state>.standing`); a criterion's own
 `checked_at` seeds it, so the age is never overstated.
 
+The results document says when the run was (`generated_at`) and until when it counts (`valid_until`: one period of
+`lab_checks_valid_for`, default hourly, plus a grace). Past that the status hub and invariants-results tables take it as not
+measured. Change `lab_checks_valid_for` together with `lab_checks_oncalendar`. The installed runtime must know `--valid-for`.
+
 A page says what broke in words: for each newly red criterion its id, status and **statement**, then the
 first plain lines of its evidence (up to four; lines of a serialized object are skipped), within 3000 bytes
 so the notify service's message limit never refuses it; when many break at once the later ones keep their
@@ -55,8 +59,10 @@ The runner exits 1 when a criterion is red and 100 when one could not be measure
 (`SuccessExitStatus=1 100`), because the page is the signal.
 
 **A first run at install (opt-in).** With `lab_checks_run_on_install: true` an install that changed the units or the
-register starts one run at once (`systemctl start --no-block`), so it neither waits for the run nor fails on a red
-check. That run pages each newly red criterion, as any run does. Off by default: the run then waits for the timer.
+register starts one run at once and waits for it (up to `lab_checks_max_runtime_s`). The install fails when the run
+ends outside the unit's `SuccessExitStatus`, so a red or unmeasured criterion does not fail it; a unit still failed
+from an earlier run is started again. That run pages each newly red criterion, as any run does. Off by default: the
+run then waits for the timer.
 
 ## Using it in a site
 

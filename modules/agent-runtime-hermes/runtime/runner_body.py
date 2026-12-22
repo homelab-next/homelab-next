@@ -396,7 +396,10 @@ def conclude(
         return {**end, "class": "ConcurrencyLimited"}, EXIT_CONCURRENCY
     if code.get("code") == "run_budget_exhausted":
         return {**end, "budget_exhausted": code.get("budget") or "tool_calls"}, EXIT_REPORTED
-    if code.get("code") == "upstream_rejected" and code.get("status") == 400:
+    if (
+        code.get("code") in ("context_length_exceeded", "upstream_rejected")
+        and code.get("status") == 400
+    ):
         return {**end, "class": "ContextExceeded"}, EXIT_REPORTED
     if errors and stalled(errors[-1], stall_s):
         return {**end, "class": "Stalled"}, EXIT_REPORTED

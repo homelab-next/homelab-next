@@ -656,3 +656,24 @@ def test_standing_body_stays_within_the_page_limit():
     rows = [(f"X-{n:03d}", "fail", 90000 + n) for n in range(300)]
     body = standing_body(rows, {r[0]: "statement " * 30 for r in rows})
     assert len(body.encode()) <= 3000 and "more:" in body.splitlines()[-1]
+
+
+def test_a_whole_register_run_says_until_when_it_counts_only_with_valid_for(tmp_path):
+    reg = tmp_path / "invariants.yml"
+    entry = {"id": "A-01", "statement": "s" * 12, "evidence": "auto", "observable": "true",
+             "expected": "exit 0", "remediation": "repair the thing"}  # fmt: skip
+    reg.write_text(json.dumps({"criteria": [entry]}))
+    out = tmp_path / "out.json"
+    args = ["run", str(reg), "--out", str(out), "--no-notify"]
+    assert inv_main(args) == 0
+    assert "valid_until" not in json.loads(out.read_text())
+    assert inv_main([*args, "--valid-for", "hourly"]) == 0
+    doc = json.loads(out.read_text())
+    ran = dt.datetime.fromisoformat(doc["generated_at"])
+    assert dt.datetime.fromisoformat(doc["valid_until"]) - ran == dt.timedelta(minutes=90)
+    for bad in (
+        ["--valid-for", "sometimes"],
+        ["--valid-for", "hourly", "--module", "m", "--cadence", "hourly"],
+    ):
+        with pytest.raises(SystemExit):
+            inv_main([*args, *bad])

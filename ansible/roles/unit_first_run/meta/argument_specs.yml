@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Start a changed oneshot service once and fail when it fails (included by a timer role after its units).
+    options:
+      unit_first_run_unit:
+        type: str
+        description: The service unit to start.
+        required: true
+      unit_first_run_enabled:
+        type: bool
+        description: Whether this unit is safe to run at any time; off leaves it to its timer.
+        default: false
+      unit_first_run_changed:
+        type: bool
+        description: Whether this run of the calling role wrote the unit anew.
+        default: false
+      unit_first_run_systemctl_cli:
+        type: str
+        description: The systemctl command.
+        default: systemctl
+  health:
+    short_description: Installs nothing; succeeds.
+    options: {}
+  readiness:
+    short_description: No dependency; succeeds.
+    options: {}
+  backup:
+    short_description: Nothing to back up.
+    options: {}
+  restore:
+    short_description: Nothing to restore.
+    options: {}
+  upgrade:
+    short_description: Nothing pinned.
+    options: {}
+  export:
+    short_description: Nothing to export.
+    options: {}

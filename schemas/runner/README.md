@@ -32,7 +32,8 @@ and 10):
   unmapped status is `Internal`);
 - the `end` record's claims, which the gateway's records corroborate:
   - a `ContextExceeded` needs a 400 `upstream_rejected` record later than every answered call of
-    the run;
+    the run. The Go launcher also takes `context_length_exceeded`, the gateway's code for a request
+    over the window, and takes only that one from a gateway that reports no watermark;
   - `BudgetExhausted` needs a 403 `run_budget_exhausted`;
   - `ConcurrencyLimited` is never corroborated, since the gateway records no 429.
 

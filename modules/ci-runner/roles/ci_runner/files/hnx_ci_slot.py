@@ -34,6 +34,7 @@ the encoded registration on stdin, or ``status``, and nothing else.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -278,6 +279,80 @@ def run_slot(cfg: dict, slot: int, runner=subprocess.run, sleep=time.sleep) -> i
 # ----------------------------------------------------------------------------- the golden image
 
 
+#: how long the canary VM may run before the new image is refused
+CANARY_TIMEOUT_S = 600
+
+#: what the canary VM runs: the parts of a job's start that need no registration, as far as the
+#: image can show them without the forge.  The runner refuses a job-started hook without one of
+#: these suffixes, and a hook that fails fails every job before its first step.
+CANARY = r"""#!/bin/bash
+set -euxo pipefail
+cd /home/runner/actions-runner
+hook=$(sed -n 's/^ACTIONS_RUNNER_HOOK_JOB_STARTED=//p' .env)
+[[ "$hook" =~ \.(sh|ps1|js)$ && -f "$hook" && -x "$hook" ]]
+job() {
+  runuser -u runner -- env GITHUB_REPOSITORY=example/canary GITHUB_EVENT_NAME=push "GITHUB_REF=$1" \
+    "GITHUB_WORKFLOW_REF=example/canary/.github/workflows/ci.yml@$1" "$hook"
+}
+job refs/heads/main
+if job refs/heads/canary; then exit 1; fi
+runuser -u runner -- env HOME=/home/runner bin/Runner.Listener --version
+systemctl cat hnx-ci-job.service
+test -x /usr/local/libexec/hnx-ci-job
+systemctl start docker.service
+runuser -u runner -- docker info
+"""
+
+
+def canary_seed(marker: str) -> str:
+    """The canary VM's cloud-config: the checks, ``marker`` on the console when all pass, off."""
+    script = "".join(f"      {line}\n" for line in CANARY.splitlines())
+    # to a file first: a serial console's getty may hang up the line while the checks still write
+    log = "/run/hnx-ci/canary.log"
+    run = (
+        f"bash /run/hnx-ci/canary > {log} 2>&1; rc=$?; cat {log} > /dev/ttyS0; "
+        f"[ $rc = 0 ] && echo '{marker}' > /dev/ttyS0"
+    )
+    return (
+        "#cloud-config\n"
+        "write_files:\n"
+        "  - path: /run/hnx-ci/canary\n"
+        "    permissions: '0700'\n"
+        "    content: |\n"
+        f"{script}"
+        "runcmd:\n"
+        f"  - [sh, -c, {json.dumps(run + '; systemctl poweroff')}]\n"
+    )
+
+
+def run_canary(cfg: dict, work: Path, image: Path, name: str, runner=subprocess.run) -> None:
+    """Boot one throwaway VM from the just-built ``image``, with a job VM's size and no
+    registration, and refuse the image unless it printed the canary's marker."""
+    d = work / "canary"
+    d.mkdir(mode=0o700)
+    marker = f"HNX-CI-CANARY-OK {name[7:23]}"
+    seed = d / "seed"
+    seed.mkdir(mode=0o700)
+    (seed / "user-data").write_text(canary_seed(marker), encoding="utf-8")
+    (seed / "meta-data").write_text(f"instance-id: canary-{name[7:23]}\n", encoding="utf-8")
+    runner(
+        [cfg["iso_tool"], "-quiet", "-output", str(d / "seed.iso"), "-volid", "cidata",
+         "-joliet", "-rock", str(seed / "user-data"), str(seed / "meta-data")],
+        check=True,
+    )  # fmt: skip
+    runner(
+        [cfg["qemu_img"], "create", "-q", "-f", "qcow2", "-F", "qcow2",
+         "-b", str(image), str(d / "disk.qcow2"), f"{cfg['disk_gb']}G"],
+        check=True,
+    )  # fmt: skip
+    with contextlib.suppress(subprocess.TimeoutExpired):  # judged by the console like any end
+        runner(qemu_argv(cfg, d), timeout=CANARY_TIMEOUT_S, check=False)
+    console = (d / "console.log").read_bytes() if (d / "console.log").is_file() else b""
+    if marker.encode() not in console:
+        tail = console[-4000:].decode("utf-8", "replace")
+        raise Refused(f"the golden image failed its canary run; console tail:\n{tail}")
+
+
 def build_golden(
     cfg: dict,
     base: Path,
@@ -291,8 +366,10 @@ def build_golden(
     runner=subprocess.run,
 ) -> Path:
     """Build ``images/<name>`` once: the base image copied and grown in images/.build/, booted with
-    the build seed until it powers off, kept only when its console printed ``marker``, then
-    renamed into place and named in images/current. An image already there is only re-pointed."""
+    the build seed until it powers off, kept only when its console printed ``marker`` and a canary
+    VM booted from the result passed (run_canary), then renamed into place and named in
+    images/current, so no slot takes an image no VM has started from. An image already there is
+    only re-pointed."""
     if not GOLDEN.match(name) or not re.fullmatch(r"HNX-CI-BUILD-OK [0-9a-f]{16}", marker):
         raise Refused(f"bad golden image name {name!r} or marker")
     images = _paths(cfg)["images"]
@@ -364,6 +441,7 @@ def build_golden(
                 check=True,
             )
             os.chmod(work / "golden.qcow2", 0o400)
+            run_canary(cfg, work, work / "golden.qcow2", name, runner)
             os.rename(work / "golden.qcow2", final)
         finally:
             empty_dir(work, images)

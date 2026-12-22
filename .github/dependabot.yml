@@ -62,6 +62,11 @@ updates:
     cooldown:
       default-days: 14
     open-pull-requests-limit: 5
+    ignore:
+      # pyiceberg 0.12.0 requires pyiceberg-core below 0.11, so no constraints set holds a newer one;
+      # remove this when a pyiceberg release allows it
+      - dependency-name: "pyiceberg-core"
+        versions: [">=0.11"]
     # One weekly pull request for all of them: each pull request is a full CI run, and five single ones blocked the runners on
     # 2026-12-22.  Version updates only (a group's default), so a security update still comes at once, on its own.  A bump that
     # must wait holds the group: take it out of the pull request by hand or ignore that version here.  pydantic pins

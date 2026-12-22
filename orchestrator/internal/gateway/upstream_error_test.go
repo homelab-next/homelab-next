@@ -153,3 +153,50 @@ func TestUpstreamsConfiguredKeyIsRemovedFromTheExcerpt(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// A request over the model's window has its own code, so that an agent run can be typed
+// ContextExceeded on the gateway's record (ADR-0051 decision 16); every other refusal keeps
+// upstream_rejected.
+func TestARefusalForTheContextWindowHasItsOwnCode(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		status int
+		err    map[string]any
+		want   string
+	}{
+		{"the code itself", 400, map[string]any{"code": "context_length_exceeded", "message": "too long"}, "context_length_exceeded"},
+		{"an engine's own type", 400, map[string]any{"code": 400, "type": "exceed_context_size_error", "message": "too long"}, "context_length_exceeded"},
+		{"the size of the available context", 400, map[string]any{"message": "request (9000 tokens) exceeds the available context size (4096 tokens), try increasing it"}, "context_length_exceeded"},
+		{"the maximum context length", 400, map[string]any{"message": "This model's maximum context length is 4096 tokens. However, you requested 5000 tokens."}, "context_length_exceeded"},
+		{"no room to answer", 400, map[string]any{"message": "request exceeds the context window: prompt (134224 tokens) leaves no room to answer in the context (131072)"}, "context_length_exceeded"},
+		{"a prompt too long, with its tokens", 400, map[string]any{"type": "invalid_request_error", "message": "prompt is too long: 210000 tokens > 200000 maximum"}, "context_length_exceeded"},
+		{"the maximum model length", 400, map[string]any{"message": "The decoder prompt (length 5000) is longer than the maximum model length of 4096."}, "context_length_exceeded"},
+		{"another 400", 400, map[string]any{"message": "reasoning_effort is not supported in this context", "param": "reasoning_effort"}, "upstream_rejected"},
+		{"a long parameter", 400, map[string]any{"message": "prompt is too long"}, "upstream_rejected"},
+		{"the words on another status", 404, map[string]any{"message": "maximum context length"}, "upstream_rejected"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.up1.set(rejectingBackend(c.status, map[string]any{"error": c.err}))
+			r := f.chat(agentKey, "chat-a")
+			if _, code := r.errCode(t); r.status != c.status || code != c.want {
+				t.Fatalf("%d %q, want %d %q: %s", r.status, code, c.status, c.want, r.body)
+			}
+			if rec := f.records()[0]; rec["error_code"] != c.want {
+				t.Fatalf("record %v", rec)
+			}
+			if msg, _ := r.json(t)["error"].(map[string]any)["message"].(string); strings.Contains(msg, "tokens") {
+				t.Fatalf("the upstream's free text reached the caller: %q", msg)
+			}
+			// the runtime's usage plugin reads this wording to keep the upstream's identifiers
+			if msg, _ := r.json(t)["error"].(map[string]any)["message"].(string); c.want == "context_length_exceeded" &&
+				(!strings.HasPrefix(msg, "upstream rejected the request (status 400") ||
+					!strings.HasSuffix(msg, "): it does not fit the model's context window")) {
+				t.Fatalf("message %q", msg)
+			}
+			if len(f.up2.calls()) != 0 {
+				t.Fatal("a refusal is the answer: no second deployment is asked")
+			}
+		})
+	}
+}

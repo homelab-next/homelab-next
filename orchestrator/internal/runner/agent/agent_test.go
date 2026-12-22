@@ -230,6 +230,10 @@ func TestRun_ClaimsNeedTheGateway(t *testing.T) {
 	if _, err := withBody(r, "claim", "ContextExceeded").Run(context.Background(), session()); runner.ClassOf(err) != runner.Internal {
 		t.Errorf("a refusal the runtime recovered from corroborated the claim: %v", err)
 	}
+	g.set([]GatewayRecord{{Status: 200}, {Status: 400, ErrorCode: "context_length_exceeded"}})
+	if _, err := withBody(r, "claim", "ContextExceeded").Run(context.Background(), session()); runner.ClassOf(err) != runner.ContextExceeded {
+		t.Errorf("a claim the gateway records as over the window: %v", err)
+	}
 	g.set([]GatewayRecord{{Status: 403, ErrorCode: "run_budget_exhausted"}})
 	if _, err := withBody(r, "budget").Run(context.Background(), session()); runner.ClassOf(err) != runner.BudgetExhausted {
 		t.Errorf("a refused budget: %v", err)
@@ -453,6 +457,7 @@ type fakeGateway struct {
 	recs        []GatewayRecord
 	dropped     uint64
 	dropOnStart bool
+	noWatermark bool // as this repository's own gateway, which reports none
 	reads       int
 }
 
@@ -479,6 +484,9 @@ func (g *fakeGateway) Dropped(context.Context) (uint64, error) {
 }
 
 func (g *fakeGateway) Watermark(context.Context) (time.Time, error) {
+	if g.noWatermark {
+		return time.Time{}, nil
+	}
 	return time.Now().Add(time.Second), nil
 }
 
@@ -510,5 +518,37 @@ func TestSupervise_RemovesTheInputsWhenTheBodyEnds(t *testing.T) {
 	}
 	if _, err := os.Lstat(in); !os.IsNotExist(err) {
 		t.Fatalf("the inputs are left: %v", err)
+	}
+}
+
+// The gateway of this repository reports no watermark: the record that names the window is then
+// the only corroboration there is.
+func TestRun_ContextClaimWithAGatewayThatReportsNoWatermark(t *testing.T) {
+	g := &fakeGateway{noWatermark: true}
+	r := newRunner(t, func(c *Config) { c.Gateway = g })
+	class := func() runner.Class {
+		_, err := withBody(r, "claim", "ContextExceeded").Run(context.Background(), session())
+		return runner.ClassOf(err)
+	}
+	for name, c := range map[string]struct {
+		recs []GatewayRecord
+		want runner.Class
+	}{
+		"the window's record": {[]GatewayRecord{{Status: 200}, {Status: 400, ErrorCode: "context_length_exceeded"}}, runner.ContextExceeded},
+		"any other refusal":   {[]GatewayRecord{{Status: 400, ErrorCode: "upstream_rejected"}}, runner.Internal},
+		"recovered from":      {[]GatewayRecord{{Status: 400, ErrorCode: "context_length_exceeded"}, {Status: 200}}, runner.Internal},
+		"no record":           {nil, runner.Internal},
+	} {
+		g.set(c.recs)
+		if got := class(); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+	g.set([]GatewayRecord{{Status: 400, ErrorCode: "context_length_exceeded"}})
+	g.mu.Lock()
+	g.dropOnStart = true
+	g.mu.Unlock()
+	if got := class(); got != runner.Internal {
+		t.Errorf("a claim judged while the gateway dropped records: %s", got)
 	}
 }

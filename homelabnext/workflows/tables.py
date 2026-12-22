@@ -18,6 +18,7 @@ It fails closed: anything but a readable, fresh, well-formed file of the declare
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import stat
@@ -109,7 +110,7 @@ def read_table(
 
 
 def invariants_rows(
-    doc: Any, keys: Any, *, where: str = "the results document"
+    doc: Any, keys: Any, *, where: str = "the results document", now: dt.datetime | None = None
 ) -> dict[str, dict[str, Any]]:
     """The ``invariants-results`` rows: for each key the binding declares, the verdict over its
     criteria in the invariants runner's results document.  A row is ``ok`` only when every one of
@@ -123,6 +124,16 @@ def invariants_rows(
         raise TableError(
             f"{where}: not an invariants results document ({INVARIANTS_RESULTS_SCHEMA})"
         )
+    # a scheduled run says until when it counts; without this a copied or restored file would
+    # pass the age check on its write time alone
+    if "valid_until" in doc:
+        try:
+            until = dt.datetime.fromisoformat(str(doc["valid_until"]))
+            expired = (now or dt.datetime.now(dt.UTC)) >= until
+        except (ValueError, TypeError):
+            raise TableError(f"{where}: bad valid_until") from None
+        if expired:
+            raise TableError(f"{where}: expired (its writer is not running)")
     results = doc["results"]
     if not results:
         raise TableError(f"{where}: the results document holds no results")

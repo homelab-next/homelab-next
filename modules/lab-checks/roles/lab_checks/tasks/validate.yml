@@ -12,6 +12,7 @@
       - lab_checks_ca_ref == '' or lab_checks_ca_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
       - lab_checks_notify_ceiling in ['clear', 'green', 'amber', 'red']
       - lab_checks_oncalendar is match('^[A-Za-z0-9 *:/,.-]{3,80} UTC\Z')
+      - lab_checks_valid_for is match('^(hourly|daily|weekly|monthly|every-[0-9]{1,4}[mh])\Z')
       - lab_checks_max_runtime_s | int >= 60
       - lab_checks_results_max_age_s | int >= 60
       - lab_checks_results_group == '' or lab_checks_results_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')

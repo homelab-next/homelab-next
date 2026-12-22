@@ -575,7 +575,8 @@ usage stream and the answer from `out/` (`$HNX_RUN_DIR`), each bounded; nothing 
 body's argv or environment. It classes the attempt from how the body ended, its end record and
 the gateway's records (ADR-0051 decisions 6 and 10): `ResourceLimit` only for the stream's bound,
 `BudgetExhausted` only with the gateway's 403 `run_budget_exhausted`, `ContextExceeded` only with
-a 400 `upstream_rejected` later than every answered call, and the stall timer frozen while the
+a 400 `upstream_rejected` or `context_length_exceeded` later than every answered call (the second alone
+from a gateway that reports no watermark), and the stall timer frozen while the
 gateway's records are stale or it has dropped any since the run started.
 
 The only launcher of this step is `development` (decision 9): the body runs as the controller's

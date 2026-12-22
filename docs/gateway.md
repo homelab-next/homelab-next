@@ -189,7 +189,13 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   gateway's own error envelope, never the upstream body; the envelope's message adds the upstream's
   error `type`, `code` and `param` when each is a short token of `[A-Za-z0-9_.-]` (a field name or an
   enumerated reason, never free text: `upstream rejected the request (status 400, code 400, param
-  reasoning_effort)`). The operator sees the rest: the call's usage record carries `upstream_error`
+  reasoning_effort)`). The envelope's `code` is `upstream_rejected`, with one exception: a 400 for
+  a request that does not fit the model's context window is **`context_length_exceeded`** (same
+  status and message), and the usage record's `error_code` says the same. It is told from the
+  reply's `code` `context_length_exceeded`, llama.cpp's `type` `exceed_context_size_error`, or a
+  known wording of the message ("maximum context length", "exceeds the available context size",
+  "leaves no room to answer in the context", "prompt is too long: N tokens", "longer than the
+  maximum model length"). A backend that words it otherwise stays `upstream_rejected`. The operator sees the rest: the call's usage record carries `upstream_error`
   (only on a call the upstream refused: the reply's error `type`, `code`, `param` and `message`, one
   printable line of at most 240 bytes with credentials, URLs and long opaque runs removed, or the
   reply's size when it is not JSON), and the log's `upstream rejected the request` line (and the

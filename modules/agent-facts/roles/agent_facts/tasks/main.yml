@@ -8,6 +8,7 @@
       ansible.builtin.group:
         name: "{{ agent_facts_group }}"
         system: true
+      register: agent_facts_group_made
     - name: The service account (locked, no login)
       ansible.builtin.user:
         name: "{{ agent_facts_user }}"
@@ -18,19 +19,20 @@
         shell: /usr/sbin/nologin
         create_home: false
         password: "!"
+      register: agent_facts_user_made
     - name: The settings directory
       ansible.builtin.file:
         path: "{{ agent_facts_config_dir }}"
         state: directory
         owner: "{{ agent_facts_root_owner }}"
-        group: "{{ agent_facts_group }}"
+        group: "{{ agent_facts_file_group }}"
         mode: "0755"
     - name: The controller read token (owner only)
       ansible.builtin.copy:
         dest: "{{ agent_facts_token_file }}"
         content: "{{ lookup('hnx_secret', agent_facts_read_cred) }}\n"
-        owner: "{{ agent_facts_user }}"
-        group: "{{ agent_facts_group }}"
+        owner: "{{ agent_facts_file_owner }}"
+        group: "{{ agent_facts_file_group }}"
         mode: "0600"
       no_log: true
     - name: The settings (no secret in them)
@@ -40,7 +42,7 @@
           # Managed by homelabnext (module agent-facts); local changes are overwritten.
           {{ agent_facts_settings | to_nice_yaml(indent=2) }}
         owner: "{{ agent_facts_root_owner }}"
-        group: "{{ agent_facts_group }}"
+        group: "{{ agent_facts_file_group }}"
         mode: "0644"
       register: agent_facts_written
     - name: The unit
@@ -48,7 +50,7 @@
         src: agent-facts.service.j2
         dest: "{{ agent_facts_unit_dir }}/{{ agent_facts_unit }}"
         owner: "{{ agent_facts_root_owner }}"
-        group: "{{ agent_facts_group }}"
+        group: "{{ agent_facts_file_group }}"
         mode: "0644"
       register: agent_facts_unit_written
     - name: Enable and start the server (restart when its unit or settings changed)

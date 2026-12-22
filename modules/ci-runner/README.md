@@ -35,6 +35,12 @@ trusted side (holds the forge credential)          runner host (holds no forge c
   cloud-init so every job VM is a new instance. The image is kept only when the build printed its
   marker on the console; it is built beside the current one and `images/current` is re-pointed, so
   a running job is never interrupted (each slot takes the new image at its next run).
+* **The canary**: a newly built image is booted once more, as a job VM with no registration, before
+  it is installed. It checks what a job's start needs and the image can show: the job-started hook
+  is named with a suffix the agent accepts, accepts a push to main and refuses another, the agent
+  and the container engine start as `runner`, the job unit is there. An image that fails is thrown
+  away, `images/current` keeps the old one, and the install fails with the console's tail. It runs
+  no job of the forge: registration and the agent's dialogue with the forge are not covered.
 * **The feeder** (`files/hnx_ci_feeder.py`) runs where the forge credential already lives. It
   mints one just-in-time registration per idle slot (plus a small buffer), pushes it over SSH to
   the host's forced command, deletes registrations that were orphaned (offline, not busy, neither

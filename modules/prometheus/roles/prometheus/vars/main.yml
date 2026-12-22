@@ -95,3 +95,6 @@ prometheus_snmp_watch_pattern: '^[A-Za-z0-9_.*+?|()\[\]^$ /-]{0,120}\Z'
 # the gateway probe key's directory, mounted into the blackbox exporter alone
 prometheus_container_probe_auth_dir: /etc/hnx/probe-credentials
 prometheus_llm_role_pattern: '^[a-z][a-z0-9-]{0,62}\Z'
+# health reads the forwarder's record again while it holds no finish time (a run is under way): one minute at most
+prometheus_forwarder_read_retries: 12
+prometheus_forwarder_read_delay: 5

@@ -773,6 +773,14 @@ class RegistersSite:
         res = doc.get("results") if isinstance(doc, dict) else None
         if not isinstance(res, dict):
             return {}, "", f"{RESULTS_FILE} has no 'results' object"
+        # a scheduled run says until when it counts: past that nothing it said still holds
+        if "valid_until" in doc:
+            until = rfi_feed.parse_iso(doc["valid_until"])
+            ran = _t(doc.get("generated_at"), 40) or "an unknown time"
+            if until is None:
+                return {}, "", f"{RESULTS_FILE} has a bad valid_until"
+            if self.clock() >= until.timestamp():
+                return {}, "", f"{RESULTS_FILE} has expired (the last run was {ran})"
         return res, _t(doc.get("last_run"), 40), None
 
     # -- chrome --

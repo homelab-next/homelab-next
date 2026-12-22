@@ -18,5 +18,7 @@ pci_reset_method_conf_dir: /etc/homelabnext
 pci_reset_method_libexec_dir: /usr/local/libexec/homelabnext
 pci_reset_method_systemd_dir: /etc/systemd/system
 pci_reset_method_systemctl_cli: systemctl
+# the unit is safe to run at any time, so a changed install starts it once (role unit_first_run)
+pci_reset_method_run_on_install: true
 pci_reset_method_last_run_dir: /var/lib/homelabnext/last-run
 pci_reset_method_last_run_group: root

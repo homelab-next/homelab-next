@@ -232,3 +232,10 @@ def test_the_results_group_is_never_root_and_is_a_group_name(tmp_path, group):
     r = subprocess.run(["ansible-playbook", "-i", "localhost,", str(tmp_path / "p.yml")],
                        capture_output=True, text=True, cwd=tmp_path, check=False)  # fmt: skip
     assert r.returncode == 0, r.stdout
+
+
+@pytest.mark.static
+def test_the_central_run_says_until_when_its_results_count():
+    unit = (ROLE / "templates" / "lab-checks.service.j2").read_text()
+    assert "--valid-for {{ lab_checks_valid_for }}" in unit
+    assert _defaults()["lab_checks_valid_for"] == "hourly"

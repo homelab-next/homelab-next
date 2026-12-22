@@ -92,3 +92,12 @@
     argv: ["{{ kernel_module_options_script }}", --config, "{{ kernel_module_options_config }}"]
   changed_when: false
   when: not ansible_check_mode
+
+- name: Run the service once when its unit changed (role unit_first_run)
+  ansible.builtin.include_role:
+    name: unit_first_run
+  vars:
+    unit_first_run_unit: "{{ kernel_module_options_unit }}.service"
+    unit_first_run_enabled: "{{ kernel_module_options_run_on_install }}"
+    unit_first_run_changed: "{{ kernel_module_options_units is changed }}"
+    unit_first_run_systemctl_cli: "{{ kernel_module_options_systemctl_cli }}"

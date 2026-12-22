@@ -404,6 +404,14 @@ include `last_run`; the Schedule page shows those as problems and
 writer's header must name every timer that runs it. A fleet unit (`fleet_units`) is not a role
 timer and is not covered yet: its job id is `fleet-unit:<name>`, and the writer accepts it.
 
+**A first run at install.** An installed unit is proof of nothing until it has run. A role whose
+oneshot service is safe to run at any time (it reads and reports; it does not reboot, restart,
+send or delete) declares `<role>_run_on_install` and, after it reloaded systemd, includes role
+**`unit_first_run`** with the service, that switch and whether this run wrote the unit anew. The
+service is then started once and waited for, and the install fails when it ends outside its
+`SuccessExitStatus`; a service still failed from an earlier run is started again. A role that
+declares nothing is left to its timer.
+
 ## 9. Scaffolds
 
 `hnx new role|schema|capability|detection <name> [--dest DIR]` writes a minimal

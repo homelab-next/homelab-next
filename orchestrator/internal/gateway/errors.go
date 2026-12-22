@@ -131,6 +131,18 @@ func upstreamRejected(status int, detail string) *apiError {
 		typ: "invalid_request_error", code: "upstream_rejected"}
 }
 
+// codeContextExceeded is the code of the one upstream 400 that is told apart: the request does
+// not fit the model's context window (upstreamError.contextExceeded). The agent runner
+// corroborates ContextExceeded on it (ADR-0051 decision 16).
+const codeContextExceeded = "context_length_exceeded"
+
+// contextExceeded is upstreamRejected for a request that does not fit the window.
+func contextExceeded(detail string) *apiError {
+	return &apiError{status: http.StatusBadRequest,
+		message: "upstream rejected the request (status 400" + detail + "): it does not fit the model's context window",
+		typ:     "invalid_request_error", code: codeContextExceeded}
+}
+
 func tlpRefused(role string, a Admission, ceiling Label) *apiError {
 	var msg string
 	if a.Reason == ReasonUnlabelled {

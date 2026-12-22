@@ -67,6 +67,8 @@ hardware_metrics_conf_dir: /etc/homelabnext
 hardware_metrics_libexec_dir: /usr/local/libexec/homelabnext
 hardware_metrics_systemd_dir: /etc/systemd/system
 hardware_metrics_systemctl_cli: systemctl
+# the unit is safe to run at any time, so a changed install starts it once (role unit_first_run)
+hardware_metrics_run_on_install: true
 # health: the metrics file is younger than this, and every collector read its source
 hardware_metrics_health_max_age_seconds: 300
 # Each run's last-run record (role last_run, docs/role-interface.md section 8): the shared

@@ -235,6 +235,13 @@ def _err(status):
         ),
         (
             2,
+            [_err(400), _code("context_length_exceeded", 400), _turn("error", False)],
+            False,
+            {"class": "ContextExceeded"},
+            1,
+        ),
+        (
+            2,
             [_err(403), _code("run_budget_exhausted", 403, "output_tokens"), _turn("error", False)],
             False,
             {"budget_exhausted": "output_tokens"},
@@ -599,9 +606,16 @@ def test_the_plugin_keeps_only_the_identifiers_the_gateway_names_for_an_upstream
         hooks["transform_api_error_classification"](
             status_code=400, error_body={"error": {"code": "upstream_rejected", "message": message}}
         )
+    # the context refusal as the gateway words it (orchestrator/internal/gateway/errors.go)
+    too_long = named + ": it does not fit the model's context window"
+    hooks["transform_api_error_classification"](
+        status_code=400,
+        error_body={"error": {"code": "context_length_exceeded", "message": too_long}},
+    )
     events = _lines(d / "state.jsonl")
     assert events[0]["upstream"] == "type BadRequestError, code 400, param reasoning_effort"
-    assert all("upstream" not in e for e in events[1:])
+    assert all("upstream" not in e for e in events[1:-1])
+    assert events[-1]["upstream"] == events[0]["upstream"]
     assert "spaces" not in (d / "state.jsonl").read_text()
 
 

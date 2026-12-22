@@ -1190,3 +1190,21 @@ def test_a_criterions_seat_is_a_name_and_needs_the_seat_route(regs, said, ok):
     except RegisterError as exc:
         problems = str(exc)
     assert ("`seat` names the seat of a check" in problems) is not ok
+
+
+@pytest.mark.parametrize(
+    ("until", "words"),
+    [("2001-01-01T00:00:00+00:00", "has expired (the last run was 2000-12-31T23:00:00+00:00)"),
+     ("soon", "has a bad valid_until"), ("2999-01-01T00:00:00+00:00", "")],
+)  # fmt: skip
+def test_results_past_their_valid_until_are_not_measured(regs, until, words):
+    path = regs / "invariants.results.json"
+    doc = json.loads(path.read_text())
+    path.write_text(json.dumps(
+        {**doc, "generated_at": "2000-12-31T23:00:00+00:00", "valid_until": until}))  # fmt: skip
+    html = _get(_site(regs), "/invariants")
+    if words:
+        assert "NO LIVE RESULTS" in html and words in html
+        assert "1 failing" not in html and "2 holding" not in html
+    else:
+        assert "NO LIVE RESULTS" not in html and "1 failing</b>" in html

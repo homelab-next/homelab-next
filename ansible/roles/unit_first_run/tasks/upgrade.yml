@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Nothing to do for upgrade
+  ansible.builtin.debug:
+    msg: unit_first_run keeps no data the upgrade hook must handle
+  tags: [upgrade]

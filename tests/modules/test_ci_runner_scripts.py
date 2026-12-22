@@ -20,6 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 FILES = ROOT / "modules" / "ci-runner" / "roles" / "ci_runner" / "files"
@@ -55,18 +56,24 @@ def cfg(tmp_path):
 class FakeRun:
     """Stands in for subprocess.run: records argv, writes what the real tools would."""
 
-    def __init__(self, console=b"booted\n", timeout=False):
+    def __init__(
+        self, console=b"booted\n", timeout=False, canary=b"HNX-CI-CANARY-OK aaaaaaaaaaaaaaaa\n"
+    ):
         self.calls, self.console, self.timeout = [], console, timeout
+        self.canary, self.canary_seeds = canary, []  # the console of a canary VM, and its seeds
 
     def __call__(self, argv, **kw):
         self.calls.append(argv)
         if argv[0] == "iso":
-            Path(argv[argv.index("-output") + 1]).write_bytes(b"iso")
+            out = Path(argv[argv.index("-output") + 1])
+            out.write_bytes(b"iso")
+            if out.parent.name == "canary":
+                self.canary_seeds.append((out.parent / "seed" / "user-data").read_text())
         elif argv[0] == "qemu-img":
             Path(argv[-1] if argv[1] == "convert" else argv[-2]).write_bytes(b"disk")
         elif argv[0] == "qemu":
             serial = next(a for a in argv if a.startswith("file:"))[5:]
-            Path(serial).write_bytes(self.console)
+            Path(serial).write_bytes(self.canary if "/canary/" in serial else self.console)
             # a job writes into its disk; the slot must not keep it
             disk = next(a for a in argv if a.startswith("file=") and "qcow2" in a)
             Path(disk[5:].split(",")[0]).write_bytes(b"job wrote this")
@@ -289,6 +296,40 @@ def test_the_golden_image_is_kept_and_pointed_at_only_with_the_marker(cfg, tmp_p
     assert out.name == "golden-aaaaaaaaaaaaaaaa.qcow2" and out.is_file()
     assert (images / "current").read_text().strip() == out.name
     assert (images / "golden-0123456789abcdef.qcow2").exists()  # the old image is kept
+
+
+@pytest.mark.parametrize(
+    "console", [b"", b"+ job refs/heads/main\n", b"HNX-CI-BUILD-OK 0000000000000000\n"]
+)
+def test_an_image_whose_canary_fails_is_neither_kept_nor_pointed_at(cfg, tmp_path, console):
+    images = Path(cfg["data_root"]) / "images"
+    built = b"HNX-CI-BUILD-OK 0000000000000000\n"
+    with pytest.raises(slot.Refused, match="failed its canary run"):
+        _build(cfg, FakeRun(console=built, canary=console), tmp_path)
+    assert not (images / "golden-aaaaaaaaaaaaaaaa.qcow2").exists()
+    assert not (images / ".build").exists()
+    assert (images / "current").read_text().strip() == "golden-0123456789abcdef.qcow2"
+
+
+def test_the_canary_boots_the_new_image_with_no_registration_and_only_once(cfg, tmp_path):
+    run = FakeRun(console=b"HNX-CI-BUILD-OK 0000000000000000\n")
+    _build(cfg, run, tmp_path)
+    (seed,) = run.canary_seeds
+    doc = yaml.safe_load(seed)
+    assert seed.startswith("#cloud-config\n") and "jit" not in seed
+    (script,) = doc["write_files"]
+    assert script["content"] == slot.CANARY
+    assert "HNX-CI-CANARY-OK aaaaaaaaaaaaaaaa" in doc["runcmd"][0][2]
+    overlay = next(a for a in run.calls if a[:2] == ["qemu-img", "create"])
+    assert overlay[overlay.index("-b") + 1].endswith("/.build/golden.qcow2")
+    # an image that is already there passed when it was built: re-pointed, not booted again
+    boots = sum(a[0] == "qemu" for a in run.calls)
+    _build(cfg, run, tmp_path)
+    assert boots == 2 and sum(a[0] == "qemu" for a in run.calls) == 2
+
+
+def test_the_canary_script_is_valid_shell():
+    subprocess.run(["bash", "-n"], input=slot.CANARY, text=True, check=True)
 
 
 def test_a_base_image_outside_the_images_directory_is_refused(cfg, tmp_path):

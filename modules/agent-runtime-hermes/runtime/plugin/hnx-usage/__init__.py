@@ -165,11 +165,13 @@ def on_error(status_code=None, reason=None, error=None, api_duration=None, **_):
     _state(event)
 
 
-#: what the gateway adds to its own ``upstream_rejected`` message: the upstream's error type, code
-#: and param, each a short token (modules/gateway, docs/gateway.md). Only text that matches this
+#: what the gateway adds to its own ``upstream_rejected`` (and ``context_length_exceeded``) message:
+#: the upstream's error type, code and param, each a short token (modules/gateway, docs/gateway.md);
+#: ``context_length_exceeded`` ends with one fixed sentence after them. Only text that matches this
 #: is kept, so the model's or the upstream's free text never reaches the state file.
 _UPSTREAM = re.compile(
-    r"upstream rejected the request \(status [0-9]{3}((?:, (?:type|code|param) [A-Za-z0-9_.-]{1,64}){1,3})\)\Z"
+    r"upstream rejected the request \(status [0-9]{3}((?:, (?:type|code|param) [A-Za-z0-9_.-]{1,64}){1,3})\)"
+    r"(?:: it does not fit the model's context window)?\Z"
 )
 
 
@@ -188,7 +190,7 @@ def on_classify(status_code=None, error_code=None, error_body=None, **_):
     message = inner.get("message")
     found = (
         _UPSTREAM.match(message)
-        if code == "upstream_rejected" and isinstance(message, str)
+        if code in ("upstream_rejected", "context_length_exceeded") and isinstance(message, str)
         else None
     )
     if found:

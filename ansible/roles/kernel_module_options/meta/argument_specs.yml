@@ -49,6 +49,10 @@ argument_specs:
         type: str
         description: The service manager's command.
         default: systemctl
+      kernel_module_options_run_on_install:
+        type: bool
+        description: Start the unit once when this install changed it, and fail the install when the run fails.
+        default: true
       kernel_module_options_last_run_dir:
         type: path
         description: The shared per-host directory of last-run records (role last_run).

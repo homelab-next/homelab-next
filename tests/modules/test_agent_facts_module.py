@@ -101,7 +101,7 @@ def test_the_rendered_unit_and_settings(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     unit = (tmp_path / "unit").read_text()
     for line in (
-        "User=hnx-agent-facts",
+        "User=hnx-facts",
         f"ExecStart=/opt/hnx/bin/hnx facts mcp --config {tmp_path}/etc/facts.yml",
         "ProtectSystem=strict",
         "IPAddressDeny=any",
@@ -133,3 +133,19 @@ def test_a_board_grant_without_a_board_file_is_refused(tmp_path):
     callers = [{"user": "mgr", "agent": "manager", "tools": ["board_summary"]}]
     r = run_role(tmp_path, str(ROLE), "readiness", site(tmp_path, agent_facts_callers=callers))
     assert r.returncode != 0 and "agent_facts_board_file" in r.stdout
+
+
+@pytest.mark.parametrize("dir_exists", [True, False], ids=["directory", "no-directory"])
+def test_check_mode_passes_before_the_group_and_account_exist(tmp_path, dir_exists):
+    """``--check`` creates neither, so nothing after them may be handed to them yet."""
+    values = site(
+        tmp_path,
+        agent_facts_user="hnx-facts-nobody-yet",
+        agent_facts_group="hnx-facts-nobody-yet",
+    )
+    if not dir_exists:
+        values["agent_facts_config_dir"] = str(tmp_path / "not-yet")
+    env = {"HNX_SECRET_AGENT_FACTS_READ_TOKEN": "synthetic", "BAO_ADDR": ""}
+    r = run_role(tmp_path, str(ROLE), "main", values, env=env, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not list((tmp_path / "units").iterdir()) and not list((tmp_path / "etc").iterdir())

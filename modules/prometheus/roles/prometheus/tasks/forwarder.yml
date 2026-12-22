@@ -2,12 +2,19 @@
 # The forwarder's unit ignores a failure of the last-run writer (the - prefix every role timer has),
 # so a timer that runs but cannot write its record would look healthy: health looks at the record.
 # Missing, unreadable or older than five intervals and a minute is a failure that names the cause.
+# The writer replaces the record when a run starts, with no finish time until it ends, so a read
+# during a run (one every interval) has nothing to measure: it is read again, never taken as fine.
 - block:
     - name: Read the forwarder's last-run record (the unit ignores a writer failure, so health looks)
       ansible.builtin.slurp:
         src: "{{ prometheus_last_run_dir }}/timer%3Aprometheus%2Falerts.json"
       register: prometheus_last_run
       failed_when: false
+      until: >-
+        (prometheus_last_run.content | default('e30=') | b64decode | from_json).finished_at | default('', true)
+        | length > 0
+      retries: "{{ prometheus_forwarder_read_retries }}"
+      delay: "{{ prometheus_forwarder_read_delay }}"
     - name: Name when the forwarder last finished
       ansible.builtin.set_fact:
         prometheus_ended: "{{ (prometheus_last_run.content | default('e30=') | b64decode | from_json).finished_at | default('') }}"
