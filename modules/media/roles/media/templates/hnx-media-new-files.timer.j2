@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role media); local changes are overwritten.
+[Unit]
+Description=homelabnext check for new video files, hourly (role media)
+
+[Timer]
+OnCalendar=*-*-* *:23:00 UTC
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=timers.target

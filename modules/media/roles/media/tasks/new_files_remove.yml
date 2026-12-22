@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# Takes the new-file check away (media_health_new_files_hours 0, and the remove playbook): the timer,
+# the units, the script, its metrics (a stale file would keep being served) and its last-run record.
+- name: Look for the new-file timer
+  ansible.builtin.stat:
+    path: "{{ media_unit_dir }}/{{ media_new_files_unit }}.timer"
+  register: media_new_files_timer
+
+- name: Stop and disable the new-file timer
+  ansible.builtin.command:
+    argv: ["{{ media_systemctl_cli }}", disable, --now, "{{ media_new_files_unit }}.timer"]
+  changed_when: true
+  when: media_new_files_timer.stat.exists and not ansible_check_mode
+
+- name: Remove the new-file check, its metrics and its record
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ media_unit_dir }}/{{ media_new_files_unit }}.timer"
+    - "{{ media_unit_dir }}/{{ media_new_files_unit }}.service"
+    - "{{ media_libexec_dir }}/{{ media_new_files_unit }}"
+    - "{{ media_textfile_dir }}/media_new_files.prom"
+    - "{{ media_last_run_dir }}/timer%3Amedia%2F{{ media_new_files_unit }}.json"
+
+- name: Reload systemd (units removed)
+  ansible.builtin.command:
+    argv: ["{{ media_systemctl_cli }}", daemon-reload]
+  changed_when: true
+  when: media_new_files_timer.stat.exists and not ansible_check_mode

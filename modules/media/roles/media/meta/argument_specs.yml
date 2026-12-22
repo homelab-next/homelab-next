@@ -115,6 +115,20 @@ argument_specs:
           libraries (virtual folders), and requires the server to report its first-run setup complete. Set it at a
           cutover to the source's library count. 0 = not checked.
         default: 0
+      media_health_new_files_hours: &new_files_hours
+        type: int
+        description: >-
+          When above 0, an hourly timer writes metrics about video files the server does not list, and health
+          fails on one that has been in place in a library folder for this many hours. 0 = off.
+        default: 0
+      media_textfile_dir: &textfile_dir
+        type: path
+        description: The host exporter's textfile directory the new-file metrics are written to.
+        default: /var/lib/homelabnext-textfile
+      media_textfile_owner: &textfile_owner
+        type: str
+        description: The user that owns and reads the metrics file (mode 0600).
+        default: root
       media_api_login_ref:
         type: str
         description: The secret reference of an administrator's API key; read by health only when media_health_min_libraries is above 0.
@@ -234,6 +248,9 @@ argument_specs:
           libraries (virtual folders), and requires the server to report its first-run setup complete. Set it at a
           cutover to the source's library count. 0 = not checked.
         default: 0
+      media_health_new_files_hours: *new_files_hours
+      media_textfile_dir: *textfile_dir
+      media_textfile_owner: *textfile_owner
       media_api_login_ref:
         type: str
         description: The secret reference of an administrator's API key; read by health only when media_health_min_libraries is above 0.
@@ -353,6 +370,9 @@ argument_specs:
           libraries (virtual folders), and requires the server to report its first-run setup complete. Set it at a
           cutover to the source's library count. 0 = not checked.
         default: 0
+      media_health_new_files_hours: *new_files_hours
+      media_textfile_dir: *textfile_dir
+      media_textfile_owner: *textfile_owner
       media_api_login_ref:
         type: str
         description: The secret reference of an administrator's API key; read by health only when media_health_min_libraries is above 0.
@@ -472,6 +492,9 @@ argument_specs:
           libraries (virtual folders), and requires the server to report its first-run setup complete. Set it at a
           cutover to the source's library count. 0 = not checked.
         default: 0
+      media_health_new_files_hours: *new_files_hours
+      media_textfile_dir: *textfile_dir
+      media_textfile_owner: *textfile_owner
       media_api_login_ref:
         type: str
         description: The secret reference of an administrator's API key; read by health only when media_health_min_libraries is above 0.
@@ -591,6 +614,9 @@ argument_specs:
           libraries (virtual folders), and requires the server to report its first-run setup complete. Set it at a
           cutover to the source's library count. 0 = not checked.
         default: 0
+      media_health_new_files_hours: *new_files_hours
+      media_textfile_dir: *textfile_dir
+      media_textfile_owner: *textfile_owner
       media_api_login_ref:
         type: str
         description: The secret reference of an administrator's API key; read by health only when media_health_min_libraries is above 0.
@@ -714,6 +740,9 @@ argument_specs:
           libraries (virtual folders), and requires the server to report its first-run setup complete. Set it at a
           cutover to the source's library count. 0 = not checked.
         default: 0
+      media_health_new_files_hours: *new_files_hours
+      media_textfile_dir: *textfile_dir
+      media_textfile_owner: *textfile_owner
       media_api_login_ref:
         type: str
         description: The secret reference of an administrator's API key; read by health only when media_health_min_libraries is above 0.
@@ -837,6 +866,9 @@ argument_specs:
           libraries (virtual folders), and requires the server to report its first-run setup complete. Set it at a
           cutover to the source's library count. 0 = not checked.
         default: 0
+      media_health_new_files_hours: *new_files_hours
+      media_textfile_dir: *textfile_dir
+      media_textfile_owner: *textfile_owner
       media_api_login_ref:
         type: str
         description: The secret reference of an administrator's API key; read by health only when media_health_min_libraries is above 0.

@@ -64,5 +64,13 @@ media_health_timeout: 10
 # libraries (virtual folders). Set it at a cutover to the source's library count (the importer's
 # report, "libraries").
 media_health_min_libraries: 0
+# when above 0, a video file must be in the server's database once it has been in place for this many hours:
+# an hourly timer writes hnx_media_new_files_* textfile metrics, and health fails when a file of a video
+# library folder under media_library_path is not listed. 1 = after an hour. 0 = off, nothing installed
+# (at most 99).
+media_health_new_files_hours: 0
+# the host exporter's textfile directory the timer writes to, and the user that reads the file (mode 0600)
+media_textfile_dir: /var/lib/homelabnext-textfile
+media_textfile_owner: root
 # the API key health signs in with, read only when media_health_min_libraries is above 0
 media_api_login_ref: secret:media/api-token

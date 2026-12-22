@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: Apache-2.0
+# The hourly new-file check (README, "New files"): the script, its service and timer. main includes
+# this when media_health_new_files_hours is above 0, else new_files_remove.
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ media_last_run_dir }}"
+    last_run_group: "{{ media_last_run_group }}"
+    last_run_writer: "{{ media_last_run_writer }}"
+
+- name: The directory for the new-file check exists
+  ansible.builtin.file:
+    path: "{{ media_libexec_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Install the new-file check
+  ansible.builtin.copy:
+    src: hnx_media_new_files.py
+    dest: "{{ media_libexec_dir }}/{{ media_new_files_unit }}"
+    mode: "0755"
+
+- name: The textfile directory exists
+  ansible.builtin.file:
+    path: "{{ media_textfile_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Write the new-file service and timer units
+  ansible.builtin.template:
+    src: "hnx-media-new-files.{{ item }}.j2"
+    dest: "{{ media_unit_dir }}/{{ media_new_files_unit }}.{{ item }}"
+    mode: "0644"
+  loop: [service, timer]
+  register: media_new_files_units
+
+- name: Reload systemd (units changed)
+  ansible.builtin.command:
+    argv: ["{{ media_systemctl_cli }}", daemon-reload]
+  changed_when: true
+  when: media_new_files_units is changed and not ansible_check_mode
+
+- name: Ask whether the new-file timer is enabled
+  ansible.builtin.command:
+    argv: ["{{ media_systemctl_cli }}", is-enabled, "{{ media_new_files_unit }}.timer"]
+  register: media_new_files_enabled
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: media_start | bool
+
+- name: Enable and start the new-file timer when it is not enabled (or its units changed)
+  ansible.builtin.command:
+    argv: ["{{ media_systemctl_cli }}", enable, --now, "{{ media_new_files_unit }}.timer"]
+  changed_when: true
+  when:
+    - media_start | bool and not ansible_check_mode
+    - (media_new_files_enabled.stdout | default('') | trim) != 'enabled' or media_new_files_units is changed

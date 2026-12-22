@@ -11,6 +11,10 @@
       ansible.builtin.include_role:
         name: media
         tasks_from: export
+    - name: Remove the new-file timer, its script and metrics
+      ansible.builtin.include_role:
+        name: media
+        tasks_from: new_files_remove
     - name: Stop and remove the container
       ansible.builtin.command:
         argv: [docker, compose, -f, "{{ media_dir | default('/opt/compose/media') }}/docker-compose.yml", down]

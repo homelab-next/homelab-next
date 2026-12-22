@@ -465,7 +465,7 @@ Several files are touched by many PRs at once. Resolve them the same way every t
 ## Changelog fragments
 
 To avoid every PR editing the same top lines of `CHANGELOG.md`, a PR may add one file,
-`changelog.d/<slug>.md`, instead: optional front matter `group: Added|Changed|Fixed|Breaking`
+`changelog.d/<slug>.md`, instead: optional front matter `group: Added|Changed|Fixed|Security|Breaking`
 (default `Added`), then the entry text (the leading `- ` is optional, no headings). Nothing
 requires a fragment and `CHANGELOG.md` entries still work. Whoever cuts a release (or rotates the
 changelog, above) first runs `python3 tools/changelog_compile.py`: it puts the entries at the top
