@@ -259,3 +259,12 @@ def test_the_page_handler_needs_one_token_and_an_alert_id(token, params, why):
         env["NOTIFY_PAGE_TOKEN"] = token
     got = subprocess.run(["/bin/sh", str(HANDLER)], input=params, env=env, capture_output=True)
     assert got.returncode == 1 and why in got.stderr
+
+
+def test_an_expired_results_document_is_no_table():
+    doc = {"schema": "homelabnext.invariants.results/1", "results": {"A-1": {"status": "pass"}}}
+    keys = {"k": ["A-1"]}
+    assert invariants_rows({**doc, "valid_until": "2999-01-01T00:00:00+00:00"}, keys)["k"]["ok"]
+    for bad in ("2001-01-01T00:00:00+00:00", "2001-01-01T00:00:00", "soon"):
+        with pytest.raises(TableError):
+            invariants_rows({**doc, "valid_until": bad}, keys)

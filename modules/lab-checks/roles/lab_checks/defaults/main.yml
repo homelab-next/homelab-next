@@ -30,6 +30,9 @@ lab_checks_results_group: ''
 lab_checks_standing_after_h: 0
 # a calendar, never an interval (LL-041); hourly, off the hour so the checks do not all land with every other timer
 lab_checks_oncalendar: "*-*-* *:07:00 UTC"
+# how long one run's results count (hnx invariants run --valid-for): the cadence of the calendar above, by name. Past one
+# period and a grace, the hub and the other readers take them as not measured instead of their last colour
+lab_checks_valid_for: hourly
 lab_checks_max_runtime_s: 900
 # health: the results document must be younger than this many seconds (two missed runs)
 lab_checks_results_max_age_s: 7800

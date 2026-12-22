@@ -156,6 +156,12 @@ def main(argv=None) -> int:
         help="criteria not to run this time (e.g. a main-only property on a pull request); "
         "comma-separated, and repeatable: every --skip adds to the set",
     )
+    r.add_argument(
+        "--valid-for",
+        metavar="NAME",
+        help="without --module: how often this run is scheduled (hourly, daily, every-Nm...); the "
+        "results then say until when they count, and a reader takes later ones as not measured",
+    )
     r.add_argument("--fast", action="store_true")
     r.add_argument("--plugins-dir")
     r.add_argument("--state", help="state file for state-diffed paging")
@@ -215,6 +221,13 @@ def main(argv=None) -> int:
         return _units(ns)
     if bool(ns.module) != bool(ns.cadence):
         ap.error("--module and --cadence are given together")
+    if ns.valid_for:
+        if ns.module:
+            ap.error("--valid-for is for the whole register; --module takes --cadence")
+        try:
+            modsel.period_s(ns.valid_for)
+        except modsel.CadenceError as ex:
+            ap.error(str(ex))
     if ns.notify_cmd and not ns.no_notify and ns.notify_ceiling is None:
         # ADR-0033 decision 6: a channel with no declared ceiling is refused; only stdout is red
         ap.error(
@@ -281,6 +294,8 @@ def main(argv=None) -> int:
         # (the hub) shows a runner that stopped as not measured instead of its last green
         name = modsel.cadence_name(ns.cadence) if " " in ns.cadence else ns.cadence
         doc.update(modsel.validity(name))
+    elif ns.valid_for:
+        doc.update(modsel.validity(ns.valid_for))
     out.parent.mkdir(parents=True, exist_ok=True)
     _write_atomic(out, json.dumps(doc, indent=2, sort_keys=True) + "\n")
     for i, x in sorted(doc["results"].items()):

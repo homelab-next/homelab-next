@@ -67,6 +67,10 @@ argument_specs:
         type: str
         description: The run's calendar expression (never an interval), with an explicit UTC.
         default: '*-*-* *:07:00 UTC'
+      lab_checks_valid_for:
+        type: str
+        description: The cadence name of lab_checks_oncalendar (hourly, daily, weekly, monthly, every-Nm, every-Nh); results older than one such period and a grace read as not measured.
+        default: hourly
       lab_checks_max_runtime_s:
         type: int
         description: The run's wall-clock cap in seconds.
