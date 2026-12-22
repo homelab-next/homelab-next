@@ -157,6 +157,8 @@ def _reap() -> None:
 
 
 def main(argv: list[str]) -> int:
+    # blocked whoever started this (the launcher already blocks it, over the interpreter's start)
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
     record_fd = int(argv[0])
     flags = argv[: argv.index("--")]
     group_only, no_exit_sweep = "--group-only" in flags, "--no-exit-sweep" in flags
@@ -166,7 +168,12 @@ def main(argv: list[str]) -> int:
         print("agent_runner_supervisor: cannot become a child subreaper", file=sys.stderr)
         return 70
     stopped = {"yes": False}
-    body = subprocess.Popen(cmd, start_new_session=True)
+    # SIGTERM stays blocked until there is a body and a handler; the body starts with it unblocked
+    body = subprocess.Popen(
+        cmd,
+        start_new_session=True,
+        preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM}),
+    )
     BODY["pid"] = body.pid
     survivors: list[int] = []
 
@@ -175,6 +182,7 @@ def main(argv: list[str]) -> int:
         survivors.extend(_sweep(body, group_only))
 
     signal.signal(signal.SIGTERM, stop)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
     while BODY["status"] is None:
         try:
             _, BODY["status"] = os.waitpid(body.pid, 0)

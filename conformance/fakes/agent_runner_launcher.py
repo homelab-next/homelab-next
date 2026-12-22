@@ -362,15 +362,21 @@ class DevLauncher:
         elif self.mutant == "no-sweep-on-exit":
             sup.append("--no-exit-sweep")
         log = open(root / "body.log", "wb")  # noqa: SIM115 - closed with the run
-        h.proc = subprocess.Popen(
-            [*sup, "--", *argv],
-            env=env,
-            stdout=log,
-            stderr=log,
-            stdin=subprocess.DEVNULL,
-            start_new_session=True,
-            pass_fds=(wr,),
-        )
+        # the supervisor inherits SIGTERM blocked and unblocks it once it can act on it: a stop
+        # that arrives while it is still starting waits, instead of killing it with its record
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+        try:
+            h.proc = subprocess.Popen(
+                [*sup, "--", *argv],
+                env=env,
+                stdout=log,
+                stderr=log,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+                pass_fds=(wr,),
+            )
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         os.close(wr)
         log.close()
         h.monitor = threading.Thread(target=self._watch, args=(h,), daemon=True)

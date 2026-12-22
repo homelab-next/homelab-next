@@ -202,3 +202,50 @@ def test_the_stale_record_checks_pass_on_the_fake(check):
 
     (res,) = run_capability("agent-runner", "fake", only=[check]).results
     assert res.status == "pass", res.evidence
+
+
+def _spaced_check(check):
+    from homelabnext.conform import run_capability
+
+    (res,) = run_capability("agent-runner", "fake", only=[check]).results
+    return res
+
+
+def test_a_launcher_that_reads_only_compact_records_is_caught(monkeypatch):
+    from conformance.fakes import agent_runner_launcher as launcher
+
+    monkeypatch.setattr(launcher, "_count_calls", lambda raw: raw.count(b'"type":"call"'))
+    res = _spaced_check("progress-reads-any-json-spacing")
+    assert res.status == "fail" and "Stalled" in res.evidence, res.evidence
+
+
+def test_a_launcher_that_does_not_freeze_on_late_records_is_caught(monkeypatch):
+    """Late records read as "no progress yet" instead of "cannot be judged"."""
+    from conformance.fakes import agent_runner_launcher as launcher
+
+    real = launcher.DevLauncher._progress
+    monkeypatch.setattr(
+        launcher.DevLauncher,
+        "_progress",
+        lambda self, h, *a: real(self, h, *a) or ("progress", h.progress),
+    )
+    res = _spaced_check("stale-records-freeze-the-stall-timer")
+    assert res.status == "fail" and "Stalled" in res.evidence, res.evidence
+
+
+def test_a_stop_while_the_supervisor_starts_keeps_the_record():
+    """A cancel (or a stall) at once after start: the run is the launcher's stop, never a lost
+    record because the signal found the supervisor without its handler."""
+    from conformance.fakes.agent_runner_launcher import DevLauncher
+    from conformance.suites.agent_runner import World
+
+    w = World()
+    try:
+        launcher = DevLauncher(gateway_wait_s=0.1)
+        h = launcher.start(w.run(script=[{"hang": 30}]), w.gateway)
+        w.handles.append((launcher, h))
+        launcher.cancel(h)
+        out = launcher.wait(h, 60)
+    finally:
+        w.close()
+    assert out.cls == "KilledByController", (out.cls, out.detail)
