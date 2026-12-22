@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: The read-only agent-facts server's account, settings, token and unit (off unless agent_facts_enable).
+    options: &opts
+      agent_facts_logical_id: {type: str, required: true, description: "The instance's id (the module's selection instance)."}
+      agent_facts_group: {type: str, default: hnx-agent-facts, description: "The service account's group."}
+      agent_facts_enable: {type: bool, default: false, description: "Install and run the server; false removes its unit, settings and token."}
+      agent_facts_user: {type: str, default: hnx-agent-facts, description: The service account.}
+      agent_facts_groups: {type: list, elements: str, default: [], description: "Existing groups that may read the vault snapshot and the repository mirror."}
+      agent_facts_listen_host: {type: str, default: "", description: One plain address of this host.}
+      agent_facts_listen_port: {type: int, default: 0, description: "The TCP port (1024-65535)."}
+      agent_facts_ip_allow: {type: list, elements: str, default: [], description: "Further addresses the unit may reach (the controller's, when it is not the listen address)."}
+      agent_facts_notes_root: {type: str, default: "", description: "The directory that holds snapshot/ (the vault server's root)."}
+      agent_facts_repo: {type: str, default: "", description: The local repository mirror.}
+      agent_facts_ref: {type: str, default: refs/heads/main, description: The ref read.}
+      agent_facts_profiles_dir: {type: str, default: "", description: "Repository directory of the agent profiles (ends with /)."}
+      agent_facts_schedule_file: {type: str, default: "", description: Repository path of the run schedule (JSON).}
+      agent_facts_guests_dir: {type: str, default: "", description: "Repository directory of the guest records (ends with /)."}
+      agent_facts_guest_nodes: {type: list, elements: str, default: [], description: "Nodes whose guests are counted; empty counts every node."}
+      agent_facts_controller_url: {type: str, default: "", description: The job controller's base URL.}
+      agent_facts_read_cred: {type: str, default: "secret:agent-facts/read-token", description: The read-scope token by name.}
+      agent_facts_callers: {type: list, elements: dict, default: [], description: "[{user, agent, tools}]: who may call which tool."}
+      agent_facts_config_dir: {type: str, default: /etc/hnx-modules/agent-facts, description: Where the settings and the token are written.}
+      agent_facts_hnx_bin: {type: str, default: /opt/hnx/bin/hnx, description: The hnx command of the runtime release.}
+      agent_facts_unit_dir: {type: str, default: /etc/systemd/system, description: The unit directory.}
+      agent_facts_systemd_manage: {type: bool, default: true, description: "Start and stop the unit (a role test sets false)."}
+      agent_facts_root_owner: {type: str, default: root, description: Owner of what only root may write.}
+  health:
+    options: *opts
+  readiness:
+    options: *opts
+  backup:
+    options: *opts
+  restore:
+    options: *opts
+  upgrade:
+    options: *opts
+  export:
+    options: *opts

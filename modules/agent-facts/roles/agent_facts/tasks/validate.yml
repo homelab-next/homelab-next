@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.assert:
+    that:
+      - agent_facts_listen_host | length > 0 and agent_facts_listen_host not in ['0.0.0.0', '::']
+      - agent_facts_listen_port | int >= 1024 and agent_facts_listen_port | int <= 65535
+      - agent_facts_notes_root is match('^/')
+      - agent_facts_repo is match('^/')
+      - agent_facts_profiles_dir is match('^[^/].*/$')
+      - agent_facts_guests_dir is match('^[^/].*/$')
+      - agent_facts_schedule_file | length > 0
+      - agent_facts_controller_url is match('^https?://')
+      - agent_facts_read_cred is match('^secret:[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)+$')
+      - agent_facts_callers | length > 0
+      # the unit reaches only these addresses (no resolver) and sees no home directory
+      - agent_facts_controller_url | urlsplit('hostname') in [agent_facts_listen_host] + agent_facts_ip_allow
+      - agent_facts_notes_root is not match('^/(home|root|run/user)(/|$)')
+      - agent_facts_repo is not match('^/(home|root|run/user)(/|$)')
+    fail_msg: >-
+      agent-facts: enabled, it needs one plain listen address and port, the vault root, the repository and its profile, guest
+      and schedule paths, the controller URL (a literal address: the listen address or one in agent_facts_ip_allow), sources outside home directories, the token's secret name and at least one caller
+  tags: [health, readiness]

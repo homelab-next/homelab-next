@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upgrade: the server is code in the runtime release, so this proves the installed release answers the server command, then
+# converges the settings and the unit.
+- name: Upgrade the agent-facts server
+  hosts: mod_agent_facts_server
+  become: true
+  tasks:
+    - name: Prove the release has the command
+      ansible.builtin.include_role:
+        name: agent_facts
+        tasks_from: upgrade
+    - name: Converge
+      ansible.builtin.include_role:
+        name: agent_facts
