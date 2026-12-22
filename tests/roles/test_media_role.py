@@ -12,14 +12,17 @@ import hashlib
 import json
 import os
 import pwd
+import runpy
 import shutil
+import sqlite3
 import tarfile
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
 import yaml
-from rolerun import fake, run_role
+from rolerun import fake, last_run_vars, run_role
 
 from tests.modules.media_front import SERVER_ID, Server
 
@@ -502,6 +505,129 @@ def test_health_counts_the_libraries_with_the_api_key(tmp_path):
     assert paths[-1] == "/Library/VirtualFolders"
     assert auth == [f'MediaBrowser Token="{key}"']
     assert key not in r.stdout  # never logged
+
+
+NEW_FILES = ROOT / "modules/media/roles/media/files/hnx_media_new_files.py"
+
+
+def _new_files_vars(tmp_path: Path, **kw) -> dict:
+    """The new-file check on, everything it installs pointed into ``tmp_path``."""
+    fake(
+        tmp_path / "systemctl",
+        "import pathlib, sys\n"
+        f"t = pathlib.Path({str(tmp_path)!r})\n"
+        "verb = sys.argv[1]\n"
+        "open(t / 'systemctl.log', 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+        "if verb == 'enable':\n"
+        "    (t / 'timer-enabled').write_text('')\n"
+        "elif verb == 'disable':\n"
+        "    (t / 'timer-enabled').unlink(missing_ok=True)\n"
+        "elif verb == 'is-enabled':\n"
+        "    on = (t / 'timer-enabled').exists()\n"
+        "    print('enabled' if on else 'disabled')\n"
+        "    sys.exit(0 if on else 1)\n",
+    )
+    (tmp_path / "units").mkdir(exist_ok=True)  # the host's unit directory
+    return {
+        "media_health_new_files_hours": 1,
+        "media_libexec_dir": str(tmp_path / "libexec"),
+        "media_unit_dir": str(tmp_path / "units"),
+        "media_textfile_dir": str(tmp_path / "textfile"),
+        "media_textfile_owner": USER,
+        "media_systemctl_cli": str(tmp_path / "systemctl"),
+        **last_run_vars(tmp_path, "media"),
+        **kw,
+    }
+
+
+def _new_files_health(tmp_path, listed=False, hours_later=2, installed=True, **kw):
+    """health with the new-file check on, against an invented database and one library; the clock is
+    moved, a file's change time cannot be set."""
+    library = lib_dir(tmp_path) / "movies"
+    new = library / "Invented Story" / "Invented Story.mkv"
+    new.parent.mkdir(parents=True, exist_ok=True)
+    new.write_text("x")
+    config = tmp_path / "data" / "config"
+    database = config.joinpath(*runpy.run_path(str(NEW_FILES))["DATABASE"])
+    database.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(database) as con:
+        con.execute("create table BaseItems (Path text, MediaType text)")
+        if listed:
+            con.execute("insert into BaseItems values (?, 'Video')", (str(new),))
+    _library(tmp_path, "Movies", _options(path=str(library)))
+    now = time.time()  # hermetic: allow a file's ctime is always the real clock
+    v = _new_files_vars(tmp_path, media_new_files_now=now + hours_later * 3600, **kw)
+    if installed:
+        (tmp_path / "libexec").mkdir(exist_ok=True)
+        shutil.copy(NEW_FILES, tmp_path / "libexec" / "hnx-media-new-files")
+        (tmp_path / "libexec" / "hnx-media-new-files").chmod(0o755)
+    with Server() as srv:
+        host, port = srv.addr
+        v = media_vars(tmp_path, media_bind=host, media_port=port, **v)
+        r = run_role(tmp_path, ROLE, "health", v, env=_docker(tmp_path))
+        paths = list(srv.paths)
+    assert paths == ["/health", "/System/Info/Public", "/QuickConnect/Enabled"]  # no API key
+    return r
+
+
+def test_health_fails_on_a_new_file_the_server_does_not_list(tmp_path):
+    r = _new_files_health(tmp_path)
+    assert r.returncode != 0
+    assert "1 video file(s) of 1 are not listed" in " ".join(r.stdout.split()), r.stdout
+    assert "2 hour(s) old" in r.stdout and "media_realtime_monitor" in r.stdout
+    assert "Invented" not in r.stdout + r.stderr  # no title in a log
+    assert not (tmp_path / "textfile").exists()  # health writes no metric
+
+
+def test_health_passes_when_the_new_file_is_listed(tmp_path):
+    r = _new_files_health(tmp_path, listed=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(
+    "installed, words", [(True, "cannot be read"), (False, "is it installed")], ids=["db", "script"]
+)
+def test_health_says_when_it_could_not_check_for_new_files(tmp_path, installed, words):
+    kw = {"media_data_root": str(tmp_path / "elsewhere")} if installed else {}
+    r = _new_files_health(tmp_path, installed=installed, **kw)
+    assert r.returncode != 0, r.stdout
+    assert "could not check for new files" in r.stdout and words in r.stdout, r.stdout
+
+
+def test_the_new_file_timer_is_installed_when_on_and_gone_when_off(tmp_path):
+    _server(tmp_path)
+    v = _realtime_vars(tmp_path, "keep", **_new_files_vars(tmp_path))
+    r = _main(tmp_path, v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    unit = tmp_path / "units" / "hnx-media-new-files.service"
+    script = tmp_path / "libexec" / "hnx-media-new-files"
+    assert script.read_text() == NEW_FILES.read_text() and script.stat().st_mode & 0o111
+    text = unit.read_text()
+    assert "ExecStart=/usr/local/libexec/homelabnext/hnx-media-new-files --library " in text
+    assert f"--out {tmp_path}/textfile/media_new_files.prom" in text and "--hours 1 " in text
+    assert f"ReadWritePaths={tmp_path}/textfile\n" in text and "PrivateNetwork=yes\n" in text
+    assert "CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN\n" in text
+    timer = unit.with_suffix(".timer").read_text()
+    assert "OnCalendar=*-*-* *:23:00 UTC\nRandomizedDelaySec=300\n" in timer
+    log = tmp_path / "systemctl.log"
+    assert "enable --now hnx-media-new-files.timer" in log.read_text()
+    again = _main(tmp_path, v)
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+    (tmp_path / "timer-enabled").unlink()  # disabled by hand: the units are as before
+    back = _main(tmp_path, v)
+    assert back.returncode == 0 and "changed=1" in back.stdout, back.stdout
+    assert (tmp_path / "timer-enabled").exists()
+    dry = _main(tmp_path, {**v, "media_health_new_files_hours": 0}, check=True)
+    assert dry.returncode == 0 and script.exists(), dry.stdout + dry.stderr
+    metrics = tmp_path / "textfile" / "media_new_files.prom"
+    metrics.write_text("old")
+    record = tmp_path / "last-run" / "timer%3Amedia%2Fhnx-media-new-files.json"
+    record.write_text("{}")
+    off = _main(tmp_path, {**v, "media_health_new_files_hours": 0})
+    assert off.returncode == 0, off.stdout + off.stderr
+    assert "disable --now hnx-media-new-files.timer" in log.read_text()
+    for gone in (unit, unit.with_suffix(".timer"), script, metrics, record):
+        assert not gone.exists(), gone
 
 
 def test_health_fails_when_fewer_libraries_load_than_expected(tmp_path):

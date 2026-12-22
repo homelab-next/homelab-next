@@ -75,3 +75,7 @@ def test_check_does_not_mutate_and_no_fragments_is_ok(tmp_path):
 def test_no_fragments_is_ok(tmp_path):
     assert cc.main([], _root(tmp_path, {})) == 0
     assert (tmp_path / "CHANGELOG.md").read_text() == BASE
+
+
+def test_the_repositorys_own_fragments_are_well_formed():
+    assert cc.main(["--check"]) == 0
