@@ -3,6 +3,9 @@
 # keycloak_target_postgres_image within its major version), export first, then converge with the
 # new pin (set keycloak_image or keycloak_postgres_image to the target in the overlay).
 #   ansible-playbook -i <inventory> modules/keycloak/playbooks/upgrade.yml -e keycloak_target_image=<ref>
+# By hand: ANSIBLE_ROLES_PATH=modules/keycloak/roles:ansible/roles, and -e hnx_module_slice=<the running
+# containers' slice> (the upgrade hook refuses without it).
+
 - name: Upgrade Keycloak
   hosts: mod_keycloak_server
   become: true
@@ -15,9 +18,17 @@
       ansible.builtin.include_role:
         name: keycloak
         tasks_from: export
-    - name: Converge on the new pin
+    # One conditional task per target (the upgrade hook admits exactly one), so there is one converge.
+    # An image variable must not name itself as its fallback: that is a recursive template.
+    - name: Converge on the new IdP pin
       ansible.builtin.include_role:
         name: keycloak
       vars:
-        keycloak_image: "{{ keycloak_target_image | default(keycloak_image, true) }}"
-        keycloak_postgres_image: "{{ keycloak_target_postgres_image | default(keycloak_postgres_image, true) }}"
+        keycloak_image: "{{ keycloak_target_image }}"
+      when: keycloak_target_image | default('') | length > 0
+    - name: Converge on the new PostgreSQL pin
+      ansible.builtin.include_role:
+        name: keycloak
+      vars:
+        keycloak_postgres_image: "{{ keycloak_target_postgres_image }}"
+      when: keycloak_target_postgres_image | default('') | length > 0

@@ -4,6 +4,9 @@
 # new pin (set lakekeeper_image or lakekeeper_postgres_image to the target in the overlay). The catalog's
 # schema migration is one way: the dump taken here is the way back.
 #   ansible-playbook -i <inventory> modules/lakekeeper/playbooks/upgrade.yml -e lakekeeper_target_image=<ref>
+# By hand: ANSIBLE_ROLES_PATH=modules/lakekeeper/roles:ansible/roles, and -e hnx_module_slice=<the running
+# containers' slice> (the upgrade hook refuses without it).
+
 - name: Upgrade the Lakekeeper catalog
   hosts: mod_lakekeeper_server
   become: true
@@ -16,9 +19,17 @@
       ansible.builtin.include_role:
         name: lakekeeper
         tasks_from: export
-    - name: Converge on the new pin
+    # One conditional task per target (the upgrade hook admits exactly one), so there is one converge.
+    # An image variable must not name itself as its fallback: that is a recursive template.
+    - name: Converge on the new catalog pin
       ansible.builtin.include_role:
         name: lakekeeper
       vars:
-        lakekeeper_image: "{{ lakekeeper_target_image | default(lakekeeper_image, true) }}"
-        lakekeeper_postgres_image: "{{ lakekeeper_target_postgres_image | default(lakekeeper_postgres_image, true) }}"
+        lakekeeper_image: "{{ lakekeeper_target_image }}"
+      when: lakekeeper_target_image | default('') | length > 0
+    - name: Converge on the new PostgreSQL pin
+      ansible.builtin.include_role:
+        name: lakekeeper
+      vars:
+        lakekeeper_postgres_image: "{{ lakekeeper_target_postgres_image }}"
+      when: lakekeeper_target_postgres_image | default('') | length > 0

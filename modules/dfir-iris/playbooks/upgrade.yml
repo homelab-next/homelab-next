@@ -4,6 +4,9 @@
 # run), export first, then converge with the new pin (set the image in the overlay). A newer
 # product image migrates the database forward as it starts, so the export is the way back.
 #   ansible-playbook -i <inventory> modules/dfir-iris/playbooks/upgrade.yml -e dfir_iris_target_image=<ref>
+# By hand: ANSIBLE_ROLES_PATH=modules/dfir-iris/roles:ansible/roles, and -e hnx_module_slice=<the running
+# containers' slice> (the upgrade hook refuses without it).
+
 - name: Upgrade the case-management provider
   hosts: mod_dfir_iris_server
   become: true
@@ -16,11 +19,29 @@
       ansible.builtin.include_role:
         name: dfir_iris
         tasks_from: export
-    - name: Converge on the new pin
+    # One conditional task per target (the upgrade hook admits exactly one), so there is one converge.
+    # An image variable must not name itself as its fallback: that is a recursive template.
+    - name: Converge on the new application pin
       ansible.builtin.include_role:
         name: dfir_iris
       vars:
-        dfir_iris_app_image: "{{ dfir_iris_target_image | default(dfir_iris_app_image, true) }}"
-        dfir_iris_nginx_image: "{{ dfir_iris_target_nginx_image | default(dfir_iris_nginx_image, true) }}"
-        dfir_iris_db_image: "{{ dfir_iris_target_db_image | default(dfir_iris_db_image, true) }}"
-        dfir_iris_broker_image: "{{ dfir_iris_target_broker_image | default(dfir_iris_broker_image, true) }}"
+        dfir_iris_app_image: "{{ dfir_iris_target_image }}"
+      when: dfir_iris_target_image | default('') | length > 0
+    - name: Converge on the new front pin
+      ansible.builtin.include_role:
+        name: dfir_iris
+      vars:
+        dfir_iris_nginx_image: "{{ dfir_iris_target_nginx_image }}"
+      when: dfir_iris_target_nginx_image | default('') | length > 0
+    - name: Converge on the new database image pin
+      ansible.builtin.include_role:
+        name: dfir_iris
+      vars:
+        dfir_iris_db_image: "{{ dfir_iris_target_db_image }}"
+      when: dfir_iris_target_db_image | default('') | length > 0
+    - name: Converge on the new broker pin
+      ansible.builtin.include_role:
+        name: dfir_iris
+      vars:
+        dfir_iris_broker_image: "{{ dfir_iris_target_broker_image }}"
+      when: dfir_iris_target_broker_image | default('') | length > 0
