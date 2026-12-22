@@ -67,6 +67,13 @@ ci-local: INCOMPLETE precheck test SKIPPED-orchestration-conformance SKIPPED-go-
   (`HNX_` variable named in ci.yml's precheck job: here it skips silently without the binary), the edge-module test with
   `HNX_EDGE_SERVER_REQUIRED=1`, `hnx --help`, `hnx registry validate`, `hnx custom check`. Every job has a time limit
   (the test job 3 h, the others 1 h); a timeout is a `FAIL`.
+* `test`, `keyorder` and the conformance runs see the host as a runner would, so that a test cannot lean on what a lab
+  seat happens to have: PATH has the CI venv, Go and the system directories only; `/etc/hnx*`, `/etc/homelabnext*`,
+  `/var/lib/hnx*`, `/var/lib/homelabnext*`, `/opt/hnx*` and `/usr/local/lib/{hnx,homelabnext}*` are unreadable and
+  `/usr/local/libexec` is empty (a mount namespace of the run's own; the host is not changed); where the host lacks
+  `docker` or `podman`, a stand-in that fails takes its place. The run prints what it hid. `make precheck` runs no role
+  test: run the ones you touched with `tools/ci-local --exec -- python -m pytest tests/roles/test_<name>.py`.
+  Not hidden: your home directory, and other software the host has and a runner does not.
 * A time budget is wall-clock. A host slower or busier than a CI runner can overrun a budget CI keeps, and a
   faster one can keep a budget CI overruns; the output names the tightest suites (`tightest budgets`) so a
   figure near 100 % is visible before CI sees it. `HNX_SUITE_BUDGET_SCALE` is passed through to the

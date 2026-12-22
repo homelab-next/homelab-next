@@ -34,6 +34,8 @@ products:
   - {name: vllm, why: an inference server product}
   - {name: agentmetry, why: the agent telemetry product}
 allow:
+  - path: "modules/prometheus/roles/prometheus/templates/alert-notify.py.j2"
+    reason: "the alert forwarder's never-muted list: it matches the security monitoring by the product names that appear in alert labels (a stopped SIEM or sensor part must still ring), so the names are its data; the role, its variables and every other file of the module name slots only"
   - path: "homelabnext/autodecide/hardnever.py"
     reason: "the auto-decide evaluator's hard never-automatic list: it matches the sign-in, host-access and network products by the names that appear in proposal text (the operator's lock-out list), so the names are its data; the policy file, schema, docs and every other file of the package name slots only"
   - path: "conformance/versions/*.json"

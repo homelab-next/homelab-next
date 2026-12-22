@@ -121,6 +121,8 @@ names a real host, address, VM id or secret value; those live only in the privat
   resolve (`prometheus_heartbeat_allow_unresolved: true` accepts that). A failing alert post skips
   that run's heartbeat on purpose (the notify path is broken, so the watch's silence is the signal); `prometheus_heartbeat_topic: ""`
   turns the heartbeat off, and with it any outside monitor.
+- **Muted alerts** ([below](#muted-alerts-planned-work)): a host, instance or service can be muted for up to an hour
+  before planned work; security alerts and the `Watchdog` cannot.
 - **Alert routes** (`prometheus_alert_routes`, default `[]`; see "Alert routes" below): additive
   per-route topics, priorities and an optional content-free webhook, beside the one alert topic.
 - **A boot unit** (`prometheus_boot_unit`, default true; `compose_app_boot_unit`): a oneshot
@@ -219,6 +221,55 @@ prometheus_alert_hold_textfile_dir: /var/lib/homelabnext-textfile  # optional, f
   without `hold`, or the events.
 - With `prometheus_alert_hold_textfile_dir` set to the host exporter's textfile directory on this
   guest, the gauge `hnx_alerts_held` says how many are held right now.
+
+## Muted alerts (planned work)
+
+A planned stop should not page. A **mute** names one host, instance or service, a reason, who asked, and an end at most
+60 minutes ahead. Set it on the metrics guest before the stop:
+
+```bash
+sudo /usr/local/libexec/homelabnext/prometheus-alert-notify --mute guest-a service:scanner --minutes 30 \
+  --reason "planned stop" --who operator
+sudo /usr/local/libexec/homelabnext/prometheus-alert-notify --mutes               # what is muted
+sudo /usr/local/libexec/homelabnext/prometheus-alert-notify --unmute guest-a service:scanner   # before the end
+```
+
+From the deploy seat, one line that the stop can be chained to (the remote shell splits the words again, so
+quote a reason with spaces twice):
+
+```bash
+ssh "ansible@$METRICS_GUEST" sudo -n /usr/local/libexec/homelabnext/prometheus-alert-notify \
+  --mute guest-a service:scanner --minutes 30 --reason "'planned stop'" --who deploy-seat && ./stop-then.sh ...
+```
+
+- **A target** is one of two things, and one call takes several, each named (a planned stop needs the host and
+  the service that is probed there): a host or instance, compared exactly with an alert's `host` label, its
+  `instance` label or the instance without its port; or `service:<name>`, compared exactly with the `service`
+  label and with nothing else (a probe's `ProbeDown` names no machine, only its service). No patterns and no
+  lists: empty, `*`, `service:*` and anything like `host-.*` are refused, and one refused target refuses the
+  whole call. An alert that names the guest only in another label (the hypervisor's view of a guest) is not
+  muted by the guest's name.
+- **A muted alert is recorded and not paged.** It is listed in `<state dir>/planned-state.json` and by
+  `--mutes`, announced once on the alert topic as `planned work on <lab>` at priority 1 (the minimum), and
+  counted in later messages. No post, no alert route, no webhook and no alert event carries it. With
+  `prometheus_alert_hold_textfile_dir` set, `hnx_alerts_muted` counts them.
+- **After the end** an alert that still fires is posted as new, also one that was posted before the mute. A
+  held alert keeps its clock: it is posted when its hold has run out, counted from its start. One that was
+  posted before the mute and ends during it is posted as resolved.
+- **Never muted:** the `Watchdog` (the heartbeat goes on as before) and the security alerts: `Siem*`,
+  `LogPipeline*`, `NetworkSensor*` and `Security*` rules, any alert with the label `category: security` or
+  `security: "true"`, any host whose `role` is `siem` or `sensor`, and any alert with a label value that
+  names `wazuh`, `siem`, `suricata`, `zeek`, `velociraptor`, `auditd`, `crowdsec`, `vector`,
+  `alert-intake`, `alert-webhook`, `network-sensor`, `log-pipeline`, `audit-trail`, `agent-audit` or `endpoint-forensics` (`-` or `_`). The
+  rules carry no security label of their own, so this list errs towards ringing. The list is in the
+  script; no setting changes it.
+- **The file** is `<state dir>/mutes.json` (`{"mutes": [{"target", "reason", "who", "since", "until"}]}`, times
+  as `2026-01-01T12:00:00Z`). One entry that is not valid, an end over 60 minutes after its start, a start in
+  the future (over 5 seconds) or an unreadable file mutes **nothing**: the run exits 2, messages say
+  `The mute file is broken`, and `hnx_alert_mute_file_ok` is 0. `--mute` then keeps the broken file as
+  `mutes.json.broken` and writes a new one.
+- A mute counts from the forwarder's next run (within a minute). It only stops the forwarder's posts: the
+  metrics service still shows the alert, and a watcher that posts by itself is not touched.
 
 ## Alert events
 

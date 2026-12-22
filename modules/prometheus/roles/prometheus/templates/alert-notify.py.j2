@@ -6,13 +6,13 @@
 #   purpose: Post to the notify service when the set of firing alerts of the metrics service changes, and when the metrics service itself cannot be asked.
 #   owner: platform
 #   trigger: [timer:prometheus/alerts, role:prometheus]
-#   inputs: the metrics service's /api/v1/alerts on this host; the previous state files (and, with prometheus_alert_hold, how long each held alert has fired); each alert route's webhook token file; the event intake's token file (only when prometheus_event_intake_url is set); --test (post one channel-test message to the alert topic and to each route's topic; no event); --self-test-storm (render a 60-alert storm, post nothing)
-#   outputs: the state files and the last send's outcome (owner-only), with prometheus_alert_hold_textfile_dir the held count as a node-exporter textfile and, on a change of the firing set, one alert to the notify service (ntfy, publish token); for each alert route, on a change of the set it matches, one alert to its topic at its priority, and while that set is not empty a content-free POST to its webhook at most every webhook_every_minutes; and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes); and, only when prometheus_event_intake_url is set, one homelabnext.ops.alert.firing event per firing episode of an alert not on the ignore list to the event intake (names and the start time only, never alert text)
+#   inputs: the metrics service's /api/v1/alerts on this host; the previous state files (and, with prometheus_alert_hold, how long each held alert has fired); each alert route's webhook token file; the event intake's token file (only when prometheus_event_intake_url is set); the mute file (planned work); --mute, --unmute and --mutes (write and list the mute file); --test (post one channel-test message to the alert topic and to each route's topic; no event); --self-test-storm (render a 60-alert storm, post nothing)
+#   outputs: the state files and the last send's outcome (owner-only); for muted alerts, which are recorded and not paged, one minimum-priority "planned work" message when the set grows; with prometheus_alert_hold_textfile_dir the held and muted counts as node-exporter textfiles and, on a change of the firing set, one alert to the notify service (ntfy, publish token); for each alert route, on a change of the set it matches, one alert to its topic at its priority, and while that set is not empty a content-free POST to its webhook at most every webhook_every_minutes; and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes); and, only when prometheus_event_intake_url is set, one homelabnext.ops.alert.firing event per firing episode of an alert not on the ignore list to the event intake (names and the start time only, never alert text)
 #   installs_to: /usr/local/libexec/homelabnext/prometheus-alert-notify
 #   exit:
 #     "0": checked (and alerted, if the firing set changed)
-#     "1": the metrics service could not be asked (alerted once after the configured number of minutes) (or, with --test, the channel did not deliver; or, with --self-test-storm, a storm's message would not fit the receiver)
-#     "2": the alert, a route's alert or webhook call, the heartbeat or an alert event could not be sent; it stays owed to the next run
+#     "1": the metrics service could not be asked (alerted once after the configured number of minutes) (or, with --test, the channel did not deliver; or, with --self-test-storm, a storm's message would not fit the receiver; or, with --mute or --unmute, it was refused and nothing was written)
+#     "2": the alert, a route's alert or webhook call, the heartbeat or an alert event could not be sent; it stays owed to the next run; or the mute file is broken and nothing is muted
 """Managed by homelabnext (role prometheus); local changes are overwritten.  The metrics service
 evaluates the alert rules; this posts what fires.  State-diffed, as every alerting control here:
 a message goes out only when the SET of firing alerts differs from the set last posted (new ones
@@ -27,6 +27,13 @@ until they have fired for the time their entry names; one that ends before that 
 A route with `hold` keeps them out of its own post too; every other route, every webhook and the
 events see each alert at once.  Every doubt posts at once (an entry that does not compile, a hold
 state that cannot be read or written, a clock that stepped).
+
+Muted alerts (planned work): an entry of the mute file (`--mute`) names one host, instance or
+service, a reason, who, and an end at most MUTE_MAX ahead.  While it runs, a matching alert is recorded and
+announced once at minimum priority, and nothing else posts it: not the alert topic, no route, no
+webhook, no event.  After the end it is posted as new if it still fires.  The Watchdog and the
+security alerts (`is_security`) are never muted, the heartbeat is untouched, and a mute file that
+is not wholly valid mutes nothing and fails the run.
 
 Alert routes (prometheus_alert_routes) are additive, the role-level equivalent of an Alertmanager
 receiver: each route picks the firing alerts it matches (alertname in `alertname_in`, OR every
@@ -48,6 +55,7 @@ its own; a post that failed stays owed to the next run, a 409 is recorded and no
 failure here never stops or delays the posts above."""
 
 import calendar
+import fcntl
 import hashlib
 import json
 import os
@@ -110,6 +118,23 @@ HOLD_STATE = os.path.join(STATE_DIR, "hold-state.json")
 SEND_STATUS = os.path.join(STATE_DIR, "send-status.json")
 HEARTBEAT = os.path.join(STATE_DIR, "heartbeat.json")
 EVENTS = os.path.join(STATE_DIR, "events-state.json")
+MUTES = os.path.join(STATE_DIR, "mutes.json")  # the mute file: {"mutes": [{target, reason, who, since, until}]}
+PLANNED = os.path.join(STATE_DIR, "planned-state.json")  # the muted alerts now firing
+MUTE_MAX = 3600  # seconds: no mute is longer, and none is written further ahead
+MUTE_SLACK = 5  # seconds a mute's start may lie ahead of now
+MUTE_KEYS = {"target", "reason", "who", "since", "until"}
+MUTE_FILE_MAX = 65536  # bytes
+# one exact host or instance, or service:<name>: no space and no pattern sign, so nothing can mean "everything"
+MUTE_TARGET = re.compile(r"(?=.*[A-Za-z0-9])[A-Za-z0-9\[][A-Za-z0-9_.:/\[\]-]{0,199}")
+SERVICE_PREFIX = "service:"  # such a target is compared with the `service` label, and with nothing else
+MUTE_SERVICE = re.compile(r"(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
+# the security alerts, which no mute touches: the rules that watch the security monitoring (SIEM, log
+# delivery, network sensor), anything a rule marks as security, a host whose role is one of those, and
+# anything with a label value that names a part of that monitoring (a stopped SIEM guest may show only
+# as TargetDown)
+SECURITY_ALERTNAME = re.compile(r"Siem|LogPipeline|NetworkSensor|Security")
+SECURITY_PART = re.compile(r"wazuh|siem|suricata|zeek|velociraptor|auditd|crowdsec|vector|alert[-_](intake|webhook)|network[-_]sensor|log[-_]pipeline|audit[-_]trail|agent[-_]audit|endpoint[-_]forensics", re.IGNORECASE)
+SECURITY_ROLES = ("siem", "sensor")
 WATCHDOG = "Watchdog"  # the always-firing rule: its presence proves the rules are loaded and evaluated
 SAFE = re.compile(r"[^A-Za-z0-9.+_:/ %~=,()-]")
 CRITICAL = 4  # the priority of a message that names a critical alert
@@ -325,7 +350,14 @@ def load_state():
     if not isinstance(alerted, dict):
         alerted = {}
     misses = prev.get("misses", 0)
-    return alerted, misses if isinstance(misses, int) else 0, prev.get("unreachable_posted") is True
+    parked = prev.get("parked", {})  # posted before a mute, and not yet settled after it
+    return (alerted, misses if isinstance(misses, int) else 0, prev.get("unreachable_posted") is True,
+            parked if isinstance(parked, dict) else {})
+
+
+def save_state(alerted, misses, unreachable_posted, parked):
+    write_private(STATE, {"alerted": alerted, "misses": misses, "unreachable_posted": unreachable_posted,
+                          **({"parked": parked} if parked else {})})
 
 
 def utc_minute(epoch):
@@ -360,6 +392,227 @@ def read_hold_state():
     if not all(isinstance(n, (int, float)) and 0 <= n < 1e11 for n in numbers):
         raise ValueError("a time in it is not one")
     return dict(seen.items()), dict(gone.items()), set(released), at
+
+
+def mute_time(text):
+    if not isinstance(text, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", text):
+        raise ValueError("a time is not YYYY-MM-DDTHH:MM:SSZ")
+    return calendar.timegm(time.strptime(text, "%Y-%m-%dT%H:%M:%SZ"))
+
+
+def mute_target(target):
+    if not isinstance(target, str) or not MUTE_TARGET.fullmatch(target):
+        return False
+    return not target.startswith(SERVICE_PREFIX) or bool(MUTE_SERVICE.fullmatch(target[len(SERVICE_PREFIX):]))
+
+
+def mute_line(text, limit):
+    if not isinstance(text, str) or not text.strip() or len(text) > limit or not text.isprintable():
+        raise ValueError(f"a reason or a name is empty, over {limit} characters or not printable")
+    return text
+
+
+def check_mute(entry, now):
+    """The entry's end as epoch seconds; ValueError on anything that is not a valid mute."""
+    if not isinstance(entry, dict) or set(entry) != MUTE_KEYS:
+        raise ValueError(f"an entry does not have exactly the keys {', '.join(sorted(MUTE_KEYS))}")
+    if not mute_target(entry["target"]):
+        raise ValueError("a target is not one host, instance or service:<name> (empty, \"*\" and patterns are refused)")
+    mute_line(entry["reason"], 200)
+    mute_line(entry["who"], 64)
+    since, until = mute_time(entry["since"]), mute_time(entry["until"])
+    if since > now + MUTE_SLACK:
+        raise ValueError("an entry starts in the future")
+    if not 0 < until - since <= MUTE_MAX:
+        raise ValueError(f"an entry ends over {MUTE_MAX // 60} minutes after it starts, or not after it")
+    return until
+
+
+def read_mutes(now):
+    """The entries still running.  No file is no mute; a file that is not wholly valid raises, so one
+    bad entry never leaves the others in force unseen."""
+    try:
+        if not os.path.isfile(MUTES):
+            os.lstat(MUTES)  # absent: FileNotFoundError
+            raise ValueError("it is not a regular file")
+        with open(MUTES, "rb") as fh:
+            raw = fh.read(MUTE_FILE_MAX + 1)
+    except FileNotFoundError:
+        return []
+    if len(raw) > MUTE_FILE_MAX:
+        raise ValueError("it is too large")
+    doc = json.loads(raw.decode("utf-8"))
+    if not isinstance(doc, dict) or set(doc) != {"mutes"} or not isinstance(doc["mutes"], list):
+        raise ValueError('it is not {"mutes": [...]}')
+    return [entry for entry in doc["mutes"] if check_mute(entry, now) > now]
+
+
+def is_security(labels):
+    if SECURITY_ALERTNAME.match(labels.get("alertname", "")):
+        return True
+    if labels.get("category", "").lower() == "security" or labels.get("security", "").lower() in ("true", "yes", "1"):
+        return True
+    if labels.get("role", "").lower() in SECURITY_ROLES:
+        return True
+    return any(SECURITY_PART.search(value) for value in labels.values())
+
+
+def mute_names(labels):
+    """What a mute's target may name: the host label, the instance, the instance without its port, and
+    service:<the service label>."""
+    instance = labels.get("instance", "")
+    names = {labels.get("host", ""), instance, re.sub(r":[0-9]{1,5}\Z", "", instance)}
+    names = {name for name in names if name and not name.startswith(SERVICE_PREFIX)}
+    service = labels.get("service", "")
+    return names | ({SERVICE_PREFIX + service} if service else set())
+
+
+def muted_alerts(labelled, now):
+    """({key: entry} for the firing alerts that are muted, False when the mute file is broken).  Any
+    doubt mutes nothing."""
+    try:
+        entries = read_mutes(now)
+        muted = {}
+        for key, labels in labelled.items():
+            if is_security(labels):
+                continue
+            names = mute_names(labels)
+            fits = [e for e in entries if e["target"] in names]
+            if fits:
+                muted[key] = max(fits, key=lambda e: e["until"])
+        return muted, True
+    except Exception as exc:
+        print(f"mute file {MUTES} is broken, NOTHING is muted ({type(exc).__name__}: {clean(exc)})", file=sys.stderr)
+        return {}, False
+
+
+def park(alerted, muted, parked, firing):
+    """Take the muted alerts out of `alerted` (so one still firing after the mute is posted as new) and
+    return {key: text} of those that had been posted.  One of them that ends while muted goes back
+    into `alerted`, so that it is posted as resolved."""
+    out = {}
+    for key in muted:
+        if key in alerted:
+            out[key] = alerted.pop(key)
+        elif key in parked:
+            out[key] = parked[key]
+    for key, text in parked.items():
+        if key not in firing:
+            alerted[key] = text
+    return out
+
+
+def unsettled(alerted, parked, posted):
+    """(alerted, parked) after a post that failed: what was parked stays parked and is not taken as
+    posted, so it is still paged, or posted as resolved, by a later run."""
+    return {k: v for k, v in alerted.items() if k not in parked}, {**parked, **posted}
+
+
+def load_planned():
+    try:
+        with open(PLANNED, encoding="utf-8") as fh:
+            doc = json.load(fh)["muted"]
+        return {k: v for k, v in doc.items() if isinstance(v, dict)}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return {}
+
+
+def planned_text(key, firing, entry):
+    return f"PLANNED WORK {firing[key][1]} (muted until {entry['until']} by {clean(entry['who'], 64)}: {clean(entry['reason'], 200)})"
+
+
+def record_planned(firing, muted, prev):
+    """The record of the muted alerts, and one minimum-priority message to TOPIC when the set grows
+    (or a mute is replaced).  Returns 0, or 2 when the message or the record could not be written."""
+    records = {k: {"summary": firing[k][1], "who": e["who"], "reason": e["reason"], "until": e["until"],
+                   "announced": prev.get(k, {}).get("announced") == e["until"] and e["until"]}
+               for k, e in muted.items()}
+    rc = 0
+    if any(not r["announced"] for r in records.values()):
+        title = f"planned work on {LAB}: {len(muted)} alert(s) muted"
+        items = [("new", planned_text(k, firing, muted[k])) for k in sorted(muted)]
+        try:
+            send(title, fit(items, BODY_MAX), 1)
+            for r in records.values():
+                r["announced"] = r["until"]
+        except Exception as exc:  # owed: tried again on the next run
+            print(f"planned work not announced: {describe(exc)}", file=sys.stderr)
+            rc = 2
+    try:
+        if records or prev:
+            write_private(PLANNED, {"muted": records})
+    except OSError as exc:
+        print(f"planned work not recorded: {type(exc).__name__}", file=sys.stderr)
+        rc = 2
+    return rc
+
+
+def write_mute_gauge(count, ok):
+    if not HOLD_TEXTFILE_DIR:
+        return
+    write_textfile("hnx_alert_mute.prom",
+                   "# HELP hnx_alerts_muted Alerts firing but muted as planned work.\n"
+                   f"# TYPE hnx_alerts_muted gauge\nhnx_alerts_muted {count}\n"
+                   "# HELP hnx_alert_mute_file_ok 0 when the mute file is broken (nothing is muted).\n"
+                   f"# TYPE hnx_alert_mute_file_ok gauge\nhnx_alert_mute_file_ok {int(ok)}\n", "muted count")
+
+
+def mute_command(argv):
+    """`--mute TARGET... --minutes N --reason TEXT --who NAME`, `--unmute TARGET...`, `--mutes`.  Exit
+    0, or 1 with why when it is refused (nothing is written then, for any of the targets)."""
+    now = int(time.time())
+
+    def stamp(epoch):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+    usage = "usage: --mute TARGET... --minutes N --reason TEXT --who NAME | --unmute TARGET... | --mutes"
+    try:
+        if argv == ["--mutes"]:
+            for e in read_mutes(now):
+                print(f"{e['target']} until {e['until']} by {e['who']}: {e['reason']}")
+            for key, r in sorted(load_planned().items()):
+                print(f"  muted now: {r.get('summary', key)}")
+            return 0
+        verb = argv[0]
+        end = next((i for i in range(1, len(argv)) if argv[i].startswith("--")), len(argv))
+        targets, rest = list(dict.fromkeys(argv[1:end])), argv[end:]
+        options = {rest[i]: rest[i + 1] for i in range(0, len(rest) - 1, 2)}
+        wanted = {"--minutes", "--reason", "--who"} if verb == "--mute" else set()
+        if verb not in ("--mute", "--unmute") or set(options) != wanted or len(rest) != 2 * len(wanted):
+            raise ValueError(usage)
+        if not targets or not all(mute_target(t) for t in targets):
+            raise ValueError("each target must be one host, instance or service:<name> (empty, \"*\" and patterns are refused)")
+        new = []
+        if verb == "--mute":
+            minutes = options["--minutes"]
+            if not re.fullmatch(r"[1-9][0-9]{0,3}", minutes) or int(minutes) * 60 > MUTE_MAX:
+                raise ValueError(f"--minutes is 1 to {MUTE_MAX // 60}: every mute has an end")
+            new = [{"target": target, "reason": options["--reason"], "who": options["--who"],
+                    "since": stamp(now), "until": stamp(now + int(minutes) * 60)} for target in targets]
+            for entry in new:
+                check_mute(entry, now)
+        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+        with open(MUTES + ".lock", "a", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                entries = read_mutes(now)
+            except Exception as exc:  # it mutes nothing as it is: keep it aside and start afresh
+                print(f"the mute file was broken ({clean(exc)}); kept as {MUTES}.broken", file=sys.stderr)
+                os.replace(MUTES, MUTES + ".broken")
+                entries = []
+            found = {e["target"] for e in entries}
+            write_private(MUTES, {"mutes": [e for e in entries if e["target"] not in targets] + new})
+    except (OSError, ValueError) as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 1
+    for target in targets:
+        if new:
+            print(f"muted {target} until {new[0]['until']} (from the forwarder's next run); security alerts and the Watchdog still page")
+            if SECURITY_PART.search(target):
+                print(f"note: {target} names security monitoring, so its alerts still page", file=sys.stderr)
+        else:
+            print(f"unmuted {target}" if target in found else f"no running mute for {target}")
+    return 0
 
 
 def held_alerts(firing, labelled, active, alerted, watchdog, now):
@@ -420,15 +673,20 @@ def write_held_gauge(count):
     """The held count for the host exporter's textfile collector.  A failure is logged, no more."""
     if not HOLD_TEXTFILE_DIR:
         return
-    path = os.path.join(HOLD_TEXTFILE_DIR, "hnx_alert_forwarder.prom")
+    write_textfile("hnx_alert_forwarder.prom",
+                   "# HELP hnx_alerts_held Alerts firing but held back from the alert topic.\n"
+                   f"# TYPE hnx_alerts_held gauge\nhnx_alerts_held {count}\n", "held count")
+
+
+def write_textfile(name, text, what):
+    path = os.path.join(HOLD_TEXTFILE_DIR, name)
     try:
         with open(path + ".tmp", "w", encoding="utf-8") as fh:
-            fh.write("# HELP hnx_alerts_held Alerts firing but held back from the alert topic.\n"
-                     f"# TYPE hnx_alerts_held gauge\nhnx_alerts_held {count}\n")
+            fh.write(text)
         os.chmod(path + ".tmp", 0o644)  # the exporter runs as its own user
         os.replace(path + ".tmp", path)
     except OSError as exc:
-        print(f"held count not written: {type(exc).__name__}", file=sys.stderr)
+        print(f"{what} not written: {type(exc).__name__}", file=sys.stderr)
 
 
 def fit(items, limit):
@@ -463,8 +721,9 @@ def fit(items, limit):
     return text.encode("utf-8")[:limit].decode("utf-8", "ignore")
 
 
-def message(firing, alerted, recovered, since=None, waiting=0):
-    """`since`: the start of each alert that was held back until now; `waiting`: how many still are."""
+def message(firing, alerted, recovered, since=None, waiting=0, planned=0, mute_ok=True):
+    """`since`: the start of each alert that was held back until now; `waiting`: how many still are;
+    `planned`: how many are muted; `mute_ok`: False when the mute file is broken."""
     since = since or {}
     new = sorted(set(firing) - set(alerted))
     new.sort(key=lambda k: firing[k][0] != "critical")  # critical first (stable: still by key)
@@ -479,6 +738,10 @@ def message(firing, alerted, recovered, since=None, waiting=0):
     items = []
     if recovered:
         items.append(("head", "The metrics service answers again."))
+    if not mute_ok:
+        items.append(("head", "The mute file is broken: nothing is muted."))
+    if planned:
+        items.append(("head", f"Planned work: {planned} alert(s) muted, still firing."))
     if waiting and not firing:
         items.append(("head", f"{waiting} held alert(s) still firing, not posted yet."))
     items += [("new", f"FIRING {firing[k][1]}" + (f" (firing since {utc_minute(since[k])}, held back until now)" if k in since else "")) for k in new]
@@ -506,7 +769,7 @@ def route_matcher(route):
     return matches
 
 
-def route_message(route, firing, alerted, waiting=0):
+def route_message(route, firing, alerted, waiting=0, planned=0):
     """A STABLE title (LL-208: a count in a title makes every change look like a new incident to
     whatever groups by title; the counts are the body's last line), the body and the priority.
     `waiting`: how many of the route's alerts are held back."""
@@ -518,6 +781,7 @@ def route_message(route, firing, alerted, waiting=0):
         title, priority = f"{route['name']} alerts cleared on {LAB}", CLEARED_PRIORITY
     counts = f"firing now: {len(firing)}, new: {len(new)}, resolved: {len(gone)}"
     counts += f", held back: {waiting}" if waiting else ""
+    counts += f", muted as planned work: {planned}" if planned else ""
     items = [("head", f"{waiting} held alert(s) still firing, not posted yet.")] if waiting and not firing else []
     items += [("new", f"FIRING {firing[k]}") for k in new]
     items += [("gone", f"RESOLVED {alerted[k]}") for k in gone]
@@ -539,11 +803,12 @@ def call_webhook(route):
             raise ValueError(f"the webhook answered HTTP {resp.status}")
 
 
-def run_route(route, firing, labelled, held, now):
+def run_route(route, firing, labelled, held, muted, now):
     """One route: post its topic when the set it matches changed (a failed post stays owed), and
     call its webhook while that set is not empty, at most every `webhook_every`.  A route with
     `hold` leaves the held alerts out of its post, except one it has already posted; the webhook is
-    never held.  Returns 0, or 2 when something could not be sent (owed to the next run)."""
+    never held.  A muted alert is neither posted nor a reason to call the webhook.  Returns 0, or 2
+    when something could not be sent (owed to the next run)."""
     path = os.path.join(STATE_DIR, f"route-{route['name']}.json")
     try:
         with open(path, encoding="utf-8") as fh:
@@ -561,17 +826,21 @@ def run_route(route, firing, labelled, held, now):
     except re.error as exc:
         print(f"route {route['name']}: a label_regex does not compile ({exc})", file=sys.stderr)
         return 2
-    mine = {k: firing[k][1] for k in firing if matches(labelled.get(k, {}))}
-    shown = {k: v for k, v in mine.items() if k in alerted or not (route["hold"] and k in held)}
+    parked = prev.get("planned") if isinstance(prev.get("planned"), dict) else {}
+    posted = park(alerted, muted, parked, firing)
+    everything = {k: firing[k][1] for k in firing if matches(labelled.get(k, {}))}
+    mine = {k: v for k, v in everything.items() if k not in muted}
+    shown = {k: v for k, v in mine.items() if k in alerted or k in parked or not (route["hold"] and k in held)}
     rc = 0
     if set(shown) != set(alerted):
-        title, body, priority = route_message(route, shown, alerted, len(mine) - len(shown))
+        title, body, priority = route_message(route, shown, alerted, len(mine) - len(shown), len(everything) - len(mine))
         try:
             send(title, body, priority, topic=route["topic"], tags=f"homelabnext,prometheus,{route['name']}")
             alerted = shown
         except Exception as exc:  # the route's alert stays owed
             print(f"route {route['name']}: alert not sent: {describe(exc)}", file=sys.stderr)
             rc = 2
+            alerted, posted = unsettled(alerted, parked, posted)
     if mine and route["webhook_url"] and now - webhook_at >= route["webhook_every"] - 10:
         try:
             call_webhook(route)
@@ -579,14 +848,14 @@ def run_route(route, firing, labelled, held, now):
         except Exception as exc:  # owed: tried again on the next run
             print(f"route {route['name']}: webhook not called: {describe(exc, 'the webhook')}", file=sys.stderr)
             rc = 2
-    write_private(path, {"alerted": alerted, "webhook_at": webhook_at})
+    write_private(path, {"alerted": alerted, "webhook_at": webhook_at, **({"planned": posted} if posted else {})})
     return rc
 
 
-def run_routes(firing, labelled, held):
+def run_routes(firing, labelled, held, muted):
     """Every alert route, each on its own state; 0, or 2 when one owes a post or a call."""
     now = time.time()
-    return max([run_route(route, firing, labelled, held, now) for route in ROUTES], default=0)
+    return max([run_route(route, firing, labelled, held, muted, now) for route in ROUTES], default=0)
 
 
 def ignored(name):
@@ -641,12 +910,12 @@ def post_event(event):
     return status
 
 
-def run_events(firing, labelled, active):
+def run_events(firing, labelled, active, muted=()):
     """One event per firing episode (an alert's key and its start) that is not ignored and was not
     accepted before; at most EVENT_MAX posts per run, oldest first.  Returns 0, or 2 when an event
     is owed (a post failed: the next run tries it again).  The state keeps only episodes still
     firing, each as accepted, conflict (a 409: recorded, never retried) or skipped (not in the
-    strict forms: logged once)."""
+    strict forms: logged once).  A muted alert posts none; one still firing after the mute does."""
     if not EVENT_URL:
         return 0
     try:
@@ -665,7 +934,7 @@ def run_events(firing, labelled, active):
     state = {eid: held[eid] for eid in episodes if held.get(eid) in ("accepted", "conflict", "skipped")}
     rc, posted = 0, 0
     for eid, (_at, key, event, why) in sorted(episodes.items(), key=lambda kv: (kv[1][0], kv[1][1])):
-        if eid in state:
+        if eid in state or key in muted:
             continue
         if event is None:
             print(f"alert event skipped: {clean(key.split('|')[0], 64)} {why}", file=sys.stderr)
@@ -690,11 +959,13 @@ def run_events(firing, labelled, active):
 
 
 def main():
+    if sys.argv[1:2] and sys.argv[1] in ("--mute", "--unmute", "--mutes"):
+        return mute_command(sys.argv[1:])
     if "--test" in sys.argv[1:]:
         return run_test()
     if "--self-test-storm" in sys.argv[1:]:
         return run_self_test_storm()
-    alerted, misses, unreachable_posted = load_state()
+    alerted, misses, unreachable_posted, parked = load_state()
     rc = 0
     try:
         firing, watchdog, labelled, active = firing_alerts()
@@ -708,39 +979,47 @@ def main():
             except Exception as sent:
                 print(f"alert not sent: {describe(sent)}", file=sys.stderr)
                 rc = 2
-        write_private(STATE, {"alerted": alerted, "misses": misses, "unreachable_posted": unreachable_posted})
+        save_state(alerted, misses, unreachable_posted, parked)
         return rc or 1
     recovered = unreachable_posted
-    try:
-        held, since, hold_rc = held_alerts(firing, labelled, active, alerted, watchdog, time.time())
+    muted, mute_ok = muted_alerts(labelled, time.time())
+    planned = load_planned()
+    try:  # an alert posted before its mute is not held again after it
+        held, since, hold_rc = held_alerts(firing, labelled, active, {**parked, **alerted}, watchdog, time.time())
     except Exception as exc:  # whatever went wrong, the alert is posted
         print(f"alert hold failed ({type(exc).__name__}); nothing is held", file=sys.stderr)
         held, since, hold_rc = set(), {}, 2
+    posted = park(alerted, muted, parked, firing)
+    held -= set(muted)
+    mute_rc = record_planned(firing, muted, planned)
     write_held_gauge(len(held))
-    shown = {k: v for k, v in firing.items() if k not in held}
+    write_mute_gauge(len(muted), mute_ok)
+    shown = {k: v for k, v in firing.items() if k not in held and k not in muted}
     summaries = {k: v[1] for k, v in shown.items()}
     if set(shown) != set(alerted) or recovered:
-        title, body, priority = message(shown, alerted, recovered, since, len(held))
+        title, body, priority = message(shown, alerted, recovered, since, len(held), len(muted), mute_ok)
         try:
             send(title, body, priority)
             alerted, unreachable_posted = summaries, False
         except Exception as exc:  # the alert stays owed
             print(f"alert not sent: {describe(exc)}", file=sys.stderr)
             rc = 2
-    write_private(STATE, {"alerted": alerted, "misses": 0, "unreachable_posted": unreachable_posted})
+            alerted, posted = unsettled(alerted, parked, posted)
+    save_state(alerted, 0, unreachable_posted, posted)
     # the routes are additive: they run whatever the main post did, and never change it, and they
     # get every firing alert and, for those with `hold`, which of them are held back
-    routes_rc = run_routes(firing, labelled, held)
+    routes_rc = run_routes(firing, labelled, held, muted)
     # a failing alert post (rc 2) skips the heartbeat on purpose: the notify path is broken, so the
     # heartbeat could not be delivered either, and the watch's silence is then the honest signal
     heartbeat_rc = 0 if rc else heartbeat(watchdog)
     # the alert events come last and cannot raise: a failure of theirs delays and stops nothing above
     try:
-        events_rc = run_events(firing, labelled, active)
+        events_rc = run_events(firing, labelled, active, muted)
     except Exception as exc:
         print(f"alert events failed: {type(exc).__name__}", file=sys.stderr)
         events_rc = 2
-    return rc or heartbeat_rc or routes_rc or events_rc or hold_rc
+    # a broken mute file, or planned work not announced, fails the run but never stops the heartbeat
+    return rc or heartbeat_rc or routes_rc or events_rc or hold_rc or mute_rc or (0 if mute_ok else 2)
 
 
 if __name__ == "__main__":

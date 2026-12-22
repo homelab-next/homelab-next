@@ -195,6 +195,21 @@ def test_a_line_says_when_where_and_how_often_and_leads_to_its_page(lab):
     assert f"{H.LIST}?source={SOURCE}&item=Odd-sign-in" in hrefs(part)
 
 
+def test_a_row_that_needs_an_eye_says_when_and_where_before_it_is_opened(lab):
+    _event(lab, count=3)
+    row = re.search(r'<details class="row"><summary>.*?</summary>', lab.list(f"source={SOURCE}"))
+    said = text_of(row.group(0))
+    assert "(2h 0m ago), 3 times" in said and PRIVATE[0] in said
+    title = lab.ctx().source_title(SOURCE)
+    assert title not in said  # the page's own title says it
+    lab.rec("invariants", d("X-01", "fail", "no"))
+    mixed = re.findall(r'<span class="rw">(.*?)</span>', lab.list(""))
+    assert any(title in x and PRIVATE[0] in x for x in mixed)
+    # one that is fine keeps its times inside: a list of a hundred stays short
+    lab.rec(SOURCE, *drafts(entry(sev="low", last=iso(lab.clock() - 60), host=PRIVATE[0])))
+    assert 'class="rw"' not in lab.list(f"source={SOURCE}")
+
+
 def test_an_event_is_called_what_the_product_calls_it_not_by_its_id(lab):
     lab.rec(SOURCE, *drafts(entry("Queue is flooded. Check it, now!", text="13 events")))
     for body in (view(page(lab), "modules"), lab.list(f"source={SOURCE}")):
@@ -362,6 +377,10 @@ def test_a_link_into_a_product_must_be_one_a_browser_opens():
         ("pass: a = 40.126 (want max 85)", "40.13 found, at most 85 expected"),
         ("fail: a = 1.2.3 (want eq 0)", "a = 1.2.3 (want eq 0)"),
         ("pass: a.example:443: connected", "it accepts connections"),
+        (
+            "error: [exit 100] cannot measure: the query returned no series (nothing is exporting it)",
+            "not measured: nothing delivers this figure yet, or it has stopped",
+        ),
         ('pass: {"jobs": {}}', "the result stands in the technical text"),
         ('fail: [exit 1] [{"a": 1}, {"b": 2}]', "the result stands in the technical text"),
         ('fail: {"jobs": {"x": "a very long...', "the result stands in the technical text"),

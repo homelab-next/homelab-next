@@ -67,6 +67,7 @@ import yaml
 from homelabnext._yaml import UniqueKeyStrDateLoader
 
 from . import rfi_feed
+from .hud_words import plain_reason
 from .mapping import deciding_line
 from .render import _e, nav_html, shell_html, style_hash
 
@@ -1890,8 +1891,11 @@ def _pillar_rows(
 
 
 def _evidence_line(m: Mapping[str, Any]) -> str:
-    """The line of the evidence that explains the verdict, 120 characters at most."""
-    return deciding_line(_t(m.get("evidence_text"), 4000), _t(m.get("status"), 20))[:120]
+    """The line of the evidence that explains the verdict, in words, 160 characters at most; the
+    query and its raw answer stand under "how it is checked"."""
+    line = deciding_line(_t(m.get("evidence_text"), 4000), _t(m.get("status"), 20))
+    said = plain_reason(line, _t(m.get("id"), 80))
+    return said if len(said) <= 160 else said[:157] + "..."
 
 
 def _remediation_part(m: Mapping[str, Any]) -> list[str]:
@@ -1974,7 +1978,7 @@ def _criterion(m: Mapping[str, Any], pillars: Mapping[str, str]) -> str:
     if statement.rstrip(".") != title:
         out.append(f'<p class="what">{_inline(statement)}</p>')
     if line:
-        out.append(f"<p>Why: <code>{_e(line)}</code></p>")
+        out.append(f"<p>Why: {_e(line)}</p>")
     if status in ("fail", "error") and not m.get("remediation"):
         out.append('<p><span class="bd sev-none">no remediation</span></p>')
     out.append(f'<div class="meta">{_e(_measured(m))} &middot; {_e(_kind_words(m, pillars))}</div>')

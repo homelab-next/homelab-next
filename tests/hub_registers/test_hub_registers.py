@@ -418,10 +418,25 @@ def test_invariants_merge_live_results_and_collapse_the_reds(regs):
     assert "the machine checks last ran on 2026-11-22" in html
     assert "<details open>" not in html  # reds are no longer forced open
     # the evidence's first line is on the card of one that does not hold, not the second line
-    assert "<p>Why: <code>drift=2</code></p>" in html
+    assert "<p>Why: drift=2</p>" in html
     assert html.index("<code>A-02") < html.index("<code>A-03") < html.index("<code>A-01")
     assert "A-02" not in _get(_site(regs), "/invariants", "status=pass").split("</div></div>")[-1]
     assert "A-04" in _get(_site(regs), "/invariants", "pillar=A&status=pass")
+
+
+def test_a_card_gives_its_reason_in_words_and_keeps_the_query_under_how_it_is_checked(regs):
+    path = regs / "invariants.results.json"
+    doc = json.loads(path.read_text())
+    red = doc["results"]["A-02"]
+    red["evidence"] = '[exit 1] count(up{job="x"} == 0) = 3 (want eq 0)'
+    path.write_text(json.dumps(doc))
+    html = _get(_site(regs), "/invariants")
+    assert "<p>Why: 3 found, none expected</p>" in html
+    assert html.index("Why: 3 found") < html.index("how it is checked") < html.index("count(up{")
+    red["evidence"] = "[exit 1] " + "word " * 100
+    path.write_text(json.dumps(doc))
+    why = re.search(r"<p>Why: (.*?)</p>", _get(_site(regs), "/invariants")).group(1)
+    assert len(why) == 160 and why.endswith("...")
 
 
 def _criteria_cards(html):
