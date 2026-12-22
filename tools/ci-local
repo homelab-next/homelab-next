@@ -13,6 +13,8 @@
 #     "0": PASS
 #     "1": FAIL
 #     "3": INCOMPLETE
+#     "4": PASS-HOST
+#     "5": PASS-PARTIAL
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # the interpreter: PY if set, else this checkout's .venv-ci (tools/ci-venv makes it); a hook's shell has no venv on its PATH

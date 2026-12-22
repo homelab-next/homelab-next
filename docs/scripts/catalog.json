@@ -638,15 +638,17 @@
     },
     {
       "exit": {
-        "0": "PASS (or INCOMPLETE with --hook, unless HNX_CI_LOCAL_STRICT is 1)",
+        "0": "PASS; with --hook also INCOMPLETE on host skips only and PASS-HOST (both not with HNX_CI_LOCAL_STRICT=1) and PASS-PARTIAL",
         "1": "FAIL",
-        "3": "INCOMPLETE, a selected job could not run here (SKIPPED-job in the verdict)"
+        "3": "INCOMPLETE, a selected job could not run here (SKIPPED-job in the verdict)",
+        "4": "PASS-HOST, what failed also fails at BASE on this host (HOST-job in the verdict)",
+        "5": "PASS-PARTIAL, a --fast run that left out test files while it could not place a changed path"
       },
       "id": "ci-local",
       "inputs": "--base, --head, the working tree; CI's own selection (tools/test_selection.py and tools/docs_lane.py of the BASE commit); .github/workflows/ci.yml for the shard counts and the required modules",
       "kind": "tool",
       "language": "python",
-      "outputs": "a status line per job, the tail of a failed job's log, logs under build/ci-local/, and the verdict line (PASS, FAIL or INCOMPLETE, the jobs, the seconds)",
+      "outputs": "a status line per job, the tail of a failed job's log, logs under build/ci-local/, the failures that are the host's, and the verdict line (PASS, PASS-PARTIAL, PASS-HOST, FAIL or INCOMPLETE, the jobs, the seconds)",
       "owner": "maintainers",
       "path": "tools/ci_local.py",
       "purpose": "Run, on this host, the CI jobs the pull request's diff selects (precheck, the selected tests with their time budgets, the coverage parts, the key-order rerun, the orchestration conformance) and print one verdict line.",
@@ -659,9 +661,28 @@
     },
     {
       "exit": {
+        "0": "a library; it is loaded into a pytest run and never started itself"
+      },
+      "id": "ci-local-report",
+      "inputs": "HNX_CI_LOCAL_REPORT (a directory)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one <pid>-<n>.json in that directory per pytest session",
+      "owner": "maintainers",
+      "path": "tools/ci_local_report.py",
+      "purpose": "A pytest plugin the pre-push check loads into the runs it starts: which tests failed and why, in a JSON file, and the suite-time table in the log.",
+      "status": "active",
+      "trigger": [
+        "script:ci-local"
+      ]
+    },
+    {
+      "exit": {
         "0": "PASS",
         "1": "FAIL",
-        "3": "INCOMPLETE"
+        "3": "INCOMPLETE",
+        "4": "PASS-HOST",
+        "5": "PASS-PARTIAL"
       },
       "id": "ci-local-run",
       "inputs": "PY and the arguments of tools/ci_local.py",

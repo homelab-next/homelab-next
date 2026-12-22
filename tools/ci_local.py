@@ -7,11 +7,13 @@
 #   owner: maintainers
 #   trigger: [manual, script:ci-local-run, script:ci-venv]
 #   inputs: --base, --head, the working tree; CI's own selection (tools/test_selection.py and tools/docs_lane.py of the BASE commit); .github/workflows/ci.yml for the shard counts and the required modules
-#   outputs: a status line per job, the tail of a failed job's log, logs under build/ci-local/, and the verdict line (PASS, FAIL or INCOMPLETE, the jobs, the seconds)
+#   outputs: a status line per job, the tail of a failed job's log, logs under build/ci-local/, the failures that are the host's, and the verdict line (PASS, PASS-PARTIAL, PASS-HOST, FAIL or INCOMPLETE, the jobs, the seconds)
 #   exit:
-#     "0": PASS (or INCOMPLETE with --hook, unless HNX_CI_LOCAL_STRICT is 1)
+#     "0": PASS; with --hook also INCOMPLETE on host skips only and PASS-HOST (both not with HNX_CI_LOCAL_STRICT=1) and PASS-PARTIAL
 #     "1": FAIL
 #     "3": INCOMPLETE, a selected job could not run here (SKIPPED-job in the verdict)
+#     "4": PASS-HOST, what failed also fails at BASE on this host (HOST-job in the verdict)
+#     "5": PASS-PARTIAL, a --fast run that left out test files while it could not place a changed path
 """CI-equivalent check before a push: the jobs CI would select for this diff, run here.
 
 CI is no surprise: ``ci.yml`` is in the checkout, and its ``lane`` job decides what a pull request
@@ -32,6 +34,38 @@ tool makes the same two calls, then runs the same commands:
 * ``orchestration-conformance``: the controller built and the conformance suite run strict (three
   runner kinds), when this host has Go and ``pidfd`` (Linux).
 
+``--fast`` (what to run before a push; minutes, not the whole suite) keeps ``precheck``,
+``leak-scan-commits``, ``test`` and ``coverage``, and narrows the last two
+(``tools/test_selection.py``'s ``fast_select``): shared code no longer means everything.  The test
+job runs every suite outside ``tests/roles`` and ``tests/modules`` (the repo-wide guards: CI runs
+them whole on every change).  In ``tests/modules`` it runs the changed test files, the tests of the
+affected roles and modules, and the ones that walk the trees or name no subject.  ``tests/roles``
+is most of the suite's time: there a file that runs a playbook runs only when it changed, reads a
+changed helper, or names a changed role or module itself.  Coverage runs only the parts whose
+tests or units the change touches.  The key-order rerun and the conformance
+suite are left to CI, so a ``--fast`` PASS does not promise CI's.  A changed path that is no role,
+module, test or document (a plugin, ``ansible.cfg``, ``homelabnext/``) leaves test files out
+that may well exercise it: the verdict is then ``PASS-PARTIAL`` and its line says which paths.
+
+**No process is left behind.**  Every child starts in a session of its own with a mark of its
+own in its environment (:data:`MARK`).  When it ends, and when the run is stopped (SIGTERM, SIGINT,
+SIGHUP, an error), every process carrying that mark is ended (TERM, a bounded wait, KILL) before the
+BASE checkout is removed; a detached one inherits the mark (without /proc only the child itself is
+ended).  A process without it is never signalled,
+so one started with a cleaned environment can be left behind.
+
+**A failure that is the host's.**  When ``test``, ``coverage`` or ``keyorder`` fails, the failed
+test files (the failed coverage parts, the over-budget suites) are run again at BASE, on this host,
+in a checkout and venv of its own.  A test is ``HOST`` only when it fails at both with the same
+message through the same traceback frames (file, function, source line) and the change touches none
+of those files.  A test that passes at BASE or is new, a worker crash, and a failure with no
+traceback to compare are ``FAIL``.  A suite over its budget is ``HOST`` only when it is over at BASE
+too and HEAD took at most ``BUDGET_SLACK`` times as long; both times are printed.  A run whose only
+failures are ``HOST`` ends ``PASS-HOST`` (never ``PASS``) and lists them; the hook lets it push (not
+with ``HNX_CI_LOCAL_STRICT=1``).  A coverage part whose tests failed was never held to its floor:
+``INCOMPLETE``, and the hook refuses.  Anything that cannot be compared (a timeout, a failure that
+names no test, a BASE that cannot be run) stays ``FAIL``.
+
 A job this host cannot run is printed ``SKIPPED-<job>`` with the reason, and the verdict is then
 ``INCOMPLETE``, never ``PASS``.  A budget is wall-clock, so a slower or busier host than CI's can
 overrun one that CI keeps: ``HNX_SUITE_BUDGET_SCALE`` (see tests/suite_policy.py) is passed through,
@@ -41,7 +75,7 @@ The wrapped jobs see this host as a runner would (LL-824): PATH without the oper
 folders installed modules leave on a lab seat hidden, a failing stand-in for an engine a runner has and
 this host lacks.  Without ``sudo -n unshare`` none of that happens (``SKIPPED-netns``).
 
-Usage: tools/ci-local [--base REV] [--head REV] [--only a,b] [--skip a,b] [--keep-going]
+Usage: tools/ci-local [--fast] [--base REV] [--head REV] [--only a,b] [--skip a,b] [--keep-going]
                       [--workers N|auto] [--dry-run] [--hook]
        tools/ci-local --exec -- COMMAND ...   (one command, e.g. pytest on the role tests you changed)
 """
@@ -49,20 +83,26 @@ Usage: tools/ci-local [--base REV] [--head REV] [--only a,b] [--skip a,b] [--kee
 from __future__ import annotations
 
 import argparse
+import contextlib
 import glob
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
+#: the pytest plugin that records what failed (beside this file: a BASE checkout may not have it)
+RECORDER = Path(__file__).resolve().with_name("ci_local_report.py")
 JOBS = (
     "precheck",
     "leak-scan-commits",
@@ -84,10 +124,25 @@ PROBE = (
 )
 #: skips that are about the host, not about the change: the hook lets a push through on these only
 HOST_SKIPS = {"orchestration-conformance", "go-tests", "netns"}
+#: what --fast leaves to CI
+NOT_FAST = ("keyorder", "orchestration-conformance")
+#: the jobs whose failure is compared with BASE
+COMPARED = ("test", "coverage", "keyorder")
+#: written to the log of a run that was stopped before its end
+KILLED = "ci-local: the run was killed"
+#: a suite over budget at BASE too is the host's only when HEAD took at most this much longer
+BUDGET_SLACK = 1.25
+#: what report_env adds to PYTEST_ADDOPTS (tools/ci_local_report.py takes it out again)
+OPTION = "-o verbosity_assertions=2 -p ci_local_report"
+EXTRAS = "dev,test,lake,mcp,ansible"
 #: a job's wall-clock limit, as CI's timeout-minutes: a hung job fails instead of holding the push
 TIMEOUTS = {"test": 10800, "keyorder": 7200}
 DEFAULT_TIMEOUT = 3600
-EXIT = {"PASS": 0, "FAIL": 1, "INCOMPLETE": 3}
+EXIT = {"PASS": 0, "FAIL": 1, "INCOMPLETE": 3, "PASS-HOST": 4, "PASS-PARTIAL": 5}
+#: seconds a child's processes get between TERM and KILL
+STOP_GRACE = 10.0
+#: the variable whose words say which of this run's children a process comes from
+MARK = "HNX_CI_LOCAL_PROCESS"
 MARKERS = "not live and not experimental and not static and not perf"
 FLOOR_DESELECT = "tools/tests/test_coverage_floor.py::test_this_repo_meets_the_floor"
 #: the same wrapper CI puts around the suite: loopback only, an unprivileged user, no_new_privs
@@ -125,12 +180,15 @@ class Selection:
     coverage_parts: list[int] = field(default_factory=list)
     docs_only: bool = False
     note: str = ""
+    #: a --fast run's changed paths it cannot place, when it leaves test files out, and how many
+    unplaced: list[str] = field(default_factory=list)
+    unrun: int = 0
 
 
 @dataclass
 class Result:
     job: str
-    status: str  # ok | FAIL | SKIPPED | NOTRUN
+    status: str  # ok | HOST | FAIL | SKIPPED | NOTRUN
     seconds: float = 0.0
     detail: str = ""
     log: Path | None = None
@@ -186,12 +244,18 @@ def full_selection(counts: dict[str, int], note: str) -> Selection:
     )
 
 
-def verdict(results: list[Result], seconds: float) -> str:
-    """``ci-local: PASS|FAIL|INCOMPLETE <jobs> <seconds>s``; a skipped job is never a pass."""
+def verdict(results: list[Result], seconds: float, fast: bool = False, partial: str = "") -> str:
+    """``ci-local: PASS|PASS-PARTIAL|PASS-HOST|FAIL|INCOMPLETE [(fast)] <jobs> <seconds>s``; neither
+    a skipped job, a failure that is the host's nor tests left unrun (``partial``, which ends the
+    line) is ever a ``PASS``."""
     if any(r.status in ("FAIL", "NOTRUN") for r in results):
         word = "FAIL"
     elif any(r.status == "SKIPPED" for r in results):
         word = "INCOMPLETE"
+    elif any(r.status == "HOST" for r in results):
+        word = "PASS-HOST"
+    elif partial:
+        word = "PASS-PARTIAL"
     else:
         word = "PASS"
     parts = []
@@ -200,11 +264,23 @@ def verdict(results: list[Result], seconds: float) -> str:
             parts.append(r.job)
         elif r.status == "FAIL":
             parts.append(f"FAIL-{r.job}")
-        elif r.status == "SKIPPED":
-            parts.append(f"SKIPPED-{r.job}")
+        elif r.status in ("SKIPPED", "HOST"):
+            parts.append(f"{r.status}-{r.job}")
         else:
             parts.append(f"NOTRUN-{r.job}")
-    return f"ci-local: {word} {' '.join(parts) or '-'} {seconds:.0f}s"
+    mode = " (fast)" if fast else ""
+    tail_note = f"; {partial}" if partial else ""
+    return f"ci-local: {word}{mode} {' '.join(parts) or '-'} {seconds:.0f}s{tail_note}"
+
+
+def partial_note(sel: Selection, shown: int = 4) -> str:
+    """The end of the verdict line of a fast run that left test files out, or ""."""
+    if not sel.unplaced:
+        return ""
+    names = ", ".join(sel.unplaced[:shown])
+    more = len(sel.unplaced) - shown
+    names += f" (+{more} more, listed above)" if more > 0 else ""
+    return f"{sel.unrun} test files NOT run; not placed: {names}"
 
 
 def venv_problem(probe: dict | None, root: Path) -> str | None:
@@ -224,7 +300,7 @@ def venv_problem(probe: dict | None, root: Path) -> str | None:
 
 def probe_python(py: str) -> dict | None:
     try:
-        r = subprocess.run(
+        r = run(
             [py, "-c", PROBE], capture_output=True, text=True, check=False, cwd="/", timeout=120
         )
         return json.loads(r.stdout) if r.returncode == 0 else None
@@ -249,7 +325,15 @@ def tree_of(rev: str = "HEAD") -> str:
     return git("rev-parse", f"{rev}^{{tree}}")
 
 
-def write_stamp(path: Path, word: str, line: str, ok: bool, base: str) -> None:
+def write_stamp(
+    path: Path,
+    word: str,
+    line: str,
+    ok: bool,
+    base: str,
+    host: list[str] | None = None,
+    unplaced: list[str] | None = None,
+) -> None:
     """What the pre-push hook checks: a verdict for this exact tree, so the hook runs nothing."""
     path.write_text(
         json.dumps(
@@ -259,6 +343,8 @@ def write_stamp(path: Path, word: str, line: str, ok: bool, base: str) -> None:
                 "verdict": word,
                 "hook_ok": ok,
                 "line": line,
+                "host": host or [],
+                "unplaced": unplaced or [],
                 "at": time.time(),
             }
         )
@@ -277,8 +363,16 @@ def verify_stamp(path: Path, strict: bool) -> tuple[bool, str]:
         return False, "the last ci-local run was for a different tree"
     if time.time() - float(stamp.get("at", 0)) > STAMP_MAX_AGE:
         return False, "the last ci-local run is more than 12 hours old"
-    if stamp.get("verdict") == "PASS" or (not strict and stamp.get("hook_ok")):
-        return True, str(stamp.get("line", ""))
+    word = stamp.get("verdict")
+    if strict and word == "PASS-HOST":
+        return False, f"HNX_CI_LOCAL_STRICT=1 refuses PASS-HOST: {stamp.get('line', '')}"
+    passed = word in ("PASS", "PASS-PARTIAL", "PASS-HOST")
+    if passed or (not strict and stamp.get("hook_ok")):
+        listed = [f"  HOST {item}" for item in stamp.get("host", [])]
+        listed += [
+            f"  NOT PLACED {path} (test files left out)" for path in stamp.get("unplaced", [])
+        ]
+        return True, "\n".join([str(stamp.get("line", "")), *listed])
     return False, f"the last ci-local run was not a pass: {stamp.get('line', '')}"
 
 
@@ -309,23 +403,148 @@ def leak_scan_commands(py: str, base: str, head: str) -> list[str]:
     return cmds
 
 
+def exit_code(word: str, ok: bool, hook: bool, strict: bool) -> int:
+    """With ``hook``, 0 also for what lets a push go: PASS-PARTIAL, and unless ``strict`` a
+    PASS-HOST or an INCOMPLETE whose skips are all the host's (``ok``)."""
+    if hook and (
+        word == "PASS-PARTIAL" or (not strict and ok and word in ("PASS-HOST", "INCOMPLETE"))
+    ):
+        return 0
+    return EXIT[word]
+
+
 def hook_allows(results: list[Result]) -> bool:
     """The hook lets an INCOMPLETE push go only when every skip is about the host's abilities."""
     return all(r.job in HOST_SKIPS for r in results if r.status == "SKIPPED")
 
 
+_stop = {"held": False, "asked": 0}
+
+
+def carries(pid: int, mark: str) -> bool:
+    """Whether a process's environment holds ``mark``; False when it cannot be read."""
+    try:
+        environ = Path(f"/proc/{pid}/environ").read_bytes()
+    except OSError:
+        return False
+    name = f"{MARK}=".encode()
+    return any(
+        entry.startswith(name) and mark.encode() in entry[len(name) :].split()
+        for entry in environ.split(b"\0")
+    )
+
+
+def marked(mark: str) -> list[int]:
+    return [int(p.name) for p in Path("/proc").glob("[0-9]*") if carries(int(p.name), mark)]
+
+
+@contextlib.contextmanager
+def deferred_stop():
+    """Hold a stop request until the block is done: it starts or ends processes."""
+    outer, _stop["held"] = _stop["held"], True
+    try:
+        yield
+    finally:
+        _stop["held"] = outer
+        if not outer and _stop["asked"]:
+            signum, _stop["asked"] = _stop["asked"], 0
+            raise SystemExit(128 + signum)
+
+
+def end_tree(proc: subprocess.Popen) -> None:
+    """End a child and every process that carries its mark: TERM, a bounded wait, KILL.  A stop
+    request waits until that is done."""
+    mark = proc.hnx_mark  # type: ignore[attr-defined]
+    with deferred_stop():
+        for signum in (signal.SIGTERM, signal.SIGKILL):
+            if proc.poll() is not None and not marked(mark):
+                return
+            # the child itself is ours by its handle (sudo's environment cannot be read)
+            proc.send_signal(signum)
+            for pid in marked(mark):
+                if carries(pid, mark):  # read again: the number may be another process's by now
+                    with contextlib.suppress(OSError):
+                        os.kill(pid, signum)
+            deadline = time.monotonic() + STOP_GRACE
+            while time.monotonic() < deadline and (proc.poll() is None or marked(mark)):
+                time.sleep(0.05)
+        left = marked(mark)
+        if left or proc.poll() is None:
+            print(f"ci-local: NOTE processes still alive after KILL: {left or proc.pid}")
+
+
+def spawn(argv: list[str], *, env: dict[str, str] | None = None, **kwargs) -> subprocess.Popen:
+    """Popen in a session and with a mark of its own.  A stop request that arrives meanwhile is
+    honoured once the child is known, so none is left between its start and the caller's ``try``."""
+    mark = secrets.token_hex(8)
+    env = dict(os.environ if env is None else env)
+    env[MARK] = f"{env.get(MARK, '')} {mark}".strip()  # an outer run's mark stays
+    if argv[:3] == ["sudo", "-n", "env"]:  # sudo drops the environment: env sets it again
+        argv = [*argv[:3], f"{MARK}={env[MARK]}", *argv[3:]]
+    proc = None
+    try:
+        with deferred_stop():
+            proc = subprocess.Popen(argv, env=env, start_new_session=True, **kwargs)
+            proc.hnx_mark = mark  # type: ignore[attr-defined]
+    except SystemExit:
+        if proc is not None:
+            end_tree(proc)
+        raise
+    return proc
+
+
+def run(
+    argv: list[str],
+    *,
+    input: str | bytes | None = None,
+    timeout: float | None = None,
+    capture_output: bool = False,
+    check: bool = False,
+    **kwargs,
+) -> subprocess.CompletedProcess:
+    """``subprocess.run`` whose child leaves no process behind, however this call ends."""
+    if capture_output:
+        kwargs["stdout"] = kwargs["stderr"] = subprocess.PIPE
+    if input is not None:
+        kwargs["stdin"] = subprocess.PIPE
+    proc = spawn(argv, **kwargs)
+    try:
+        out, err = proc.communicate(input, timeout=timeout)
+    finally:
+        end_tree(proc)
+    if check and proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, argv, out, err)
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
 def git(*args: str, cwd: Path = ROOT, check: bool = True) -> str:
-    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
+    r = run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
     if check and r.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()}")
     return r.stdout.strip()
 
 
+def holds_head(base: str) -> bool:
+    """Whether ``base`` has every commit of the checkout and the checkout has nothing uncommitted:
+    what fails there is then no evidence about the host."""
+    r = run(["git", "merge-base", "--is-ancestor", "HEAD", base], cwd=ROOT, capture_output=True)
+    return r.returncode == 0 and not git("status", "--porcelain", "--untracked-files=no")
+
+
+def narrows_the_push(base: str, head: str) -> str:
+    """Why a run with this ``--base`` and ``--head`` does not speak for what is pushed, or ""."""
+    if head != git("rev-parse", "HEAD"):
+        return "--head is not the checked-out commit"
+    usual = default_base()
+    if not base or not usual:
+        return ""
+    r = run(["git", "merge-base", "--is-ancestor", base, usual], cwd=ROOT, capture_output=True)
+    return "" if r.returncode == 0 else "--base leaves commits of this branch out"
+
+
 def default_base() -> str:
     for ref in ("origin/main", "main"):
-        r = subprocess.run(
-            ["git", "merge-base", ref, "HEAD"], cwd=ROOT, capture_output=True, text=True
-        )
+        r = run(["git", "merge-base", ref, "HEAD"], cwd=ROOT, capture_output=True, text=True)
         if r.returncode == 0 and r.stdout.strip():
             return r.stdout.strip()
     return ""
@@ -339,17 +558,13 @@ def select(base: str, head: str, workdir: Path, counts: dict[str, int]) -> Selec
     shutil.rmtree(judge, ignore_errors=True)
     (judge / "tools").mkdir(parents=True)
     paths = ["tools/test_selection.py", "tools/docs_lane.py"]
-    have = subprocess.run(
+    have = run(
         ["git", "cat-file", "-e", f"{base}:tools/test_selection.py"], cwd=ROOT, capture_output=True
     )
     if have.returncode != 0:
         return full_selection(counts, "the base has no tools/test_selection.py: everything runs")
-    tar = subprocess.run(
-        ["git", "archive", base, *paths], cwd=ROOT, capture_output=True, check=False
-    )
-    untar = subprocess.run(
-        ["tar", "-x", "-C", str(judge)], input=tar.stdout, capture_output=True, check=False
-    )
+    tar = run(["git", "archive", base, *paths], cwd=ROOT, capture_output=True, check=False)
+    untar = run(["tar", "-x", "-C", str(judge)], input=tar.stdout, capture_output=True, check=False)
     if tar.returncode != 0 or untar.returncode != 0:
         return full_selection(counts, "could not read the base's selection tools: everything runs")
     common = [
@@ -367,7 +582,7 @@ def select(base: str, head: str, workdir: Path, counts: dict[str, int]) -> Selec
     docs_only = False
     docs_tool = judge / "tools" / "docs_lane.py"
     if docs_tool.is_file():
-        r = subprocess.run(
+        r = run(
             [sys.executable, "-I", str(docs_tool), *common],
             capture_output=True,
             text=True,
@@ -377,7 +592,7 @@ def select(base: str, head: str, workdir: Path, counts: dict[str, int]) -> Selec
     out = workdir / "selection.txt"
     out.unlink(missing_ok=True)
     tool = judge / "tools" / "test_selection.py"
-    r = subprocess.run(
+    r = run(
         [
             sys.executable,
             "-I",
@@ -468,15 +683,17 @@ class Host:
             f"; failing stand-ins for {', '.join(missing)}" if missing else ""
         )
 
-    def runner_path(self) -> str:
-        tools = [str(Path(self.py).parent), *([str(Path(self.go).parent)] if self.go else [])]
+    def runner_path(self, venv: str = "") -> str:
+        """What a runner's PATH holds, after the interpreter's folder (or BASE's ``venv``) and Go."""
+        first = str(Path(venv) / "bin") if venv else str(Path(self.py).parent)
+        tools = [first, *([str(Path(self.go).parent)] if self.go else [])]
         return os.pathsep.join(dict.fromkeys([*tools, *RUNNER_PATH]))
 
     @staticmethod
     def _probe_netns() -> bool:
         if not (shutil.which("sudo") and shutil.which("unshare") and shutil.which("setpriv")):
             return False
-        r = subprocess.run(
+        r = run(
             ["sudo", "-n", "unshare", "--net", "--mount", "--", "true"],
             capture_output=True,
             check=False,
@@ -489,9 +706,7 @@ class Host:
             "print(' '.join(m for m in sys.argv[1:] if importlib.util.find_spec(m) is None))"
         )
         try:
-            r = subprocess.run(
-                [self.py, "-c", code, *modules], capture_output=True, text=True, check=False
-            )
+            r = run([self.py, "-c", code, *modules], capture_output=True, text=True, check=False)
         except OSError:
             return list(modules)
         return r.stdout.split() if r.returncode == 0 else list(modules)
@@ -505,11 +720,12 @@ class Host:
         if not (netns and self.netns):
             return cmd, {**os.environ, **env}
         keep = {
-            "PATH": self.runner_path(),
             "HOME": os.environ.get("HOME", ""),
             "USER": os.environ.get("USER", ""),
             "LOGNAME": os.environ.get("LOGNAME", ""),
             **env,
+            # last: HEAD and BASE must run with the same PATH, or a failure there differs from here
+            "PATH": self.runner_path(env.get("VIRTUAL_ENV", "")),
         }
         argv = ["sudo", "-n", "env", *(f"{k}={v}" for k, v in keep.items())]
         argv += [
@@ -528,7 +744,13 @@ class Host:
 
 
 def run_job(
-    host: Host, job: str, cmd: list[str], log: Path, env: dict[str, str], netns: bool = False
+    host: Host,
+    job: str,
+    cmd: list[str],
+    log: Path,
+    env: dict[str, str],
+    netns: bool = False,
+    cwd: Path = ROOT,
 ) -> Result:
     argv, full_env = host.wrap(cmd, env, netns)
     started = time.monotonic()
@@ -538,9 +760,9 @@ def run_job(
         fh.flush()
         limit = TIMEOUTS.get(job, DEFAULT_TIMEOUT)
         try:
-            rc = subprocess.run(
+            rc = run(
                 argv,
-                cwd=ROOT,
+                cwd=cwd,
                 env=full_env,
                 stdout=fh,
                 stderr=subprocess.STDOUT,
@@ -550,6 +772,7 @@ def run_job(
             note = f"exit {rc}"
         except subprocess.TimeoutExpired:
             rc, note = 1, f"timed out after {limit}s"
+            fh.write(f"\n{KILLED}\n")
         except OSError as exc:
             rc, note = 1, f"could not start: {exc}"
     secs = time.monotonic() - started
@@ -584,6 +807,11 @@ def main(argv: list[str] | None = None) -> int:
         help="the commit to compare with (default: merge base with origin/main)",
     )
     ap.add_argument("--head", default="HEAD")
+    ap.add_argument(
+        "--fast",
+        action="store_true",
+        help="before a push: the guard suites and the change's own tests, not the whole suite",
+    )
     ap.add_argument("--only", default="", help=f"comma-separated subset of {','.join(JOBS)}")
     ap.add_argument(
         "--skip",
@@ -622,7 +850,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--hook",
         action="store_true",
-        help="pre-push mode: INCOMPLETE exits 0 unless HNX_CI_LOCAL_STRICT=1",
+        help="exit 0 also for what lets a push go (see the exit codes; HNX_CI_LOCAL_STRICT=1 narrows it)",
     )
     ap.add_argument(
         "--py",
@@ -645,9 +873,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"pre-push: ci-local verdict found for this tree: {why}")
             return 0
         print(
-            f"pre-push: {why}; run tools/ci-local first (it takes minutes: the push waits on nothing), then push"
+            f"pre-push: {why}; run tools/ci-local --fast first (the push waits on nothing), then push"
         )
         return 1
+    stamp = ROOT / "build" / "ci-local" / "stamp.json"
+    if not args.check_venv and not args.dry_run:
+        stamp.unlink(missing_ok=True)  # a run that fails or is stopped leaves no older pass
     for note in host_notes():
         print(f"ci-local: NOTE {note}")
     py, problem = resolve_python(args.py)
@@ -679,17 +910,25 @@ def main(argv: list[str] | None = None) -> int:
     base = args.base or default_base()
     head = git("rev-parse", args.head)
     sel = select(base, head, workdir, counts)
+    if args.fast:
+        sel = fast_selection(sel, base, head, counts["COVERAGE_PARTS"])
     print(
         f"ci-local: base {base[:12] or 'none'} head {head[:12]}  mode={sel.mode} docs_only={sel.docs_only}"
     )
     if sel.note:
         print(f"ci-local: {sel.note.splitlines()[0] if sel.note else ''}")
+    partial = partial_note(sel)
     ignore_n = len(json.loads(sel.ignore))
     print(
         f"ci-local: selection: {ignore_n} test files left out, key-order shards {sel.keyorder_shards}, "
         f"coverage parts {sel.coverage_parts or 'none'}"
     )
+    if partial:
+        print(f"ci-local: {sel.unrun} test files will NOT run; changed paths not placed:")
+        for path in sel.unplaced:
+            print(f"  NOT PLACED {path}")
 
+    whole = not args.only and not args.skip and not args.dry_run
     wanted = [j for j in (args.only.split(",") if args.only else JOBS) if j]
     bad = [j for j in wanted + args.skip.split(",") if j and j not in JOBS]
     if bad:
@@ -712,16 +951,8 @@ def main(argv: list[str] | None = None) -> int:
     go_ready = bool(host.go) and (ROOT / "orchestrator" / "go.mod").is_file()
     go_error = ""
     if go_ready and not args.dry_run:
-        built = subprocess.run(
-            ["go", "build", "-o", str(controller_bin), "./cmd/controller"],
-            cwd=ROOT / "orchestrator",
-            env={**os.environ, "GOFLAGS": "-mod=readonly", "GOWORK": "off", "GOTOOLCHAIN": "local"},
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if built.returncode != 0:
-            go_error = built.stderr.strip()[-300:] or f"go build exit {built.returncode}"
+        go_error = build_controller(ROOT, controller_bin)
+        if go_error:
             print(f"  go build of the controller failed: {go_error}")
     # Go is on this host: CI requires the Go tests, so they must run, and a broken build is a FAIL
     test_env = {**env_base, "HNX_REQUIRE_MODULES": ",".join(req_modules)}
@@ -737,86 +968,114 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.dry_run:
         for job in JOBS:
-            print(f"  {job}: {'skipped by request' if job in skipped_by_user else 'would run'}")
+            what = "skipped by request" if job in skipped_by_user else "would run"
+            if args.fast and job in NOT_FAST:
+                what = "not part of --fast"
+            print(f"  {job}: {what}")
         print(
             f"ci-local: INCOMPLETE dry-run 0s (host: netns={host.netns} go={bool(host.go)} missing modules={missing})"
         )
         return 0 if args.hook else EXIT["INCOMPLETE"]
 
-    for job in JOBS:
-        if stop:
-            results.append(Result(job, "NOTRUN"))
-            continue
-        if job in skipped_by_user:
-            results.append(skip(job, "left out by --only/--skip"))
-            continue
-        log = workdir / f"{job}.log"
-        if job == "precheck":
-            if not base:
-                res = skip(job, "no base (no origin/main): the ratchets would not run")
-            else:
-                res = run_job(host, job, ["make", "precheck", f"PY={args.py}"], log, env_precheck)
-        elif job == "leak-scan-commits":
-            script = "set -o pipefail; " + " && ".join(leak_scan_commands(args.py, base, head))
-            res = run_job(host, job, ["bash", "-c", script], log, {})
-        elif job == "test":
-            if missing:
-                res = skip(
-                    job,
-                    f"the interpreter lacks {','.join(missing)} (CI installs the extras test,lake,mcp,ansible)",
+    record = report_env(workdir)
+    checkout = BaseCheckout(base)
+    hosts: list[str] = []
+    try:
+        for job in JOBS:
+            if args.fast and job in NOT_FAST:
+                print(f"  {job}: not part of --fast, CI runs it")
+                continue
+            if stop:
+                results.append(Result(job, "NOTRUN"))
+                continue
+            if job in skipped_by_user:
+                results.append(skip(job, "left out by --only/--skip"))
+                continue
+            log = workdir / f"{job}.log"
+            failed_parts: list[int] = []
+            if job == "precheck":
+                if not base:
+                    res = skip(job, "no base (no origin/main): the ratchets would not run")
+                else:
+                    res = run_job(
+                        host, job, ["make", "precheck", f"PY={args.py}"], log, env_precheck
+                    )
+            elif job == "leak-scan-commits":
+                script = "set -o pipefail; " + " && ".join(leak_scan_commands(args.py, base, head))
+                res = run_job(host, job, ["bash", "-c", script], log, {})
+            elif job == "test":
+                if missing:
+                    res = skip(
+                        job,
+                        f"the interpreter lacks {','.join(missing)} (CI installs the extras test,lake,mcp,ansible)",
+                    )
+                else:
+                    cmd = pytest_command(args.py, job, sel.docs_only, args.workers)
+                    env = {**test_env, **record}
+                    env["HNX_CI_LOCAL_REPORT"] = str(fresh_dir(workdir / f"report-{job}"))
+                    res = run_job(host, job, cmd, log, env, netns=True)
+                    if res.status == "ok":
+                        tight = tightest_budgets(log)
+                        res.detail = "tightest budgets: " + "; ".join(tight) if tight else ""
+            elif job == "coverage":
+                parts = [] if sel.docs_only else sel.coverage_parts
+                if not parts:
+                    print("  coverage: no part selected")
+                    continue
+                n = counts["COVERAGE_PARTS"]
+                par = args.coverage_parallel or max(1, (os.cpu_count() or 1) // 8)
+                res, failed_parts = run_coverage(args.py, parts, n, par, workdir, record)
+            elif job == "keyorder":
+                if sel.docs_only or sel.keyorder_shards == 0:
+                    print("  keyorder: no role test selected")
+                    continue
+                if missing:
+                    res = skip(job, f"the interpreter lacks {','.join(missing)}")
+                else:
+                    env = {**test_env, **record}
+                    env["HNX_CI_LOCAL_REPORT"] = str(fresh_dir(workdir / f"report-{job}"))
+                    cmd = pytest_command(args.py, job, False, args.workers)
+                    res = run_job(host, job, [*cmd, "tests/roles"], log, env, netns=True)
+            else:  # orchestration-conformance
+                if sel.docs_only:
+                    print("  orchestration-conformance: docs-only lane, not run by CI either")
+                    continue
+                if go_error:
+                    res = Result(job, "FAIL", 0.0, f"the controller does not build: {go_error}")
+                elif not go_ready:
+                    res = skip(job, "no Go toolchain")
+                elif not host.pidfd():
+                    res = skip(job, f"needs Linux pidfd, not {sys.platform}")
+                else:
+                    res = run_conformance(host, args.py, controller_bin, workdir)
+            line = f"  {res.job}: {res.status} {res.seconds:.0f}s {res.detail}".rstrip()
+            if res.status != "SKIPPED":
+                print(line)
+            if res.status == "FAIL":
+                print(f"--- last lines of {res.log} ---\n{tail(res.log)}\n---")
+                if job in COMPARED:
+                    began = time.monotonic()
+                    found = against_base(
+                        host, res, checkout, sel, args.workers, workdir, test_env, record,
+                        failed_parts, counts["COVERAGE_PARTS"],
+                    )  # fmt: skip
+                    hosts += found
+                    res.seconds += time.monotonic() - began
+                stop = res.status == "FAIL" and not args.keep_going
+            results.append(res)
+            if job == "coverage" and res.status == "HOST":
+                results.append(
+                    skip(
+                        "coverage-floor",
+                        f"the tests of part(s) {','.join(map(str, failed_parts))} failed here, so "
+                        "their floor was not evaluated (and a part stops at its first failing group)",
+                    )
                 )
-            else:
-                marker = MARKERS + (" and docs" if sel.docs_only else "")
-                cmd = [args.py, "-m", "pytest", "-q", "-m", marker, "--suite-times"]
-                if not sel.docs_only:
-                    cmd += ["--deselect", FLOOR_DESELECT]
-                cmd += ["-n", args.workers, "--dist", "loadfile"]
-                res = run_job(host, job, cmd, log, test_env, netns=True)
-                if res.status == "ok":
-                    tight = tightest_budgets(log)
-                    res.detail = "tightest budgets: " + "; ".join(tight) if tight else ""
-        elif job == "coverage":
-            parts = [] if sel.docs_only else sel.coverage_parts
-            if not parts:
-                print("  coverage: no part selected")
-                continue
-            n = counts["COVERAGE_PARTS"]
-            par = args.coverage_parallel or max(1, (os.cpu_count() or 1) // 8)
-            res = run_coverage(host, args.py, parts, n, par, workdir)
-        elif job == "keyorder":
-            if sel.docs_only or sel.keyorder_shards == 0:
-                print("  keyorder: no role test selected")
-                continue
-            if missing:
-                res = skip(job, f"the interpreter lacks {','.join(missing)}")
-            else:
-                res = run_job(
-                    host,
-                    job,
-                    ["make", "test-role-keyorder", f"PY={args.py}"],
-                    log,
-                    test_env,
-                    netns=True,
-                )
-        else:  # orchestration-conformance
-            if sel.docs_only:
-                print("  orchestration-conformance: docs-only lane, not run by CI either")
-                continue
-            if go_error:
-                res = Result(job, "FAIL", 0.0, f"the controller does not build: {go_error}")
-            elif not go_ready:
-                res = skip(job, "no Go toolchain")
-            elif not host.pidfd():
-                res = skip(job, f"needs Linux pidfd, not {sys.platform}")
-            else:
-                res = run_conformance(host, args.py, controller_bin, workdir)
-        results.append(res)
-        line = f"  {res.job}: {res.status} {res.seconds:.0f}s {res.detail}".rstrip()
-        if res.status != "SKIPPED":
-            print(line)
-        if res.status == "FAIL":
-            print(f"--- last lines of {res.log} ---\n{tail(res.log)}\n---")
-            stop = not args.keep_going
+    finally:
+        with deferred_stop():  # a stop request waits for the removal
+            checkout.remove()
+    # again at the end: a file edited while the jobs ran was tested in its edited form
+    dirty = dirty or git("status", "--porcelain", "--untracked-files=no", check=False)
     if dirty:
         results.append(
             skip("clean-tree", "uncommitted changes: what ran is not the commit that is pushed")
@@ -832,19 +1091,30 @@ def main(argv: list[str] | None = None) -> int:
         results.append(
             skip(extra, "no Go toolchain: tests that need Go skip here, CI requires them")
         )
-    line = verdict(results, time.monotonic() - started)
+    if hosts:
+        print(f"ci-local: {len(hosts)} failure(s) of this host, not of the change (same at BASE):")
+        for item in hosts:
+            print(f"  HOST {item}")
+    if partial:
+        print(f"ci-local: {sel.unrun} test files were NOT run; changed paths not placed:")
+        for path in sel.unplaced:
+            print(f"  NOT PLACED {path}")
+    line = verdict(results, time.monotonic() - started, args.fast, partial)
     print(line)
     word = line.split()[1]
-    ok = word == "PASS" or (word == "INCOMPLETE" and hook_allows(results))
-    if not args.only and not args.skip:
-        write_stamp(workdir / "stamp.json", word, line, ok, base)
+    ok = word in ("PASS", "PASS-PARTIAL", "PASS-HOST") or (
+        word == "INCOMPLETE" and hook_allows(results)
+    )
+    narrowed = narrows_the_push(args.base, head)
+    if whole and narrowed:
+        print(f"ci-local: no stamp for the hook: {narrowed}")
+    elif whole:
+        write_stamp(stamp, word, line, ok, base, hosts, sel.unplaced)
     if word == "INCOMPLETE":
         print(
             "ci-local: INCOMPLETE is not PASS: say so in the report, and run the missing jobs on a Linux seat (docs/ci-local.md)"
         )
-        if args.hook and os.environ.get("HNX_CI_LOCAL_STRICT") != "1" and ok:
-            return 0
-    return EXIT[word]
+    return exit_code(word, ok, args.hook, os.environ.get("HNX_CI_LOCAL_STRICT") == "1")
 
 
 def run_one(host: Host, command: list[str], workdir: Path) -> int:
@@ -856,49 +1126,440 @@ def run_one(host: Host, command: list[str], workdir: Path) -> int:
         return EXIT["INCOMPLETE"]
     print(f"ci-local: {host.hide_the_seat(workdir)}", flush=True)
     argv, env = host.wrap(command, {"PYTHONPATH": str(ROOT)}, True)
-    return subprocess.run(argv, cwd=ROOT, env=env, check=False).returncode
+    return run(argv, cwd=ROOT, env=env, check=False).returncode
 
 
-def run_coverage(host: Host, py: str, parts: list[int], n: int, par: int, workdir: Path) -> Result:
-    """The coverage parts the selection touches, ``par`` at a time (each is its own pytest)."""
-    started = time.monotonic()
-    procs: list[tuple[int, subprocess.Popen, Path, object]] = []
-    failed: list[tuple[int, Path]] = []
-
-    def reap(block: bool) -> None:
-        for item in list(procs):
-            part, proc, log, fh = item
-            if block and proc.poll() is None:
-                try:
-                    proc.wait(timeout=DEFAULT_TIMEOUT)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
-            if proc.poll() is not None:
-                fh.close()  # type: ignore[attr-defined]
-                procs.remove(item)
-                if proc.returncode != 0:
-                    failed.append((part, log))
-
-    for part in parts:
-        while len(procs) >= par:
-            reap(block=True)
-        log = workdir / f"coverage-{part}.log"
-        fh = log.open("w")
-        proc = subprocess.Popen(
-            [py, "tools/coverage_floor.py", "--part", f"{part}/{n}"],
-            cwd=ROOT,
-            stdout=fh,
-            stderr=subprocess.STDOUT,
+def against_base(
+    host: Host,
+    res: Result,
+    checkout: BaseCheckout,
+    sel: Selection,
+    workers: str,
+    workdir: Path,
+    test_env: dict[str, str],
+    record: dict[str, str],
+    failed_parts: list[int],
+    part_count: int,
+) -> list[str]:
+    """Run what a failed job failed on again at BASE.  Sets ``res.status`` to ``HOST`` when every
+    failure is the host's, and returns those; prints the ones that are the change's."""
+    job = res.job
+    keys = [f"coverage-{p}" for p in failed_parts] if job == "coverage" else [job]
+    heads = {k: read_outcome(workdir / f"report-{k}", workdir / f"{k}.log") for k in keys}
+    unnamed = [k for k, o in heads.items() if not o.comparable]
+    if unnamed or not heads:
+        print(
+            f"  {job}: not compared with BASE: {', '.join(unnamed)} names no failed test or did not "
+            "run to the end (a timeout, a crash, or a coverage floor not met)"
         )
-        procs.append((part, proc, log, fh))
-    while procs:
-        reap(block=True)
+        return []
+    hosts: list[str] = []
+    real: list[str] = []
+    try:
+        changed = frozenset(git("diff", "--no-renames", "--name-only", checkout.base).splitlines())
+        root = checkout.ready()
+        print(f"  {job}: running what failed again at BASE ({checkout.base[:12]}) ...", flush=True)
+        for key, head in heads.items():
+            log = workdir / f"base-{key}.log"
+            report = workdir / f"report-base-{key}"
+            if job == "coverage":
+                part = int(key.rsplit("-", 1)[1])
+                baselogs = fresh_dir(workdir / "base-coverage")
+                run_coverage(
+                    checkout.python, [part], part_count, 1, baselogs,
+                    {**record, **checkout.env()}, cwd=root,
+                )  # fmt: skip
+                base = read_outcome(baselogs / f"report-{key}", baselogs / f"{key}.log")
+            else:
+                targets = rerun_targets(head, root)
+                fresh_dir(report)
+                base = Outcome()
+                if targets:
+                    env = {**test_env, **record, **checkout.env()}
+                    env["HNX_CI_LOCAL_REPORT"] = str(report)
+                    env.pop("HNX_CONTROLLER_BIN", None)
+                    if "HNX_REQUIRE_GO" in env:
+                        controller = workdir / "controller-base"
+                        if not build_controller(root, controller):
+                            env["HNX_CONTROLLER_BIN"] = str(controller)
+                    cmd = pytest_command(checkout.python, job, sel.docs_only, workers)
+                    run_job(host, job, [*cmd, *targets], log, env, netns=True, cwd=root)
+                    base = read_outcome(report, log)
+            found = compare(head, base, [ROOT, root], changed)
+            hosts += found[0]
+            real += found[1]
+    except (OSError, RuntimeError) as exc:
+        print(f"  {job}: BASE could not be run, so every failure counts: {exc}")
+        return []
+    for item in real:
+        print(f"  FAIL {item}")
+    if not real:
+        res.status = "HOST"
+        res.detail = f"{len(hosts)} failure(s), all the same at BASE"
+        print(f"  {job}: HOST {res.detail}")
+    return hosts
+
+
+def run_coverage(
+    py: str,
+    parts: list[int],
+    n: int,
+    par: int,
+    workdir: Path,
+    env: dict[str, str],
+    cwd: Path = ROOT,
+) -> tuple[Result, list[int]]:
+    """The coverage parts, ``par`` at a time (each is its own pytest), and the ones that failed.
+    Part I records its failures under ``workdir/report-coverage-I``.  A part that was killed (the
+    time limit, a signal) says so at the end of its log."""
+    started = time.monotonic()
+    procs: list[tuple[int, subprocess.Popen, object]] = []
+    failed: list[int] = []
+
+    def reap() -> None:
+        part, proc, fh = procs[0]  # stays in the list until it has ended: a stop must find it
+        try:
+            proc.wait(timeout=DEFAULT_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            end_tree(proc)
+        if proc.returncode < 0:
+            fh.write(f"\n{KILLED}\n")  # type: ignore[attr-defined]
+        end_tree(proc)  # what it left running
+        procs.pop(0)
+        fh.close()  # type: ignore[attr-defined]
+        if proc.returncode != 0:
+            failed.append(part)
+
+    try:
+        for part in parts:
+            while len(procs) >= par:
+                reap()
+            log = workdir / f"coverage-{part}.log"
+            fh = log.open("w")
+            report = fresh_dir(workdir / f"report-coverage-{part}")
+            proc = spawn(
+                [py, "tools/coverage_floor.py", "--part", f"{part}/{n}"],
+                cwd=cwd,
+                env={**os.environ, **env, "HNX_CI_LOCAL_REPORT": str(report)},
+                stdout=fh,
+                stderr=subprocess.STDOUT,
+            )
+            procs.append((part, proc, fh))
+        while procs:
+            reap()
+    finally:
+        with deferred_stop():
+            for _, proc, fh in procs:  # interrupted: leave no part running
+                end_tree(proc)
+                fh.close()  # type: ignore[attr-defined]
     secs = time.monotonic() - started
+    failed.sort()
     if failed:
-        nums = ",".join(str(p) for p, _ in sorted(failed))
-        return Result("coverage", "FAIL", secs, f"parts failed: {nums}", sorted(failed)[0][1])
-    return Result("coverage", "ok", secs, f"parts {','.join(map(str, parts))}", None)
+        nums = ",".join(map(str, failed))
+        log = workdir / f"coverage-{failed[0]}.log"
+        return Result("coverage", "FAIL", secs, f"parts failed: {nums}", log), failed
+    return Result("coverage", "ok", secs, f"parts {','.join(map(str, parts))}", None), []
+
+
+def fresh_dir(path: Path) -> Path:
+    shutil.rmtree(path, ignore_errors=True)
+    path.mkdir(parents=True)
+    return path
+
+
+@dataclass
+class Outcome:
+    """What the pytest session(s) behind a job failed on."""
+
+    failed: dict[str, str] = field(default_factory=dict)  # node id -> first message line
+    over: dict[str, tuple[float, float]] = field(default_factory=dict)  # suite -> (secs, budget)
+    times: dict[str, float] = field(default_factory=dict)  # suite -> secs
+    exits: list[int] = field(default_factory=list)
+    #: why the run failed beyond any test (:data:`SESSION_FAILURES`), or was cut off
+    session: list[str] = field(default_factory=list)
+    where: dict[str, list] = field(default_factory=dict)  # node id -> [file, function, source]
+
+    @property
+    def comparable(self) -> bool:
+        """Every session ran to its end and something it failed on is named."""
+        ran = bool(self.exits) and all(e in (0, 1) for e in self.exits)
+        return ran and not self.session and bool(self.failed or self.over)
+
+
+OVER = re.compile(r"^(\S.*?): ([\d.]+)s > budget ([\d.]+)s \(suite_budgets", re.M)
+#: log lines of failures of a whole session, which name no test: a run holding one is not compared
+SESSION_FAILURES = (
+    "temporary directories left behind",  # tests/tmp_guard.py
+    "the xdist workers collected different tests",  # tests/suite_policy.py
+    KILLED,
+)
+#: what xdist says of a test whose worker died
+WORKER_CRASH = "crashed while running"
+EPHEMERAL = r"(?:3276[89]|327[7-9]\d|32[89]\d\d|3[3-9]\d{3}|[45]\d{4}|6[0-4]\d{3}|65[0-4]\d\d|655[0-2]\d|6553[0-5])"
+#: what differs between two runs of the same failure, and nothing else: a status code, a count or
+#: a version must still tell two failures apart
+NOISE = tuple(
+    (re.compile(pattern), mask)
+    for pattern, mask in (
+        (r"/tmp/(pytest-of-[^/\s'\"]+/pytest-\d+|tmp[\w-]{6,})", "<tmp>"),
+        (r"0x[0-9a-fA-F]+", "<addr>"),
+        (r"\bpopen-gw\d+\b", "<worker>"),  # which xdist worker had the test
+        (r"\b(st_ino|st_[amc]time)=[\d.]+", r"\1=<n>"),
+        (r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:?\d\d)?", "<time>"),
+        (r"\b\d\d:\d\d:\d\d(\.\d+)?\b", "<time>"),
+        (r"\b\d+\.\d{6,}\b", "<float>"),  # a measured duration printed whole
+        (r"\b\d+(\.\d+)?(?= ?(s|ms|seconds)\b)", "<secs>"),
+        (r"\b(pid)([ =:]+)\d+", r"\1\2<n>"),
+        # only a port the kernel hands out differs by itself (32768 up): 22 against 2222 is a fault
+        (rf"\b(port[ =:]+|127\.0\.0\.1:|localhost:){EPHEMERAL}\b", r"\1<port>"),
+    )
+)
+TIMES = re.compile(r"^\s*([\d.]+)s / +[\d.]+s  (\S+)", re.M)
+
+
+def read_outcome(report: Path, log: Path) -> Outcome:
+    """The report files of the sessions (tools/ci_local_report.py) and the log's budget lines."""
+    out = Outcome()
+    for path in sorted(report.glob("*.json")):
+        try:
+            data = json.loads(path.read_text())
+            out.failed.update(data["failed"])
+            out.exits.append(int(data["exit"]))
+            out.where.update(data.get("where", {}))
+        except (OSError, ValueError, KeyError, TypeError):
+            out.exits.append(-1)  # a session cut off while writing
+    text = log.read_text(errors="replace") if log.is_file() else ""
+    for m in TIMES.finditer(text):
+        out.times[m[2]] = float(m[1])
+    for m in OVER.finditer(text):
+        out.over[m[1]] = (float(m[2]), float(m[3]))
+    out.session = [s for s in SESSION_FAILURES if s in text]
+    return out
+
+
+def normalise(message: str, roots: list[Path]) -> str:
+    """A failure message without what differs between two checkouts and two runs."""
+    for root in sorted(map(str, roots), key=len, reverse=True):
+        message = message.replace(root, "<repo>")
+    for pattern, mask in NOISE:
+        message = pattern.sub(mask, message)
+    return message
+
+
+def same_place(head: Outcome, base: Outcome, nodeid: str, changed: frozenset[str]) -> bool:
+    """Both failed through the same frames, and the change touches none of their files."""
+    frames = head.where.get(nodeid)
+    return (
+        bool(frames) and frames == base.where.get(nodeid) and not {f[0] for f in frames} & changed
+    )
+
+
+def compare(
+    head: Outcome, base: Outcome, roots: list[Path], changed: frozenset[str] = frozenset()
+) -> tuple[list[str], list[str]]:
+    """``(the host's failures, the change's)`` of a comparable HEAD outcome."""
+    host: list[str] = []
+    real: list[str] = []
+    for nodeid, message in sorted(head.failed.items()):
+        if "::" not in nodeid and nodeid in changed:
+            # the whole file failed to load, so what the change put in it never ran
+            real.append(f"{nodeid}: does not load, and the change touches it")
+        elif nodeid not in base.failed:
+            real.append(f"{nodeid}: fails at HEAD, not at BASE")
+        elif WORKER_CRASH in message:
+            real.append(f"{nodeid}: its worker crashed, which is never the host's")
+        elif normalise(message, roots) != normalise(base.failed[nodeid], roots):
+            real.append(f"{nodeid}: fails at BASE too, but differently")
+        elif not same_place(head, base, nodeid, changed):
+            real.append(
+                f"{nodeid}: fails at BASE too, but not shown to fail through the same lines of "
+                "files the change leaves alone"
+            )
+        else:
+            host.append(f"{nodeid}: {(message.splitlines() or [''])[0][:200]}")
+    for suite, (secs, budget) in sorted(head.over.items()):
+        at_base = base.over[suite][0] if suite in base.over else base.times.get(suite)
+        both = f"{suite}: HEAD {secs:.0f}s, BASE {'not run' if at_base is None else f'{at_base:.0f}s'}, budget {budget:.0f}s"
+        if suite in base.over and secs <= base.over[suite][0] * BUDGET_SLACK:
+            host.append(f"over budget {both}")
+        else:
+            real.append(f"over budget {both}")
+    return host, real
+
+
+def rerun_targets(outcome: Outcome, root: Path) -> list[str]:
+    """What to run at BASE: the failed test files and the over-budget suites' files, of those
+    that exist there."""
+    files = {nodeid.split("::", 1)[0] for nodeid in outcome.failed}
+    for name in outcome.over:
+        suite = name.split(" ", 1)[0]
+        if "/" in suite:
+            files.add(suite)
+        else:  # the files directly in a top directory: its whole tree is not one suite
+            files.update(f"{suite}/{p.name}" for p in (root / suite).glob("test_*.py"))
+    return sorted(f for f in files if (root / f).exists())
+
+
+def report_env(workdir: Path) -> dict[str, str]:
+    """The environment that loads the recorder into a pytest run (the plugin's directory holds
+    nothing else, so nothing else becomes importable)."""
+    plugin = workdir / "plugin"
+    plugin.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(RECORDER, plugin / RECORDER.name)
+    # never this checkout: the BASE run would import HEAD's code and reproduce HEAD's bug
+    others = [
+        p
+        for p in os.environ.get("PYTHONPATH", "").split(os.pathsep)
+        if p and not Path(p).resolve().is_relative_to(ROOT.resolve())
+    ]
+    return {
+        "PYTHONPATH": os.pathsep.join([str(plugin), *others]),
+        # the option goes last: ci_local_report takes exactly it out again
+        "PYTEST_ADDOPTS": f"{os.environ.get('PYTEST_ADDOPTS', '')} {OPTION}".strip(),
+    }
+
+
+class BaseCheckout:
+    """BASE in a worktree with a venv of its own, made only when something failed; removed after."""
+
+    def __init__(self, base: str) -> None:
+        self.base = base
+        self.top: Path | None = None
+        self.root: Path | None = None
+        self.error = ""
+
+    @property
+    def python(self) -> str:
+        assert self.root
+        return str(self.root / VENV_DIR / "bin" / "python")
+
+    def ready(self) -> Path:
+        """The checkout, made on the first call; RuntimeError when it cannot be."""
+        if self.error:
+            raise RuntimeError(self.error)
+        if self.root:
+            return self.root
+        try:
+            self._make()
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            self.error = str(exc)
+            raise RuntimeError(self.error) from exc
+        return self.root  # type: ignore[return-value]
+
+    def _make(self) -> None:
+        if not self.base:
+            raise RuntimeError("there is no BASE")
+        if holds_head(self.base):
+            raise RuntimeError("BASE already holds HEAD: there is nothing to compare with")
+        if not shutil.which("uv"):
+            raise RuntimeError("uv is needed to make BASE's venv")
+        cache = (
+            Path(os.environ.get("XDG_CACHE_HOME") or Path("~/.cache").expanduser()) / "hnx-ci-local"
+        )
+        cache.mkdir(parents=True, exist_ok=True)
+        self.top = Path(tempfile.mkdtemp(prefix="base-", dir=cache))
+        root = self.top / "repo"
+        # the same file modes as HEAD's checkout, or a mode test differs for no reason of its own
+        mask = 0o002 if (ROOT / "pyproject.toml").stat().st_mode & 0o020 else 0o022
+        old = os.umask(mask)
+        try:
+            git("worktree", "add", "--quiet", "--detach", str(root), self.base)
+        finally:
+            os.umask(old)
+        venv = str(root / VENV_DIR)
+        for cmd in (
+            ["uv", "venv", "-q", "-p", "3.13", venv],
+            ["uv", "pip", "install", "-q", "-e", f"{root}[{EXTRAS}]", f"ruff=={RUFF_PIN}"],
+        ):
+            r = run(
+                cmd,
+                cwd=root,
+                env={**os.environ, "VIRTUAL_ENV": venv},
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=900,
+            )
+            if r.returncode != 0:
+                raise RuntimeError(f"BASE's venv: {r.stderr.strip()[-300:]}")
+        problem = venv_problem(probe_python(f"{venv}/bin/python"), root)
+        if problem:
+            raise RuntimeError(f"BASE's venv: {problem}")
+        self.root = root
+
+    def env(self) -> dict[str, str]:
+        """BASE's venv in the place of HEAD's on the PATH."""
+        assert self.root
+        head_bin = os.environ.get("VIRTUAL_ENV", "") + "/bin"
+        path = [d for d in os.environ["PATH"].split(os.pathsep) if d != head_bin]
+        venv = self.root / VENV_DIR
+        return {"PATH": os.pathsep.join([str(venv / "bin"), *path]), "VIRTUAL_ENV": str(venv)}
+
+    def remove(self) -> None:
+        if not self.top:
+            return
+        run(
+            ["git", "worktree", "remove", "--force", str(self.top / "repo")],
+            cwd=ROOT,
+            capture_output=True,
+            check=False,
+        )
+        shutil.rmtree(self.top, ignore_errors=True)
+        if self.top.exists():
+            print(f"ci-local: NOTE could not remove the BASE checkout {self.top}")
+
+
+def build_controller(root: Path, out: Path) -> str:
+    """Build the Go controller of a checkout; the error, or "" when it built."""
+    built = run(
+        ["go", "build", "-o", str(out), "./cmd/controller"],
+        cwd=root / "orchestrator",
+        env={**os.environ, "GOFLAGS": "-mod=readonly", "GOWORK": "off", "GOTOOLCHAIN": "local"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if built.returncode != 0:
+        return built.stderr.strip()[-300:] or f"go build exit {built.returncode}"
+    return ""
+
+
+def pytest_command(py: str, job: str, docs_only: bool, workers: str) -> list[str]:
+    """The test job's and the key-order rerun's pytest, without the files to run."""
+    marker = MARKERS + (" and docs" if docs_only and job == "test" else "")
+    cmd = [py, "-m", "pytest", "-q", "-m", marker, "-n", workers, "--dist", "loadfile"]
+    if job == "keyorder":
+        return [*cmd, "-p", "no:cacheprovider", "--hnx-sort-role-inputs"]
+    cmd.append("--suite-times")
+    return cmd if docs_only else [*cmd, "--deselect", FLOOR_DESELECT]
+
+
+def fast_selection(sel: Selection, base: str, head: str, parts: int) -> Selection:
+    """``sel`` narrowed for --fast; ``sel`` as it is (CI's own, which runs more) when that cannot
+    be decided."""
+    if not base:
+        return sel
+    sys.path.insert(0, str(ROOT / "tools"))
+    try:
+        import test_selection
+
+        paths = test_selection.changed_paths(str(ROOT), base, head)
+        if not paths:
+            return sel  # an empty diff: CI runs everything, so does this
+        tree = test_selection.Tree.read(ROOT)
+        ignore, hit = test_selection.fast_select(tree, paths, parts=parts)
+        unplaced, unrun = test_selection.not_placed(paths, ignore)
+    except Exception as exc:
+        print(f"ci-local: NOTE the fast selection failed ({exc!r}): CI's selection runs")
+        return sel
+    finally:
+        sys.path.remove(str(ROOT / "tools"))
+    sel.ignore = json.dumps(ignore, separators=(",", ":"))
+    sel.coverage_parts = hit
+    sel.keyorder_shards = 0
+    if unrun and not sel.docs_only:
+        sel.unplaced, sel.unrun = unplaced, unrun
+    return sel
 
 
 def run_conformance(host: Host, py: str, controller: Path, workdir: Path) -> Result:
@@ -935,7 +1596,7 @@ def run_conformance(host: Host, py: str, controller: Path, workdir: Path) -> Res
             fh.write(f"$ {' '.join(cmd)}\n")
             fh.flush()
             argv, full_env = host.wrap(cmd, env, netns="run" in cmd)
-            rc = subprocess.run(
+            rc = run(
                 argv, cwd=ROOT, env=full_env, stdout=fh, stderr=subprocess.STDOUT, check=False
             ).returncode
             if rc != 0:
@@ -949,8 +1610,25 @@ def run_conformance(host: Host, py: str, controller: Path, workdir: Path) -> Res
     return Result("orchestration-conformance", "ok", time.monotonic() - started, "", log)
 
 
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+
+
+def stop_on_signal(signum: int, _frame) -> None:
+    """A stop request unwinds, so no child is left running and BASE's checkout is removed.  A
+    second one does not cut that short."""
+    for other in STOP_SIGNALS:
+        signal.signal(other, signal.SIG_IGN)
+    if _stop["held"]:
+        _stop["asked"] = signum
+        return
+    raise SystemExit(128 + signum)
+
+
 def guarded() -> int:
     """main(), but an unexpected error still ends in a verdict line (and blocks the push)."""
+    for signum in STOP_SIGNALS:
+        if signal.getsignal(signum) != signal.SIG_IGN:  # nohup's choice stays
+            signal.signal(signum, stop_on_signal)
     try:
         return main()
     except Exception as exc:
