@@ -12,8 +12,9 @@ the role's ``*_admin_socket`` option renders.
 The server is a child of the test: raft storage and a loopback TCP listener (the cluster port raft
 needs) in a pytest tmp_path, stopped by the test.  It never reads or writes a real host, share or
 token.  The binary is ``$HNX_BAO`` or ``bao`` on PATH; a binary that is not the pinned release
-(the ``*_version`` pin in the role defaults) is skipped, so a version bump is re-proved by CI's job
-that installs the new pin (``HNX_REQUIRE_TOOLS=bao`` makes a missing binary fail there).
+(the ``*_version`` pin in the role defaults) is skipped, so a version bump is re-proved by CI's
+``secret-store-recovery`` job, which fetches the new pin and sets ``HNX_REQUIRE_TOOLS=bao``: there a
+missing binary and a wrong release are both failures.
 ``HNX_BAO_ANY_VERSION=1`` runs it against whatever release is installed (a local rehearsal)."""
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.suite_policy import require_tool
+from tests.suite_policy import require_tool, required_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 ROLE_DEFAULTS = next(  # the secret store's role: the one whose defaults carry the admin socket option
@@ -80,13 +81,22 @@ def xor_decode(encoded: str, otp: str) -> str:
     return bytes(a ^ b for a, b in zip(raw, key, strict=True)).decode()
 
 
-@pytest.fixture
-def server(tmp_path):
+def pinned_binary() -> str:
+    """The server binary of the pinned release, else a skip, or a failure where it is required."""
     binary = os.environ.get("HNX_BAO") or require_tool("bao")
     out = subprocess.run([binary, "version"], capture_output=True, text=True, check=False).stdout
     found = re.search(r"v(\d+\.\d+\.\d+)", out)
     if os.environ.get("HNX_BAO_ANY_VERSION") != "1" and (not found or found.group(1) != PINNED):
-        pytest.skip(f"pinned release {PINNED} is not available (found {found and found.group(1)})")
+        problem = f"pinned release {PINNED} is not available (found {found and found.group(1)})"
+        if "bao" in required_tools():
+            pytest.fail(f"{problem}, and HNX_REQUIRE_TOOLS requires it", pytrace=False)
+        pytest.skip(problem)
+    return binary
+
+
+@pytest.fixture
+def server(tmp_path):
+    binary = pinned_binary()
     d = tmp_path / "bao"
     (d / "raft").mkdir(parents=True)
     sock = str(d / "a.sock")
@@ -166,3 +176,19 @@ def test_root_token_is_regenerated_from_the_shares_after_the_initial_root_is_rev
                       "nonce": attempt["nonce"]})  # fmt: skip
     assert code != 200 or bad.get("complete") is not True
     call(sock, "DELETE", "sys/generate-root/attempt")
+
+
+@pytest.mark.parametrize(
+    ("required", "outcome"), [("bao", pytest.fail.Exception), ("", pytest.skip.Exception)]
+)
+def test_another_release_is_a_failure_where_the_job_requires_the_pinned_one(
+    tmp_path, monkeypatch, required, outcome
+):
+    other = tmp_path / "bao"
+    other.write_text("#!/bin/sh\necho 'server v0.0.1 (example)'\n")
+    other.chmod(0o755)
+    monkeypatch.setenv("HNX_BAO", str(other))
+    monkeypatch.setenv("HNX_REQUIRE_TOOLS", required)
+    monkeypatch.delenv("HNX_BAO_ANY_VERSION", raising=False)
+    with pytest.raises(outcome, match=f"pinned release {PINNED} is not available"):
+        pinned_binary()
