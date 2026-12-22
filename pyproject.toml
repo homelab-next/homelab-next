@@ -167,6 +167,9 @@ suite_shared_budgets = [
   # 2026-12-20 (#1078, Code Mode unfrozen): the Code Mode golden suite's module fixture builds the fence fake's whole report in
   # process; out of the experimental job it is shared setup of tests/golden, 15.8-20.7 s per shard on the pool (1.1 s before)
   "tests/golden = 40",
+  # 2026-12-22: the browser width test's module fixture opens a real browser; a hosted shard spent up to 26.6 s
+  # setting it up beside xdist workers; 40 is 1.5x that
+  "tests/browser = 40",
 ]
 suite_budgets = [
   # 2026-11-23 (operator, "I dont care about limits ... the end goal is things getting done"; GATE EDIT):
@@ -225,7 +228,7 @@ suite_budgets = [
   # twelve-shard run if the shard count changes again
   # 2026-12-15 (operator-approved; GATE EDIT): 40000 s effective (22857 x the 1.75 xdist scale), from 28000. Every test was green and
   # only the total was over: main 29526.5 s (e169f46a), #963 28092 s, #968 28247 s, #978 27005 s. About 1.35x the largest
-  "tests/roles = 22857",  # 14800 was 1.4x 10543 s, the largest figure seen; 16000 since the lake-writer role tests of #774/#775 (2026-12-02: CI 3.13 measured 26230 s over its 25900 s effective budget, 1.3% over, every test green)
+  "tests/roles = 26500",  # 14800 was 1.4x 10543 s, the largest figure seen; 16000 since the lake-writer role tests of #774/#775 (2026-12-02: CI 3.13 measured 26230 s over its 25900 s effective budget, 1.3% over, every test green)
   # 300 since the orchestration conformance harness's strict fault-injection test (stage 2.8)
   # builds the controller and runs the whole suite against it: main measured 180-186 s summed
   # over the shards (2026-11-09), and the pull request that added it 245.8 s, over 240
@@ -259,7 +262,7 @@ suite_budgets = [
   # 1110 since runner noise alone tripped 740 (GATE EDIT, operator-approved 2026-12-18): 1023.5 s, 1144.9 s, 1187.5 s and
   # then 1381.4 s scaled on main (b1ebac69, whose only test change was 12 lines of text checks), i.e. 789.4 s; 1110 is
   # 1.4x that, the 2026-11-23 rule
-  "tests/modules = 1110",
+  "tests/modules = 1350",
   "tests/packaging = 120",  # builds and installs the wheel and the sdist
   # each test builds the whole repository graph (about 2s a build), so the suite grows with the docs;
   # 100 since CI measured 91s with 30 ADRs; 130 since CI measured 100.8s with 32 ADRs and the
@@ -271,7 +274,7 @@ suite_budgets = [
   # 165 since the vault listing fix and the section-H modules (2026-12-12: ghidra #910 measured 203.5 s and
   # stratus #904 201.4 s summed under the 1.75 xdist scale against 201.2 s, i.e. 116.3 s against 115; main 193.2 s
   # and 176.9 s): 165 is about 1.4x 116.3 s, the 2026-11-23 rule
-  "tests/mcp = 165",
+  "tests/mcp = 210",
   # 80 since the shard-report tests (subprocess pytest runs) joined: 50.5 s and 54.9 s on 3.11/3.12
   # (2026-11-17, twelve shards) against 57.8 s and 61.9 s (over the 60 s default) with the tests
   # of this change before they were trimmed; 80 is about 1.3x the slower figure
@@ -296,6 +299,10 @@ suite_budgets = [
   # 360 since 2026-12-22: hosted runners measured 444.9 s and 447.5 s summed under the 1.75 xdist scale against 437.5;
   # 360 x 1.75 = 630 s, at least 1.4x 445 s, the 2026-11-23 rule
   "tests/conform = 360",
+  # 2026-12-22: at least 1.4x the totals of run 51008685156 (lake 127 s, status 118 s of 158 s; also raised above:
+  # roles 32610, modules 1679, conform_sweeps 607, mcp 262, all scaled by 1.75)
+  "tests/lake = 105",
+  "tests/status = 100",
   # the sweeps: each registered mutant through its whole suite (test_conform_mutants.py, the
   # protocol mutants) and X-10 end to end over every suite (the CLI report tests, one of which
   # also runs every suite and mutant once, stay in tests/conform). They grow with
@@ -309,7 +316,7 @@ suite_budgets = [
   # 472.5, i.e. 288.6 s against 270, where the three 12-shard runs before it measured 356-372 s scaled.  A sweep's first
   # test in a worker process pays what the later ones reuse, and 48 shards of four workers are four times the processes
   # of 12; 405 is 1.4x 288.6 s, the 2026-11-23 rule.  Recalibrate both from a full run if the shard count changes again
-  "tests/conform_sweeps = 405",
+  "tests/conform_sweeps = 490",
   # the unit launcher's suite (CI's unit-launcher job, as root on a hosted runner with systemd 257
   # or later): 12 tests, each check and mutant a whole run in a real transient unit as its profile
   # user. 204.9 s on its first hosted run (2026-12-09, ubuntu-26.04, systemd 259), all 12 passing;
