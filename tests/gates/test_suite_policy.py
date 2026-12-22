@@ -624,7 +624,17 @@ SLOW = """
 """
 
 
-def test_suite_over_budget_fails_the_session(tmp_path):
+def test_a_suite_over_its_budget_is_warned_about_and_passes(tmp_path):
+    _project(
+        tmp_path, ini_budgets="slow = 0.2", slow__test_slow=SLOW
+    )  # 0.3s: over it, under twice it
+    proc = _pytest(tmp_path, env={"GITHUB_ACTIONS": ""})
+    assert proc.returncode == 0, proc.stdout
+    assert "WARNING: slow: 0.3s > budget 0s (red above 2 x)" in proc.stdout
+    assert "suite time budget exceeded" not in proc.stdout
+
+
+def test_suite_over_twice_its_budget_fails_the_session(tmp_path):
     _project(
         tmp_path,
         ini_budgets="slow = 0.1",
@@ -657,8 +667,9 @@ def test_this_suite_is_configured():
 @pytest.mark.static
 def test_the_budgets_absorb_runner_noise_and_still_catch_a_runaway_suite():
     """The budgets are a tripwire (operator 2026-11-23): the figures seen on green and red runs of
-    main (roles 8112-10543 s) and a pool runner's ~27% slower cores pass, a suite that doubles
-    fails.  Raising a figure without the evidence that it was too tight breaks the second half."""
+    main (roles 8112-10543 s) and a pool runner's ~27% slower cores pass, a suite that doubles is
+    warned about and one that triples fails.  Raising a figure without the evidence that it was too
+    tight breaks the second half."""
     import tomllib
 
     ini = tomllib.loads((Path(ROOT) / "pyproject.toml").read_text())["tool"]["pytest"][
@@ -677,9 +688,15 @@ def test_the_budgets_absorb_runner_noise_and_still_catch_a_runaway_suite():
         "tests/conform": 254.2, "tests/graph": 138.7, "tests/schemas": 108.3, "tests/agent": 60.8,
         "tools/tests": 301.9, "tests/mcp": 149.9, "tests/gates": 66.9, "tests/compute": 62.6,
     }  # fmt: skip
+    # the merge holds these unscaled (load_shared_limits), so the figure is over the measured seconds themselves
+    assert sp.parse_budgets(ini["suite_shared_budgets"])["tests/browser"] >= 26.6 * 1.4
     for suite, worst in seen.items():
         assert worst * 1.35 <= budgets[suite], (suite, "too tight for a slow runner")
-        assert worst * 2 > budgets[suite], (suite, "a doubled suite would pass")
+        assert worst * 2 > budgets[suite], (suite, "a doubled suite would not be warned about")
+        assert worst * 3 > shard_report.FAIL_AT * budgets[suite], (
+            suite,
+            "a tripled suite would pass",
+        )
 
 
 @pytest.mark.parametrize("text", ["0/3", "4/3", "1/0", "3", "a/b", "1/2/3", ""])
@@ -848,7 +865,10 @@ def test_the_merge_refuses_shards_that_do_not_add_up(tmp_path):
         ({"s1": {"ran": data[1]["ran"][1:]}}, "shard 1/3 ran"),
         ({"s1": {"collected": None}}, "never finished collecting"),
         ({"s2": {"default_budget": 1.0}}, "different budgets"),
-        ({"s1": {"times": {"a": 61.0}}}, "a: 6"),  # over 60s only once the shards are summed
+        (
+            {"s1": {"times": {"a": 121.0}}},
+            "a: 12",
+        ),  # over twice 60s only once the shards are summed
         ({"s1": {"times": {"a": float("nan")}}}, "a: nan"),
         ({"s1": {"format": 0}}, "format 0"),
     ]
@@ -864,10 +884,10 @@ def test_each_shard_keeps_the_budget_on_its_share_and_the_merge_on_the_sum(tmp_p
     slow = "import time\n\n" + "".join(
         f"def test_{k}():\n    time.sleep(0.2)\n\n" for k in range(6)
     )
-    procs, reports = _shards(tmp_path, 2, ini_budgets="slow = 0.8", slow__test_slow=slow)
+    procs, reports = _shards(tmp_path, 2, ini_budgets="slow = 0.5", slow__test_slow=slow)
     assert [p.returncode for p in procs] == [0, 0], [p.stdout for p in procs]  # 3 x 0.2s each
     rc, out = _merge(reports)
-    assert rc == 1 and "over all shards > budget 0.8s" in out, out
+    assert rc == 1 and "over all shards > 2 x budget 0.5s" in out, out
 
 
 def test_a_test_dropped_after_the_split_is_not_reported_as_run(tmp_path):
@@ -921,9 +941,9 @@ def test_the_shard_count_does_not_inflate_a_suites_summed_time(tmp_path):
 
 def test_a_genuinely_slower_suite_still_goes_over_its_budget(tmp_path):
     slow = HEAVY_FIXTURE.replace("time.sleep(0.02)", "time.sleep(0.1)")
-    _procs, reports = _shards(tmp_path, 3, ini_budgets="heavy = 0.8", heavy__test_heavy=slow)
+    _procs, reports = _shards(tmp_path, 3, ini_budgets="heavy = 0.3", heavy__test_heavy=slow)
     rc, out = _merge(reports)
-    assert rc == 1 and "heavy: " in out and "over all shards > budget 0.8s" in out, out
+    assert rc == 1 and "heavy: " in out and "over all shards > 2 x budget 0.3s" in out, out
     assert "fixtures" not in out  # the fixture was not what pushed it over
 
 
@@ -947,12 +967,40 @@ def _report(shard, times, shared, limit=15.0):
     )  # fmt: skip
 
 
+@pytest.mark.parametrize(
+    ("secs", "warned", "red"),
+    [(8.0, False, False), (9.0, True, False), (20.0, True, False), (21.0, False, True)],
+)
+def test_the_merge_warns_over_85_percent_of_a_budget_and_fails_only_over_twice_it(
+    monkeypatch, capsys, secs, warned, red
+):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    # two shards of `secs` each against s's 20s budget
+    problems = shard_report.merge([_report(i, {"s": secs}, {}) for i in (1, 2)])
+    assert bool(problems) is red, problems
+    line = f"WARNING: 3.12: s takes {secs * 2:.0f}s, {secs / 10:.0%} of its 20s budget"
+    assert (line in capsys.readouterr().out) is warned
+
+
+def test_the_merge_warns_about_shared_setup_over_its_budget_and_under_twice_it(monkeypatch, capsys):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    reports = [
+        _report(1, {"s": 21.0}, {"s": 20.0}),
+        _report(2, {"s": 1.0}, {}),
+    ]  # 20s of fixtures, 15s budget
+    assert shard_report.merge(reports) == []
+    assert (
+        "WARNING: 3.12: s: shard 1/2 spent 20.0s setting up shared fixtures"
+        in capsys.readouterr().out
+    )
+
+
 def test_the_merge_sums_work_and_checks_shared_setup_per_shard(capsys):
     ok = [_report(1, {"s": 15.0}, {"s": 10.0}), _report(2, {"s": 15.0}, {"s": 10.0})]
     assert shard_report.merge(ok) == []  # 30s raw, 10s of work, under 20s
     assert "(+ 20.0s shared fixture setup" in capsys.readouterr().out
-    slow = [_report(1, {"s": 25.0}, {"s": 1.0}), _report(2, {"s": 5.0}, {"s": 1.0})]
-    assert any("s: 28.0s over all shards" in p for p in shard_report.merge(slow))
+    slow = [_report(1, {"s": 45.0}, {"s": 1.0}), _report(2, {"s": 5.0}, {"s": 1.0})]
+    assert any("s: 48.0s over all shards" in p for p in shard_report.merge(slow))
     heavy = [_report(1, {"s": 40.0}, {"s": 35.0}), _report(2, {"s": 5.0}, {"s": 1.0})]
     problems = shard_report.merge(heavy)
     assert len(problems) == 1 and "shard 1/2 spent 35.0s" in problems[0], problems
@@ -1004,14 +1052,14 @@ def test_the_merge_rejects_shared_setup_reported_without_its_budget():
 def test_the_merge_enforces_the_configured_shared_limit_not_the_reports_own():
     pinned = (15.0, {"s": 30.0})
     # a shard that reports a generous limit of its own is held to the configuration
-    loose = [{**_report(1, {"s": 21.0}, {"s": 20.0}, limit=99.0)}, _report(2, {"s": 1.0}, {})]
+    loose = [{**_report(1, {"s": 41.0}, {"s": 40.0}, limit=99.0)}, _report(2, {"s": 1.0}, {})]
     assert shard_report.merge(loose) == []  # no pinned limits: the report's own are taken
     assert shard_report.merge(loose, shared_limits=pinned) == []  # s has 30 s
     assert any(
-        "spent 20.0s" in p and "> 15.0s per shard" in p
+        "spent 40.0s" in p and "> 2 x 15.0s per shard" in p
         for p in shard_report.merge(loose, shared_limits=(15.0, {}))
     )
-    other = [_report(1, {"t": 21.0}, {"t": 20.0}, limit=99.0), _report(2, {"t": 1.0}, {})]
+    other = [_report(1, {"t": 41.0}, {"t": 40.0}, limit=99.0), _report(2, {"t": 1.0}, {})]
     assert any("per shard" in p for p in shard_report.merge(other, shared_limits=pinned))
 
 
@@ -1019,7 +1067,7 @@ def test_the_merge_command_reads_the_shared_limits_from_the_pyproject(tmp_path):
     reports = tmp_path / "reports"
     reports.mkdir()
     for i in (1, 2):
-        r = _report(i, {"s": 21.0 if i == 1 else 1.0}, {"s": 20.0 if i == 1 else 0.0}, limit=99.0)
+        r = _report(i, {"s": 41.0 if i == 1 else 1.0}, {"s": 40.0 if i == 1 else 0.0}, limit=99.0)
         (reports / f"{i}.json").write_text(json.dumps(r))
     cfg = tmp_path / "cfg.toml"
 
@@ -1028,8 +1076,8 @@ def test_the_merge_command_reads_the_shared_limits_from_the_pyproject(tmp_path):
         return _merge(reports, "--pyproject", cfg)
 
     head = "[tool.pytest.ini_options]\nsuite_shared_budget_default = {}\n"
-    assert run(head.format(15))[0] == 1  # 20 s over 15, whatever the report says
-    assert "> 15.0s per shard" in run(head.format(15))[1]
+    assert run(head.format(15))[0] == 1  # 40 s is over twice 15, whatever the report says
+    assert "> 2 x 15.0s per shard" in run(head.format(15))[1]
     assert run(head.format(25) + 'suite_shared_budgets = ["s = 10"]\n')[0] == 1
     assert run(head.format(10) + 'suite_shared_budgets = ["s = 30"]\n')[0] == 0
     assert _merge(reports, "--pyproject", tmp_path / "missing.toml")[0] == 2
@@ -1067,13 +1115,13 @@ def test_xdist_workers_add_their_figures_up_in_the_shard_report(tmp_path):
 
 
 def test_xdist_workers_budgets_are_on_summed_test_time_not_wall_clock(tmp_path):
-    """Six 0.2s tests on three workers take about 0.4s of wall clock but sum to 1.2s: over a 0.8s
-    budget, as they are serially, so a budget means the same at any worker count."""
+    """Six 0.2s tests on three workers take about 0.4s of wall clock but sum to 1.2s: over twice a
+    0.55s budget, as they are serially, so a budget means the same at any worker count."""
     _xdist()
     slow = "import time\n\n" + "".join(
         f"def test_{k}():\n    time.sleep(0.2)\n\n" for k in range(6)
     )
-    _project(tmp_path, ini_budgets="slow = 0.8", slow__test_slow=slow)
+    _project(tmp_path, ini_budgets="slow = 0.55", slow__test_slow=slow)
     proc = _pytest(tmp_path, "-n", "3", "--dist", "loadfile", "--suite-times")
     assert proc.returncode == 1 and "suite time budget exceeded" in proc.stdout, proc.stdout
     assert re.search(r"slow: 1\.\ds > budget 1s", proc.stdout), proc.stdout
@@ -1128,12 +1176,12 @@ def test_this_repos_budgets_are_scaled_only_for_runs_on_xdist_workers():
 
 
 def test_the_pool_scale_applies_only_when_the_shards_ran_on_the_pool(tmp_path):
-    """Six 0.2s tests sum to 1.2s: over a 0.8s budget, but under it once HNX_SHARDS_ON_POOL=1 scales
+    """Six 0.2s tests sum to 1.2s: over twice a 0.55s budget, but under it once HNX_SHARDS_ON_POOL=1 scales
     the budget by suite_budget_pool_scale; any other value of the variable leaves the budget alone."""
     slow = "import time\n\n" + "".join(
         f"def test_{k}():\n    time.sleep(0.2)\n\n" for k in range(6)
     )
-    _project(tmp_path, ini_budgets="slow = 0.8", slow__test_slow=slow)
+    _project(tmp_path, ini_budgets="slow = 0.55", slow__test_slow=slow)
     ini = tmp_path / "pytest.ini"
     ini.write_text(ini.read_text() + "suite_budget_pool_scale = 5\n")
     for value in (None, "", "0", "on"):

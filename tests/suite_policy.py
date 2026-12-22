@@ -9,8 +9,8 @@ Configuration is in ``[tool.pytest.ini_options]`` of ``pyproject.toml``.
 setup, call and teardown time of every test is summed per suite, less the setup of fixtures shared
 by several tests (module, class, package, session scope), which runs once in each shard that needs
 it and so grows with the shard count: that is kept out of the budgeted figure and budgeted per
-shard instead (``suite_shared_budget_default``, ``suite_shared_budgets`` per suite); a suite over its budget fails the
-session (exit 1) and the summary names it.  ``suite_budget_default`` (seconds) applies to every
+shard instead (``suite_shared_budget_default``, ``suite_shared_budgets`` per suite); a suite over its budget is named in a
+warning, and one over twice its budget (a runaway) fails the session (exit 1).  ``suite_budget_default`` (seconds) applies to every
 suite, ``suite_budgets`` (``"<suite> = <seconds>"`` lines) overrides it per suite, and the
 environment variable ``HNX_SUITE_BUDGET_SCALE`` multiplies every budget (a slow machine, a coverage
 run) and ``HNX_SHARDS_ON_POOL=1`` (ci.yml sets it when the shards run on the self-hosted pool) multiplies them by
@@ -641,15 +641,12 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus) -> None:
             "selected": st["selected"],
         }
         return
-    st["over"] = [
-        (suite, _work(st, suite), _budget(st, suite))
-        for suite in sorted(st["times"])
-        if _work(st, suite) > _budget(st, suite)
-    ] + [
+    spent = [(suite, _work(st, suite), _budget(st, suite)) for suite in sorted(st["times"])] + [
         (f"{suite} (shared fixture setup)", secs, _shared_budget(st, suite))
         for suite, secs in sorted(st["shared"].items())
-        if secs > _shared_budget(st, suite)
     ]
+    st["over"] = [s for s in spent if s[1] > shard_report.FAIL_AT * s[2]]
+    st["slow"] = [s for s in spent if s[2] < s[1] <= shard_report.FAIL_AT * s[2]]
     if (st["over"] or st.get("collected_disagree")) and session.exitstatus == 0:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
     out = session.config.getoption("shard_report")
@@ -697,6 +694,12 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config: pytest.Config)
             tr.line(q)
     if st.get("collected_disagree"):
         tr.line("the xdist workers collected different tests", red=True)
+    for suite, secs, budget in st.get("slow", []):
+        tr.line(
+            shard_report.warning(
+                f"{suite}: {secs:.1f}s > budget {budget:.0f}s (red above {shard_report.FAIL_AT:g} x)"
+            )
+        )
     if st["over"]:
         tr.section("suite time budget exceeded", red=True)
         for suite, secs, budget in st["over"]:

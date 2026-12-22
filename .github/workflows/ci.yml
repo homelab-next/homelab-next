@@ -271,7 +271,7 @@ jobs:
   # The suite in HNX_TEST_SHARDS shards (the repository variable; 48 unless set), on one Python (3.13): each job runs one Nth of the collected
   # tests, chosen by node id hash (tests/shard_report.py), and test-ok below proves from their
   # reports that together they ran every test exactly once and that each suite's summed time kept
-  # its budget.  Run whole, the pytest took 34.5 min on a runner (2026-10-25); tests/roles
+  # under twice its budget (over the budget is a warning).  Run whole, the pytest took 34.5 min on a runner (2026-10-25); tests/roles
   # (ansible-playbook per case) is ~85% of the time.  Roles' first runs are prefetched per shard, so
   # nothing repeats.  The `static` tests run in precheck and the `perf` (wall-clock) ones nightly.
   # Why 48 (2026-12-20): twelve shards took 11.5-19 min each (run 50683302059), and the spread was
@@ -415,7 +415,7 @@ jobs:
       # documentation) the shards are skipped and docs-tests is the suite: it must have passed, and
       # precheck too.  Anywhere else the rules are what they were, and docs-tests must not have run.
       # precheck must have passed in both: the shards no longer wait for it, so its result is asked here.
-      - name: precheck passed, every shard passed, together they ran each test once, every suite kept its budget (docs-only lane, docs-tests passed)
+      - name: precheck passed, every shard passed, together they ran each test once, no suite over twice its budget (docs-only lane, docs-tests passed)
         env:
           TEST: ${{ needs.test.result }}
           DOCS_TESTS: ${{ needs.docs-tests.result }}

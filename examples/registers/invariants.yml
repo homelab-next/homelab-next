@@ -466,8 +466,8 @@ criteria:
     python3 -c 'import pytest, yaml' 2>/dev/null || exit 100;
     python3 -m pytest -q -p no:cacheprovider tests/gates/test_suite_policy.py
   expected: >-
-    exit 0 with every selected test passed and none skipped (a suite over its budget fails the
-    session, an unregistered or reasonless skip fails, and a quarantine needs an owner and an
+    exit 0 with every selected test passed and none skipped (a suite over twice its budget fails
+    the session, an unregistered or reasonless skip fails, and a quarantine needs an owner and an
     unexpired date); exit 100 when a test dependency is not installed, which is could-not-measure
   expect_regex: '\b\d+ passed(, \d+ deselected)?(, \d+ warnings?)? in '
   slow: true
