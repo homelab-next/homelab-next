@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# The bounded wait for the controller to answer (units.yml, and recover.yml after a failed run).
+- name: Wait until the controller answers /healthz
+  ansible.builtin.uri:
+    url: "{{ orchestration_base_url }}/healthz"
+    status_code: 200
+    timeout: "{{ orchestration_health_timeout | int }}"
+  register: orchestration_up
+  until: orchestration_up.status | default(0) == 200
+  retries: 30
+  delay: 1
+  changed_when: false

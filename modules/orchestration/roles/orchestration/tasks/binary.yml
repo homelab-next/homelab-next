@@ -2,8 +2,8 @@
 # The controller binary: one release per sha256 under <install dir>/releases/, copied from the
 # control host (never built or downloaded on the guest), hashed where it landed and refused unless it
 # is the pinned one, then switched to through <install dir>/current (the link the unit's command
-# resolves). A failed copy or a wrong hash never touches the release that is running. Releases past
-# orchestration_keep_releases are removed, only directories named as a release, never the current one.
+# resolves; switch.yml). A failed copy or a wrong hash never touches the release that is running. Releases
+# past orchestration_keep_releases are removed at the end of the run (cleanup.yml).
 - name: Create the release directories
   ansible.builtin.file:
     path: "{{ item }}"
@@ -74,41 +74,12 @@
     mode: "0755"
   when: not ansible_check_mode or orchestration_binary_stat.stat.exists
 
-- name: Switch the current link to this release
-  ansible.builtin.file:
-    src: "{{ orchestration_release_dir }}"
-    dest: "{{ orchestration_install_dir }}/current"
-    state: link
-    force: true
-    owner: "{{ orchestration_owner }}"
-    group: "{{ orchestration_owner_group }}"
-  register: orchestration_current_link
+# the incoming binary is on the host and is the pin: before the link moves, ask whether it can open the
+# database that is there (README, "Upgrade")
+- name: Ask whether the incoming binary can open the existing database
+  ansible.builtin.include_tasks: migration_gate.yml
 
-- name: Link the command the unit runs
-  ansible.builtin.file:
-    src: ../current/controller
-    dest: "{{ orchestration_bin }}"
-    state: link
-    force: true
-    owner: "{{ orchestration_owner }}"
-    group: "{{ orchestration_owner_group }}"
-
-- name: Find the releases
-  ansible.builtin.find:
-    paths: "{{ orchestration_install_dir }}/releases"
-    file_type: directory
-    recurse: false
-  register: orchestration_releases
-
-- name: Remove the releases past the ones kept (never the current one, never anything but a release directory)
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    state: absent
-  loop: >-
-    {{ (orchestration_releases.files
-        | rejectattr('path', 'equalto', orchestration_release_dir)
-        | rejectattr('islnk')
-        | selectattr('path', 'match', '^' ~ (orchestration_install_dir ~ '/releases/') | regex_escape ~ '[0-9a-f]{16}\Z')
-        | sort(attribute='mtime', reverse=true) | list)[orchestration_keep_releases | int:] }}
-  loop_control:
-    label: "{{ item.path | basename }}"
+# with a migration pending the link moves only once the database is migrated (migrate.yml)
+- name: Switch to this release
+  ansible.builtin.include_tasks: switch.yml
+  when: orchestration_migration_pending | length == 0 or ansible_check_mode

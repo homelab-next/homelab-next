@@ -5,8 +5,8 @@ summary_of: outline:sha256:38552004d519beca
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: what the census gathers
 
-> Part of [the module manifest](../modules.md) ([[modules]]), the draft for operator review
-> ([ADR-0027](../adr/0027-feature-and-provider-modules.md), proposed); the census itself and the
+> Part of [the module manifest](../modules.md) ([[modules]])
+> ([ADR-0027](../adr/0027-feature-and-provider-modules.md), accepted); the census itself and the
 > deploy-time loader are on [the loader at deploy time](loader-deploy.md).
 
 ## What the census gathers

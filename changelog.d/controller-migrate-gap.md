@@ -1,0 +1,4 @@
+---
+group: Fixed
+---
+orchestration: a normal deploy no longer puts a controller binary on a database it cannot open. The role asks the incoming binary (new read-only `controller db-status`, exit 0 current, 3 migration pending, 1 cannot tell) before it switches the release: a pending migration fails the run with the old controller still running unless `orchestration_migrate` is true, which stops the unit, migrates behind a new backup, and only then moves the release link and writes the unit (a failure before the migration puts the configuration back and starts the old controller). A release from before `db-status` is deployed only with `orchestration_accept_no_db_status`. Releases are pruned only after the run succeeded, never the one that was current. `serve --migrate-only` no longer needs the events token or other serving-only files and exits non-zero when stopped before it opens the database; `upgrade.yml` uses the same path.

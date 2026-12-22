@@ -114,3 +114,82 @@ func (s *syncBuffer) Write(p []byte) (int, error) {
 	return s.b.Write(p)
 }
 func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+// The usage record carries how many values were masked and never a value (PRJ-083 step 2).
+func TestMaskedCountInUsageRecord(t *testing.T) {
+	secret := "hunter2-fake-pw"
+	usageJSON := func(f *fixture) []byte {
+		f.t.Helper()
+		f.waitIdle()
+		r := f.do("GET", "/v1/usage?start=0&end=4102444800", adminKey, nil)
+		if r.status != 200 {
+			f.t.Fatalf("usage: %d %s", r.status, r.body)
+		}
+		return r.body
+	}
+	send := func(f *fixture, content string) {
+		f.t.Helper()
+		body := map[string]any{"model": "chat-a", "messages": []any{map[string]any{"role": "user", "content": content}}}
+		if r := f.do("POST", "/v1/chat/completions", agentKey, body, "X-HNX-TLP", "clear"); r.status != 200 {
+			f.t.Fatalf("%d %s", r.status, r.body)
+		}
+	}
+	count := func(f *fixture) float64 {
+		f.t.Helper()
+		recs := f.records()
+		if len(recs) != 1 {
+			f.t.Fatalf("want one record, got %v", recs)
+		}
+		n, ok := recs[0]["masked_credentials"].(float64)
+		if !ok {
+			f.t.Fatalf("masked_credentials missing or not a number: %v", recs[0])
+		}
+		return n
+	}
+
+	t.Run("no credentials counts zero", func(t *testing.T) {
+		f := newFixture(t)
+		send(f, "plain question")
+		if n := count(f); n != 0 {
+			t.Fatalf("masked_credentials = %v, want 0", n)
+		}
+	})
+	t.Run("two credentials count two", func(t *testing.T) {
+		f := newFixture(t)
+		send(f, `{"api_key": "`+secret+`"} id `+fakeAWSID)
+		if n := count(f); n != 2 {
+			t.Fatalf("masked_credentials = %v, want 2", n)
+		}
+	})
+	t.Run("the record never holds the value", func(t *testing.T) {
+		f := newFixture(t)
+		send(f, `{"api_key": "`+secret+`"} id `+fakeAWSID)
+		j := usageJSON(f)
+		for _, raw := range []string{secret, fakeAWSID} {
+			if bytes.Contains(j, []byte(raw)) {
+				t.Fatalf("the usage record holds a credential value: %s", j)
+			}
+		}
+		if !bytes.Contains(j, []byte(`"masked_credentials":2`)) {
+			t.Fatalf("count absent from the record JSON: %s", j)
+		}
+	})
+	t.Run("a refused call still counts and never holds the value", func(t *testing.T) {
+		f := newFixture(t)
+		// the cloud role without a TLP header is refused at admission, after the body was masked
+		body := map[string]any{"model": "cloud", "messages": []any{map[string]any{"role": "user",
+			"content": `{"api_key": "` + secret + `"} id ` + fakeAWSID}}}
+		if r := f.do("POST", "/v1/chat/completions", agentKey, body); r.status == 200 {
+			t.Fatalf("expected a refusal: %s", r.body)
+		}
+		if n := count(f); n != 2 {
+			t.Fatalf("masked_credentials = %v, want 2", n)
+		}
+		j := usageJSON(f)
+		for _, raw := range []string{secret, fakeAWSID} {
+			if bytes.Contains(j, []byte(raw)) {
+				t.Fatalf("the usage record holds a credential value: %s", j)
+			}
+		}
+	})
+}

@@ -135,6 +135,9 @@ profile_systems_file: {{ orchestration_profile_systems_file | to_json }}
 {% if orchestration_keyring_dir != '' %}
 keyring_dir: {{ orchestration_keyring_dir | to_json }}
 {% endif %}
+{% if orchestration_acceptance_dir != '' %}
+acceptance_dir: {{ orchestration_acceptance_dir | to_json }}
+{% endif %}
 prompt_contracts: []
 api_max_unfinished_per_caller: {{ orchestration_api_max_unfinished_per_caller | int }}
 api_auth:

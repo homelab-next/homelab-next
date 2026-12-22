@@ -5,8 +5,8 @@ summary_of: outline:sha256:7a3b02b840ae20d2
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: the loader at deploy time
 
-> Part of [the module manifest](../modules.md) ([[modules]]), the draft for operator review
-> ([ADR-0027](../adr/0027-feature-and-provider-modules.md), proposed).
+> Part of [the module manifest](../modules.md) ([[modules]])
+> ([ADR-0027](../adr/0027-feature-and-provider-modules.md), accepted).
 
 ## The loader at deploy time
 

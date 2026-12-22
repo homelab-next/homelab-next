@@ -49,11 +49,35 @@ type site struct {
 }
 
 // path is p read relative to the configuration's directory; "" stays "".
-func (s *site) path(p string) string {
+func (s *site) path(p string) string { return resolveIn(s.dir, p) }
+
+// resolveIn resolves a path the configuration names against the configuration's directory.
+func resolveIn(dir, p string) string {
 	if p == "" || filepath.IsAbs(p) {
 		return p
 	}
-	return filepath.Join(s.dir, p)
+	return filepath.Join(dir, p)
+}
+
+// loadStoreConfig loads only the configuration file itself, for the commands that open the store
+// and nothing else (serve --migrate-only, migration-status): none of the files, secrets, profiles
+// or runners a serving controller checks. It returns the configuration and its directory.
+func loadStoreConfig(path string) (config.Config, string, error) {
+	if path == "" {
+		return config.Config{}, "", fmt.Errorf("%w: --config is required", errUnreadable)
+	}
+	if _, err := os.Stat(path); err != nil {
+		return config.Config{}, "", fmt.Errorf("%w: the configuration file: %v", errUnreadable, errors.Unwrap(err))
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		return config.Config{}, "", fmt.Errorf("config: %w", err)
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return config.Config{}, "", fmt.Errorf("%w: %v", errUnreadable, err)
+	}
+	return cfg, filepath.Dir(abs), nil
 }
 
 // errUnreadable marks a file or directory the configuration names that is missing or cannot be

@@ -24,6 +24,7 @@ import (
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/api"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/backends"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/config"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/events"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/metrics"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
@@ -97,47 +98,76 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 		return exitProblem
 	}
 
-	s, problems := loadSite(*cfgPath)
-	if len(problems) > 0 {
-		code := exitProblem
-		for _, p := range problems {
-			lg.Printf("controller: %s", oneLine(p.Error()))
-			if isUnreadable(p) {
-				code = exitUsage
-			}
-		}
-		return code
-	}
-	for _, n := range s.notes {
-		lg.Printf("controller: note: %s", n)
-	}
-	cfg := s.cfg
-	if s.runner == nil && !*migrateOnly {
-		lg.Printf("controller: runner.kind is not set: there is no runner to serve with")
-		return exitProblem
-	}
-	if err := unisolatedServe(cfg, hooks.hostRoot); err != nil {
-		lg.Printf("controller: %v", err)
-		return exitProblem
-	}
-	if s.profiles != nil {
-		if problems := unitLauncherProblems(cfg, s.profiles.All(), true); len(problems) > 0 {
-			for _, p := range problems {
-				lg.Printf("controller: %s", oneLine(p.Error()))
+	var cfg config.Config
+	var s *site
+	var dbPath string
+	if *migrateOnly {
+		// --migrate-only needs what it takes to open the store and nothing a serving controller
+		// needs: not the events token (a systemd credential that exists only inside the unit), the
+		// tokens file, the listeners, the runner or the profiles. A normal serve still checks all of it.
+		c, dir, err := loadStoreConfig(*cfgPath)
+		if err != nil {
+			lg.Printf("controller: %s", oneLine(err.Error()))
+			if isUnreadable(err) {
+				return exitUsage
 			}
 			return exitProblem
 		}
+		cfg = c
+		if cfg.DBPath == "" {
+			lg.Printf("controller: db_path is required")
+			return exitProblem
+		}
+		dbPath = resolveIn(dir, cfg.DBPath)
+	} else {
+		var problems []error
+		s, problems = loadSite(*cfgPath)
+		if len(problems) > 0 {
+			code := exitProblem
+			for _, p := range problems {
+				lg.Printf("controller: %s", oneLine(p.Error()))
+				if isUnreadable(p) {
+					code = exitUsage
+				}
+			}
+			return code
+		}
+		for _, n := range s.notes {
+			lg.Printf("controller: note: %s", n)
+		}
+		cfg = s.cfg
+		if s.runner == nil {
+			lg.Printf("controller: runner.kind is not set: there is no runner to serve with")
+			return exitProblem
+		}
+		if err := unisolatedServe(cfg, hooks.hostRoot); err != nil {
+			lg.Printf("controller: %v", err)
+			return exitProblem
+		}
+		if s.profiles != nil {
+			if problems := unitLauncherProblems(cfg, s.profiles.All(), true); len(problems) > 0 {
+				for _, p := range problems {
+					lg.Printf("controller: %s", oneLine(p.Error()))
+				}
+				return exitProblem
+			}
+		}
+		if cfg.DBPath == "" {
+			lg.Printf("controller: db_path is required")
+			return exitProblem
+		}
+		dbPath = s.path(cfg.DBPath)
 	}
-	if cfg.DBPath == "" {
-		lg.Printf("controller: db_path is required")
-		return exitProblem
-	}
-	dbPath := s.path(cfg.DBPath)
 
 	// A stop asked for during the start ends it at the next step, before anything is served: the
 	// one step it waits for is the migration, whose transaction a kill could not tear anyway.
 	var heldHUPs int
 	if interrupted(sigs, &heldHUPs, lg) {
+		if *migrateOnly {
+			// its caller reads 0 as "the database is at the current schema"
+			lg.Printf("controller: --migrate-only: stopped before the database was opened; nothing was migrated")
+			return exitProblem
+		}
 		return exitOK // a stop asked for is no failure
 	}
 	st, releaseLock, code := openStore(dbPath, *backup, lg)

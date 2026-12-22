@@ -13,6 +13,23 @@ argument_specs:
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. 1.30.4).
         default: docker.io/freshrss/freshrss:1.30.4@sha256:af44385229541bee24aa9148d0ff8f3b40e095373c63a2c0f74e09a27d3c59df
+      freshrss_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a newer PHP).
+        default: [localhost/hnx-freshrss]
+      freshrss_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      freshrss_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      freshrss_allow_older_php:
+        type: bool
+        description: Replace a running container by an image with an older PHP (going back on purpose).
+        default: false
       freshrss_bind:
         type: str
         description: The guest's own IPv4 address the port is published on (never all interfaces).
@@ -146,6 +163,23 @@ argument_specs:
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. 1.30.4).
         default: docker.io/freshrss/freshrss:1.30.4@sha256:af44385229541bee24aa9148d0ff8f3b40e095373c63a2c0f74e09a27d3c59df
+      freshrss_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a newer PHP).
+        default: [localhost/hnx-freshrss]
+      freshrss_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      freshrss_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      freshrss_allow_older_php:
+        type: bool
+        description: Replace a running container by an image with an older PHP (going back on purpose).
+        default: false
       freshrss_bind:
         type: str
         description: The guest's own IPv4 address the port is published on (never all interfaces).
@@ -278,6 +312,23 @@ argument_specs:
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. 1.30.4).
         default: docker.io/freshrss/freshrss:1.30.4@sha256:af44385229541bee24aa9148d0ff8f3b40e095373c63a2c0f74e09a27d3c59df
+      freshrss_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a newer PHP).
+        default: [localhost/hnx-freshrss]
+      freshrss_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      freshrss_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      freshrss_allow_older_php:
+        type: bool
+        description: Replace a running container by an image with an older PHP (going back on purpose).
+        default: false
       freshrss_bind:
         type: str
         description: The guest's own IPv4 address the port is published on (never all interfaces).
@@ -409,6 +460,23 @@ argument_specs:
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. 1.30.4).
         default: docker.io/freshrss/freshrss:1.30.4@sha256:af44385229541bee24aa9148d0ff8f3b40e095373c63a2c0f74e09a27d3c59df
+      freshrss_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a newer PHP).
+        default: [localhost/hnx-freshrss]
+      freshrss_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      freshrss_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      freshrss_allow_older_php:
+        type: bool
+        description: Replace a running container by an image with an older PHP (going back on purpose).
+        default: false
       freshrss_bind:
         type: str
         description: The guest's own IPv4 address the port is published on (never all interfaces).
@@ -541,6 +609,23 @@ argument_specs:
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. 1.30.4).
         default: docker.io/freshrss/freshrss:1.30.4@sha256:af44385229541bee24aa9148d0ff8f3b40e095373c63a2c0f74e09a27d3c59df
+      freshrss_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a newer PHP).
+        default: [localhost/hnx-freshrss]
+      freshrss_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      freshrss_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      freshrss_allow_older_php:
+        type: bool
+        description: Replace a running container by an image with an older PHP (going back on purpose).
+        default: false
       freshrss_bind:
         type: str
         description: The guest's own IPv4 address the port is published on (never all interfaces).
@@ -678,6 +763,23 @@ argument_specs:
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. 1.30.4).
         default: docker.io/freshrss/freshrss:1.30.4@sha256:af44385229541bee24aa9148d0ff8f3b40e095373c63a2c0f74e09a27d3c59df
+      freshrss_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a newer PHP).
+        default: [localhost/hnx-freshrss]
+      freshrss_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      freshrss_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      freshrss_allow_older_php:
+        type: bool
+        description: Replace a running container by an image with an older PHP (going back on purpose).
+        default: false
       freshrss_bind:
         type: str
         description: The guest's own IPv4 address the port is published on (never all interfaces).
@@ -814,6 +916,23 @@ argument_specs:
         description: repository:tag@sha256:<digest> of the application image (the tag is its version,
           e.g. 1.30.4).
         default: docker.io/freshrss/freshrss:1.30.4@sha256:af44385229541bee24aa9148d0ff8f3b40e095373c63a2c0f74e09a27d3c59df
+      freshrss_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a newer PHP).
+        default: [localhost/hnx-freshrss]
+      freshrss_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      freshrss_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      freshrss_allow_older_php:
+        type: bool
+        description: Replace a running container by an image with an older PHP (going back on purpose).
+        default: false
       freshrss_bind:
         type: str
         description: The guest's own IPv4 address the port is published on (never all interfaces).

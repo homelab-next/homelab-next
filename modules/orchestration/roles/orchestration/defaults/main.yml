@@ -33,6 +33,13 @@ orchestration_data_root: /var/lib/hnx-modules/orchestration
 orchestration_systemd_dir: /etc/systemd/system
 orchestration_systemctl_cli: systemctl
 orchestration_start: true
+# When the incoming controller binary needs a migration of the existing database, a normal run fails
+# before it switches the release (the old controller keeps running). true: stop the unit, migrate behind a
+# new backup in the export directory, start on the new release (README, "Upgrade").
+orchestration_migrate: false
+# A controller from before `db-status` cannot say whether it can open the existing database, and is
+# refused. true: deploy it anyway, unasked (a rollback to such a release; README, "Upgrade").
+orchestration_accept_no_db_status: false
 
 # --- admission and leases, sized by the site ---------------------------------------------------
 # jobs running at once over every backend (one admission pass a second)
@@ -209,6 +216,9 @@ orchestration_runbooks_full: 2
 orchestration_profile_systems_file: ""
 # optional: the directory of generated key-ring files (<agent key>.<lane>.yaml); a prompt carries its agent's as [key-ring]
 orchestration_keyring_dir: ""
+# optional: the directory of acceptance contracts (<agent key>.yml, one per profile), already on the host; empty: no run is verified. Read once
+# at start (restart the controller after a contract changes). Its finding checks need tree_root, which this role does not render: they stay unchecked.
+orchestration_acceptance_dir: ""
 
 # --- the job API's callers (token digests only reach the host) ------------------------------------
 # Each reference resolves to one token of at least 32 characters, no whitespace, written to the host

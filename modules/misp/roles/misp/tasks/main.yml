@@ -5,6 +5,13 @@
 - name: Refuse a missing or malformed credential before a container sees it
   ansible.builtin.include_tasks: credentials.yml
 
+- name: Load the lab's own image from the local archive when the daemon lacks it
+  ansible.builtin.include_tasks: image.yml
+  when: misp_core_image_archive != '' and misp_core_repository in misp_core_build_repositories
+
+- name: Refuse to replace the application's container by an image with an older PHP
+  ansible.builtin.include_tasks: php_guard.yml
+
 - name: Build the application spec
   ansible.builtin.include_tasks: app.yml
 

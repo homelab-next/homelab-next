@@ -6,6 +6,16 @@
 # database-neutral, so a later move is an export and an import.
 # Required, with no default (the site's): freshrss_logical_id (the instance's registry id).
 freshrss_image: "docker.io/freshrss/freshrss:1.30.4@sha256:af44385229541bee24aa9148d0ff8f3b40e095373c63a2c0f74e09a27d3c59df"
+# The lab's own image with a newer PHP (modules/freshrss/image/Dockerfile; README, "Own image with a
+# newer PHP") is pinned in freshrss_image as <repository>:<version>-php<php version>@sha256:<digest>,
+# the repository one of these. It is on no registry: freshrss_image_archive names a `docker save` of it
+# on the guest and freshrss_image_archive_sha256 that file's sha256 (both, or neither).
+freshrss_build_repositories: [localhost/hnx-freshrss]
+freshrss_image_archive: ""
+freshrss_image_archive_sha256: ""
+# The role refuses to replace a running container by an image with an older PHP. true: replace it
+# anyway (going back to an older image on purpose).
+freshrss_allow_older_php: false
 # published on the guest's own address (the inventory's ansible_host), never all interfaces; the
 # hypervisor's per-VM firewall admits only the named consumers on this port
 freshrss_bind: "{{ ansible_host }}"

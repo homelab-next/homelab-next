@@ -57,7 +57,8 @@
          and orchestration_lessons_unfixed_statuses | length == 0)
       - orchestration_runbooks_path == '' or orchestration_lessons_path != ''
       - >-
-        [orchestration_lessons_path, orchestration_runbooks_path, orchestration_profile_systems_file, orchestration_keyring_dir]
+        [orchestration_lessons_path, orchestration_runbooks_path, orchestration_profile_systems_file,
+         orchestration_keyring_dir, orchestration_acceptance_dir]
         | select | reject('match', orchestration_readable_path_pattern) | list | length == 0
       - orchestration_lessons_unfixed_statuses is sequence and orchestration_lessons_unfixed_statuses is not string
       - orchestration_lessons_unfixed_statuses | reject('string') | list | length == 0
@@ -82,7 +83,7 @@
       directories of three components or more that differ from each other, a concurrency of 1 or
       more, an absolute runner command, a runner timeout of 1 second or more, an environment
       allowlist that does not cover the events token, a memory bound like 2G, a scope that names
-      all four keys, lessons off or a readable lessons path (with runbooks, a profile systems file and the unfixed statuses only then), a key-ring directory that is readable when set, and well-formed references
+      all four keys, lessons off or a readable lessons path (with runbooks, a profile systems file and the unfixed statuses only then), key-ring and acceptance directories that are readable when set, and well-formed references
   tags: [readiness, health, backup, restore, export, upgrade]
 
 - name: Validate the pool

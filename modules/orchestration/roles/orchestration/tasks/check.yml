@@ -31,7 +31,7 @@
       {{ ([] if (orchestration_run_uid.stdout | trim) == (orchestration_ids.results[0].stdout | trim) else
           ['setpriv', '--reuid=' ~ (orchestration_ids.results[0].stdout | trim),
            '--regid=' ~ (orchestration_ids.results[1].stdout | trim), '--clear-groups', '--no-new-privs'])
-         + [orchestration_bin, 'check', '--config', orchestration_controller_check_yaml] }}
+         + [orchestration_run_bin, 'check', '--config', orchestration_controller_check_yaml] }}
   register: orchestration_check
   changed_when: false
   check_mode: false

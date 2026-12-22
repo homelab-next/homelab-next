@@ -79,6 +79,15 @@ COUNTS = {"events": 8, "attributes": 41, "objects": 5, "galaxy_clusters": 3, "fe
 EMPTY = {"events": 0, "attributes": 0, "objects": 0, "galaxy_clusters": 3, "feeds": 0, "users": 1}
 
 
+@pytest.fixture(autouse=True)
+def _never_this_machines_docker(tmp_path_factory, monkeypatch):
+    """A converge asks docker for the application's container (the PHP guard): a fake with none,
+    ahead of any docker of this machine; a test's own fake goes ahead of it."""
+    bindir = tmp_path_factory.mktemp("quiet-docker")
+    fake(bindir / "docker", "")
+    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+
+
 def dv(tmp_path: Path, **kw) -> dict:
     """The role's variables for a test: ``kw`` names the role's own variables without their prefix
     (``hnx_`` and ``ansible_`` ones as they are)."""
@@ -229,7 +238,9 @@ def have(name):
     return os.path.exists(St + "/" + name)
 env = os.environ
 KEYS = ["events", "attributes", "objects", "galaxy_clusters", "feeds", "users"]
-if "inspect" in a:
+if a[0] == "ps":
+    pass  # no container before this converge (the PHP guard: test_php_fixed_images_role)
+elif "inspect" in a:
     sys.stdout.write(json.dumps([{{"State": {{"StartedAt": "2026-01-01T00:00:00.000000000Z"}}}}]))
 elif "logs" in a:
     if not have("init_pending"):
@@ -446,6 +457,23 @@ def test_health_fails_when_the_database_holds_fewer_rows_than_expected(tmp_path)
     with _listener() as ls:
         r = _health(tmp_path, ls, counts={**COUNTS, "attributes": 40}, expected_min_counts=COUNTS)
     assert r.returncode != 0 and "holds 40 attributes, fewer than the 41 expected" in r.stdout
+
+
+# the lab's own image carries the PHP version in its tag: health and export report the application's
+DERIVED = f"localhost/hnx-{MID}-core:v{VERSION}-php8.4.29@sha256:" + "d" * 64
+
+
+def test_health_accepts_the_applications_version_from_a_derived_pin(tmp_path):
+    with _listener() as ls:
+        r = _health(tmp_path, ls, core_image=DERIVED)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_export_records_the_applications_version_from_a_derived_pin(tmp_path):
+    r = _export(tmp_path, dv(tmp_path, start=True, core_image=DERIVED))
+    assert r.returncode == 0, r.stdout + r.stderr
+    manifest = json.loads((tmp_path / "data" / "export" / "latest" / "manifest.json").read_text())
+    assert manifest["version"] == VERSION
 
 
 # ----------------------------------------------------------------------------- export

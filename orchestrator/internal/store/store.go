@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -209,11 +210,63 @@ func prepareSchema(db *sql.DB, dbPath string, opts Options) error {
 // PendingMigrations lists, without changing anything, the schema changes Open would make to
 // the existing database at dbPath; none for a current database, and none for a missing file
 // (Open creates a new one, which needs no backup). It refuses a database Open would refuse.
-func PendingMigrations(dbPath string) ([]string, error) {
-	if !fileExists(dbPath) {
-		return nil, nil
+func PendingMigrations(dbPath string) ([]string, error) { return MigrationStatus(dbPath) }
+
+// MigrationStatus lists the pending schema changes (PendingMigrations is this function) without
+// changing the database or waiting for the instance lock: the file is opened read-only (SQLite
+// mode=ro, query_only) and no lock is taken, so it answers while a controller is running on the
+// database, including what that controller has committed to the -wal and not yet checkpointed.
+// It returns the schema changes Open would make (none for a current database, and none for a
+// missing file, which Open creates new), or an error naming the database for one it cannot judge:
+// unreadable, not a store database, or one this binary cannot migrate (such as a newer schema). A
+// caller must treat an error as "cannot tell", never as "current".
+//
+// A WAL database with no -wal (its controller stopped cleanly) is read with immutable=1, because
+// mode=ro alone would create the -wal and -shm files and leave them, owned by whoever asked. With
+// a -wal or a rollback journal there, mode=ro is used so that it is read, and SQLite may then
+// create a missing -shm: ask as the database's owner.
+func MigrationStatus(dbPath string) ([]string, error) {
+	fail := func(err error) ([]string, error) { return nil, fmt.Errorf("store: status %s: %w", dbPath, err) }
+	abs, err := filepath.Abs(dbPath)
+	if err != nil {
+		return fail(err)
 	}
-	db, err := openPlain(dbPath)
+	if _, err := os.Stat(abs); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return fail(err)
+	}
+	// anything but "it is not there" counts as there
+	logged := func() bool {
+		for _, suffix := range []string{"-wal", "-journal"} {
+			if _, err := os.Stat(abs + suffix); !errors.Is(err, os.ErrNotExist) {
+				return true
+			}
+		}
+		return false
+	}
+	if !logged() {
+		steps, err := migrationSteps(abs, "mode=ro&immutable=1")
+		// a controller that started meanwhile has made a -wal: ask again, reading it
+		if !logged() {
+			if err != nil {
+				return fail(err)
+			}
+			return steps, nil
+		}
+	}
+	steps, err := migrationSteps(abs, "mode=ro")
+	if err != nil {
+		return fail(err)
+	}
+	return steps, nil
+}
+
+// migrationSteps reads the database at abs, opened with the given URI parameters, and lists what
+// Open would change.
+func migrationSteps(abs, mode string) ([]string, error) {
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: abs, RawQuery: mode + "&_pragma=busy_timeout(5000)&_pragma=query_only(1)"}).String())
 	if err != nil {
 		return nil, err
 	}

@@ -34,6 +34,12 @@ orchestration_ipv4_pattern: '^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(2
 orchestration_release: "{{ orchestration_binary_sha256[:16] }}"
 orchestration_release_dir: "{{ orchestration_install_dir }}/releases/{{ orchestration_release }}"
 orchestration_bin: "{{ orchestration_install_dir }}/bin/controller"
+# what the role itself runs before the unit does: with a migration pending, current still names the old
+# release, so the incoming one's own binary
+orchestration_run_bin: >-
+  {{ orchestration_release_dir ~ '/controller' if orchestration_migration_pending | default([]) | length > 0 else orchestration_bin }}
+# the owner-only copy of the configuration directory while a migration is under way (migrating.yml)
+orchestration_pre_migration_dir: "{{ orchestration_install_dir }}/pre-migration-config"
 orchestration_controller_yaml: "{{ orchestration_config_dir }}/controller.yaml"
 # what `controller check` judges before controller.yaml is written (tasks/check.yml): the same
 # rendering, beside it so relative paths resolve alike, without the events credential path

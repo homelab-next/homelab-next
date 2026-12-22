@@ -62,6 +62,8 @@ from tests.modules.vector_addrs import (
     DOC_B,
     LAKE,
     MODEL,
+    MON_SERVER,
+    MON_WEB,
     NAS_CLIENT,
     NAS_PEER,
     OTHER_DEST,
@@ -730,6 +732,66 @@ def test_the_goldens():
     assert got == json.loads(path.read_text())
 
 
+# Columns the lake has and this pipeline never fills, each with why.  A column missing here and in the
+# goldens fails the test below: it would be empty on every row, and a hunt on it would find nothing.
+NOT_FILLED = {
+    "*": {
+        "tlp": "the lake writer sets it from labels.hnx_tlp",
+        "src_endpoint.hostname": "only CEF devices and the edge's access log name a host; else see dns_activity",
+        "dst_endpoint.hostname": "only CEF devices and the edge's access log name a host; else see dns_activity",
+    },
+    "authentication": {
+        "dst_endpoint.port": "the login events name no port on the host",
+        "is_mfa": "no source says it",
+    },
+    "compliance_finding": {
+        "compliance_status_id": "compliance_status holds the word",
+        "control_id": "finding_uid holds the check's id",
+        "remediation": "left in raw",
+        "resource_name": "host_name holds it",
+    },
+    "detection_finding": {"confidence_id": "the manager's rules carry none"},
+    "dns_activity": {"message": "the other columns say it all"},
+    "file_activity": {
+        "actor_process": "only a whodata event names one, and those fields are not mapped",
+        "actor_user": "only a whodata event names one, and those fields are not mapped",
+    },
+    "http_activity": {"message": "the other columns say it all"},
+    "raw_archive": {"source": "route, source_kind and location hold it"},
+    "vulnerability_finding": {
+        "fix_available": "the vulnerability scanner's own feed fills it, not this pipeline",
+        "fixed_version": "the vulnerability scanner's own feed fills it, not this pipeline",
+        "image": "the vulnerability scanner's own feed fills it, not this pipeline",
+        "severity": "the vulnerability scanner's own feed fills it; severity_id here",
+    },
+}
+
+
+def _columns(props):
+    ends = {k: v.get("properties", {}) for k, v in props.items() if k.endswith("_endpoint")}
+    return set(props) | {f"{k}.{x}" for k, inner in ends.items() for x in inner}
+
+
+def test_every_lake_column_is_filled_by_the_goldens_or_listed_with_a_reason():
+    filled = {}
+    for group in _golden_run().values():
+        for made in (made for rows in group for made in rows):
+            row = made["row"]
+            seen = filled.setdefault(made["table"], set())
+            seen |= set(row) | {
+                f"{k}.{x}" for k, v in row.items() if k.endswith("_endpoint") for x in v
+            }
+    for table, seen in sorted(filled.items()):
+        path = LAKE_WRITER_SCHEMAS / f"{table}.v1.json"
+        if not path.is_file():
+            path = ROOT / "schemas" / "ocsf" / f"{table}.v1.json"
+        empty = _columns(json.loads(path.read_text())["properties"]) - seen
+        known = set(NOT_FILLED.get(table, {}))
+        assert empty - set(NOT_FILLED["*"]) == known, (
+            f"{table}: map the column in ocsf.py with a golden for it, or say in NOT_FILLED why it stays empty"
+        )
+
+
 def rows_of(group, idx, table):
     return [
         r["row"]
@@ -1132,6 +1194,83 @@ def test_process_activity_redacts_command_line_secrets_at_write(command, expecte
     assert rows[0]["process_cmd_line"] == expected
 
 
+@pytest.mark.parametrize(
+    ("level", "want"), [(12, 12), ("3", 3), (0, 0), (None, None), (99, None), ("high", None)]
+)
+def test_the_raw_row_carries_the_rule_level_and_the_agent_address(level, want):
+    # both were empty on every row until 2026-12-21; a value the lake refuses must not cost the row
+    event = {
+        "timestamp": "2026-12-21T03:00:00.000+0000",
+        "agent": {"id": "007", "name": "sensor-host", "ip": DOC_A},
+        "rule": {"id": "80792", "level": level},
+        "full_log": "x",
+        "labels": {"hnx_tlp": "amber"},
+    }
+    table, row = ocsf.map_event(event, "siem", "agent-stream", NOW)[0]
+    assert table == "raw_archive"
+    assert (row.get("rule_level"), row["agent_ip"]) == (want, DOC_A)
+    schema = lake_tables.schema_from_json(
+        json.loads((LAKE_WRITER_SCHEMAS / "raw_archive.v1.json").read_text())
+    )
+    lake_validate.normalize_rows(schema, [lake_rows.row_from_event(row, schema)])
+
+
+@pytest.mark.parametrize(
+    ("path", "name"),
+    [
+        ("/etc/pam.d/sshd", "sshd"),
+        ("C:\\Users\\Public\\Downloads\\setup.iso", "setup.iso"),
+        ("HKEY_LOCAL_MACHINE\\Software\\Run", "Run"),
+    ],
+)
+def test_a_file_event_carries_the_file_name_and_size(path, name):
+    event = {
+        "timestamp": "2026-12-21T03:00:00.000+0000",
+        "agent": {"id": "007", "name": "sensor-host"},
+        "rule": {"id": "550", "level": 7},
+        "syscheck": {"event": "modified", "path": path, "size_after": "6903"},
+        "labels": {"hnx_tlp": "amber"},
+    }
+    rows = [
+        r for t, r in ocsf.map_event(event, "siem", "agent-stream", NOW) if t == "file_activity"
+    ]
+    assert [(r["file_name"], r["file_size"]) for r in rows] == [(name, 6903)]
+
+
+@pytest.mark.parametrize(
+    ("data", "name", "pid"),
+    [
+        (  # Sysmon event 1: the parent's path and pid
+            {
+                "win": {
+                    "eventdata": {
+                        "image": "C:\\Windows\\System32\\powershell.exe",
+                        "processId": "60304",
+                        "parentImage": "C:\\Program Files\\Chat App\\chat.exe",
+                        "parentProcessId": "42192",
+                    }
+                }
+            },
+            "chat.exe",
+            42192,
+        ),
+        (  # auditd: a pid only, never a guessed name
+            {"audit": {"exe": "/usr/bin/id", "pid": "812", "ppid": "811"}},
+            None,
+            811,
+        ),
+        ({"audit": {"exe": "/usr/bin/id", "pid": "812"}}, None, None),
+    ],
+)
+def test_process_activity_names_the_parent_process(data, name, pid):
+    # both columns were empty on every row until 2026-12-21: the schema had them, the remap did not
+    row = _process_rows(data)[0]
+    assert row.get("parent_process_name") == name
+    assert row.get("parent_process_pid") == pid
+    schema = _process_schema()
+    lake_validate.normalize_rows(schema, [lake_rows.row_from_event(row, schema)])
+
+
 def test_process_activity_keeps_safe_command_lines_and_redaction_is_idempotent():
     command = "tool --mode inspect /tmp/example.txt"
     rows = _process_rows(
@@ -1184,9 +1323,124 @@ def _dns_rows(event, kind="siem", route="vector/siem-archives"):
     return [r for t, r in ocsf.map_event(event, kind, route, NOW) if t == "dns_activity"]
 
 
-def _validates_in_the_lake(row):
-    schema = lake_tables.get_schema("dns_activity")
+def _validates_in_the_lake(row, table="dns_activity"):
+    path = LAKE_WRITER_SCHEMAS / f"{table}.v1.json"
+    schema = (
+        lake_tables.schema_from_json(json.loads(path.read_text()))
+        if path.is_file()
+        else lake_tables.get_schema(table)
+    )
     lake_validate.normalize_rows(schema, [lake_rows.row_from_event(row, schema)])
+
+
+_MON_CONN = {
+    "ts": 1795390803.25, "uid": "CConn0001", "id.orig_h": DNS_CLIENT, "id.orig_p": 52675,
+    "id.resp_h": MON_SERVER, "id.resp_p": 443, "proto": "tcp", "service": "ssl",
+    "duration": 0.13145995140075684, "orig_bytes": 44, "resp_bytes": 191, "conn_state": "SF", "local_orig": True,
+    "local_resp": False, "missed_bytes": 0, "history": "ShADadFf", "orig_pkts": 1, "ip_proto": 6,
+}  # fmt: skip
+_MON_HTTP = {
+    "ts": 1795390804.5, "uid": "CHttp0001", "id.orig_h": DNS_CLIENT, "id.orig_p": 51428,
+    "id.resp_h": MON_WEB, "id.resp_p": 8001, "trans_depth": 1, "method": "GET",
+    "host": "service.example.net:8001", "uri": "/health", "version": "1.1", "user_agent": "probe/1",
+    "request_body_len": 0, "response_body_len": 15, "status_code": 200, "tags": [],
+}  # fmt: skip
+
+
+def _made(rec, table, decoder="monitor-conn", rule=None):
+    event = _siem_dns_event(rec, decoder, rule)
+    return [r for t, r in ocsf.map_event(event, "siem", "vector/siem-archives", NOW) if t == table]
+
+
+def test_a_monitor_connection_through_the_siem_is_one_network_activity_row():
+    # until 2026-12-21 only the sensor stream, which nothing feeds, mapped these
+    (row,) = _made(_MON_CONN, "network_activity")
+    assert (row["class_uid"], row["activity_id"], row["status_id"]) == (4001, 6, 1)
+    assert row["src_endpoint"] == {"ip": DNS_CLIENT, "port": 52675}
+    assert row["dst_endpoint"] == {"ip": MON_SERVER, "port": 443}
+    assert (row["bytes_out"], row["bytes_in"], row["direction_id"]) == (44, 191, 2)
+    assert (row["protocol_name"], row["connection_uid"]) == ("tcp", "CConn0001")
+    assert row["message"] == "service=ssl state=SF duration=0.131"
+    assert row["time"] == "2026-11-22T23:40:03.250000Z"
+    _validates_in_the_lake(row, "network_activity")
+
+
+@pytest.mark.parametrize(
+    ("change", "status", "direction"),
+    [
+        ({"conn_state": "REJ"}, 2, 2),
+        ({"conn_state": "S0", "orig_bytes": None, "resp_bytes": None}, 2, 2),
+        ({"conn_state": "OTH"}, 0, 2),
+        ({"local_orig": False, "local_resp": True}, 1, 1),
+        ({"local_resp": True}, 1, 3),
+        ({"local_orig": None, "local_resp": None}, 1, 0),
+        ({"id.orig_h": "2001:db8::7", "id.resp_h": "2001:db8::9", "proto": "icmp"}, 1, 2),
+    ],
+)
+def test_a_connections_state_and_direction(change, status, direction):
+    rec = {k: v for k, v in {**_MON_CONN, **change}.items() if v is not None}
+    (row,) = _made(rec, "network_activity")
+    assert (row["status_id"], row["direction_id"]) == (status, direction)
+    assert ("bytes_in" in row) == ("resp_bytes" in rec)
+    _validates_in_the_lake(row, "network_activity")
+
+
+@pytest.mark.parametrize(
+    ("change", "gone"),
+    [
+        ({"local_orig": [], "local_resp": {}}, None),
+        ({"orig_bytes": 2**64 - 1}, "bytes_out"),
+        ({"resp_bytes": 2**63}, "bytes_in"),
+        ({"ts": 10**400}, None),
+    ],
+)
+def test_an_odd_value_costs_its_column_and_never_the_row(change, gone):
+    # an exception loses the event's other rows too; a number past 64 bits has the lake refuse the row
+    (row,) = _made({**_MON_CONN, **change}, "network_activity")
+    assert gone is None or gone not in row
+    assert row["direction_id"] == (0 if "local_orig" in change else 2)
+    _validates_in_the_lake(row, "network_activity")
+
+
+def test_a_sip_record_is_not_a_web_request():
+    rec = {**_MON_HTTP, "method": "INVITE", "uri": "sip:a@example.com", "call_id": "c1"}
+    assert _made(rec, "http_activity", "monitor-sip") == []
+
+
+def test_a_monitor_web_request_through_the_siem_is_one_http_activity_row():
+    (row,) = _made(_MON_HTTP, "http_activity", "monitor-http")
+    assert (row["http_method"], row["url"], row["http_status"]) == ("GET", "/health", 200)
+    assert (row["bytes_in"], row["bytes_out"]) == (0, 15)
+    assert row["dst_endpoint"] == {"ip": MON_WEB, "port": 8001}
+    assert (row["host_name"], row["user_agent"]) == ("service.example.net:8001", "probe/1")
+    _validates_in_the_lake(row, "http_activity")
+
+
+@pytest.mark.parametrize(
+    ("rec", "table"), [(_MON_CONN, "network_activity"), (_MON_HTTP, "http_activity")]
+)
+def test_every_copy_of_a_monitor_record_is_the_same_row(rec, table):
+    # the archive, an alert on it and the sensor stream: one uid and one time, stored once
+    archive = _made(rec, table)
+    alert = _made(rec, table, "json", {"id": "1002", "level": 2})
+    stream = {**rec, "labels": {"hnx_tlp": "amber"}}
+    made = ocsf.map_event(stream, "sensor", "vector/sensor-stream", NOW)
+    (direct,) = [r for t, r in made if t == table]
+    assert archive == alert and len(archive) == 1
+    assert {**direct, "metadata": archive[0]["metadata"]} == archive[0]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"id.resp_h": None},
+        {"proto": None},
+        {"conn_state": None, "orig_bytes": None, "duration": None},
+    ],
+)
+def test_a_record_that_is_not_a_connection_makes_no_network_row(change):
+    rec = {k: v for k, v in {**_MON_CONN, **change}.items() if v is not None}
+    assert _made(rec, "network_activity") == []
 
 
 def test_a_monitor_dns_record_through_the_siem_is_one_ocsf_dns_row_with_its_answer_code():
@@ -1202,6 +1456,13 @@ def test_a_monitor_dns_record_through_the_siem_is_one_ocsf_dns_row_with_its_answ
         row["time"] == "2026-11-22T23:40:03.250000Z"
     )  # the network monitor's ts, not the manager's timestamp
     _validates_in_the_lake(row)
+
+
+def test_a_monitor_dns_record_with_nested_ids_is_still_a_dns_row():
+    ends = {"orig_h": DNS_CLIENT, "orig_p": 5353, "resp_h": DNS_RESOLVER, "resp_p": 53}
+    rec = {"ts": 1795390803.25, "query": "a.example", "rcode": 0, "id": ends}
+    (row,) = _made(rec, "dns_activity", "json")
+    assert (row["query_hostname"], row["src_endpoint"]["ip"]) == ("a.example", DNS_CLIENT)
 
 
 def test_every_copy_of_one_monitor_record_is_the_same_dns_row():

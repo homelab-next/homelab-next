@@ -623,7 +623,7 @@ func (s *Server) record(cl *call) {
 		InputTokens: cl.usage.input, OutputTokens: cl.usage.output,
 		CacheReadTokens: cl.usage.cacheRead, CostUSD: cost,
 		DurationMS: s.now().Sub(cl.start).Milliseconds(), Fallbacks: cl.fallbacks,
-		UsageEstimated: cl.usage.estimated, TLP: cl.tlp, Count: 1,
+		MaskedCredentials: cl.masked, UsageEstimated: cl.usage.estimated, TLP: cl.tlp, Count: 1,
 	}
 	if cl.usage.cacheRead != nil {
 		hit := *cl.usage.cacheRead > 0

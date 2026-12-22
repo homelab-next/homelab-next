@@ -7,6 +7,16 @@
 # misp_admin_email and misp_admin_org (the first account's address and the organisation; on an
 # import they must be the dump's own).
 misp_core_image: "ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86"
+# The lab's own image with a newer PHP (modules/misp/image/Dockerfile; README, "Own image with a
+# newer PHP") is pinned in misp_core_image as <repository>:<version>-php<php version>@sha256:<digest>,
+# the repository one of these. It is on no registry: misp_core_image_archive names a `docker save` of it
+# on the guest and misp_core_image_archive_sha256 that file's sha256 (both, or neither).
+misp_core_build_repositories: [localhost/hnx-misp-core]
+misp_core_image_archive: ""
+misp_core_image_archive_sha256: ""
+# The role refuses to replace a running container by an image with an older PHP. true: replace it
+# anyway (going back to an older image on purpose).
+misp_allow_older_php: false
 misp_modules_image: "ghcr.io/misp/misp-docker/misp-modules:v3.0.9@sha256:99572d207973f804e153861bfa9d7b0da0c69c8687babc8e5534a360e1156613"
 misp_db_image: "docker.io/library/mariadb:10.11.19@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7"
 misp_redis_image: "docker.io/valkey/valkey:7.2.14@sha256:ef0f9fb533b1f06fb7aba6478d758ca1c077d49e2bcb2b4365a4ea7f50b6d42e"

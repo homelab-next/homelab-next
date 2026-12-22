@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
-	"os"
 	"time"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/events"
@@ -358,9 +357,4 @@ func (s *Store) OutboxLen() (int, error) {
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM event_outbox`).Scan(&n)
 	return n, err
-}
-
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
