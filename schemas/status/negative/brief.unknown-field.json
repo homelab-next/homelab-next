@@ -1,0 +1,119 @@
+{
+  "schema": "homelabnext.brief/1",
+  "date": "2026-03-10",
+  "window": {
+    "start": "2026-03-09T12:00:00Z",
+    "end": "2026-03-10T12:00:00Z",
+    "history_days": 8
+  },
+  "generated_at": "2026-03-10T12:30:00Z",
+  "producer": {
+    "name": "hnx brief",
+    "release": "0.1.0"
+  },
+  "tlp": "red",
+  "summary": {
+    "text": "2 kinds of alert fired at Medium or above in the last 24 hours. 1 of them did not fire on any earlier day of this week. 2 senders reported; 1 went silent. 4 sections have no source yet.",
+    "written_by": {
+      "source": "code",
+      "producer": "hnx.brief",
+      "why": []
+    }
+  },
+  "needs_you": [
+    {
+      "kind": "silent-hosts",
+      "text": "1 sender that reported earlier this week did not report in the last 24 hours.",
+      "page": ""
+    },
+    {
+      "kind": "new-high",
+      "text": "1 alert at High or above fired for the first time this week.",
+      "page": ""
+    }
+  ],
+  "sections": {
+    "fired": {
+      "error": "",
+      "newest": "2026-03-10T11:00:00Z",
+      "rows": [
+        {
+          "rule": "siem:rule-new",
+          "title": "New service installed",
+          "severity_id": 4,
+          "hosts": 1,
+          "host": "host-a",
+          "count_24h": 1,
+          "count_8d": 1,
+          "days_seen": 1,
+          "first_in_window": "2026-03-10T11:00:00Z",
+          "techniques": [
+            "T1110"
+          ],
+          "reading": "new",
+          "trend": ""
+        },
+        {
+          "rule": "siem:rule-1",
+          "title": "a title",
+          "severity_id": 3,
+          "hosts": 2,
+          "host": "",
+          "count_24h": 2,
+          "count_8d": 16,
+          "days_seen": 8,
+          "first_in_window": "2026-03-10T11:00:00Z",
+          "techniques": [
+            "T1110"
+          ],
+          "reading": "chronic",
+          "trend": "steady"
+        }
+      ],
+      "more": 0,
+      "new": 1,
+      "left_out": 0,
+      "bar": 3,
+      "history_days": 7,
+      "status": "ok"
+    },
+    "wild": {
+      "status": "no_source"
+    },
+    "cases": {
+      "status": "no_source"
+    },
+    "honeypot": {
+      "status": "no_source"
+    },
+    "agents": {
+      "status": "no_source"
+    },
+    "blind_spots": {
+      "status": "ok",
+      "error": "",
+      "newest": "2026-03-10T11:00:00Z",
+      "seen_24h": 2,
+      "seen_week": 3,
+      "unnamed": 0,
+      "silent": [
+        {
+          "name": "host-gone",
+          "last_seen": "2026-03-07T12:00:00Z"
+        }
+      ],
+      "silent_more": 0,
+      "not_covered": [
+        {
+          "text": "Router logs arrive as plain syslog.",
+          "written_by": {
+            "source": "human",
+            "producer": "operator",
+            "why": []
+          }
+        }
+      ]
+    }
+  },
+  "extra": 1
+}
