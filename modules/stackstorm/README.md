@@ -239,6 +239,10 @@ Both are systemd services on the guest, off with `stackstorm_bridge_enabled: fal
   a replica set); with the rules disabled nothing writes across collections, so the skew is harmless.
   The pack is git's, the secrets the secret store's, the runtime the wheel's and the runtime's own
   dedupe state is a disposable file under `state/` (not in the dump), so none of them is in it.
+* **Nightly copy** (`compose_app_export_timer`): the same `mongodump`, run by the dump timer into
+  `export/nightly/st2.archive.gz` and archived as `export/db/st2-database/st2-database.tar.gz` (the
+  previous one is kept). It never touches `export/mongo/`. To restore from it, unpack the archive and
+  give `mongorestore` the `st2.archive.gz` inside.
 * **Restore** (`restore` hook, `stackstorm_restore_source`): the listing is checked first and nothing
   is written until it passes; with the st2 services stopped the archive is staged, hashed again and
   restored with `--drop` for the `st2` database only. **The services start only after a restore that

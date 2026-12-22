@@ -748,6 +748,7 @@ def test_a_tree_pre_exec_or_stop_service_puts_the_compose_file_in_the_manifest(t
                     "kind": "tree",
                     "path": "/srv/app/state",
                     "pre_exec": {"service": "app", "argv": ["/bin/snapshot"]},
+                    "newest": True,
                 }
             ],
             True,
@@ -785,7 +786,7 @@ def test_a_tree_pre_exec_or_stop_service_puts_the_compose_file_in_the_manifest(t
         assert ("ConditionPathExists" in service) is needs_compose
         job = mf["jobs"][0]
         if files[0].get("pre_exec"):
-            assert job["pre_exec"] == files[0]["pre_exec"]
+            assert job["pre_exec"] == files[0]["pre_exec"] and job["newest"] is True
         if files[0].get("stop_service"):
             assert job["stop_service"] is True
 
@@ -854,3 +855,51 @@ def test_a_fifo_as_sqlite_source_is_refused_without_blocking(env):
         env, [{"service": "feeds", "engine": "sqlite", "glob": str(env / "data/users/*/db.sqlite")}]
     )
     assert mod.main(["--manifest", str(mf)]) == 1
+
+
+def test_a_tree_job_takes_a_folder_that_only_pre_exec_creates(project_env, monkeypatch):
+    """A fresh install has no snapshot folder until the first snapshot: the check comes after the command that makes it."""
+    mod = load()
+    snapshots = project_env / "state" / "snapshots"
+
+    def fake_compose(doc, service, argv, stdout):
+        (snapshots / "2026-01-01T00:00:00Z").mkdir(parents=True)
+        (snapshots / "2026-01-01T00:00:00Z" / "db").write_text("x")
+
+    monkeypatch.setattr(mod, "compose", fake_compose)
+    job = {
+        "service": "meta",
+        "engine": "tree",
+        "path": str(snapshots),
+        "newest": True,
+        "pre_exec": {"service": "s", "argv": ["x"]},
+    }
+    mf, export = manifest(project_env, [job])
+    assert mod.main(["--manifest", str(mf)]) == 0
+    assert (export / "meta" / "meta.tar.gz").is_file()
+
+
+def test_a_newest_tree_job_archives_only_the_snapshot_pre_exec_just_wrote(project_env):
+    """A store that writes its snapshots beside its live database: neither the older ones nor the live file is read."""
+    import tarfile
+
+    mod = load()
+    snapshots = project_env / "state" / "snapshots"
+    (snapshots / "2026-01-01T00:00:00Z").mkdir(parents=True)
+    (snapshots / "2026-01-01T00:00:00Z" / "old.db").write_text("old")
+    (snapshots / "2026-01-02T00:00:00Z").mkdir()
+    (snapshots / "2026-01-02T00:00:00Z" / "new.db").write_text("new")
+    (snapshots / "zz-not-a-folder").write_text("x")
+    job = {"service": "meta", "engine": "tree", "path": str(snapshots), "newest": True}
+    mf, export = manifest(project_env, [job])
+    assert mod.main(["--manifest", str(mf)]) == 0
+    with tarfile.open(export / "meta" / "meta.tar.gz") as tar:
+        assert sorted(m.name for m in tar if m.isfile()) == ["tree/new.db"]
+    # no snapshot folder at all is a failure, not the files that lie there
+    empty = project_env / "state" / "none"
+    empty.mkdir()
+    (empty / "stray").write_text("x")
+    mf, _ = manifest(project_env, [{**job, "path": str(empty)}])
+    assert mod.main(["--manifest", str(mf)]) == 1
+    mf, _ = manifest(project_env, [{**job, "newest": "yes"}])
+    assert mod.main(["--manifest", str(mf)]) == 2
