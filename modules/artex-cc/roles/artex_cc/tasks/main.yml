@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Install the system packages (python3-venv)
+  ansible.builtin.include_tasks: packages.yml
+
+- name: Create the service user and the directories
+  ansible.builtin.include_tasks: dirs.yml
+
+- name: Build the virtual environment from the hash-locked requirements
+  ansible.builtin.include_tasks: venv.yml
+
+- name: Deploy the entrypoint
+  ansible.builtin.include_tasks: files.yml

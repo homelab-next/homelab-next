@@ -1578,6 +1578,24 @@
     },
     {
       "exit": {
+        "0": "done (the client closed the stream, or --check completed)",
+        "2": "scope load failed (the file is missing, unreadable, malformed or names no target) or a usage error"
+      },
+      "id": "hnx-artex-cc",
+      "inputs": "mcp --scope-file PATH with an optional --check",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "an MCP stdio server (long-running) or, with --check, one line per scope class on stdout",
+      "owner": "operator",
+      "path": "modules/artex-cc/roles/artex_cc/files/hnx_artex_cc.py",
+      "purpose": "Load the site's scope file and serve scope_show and scope_classify as an MCP server over stdio, started by the caller as its child process.",
+      "status": "active",
+      "trigger": [
+        "role:artex_cc"
+      ]
+    },
+    {
+      "exit": {
         "0": "done (a run that ended succeeded, a target that is on the allowlist, an export written)",
         "1": "the run ended failed or timed-out",
         "2": "a refusal (a target not on the allowlist or not in a known form, an unusable config, a snapshot that fails its checks)",

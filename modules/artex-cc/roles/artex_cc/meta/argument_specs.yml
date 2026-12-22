@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install the scope tools under their own user from a hash-locked venv.
+    options:
+      artex_cc_logical_id: &logical_id
+        type: str
+        description: "The instance's id."
+        required: true
+      artex_cc_python_min: &python_min
+        type: str
+        description: "The minimum Python the venv needs (3.N)."
+        default: '3.13'
+      artex_cc_user: &user
+        type: str
+        description: "The dedicated system user the server runs as (never root)."
+        default: hnx-artex-cc
+      artex_cc_group: &group
+        type: str
+        description: "The service user's group."
+        default: hnx-artex-cc
+      artex_cc_data_root: &data_root
+        type: path
+        description: "The module's data root: src/ and venv/."
+        default: /var/lib/hnx-modules/artex_cc
+      artex_cc_config_dir: &config_dir
+        type: path
+        description: "Holds the site's scope file."
+        default: /etc/hnx-artex-cc
+      artex_cc_scope_file: &scope_file
+        type: path
+        description: "Absolute path of the site's scope file; the role does not write it."
+        default: /etc/hnx-artex-cc/scope.yml
+  readiness:
+    short_description: "Check the inputs before anything is installed."
+    options:
+      artex_cc_logical_id: *logical_id
+      artex_cc_python_min: *python_min
+      artex_cc_user: *user
+      artex_cc_group: *group
+      artex_cc_data_root: *data_root
+      artex_cc_config_dir: *config_dir
+      artex_cc_scope_file: *scope_file
+  health:
+    short_description: "Fail unless the service user can load the scope file and build the server."
+    options:
+      artex_cc_logical_id: *logical_id
+      artex_cc_python_min: *python_min
+      artex_cc_user: *user
+      artex_cc_group: *group
+      artex_cc_data_root: *data_root
+      artex_cc_config_dir: *config_dir
+      artex_cc_scope_file: *scope_file
+  backup:
+    short_description: "Nothing to back up; the role writes no data."
+    options:
+      artex_cc_logical_id: *logical_id
+      artex_cc_python_min: *python_min
+      artex_cc_user: *user
+      artex_cc_group: *group
+      artex_cc_data_root: *data_root
+      artex_cc_config_dir: *config_dir
+      artex_cc_scope_file: *scope_file
+  restore:
+    short_description: "Nothing to restore; main installs everything again."
+    options:
+      artex_cc_logical_id: *logical_id
+      artex_cc_python_min: *python_min
+      artex_cc_user: *user
+      artex_cc_group: *group
+      artex_cc_data_root: *data_root
+      artex_cc_config_dir: *config_dir
+      artex_cc_scope_file: *scope_file
+  upgrade:
+    short_description: "Validate the inputs; a pin moves in files/requirements.txt, then main."
+    options:
+      artex_cc_logical_id: *logical_id
+      artex_cc_python_min: *python_min
+      artex_cc_user: *user
+      artex_cc_group: *group
+      artex_cc_data_root: *data_root
+      artex_cc_config_dir: *config_dir
+      artex_cc_scope_file: *scope_file
+  export:
+    short_description: "Nothing to export; the role writes no data."
+    options:
+      artex_cc_logical_id: *logical_id
+      artex_cc_python_min: *python_min
+      artex_cc_user: *user
+      artex_cc_group: *group
+      artex_cc_data_root: *data_root
+      artex_cc_config_dir: *config_dir
+      artex_cc_scope_file: *scope_file

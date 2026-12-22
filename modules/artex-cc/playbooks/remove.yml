@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove the code, the venv and the configuration directory (with the site's scope file). The
+# service user is kept; delete it by hand if wanted.
+- name: Remove the scope tools
+  hosts: mod_artex_cc_server
+  become: true
+  tasks:
+    - name: Delete the data root and the configuration directory
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ artex_cc_data_root | default('/var/lib/hnx-modules/artex_cc') }}"
+        - "{{ artex_cc_config_dir | default('/etc/hnx-artex-cc') }}"

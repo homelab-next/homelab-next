@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy means: the deployed file is root's, and the SERVICE USER can load the scope file (it names
+# a target), import the SDK and register both tools. Read-only: no server is started.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Read the deployed entrypoint's state
+      ansible.builtin.stat:
+        path: "{{ artex_cc_src_dir }}/hnx_artex_cc.py"
+      register: artex_cc_health_file
+    - name: The deployed entrypoint is present and root-owned
+      when: not ansible_check_mode
+      ansible.builtin.assert:
+        that:
+          - artex_cc_health_file.stat.exists
+          - artex_cc_health_file.stat.pw_name == 'root'
+    - name: The service user loads the scope file and builds the server
+      ansible.builtin.command:
+        argv: [sudo, -n, -u, "{{ artex_cc_user }}", "{{ artex_cc_venv }}/bin/python",
+               "{{ artex_cc_src_dir }}/hnx_artex_cc.py", mcp, --scope-file, "{{ artex_cc_scope_file }}", --check]
+      changed_when: false
+  tags: [health]

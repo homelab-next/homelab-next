@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# The pins are files/requirements.txt (hash-locked): a bump is a change to that file, then main.
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+  tags: [upgrade]

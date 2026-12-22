@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# After files/requirements.txt moved (a reviewed change): validate, then converge the venv. Needs
+# the install-time egress to reach the package index.
+- name: Upgrade the scope tools
+  hosts: mod_artex_cc_server
+  become: true
+  tasks:
+    - name: Validate
+      ansible.builtin.include_role:
+        name: artex_cc
+        tasks_from: upgrade
+    - name: Converge
+      ansible.builtin.include_role:
+        name: artex_cc

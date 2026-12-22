@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# The scope tools (modules/artex-cc): scope_show and scope_classify, an MCP server over stdio that its
+# caller starts as a child process. No service, no port, no lab value here.
+# artex_cc_logical_id (required): the instance's id
+artex_cc_python_min: "3.13"
+artex_cc_user: hnx-artex-cc
+artex_cc_group: hnx-artex-cc
+artex_cc_data_root: /var/lib/hnx-modules/artex_cc
+artex_cc_config_dir: /etc/hnx-artex-cc
+# the site puts this file there (root:<group> 0640); the role does not write it
+artex_cc_scope_file: /etc/hnx-artex-cc/scope.yml

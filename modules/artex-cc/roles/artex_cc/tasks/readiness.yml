@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# The one dependency is the package index at install time, which only the install itself can prove.
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+  tags: [readiness]

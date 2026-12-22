@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# The venv is root's. --require-hashes: a download that differs from the lock stops the install.
+- name: The interpreter is new enough
+  ansible.builtin.command:
+    argv: [python3, -c, "import sys; sys.exit(0 if sys.version_info >= tuple(map(int, '{{ artex_cc_python_min }}'.split('.'))) else 1)"]
+  changed_when: false
+  check_mode: false
+
+- name: Copy the hash-locked requirements
+  ansible.builtin.copy:
+    src: requirements.txt
+    dest: "{{ artex_cc_data_root }}/requirements.txt"
+    owner: root
+    group: "{{ artex_cc_group }}"
+    mode: "0640"
+
+# the group reads the venv through its directory; umask so that a hardened root cannot close it
+- name: Install the locked packages into the venv
+  ansible.builtin.pip:
+    requirements: "{{ artex_cc_data_root }}/requirements.txt"
+    virtualenv: "{{ artex_cc_venv }}"
+    virtualenv_command: python3 -m venv
+    extra_args: --require-hashes --only-binary=:all:
+    umask: "0022"

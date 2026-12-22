@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Root-owned, readable to the service group: the service user cannot change what it runs.
+- name: Deploy the entrypoint
+  ansible.builtin.copy:
+    src: hnx_artex_cc.py
+    dest: "{{ artex_cc_src_dir }}/hnx_artex_cc.py"
+    owner: root
+    group: "{{ artex_cc_group }}"
+    mode: "0640"
