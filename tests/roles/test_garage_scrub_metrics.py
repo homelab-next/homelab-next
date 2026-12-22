@@ -8,7 +8,7 @@ from pathlib import Path
 
 import jinja2
 import pytest
-from rolerun import run_role
+from rolerun import last_run_vars, run_role
 
 ROLE = Path(__file__).resolve().parents[2] / "modules" / "garage" / "roles" / "garage"
 TEMPLATE = ROLE / "templates" / "scrub-metrics.py.j2"
@@ -83,6 +83,7 @@ def role_vars(tmp):
         "garage_scrub_metrics_libexec_dir": str(tmp / "libexec"),
         "garage_unit_dir": str(tmp),
         "garage_dir": str(tmp / "compose"),
+        **last_run_vars(tmp, "garage"),
     }
 
 

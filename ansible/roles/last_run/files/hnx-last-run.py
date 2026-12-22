@@ -12,6 +12,7 @@
 #     - timer:assemblyline/hnx-assemblyline-results
 #     - timer:atomic_red_team/run
 #     - timer:caddy/acme-renew
+#     - timer:garage/hnx-garage-scrub-metrics
 #     - timer:cape/cape-results
 #     - timer:clamav/scan
 #     - timer:compose_app/export

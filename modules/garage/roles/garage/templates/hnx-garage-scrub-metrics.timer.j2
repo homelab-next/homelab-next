@@ -5,7 +5,7 @@ Description=homelabnext Garage data check metrics, on a schedule
 
 [Timer]
 OnCalendar={{ garage_scrub_metrics_schedule }}
-OnBootSec=5min
+Persistent=true
 
 [Install]
 WantedBy=timers.target

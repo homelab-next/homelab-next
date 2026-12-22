@@ -578,7 +578,7 @@ SCOPE = """\
 version: 1
 confirmed: "{today}"
 domains: [example.com]
-addresses: [8.8.4.4]
+addresses: [8.8.4.4]  # no-raw-endpoint: allow a public resolver as test data
 registry: site/services.yml
 guests: site/guests/
 """
@@ -587,7 +587,7 @@ guests: site/guests/
 def add_scope(repo, today=None, scope=SCOPE):
     import datetime as dt
 
-    today = today or dt.datetime.now(dt.UTC).date().isoformat()
+    today = today or dt.datetime.now(dt.UTC).date().isoformat()  # hermetic: allow the server reads today
     (repo / "site" / "guests").mkdir(parents=True)
     (repo / "site" / "scope.yml").write_text(scope.format(today=today))
     (repo / "site" / "services.yml").write_text("services: {{wiki: {{}}}}\n".format())

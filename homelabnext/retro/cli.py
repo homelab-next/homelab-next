@@ -235,7 +235,7 @@ def _baseline(
     if ns.action == "sql":
         if not 1 <= ns.days <= 60:
             raise RetroError("--days is 1 to 60")
-        stmts = measure_sql(s, lake=_Trino, catalog=read, until=now.date(), days=ns.days)
+        stmts = measure_sql(s, lake=_PrintedDialect, catalog=read, until=now.date(), days=ns.days)
         sys.stdout.write("".join(f"-- {k}\n{v}\n\n" for k, v in stmts.items()))
         return 0
     deadline = _int(retro, "statement_deadline_s", DEFAULTS["statement_deadline_s"])
@@ -259,7 +259,7 @@ def _baseline(
     return 0
 
 
-class _Trino:
+class _PrintedDialect:
     """The dialect ``baseline sql`` prints for: no connection."""
 
     sql_dialect = "struct"

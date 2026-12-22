@@ -33,6 +33,10 @@ garage_mem_limit: 2g
 garage_scrub_metrics_dir: ""
 garage_scrub_metrics_schedule: "*-*-* *:00/15:00 UTC"
 garage_scrub_metrics_libexec_dir: /usr/local/libexec/homelabnext
+# the shared last-run record (role last_run) of the data check's timer
+garage_last_run_dir: /var/lib/homelabnext/last-run
+garage_last_run_group: root
+garage_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
 garage_unit_dir: /etc/systemd/system
 garage_systemctl_cli: systemctl
 garage_docker_cli: docker

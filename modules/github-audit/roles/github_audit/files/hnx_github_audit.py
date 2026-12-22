@@ -48,7 +48,7 @@ from typing import Any
 from homelabnext import _http
 from homelabnext import tlp as tlp_labels
 from homelabnext.lake_staging import staged_line, staging_key
-from homelabnext.state.store import StateLockBusy, file_lock
+from homelabnext.state.store import StateLockBusy, atomic_write_text, file_lock
 
 LOG = logging.getLogger("github-audit")
 API = "https://api.github.com/"
@@ -346,12 +346,7 @@ def load_state(path: Path) -> dict[str, Any]:
 
 
 def save_state(path: Path, state: Mapping[str, Any]) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump(state, handle, sort_keys=True)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
+    atomic_write_text(path, json.dumps(state, sort_keys=True))
 
 
 # ----------------------------------------------------------------------------- one run

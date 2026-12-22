@@ -1,6 +1,6 @@
 ---
-summary: 'The read-only git-repository MCP server (hnx repo mcp): per-caller file grants, the six tools, settings, the limits and the checks.'
-summary_of: outline:sha256:08ab5b95cc6a3fdb
+summary: 'The read-only git-repository MCP server (hnx repo mcp): per-caller file grants, the six file tools and scope_check, settings, the limits and the checks.'
+summary_of: outline:sha256:253828a540007082
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The git-repository server (`hnx repo mcp`)
@@ -79,7 +79,7 @@ confirmed: "2027-01-31"   # when it was last checked against reality
 max_age_days: 30          # older: nothing is "not listed", only "unchecked"
 domains: [example.com]    # each name and everything under it
 names: [spare-host]       # bare host names no registry holds
-addresses: [203.0.113.7]  # public addresses or CIDR ranges
+addresses: [203.0.113.7]  # public addresses or CIDR ranges; no-raw-endpoint: allow a documentation example
 registry: registry/services.yml   # optional: lab.domain, hosts, services
 guests: registry/guests/          # optional: guest names and addresses
 notes: ["cloud addresses are not listed"]

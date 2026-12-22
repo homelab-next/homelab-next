@@ -1,5 +1,6 @@
 ---
 summary: "The GitHub audit log into the lake: the endpoint and permission GitHub asks for, the token, the closed list of stored fields, gaps, metrics and roll-out."
+summary_of: outline:sha256:0063ef47e92ef077
 ---
 # GitHub audit log into the lake
 

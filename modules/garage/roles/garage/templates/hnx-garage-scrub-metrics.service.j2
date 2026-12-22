@@ -6,6 +6,9 @@ After=docker.service
 
 [Service]
 Type=oneshot
-# the fixed installs_to path of the script header (the libexec directory is not a site setting)
+# the job's last-run record (role last_run); a writer problem never changes the job's own result (the - prefix)
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ garage_last_run_dir }} --group {{ garage_last_run_group }} --job timer:garage/hnx-garage-scrub-metrics --unit %n --calendar "{{ garage_scrub_metrics_schedule }}" --delay 0
+# the fixed installs_to path of the script header
 ExecStart=/usr/local/libexec/homelabnext/garage-scrub-metrics
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ garage_last_run_dir }} --group {{ garage_last_run_group }} --job timer:garage/hnx-garage-scrub-metrics --unit %n --calendar "{{ garage_scrub_metrics_schedule }}" --delay 0
 Nice=10

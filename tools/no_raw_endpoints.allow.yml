@@ -171,3 +171,9 @@ allow:
     reason: the retro sweep's fixtures; documentation-range addresses (RFC 5737) and two well-known public resolver addresses as indicator values the sweep searches for, matched against an in-memory lake and never dialled
   - path: "conformance/versions/*.json"
     reason: the contract lock copies the defaults and constants of the contract code verbatim (a documentation address, RFC 5737, in one default)
+  - path: "tests/test_own_scope.py"
+    reason: "the tests of the own-or-not address classifier: what is judged is the literal address itself (documentation ranges and public resolvers)"
+  - path: "tests/retro/test_retro_baseline.py"
+    reason: "the inbound-baseline tests: the inside network and the rows are documentation-range addresses (RFC 5737)"
+  - path: "tests/modules/test_github_audit_script.py"
+    reason: "the audit-log test events carry a documentation address, to show that it is never stored"

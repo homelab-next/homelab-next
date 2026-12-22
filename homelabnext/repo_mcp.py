@@ -588,7 +588,7 @@ class RepoReader:
             raise ToolError(f"indicators is a list of 1 to {SCOPE_MAX} non-empty strings")
         commit = self.head()
         scope = self._own_scope(commit)
-        today = dt.datetime.now(dt.UTC).date()
+        today = dt.datetime.now(dt.UTC).date()  # hermetic: allow the server's own date says if the list is stale
         return {
             "scope_file": self.s.scope_file,
             "commit": commit,

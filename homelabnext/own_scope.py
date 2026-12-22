@@ -10,7 +10,7 @@ file the site keeps::
     max_age_days: 30          # older than this, "not listed" is no answer
     domains: [example.com]    # each name, and every name under it
     names: [spare-host]       # bare host names the registry does not hold
-    addresses: [203.0.113.7]  # addresses or CIDR ranges: public ones matter most
+    addresses: [203.0.113.7]  # addresses or CIDR ranges: public ones matter most; no-raw-endpoint: allow a documentation example
     registry: registry/services.yml   # optional: lab.domain, hosts, services
     guests: registry/guests/          # optional: each guest's name and addresses
     notes: ["what the list does not cover"]

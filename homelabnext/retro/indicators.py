@@ -29,16 +29,16 @@ _RESOLVER = "a big public resolver"
 PUBLIC_RESOLVERS = frozenset(
     ipaddress.ip_address(a)
     for a in (
-        "1.1.1.1",  # scrub-allow: a public resolver's own address
-        "1.0.0.1",  # scrub-allow: a public resolver's own address
-        "8.8.8.8",  # scrub-allow: a public resolver's own address
-        "8.8.4.4",  # scrub-allow: a public resolver's own address
-        "9.9.9.9",  # scrub-allow: a public resolver's own address
-        "149.112.112.112",  # scrub-allow: a public resolver's own address
-        "208.67.222.222",  # scrub-allow: a public resolver's own address
-        "208.67.220.220",  # scrub-allow: a public resolver's own address
-        "94.140.14.14",  # scrub-allow: a public resolver's own address
-        "94.140.15.15",  # scrub-allow: a public resolver's own address
+        "1.1.1.1",  # no-raw-endpoint: allow the list itself; scrub-allow: a public resolver's own address
+        "1.0.0.1",  # no-raw-endpoint: allow the list itself; scrub-allow: a public resolver's own address
+        "8.8.8.8",  # no-raw-endpoint: allow the list itself; scrub-allow: a public resolver's own address
+        "8.8.4.4",  # no-raw-endpoint: allow the list itself; scrub-allow: a public resolver's own address
+        "9.9.9.9",  # no-raw-endpoint: allow the list itself; scrub-allow: a public resolver's own address
+        "149.112.112.112",  # no-raw-endpoint: allow the list itself; scrub-allow: a public resolver's own address
+        "208.67.222.222",  # no-raw-endpoint: allow the list itself; scrub-allow: a public resolver's own address
+        "208.67.220.220",  # no-raw-endpoint: allow the list itself; scrub-allow: a public resolver's own address
+        "94.140.14.14",  # no-raw-endpoint: allow the list itself; scrub-allow: a public resolver's own address
+        "94.140.15.15",  # no-raw-endpoint: allow the list itself; scrub-allow: a public resolver's own address
         "2606:4700:4700::1111",  # scrub-allow: a public resolver's own address
         "2606:4700:4700::1001",  # scrub-allow: a public resolver's own address
         "2001:4860:4860::8888",  # scrub-allow: a public resolver's own address
