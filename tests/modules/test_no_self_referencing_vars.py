@@ -12,7 +12,7 @@ import yaml
 from jinja2 import nodes
 
 ROOT = Path(__file__).resolve().parents[2]
-_ENV = jinja2.Environment()
+_ENV = jinja2.Environment(autoescape=True)  # parse only: nothing is ever rendered
 
 
 def _names(value) -> set[str]:
