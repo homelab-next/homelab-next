@@ -1,0 +1,388 @@
+# SPDX-License-Identifier: Apache-2.0
+"""``hnx facts mcp``: the agent-fleet facts server, over a real repository, a real snapshot tree,
+a stub controller and (for the protocol) a real listener."""
+
+from __future__ import annotations
+
+import copy
+import ipaddress
+import json
+import subprocess
+import threading
+import urllib.error
+import urllib.request
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import ClassVar
+
+import pytest
+
+from homelabnext import facts_mcp
+from homelabnext.facts_mcp import Facts, SettingsError, check, load_settings, main, make_server
+from homelabnext.metrics_mcp import ToolError
+
+LOOP = str(ipaddress.IPv4Address(0x7F000001))
+NOW = datetime(2027, 1, 10, 12, 0, 0, tzinfo=UTC)
+ME, OTHER = 4242, 4444
+USERS = {ME: "mgr-user", OTHER: "stranger"}
+TOKEN = "example-read-token"
+
+PROFILES = {
+    "lab/profiles/lead.yaml": "agent_key: lead\n",
+    "lab/profiles/area-lead.yaml": "agent_key: area-lead\n",
+    "lab/profiles/sweeper.yaml": "agent_key: sweeper\nlocal_only: true\n",
+}
+SCHEDULE = {
+    "schedules": [
+        {"id": "lead", "agent_key": "lead", "cron": "0 1 * * *"},
+        {"id": "area", "agent_key": "area-lead", "cron": "0 2 * * *", "shadow": True},
+        {"id": "gone", "agent_key": "gone", "cron": "0 3 * * *"},
+    ]
+}
+GUESTS = {
+    "lab/guests/_defaults.yml": "placement: {node: node-a}\n",
+    "lab/guests/one.yml": "placement: {node: node-a, vmid: 101}\nstatus: live\n",
+    "lab/guests/two.yml": "placement: {node: node-z, vmid: 201}\n",
+}
+
+QUEUE = """# Tasking queue
+
+### RFI-20270109-01
+- status: open
+- action: one
+
+### TASK-20270109-02
+- status: open
+- action: two
+
+### TASK-20270109-03
+- status: open
+- action: HOLD on 2027-01-05-manager-hold-me.md until the sensor is back
+
+### HOLD-20270105-01
+- status: hold
+- action: do not act on 2027-01-05-manager-wait.md
+
+### HOLD-20270101-01
+- status: done
+- action: released 2027-01-05-manager-free.md
+"""
+
+
+def note(front: dict, body: str = "text\n") -> str:
+    return "---\n" + "".join(f"{k}: {v}\n" for k, v in front.items()) + "---\n" + body
+
+
+def git(repo, *args):
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+    )
+
+
+class Controller(BaseHTTPRequestHandler):
+    jobs: ClassVar[dict] = {}
+    seen: ClassVar[list] = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        path, _, query = self.path.partition("?")
+        Controller.seen.append((path, self.headers.get("Authorization")))
+        if path != "/healthz" and self.headers.get("Authorization") != f"Bearer {TOKEN}":
+            self.send_response(401)
+            self.end_headers()
+            return
+        if path == "/healthz":
+            body = b"ok"
+        elif path == "/admin/queue-summary":
+            body = json.dumps({"by_state": {"queued": 1}}).encode()
+        else:
+            agent = dict(p.split("=") for p in query.split("&"))["agent"]
+            body = json.dumps({"jobs": Controller.jobs.get(agent, [])}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+@pytest.fixture
+def controller():
+    Controller.seen = []
+    Controller.jobs = {
+        "lead": [
+            {"state": "running"},
+            {"state": "failed", "shadow": True, "finished_at": "2027-01-10T11:00:00Z"},
+            {"state": "done", "finished_at": "2027-01-10T10:00:00Z"},
+        ],
+        "area-lead": [{"state": "failed", "finished_at": "2027-01-09T12:00:00Z"}],
+    }
+    server = ThreadingHTTPServer((LOOP, 0), Controller)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://{LOOP}:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def doc(tmp_path, controller):
+    repo = tmp_path / "repo"
+    files = {**PROFILES, **GUESTS, "lab/schedules.json": json.dumps(SCHEDULE)}
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "one")
+    snap = tmp_path / "vault" / "snapshot"
+    for d in (
+        "tasking", "proposed", "human/approved", "human/completed", "human/denied",
+        "agents/findings/adjudication", "agents/findings/rfi", "agents/findings/network",
+        "agents/state",
+    ):  # fmt: skip
+        (snap / d).mkdir(parents=True)
+    (snap / "tasking" / "queue.md").write_text(QUEUE)
+    token = tmp_path / "token"
+    token.write_text(TOKEN + "\n")
+    token.chmod(0o600)
+    return {
+        "listen_host": LOOP,
+        "listen_port": 9198,
+        "notes_root": str(tmp_path / "vault"),
+        "repo": str(repo),
+        "profiles_dir": "lab/profiles/",
+        "schedule_file": "lab/schedules.json",
+        "guests_dir": "lab/guests/",
+        "guest_nodes": ["node-a"],
+        "controller_url": controller,
+        "token_file": str(token),
+        "callers": [{"user": "mgr-user", "agent": "manager", "tools": list(facts_mcp.TOOL_NAMES)}],
+    }
+
+
+def settings(tmp_path, doc):
+    path = tmp_path / "facts.yml"
+    path.write_text(json.dumps(doc))
+    return load_settings(path)
+
+
+@pytest.fixture
+def snap(doc, tmp_path):
+    return tmp_path / "vault" / "snapshot"
+
+
+@pytest.fixture
+def facts(tmp_path, doc):
+    return Facts(settings(tmp_path, doc), now=lambda: NOW)
+
+
+def test_schedule_summary(facts):
+    got = facts.schedule_facts({})
+    assert got["profiles"] == 3
+    assert got["scheduled_without_profile"] == ["gone"]
+    assert got["profile_without_schedule"] == ["sweeper"]
+    assert got["agents_never_run"] == ["sweeper"]
+    assert got["agents_last_failed"] == ["area-lead"]
+    assert got["queue_by_state"] == {"queued": 1}
+    assert got["guests_by_node"] == {"node-a": 1}
+    assert TOKEN not in json.dumps(got)
+
+
+def test_jobs_skip_shadow_and_unfinished_runs(facts):
+    row = facts.schedule_facts({"section": "jobs"})["jobs"]["lead"]
+    assert row == {
+        "runs_seen": 2,
+        "last_state": "done",
+        "last_finished_at": "2027-01-10T10:00:00Z",
+        "last_age_s": 7200,
+    }
+
+
+def test_static_sections_do_not_ask_the_controller(facts):
+    assert [e["agent_key"] for e in facts.schedule_facts({"section": "schedule"})["entries"]] == [
+        "lead", "area-lead", "gone",
+    ]  # fmt: skip
+    assert [g["name"] for g in facts.schedule_facts({"section": "inventory"})["guests"]] == ["one"]
+    assert Controller.seen == []
+
+
+def test_an_unreadable_source_is_an_error_not_an_empty_answer(tmp_path, doc):
+    with pytest.raises(ToolError, match="unreachable"):
+        Facts(settings(tmp_path, {**doc, "controller_url": f"http://{LOOP}:1"})).schedule_facts({})
+    with pytest.raises(ToolError, match="no file under"):
+        Facts(settings(tmp_path, {**doc, "guests_dir": "lab/nowhere/"})).schedule_facts(
+            {"section": "inventory"}
+        )
+    with pytest.raises(ToolError, match="ref"):
+        Facts(settings(tmp_path, {**doc, "ref": "refs/heads/nope"})).schedule_facts({})
+
+
+def test_a_token_readable_by_others_is_refused(tmp_path, doc):
+    (tmp_path / "token").chmod(0o640)
+    with pytest.raises(ToolError, match="readable by others"):
+        Facts(settings(tmp_path, doc)).schedule_facts({"section": "jobs"})
+    assert Controller.seen == []
+
+
+def test_a_wrong_token_is_not_measured(tmp_path, doc):
+    (tmp_path / "token").write_text("another\n")
+    with pytest.raises(ToolError, match="HTTP 401"):
+        Facts(settings(tmp_path, doc)).schedule_facts({"section": "jobs"})
+
+
+def test_scorecard(facts, snap):
+    adj = snap / "agents/findings/adjudication"
+    verdicts = [("area-lead", "CONTRADICTED")] * 3 + [("lead", "VALIDATED")] * 6
+    for i, (agent, verdict) in enumerate(verdicts):
+        name = f"2027-01-0{i + 1}-{agent}-x.md"
+        front = {"verdict": verdict, "date": "2027-01-09", "time": "0900Z", "proposal": f'"{name}"'}
+        (adj / name).write_text(note(front))
+    (adj / "2027-01-09-nobody-y.md").write_text(note({"verdict": "STALE"}))
+    (adj / "2027-01-09-lead-z.md").write_text(note({"title": "no verdict"}))
+    got = facts.proposal_scorecard({})
+    rows = {r["agent"]: r for r in got["agents"]}
+    # "lead" does not claim "area-lead"'s notes
+    assert rows["lead"]["adjudications"] == 6 and rows["lead"]["judgement"] == "ok"
+    assert rows["area-lead"]["judgement"] == "too few"
+    assert rows["area-lead"]["tier"] == "shadow" and rows["lead"]["tier"] == "real"
+    assert rows["sweeper"]["judgement"] == "no adjudications"
+    assert got["not_scored"] == {"no_known_agent": 1, "no_known_verdict": 1, "before_since": 0}
+    again = facts.proposal_scorecard({"min_sample": 3})
+    assert {r["agent"]: r["judgement"] for r in again["agents"]}["area-lead"] == "flag"
+    later = facts.proposal_scorecard({"since": "2027-01-10"})
+    assert later["adjudications_scored"] == 0 and later["not_scored"]["before_since"] == 10
+
+
+def test_duplicates(facts, snap):
+    for path, title in (
+        ("proposed/a.md", '"Tune rule 4021"'),
+        ("human/approved/b.md", "rule_id: 4021 is noisy"),
+        ("proposed/c.md", "Drop rule 5710"),
+        ("human/denied/d.md", "Keep Rule #5710"),
+        ("proposed/e.md", "overrule 4444 times"),
+    ):
+        (snap / path).write_text(note({"title": title}))
+    got = facts.proposal_duplicates({})
+    assert got["open_twice"]["items"] == [
+        {"rule": 4021, "open": ["proposed/a.md", "human/approved/b.md"]}
+    ]
+    assert got["open_and_already_decided"]["items"] == [
+        {"rule": 5710, "open": ["proposed/c.md"], "decided": ["human/denied/d.md"]}
+    ]
+    assert got["scanned"] == {"open": 4, "decided": 1}
+
+
+def test_a_missing_folder_is_not_measured(facts, snap):
+    (snap / "human/denied").rmdir()
+    with pytest.raises(ToolError, match="human/denied/ is not in the snapshot"):
+        facts.proposal_duplicates({})
+    (snap / "agents/findings/adjudication").rmdir()
+    with pytest.raises(ToolError, match="not measured"):
+        facts.proposal_scorecard({})
+
+
+def test_stale_tasking(facts, snap):
+    (snap / "agents/findings/network/f.md").write_text(
+        "RFI-20270109-01 DISCHARGED: the sensor answers.\n"
+        "TASK-20270109-02 is still waiting on a person; another item was resolved long ago.\n"
+    )
+    # the queue keeper's own report restates every item: never a citation
+    (snap / "agents/findings/rfi/r.md").write_text("TASK-20270109-02 resolved?\n")
+    for name in ("hold-me", "wait", "free"):
+        (snap / f"human/approved/2027-01-05-manager-{name}.md").write_text("x\n")
+    got = facts.stale_tasking({})
+    assert got["open_items"] == 3
+    assert got["candidates"]["items"] == [
+        {"id": "RFI-20270109-01", "cited_in": ["agents/findings/network/f.md"]}
+    ]
+    assert got["held_approved"]["items"] == [
+        {"approved": "2027-01-05-manager-hold-me.md", "held_by": "TASK-20270109-03"},
+        {"approved": "2027-01-05-manager-wait.md", "held_by": "HOLD-20270105-01"},
+    ]
+    assert got["not_measured"] == ""
+
+
+def test_stale_tasking_without_its_sources(facts, snap):
+    (snap / "human/approved").rmdir()
+    got = facts.stale_tasking({})
+    assert got["held_approved"] is None and "human/approved/" in got["not_measured"]
+    (snap / "tasking/queue.md").unlink()
+    with pytest.raises(ToolError, match=r"queue\.md"):
+        facts.stale_tasking({})
+
+
+def test_a_link_is_not_followed(facts, snap, tmp_path):
+    (tmp_path / "outside.md").write_text("RFI-20270109-01 resolved\n")
+    (snap / "agents/findings/network/l.md").symlink_to(tmp_path / "outside.md")
+    assert facts.stale_tasking({})["candidates"]["count"] == 0
+
+
+def test_check(tmp_path, doc, snap, capsys):
+    assert check(settings(tmp_path, doc)) == 0
+    (snap / "human/approved").rmdir()
+    assert check(settings(tmp_path, doc)) == 100
+    assert "human/approved/" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("repo", "relative"),
+        ("profiles_dir", "../x/"),
+        ("controller_url", "file:///etc/passwd"),
+        ("controller_url", "http://u:p@example.com"),
+        ("callers", [{"user": "a", "agent": "b", "tools": ["write_anything"]}]),
+        ("callers", [{"user": "a", "agent": "claude", "tools": ["stale_tasking"]}]),
+        ("token_file", ""),
+        ("surprise", 1),
+    ],
+)
+def test_bad_settings_are_refused(tmp_path, doc, key, value):
+    bad = copy.deepcopy(doc)
+    bad[key] = value
+    with pytest.raises(SettingsError):
+        settings(tmp_path, bad)
+
+
+def rpc(url, method, params=None):
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}})
+    request = urllib.request.Request(url, data=body.encode(), method="POST")
+    request.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(request, timeout=10) as answer:
+        return json.loads(answer.read())["result"]
+
+
+def test_over_the_wire_a_caller_gets_its_tools_and_a_stranger_nothing(tmp_path, doc):
+    doc["callers"][0]["tools"] = ["stale_tasking"]
+    who = [ME]
+    cfg = settings(tmp_path, doc)
+    facts = Facts(cfg, lookup=lambda *_: who[0], user_of=USERS.get, now=lambda: NOW)
+    server = make_server(facts_mcp.Settings(**{**vars(cfg), "listen_port": 0}), facts)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://{LOOP}:{server.server_address[1]}/mcp"
+    try:
+        assert [t["name"] for t in rpc(url, "tools/list")["tools"]] == ["stale_tasking"]
+        # a tool the caller is not granted does not exist for it
+        with pytest.raises(KeyError):
+            rpc(url, "tools/call", {"name": "schedule_facts", "arguments": {}})
+        got = rpc(url, "tools/call", {"name": "stale_tasking", "arguments": {}})
+        assert json.loads(got["content"][0]["text"])["open_items"] == 3
+        who[0] = OTHER
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            rpc(url, "tools/list")
+        assert exc.value.code == 403
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_command(tmp_path, capsys):
+    assert main(["--help"]) == 0
+    assert main(["mcp", "--config", str(tmp_path / "none.yml")]) == 2
+    from homelabnext import cli
+
+    assert cli.COMMANDS["facts"][1](["--help"]) == 0

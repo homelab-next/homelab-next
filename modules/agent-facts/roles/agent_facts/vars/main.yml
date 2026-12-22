@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+agent_facts_unit: hnx-agent-facts.service
+agent_facts_config_file: "{{ agent_facts_config_dir }}/facts.yml"
+agent_facts_token_file: "{{ agent_facts_config_dir }}/read-token"
+agent_facts_settings:
+  listen_host: "{{ agent_facts_listen_host }}"
+  listen_port: "{{ agent_facts_listen_port | int }}"
+  notes_root: "{{ agent_facts_notes_root }}"
+  repo: "{{ agent_facts_repo }}"
+  ref: "{{ agent_facts_ref }}"
+  profiles_dir: "{{ agent_facts_profiles_dir }}"
+  schedule_file: "{{ agent_facts_schedule_file }}"
+  guests_dir: "{{ agent_facts_guests_dir }}"
+  guest_nodes: "{{ agent_facts_guest_nodes }}"
+  controller_url: "{{ agent_facts_controller_url }}"
+  token_file: "{{ agent_facts_token_file }}"
+  callers: "{{ agent_facts_callers }}"

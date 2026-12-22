@@ -21,6 +21,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [lake-mcp](lake-mcp/README.md) | read-only MCP server over the lake query slot |
 | [synapse-cortex](synapse-cortex/README.md) | graph store |
 | [nifi](nifi/README.md) | dataflow engine |
+| [agent-facts](agent-facts/README.md) | read-only facts about the agent fleet for the agents that manage it (off by default) |
 | [context](context/README.md) | hybrid search index over the site's git sources, for agents |
 
 ## Detection, SIEM and sensors
