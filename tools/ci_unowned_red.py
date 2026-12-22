@@ -38,6 +38,13 @@ RED = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE"}
 PR_LIMIT = 100
 AGE = timedelta(minutes=30)
 RULESET = Path(".github/rulesets/main.json")
+ISSUES = """
+query($owner: String!, $name: String!, $endCursor: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 100, after: $endCursor, states: OPEN) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number title body author { __typename login } } } } }
+"""
 
 
 def required_contexts(ruleset: dict) -> set[str]:
@@ -102,6 +109,40 @@ def gh(*args: str) -> str:
     return r.stdout
 
 
+def own_issues(repo: str) -> list[dict]:
+    """Our open issues, the oldest first: the title, written by the workflow's own bot.
+
+    Read from the repository's issue list, every page of it, and judged here.  Not with gh's
+    ``--author app/...`` filter, which answered "none" for issues that exist, so that a new copy
+    was opened on every run.  A list that cannot be read raises."""
+    owner, name = repo.split("/", 1)
+    out = gh(
+        "api",
+        "graphql",
+        "--paginate",
+        "-f",
+        f"owner={owner}",
+        "-f",
+        f"name={name}",
+        "-f",
+        f"query={ISSUES}",
+        "--jq",
+        ".data.repository.issues.nodes[]",
+    )
+    ours = []
+    for line in out.splitlines():
+        issue = json.loads(line)
+        author = issue.get("author") or {}
+        bot = (author.get("__typename"), author.get("login")) == ("Bot", "github-actions")
+        if bot and issue["title"] == TITLE:
+            ours.append(issue)
+    return sorted(ours, key=lambda i: i["number"])
+
+
+def close(repo: str, issue: dict, comment: str) -> None:
+    gh("issue", "close", str(issue["number"]), "--repo", repo, "--comment", comment)
+
+
 def summary(text: str) -> None:
     print(text)
     path = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -141,39 +182,17 @@ def main() -> int:
         summary("ci-unowned-red: no pull request has any check data: the token cannot read checks?")
         return 1
     red = red_prs(prs, required, datetime.now(UTC))
-    found = json.loads(
-        gh(
-            "issue",
-            "list",
-            "--repo",
-            repo,
-            "--state",
-            "open",
-            "--author",
-            "app/github-actions",
-            "--limit",
-            "100",
-            "--json",
-            "number,title,body",
-        )
-    )
-    issues = [i for i in found if i["title"] == TITLE]
+    issues = own_issues(repo)
     issue = issues[0] if issues else None
     summary(
         f"{len(red)} red PR(s) with no owner: {', '.join('#' + str(p['number']) for p in red) or 'none'}"
     )
     if not red:
         for i in issues:
-            gh(
-                "issue",
-                "close",
-                str(i["number"]),
-                "--repo",
-                repo,
-                "--comment",
-                "No red pull request is waiting any more.",
-            )
+            close(repo, i, "No red pull request is waiting any more.")
         return 0
+    for extra in issues[1:]:
+        close(repo, extra, f"Duplicate of #{issue['number']}.")
     body = render(red)
     if issue is None:
         gh("issue", "create", "--repo", repo, "--title", TITLE, "--body", body)

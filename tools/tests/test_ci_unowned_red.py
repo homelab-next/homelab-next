@@ -9,6 +9,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -111,7 +112,7 @@ def test_the_issue_is_opened_for_a_red_pr_without_any_push_address(monkeypatch, 
         calls.append(args)
         if args[:2] == ("pr", "list"):
             return json.dumps([pr(7, chk("test-ok", "FAILURE", "2026-12-21T09:00:00Z"))])
-        return "[]"
+        return ""
 
     rules = tmp_path / "r.json"
     rules.write_text(
@@ -154,3 +155,79 @@ def test_no_check_data_at_all_is_an_error_not_a_clean_list(monkeypatch, tmp_path
     assert mod.main() == 1
     rules.write_text("{}")
     assert mod.main() == 1  # no required checks in the ruleset file
+
+
+def rules_file(tmp_path, monkeypatch):
+    rules = tmp_path / "r.json"
+    check = {"required_status_checks": [{"context": "test-ok"}]}
+    rules.write_text(
+        json.dumps({"rules": [{"type": "required_status_checks", "parameters": check}]})
+    )
+    monkeypatch.setattr(mod, "RULESET", rules)
+    monkeypatch.setenv("REPO", "o/r")
+
+
+def node(n, login="github-actions", kind="Bot", title=mod.TITLE, body="old"):
+    author = {"__typename": kind, "login": login}
+    return {"number": n, "title": title, "body": body, "author": author}
+
+
+class Repo:
+    """A repository whose search knows nothing (``issue list`` answers []), whose own list is full."""
+
+    def __init__(self, nodes, red=True, broken=False):
+        self.nodes, self.broken, self.calls = nodes, broken, []
+        self.prs = [pr(7, chk("test-ok", "FAILURE" if red else "SUCCESS", "2026-01-01T00:00:00Z"))]
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        if args[:2] == ("pr", "list"):
+            return json.dumps(self.prs)
+        if args[:2] == ("issue", "list"):
+            return "[]"
+        if args[:2] == ("api", "graphql"):
+            if self.broken:
+                raise RuntimeError("gh api graphql: HTTP 502")
+            return "\n".join(json.dumps(n) for n in self.nodes)
+        return ""
+
+    def did(self, verb):
+        return [c for c in self.calls if c[:2] == ("issue", verb)]
+
+
+def run_main(tmp_path, monkeypatch, repo):
+    rules_file(tmp_path, monkeypatch)
+    monkeypatch.setattr(mod, "gh", repo)
+    return mod.main()
+
+
+def test_an_issue_the_search_does_not_know_is_edited_not_opened_again(monkeypatch, tmp_path):
+    repo = Repo([node(n, "someone", "User", "x") for n in range(1, 150)] + [node(200)])
+    assert run_main(tmp_path, monkeypatch, repo) == 0
+    assert not repo.did("create") and not repo.did("list")
+    assert [c[2] for c in repo.did("edit")] == ["200"]
+    (read,) = [c for c in repo.calls if c[:2] == ("api", "graphql")]
+    query = next(a for a in read if a.startswith("query="))
+    assert "--paginate" in read and "hasNextPage endCursor" in query and "search" not in query
+
+
+def test_of_several_issues_the_oldest_is_kept_and_the_others_closed(monkeypatch, tmp_path):
+    repo = Repo([node(12), node(11), node(13)])
+    assert run_main(tmp_path, monkeypatch, repo) == 0
+    assert [c[2] for c in repo.did("edit")] == ["11"]
+    assert [c[2] for c in repo.did("close")] == ["12", "13"] and not repo.did("create")
+
+
+@pytest.mark.parametrize("red", [True, False])
+def test_a_strangers_issue_with_our_title_is_left_alone(monkeypatch, tmp_path, red):
+    repo = Repo([node(3, "github-actions", "User"), node(4, "other", "Bot")], red=red)
+    assert run_main(tmp_path, monkeypatch, repo) == 0
+    assert not repo.did("edit") and not repo.did("close")
+    assert len(repo.did("create")) == (1 if red else 0)
+
+
+def test_a_list_that_cannot_be_read_fails_and_opens_nothing(monkeypatch, tmp_path):
+    repo = Repo([], broken=True)
+    with pytest.raises(RuntimeError):
+        run_main(tmp_path, monkeypatch, repo)
+    assert not repo.did("create")
