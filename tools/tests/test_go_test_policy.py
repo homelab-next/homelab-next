@@ -486,7 +486,7 @@ def test_discovery_gates_the_go_job_and_one_check_sums_it_up():
         "gateway-conformance",
         "orchestration-conformance",
     ]
-    assert ok["if"] == "always()"
+    assert ok["if"] == "always() && needs.lane.outputs.proven != 'true'"
     (verdict,) = ok["steps"]
     assert verdict["env"]["GATEWAY"] == "${{ needs.gateway-conformance.result }}"
     assert '[ "$GATEWAY" = success ]' in verdict["run"]
@@ -506,7 +506,8 @@ def test_the_gateway_conformance_job_is_pinned_unconditional_and_builds_like_the
     # for its success.  The docs-only lane (ci.yml, tools/docs_lane.py) may skip it, and go-ok
     # then requires it skipped
     assert (
-        job.get("if") in (None, "needs.lane.outputs.docs_only != 'true'")
+        job.get("if")
+        in (None, "needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'")
         and job.get("needs") == "lane"
     )
     assert "continue-on-error" not in job
