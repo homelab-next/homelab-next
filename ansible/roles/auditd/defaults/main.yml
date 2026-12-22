@@ -6,7 +6,13 @@
 #   sshd       writes to sshd's configuration
 #   modules    kernel module loads and unloads (syscalls and the modprobe tools)
 #   time       clock changes (adjtimex, settimeofday, clock_settime) and the time zone
-# Every rule carries the key hnx-<group>, so a search (ausearch -k) or a SIEM rule can find it; the
+#   commands   NOT in the default: every program root executes in the login session of a non-root
+#              account (uid 1000 or above; sudo included, direct root logins not), with its
+#              arguments, key privileged_exec. Arguments can hold secrets, environment values of an
+#              escalated shell among them: the audit log and every copy of it keep them as typed.
+#              Do not combine with another rules file that already holds the same rule (augenrules
+#              refuses to load a duplicate).
+# Every rule but that of `commands` carries the key hnx-<group>, so a search (ausearch -k) or a SIEM rule can find it; the
 # SIEM agent reads /var/log/audit/audit.log as an audit log source. The audit log rotates at
 # auditd_max_log_file MB, keeping auditd_num_logs files.
 auditd_rule_groups: [identity, privilege, sshd, modules, time]

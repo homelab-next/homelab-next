@@ -1,0 +1,11 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module garage); local changes are overwritten.
+[Unit]
+Description=homelabnext Garage data check metrics, on a schedule
+
+[Timer]
+OnCalendar={{ garage_scrub_metrics_schedule }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

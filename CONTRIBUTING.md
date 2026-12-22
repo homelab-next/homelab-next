@@ -93,7 +93,8 @@ and generated-docs checks (`docs facts`, systems and capability pages, the scrip
 `scripts reality`), the allowlist, product-name, copy-paste and `tools/experimental.yml` ratchets
 against the base, the review tier and swap gate, register ids, `shared_helpers_lint`, the leak,
 private-overlay and hygiene scans, `no_raw_endpoints`, `product_name_lint`, `role_lint`, SPDX,
-the changelog check, the invariants register's fast criteria, and the `static` pytest rules. It
+the changelog check, the invariants register's fast criteria, gofmt, vet and staticcheck when `orchestrator/`
+changed and Go is installed, and the `static` pytest rules. It
 ends with `precheck: OK in Ns`, or `precheck: FAILED in Ns: <targets>` naming each failed target
 (each target's output is grouped above). The base is the merge base with `origin/main` (fetch
 first); `BASE=<rev>` overrides it, and with no `origin/main` the ratchets are skipped and it says
@@ -296,7 +297,9 @@ and an entry that no longer excuses anything fails the lint.
   modules, reruns the key-order check (`test-role-keyorder`) for the same files only, and runs
   the coverage floor only for the units the change touches. Anything else (`homelabnext/`,
   `tools/`, a `conftest.py` or test helper, `pyproject.toml`, the workflows, a path nobody
-  placed) runs everything, and so do the `full-ci` label, every push to main and the nightly.
+  placed) runs everything, and so do the `full-ci` label, the merge queue and the nightly. A push to
+  main runs everything only when the queue did not run every one of its commits green; else it just saves the
+  caches (`.github/workflows/ci.yml`, the comment above `jobs:`).
   `tools/test_selection.py` holds the rules and their limits; CI runs main's copy
   (`python tools/test_selection.py --repo . --shards 96 --keyorder-shards 40 --coverage-parts 17 PATH...`
   shows what a change would select). What a selection wrongly leaves out is found by the full

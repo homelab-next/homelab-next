@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+# The declared speed and queue settings (media_automation_qbittorrent_settings) in qBittorrent.conf. The client rewrites the file when
+# it exits, so a difference is applied with it stopped: stop, edit, start. No difference, no restart. The script prints key names only.
+- name: Ask which torrent client settings differ
+  ansible.builtin.script:
+    cmd: >-
+      qbittorrent-settings.py
+      --conf {{ (media_automation_data_root ~ '/config/qbittorrent/qBittorrent/qBittorrent.conf') | quote }}
+      --uid {{ media_automation_uid | int | quote }} --gid {{ media_automation_gid | int | quote }}
+      --settings {{ media_automation_qbittorrent_settings | to_json | quote }}
+    executable: "{{ ansible_python_interpreter | default(ansible_facts.python.executable | default('python3')) }}"
+  register: media_automation_qbittorrent_settings_diff
+  changed_when: false
+  check_mode: false
+
+- name: Note a client that has not written its settings file yet
+  ansible.builtin.debug:
+    msg: "media-automation: qBittorrent has no settings file yet; run the deploy again to apply media_automation_qbittorrent_settings."
+  when: "'no settings file' in media_automation_qbittorrent_settings_diff.stdout"
+
+- name: Apply the torrent client settings with the client stopped
+  when: "'differs: ' in media_automation_qbittorrent_settings_diff.stdout"
+  block:
+    - name: Stop the torrent client
+      ansible.builtin.command:
+        argv: [docker, stop, "{{ media_automation_app.compose_app_name }}-qbittorrent-1"]
+      changed_when: true
+    - name: Write the torrent client settings
+      ansible.builtin.script:
+        cmd: >-
+          qbittorrent-settings.py
+          --conf {{ (media_automation_data_root ~ '/config/qbittorrent/qBittorrent/qBittorrent.conf') | quote }}
+          --uid {{ media_automation_uid | int | quote }} --gid {{ media_automation_gid | int | quote }}
+          --settings {{ media_automation_qbittorrent_settings | to_json | quote }}
+          --apply
+        executable: "{{ ansible_python_interpreter | default(ansible_facts.python.executable | default('python3')) }}"
+      changed_when: true
+  always:
+    - name: Start the torrent client again
+      ansible.builtin.command:
+        argv: [docker, start, "{{ media_automation_app.compose_app_name }}-qbittorrent-1"]
+      changed_when: true

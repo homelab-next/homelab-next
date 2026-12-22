@@ -1873,12 +1873,17 @@ There is no network listener. An agent on another host reaches the broker over S
 its own user on the broker host. The login's one job is a **stdio relay** to the socket:
 
 ```sh
-ssh hnx-agent-vault@broker-host        # runs only: /usr/bin/socat STDIO UNIX-CONNECT:/run/hnx-broker/broker.sock
+ssh hnx-agent-vault@broker-host        # runs only: /usr/bin/socat -t 600 STDIO UNIX-CONNECT:/run/hnx-broker/broker.sock
 ```
 
 The client end bridges that stdin/stdout to a local Unix socket (or speaks the broker's protocol
 over it directly). The peer the broker sees is the `socat` process, which runs as the logged-in
 user, so the mapping (`callers:` in the manifest) is the same as for a local agent.
+
+The client half-closes once its request is out. `socat` then waits `-t` seconds for the answer
+(`broker_remote_relay_wait_s`, default 600) and drops it after that; its own default is 0.5 s, which loses the
+answer of any action slower than that although the action ran. A client of your own half-closes, or closes once
+it has its answer: one that does neither and reads to end-of-file holds the connection for the whole `-t`.
 
 An `ssh -L <local socket>:<broker socket>` forward is **not** used: `sshd` denies every local
 forward, socket paths included, unless `AllowTcpForwarding` permits local TCP forwards, and
@@ -1898,7 +1903,7 @@ For each peer it creates the account like any other peer (its own group, in
 `broker_clients_group`, in `broker_remote_ssh_group` so `AllowGroups` admits it) but with a home
 under `broker_remote_home` (root-owned, as is its `.ssh`, so the login cannot rewrite its key) and
 the shell `/bin/sh`: a forced command runs through the login shell, which `nologin` refuses. Its
-`authorized_keys` line is `restrict,from="<from>",command="/usr/bin/socat STDIO UNIX-CONNECT:<socket>" <pubkey>`,
+`authorized_keys` line is `restrict,from="<from>",command="/usr/bin/socat -t 600 STDIO UNIX-CONNECT:<socket>" <pubkey>`,
 and a `Match User` block in `broker_remote_sshd_dropin` sets `DisableForwarding yes`,
 `PermitListen none`, `PermitTTY no`, `PermitTunnel no`, `PermitUserRC no` and the same
 `ForceCommand`. The drop-in is checked with `sshd -t` before it replaces the live file and again

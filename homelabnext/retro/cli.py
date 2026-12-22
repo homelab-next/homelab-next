@@ -14,6 +14,11 @@
     the self-test.
 ``self-test --config FILE [--json]``
     the self-test alone.
+``baseline run --config FILE [--day D] [--now T] [--json]``
+    the derived feeds (inbound pairs, rare domains) for the last ``catch_up_days`` ended days, or
+    for one day; writes only the job's namespace and alerts nobody.
+``baseline sql --config FILE [--days N] [--now T]``
+    print the two statements that count per day what the feeds would have listed; reads no lake.
 ``check --config FILE``
     load and check the settings; reads no lake and no platform.
 ``status --config FILE [--json]``
@@ -36,7 +41,7 @@ import argparse
 import json
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from homelabnext._cliargs import iso_when
@@ -48,6 +53,7 @@ from .model import DEFAULT_LOOKBACK_DAYS, MAX_LOOKBACK_DAYS, RetroError
 from .settings import (
     CREDENTIAL_REF,
     DEFAULT_USER,
+    DEFAULTS,
     JOB_RETRO_KEYS,
     load_settings,
     read_sections,
@@ -94,6 +100,13 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="print JSON")
     p = sub.add_parser("self-test", help="plant an indicator in a test table and find it")
     p.add_argument("--config", required=True, help="the settings file (YAML or JSON)")
+    p.add_argument("--json", action="store_true", help="print JSON")
+    p = sub.add_parser("baseline", help="the derived feeds: inbound pairs and rare domains")
+    p.add_argument("action", choices=("run", "sql"))
+    p.add_argument("--config", required=True, help="the settings file (YAML or JSON)")
+    p.add_argument("--day", type=date.fromisoformat, help="one ended UTC day (run)")
+    p.add_argument("--days", type=int, default=14, help="days counted (sql, 1 to 60)")
+    p.add_argument("--now", type=iso_when, help="the clock (ISO 8601 with offset)")
     p.add_argument("--json", action="store_true", help="print JSON")
     p = sub.add_parser("check", help="load and check the settings; reads no lake, no platform")
     p.add_argument("--config", required=True, help="the settings file (YAML or JSON)")
@@ -207,6 +220,51 @@ def _run_text(d: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _baseline(
+    ns: argparse.Namespace,
+    open_engine: Callable[[Mapping[str, Any], float], Any],
+    clock: Callable[[], datetime],
+) -> int:
+    from .baseline import baseline_settings, measure_sql, run_day
+    from .tables import Store
+
+    lake, retro, doc = read_sections(ns.config)
+    s = baseline_settings(doc.get("baseline"), retro.get("ignore_domains") or ())
+    now = (ns.now or clock()).astimezone(UTC)
+    read = lake.get("read_catalog") or lake["catalog"]
+    if ns.action == "sql":
+        if not 1 <= ns.days <= 60:
+            raise RetroError("--days is 1 to 60")
+        stmts = measure_sql(s, lake=_PrintedDialect, catalog=read, until=now.date(), days=ns.days)
+        sys.stdout.write("".join(f"-- {k}\n{v}\n\n" for k, v in stmts.items()))
+        return 0
+    deadline = _int(retro, "statement_deadline_s", DEFAULTS["statement_deadline_s"])
+    engine = open_engine(lake, float(deadline))
+    store = Store(engine.query, write=lake["catalog"], read=read)
+    store.ensure()
+    days = (
+        [ns.day]
+        if ns.day
+        else [now.date() - timedelta(days=n) for n in range(s.catch_up_days, 0, -1)]
+    )
+    out = [run_day(engine, store, s, day=d, now=now) for d in days]
+    text = "".join(
+        f"retro baseline {r['day']}: inbound {r['ingress']['status']}, "
+        f"{r['ingress']['pairs']} pair(s), {r['ingress']['new']} new; rare domains "
+        f"{r['rare_domain']['status']}, {r['rare_domain']['found']} found, "
+        f"{r['rare_domain']['kept']} kept\n"
+        for r in out
+    )
+    _print({"days": out}, ns.json, text)
+    return 0
+
+
+class _PrintedDialect:
+    """The dialect ``baseline sql`` prints for: no connection."""
+
+    sql_dialect = "struct"
+
+
 def _job(
     ns: argparse.Namespace,
     open_engine: Callable[[Mapping[str, Any], float], Any],
@@ -217,6 +275,11 @@ def _job(
 
     settings = load_settings(ns.config)
     if ns.cmd == "check":
+        _lake, retro, doc = read_sections(ns.config)
+        if "baseline" in doc:
+            from .baseline import baseline_settings
+
+            baseline_settings(doc["baseline"], retro.get("ignore_domains") or ())
         sys.stdout.write("retro check: the settings are accepted\n")
         return 0
     if ns.cmd == "status":
@@ -267,6 +330,8 @@ def main(
     try:
         if ns.cmd == "sweep":
             return _sweep(ns, open_lake, clock)
+        if ns.cmd == "baseline":
+            return _baseline(ns, open_engine, clock)
         return _job(ns, open_engine, open_intel, clock)
     except RetroError as exc:
         print(f"hnx retro: {exc}", file=sys.stderr)

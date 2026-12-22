@@ -214,6 +214,18 @@ argument_specs:
         type: int
         description: Hours without progress before a torrent counts as stalled.
         default: 24
+      media_automation_helper_stalled_dry_run:
+        type: bool
+        description: The stalled-torrent repair only logs what it would remove.
+        default: false
+      media_automation_helper_queue_max_removals:
+        type: int
+        description: At most this many stuck library-manager queue items are removed per run.
+        default: 10
+      media_automation_qbittorrent_settings:
+        type: dict
+        description: 'Torrent client settings kept in qBittorrent.conf; only the keys given are touched.'
+        default: {}
       media_automation_helper_min_age_hours:
         type: int
         description: Minimum age of a directory/partfile before the cleanup removes it.

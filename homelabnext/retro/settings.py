@@ -64,7 +64,7 @@ _JOB_ONLY = frozenset(
 )  # fmt: skip
 JOB_RETRO_KEYS = SWEEP_RETRO_KEYS | _JOB_ONLY
 INTEL_KEYS = frozenset({"url", "key_file", "ca_file", "types"})
-TOP_KEYS = frozenset({"lake", "retro", "intel", "state_dir"})
+TOP_KEYS = frozenset({"lake", "retro", "intel", "state_dir", "baseline"})
 
 DEFAULTS: dict[str, int] = {
     "lookback_days": DEFAULT_LOOKBACK_DAYS,

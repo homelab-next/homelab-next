@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0
+# The GitHub audit log puller as one module role (modules/github-audit): a timer pulls the organization's audit log
+# over HTTPS, keeps a closed list of fields and stages the rows in the object store, where the lake writer commits
+# them to soc.github_audit. It runs under the homelab-next runtime release (role hnx_runtime, applied to the guest
+# first). Nothing here is a lab value: the organization, the guest, the object store and every secret reference are
+# the site's.
+# github_audit_logical_id (required): the instance id, e.g. github-audit
+# github_audit_org (required): the organization whose log is read
+# github_audit_s3_region (required): the object store's region name (the site's)
+# github_audit_object_store_id / github_audit_object_store_url: the registry row of the object store, or its URL
+#   (one of the two is required)
+
+# SWITCHED OFF until the site says so: the role installs everything and leaves the timer disabled and stopped
+github_audit_enabled: false
+
+github_audit_config_dir: "/etc/hnx/{{ github_audit_logical_id }}"
+# the module's data root: state/ (the position; losing it only makes the next run read the lookback again)
+github_audit_data_root: "/var/lib/hnx-modules/{{ github_audit_logical_id }}"
+github_audit_owner: root
+github_audit_owner_group: root
+github_audit_user: "hnx-{{ github_audit_logical_id }}"
+github_audit_group: "hnx-{{ github_audit_logical_id }}"
+github_audit_manage_accounts: true
+
+# web, git (pushes, clones, fetches; GitHub keeps them 7 days) or all
+github_audit_include: all
+# how far behind the newest stored event each run starts again: GitHub can list an event after a newer one
+github_audit_overlap_s: 7200
+# how far back the first run reads (GitHub keeps 180 days of web events, 7 of git events)
+github_audit_lookback_days: 7
+# one run reads at most this many pages of 100 events (the account's limit is 1750 requests an hour)
+github_audit_max_pages: 200
+github_audit_oncalendar: "*-*-* *:0/15:00 UTC"
+# health fails when no run has written its verdict for this long
+github_audit_health_max_age_s: 3600
+
+github_audit_object_store_id: ""
+github_audit_object_store_url: ""
+# true: the object store may be plain http (S3 requests are signed: the secret key is never sent)
+github_audit_object_store_allow_plaintext: false
+github_audit_staging_bucket: soc-staging
+github_audit_staging_prefix: lake-writer/staging/
+
+# the read-only audit-log token (read from the secret store by the converge into a root-only file, which systemd
+# hands to the unit as a credential: never a variable or an argument) and the object store key pair (it may put
+# under the staging prefix and nothing else)
+github_audit_login_ref: secret:github-audit/token
+github_audit_s3_id_ref: secret:github-audit/s3-access-key
+github_audit_s3_key_ref: secret:github-audit/s3-secret-key
+
+# the TLP 2.0 label every staged row carries: the log names people's accounts
+github_audit_tlp: amber
+
+# the node exporter's textfile directory (empty: no metrics)
+github_audit_textfile_dir: /var/lib/homelabnext-textfile
+
+github_audit_unit_dir: /etc/systemd/system
+github_audit_systemctl_cli: systemctl
+github_audit_runtime_python: /opt/hnx/current/bin/python
+github_audit_last_run_dir: /var/lib/homelabnext/last-run
+github_audit_last_run_group: root

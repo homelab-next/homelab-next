@@ -18,7 +18,7 @@ through the `cases` contract, and pages for a new high-severity one.
 ## The webhook
 
 `POST /v1/alerts` on `alert_intake_listen_address:alert_intake_port`, `Authorization: Bearer <token>`,
-body one `homelabnext.alert.created` 1.2 event (CloudEvents structured JSON, `schemas/events/alert.created`).
+body one `homelabnext.alert.created` 1.4 event (CloudEvents structured JSON, `schemas/events/alert.created`).
 `GET /healthz` answers `{"status":"ok"}` with no credential.
 
 | Answer | Meaning |
@@ -43,6 +43,15 @@ body one `homelabnext.alert.created` 1.2 event (CloudEvents structured JSON, `sc
 5. **Canary**: a detection id under `alert_intake_canary_prefix` (default `det:canary`) is recorded, dismissed with the
    reason `canary` and never pages (ADR-0049's E-01 canary starts here; the daily criterion is the SIEM
    module's to schedule).
+
+## What a person sees on the alert
+
+`alert_details` (one function in the script) is the whole set, in names no case store owns: `time` (UTC), `host`, `user`, `ip`,
+`domain`, `process` (the file name only), `rule` and `level` (from the event's `data.origin`), `detection` and `reference`
+(`siem:<date>:<alert id>`, to find the record again in the SIEM's archive of that day). No command line, no log text, no secret.
+An adapter that has `annotate(alert_id, details)` gets it after the page; it is not part of the `cases` contract. The DFIR-IRIS
+adapter writes `alert_context.hnx_*`, the event time and one description line; the first event's details stay, `hnx_last_seen`
+follows repeats. Alerts recorded before this gain details only when they repeat, and never get a first time.
 
 ## The adapter is the site's
 

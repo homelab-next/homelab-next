@@ -112,8 +112,7 @@ cti_pipeline_claude_cli: ""
 # Declaring the CLI with the guard off fails readiness.
 cti_pipeline_prompt_guard: true
 # enforce: a refused prompt is not sent. observe: the would-be refusal is recorded and the call goes
-# through (the first days on real prompts); a call whose argument shape is not the allowed one is
-# refused in both
+# through (the first days on real prompts), a call whose argument shape is not the allowed one included
 cti_pipeline_prompt_guard_mode: enforce
 # the other settings of the check (max_bytes, raw_log_max_lines, raw_log_max_share,
 # raw_log_share_min_lines, denylist_file, allow): written to the guard's settings file; never `mode`
@@ -167,3 +166,9 @@ cti_pipeline_quiesce_wait_s: 3600
 # a quiesce marker older than this was left by an export or restore that died: an install unmasks
 # its lane (a fresh one means one is running now, and its masks are left alone)
 cti_pipeline_quiesce_marker_max_age_s: 21600
+
+# the nightly copy of the SQLite database (role compose_app's export timer): SQLite's online backup
+# while the module runs, integrity_check on the copy, one previous copy kept, into
+# <data root>/export/db, where the guest's image backup and the restore drill read it
+cti_pipeline_db_dump: false
+cti_pipeline_db_dump_calendar: "*-*-* 08:10:00 UTC"

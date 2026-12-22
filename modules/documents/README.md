@@ -107,6 +107,11 @@ consistently, which a copy of the files and the database would not guarantee. **
 account's password hash and any mail account's password in plain text**: it is written 0600 into a 0700
 directory, and a copy of it leaves the host only through the backup job.
 
+`documents_db_dump: true` copies `data/db.sqlite3` every night (`documents_db_dump_calendar`, 08:10 UTC) with SQLite's online
+backup while the module runs: `integrity_check` on the copy, one previous copy, mode 0600, lowest CPU and
+I/O priority, into `<export>/db/`, with its own last-run record. Off by default.
+It needs `compose_app_export_timer: true` as well.
+
 ## Migrating in: `tools/migrate/documents.py`
 
 The tool dumps a running instance over ssh with the product's exporter, streams the result into a
@@ -217,3 +222,10 @@ group variables (`documents_ocr_languages`, `documents_timezone`, `documents_exp
 at a cutover, `documents_admin_bootstrap` false for a migration), the three secrets in the secret
 store and the firewall: the consumers' addresses (the agents that read the API, the people who open the
 UI) to the port, nothing else. There is no egress grant and no public route to make.
+
+## Time to stop
+
+`broker` and `app` (its SQLite database and search index) have 60 s to stop (`stop_grace_period`); the runtime's own 10 s can kill a service that is still writing
+out. A platform installed before this has containers that are still killed after 10 s, and the converge that
+recreates them (once) stops them with that old value. Before that one converge, on the guest, in `documents_dir`:
+`sudo docker compose stop --timeout 60`. The converge starts the services again.

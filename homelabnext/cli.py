@@ -270,7 +270,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.events.cli").main(a),
     ),
     "status": (
-        "the read-only status hub: sources (the menu)|catalog|views|collect|render|serve|ingest|probe-tls",
+        "the read-only status hub: sources (the menu)|catalog|views|collect|render|serve|ingest|probe-tls|"
+        "rfi-feed",
         lambda a: importlib.import_module("homelabnext.status.cli").main(a),
     ),
     "publishing": (
@@ -326,6 +327,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "(rebuild the blue exposure, telemetry, rule-coverage and gap tables; the freshness check) | "
         "blue-planner (one case per new threat lead: coverage, a 30-day hunt, a proposal note)",
         lambda a: importlib.import_module("homelabnext.lake.cli").main(a),
+    ),
+    "brief": (
+        "the daily brief (docs/brief.md): write (read the lake, write the day's dated document) | check (the "
+        "settings) | show (one stored brief as text); plain code, no model, sends nothing",
+        lambda a: importlib.import_module("homelabnext.brief.cli").main(a),
     ),
     "risk": (
         "the risk scorer (docs/risk.md): run (read the lake, prove which hosts can be seen, score, remember) | "
@@ -421,14 +427,16 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "scan: check a prompt on stdin before it leaves for a cloud model; JSON record out; "
         "exit 0 allowed, 3 refused (secrets, deny-list terms, private addresses, raw logs); "
         "exec -- <client> <args>: the guard in front of a cloud client (checks stdin, then "
-        "starts the client with the same bytes)",
+        "starts the client with the same bytes); observe: record-only door for a caller that "
+        "starts its own client (always exit 0, never refuses)",
         lambda a: importlib.import_module("homelabnext.prompt_egress_cli").main(a),
     ),
     "retro": (
         "re-check old events for indicators that arrived later (docs/interfaces.md): sweep (read the "
         "lake read-only for a list of domains, addresses, SHA-256 hashes and URLs; prints, stores nothing); "
         "run (the job: self-test first, then new indicators swept against the history, written to its own namespace); "
-        "self-test; check (the settings); status (the last run and the queue)",
+        "self-test; check (the settings); status (the last run and the queue); baseline (derived feeds: inbound pairs, "
+        "rare domains; off by default)",
         lambda a: importlib.import_module("homelabnext.retro.cli").main(a),
     ),
     "github-usage": (

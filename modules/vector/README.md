@@ -47,6 +47,21 @@ live only in the private overlay.
      the complete import closure, standard library only, and that a layout built from the copies
      labels a corpus exactly as the core does. The rule on the guest is the library's bytes, not a
      port of it.
+   - First of all, the sidecar takes the values of a rollout task's `environment:` out of every
+     string of the event (`become_env.py`), because sudo's log line and the audit watch hold them:
+     `NAME=[hidden]` after the `BECOME-SUCCESS-` marker; a hex run with the marker is written as its
+     decoded text, marked `[from hex]` and cleaned the same way (replaced whole only when it does
+     not decode); an argument auditd split into `a2[0]`, `a2[1]`, ... is judged joined; and the
+     `(command continued)` lines of such a sudo process lose their text. Other continued lines lose
+     only the values of secret-looking names. An event that cannot be cleaned is withheld: a row with
+     no text of it. The status file counts `hidden` (events something was hidden in; with the
+     built-in become plugin no longer putting values on the command line it should fall to about
+     zero) and `hide_failed`. Row ids are made from the cleaned event.
+   - What this does **not** cover: a continued line that arrives before its marked line, or after a
+     restart of the sidecar or 10 minutes, keeps its values that have no secret-looking name, and a
+     replay can then add a second row. Without a process id in the line, all continued lines of that
+     user on that host are hidden for 10 minutes. Chunks of one argument spread over several
+     events, the raw syslog relayed to the manager and Vector's own buffers are not cleaned.
    - The labelled event is archived whole (`raw_archive`) and remapped to its OCSF classes.
 4. **Stage** (Vector). Each row goes to `s3://<bucket>/<prefix><table>/dt=YYYY-MM-DD/hour=HH/<id>.ndjson.gz`
    (gzipped newline-delimited JSON), batched at 32 MiB or 60 s, through a disk buffer that blocks its
@@ -91,6 +106,20 @@ controller). The sidecar reloads a changed file without a restart and **keeps th
 when a new one does not read, naming the error in its status; the health hook compares the digests the
 sidecar reports with the deployed files, so a stale or refused table fails health instead of
 labelling by the older guests, silently.
+
+## Endpoint names
+
+`vector_endpoint_names` maps an address (IPv4 or IPv6) to a host name. A row's `src_endpoint` and
+`dst_endpoint` get that `hostname` when the source named none.
+
+- The same address only (an IPv6 address in any spelling): no subnet, no reverse lookup, no guess.
+  An address the map does not hold stays unnamed, so list only addresses that stay with their host.
+- A name the source gave (a CEF `shost` or `dhost`) is kept.
+- Row ids are made from the event, not the row: a replay after the map changed adds no second row,
+  and rows already in the lake keep what they had.
+- The sidecar reads the map once, at start; the role restarts it when the map changes. A missing or
+  broken file costs the names only: it is said once in the sidecar's log and the health hook does not
+  fail on it.
 
 ## OCSF classes and severity
 
@@ -229,7 +258,7 @@ tables are watched by their modules and by the source census.
   (the router's address), **`vector_siem_syslog_allowed_senders`** (required: the addresses or CIDRs of the
   peers whose raw syslog is relayed to the manager, normally the router and the UniFi gear plus the guests with
   the log-forward control; the manager credits every relayed line to the aggregator, so a line from any other
-  peer is dropped before the relay and an empty list is refused), `vector_detection_ids`, and the SIEM routes
+  peer is dropped before the relay and an empty list is refused), `vector_detection_ids`, `vector_endpoint_names` (optional), and the SIEM routes
   (`vector_route_siem_alerts`/`archives`, the SIEM module's own datasets, to give them their declaration).
 - The guest's firewall file: 514/udp from the router and the other UniFi gear, 6514/tcp from the guests
   that can use TLS, 6000/tcp from the sensor hosts, and the object store reachable on its port.

@@ -1,4 +1,29 @@
 # SPDX-License-Identifier: Apache-2.0
+# Ansible ignores a variable nothing reads, without a word: a deployment written for a newer version would converge with the old
+# behaviour and report success. Here because every entry point includes this file before it registers anything; once per run, so
+# that a later pass does not judge the role's own results.
+- name: Refuse a setting this version does not have
+  ansible.builtin.assert:
+    that: _unknown | length == 0
+    fail_msg: >-
+      suricata: this version has no setting {{ _unknown | join(', ') }}: a misspelt name, or a deployment written for a newer
+      homelab-next than the one installed. Nothing was changed.
+    quiet: true
+  vars:
+    _specs: "{{ (lookup('ansible.builtin.file', role_path ~ '/meta/argument_specs.yml') | from_yaml).argument_specs }}"
+    _known: >-
+      {{ _specs.values() | map(attribute='options', default={}) | map('list') | flatten
+         + (lookup('ansible.builtin.file', role_path ~ '/vars/main.yml') | from_yaml | list) + ['suricata_address_groups'] }}
+    # the shared enroll role's own variables are not this role's settings
+    _unknown: "{{ query('ansible.builtin.varnames', '^suricata_') | reject('match', 'suricata_enroll_') | difference(_known) | sort }}"
+  when: _suricata_settings_checked is not defined
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+- name: Remember that the settings were checked
+  ansible.builtin.set_fact:
+    _suricata_settings_checked: true
+  tags: [health, backup, restore, export, upgrade, readiness]
+
 - name: Validate the settings
   ansible.builtin.assert:
     that:

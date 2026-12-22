@@ -19,6 +19,39 @@
       directories and a memory limit like 256m
   tags: [health, backup, restore, export, upgrade]
 
+# Who may name a request's client: addresses and narrow networks only (a wide one would let many
+# hosts choose what the access log says), and one plain header name.
+- name: Validate the trusted proxies' form
+  ansible.builtin.assert:
+    that:
+      - caddy_trusted_proxies is sequence and caddy_trusted_proxies is not string and caddy_trusted_proxies is not mapping
+      - caddy_client_ip_header is string and caddy_client_ip_header is match('^[A-Za-z0-9]+(-[A-Za-z0-9]+)*\Z')
+    fail_msg: >-
+      caddy: caddy_trusted_proxies is a list of addresses or networks and caddy_client_ip_header
+      one header name of letters, digits and hyphens
+  tags: [health, backup, restore, export, upgrade]
+
+- name: Check each trusted proxy (on the controller)
+  ansible.builtin.command:
+    argv: ["{{ ansible_playbook_python }}", -I, -c, "{{ caddy_trusted_proxies_script }}", "{{ caddy_trusted_proxies | to_json }}"]
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  changed_when: false
+  register: caddy_trusted_proxies_refused
+  when: caddy_trusted_proxies | length > 0
+  tags: [health, backup, restore, export, upgrade]
+
+- name: Refuse a trusted proxy that is not an address or a narrow network
+  ansible.builtin.assert:
+    that: caddy_trusted_proxies_refused.stdout | from_json | length == 0
+    fail_msg: >-
+      caddy: not trusted as a proxy: {{ caddy_trusted_proxies_refused.stdout }}; each entry of
+      caddy_trusted_proxies is an IP address or a network without host bits, IPv4 /24 or
+      narrower, IPv6 /64 or narrower, never the all-zero address
+  when: caddy_trusted_proxies | length > 0
+  tags: [health, backup, restore, export, upgrade]
+
 # One deployment's edge: the generator runs with --edge-host for every host named here and never
 # without one (it would render every public row of the registry, another deployment's too).
 - name: Validate the sites' inputs (one deployment, its own names)

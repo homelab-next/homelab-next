@@ -208,6 +208,17 @@ the forwarder behaves exactly as before.
   http needs `prometheus_event_intake_allow_plain_http: true`, as the notify endpoint does.
   The deploy's `--test` posts no event.
 
+## Indicator ingest alerts
+
+Rule group `hnx-intel-ingest`, on the textfile gauges of module `intel-ingest` (its README, "Backlog
+metrics"). A host without the job never fires them, unless the site says it expects the job.
+
+| Alert | Fires when | For | Severity |
+|---|---|---|---|
+| `IntelIngestBehind` | an event is still unread after more than two finished runs past the first full pass | 0 | warning |
+| `IntelIngestFirstPassStuck` | the first full pass is not over and no event was recorded in two days | 1h | warning |
+| `IntelIngestStale` | no run finished in a day, held for another; with `prometheus_alert_intel_ingest_expected: true`, also no series at all (held a day, so that a long first run does not fire it) | 1d | warning |
+
 ## Hardware alerts
 
 A rule group `hnx-hardware`, always rendered (a host without a family never fires its rules), on the

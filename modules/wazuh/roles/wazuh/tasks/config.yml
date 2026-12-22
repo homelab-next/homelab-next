@@ -76,16 +76,6 @@
   register: wazuh_users_written
   no_log: true
 
-- name: Record the fingerprint
-  ansible.builtin.copy:
-    content: "{{ wazuh_users_fp }}\n"
-    dest: "{{ wazuh_data_root }}/config/internal_users.sha256"
-    owner: "{{ wazuh_owner }}"
-    group: "{{ wazuh_group }}"
-    mode: "0600"
-  when: wazuh_users_remake | bool
-  no_log: true
-
 # The generic json decoder is excluded only once the site's replacement is installed (main.yml applies
 # the exclusion after rules.yml on a first install): on a fresh host the manager would otherwise start
 # with no json decoder at all and refuse to load its rules.
@@ -123,9 +113,12 @@
   no_log: true
   tags: [restore]
 
+# The indexer too when the accounts file was rewritten: it mounts that one file, the rewrite is a new
+# file (a rename), and a running container keeps the old one, so securityadmin would load the old accounts.
 - name: Name the services whose mounted configuration changed
   ansible.builtin.set_fact:
     wazuh_restart_services: >-
-      {{ (wazuh_cfg_files.results | selectattr('changed') | map(attribute='item.svc') | list
+      {{ ((['indexer'] if wazuh_users_written is changed else [])
+          + wazuh_cfg_files.results | selectattr('changed') | map(attribute='item.svc') | list
           + (['manager'] if wazuh_authd_file is changed else [])
           + (['manager'] if wazuh_enrollment_san_file is changed else [])) | unique | list }}

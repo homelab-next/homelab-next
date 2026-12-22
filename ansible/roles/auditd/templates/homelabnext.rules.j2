@@ -31,3 +31,10 @@
 -a always,exit -F arch=b64 -S adjtimex,settimeofday,clock_settime -k hnx-time
 -w /etc/localtime -p wa -k hnx-time
 {% endif %}
+{% if 'commands' in auditd_rule_groups %}
+## commands: what root runs in a login session of a non-root account (uid 1000 or above), with its
+## arguments; a direct root login is not covered. Opt-in: arguments can hold secrets. The login
+## user's own programs are left out, which lowers the exposure and does not end it: an escalated
+## shell can still carry environment values in its arguments.
+-a always,exit -F arch=b64 -S execve -F euid=0 -F auid>=1000 -F auid!=-1 -k privileged_exec
+{% endif %}

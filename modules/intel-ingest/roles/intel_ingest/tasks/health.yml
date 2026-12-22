@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Healthy means: the script, the environment, the logins and the CA bundle are in place, the timer is
-# armed, and the walk's state (when there is one) is this module's form. Nothing is written, and neither
+# armed, and the state files (when there are any) are this module's form. Nothing is written, and neither
 # service is called: whether the last run reached them is the unit's own result, shown by the timer.
 - block:
     - name: Validate the inputs
@@ -26,7 +26,7 @@
       ansible.builtin.assert:
         that: intel_ingest_active.rc == 0
         fail_msg: "intel-ingest: the timer {{ intel_ingest_timer }} is not active ({{ intel_ingest_active.stdout }})"
-    - name: Look for the walk's state
+    - name: Look for the earlier job's state
       ansible.builtin.slurp:
         src: "{{ intel_ingest_state_file }}"
       register: intel_ingest_live_state
@@ -36,4 +36,13 @@
       vars:
         intel_ingest_state_text: "{{ intel_ingest_live_state.content | b64decode }}"
       when: intel_ingest_live_state.content is defined
+    - name: Look for the event records
+      ansible.builtin.stat:
+        path: "{{ intel_ingest_events_file }}"
+      register: intel_ingest_live_events
+    - name: The event records, when there are some, are this module's form
+      ansible.builtin.include_tasks: events_check.yml
+      vars:
+        intel_ingest_events_path: "{{ intel_ingest_events_file }}"
+      when: intel_ingest_live_events.stat.exists
   tags: [health]

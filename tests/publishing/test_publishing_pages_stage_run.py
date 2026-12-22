@@ -256,7 +256,7 @@ def test_a_blocked_item_is_not_staged_logged_without_the_match_and_notified(tmp_
     n = Notifier(Sender(), StateStore(base / "state" / "n.json"))
     n.register_module_pairs([(rn.PROBLEM, rn.RECOVERY)], module="publishing")
     rep = rn.run(cfg, notifier=n)
-    assert rep.blocked == ["b1"] and rep.code == 1 and not (base / "staging").exists()
+    assert rep.blocked == ["b1"] and rep.code == 3 and not (base / "staging").exists()
     log = (base / "state" / "gate.jsonl").read_text()
     assert "deny-list" in log and "vault.example" not in log
     assert sent == [rn.PROBLEM]
@@ -332,5 +332,5 @@ def test_a_blocked_item_is_never_pushed_in_live_mode(tmp_path):
 def test_the_cli_exits_nonzero_on_a_blocked_item(tmp_path, capsys):
     base, pub, _ = setup_lab(tmp_path, "stage")
     make_item(pub, "site", "b1", {"a.html": "x"}, tlp="red")
-    assert rn.main(["--config", str(base / "config.json")]) == 1
+    assert rn.main(["--config", str(base / "config.json")]) == 3
     assert json.loads(capsys.readouterr().out)["blocked"] == ["b1"]

@@ -182,6 +182,10 @@ argument_specs:
         type: str
         description: A directory holding published-manifest.jsonl to restore (restore hook).
         default: ""
+      publishing_gate_textfile_dir:
+        type: str
+        description: The node exporter's textfile directory, where each run's counts are read from; empty turns them off.
+        default: /var/lib/homelabnext-textfile
       publishing_gate_target_wrangler_version:
         type: str
         description: The version an upgrade moves to (upgrade hook); never latest.

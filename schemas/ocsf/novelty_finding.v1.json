@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/ocsf/novelty_finding/1.0",
-  "x-draft": "ADR-0036 (proposed): written by homelabnext.novelty (hnx novelty run) and read by its corroborate; not frozen until ADR-0036 is accepted",
+  "x-draft": "ADR-0036 (accepted 2026-12-18): written by homelabnext.novelty (hnx novelty run) and read by its corroborate; not frozen yet",
   "title": "Novelty Finding",
   "description": "An advisory behavioural-novelty finding (ADR-0036 decision 6; docs/novelty.md): the platform's own table in the OCSF conventions of this directory, not an OCSF class (ocsf_class_uid 0 is OCSF's base event). Every row is heuristic: no deterministic gate escalates on one alone. Written by the lake novelty analyzer and, in the same shape, by host-kernel sensors with their own source.",
   "x-lake": {

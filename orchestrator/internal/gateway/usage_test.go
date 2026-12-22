@@ -17,7 +17,7 @@ import (
 )
 
 var recordFields = []string{"aggregated_overflow", "cache_hit", "cache_read_tokens", "call_type", "cost_usd", "count", "deployment",
-	"duration_ms", "error_code", "fallbacks", "gateway_tag", "input_tokens", "key", "model", "model_role",
+	"duration_ms", "error_code", "fallbacks", "gateway_tag", "input_tokens", "key", "masked_credentials", "model", "model_role",
 	"output_tokens", "owner", "served_role", "status", "stream", "tlp", "ts", "ttft_ms", "turn_id", "usage_estimated"}
 
 func TestGatewayUsageRecordsAreContentFree(t *testing.T) {

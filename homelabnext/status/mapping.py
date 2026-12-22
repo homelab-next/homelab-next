@@ -49,7 +49,10 @@ and for data freshness (``poll-http-json``, an age judged against ``warn_after_s
 * ``table-snapshot-age`` -- a lake catalog's REST ``LoadTableResult``: the age of the table's
   newest snapshot, one item (``mapping.item``).
 * ``backup-snapshot-age`` -- a Proxmox Backup Server datastore's snapshot list: one item per backup
-  group, the age of its newest snapshot; a failed verification is ``fail``.
+  group, the age of its newest snapshot; a failed verification is ``fail``.  With ``expected``
+  (the ``<type>/<id>`` groups the guest records declare for this namespace) only those are judged:
+  one of them with no snapshot is ``fail``, and a group not in the list is a leftover, shown as
+  ``ok``.
 * ``drill-records`` -- the role ``restore_drill`` records file (``drills.json``; ADR-0042): one
   item per guest and per exported application, the age of the last verified drill against two
   age limits (overdue warn, stale fail); a record whose ``last_failure`` is newer than its
@@ -231,6 +234,15 @@ def invariants_results(payload: Any, mapping: Mapping[str, Any], now: float) -> 
     results = payload.get("results")
     if not isinstance(results, Mapping):
         raise MappingError("invariants results: 'results' is not a mapping")
+    # a per-module document carries its run time and how long it counts (hnx invariants run
+    # --cadence): past that its criteria are not measured, whatever they said
+    ran = str(payload.get("generated_at") or "")
+    expired = False
+    if "valid_until" in payload:
+        try:
+            expired = now >= parse_iso(str(payload["valid_until"]))
+        except ValueError as exc:
+            raise MappingError("invariants results: bad valid_until") from exc
     out = []
     for cid in sorted(results):
         r = results[cid] if isinstance(results[cid], Mapping) else {}
@@ -239,8 +251,12 @@ def invariants_results(payload: Any, mapping: Mapping[str, Any], now: float) -> 
         out.append(
             Draft(
                 item=clean_item(cid, "criterion"),
-                state=_INV_STATES.get(status, "unknown"),
-                summary=clean_summary(f"{status}: {evidence[0] if evidence else ''}"),
+                state="unknown" if expired else _INV_STATES.get(status, "unknown"),
+                summary=clean_summary(
+                    f"not measured: the last run was {ran or 'at an unknown time'} ({status})"
+                    if expired
+                    else f"{status}{f' at {ran}' if ran else ''}: {evidence[0] if evidence else ''}"
+                ),
                 link=f"inv:{cid}",
             )
         )
@@ -593,7 +609,13 @@ def backup_snapshot_age(payload: Any, mapping: Mapping[str, Any], now: float) ->
     """``GET /api2/json/admin/datastore/<store>/snapshots`` of a Proxmox Backup Server
     (``{"data": [{"backup-type", "backup-id", "backup-time", "verification"?}]}``): one item per
     backup group, ``<type>/<id>``, its newest snapshot's age against the limits; a newest
-    snapshot whose verification failed is ``fail`` whatever its age."""
+    snapshot whose verification failed is ``fail`` whatever its age.
+
+    ``mapping.expected`` (2.18) is the list of groups that must be here.  A listed group with no
+    snapshot is ``fail``; a group that is not listed is ``ok`` and says it has no backup policy.
+    Neither case carries a value (there is no limit to show it against).  Without the key every
+    group the server lists is judged, and a group that was never written cannot be seen."""
+    expected = mapping.get("expected")
     rows = payload.get("data") if isinstance(payload, Mapping) else None
     if not isinstance(rows, list):
         raise MappingError("pbs snapshots: expected {'data': [...]}")
@@ -607,12 +629,19 @@ def backup_snapshot_age(payload: Any, mapping: Mapping[str, Any], now: float) ->
         key = f"{row.get('backup-type')}/{row.get('backup-id')}"
         if key not in newest or t > newest[key]["backup-time"]:
             newest[key] = row
-    if not newest:
+    if not newest and not expected:
         return [Draft("snapshots", "fail", "the datastore lists no snapshot at all")]
-    out: list[Draft] = []
+    out: list[Draft] = [
+        Draft(clean_item(key, "group"), "fail", "a backup is declared and there is no snapshot")
+        for key in sorted(set(expected or ()) - set(newest))
+    ]
     for key in sorted(newest):
         row = newest[key]
         age = now - row["backup-time"]
+        if expected is not None and key not in expected:
+            summary = f"leftover, no backup policy; newest snapshot {age_text(max(0.0, age))} ago"
+            out.append(Draft(clean_item(key, "group"), "ok", clean_summary(summary)))
+            continue
         state, over = _age_state(max(0.0, age), mapping)
         ver = row.get("verification")
         vstate = ver.get("state") if isinstance(ver, Mapping) else None

@@ -35,21 +35,25 @@ type UsageRecord struct {
 	Stream     bool    `json:"stream"`
 	Status     int     `json:"status"`
 	ErrorCode  *string `json:"error_code"`
-	// UpstreamError is, on a call the upstream refused (error_code upstream_rejected), the
+	// UpstreamError is, on a call whose stream failed (stream.go), the deployment and the
+	// reason; and on a call the upstream refused (error_code upstream_rejected), the
 	// upstream's own error fields, bounded and scrubbed (upstream_error.go): type, code, param and
 	// a message, at most 240 bytes in all, one line, no credential, URL or long opaque value.
 	// Absent from every other record, so the usual record is byte-for-byte what it was.
-	UpstreamError   *string    `json:"upstream_error,omitempty"`
-	InputTokens     *int       `json:"input_tokens"`
-	OutputTokens    *int       `json:"output_tokens"`
-	CacheReadTokens *int       `json:"cache_read_tokens"`
-	CacheHit        *bool      `json:"cache_hit"`
-	CostUSD         *float64   `json:"cost_usd"`
-	TTFTMS          *int64     `json:"ttft_ms"`
-	DurationMS      int64      `json:"duration_ms"`
-	Fallbacks       int        `json:"fallbacks"`
-	UsageEstimated  bool       `json:"usage_estimated"`
-	TLP             *TLPRecord `json:"tlp"`
+	UpstreamError   *string  `json:"upstream_error,omitempty"`
+	InputTokens     *int     `json:"input_tokens"`
+	OutputTokens    *int     `json:"output_tokens"`
+	CacheReadTokens *int     `json:"cache_read_tokens"`
+	CacheHit        *bool    `json:"cache_hit"`
+	CostUSD         *float64 `json:"cost_usd"`
+	TTFTMS          *int64   `json:"ttft_ms"`
+	DurationMS      int64    `json:"duration_ms"`
+	Fallbacks       int      `json:"fallbacks"`
+	// MaskedCredentials is how many credential values maskBody replaced in the call's body (PRJ-083
+	// step 2); the record never carries the value itself.
+	MaskedCredentials int        `json:"masked_credentials"`
+	UsageEstimated    bool       `json:"usage_estimated"`
+	TLP               *TLPRecord `json:"tlp"`
 	// Count is how many decisions the record stands for: 1, or for an aggregated refusal the
 	// identical refusals within its second (AppendRefusal: every field but ts, turn_id and
 	// duration_ms is the same).

@@ -4,8 +4,9 @@ package gateway
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
-	"time"
 )
 
 // openAIStream is the state of one relayed OpenAI-compatible stream.
@@ -14,7 +15,10 @@ type openAIStream struct {
 	usage        tokenUsage
 	haveUsage    bool
 	contentBytes int
-	errorChunk   bool // the last chunk carried error and no choices
+	content      bool         // some choice carried content, a tool call, reasoning or the like
+	finish       string       // the last finish_reason
+	open         map[int]bool // choices seen and not yet finished
+	failed       bool         // the last chunk reports an error
 }
 
 // chunk rewrites one upstream chunk: model is the role alias. keep is false for the usage-only
@@ -26,17 +30,37 @@ func (st *openAIStream) chunk(data string) (out []byte, keep, ok bool) {
 		return nil, false, false
 	}
 	obj["model"] = mustJSON(st.cl.alias)
-	_, hasErr := obj["error"]
-	_, hasChoices := obj["choices"]
-	st.errorChunk = hasErr && !hasChoices
+	st.failed = filled(obj["error"])
 	var choices []struct {
-		Delta struct {
-			Content string `json:"content"`
-		} `json:"delta"`
+		Index  int                        `json:"index"`
+		Delta  map[string]json.RawMessage `json:"delta"`
+		Text   json.RawMessage            `json:"text"`
+		Finish string                     `json:"finish_reason"`
 	}
 	_ = json.Unmarshal(obj["choices"], &choices)
 	for _, c := range choices {
-		st.contentBytes += len(c.Delta.Content)
+		var text string
+		if json.Unmarshal(c.Delta["content"], &text) == nil {
+			st.contentBytes += len(text)
+		}
+		// every delta field but the role is part of an answer (content, tool_calls,
+		// reasoning_content, refusal, audio and whatever a backend adds)
+		for k, v := range c.Delta {
+			st.content = st.content || (k != "role" && filled(v))
+		}
+		st.content = st.content || filled(c.Text)
+		switch c.Finish {
+		case "":
+			if st.open == nil {
+				st.open = map[int]bool{}
+			}
+			st.open[c.Index] = true
+		case "error":
+			st.failed = true
+		default:
+			st.finish = c.Finish
+			delete(st.open, c.Index)
+		}
 	}
 	if u, has := openAIUsage(obj["usage"]); has {
 		st.usage, st.haveUsage = u, true
@@ -47,57 +71,55 @@ func (st *openAIStream) chunk(data string) (out []byte, keep, ok bool) {
 	return mustJSON(obj), true, true
 }
 
+// whole: every choice the stream began has said why it stopped.
+func (st *openAIStream) whole() bool { return st.finish != "" && len(st.open) == 0 }
+
 // relayOpenAIStream passes an SSE stream through, rewriting model in every chunk and flushing
-// each. Until the first chunk is sent nothing has reached the caller, so a failure there lets
-// the next deployment be tried; after it, a failure ends the stream.
-func (s *Server) relayOpenAIStream(w http.ResponseWriter, resp *http.Response, cl *call, at *attemptTimer) result {
+// each. Nothing is sent before the first content (stream.go). secret is the upstream's key.
+func (s *Server) relayOpenAIStream(w http.ResponseWriter, resp *http.Response, cl *call, at *attemptTimer, secret string) result {
 	rd := newSSEReader(resp.Body)
 	st := &openAIStream{cl: cl}
-	var out *sseWriter
-	var ttft *time.Duration
-	for {
+	r := &relay{s: s, w: w, cl: cl}
+	var (
+		why        string
+		done, gone bool
+	)
+	for !done && !gone && why == "" {
 		ev, err := rd.next()
 		if err != nil {
-			if out == nil {
-				return failed("the stream ended before its first chunk: %v", err)
+			switch {
+			case !errors.Is(err, io.EOF):
+				why = r.broke(err, at)
+			case !st.whole():
+				why = "the stream ended before it was complete"
 			}
-			break
+			done = why == ""
+			continue
 		}
 		at.reset()
 		if ev.data == "[DONE]" {
-			if out == nil {
-				return failed("the stream ended before its first chunk")
-			}
-			_ = out.done()
-			break
-		}
-		data, keep, ok := st.chunk(ev.data)
-		if !ok {
-			if out == nil {
-				return failed("the stream's first chunk is not JSON")
-			}
-			break
-		}
-		if !keep {
+			done = true
 			continue
 		}
-		if out == nil && st.errorChunk {
-			// an upstream that fails mid-request may say so in its first chunk: nothing was sent
-			return failed("the stream's first chunk is an error")
+		data, keep, ok := st.chunk(ev.data)
+		switch {
+		case ev.event == "error" || (ok && st.failed):
+			why = streamError(ev.data, secret)
+		case !ok:
+			why = "a chunk of the stream is not JSON"
+		case !keep:
+		case r.out == nil && !st.content:
+			gone = !r.hold(data)
+		default:
+			gone = !r.send(data)
 		}
-		if out == nil {
-			cl.markServed(w)
-			out = startSSE(w)
-			d := s.now().Sub(cl.start)
-			ttft = &d
-		}
-		if out.send(data) != nil {
-			break
-		}
+	}
+	if done && !st.content {
+		why = emptyReason(st.finish, st.haveUsage)
 	}
 	u := st.usage
 	if !st.haveUsage {
 		u = estimateUsage(cl, st.contentBytes)
 	}
-	return result{answered: true, status: http.StatusOK, usage: u, ttft: ttft}
+	return r.end(why, gone || at.callerGone(), u)
 }

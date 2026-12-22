@@ -10,7 +10,7 @@
 # (the rendered idp/realm.json on the controller), keycloak_tls_server_name (the name the server
 # certificate is issued for, the edge's server_name) and keycloak_edge_addresses (the edge
 # guests' addresses: the only proxies whose forwarded headers the IdP reads).
-keycloak_image: "quay.io/keycloak/keycloak:26.8.2@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406"
+keycloak_image: "quay.io/keycloak/keycloak:26.8.4@sha256:787cf57bff6f1b363a17e15bb87e08b9807159c67c22dc643cf794b740157504"
 keycloak_postgres_image: "docker.io/library/postgres:17.10@sha256:7958605b474b3d264a969cb3a123d6aa00ad1e1fe9da8a69984dabb704d93317"
 # published on the guest's own address (the inventory's ansible_host), never all interfaces; the
 # hypervisor's per-VM firewall admits the edge guest alone on this port
@@ -46,6 +46,9 @@ keycloak_ca_ref: secret:keycloak/ca
 keycloak_reserved_usernames: [operator-one]
 keycloak_mem_limit: 1536m
 keycloak_db_mem_limit: 512m
+# sign-ins and admin changes as journal lines (the container logs to the host journal, successes
+# included, so the guest's log collection carries them; README, "Sign-in events")
+keycloak_event_log: true
 keycloak_start: true
 keycloak_validate_with_docker: true
 keycloak_health_timeout: 15

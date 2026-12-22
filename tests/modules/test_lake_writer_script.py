@@ -26,6 +26,7 @@ import pytest
 import yaml
 
 from conformance.fakes.object_store import FakeObjectStore
+from conformance.protocols.object_store import ObjectStoreError
 from homelabnext.lake import FakeLake
 from homelabnext.lake.errors import LakeError
 from homelabnext.state.store import file_lock
@@ -279,6 +280,7 @@ def test_only_the_modules_own_tables_are_accepted(name, schemas):
 def test_every_table_the_old_writers_fed_is_here_with_a_label_column(schemas):
     assert set(schemas) == {
         "agent_audit",
+        "github_audit",
         "authentication",
         "compliance_finding",
         "detection_finding",
@@ -1430,6 +1432,8 @@ def test_a_run_counts_the_rows_it_committed_and_the_first_run_counts_no_backlog(
         "rows_rejected": 0,
         "pending_after": 0,
         "mean_rows": 2.0,
+        "list_retries": 0,
+        "list_lost_s": 0.0,
     }
 
 
@@ -1501,3 +1505,149 @@ def test_the_totals_survive_a_partial_record_and_a_failed_run(lake, store, schem
     stage(store, "dns_activity", "b4.jsonl", [event("dns_activity", 4)])
     res = make(lake, store, schemas, tmp_path).run()
     assert res["error"] and _totals(tmp_path)["rows_committed"] == 3
+
+
+# ------------------------------------------------------------------ a stalled object store (LL-769)
+
+TIMEOUT = "transport error talking to the object store: TimeoutError"
+
+
+class StallingStore:
+    """The store, with its next LISTs failing as the S3 adapter words them; every call counted."""
+
+    def __init__(self, inner, *errors):
+        self.inner, self.errors, self.calls = inner, list(errors), []
+
+    def __getattr__(self, name):
+        def call(*args, **kw):
+            self.calls.append(name)
+            if name == "list" and self.errors:
+                raise ObjectStoreError(self.errors.pop(0))
+            return getattr(self.inner, name)(*args, **kw)
+
+        return call
+
+
+@pytest.mark.parametrize(
+    "error",
+    [TIMEOUT, "list 'b': HTTP 503 ServiceUnavailable", "list 'b': HTTP 500 InternalError"],
+)
+def test_a_list_that_fails_once_is_retried_logged_and_counted(
+    lake, store, schemas, tmp_path, capsys, error
+):
+    stage(store, "dns_activity", "a.ndjson", [event("dns_activity", 1)])
+    stalled, slept = StallingStore(store, error), []
+    w = make(lake, stalled, schemas, tmp_path)
+    w._sleep = slept.append
+    res = w.run()
+    assert res["ok"] and res["rows_written"] == 1 and count(lake) == 1
+    assert res["list_retries"] == 1 and res["totals"]["list_retries"] == 1
+    assert slept == [2]
+    assert capsys.readouterr().err.count("object store LIST failed") == 1
+    # the writes and the other reads happen exactly as often as without the stall
+    assert [c for c in stalled.calls if c != "list"] == ["get", "delete"]
+    # the count is cumulative: a later clean run does not wipe it
+    res = make(lake, store, schemas, tmp_path).run()
+    assert res["list_retries"] == 0 and res["totals"]["list_retries"] == 1
+
+
+def test_a_list_that_keeps_timing_out_still_fails_inside_the_bound():
+    now, tries = [0.0], []
+
+    def stall():
+        tries.append(now[0])
+        now[0] += 15  # the S3 adapter's timeout
+        raise ObjectStoreError(TIMEOUT)
+
+    retry = lw.ListRetry(sleep=lambda s: now.__setitem__(0, now[0] + s), monotonic=lambda: now[0])
+    with pytest.raises(ObjectStoreError, match="TimeoutError"):
+        retry.call(stall)
+    assert len(tries) == 6 and 120 <= now[0] <= lw.LIST_RETRY_BUDGET_S
+    # the budget is the run's: the next LIST of the same run gets no retry of its own
+    with pytest.raises(ObjectStoreError):
+        retry.call(stall)
+    assert len(tries) == 7
+
+
+def test_a_list_that_fails_fast_stops_after_the_last_pause(store):
+    slept = []
+    stalled = StallingStore(store, *[TIMEOUT] * 9)
+    with pytest.raises(ObjectStoreError):
+        lw.list_keys(stalled, BUCKET, "", lw.ListRetry(sleep=slept.append, monotonic=lambda: 0.0))
+    assert slept == list(lw.LIST_RETRY_DELAYS_S)
+    assert len(stalled.calls) == len(slept) + 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "list 'b': HTTP 403 AccessDenied: no",
+        "list 'b': HTTP 404 NoSuchBucket",
+        "list: reply is not XML",
+    ],
+)
+def test_a_refusal_is_never_retried(store, error):
+    slept = []
+    stalled = StallingStore(store, error)
+    with pytest.raises(ObjectStoreError):
+        lw.list_keys(stalled, BUCKET, "", lw.ListRetry(sleep=slept.append))
+    assert slept == [] and stalled.calls == ["list"]
+
+
+def test_a_write_that_times_out_is_not_retried(lake, store, schemas, tmp_path):
+    stage(store, "dns_activity", "a.ndjson", [event("dns_activity", 1)])
+
+    class DeleteTimesOut(StallingStore):
+        def delete(self, *args):
+            self.calls.append("delete")
+            raise ObjectStoreError(TIMEOUT)
+
+    stalled = DeleteTimesOut(store)
+    res = make(lake, stalled, schemas, tmp_path).run()
+    assert not res["ok"] and stalled.calls.count("delete") == 1 and res["list_retries"] == 0
+
+
+def test_a_stall_of_a_minute_is_outlasted():
+    """2026-12-22 00:20: the store did not answer a LIST for about 53 s of the run (61 s in all)."""
+    now = [0.0]
+
+    def stalled_until_53():
+        if now[0] < 53:
+            now[0] += 15
+            raise ObjectStoreError(TIMEOUT)
+        return "page"
+
+    retry = lw.ListRetry(sleep=lambda s: now.__setitem__(0, now[0] + s), monotonic=lambda: now[0])
+    assert retry.call(stalled_until_53) == "page" and retry.retries == 3
+
+
+def test_a_list_that_fails_for_good_still_counts_and_fails_the_run(lake, store, schemas, tmp_path):
+    make(lake, store, schemas, tmp_path).run()
+    before = lw.last_run(tmp_path / "state", "dns_activity")
+    w = make(lake, StallingStore(store, *[TIMEOUT] * 9), schemas, tmp_path)
+    with pytest.raises(ObjectStoreError):
+        w.run()
+    after = lw.last_run(tmp_path / "state", "dns_activity")
+    assert after["totals"].pop("list_retries") == len(lw.LIST_RETRY_DELAYS_S)
+    after["totals"].pop("list_lost_s"), before["totals"].pop("list_lost_s")
+    before["totals"].pop("list_retries")
+    assert after == before  # no new "at" and no new verdict: the run did not happen
+
+
+def test_a_last_list_that_fails_leaves_the_runs_own_partial_record(lake, store, schemas, tmp_path):
+    make(lake, store, schemas, tmp_path).run()
+    stage(store, "dns_activity", "a.ndjson", [event("dns_activity", 1)])
+
+    class SecondListFails(StallingStore):
+        def list(self, *args, **kw):
+            self.calls.append("list")
+            if self.calls.count("list") > 1:
+                raise ObjectStoreError(TIMEOUT)
+            return self.inner.list(*args, **kw)
+
+    w = make(lake, SecondListFails(store), schemas, tmp_path, record_every=1, max_commit_rows=1)
+    with pytest.raises(ObjectStoreError):
+        w.run()
+    after = lw.last_run(tmp_path / "state", "dns_activity")
+    assert after["partial"] and after["batches"] == 1
+    assert after["totals"]["list_retries"] == len(lw.LIST_RETRY_DELAYS_S)

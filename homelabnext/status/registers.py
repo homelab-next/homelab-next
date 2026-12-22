@@ -16,6 +16,13 @@ the hub's own stylesheet) from YAML register files in ``DIR``:
                                             pass/fail of ``invariants.results.json``
 ======================  ==================  ======================================================
 
+The first Kanban column (``rfi``, "Open RFIs/Tasks") is not in ``kanban.yml``: it is the vault's
+open tasks and approved items, read from ``rfi-feed.json`` in the same directory (the document
+:mod:`homelabnext.status.rfi_feed` exports, soonest LTOV first and then the approved items oldest
+first).  A feed that is missing, unreadable, malformed, an error document or older than
+:data:`RFI_STALE_AFTER_S` makes the column say "not measured" with the reason and the age of what it
+last had, never an empty column.  The rest of the board does not depend on it.
+
 ``meta.json`` (``{"commit", "fetched_at"}``) says which git commit the files are a snapshot of
 and when they were fetched; every page shows both and a loud STALE banner when the snapshot is
 older than :data:`STALE_AFTER_S`.  The pages are withheld (ADR-0033 decision 8): private group,
@@ -59,6 +66,7 @@ import yaml
 
 from homelabnext._yaml import UniqueKeyStrDateLoader
 
+from . import rfi_feed
 from .render import _e, nav_html, shell_html, style_hash
 
 __all__ = ["MAX_FILE_BYTES", "PAGE_SIZE", "ROUTES", "STALE_AFTER_S", "RegistersSite"]
@@ -82,6 +90,10 @@ RESULTS_FILE = "invariants.results.json"
 SCOPES_FILE = "scopes.yml"
 META_FILE = "meta.json"
 MAX_FILE_BYTES = 16 * 1024 * 1024
+#: the RFI feed's file name, and how old its content may be before the column is "not measured"
+RFI_FILE = rfi_feed.FEED_FILE
+RFI_COLUMN = "rfi"
+RFI_STALE_AFTER_S = 2 * 3600
 MAX_META_BYTES = 64 * 1024
 #: a snapshot older than this is shown with a loud STALE banner
 STALE_AFTER_S = 2 * 3600
@@ -111,10 +123,17 @@ _STRIP_TAG = re.compile(r"</?a\b[^>]*>", re.IGNORECASE)
 _CLASS = {
     "controlled": "ok", "partial": "warn", "open": "fail", "retired": "unknown",
     "grandfathered": "unknown", "pass": "ok", "fail": "fail", "error": "warn",
-    "untested": "unknown", "deferred": "unknown", "done": "ok", "blocked": "fail",
+    "never-run": "unknown", "untested": "unknown", "deferred": "unknown", "done": "ok", "blocked": "fail",
     "progress": "warn", "todo": "unknown"
 }  # fmt: skip
-INVARIANT_STATUSES = ("pass", "fail", "error", "untested", "deferred")
+INVARIANT_STATUSES = ("pass", "fail", "error", "never-run", "untested", "deferred")
+#: what each verdict means on the page
+_VERDICT_WORDS = {
+    "pass": "HOLDS", "fail": "BROKEN", "error": "COULD NOT MEASURE", "never-run": "NEVER RUN",
+    "untested": "NOT CHECKED YET", "deferred": "ON HOLD",
+}  # fmt: skip
+#: the same behind a count ("3 holding")
+_COUNT_WORDS = {s: w.lower() for s, w in _VERDICT_WORDS.items()} | {"pass": "holding"}
 DEFAULT_COLUMNS = (
     ("rfi", "Open RFIs/Tasks"), ("blocked", "Blocked"), ("todo", "To Do"),
     ("progress", "In Progress"), ("partial", "Projects (partial)"), ("done", "Archive"),
@@ -246,9 +265,10 @@ def _chips(
     counts: Mapping[str, int],
     limit: int = 40,
     order: Sequence[str] = (),
+    words: Mapping[str, str] | None = None,
 ) -> str:
     """Filter links for ``key``: ``all`` and one per value (most frequent first), the active
-    one in bold."""
+    one in bold.  ``words``: what a value is called on the page, when not itself."""
     if not counts:
         return ""
     cur = params.get(key, "")
@@ -257,7 +277,8 @@ def _chips(
     if cur and cur not in shown:
         shown.append(cur)
     for v in ("", *shown):
-        label = f"{v} ({counts[v]})" if v and v in counts else (v or "all")
+        said = (words or {}).get(v) or v
+        label = f"{said} ({counts[v]})" if v and v in counts else (said or "all")
         if cur == v:
             parts.append(f"<b>{_e(label)}</b>")
         else:
@@ -702,6 +723,15 @@ class RegistersSite:
             raise hit[1]
         return hit[1]
 
+    def criterion_titles(self) -> dict[str, str]:
+        """Criterion id to its title in words (its statement when it has none); empty when the
+        register cannot be read (the Invariants page is where that is said)."""
+        try:
+            rows = self._load("/invariants").rows
+        except RegisterError:
+            return {}
+        return {_t(r.d.get("id"), 40): _criterion_title(r.d) for r in rows if r.d.get("id")}
+
     def _meta(self) -> tuple[dict[str, str], str | None]:
         """The snapshot's ``commit`` and ``fetched_at`` and a problem text, if any."""
         try:
@@ -811,20 +841,23 @@ class RegistersSite:
             for r in loaded.rows
             if _is_project(r.d) and r.d.get("id")
         }
-        counts = Counter(_t(r.d.get("column")) or "?" for r in loaded.rows)
+        rows, rfi = self._with_rfi(loaded.rows, titles, now)
+        counts = Counter(_t(r.d.get("column")) or "?" for r in rows)
         want = params.get("status")
         listing = bool(want) or "id" in params
         owner_counts = Counter(
             o
-            for r in loaded.rows
+            for r in rows
             if (_t(r.d.get("column")) or "?") != "done"
             and (o := _owner(r.d))
             and _VALUE.fullmatch(o)
         )
         visible = {c: n for c, n in counts.items() if c != "done"}
+        if rfi is not None and not rfi.ok:
+            visible.pop(RFI_COLUMN, None)  # a chip with a number would read as zero
         out = []
         if not listing:
-            out.append(self._kanban_answer(loaded.rows, titles, now))
+            out.append(self._kanban_answer(rows, titles, now, rfi))
         out += [
             _search(route, params, "Search cards"),
             _chips(route, params, "owner", owner_counts),
@@ -832,13 +865,32 @@ class RegistersSite:
             _filter_note(route, params),
         ]
         if listing:
-            out += self._kanban_list(route, params, loaded.rows, cols, titles, projects, now)
+            out += self._kanban_list(route, params, rows, cols, titles, projects, now, rfi)
         else:
-            out.append(_board(route, params, loaded.rows, cols, subtitles, projects, now, counts))
+            out.append(_board(route, params, rows, cols, subtitles, projects, now, counts, rfi))
         return "".join(out)
 
-    def _kanban_answer(self, rows: Sequence[_Row], titles: Mapping[str, str], now: float) -> str:
-        """Moving / Stuck / Projects, over the open cards before any filter."""
+    def _with_rfi(
+        self, rows: Sequence[_Row], titles: Mapping[str, str], now: float
+    ) -> tuple[Sequence[_Row], rfi_feed.FeedState | None]:
+        """The board's rows with the ``rfi`` column filled from the feed, and the feed's state.
+        Only when the board has that column: hand-written cards in it are dropped (the column is
+        generated).  ``None`` for a board without the column."""
+        if RFI_COLUMN not in titles:
+            return rows, None
+        state = rfi_feed.load_feed(self.root / RFI_FILE, now, stale_after_s=RFI_STALE_AFTER_S)
+        kept = [r for r in rows if (_t(r.d.get("column")) or "?") != RFI_COLUMN]
+        cards = _feed_cards(state, now)
+        return [*kept, *(_Row(c, _hay(c)) for c in cards)], state
+
+    def _kanban_answer(
+        self,
+        rows: Sequence[_Row],
+        titles: Mapping[str, str],
+        now: float,
+        rfi: rfi_feed.FeedState | None = None,
+    ) -> str:
+        """Waiting / Moving / Stuck / Projects, over the open cards before any filter."""
         live = [r.d for r in rows if (_t(r.d.get("column")) or "?") != "done"]
         by = Counter(_t(d.get("column")) or "?" for d in live)
 
@@ -858,17 +910,33 @@ class RegistersSite:
             if _is_project(d) and d.get("id"):
                 age = _project_idle_days(d, now)
                 if age is None or age >= AGE_WATCH_DAYS:
-                    stale.append((age, _t(d.get("id"), 40)))
+                    stale.append((age, _t(d.get("id"), 40), _t(d.get("title"), 60)))
         stale.sort(key=lambda t: (t[0] is not None, -(t[0] or 0)))
-        links = ", ".join(
-            f'<a href="{_e(_href("/kanban", {}, id=pid))}">{_e(pid)}</a>' for _, pid in stale[:5]
+        links = "; ".join(
+            f'<a href="{_e(_href("/kanban", {}, id=pid))}">{_e(pid)}</a> {_inline(title)}'
+            for _, pid, title in stale[:5]
         )
         projects = sum(1 for d in live if _is_project(d))
         proj = f"{projects} open; {len(stale)} with no step closed in {AGE_WATCH_DAYS} days"
         if links:
             proj += f": {links}"
+        waiting = []
+        if rfi is not None:
+            label = _e(re.sub(r"\s*\([^)]*\)\s*$", "", titles.get(RFI_COLUMN, RFI_COLUMN)))
+            if rfi.ok:
+                tasks, appr = len(rfi.tasks), len(rfi.approved)
+                text = (
+                    f"{rfi.total} {label} ({tasks} task{'s' * (tasks != 1)}, "
+                    f"{appr} approved item{'s' * (appr != 1)}"
+                )
+                if rfi.completion_filed:
+                    text += f", {rfi.completion_filed} with a completion filed"
+                waiting = [("Waiting", text + ").")]
+            else:
+                waiting = [("Waiting", f"{label} not measured: {_e(rfi.reason)}.")]
         return _answer(
             [
+                *waiting,
                 (
                     "Moving",
                     f"{by.get('progress', 0)} {name('progress')}, {by.get('todo', 0)} "
@@ -888,6 +956,7 @@ class RegistersSite:
         titles: Mapping[str, str],
         projects: Mapping[str, str],
         now: float,
+        rfi: rfi_feed.FeedState | None = None,
     ) -> list[str]:
         order = {cid: i for i, (cid, _) in enumerate(cols)}
         want = params.get("status")
@@ -904,13 +973,18 @@ class RegistersSite:
                 continue
             rows.append((col, r))
         rows.sort(key=lambda cr: _date_key(cr[1].d), reverse=True)
+        # the RFI column keeps the feed's order (soonest LTOV first, then oldest approved first)
+        rows.sort(key=lambda cr: cr[1].d.get("_order", 0) if cr[0] == RFI_COLUMN else 0)
         rows.sort(key=lambda cr: order.get(cr[0], len(order)))
         page_rows, page, pages = _paginate(rows, params, KANBAN_PAGE_SIZE)
         out = [
-            '<p class="muted">The RFI column is generated from the task queue and is not part '
-            "of this snapshot. Completed cards are the archive: <code>?status=done</code>.</p>",
-            _pager(route, params, page, pages, len(rows), KANBAN_PAGE_SIZE),
+            '<p class="muted">The RFI column is the vault\'s open tasks and approved items, read '
+            "from the feed the vault's host exports, not from this snapshot. Completed cards are "
+            "the archive: <code>?status=done</code>.</p>",
         ]
+        if rfi is not None and not rfi.ok and want in (None, RFI_COLUMN):
+            out.append(_rfi_note(rfi))
+        out.append(_pager(route, params, page, pages, len(rows), KANBAN_PAGE_SIZE))
         last = None
         opened = "id" in params
         for col, r in page_rows:
@@ -1134,7 +1208,8 @@ class RegistersSite:
     def _invariants(self, route: str, params: Mapping[str, str]) -> str:
         loaded = self._load(route)
         results, last_run, problem = self._results()
-        merged = [(_merge(r.d, results), r) for r in loaded.rows]
+        ran = "" if problem else (last_run or "an unknown day")
+        merged = [(_merge(r.d, results, ran), r) for r in loaded.rows]
         tally = Counter(m["status"] for m, _ in merged)
         pillars = Counter(_t(r.d.get("pillar")) or "?" for r in loaded.rows)
         live = [m for m, _ in merged if m["status"] != "deferred"]
@@ -1152,7 +1227,7 @@ class RegistersSite:
         if problem:
             out.append(
                 '<div class="pane private"><b class="s fail">NO LIVE RESULTS</b> '
-                f"{_e(problem)}: auto criteria show as untested.</div>"
+                f"{_e(problem)}: criteria a machine checks show as not checked yet.</div>"
             )
         if live and not broken:
             now = '<b class="s ok">ALL INVARIANTS HOLD</b>'
@@ -1169,13 +1244,15 @@ class RegistersSite:
                 t[0],
             ),
         )  # fmt: skip
-        counts = ", ".join(f"{tally.get(s, 0)} {s}" for s in INVARIANT_STATUSES)
+        counts = ", ".join(f"{tally.get(s, 0)} {_COUNT_WORDS[s]}" for s in INVARIANT_STATUSES)
         lines = [
             ("Now", f"{now}."),
             ("Criteria", f"{len(merged)} criteria: {_e(counts)}."),
             (
                 "Checked",
-                f"auto checks last run {_e(last_run)}." if last_run else "no auto check result.",
+                f"the machine checks last ran on {_e(last_run)}."
+                if last_run
+                else "no result of a machine check.",
             ),
         ]
         if worst[0]:
@@ -1188,7 +1265,7 @@ class RegistersSite:
                 )
             )
         out.append(_answer(lines))
-        out.append(_pillar_grid(order, names, by_pillar, route, params.get("id", "")))
+        out.append(_pillar_rows(order, names, by_pillar, route))
         if loaded.extra.get("definition"):
             out.append(f'<div class="pane">{_paras(loaded.extra["definition"])}</div>')
         if "id" in params:
@@ -1204,7 +1281,10 @@ class RegistersSite:
             if _match(r, params, status=m["status"])
             and ("pillar" not in params or _t(r.d.get("pillar")) == params["pillar"])
         ]
-        rank = {s: i for i, s in enumerate(("fail", "error", "untested", "pass", "deferred"))}
+        rank = {
+            s: i
+            for i, s in enumerate(("fail", "error", "never-run", "untested", "pass", "deferred"))
+        }
         pos = {p: i for i, p in enumerate(order)}
         rows.sort(
             key=lambda t: (
@@ -1222,8 +1302,9 @@ class RegistersSite:
                 "status",
                 {s: tally.get(s, 0) for s in INVARIANT_STATUSES},
                 order=INVARIANT_STATUSES,
+                words=_COUNT_WORDS,
             ),
-            _chips(route, params, "pillar", pillars),
+            _chips(route, params, "pillar", pillars, words=names),
             _filter_note(route, params),
             _pager(route, params, page, pages, len(rows), PAGE_SIZE),
         ]
@@ -1331,6 +1412,7 @@ def _board(
     projects: Mapping[str, str],
     now: float,
     counts: Mapping[str, int],
+    rfi: rfi_feed.FeedState | None = None,
 ) -> str:
     """The open columns side by side: the file's order, then any column only cards name."""
     board = [(cid, title) for cid, title in cols if cid != "done"]
@@ -1355,14 +1437,20 @@ def _board(
     out = ['<div class="board">']
     for i, (cid, title) in enumerate(board):
         cards = grouped[cid]
-        cards.sort(key=_date_key, reverse=True)
+        generated = cid == RFI_COLUMN and rfi is not None
+        if not generated:  # the RFI column keeps the feed's order
+            cards.sort(key=_date_key, reverse=True)
         cards.sort(key=lambda d: bool(d.get("parked")))
         k = cid if cid in _COLUMN_CLASS else "other"
         pill = f"{len(cards)} / {totals[cid]}" if filtered else str(totals[cid])
+        if generated and not rfi.ok:
+            pill = "not measured"
         out.append(
             f'<section class="kcol c-{k}"><h3>{_e(title)} <span class="cnt">{pill}</span></h3>'
         )
-        if not cards:
+        if generated and not rfi.ok:
+            out.append(_rfi_note(rfi))
+        elif not cards:
             sub = subtitles.get(cid) if i == 0 and not totals[cid] else None
             out.append(f'<p class="muted">{_e(sub) if sub else "none"}</p>')
         out += [
@@ -1377,6 +1465,68 @@ def _board(
         out.append("</section>")
     out.append("</div>")
     return "".join(out)
+
+
+def _rfi_note(state: rfi_feed.FeedState) -> str:
+    """The RFI column's body when the feed cannot be trusted: the reason and the content's age."""
+    age = (
+        f" The newest data is {_e(_human_age(state.age_s))} old." if state.age_s is not None else ""
+    )
+    return f'<p class="muted">not measured: {_e(state.reason)}.{age}</p>'
+
+
+def _feed_cards(state: rfi_feed.FeedState, now: float) -> list[dict[str, Any]]:
+    """The feed as kanban cards of column ``rfi``, in the feed's order (``_order``): the same
+    card the page draws for any other, so the column looks like its neighbours."""
+    cards: list[dict[str, Any]] = []
+    if not state.ok:
+        return cards
+    for t in state.tasks:
+        ltov = t.get("ltov", "")
+        passed = False
+        parsed = rfi_feed.parse_iso(ltov)
+        if parsed is not None:
+            passed = parsed.timestamp() <= now
+        created = t.get("created", "")[:10]
+        cards.append(
+            {
+                "id": t["id"],
+                "title": t.get("title") or t["id"],
+                "column": RFI_COLUMN,
+                "date": created,
+                "tags": [
+                    {"class": "tag-priority-high", "text": "LTOV passed"} if passed else
+                    {"class": "tag-priority-medium", "text": f"LTOV {ltov[:10]}"}
+                ],
+                "body": [f"Created {created or 'unknown'}; LTOV {ltov or 'unknown'}."],
+                "_order": len(cards),
+            }
+        )  # fmt: skip
+    for a in state.approved:
+        date = a.get("date", "")
+        days = _days(date, now)
+        filed = (
+            f"Filed {date}, {days} days ago." if days is not None else "Filing date not recorded."
+        )
+        tags = [{"class": "tag-owner", "text": f"agent:{a.get('agent') or 'unknown'}"}]
+        if a.get("kind"):
+            tags.append({"class": "tag-jcode", "text": a["kind"].replace("-", " ")})
+        tags.append(
+            {"class": "tag-priority-medium", "text": "completion filed"}
+            if a.get("completion_filed")
+            else {"class": "tag-priority-low", "text": "approved, unbuilt"}
+        )
+        cards.append(
+            {
+                "title": a.get("title") or a["file"],
+                "column": RFI_COLUMN,
+                "date": date,
+                "tags": tags,
+                "body": [f"<code>human/approved/{_e(a['file'])}</code>", filed],
+                "_order": len(cards),
+            }
+        )
+    return cards
 
 
 def _tag_badge(cls: Any, text: str) -> str:
@@ -1636,19 +1786,22 @@ def _runbook(
     )
 
 
-def _merge(d: Mapping[str, Any], results: Mapping[str, Any]) -> dict[str, Any]:
+def _merge(d: Mapping[str, Any], results: Mapping[str, Any], ran: str = "") -> dict[str, Any]:
     """An invariant with its live verdict: an ``auto`` criterion takes status and evidence from
-    the results file (``untested`` without a result), a manual one keeps the register's stamp."""
+    the results file, a manual one keeps the register's stamp.  ``ran``: the day of the last run,
+    empty when there is no results file to read.  An ``auto`` criterion that run brought no result
+    for is ``never-run`` (nothing measures it), which is not the ``untested`` of a missing file."""
     out = dict(d)
     if _t(d.get("evidence")) == "auto":
         r = results.get(_t(d.get("id"))) if isinstance(results, Mapping) else None
         r = r if isinstance(r, Mapping) else {}
         out["status"] = _t(r.get("status")) or (
-            "deferred" if d.get("status") == "deferred" else "untested"
+            "deferred" if d.get("status") == "deferred" else "never-run" if ran else "untested"
         )
         out["evidence_text"] = _t(r.get("evidence"))
         out["checked_at"] = _t(r.get("checked_at"), 40)
         out["last_seen"] = _t(r.get("last_seen"), 40)
+        out["ran"] = ran
     else:
         out["status"] = _t(d.get("status")) or "untested"
         out["evidence_text"] = _t(d.get("evidence_note"))
@@ -1659,10 +1812,35 @@ def _merge(d: Mapping[str, Any], results: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _criterion_title(d: Mapping[str, Any]) -> str:
+    """The criterion in a few words: its ``title``, else the first sentence of its statement
+    without its formatting."""
+    if title := _t(d.get("title"), 120).strip():
+        return title
+    text = " ".join(html.unescape(_ALLOWED_TAG.sub("", _t(d.get("statement"), 400))).split())
+    text = text.replace("`", "")
+    first = re.split(r"(?<!e\.g)(?<!i\.e)(?<=[a-z0-9)])[.:] ", text, maxsplit=1)[0].rstrip(".")
+    return first if len(first) <= 120 else first[:117].rsplit(" ", 1)[0] + "..."
+
+
+def _measured(m: Mapping[str, Any]) -> str:
+    """When the verdict was last measured, as plain text.  A result's ``checked_at`` moves only
+    when its verdict or evidence changes, so it is told as "the same since", never as the time of
+    the last measurement."""
+    at = m["checked_at"].replace("T", " ")[:16]
+    if m["status"] == "never-run":
+        return f"the last run ({m['ran']}) brought no result for it"
+    if _t(m.get("evidence")) != "auto":
+        return f"last checked by hand {at}" if at else "never checked by hand"
+    if not at:
+        return "no result yet"
+    return f"last run {m['ran']}, the same result since {at}"
+
+
 def _parts(ms: Sequence[Mapping[str, Any]], *, bold: bool = True) -> str:
     """The parts of a set of criteria in one phrase, counted here and never summed by hand:
-    failing (red when above 0), erroring (only when any), not yet tested, holding.  Deferred
-    criteria are not counted."""
+    failing (red when above 0), erroring and never run (only when any), not yet tested, holding.
+    Deferred criteria are not counted."""
     n = Counter(m["status"] for m in ms)
     fail = f"{n['fail']} failing"
     if n["fail"] and bold:
@@ -1670,56 +1848,42 @@ def _parts(ms: Sequence[Mapping[str, Any]], *, bold: bool = True) -> str:
     out = [fail]
     if n["error"]:
         out.append(f"{n['error']} erroring")
+    if n["never-run"]:
+        out.append(f"{n['never-run']} never run")
     out += [f"{n['untested']} not yet tested", f"{n['pass']} holding"]
     return ", ".join(out)
 
 
 def _pillar_state(ms: Sequence[Mapping[str, Any]]) -> str:
-    """``fail`` if any live criterion fails, ``warn`` if any is errored or untested, ``ok`` if
-    all hold, ``unknown`` when none is live.  Deferred criteria do not count."""
+    """``fail`` if any live criterion fails, ``warn`` if any is errored, never run or untested,
+    ``ok`` if all hold, ``unknown`` when none is live.  Deferred criteria do not count."""
     live = [m["status"] for m in ms if m["status"] != "deferred"]
     if not live:
         return "unknown"
     if "fail" in live:
         return "fail"
-    return "warn" if any(x in ("error", "untested") for x in live) else "ok"
+    return "ok" if all(x == "pass" for x in live) else "warn"
 
 
-def _short_id(cid: str, pillar: str) -> str:
-    prefix = f"{pillar}-"
-    return (cid[len(prefix) :] if pillar and cid.startswith(prefix) else cid)[:8]
-
-
-def _pillar_grid(
+def _pillar_rows(
     order: Sequence[str],
     names: Mapping[str, str],
     by_pillar: Mapping[str, Sequence[Mapping[str, Any]]],
     route: str,
-    selected: str,
 ) -> str:
-    """One row per pillar, one cell per criterion (status by colour, glyph and fill), each cell
-    a link to the criterion's drill-down."""
+    """One row per pillar: its name and how its criteria stand, in words.  The criteria
+    themselves are the cards below: a cell here could hold no more than a number."""
     rows = []
     for p in order:
         ms = by_pillar.get(p, [])
         live = [m for m in ms if m["status"] != "deferred"]
         held = sum(1 for m in live if m["status"] == "pass")
-        cells = []
-        for m in ms:
-            cid = _t(m.get("id"), 40)
-            on = " on" if cid == selected else ""
-            tip = f"{cid}: {_t(m.get('statement'), 200)}"
-            href = _href(route, {}, id=cid) + "#" + urllib.parse.quote(cid)
-            cells.append(
-                f'<a class="cell {m["status"]}{on}" href="{_e(href)}" title="{_e(tip)}">'
-                f"{_e(_short_id(cid, p))}</a>"
-            )
         rows.append(
             f'<div class="prow {_pillar_state(ms)}"><div>'
             f'<a href="{_e(_href(route, {}, pillar=p))}"><b>{_e(p)}</b>'
             f"{' &mdash; ' + _e(names[p]) if names.get(p) else ''}</a><br>"
             f'<span class="muted">{held}/{len(live)} hold</span></div>'
-            f'<div class="cells">{"".join(cells)}</div></div>'
+            f"<div>{_parts(ms)}</div></div>"
         )
     return f'<div class="pgrid">{"".join(rows)}</div>'
 
@@ -1752,15 +1916,31 @@ def _check_and_remedy(m: Mapping[str, Any]) -> list[str]:
     return parts
 
 
-def _drill(m: Mapping[str, Any], pillars: Mapping[str, str]) -> str:
-    """One criterion, fully open: statement, why it matters, observable, expected, the last
-    result with its evidence, the check, and what to do."""
-    cid, status = _t(m.get("id"), 40), m["status"]
+def _verdict(m: Mapping[str, Any]) -> str:
+    return _badge(_VERDICT_WORDS[m["status"]], m["status"])
+
+
+def _kind_words(m: Mapping[str, Any], pillars: Mapping[str, str]) -> str:
     pillar = _t(m.get("pillar"), 20)
+    how = {"auto": "checked by a machine", "manual": "checked by hand"}
+    return " · ".join(
+        x
+        for x in (
+            f"{pillar} {pillars.get(pillar, '')}".strip(),
+            how.get(_t(m.get("evidence")), _t(m.get("evidence"), 20)),
+            "slow" if m.get("slow") else "",
+        )
+        if x
+    )
+
+
+def _drill(m: Mapping[str, Any], pillars: Mapping[str, str]) -> str:
+    """One criterion, fully open: title, statement, why it matters, observable, expected, the
+    last result with its evidence, the check, and what to do."""
+    cid = _t(m.get("id"), 40)
     parts = [
-        f"<h3><code>{_e(cid)}</code> {_badge(status.upper(), status)} "
-        f'<span class="muted">{_e(pillar)} {_e(pillars.get(pillar, ""))} &middot; '
-        f"{_e(_t(m.get('evidence'), 20))}{' &middot; slow' if m.get('slow') else ''}</span></h3>",
+        f"<h3><code>{_e(cid)}</code> {_e(_criterion_title(m))} {_verdict(m)}</h3>"
+        f'<p class="muted">{_e(_kind_words(m, pillars))}</p>',
         _field("Statement", _inline(m.get("statement")).join(("<p>", "</p>"))),
     ]
     if m.get("why_it_matters"):
@@ -1769,10 +1949,10 @@ def _drill(m: Mapping[str, Any], pillars: Mapping[str, str]) -> str:
         _field("Observable", _paras(m.get("observable"))),
         _field("Expected", _paras(m.get("expected"))),
     ]
-    when = f"checked {_e(m['checked_at'] or 'never')}"
+    when = _e(_measured(m))
     if m.get("last_seen"):
         when += f" &middot; last seen {_e(m['last_seen'])}"
-    result = f"<p>{_badge(status.upper(), status)} {when}</p>"
+    result = f"<p>{_verdict(m)} {when}</p>"
     if m.get("evidence_text"):
         result += f"<pre>{_e(_t(m['evidence_text'], 4000))}</pre>"
     parts.append(_field("Last result", result))
@@ -1781,22 +1961,23 @@ def _drill(m: Mapping[str, Any], pillars: Mapping[str, str]) -> str:
 
 
 def _criterion(m: Mapping[str, Any], pillars: Mapping[str, str]) -> str:
-    """A list row, collapsed: a red one carries the first line of its evidence (and says when
-    it has no remediation) so that the list reads without opening anything."""
+    """A card: the id with the title in words, the verdict, what it checks, when it was measured
+    and, for one that does not hold, the reason.  How it is checked and what to do fold away."""
     cid, status = _t(m.get("id"), 40), m["status"]
-    pillar = _t(m.get("pillar"), 20)
-    line = _evidence_line(m) if status != "pass" else ""
-    flag = ""
+    title = _criterion_title(m)
+    line = _evidence_line(m) if status not in ("pass", "deferred") else ""
+    statement = " ".join(_t(m.get("statement"), 4000).split())
+    out = [
+        f'<div class="hcard {_CLASS.get(status, "unknown")}" id="{_e(cid)}"><div class="mh">'
+        f'<b class="t"><code>{_e(cid)}</code> {_e(title)}</b>{_verdict(m)}</div>'
+    ]
+    if statement.rstrip(".") != title:
+        out.append(f'<p class="what">{_inline(statement)}</p>')
+    if line:
+        out.append(f"<p>Why: <code>{_e(line)}</code></p>")
     if status in ("fail", "error") and not m.get("remediation"):
-        flag = ' <span class="bd sev-none">no remediation</span>'
-    head = (
-        f"<summary><code>{_e(cid)}</code> {_badge(status.upper(), status)} "
-        f'{_inline(m.get("statement"))} <span class="muted">{_e(pillar)} '
-        f"{_e(pillars.get(pillar, ''))} &middot; {_e(_t(m.get('evidence'), 20))}"
-        f"{' &middot; slow' if m.get('slow') else ''} &middot; "
-        f"{_e(m['checked_at'][:10])}</span>{flag}"
-        f"{' <code>' + _e(line) + '</code>' if line else ''}</summary>"
-    )
+        out.append('<p><span class="bd sev-none">no remediation</span></p>')
+    out.append(f'<div class="meta">{_e(_measured(m))} &middot; {_e(_kind_words(m, pillars))}</div>')
     parts = [
         _field("Observable", _paras(m.get("observable"))),
         _field("Expected", _paras(m.get("expected"))),
@@ -1806,4 +1987,5 @@ def _criterion(m: Mapping[str, Any], pillars: Mapping[str, str]) -> str:
     parts += _check_and_remedy(m)
     href = _e(_href("/invariants", {}, id=cid))
     parts.append(f'<p><a href="{href}">open this criterion</a></p>')
-    return f'<div class="pane" id="{_e(cid)}"><details>{head}{"".join(parts)}</details></div>'
+    out.append(f"<details><summary>how it is checked</summary>{''.join(parts)}</details></div>")
+    return "".join(out)

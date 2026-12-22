@@ -16,6 +16,11 @@ Environment=MEDIA_ROOT={{ media_automation_library_path }}
 Environment=QBIT_URL=http://{{ media_automation_bind }}:{{ media_automation_qbittorrent_port | int }}
 Environment=SONARR_URL=http://{{ media_automation_bind }}:{{ media_automation_sonarr_port | int }}
 Environment=RADARR_URL=http://{{ media_automation_bind }}:{{ media_automation_radarr_port | int }}
+Environment=LIDARR_URL=http://{{ media_automation_bind }}:{{ media_automation_lidarr_port | int }}
+Environment=COMPLETED_ROOT={{ media_automation_downloads_dir }}/qbittorrent/completed
+Environment=LIBRARY_MARKER={{ media_automation_library_marker }}
+Environment=STALLED_QUEUE_MAX_REMOVALS={{ media_automation_helper_queue_max_removals | int }}
+Environment=STALLED_TORRENT_DRY_RUN={{ media_automation_helper_stalled_dry_run | bool | int }}
 Environment=STALLED_TORRENT_STATE={{ media_automation_state_dir }}/stalled-torrents.json
 Environment=STALLED_TORRENT_HOURS={{ media_automation_helper_stall_hours | int }}
 # the job's last-run record (role last_run), written on start and on stop; "-+" = a writer problem never

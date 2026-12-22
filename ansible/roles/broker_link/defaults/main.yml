@@ -3,6 +3,9 @@
 # broker_link_key_ref, broker_link_socket_dir, broker_link_user, broker_link_group, broker_link_state_dir.
 broker_link_ssh_port: 22
 broker_link_socket_mode: "0660"
+# the one local user that may open the socket, when it cannot be put in broker_link_group (an agent user of
+# role agent_users may be in no group but its own). "": the relay's user owns the socket, as before.
+broker_link_socket_user: ""
 broker_link_max_connections: 8
 broker_link_unit_dir: /etc/systemd/system
 broker_link_start: true

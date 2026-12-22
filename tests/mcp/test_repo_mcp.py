@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import http.client
 import ipaddress
 import json
 import os
@@ -16,6 +17,7 @@ import urllib.request
 import pytest
 
 from homelabnext import repo_mcp
+from homelabnext.metrics_mcp import MAX_BODY
 from homelabnext.repo_mcp import RepoReader, SettingsError, load_settings, main, make_server
 
 LOOP = str(ipaddress.IPv4Address(0x7F000001))
@@ -546,3 +548,119 @@ def test_usage_and_help(capsys):
     assert main(["nonsense"]) == 2
     assert main(["-h"]) == 0
     assert "--check" in capsys.readouterr().out
+
+
+def test_a_refused_request_leaves_nothing_of_its_body_on_a_kept_connection(tmp_path, repo):
+    s = settings_for(tmp_path, repo)
+    srv = Srv(s, RepoReader(s, lookup=lambda peer, local: None))  # nobody: every POST is 403
+    try:
+        conn = http.client.HTTPConnection(LOOP, srv.srv.server_address[1], timeout=10)
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+        for _ in range(2):  # the second is answered as itself, not as the first one's body
+            conn.request("POST", "/mcp", body, {"Content-Type": "application/json"})
+            r = conn.getresponse()
+            assert (r.status, r.read()) == (403, b"")
+            assert r.getheader("Connection") != "close"
+        # a body too large to drop: the connection is closed, and says so
+        conn.putrequest("POST", "/mcp")
+        conn.putheader("Content-Length", str(MAX_BODY + 1))
+        conn.endheaders()  # no body is sent: a server that tried to read it would time out here
+        r = conn.getresponse()
+        assert r.status == 403 and r.getheader("Connection") == "close"
+    finally:
+        conn.close()
+        srv.close()
+
+
+# ---------------------------------------------------------------- scope_check
+
+SCOPE = """\
+version: 1
+confirmed: "{today}"
+domains: [example.com]
+addresses: [8.8.4.4]  # no-raw-endpoint: allow a public resolver as test data
+registry: site/services.yml
+guests: site/guests/
+"""
+
+
+def add_scope(repo, today=None, scope=SCOPE):
+    import datetime as dt
+
+    today = today or dt.datetime.now(dt.UTC).date().isoformat()  # hermetic: allow real day
+    (repo / "site" / "guests").mkdir(parents=True)
+    (repo / "site" / "scope.yml").write_text(scope.format(today=today))
+    (repo / "site" / "services.yml").write_text("services: {{wiki: {{}}}}\n".format())
+    (repo / "site" / "guests" / "a.yml").write_text("id: guest:box-a\n")
+    git(repo, "checkout", "-q", "--", "README.md")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "scope")
+
+
+def scope_callers():
+    callers = copy.deepcopy(DOC["callers"])
+    callers[0]["scope_check"] = True
+    return callers
+
+
+def call(srv, name, args):
+    body = srv.post(
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+         "params": {"name": name, "arguments": args}}
+    )[1]  # fmt: skip
+    if "error" in body:
+        return True, body["error"]["message"]
+    result = body["result"]
+    text = result["content"][0]["text"]
+    return result.get("isError", False), text if result.get("isError") else json.loads(text)
+
+
+def test_scope_check_reads_the_list_and_registry_at_the_ref(repo, served):
+    add_scope(repo)
+    srv = served(callers=scope_callers(), scope_file="site/scope.yml")
+    error, got = call(
+        srv, "scope_check", {"indicators": ["box-a", "wiki", "x.example.com", "evil.net"]}
+    )
+    assert error is False, got
+    assert [r["verdict"] for r in got["results"]] == ["ours", "ours", "ours", "not-listed"]
+    assert got["commit"] == git(repo, "rev-parse", "HEAD")
+    assert got["stale"] is False
+
+
+def test_scope_check_is_only_for_a_granted_caller(repo, served):
+    add_scope(repo)
+    srv = served(uid=OTHER, callers=scope_callers(), scope_file="site/scope.yml")
+    assert srv.post({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})[0] == 403
+    plain = served(scope_file="site/scope.yml")
+    names = {
+        t["name"]
+        for t in plain.post({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})[1]["result"][
+            "tools"
+        ]
+    }
+    assert "scope_check" not in names
+    assert call(plain, "scope_check", {"indicators": ["a.b"]})[0] is True
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        "not: [yaml",
+        "version: 9\n",
+        SCOPE + "surprise: 1\n",
+        SCOPE.replace("site/services.yml", "[x]"),
+        SCOPE.replace("site/guests/", "5"),
+    ],
+)
+def test_scope_check_fails_closed_on_a_broken_list(repo, served, scope):
+    add_scope(repo, scope=scope)
+    srv = served(callers=scope_callers(), scope_file="site/scope.yml")
+    error, got = call(srv, "scope_check", {"indicators": ["evil.net"]})
+    assert error is True and "nothing was checked" in got
+
+
+def test_scope_check_settings(tmp_path, repo):
+    with pytest.raises(SettingsError, match="needs scope_file"):
+        settings_for(tmp_path, repo, callers=scope_callers())
+    with pytest.raises(SettingsError, match="scope_file"):
+        settings_for(tmp_path, repo, scope_file="../etc/passwd")

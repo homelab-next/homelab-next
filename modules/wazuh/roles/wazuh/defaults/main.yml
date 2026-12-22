@@ -38,6 +38,9 @@ wazuh_manager_gid: 999
 wazuh_textfile_dir: /var/lib/homelabnext-textfile
 # The user that owns the metrics file (mode 0600, read only by it): the user the exporter runs as.
 wazuh_textfile_owner: root
+# Software inventory (README, "Software inventory"): the SIEM agents (by their enrolled names) whose software
+# and browser extensions a timer writes into the same directory. Empty: off.
+wazuh_software_inventory_agents: []
 wazuh_last_run_dir: /var/lib/homelabnext/last-run
 wazuh_last_run_group: root
 wazuh_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run

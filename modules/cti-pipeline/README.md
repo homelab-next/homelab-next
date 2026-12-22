@@ -258,6 +258,10 @@ Moving in from another host: run `cti_state.py export <its working tree> <dest> 
 --include state --include podcast` there (the same layout as a lane root), copy `<dest>` to the
 guest and restore it with the source's counts.
 
+`cti_pipeline_db_dump: true` copies the real lane's `data/cti.db` (not the shadow lane's) every night (`cti_pipeline_db_dump_calendar`, 08:10 UTC) with SQLite's online
+backup while the module runs: `integrity_check` on the copy, one previous copy, mode 0600, lowest CPU and
+I/O priority, into `<export>/db/`, with its own last-run record. Off by default.
+
 ## The app contract (what the app must read)
 
 - its lake schema from `cti_pipeline_lake_schema_env` and its publish mode from
@@ -284,7 +288,7 @@ CLI ([egress](../../docs/modules/egress.md), "Prompt check"):
   carries the other settings (`max_bytes`, `raw_log_max_lines`, `raw_log_max_share`,
   `raw_log_share_min_lines`, `denylist_file`, `allow`; never `mode`), written to
   `<config>/prompt-check.json`. A call whose arguments are not the allowed shape (print mode, `--model`,
-  `--output-format`, `--max-turns`) is refused in both modes.
+  `--output-format`, `--max-turns`) is refused in `enforce`; in `observe` it is recorded and the call goes, with the content classes recorded too. In `observe` a prompt the check could not read or finish is recorded with `checked: false`, never as clean.
 - Each call adds one JSON line to `<lane root>/hnx-prompt-check/records.jsonl` (lane user's, 0600):
   time, caller (`<id>:<job>`), provider and model name, the prompt's SHA-256 and size, the verdict,
   the classes with counts and line numbers, the rule version. Never the prompt or a matched value.

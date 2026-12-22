@@ -17,6 +17,8 @@
         services:
           postgres:
             image: "{{ openproject_db_repository }}"
+            # the default 10 s can kill PostgreSQL during its shutdown checkpoint: crash recovery at the next start
+            stop_grace_period: 120s
             tag: "{{ openproject_db_tag }}"
             digest: "{{ openproject_db_digest }}"
             user: "{{ openproject_db_uid | int }}:{{ openproject_db_gid | int }}"

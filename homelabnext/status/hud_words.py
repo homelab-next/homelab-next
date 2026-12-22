@@ -6,8 +6,8 @@ it is, the value with its unit, a state word with a shape (colour is never the o
 what the value means against its limit.  A unit comes from two places only: the mapper kind (the
 age mappers and ``job-last-run`` count seconds) or the lab's ``hud.units`` entry for that source.
 A reading whose unit is unknown shows no figure of its own (it shows the mapper's own sentence and
-"unit not declared"), and a thing with no source says ``no source yet`` and reads UNKNOWN, never
-a number and never OK.
+"unit not declared"), and a thing with no source says ``not connected yet`` and reads NOT CONNECTED,
+never a number and never OK.
 
 The limits are the ones the source's registry mapping already holds (``warn_after_s`` and
 ``fail_after_s`` for the age mappers, ``thresholds`` for a Prometheus query), read at serve time.
@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import html
 import math
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,8 +29,13 @@ from .model import SEVERITY, STATES, SourceSpec, parse_iso
 WORD = {"fail": "ACT", "warn": "WATCH", "stale": "UNKNOWN", "unknown": "UNKNOWN", "ok": "OK"}
 #: hub state -> the shape shown beside the word, so colour is never the only signal
 SHAPE = {"fail": "■", "warn": "▲", "stale": "?", "unknown": "?", "ok": "●"}
-NO_SOURCE = "no source yet"
-UNITS = ("seconds", "count", "percent", "celsius", "watts", "bytes")
+NO_SOURCE = "not connected yet"
+#: the word and shape of a thing nothing feeds (no source, or a source never read): grey, not a state
+NOT_CONNECTED = "NOT CONNECTED"
+NOT_CONNECTED_SHAPE = "○"
+UNITS = ("seconds", "count", "percent", "celsius", "watts", "bytes", "up", "passed")
+#: yes-or-no units: the words of 1 and of 0 (a limit in words would say nothing)
+YES_NO = {"up": ("up", "down"), "passed": ("passed", "failed")}
 #: mappers whose ``value`` is an age in seconds against ``warn_after_s`` / ``fail_after_s``
 AGE_BUILTINS = frozenset({"table-snapshot-age", "backup-snapshot-age", "drill-records"})
 #: mappers whose ``value`` is a count and whose limit is the age of the oldest entry
@@ -40,6 +46,12 @@ _NAMES = {
     "drill-records": "last proven restore of {item}",
     "job-last-run": "scheduled job {item}",
     "invariants-results": "check {item}",
+}
+#: the same with a plain name for the item (a guest's name, a criterion's title), its id kept
+_LABELLED = {
+    "backup-snapshot-age": "newest backup of {label} ({item})",
+    "drill-records": "last proven restore of {label} ({item})",
+    "invariants-results": "{label} ({item})",
 }
 
 
@@ -82,6 +94,11 @@ def clean_state(state: Any) -> str:
 def state_html(state: Any) -> str:
     s = clean_state(state)
     return f'<span class="s {s}">{SHAPE[s]} {WORD[s]}</span>'
+
+
+def not_connected_html() -> str:
+    """The tag of a thing nothing feeds yet."""
+    return f'<span class="s unknown">{NOT_CONNECTED_SHAPE} {NOT_CONNECTED}</span>'
 
 
 def worst_state(states: Sequence[str]) -> str:
@@ -161,6 +178,8 @@ def value_text(value: Any, unit: str | None) -> str:
         return f"{_plain(v)} W"
     if unit == "bytes":
         return _bytes(v)
+    if unit in YES_NO:
+        return YES_NO[unit][0 if v else 1]
     return ""
 
 
@@ -170,7 +189,9 @@ def meaning(state: str, value: Any, limit: Limit) -> str:
     v = _num(value)
     if limit.rule:
         return limit.rule
-    if unit is None or (warn is None and fail is None):
+    if v is None:  # nothing was measured: "under the warning line" would be a false comparison
+        return ""
+    if unit is None or unit in YES_NO or (warn is None and fail is None):
         return ""
     w = value_text(warn, unit) if warn is not None else ""
     f = value_text(fail, unit) if fail is not None else ""
@@ -185,7 +206,7 @@ def meaning(state: str, value: Any, limit: Limit) -> str:
         return ""
     if state == "ok":
         if w:
-            ratio = v / warn if v is not None and warn else None
+            ratio = v / warn if warn else None
             if ratio is None:
                 line = f"under the {w} warning line"
             elif ratio > 1:
@@ -202,7 +223,7 @@ def meaning(state: str, value: Any, limit: Limit) -> str:
     if state == "warn":
         return f"over the {w} warning line" + (f"; fails at {f}" if f else "")
     if state == "fail":
-        if f and v is not None and fail is not None and v > fail:
+        if f and fail is not None and v > fail:
             return f"over the {f} limit"
         return f"failed; its limit is {f or w}"
     return ""
@@ -213,7 +234,7 @@ def limit_text(limit: Limit) -> str:
     (nothing is then said about limits)."""
     if limit.rule:
         return limit.rule
-    if limit.unit is None or (limit.warn is None and limit.fail is None):
+    if limit.unit is None or limit.unit in YES_NO or (limit.warn is None and limit.fail is None):
         return ""
     word = "at or below" if limit.below else "over"
     parts = []
@@ -224,13 +245,64 @@ def limit_text(limit: Limit) -> str:
     return ", ".join(parts)
 
 
-def name_of(row: Mapping[str, Any], spec: SourceSpec | None) -> str:
-    """What the reading is, in plain words (W5)."""
+_DIGEST = re.compile(r"@[0-9a-f]{8}$")
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+_VERDICT = re.compile(r"^(?:pass|fail|error)(?: at \S+)?: ")
+_EXIT = re.compile(r"^\[exit \d+\] ")
+#: the alert mapper's own "(since <time>)": the time the alert began, better than the hub's
+_BEGAN = re.compile(r" \(since (\d{4}-\d\d-\d\dT[0-9:.]+Z)\)$")
+_SEVERITY = re.compile(r"^(?:info|none|no severity|warning|critical|error|page): ")
+
+
+def humanize(ident: str) -> str:
+    """An id as words, for a thing with no title of its own: ``job-runs`` -> ``Job runs``."""
+    text = re.sub(r"[-_]+", " ", ident).strip()
+    return text[:1].upper() + text[1:]
+
+
+def _bare(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+def _titled(row: Mapping[str, Any]) -> str:
+    """The summary, when the item is only that text made into an id (a queue keyed by title)."""
+    item, summary = _bare(str(row.get("item", ""))), str(row.get("summary") or "")
+    return summary if len(item) > 8 and _bare(summary).startswith(item) else ""
+
+
+def alert_name(item: str) -> str:
+    """``DiskFull:db1`` -> ``Disk full (db1)``: the rule's name as words and what it fired on."""
+    rule, _, where = _DIGEST.sub("", item).partition(":")
+    words = _CAMEL.sub(" ", rule)
+    first, *rest = words.split(" ")  # an acronym keeps its capitals
+    words = " ".join([first, *(w if len(w) > 1 and w.isupper() else w.lower() for w in rest)])
+    return f"{words} ({where})" if where else words
+
+
+def name_of(
+    row: Mapping[str, Any], spec: SourceSpec | None, label: str | None = None, title: str = ""
+) -> str:
+    """What the reading is, in plain words (W5).  ``label``: a plain name for the item;
+    ``title``: the source's title in the lab's words, for a kind with no phrase of its own."""
     builtin = spec.mapping.get("builtin") if spec is not None else None
     item = str(row.get("item", ""))
+    if label and builtin in _LABELLED:
+        return _LABELLED[builtin].format(label=label, item=item)
     if builtin in _NAMES:
         return _NAMES[builtin].format(item=item)
-    return f"{row.get('module', '')} / {item}"
+    if builtin and builtin.endswith("-alerts"):  # an alert list: the item is rule:target
+        return alert_name(label or item)
+    if titled := _titled(row):
+        return titled
+    return f"{title}: {label or item}" if title else f"{row.get('module', '')} / {label or item}"
+
+
+def plain_reason(summary: str, item: str) -> str:
+    """A mapper's summary without the machine words the state and the name already say: the
+    verdict and its run time, the exit code, the check's own id and an alert's severity."""
+    text = _SEVERITY.sub("", _EXIT.sub("", _VERDICT.sub("", summary)))
+    text = re.sub(rf"^(?:pass|fail|error)\s+{re.escape(item)}\s+", "", text, flags=re.IGNORECASE)
+    return text.strip() or summary
 
 
 def since(row: Mapping[str, Any]) -> str:
@@ -276,6 +348,15 @@ def since_text(now: float, text: str) -> str:
     return f"since {clock_text(text)} ({ago(now, text)} ago)"
 
 
+def stamp_text(now: float, text: str) -> str:
+    """``14:02Z (3h 10m ago)``, with its date when it is a day or more ago."""
+    t = _ts(text) if text else None
+    if t is None:
+        return "an unknown time"
+    clock = clock_text(text) if now - t < 86400 else f"{text[:10]} {clock_text(text)}"
+    return f"{clock} ({ago(now, text)} ago)"
+
+
 # ---------------------------------------------------------------- one reading
 def reading(
     row: Mapping[str, Any],
@@ -284,12 +365,23 @@ def reading(
     source_row: Mapping[str, Any] | None = None,
     *,
     now: float,
+    label: str | None = None,
+    means: str = "",
+    title: str = "",
+    text: Callable[[str], str] = str,
 ) -> Reading:
-    """The words for one observation row."""
+    """The words for one observation row.  ``label``: a plain name for its item; ``means``: what a
+    reading of this source says, for a source whose own text is only a title; ``title``: the
+    source's title in the lab's words; ``text`` puts host names in place of addresses."""
     state = clean_state(row.get("state"))
     when = since(row)
-    name = name_of(row, spec)
-    summary = str(row.get("summary") or "")
+    name = text(name_of(row, spec, label, title))
+    summary = plain_reason(str(row.get("summary") or ""), str(row.get("item", "")))
+    if m := _BEGAN.search(summary):
+        when, summary = m.group(1), summary[: m.start()]
+    # after the comparison of item and summary, before anything is cut short: a cut address can
+    # be another host's
+    summary = means if _titled(row) else text(summary)
     silent = state in ("stale", "unknown")
     vt = "" if silent else value_text(row.get("value"), limit.unit)
     ratio = None
@@ -338,53 +430,99 @@ def reading(
     )
 
 
+def adds(r: Reading) -> bool:
+    """Whether the reading's sentence says more than its name and its state word already do."""
+    return _bare(r.sentence) not in ("", _bare(r.name), _bare(WORD[r.state]))
+
+
+def line_of(r: Reading) -> str:
+    """``name: sentence`` without a closing stop; the name alone when there is no more to say."""
+    name = r.name.rstrip(".")
+    return f"{name}: {r.sentence.rstrip('.')}" if adds(r) else name
+
+
 # ---------------------------------------------------------------- a group (W6, W9)
+def names_text(names: Sequence[str], cap: int = 4) -> str:
+    """``a, b and 3 more``."""
+    shown = ", ".join(names[:cap])
+    return shown + (f" and {len(names) - cap} more" if len(names) > cap else "")
+
+
+def silence_words(silent: Sequence[tuple[str, str | None]], now: float) -> list[str]:
+    """What the hub cannot read, as facts: which sources have never answered, which stopped and
+    since when, and which were never connected.  ``silent``: ``(name, last read)``, where the last
+    read is ``""`` for a source never connected and None for a probe that has failed since the
+    first try (:func:`homelabnext.status.hud.never_read`)."""
+    went = sorted((last, name) for name, last in silent if last)
+    never = [name for name, last in silent if last == ""]
+    mute = [name for name, last in silent if last is None]
+    out = []
+    if mute:
+        out.append(f"No answer yet from {names_text(mute)}: every try has failed")
+    if len(went) == 1:
+        out.append(f"No fresh data from {went[0][1]} since {stamp_text(now, went[0][0])}")
+    elif went:
+        out.append(
+            f"No fresh data from {names_text([name for _, name in went])}; "
+            f"the oldest silence began {ago(now, went[0][0])} ago"
+        )
+    if never:
+        out.append(f"Not connected yet: {names_text(never)}")
+    return out
+
+
 def group_words(
     readings: Sequence[Reading],
-    silent: Sequence[tuple[str, str]],
+    silent: Sequence[tuple[str, str | None]],
     *,
     n_sources: int,
     noun: str,
     missing: Sequence[str],
     now: float,
+    empty: str = "",
 ) -> tuple[str, str]:
     """``(sentence, short)`` for a mapped group.  ``readings``: those of sources the hub can read;
-    ``silent``: ``(source id, last_ok or "")`` of every selected source it cannot read."""
+    ``silent``: ``(source's name, last read)`` of every selected source it cannot read, as in
+    :func:`silence_words`.
+    ``empty``: what an answer with no readings means, when the lab's words say it."""
     tail = "".join(f"; {m}: {NO_SOURCE}" for m in missing)
     bad = [r for r in readings if r.state != "ok"]
     n = len(readings)
     if silent:
-        times = sorted(t for _, t in silent)
-        oldest = times[0]  # "" (never read) sorts first
-        began = (
-            "at least one has never been read"
-            if not oldest
-            else f"the oldest silence began {ago(now, oldest)} ago"
-        )
-        s = f"The hub cannot read {len(silent)} of {n_sources} sources here; {began}"
+        parts = silence_words(silent, now)
         if bad:
-            s += f". {len(bad)} of {n} {noun} need attention"
-        return s + tail + ".", f"cannot read {len(silent)} of {n_sources}"
+            parts.append(f"{len(bad)} of {n} {noun} need attention")
+        elif n:
+            parts.append(f"The other {n} {noun} are OK" if n > 1 else "The other reading is OK")
+        never = sum(1 for _, last in silent if last == "")
+        if never == n_sources:
+            short = NO_SOURCE
+        elif never == len(silent):
+            short = f"{never} of {n_sources} not connected"
+        else:
+            short = f"cannot read {len(silent)} of {n_sources}"
+        return ". ".join(parts) + tail + ".", short
     if not readings:
-        return "No reading yet" + tail + ".", "no reading yet"
+        said = empty.rstrip(".") or "Connected, but no data yet"
+        return said + tail + ".", "nothing listed" if empty else "no data yet"
     if bad:
         top = sorted(bad, key=lambda r: (-SEVERITY[r.state], r.name))[0]
-        s = f"{len(bad)} of {n} {noun} need attention. Worst: {top.name}: {top.sentence.rstrip('.')}"
+        s = f"{len(bad)} of {n} {noun} need attention. Worst: {line_of(top)}"
         return s + tail + ".", f"{len(bad)} of {n} need attention"
     if n == 1:
         r = readings[0]
-        return f"{r.name}: {r.sentence.rstrip('.')}" + tail + ".", r.short
+        return line_of(r) + tail + ".", r.short
     s = f"All {n} {noun} are OK"
     ranked = [r for r in readings if r.ratio is not None]
     if ranked:
         top = max(ranked, key=lambda r: (r.ratio or 0.0, r.name))
-        s += f". Closest to its limit: {top.name}: {top.sentence.rstrip('.')}"
+        s += f". Closest to its limit: {line_of(top)}"
     return s + tail + ".", f"{n} of {n} OK"
 
 
-def unmapped_words(what: str = "") -> tuple[str, str]:
-    """``(sentence, short)`` of a group no source feeds."""
-    return (f"{NO_SOURCE}" + (f": {what}" if what else ""), NO_SOURCE)
+def unmapped_words(needs: str = "") -> tuple[str, str]:
+    """``(sentence, short)`` of a group no source feeds; ``needs``: what is missing."""
+    return ("Not connected yet" + (f": {needs.rstrip('.')}" if needs else "") + ".", NO_SOURCE)
 
 
 # ---------------------------------------------------------------- history: trend and normal

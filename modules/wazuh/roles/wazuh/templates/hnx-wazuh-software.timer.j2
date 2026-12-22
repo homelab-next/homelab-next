@@ -1,0 +1,11 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role wazuh); local changes are overwritten.
+[Unit]
+Description=homelabnext SIEM software inventory metrics (role wazuh)
+
+[Timer]
+OnCalendar={{ wazuh_software_inventory_interval }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

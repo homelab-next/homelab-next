@@ -75,6 +75,10 @@ argument_specs:
         type: path
         description: "The socat binary the forced command runs."
         default: /usr/bin/socat
+      broker_remote_relay_wait_s: &rwait
+        type: int
+        description: "Seconds the forced relay waits for the broker's answer after the request (socat -t), 1 to 3600."
+        default: 600
       broker_remote_socat_package: &rsocatpkg
         type: str
         description: "The package that provides socat."

@@ -259,6 +259,7 @@ def views_problems(
     if doc["shell"].get("act_via"):
         out += _unregistered("shell.act_via", doc["shell"]["act_via"], registry)
     out += hud_problems(doc, specs)
+    out += words_problems(doc, specs)
     problems = ceiling_problems(doc, releases)
     if specs is not None:
         problems += source_label_problems(doc, specs, releases)
@@ -328,6 +329,23 @@ def hud_problems(doc: Mapping[str, Any], specs: Sequence[SourceSpec] | None) -> 
         for n, st in enumerate(ln["stations"]):
             group(f"line {ln['id']} station {n}", st)
     return out
+
+
+def words_problems(doc: Mapping[str, Any], specs: Sequence[SourceSpec] | None) -> list[str]:
+    """The cross-checks of the optional ``words`` block: a module or source it names is
+    registered, so that a renamed one does not quietly lose its words.  A module or source
+    without words is no problem: it is named from its id."""
+    words = doc.get("words") or {}
+    if specs is None:
+        return []
+    known = {"modules": {s.module for s in specs}, "sources": {s.id for s in specs}}
+    noun = {"modules": "no source reports module", "sources": "unknown status source"}
+    return [
+        f"words {kind}: {noun[kind]} {name!r}"
+        for kind in ("modules", "sources")
+        for name in sorted(words.get(kind) or {})
+        if name not in known[kind]
+    ]
 
 
 def source_label_problems(

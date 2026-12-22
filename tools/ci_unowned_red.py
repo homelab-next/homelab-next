@@ -3,11 +3,11 @@
 # hnx-script:
 #   id: ci-unowned-red
 #   kind: tool
-#   purpose: List the open pull requests whose newest commit has a required check that failed over 30 minutes ago with no newer push, keep one issue up to date with them, and page once when a pull request joins the list.
+#   purpose: List the open pull requests whose newest commit has a required check that failed over 30 minutes ago with no newer push, keep one issue up to date with them, for the agent seat that owns CI; it pages nobody.
 #   owner: maintainers
 #   trigger: [ci:ci-unowned-red/alert]
-#   inputs: GH_TOKEN with read access to pull requests and checks and write access to issues; .github/rulesets/main.json for the required checks; ALERT_PUSH_URL (optional secret)
-#   outputs: one alert issue (opened, edited or closed), a job summary, a push notification when ALERT_PUSH_URL is set
+#   inputs: GH_TOKEN with read access to pull requests and checks and write access to issues; .github/rulesets/main.json for the required checks
+#   outputs: one alert issue (opened, edited or closed), a job summary
 #   exit:
 #     "0": the issue matches the list
 #     "1": the list could not be read or the issue not written
@@ -20,9 +20,8 @@ ago.  A newer push makes a new commit with new checks, so "no newer push" holds 
 checks and when they failed (never the age: the body must not change when nothing did), is opened
 when the list is not empty, edited only when its body changes, and closed when the list is empty.
 
-Paging: when ``ALERT_PUSH_URL`` is set (a repository secret holding the whole topic URL), one push
-notification goes out for the pull requests that were not in the issue before this run.  Without it
-nothing is sent and the summary says so.
+Nobody is paged and no push address is read: the issue is the whole alarm, and the agent seat that
+owns CI reads it on its own recurring check.
 """
 
 from __future__ import annotations
@@ -33,7 +32,6 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from urllib.parse import urlsplit
 
 TITLE = "CI: unowned red PRs"
 RED = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE"}
@@ -85,7 +83,7 @@ def red_prs(prs: list[dict], required: set[str], now: datetime) -> list[dict]:
     return sorted(out, key=lambda p: p["number"])
 
 
-def render(red: list[dict], marked: list[dict] | None = None) -> str:
+def render(red: list[dict]) -> str:
     lines = [
         "Open pull requests whose newest commit has a required check that failed 30 minutes or more ago",
         "and has had no push since. Someone should own each: push a fix, or close it.",
@@ -94,21 +92,7 @@ def render(red: list[dict], marked: list[dict] | None = None) -> str:
     for pr in red:
         checks = ", ".join(f"`{n}` ({d:%Y-%m-%d %H:%MZ})" for n, d in pr["checks"])
         lines.append(f"- #{pr['number']} {pr['title']}: {checks}")
-    lines += [
-        "",
-        "<!-- ci-unowned-red:"
-        + ",".join(str(p["number"]) for p in (red if marked is None else marked))
-        + " -->",
-    ]
     return "\n".join(lines)
-
-
-def listed_in(body: str) -> set[int]:
-    marker = "<!-- ci-unowned-red:"
-    if marker not in body:
-        return set()
-    raw = body.split(marker, 1)[1].split("-->", 1)[0].strip()
-    return {int(x) for x in raw.split(",") if x.strip().isdigit()}
 
 
 def gh(*args: str) -> str:
@@ -116,27 +100,6 @@ def gh(*args: str) -> str:
     if r.returncode != 0:
         raise RuntimeError(f"gh {' '.join(args[:3])}: {r.stderr.strip()[-300:]}")
     return r.stdout
-
-
-def page(url: str, red: list[dict]) -> None:
-    """One push notification through the shared notify library (the topic is the URL's path)."""
-    parts = urlsplit(url)
-    topic = parts.path.strip("/")
-    if parts.scheme != "https" or not parts.netloc or not topic:
-        raise ValueError("ALERT_PUSH_URL must be an https URL with a topic path")
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from homelabnext.notify import Message
-    from homelabnext.notify.senders import default_sender
-
-    sender = default_sender(endpoint=f"https://{parts.netloc}", default_topic=topic)
-    sender.send(
-        Message(
-            key="ci-unowned-red",
-            title="CI: unowned red PRs",
-            body="red PRs with no owner: " + ", ".join(f"#{p['number']}" for p in red),
-            level="crit",
-        )
-    )
 
 
 def summary(text: str) -> None:
@@ -196,7 +159,6 @@ def main() -> int:
     )
     issues = [i for i in found if i["title"] == TITLE]
     issue = issues[0] if issues else None
-    before = listed_in(issue["body"]) if issue else set()
     summary(
         f"{len(red)} red PR(s) with no owner: {', '.join('#' + str(p['number']) for p in red) or 'none'}"
     )
@@ -212,28 +174,11 @@ def main() -> int:
                 "No red pull request is waiting any more.",
             )
         return 0
-    new = [p for p in red if p["number"] not in before]
-    url = os.environ.get("ALERT_PUSH_URL", "")
-    failed = ""
-    paged = bool(new) and bool(url)
-    if paged:
-        try:
-            page(url, new)
-            summary("paged for " + ", ".join(f"#{p['number']}" for p in new))
-        except Exception as exc:
-            failed = f"the page failed ({type(exc).__name__}): the new pull requests stay unmarked and are paged next run"
-    elif new:
-        summary("no ALERT_PUSH_URL secret: not paged")
-    # a pull request is marked as seen only once it was paged (or there is nothing to page with)
-    marked = [p for p in red if p["number"] in before or not (paged and failed)]
-    body = render(red, marked)
+    body = render(red)
     if issue is None:
         gh("issue", "create", "--repo", repo, "--title", TITLE, "--body", body)
     elif issue["body"].strip() != body.strip():
         gh("issue", "edit", str(issue["number"]), "--repo", repo, "--body", body)
-    if failed:
-        summary(failed)
-        return 1
     return 0
 
 

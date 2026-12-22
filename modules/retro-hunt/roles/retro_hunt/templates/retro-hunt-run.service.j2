@@ -17,8 +17,12 @@ EnvironmentFile={{ retro_hunt_env_file }}
 # the timer's runs are reported to the shared last-run record (the writer runs privileged: +)
 ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ retro_hunt_last_run_dir }} --group {{ retro_hunt_last_run_group }} --job timer:retro_hunt/retro-hunt-run --unit %n --calendar "{{ retro_hunt_oncalendar }}" --delay 300
 ExecStart=/opt/hnx/bin/hnx retro run --config {{ retro_hunt_config_file }}
+{% if retro_hunt_baseline_enabled %}
+# the derived feeds of the last ended days; skipped when the run above failed, caught up the next day
+ExecStart=/opt/hnx/bin/hnx retro baseline run --config {{ retro_hunt_config_file }}
+{% endif %}
 ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ retro_hunt_last_run_dir }} --group {{ retro_hunt_last_run_group }} --job timer:retro_hunt/retro-hunt-run --unit %n --calendar "{{ retro_hunt_oncalendar }}" --delay 300
-TimeoutStartSec={{ (retro_hunt_max_runtime_s | int) + 300 }}
+TimeoutStartSec={{ (retro_hunt_max_runtime_s | int) + (2100 if retro_hunt_baseline_enabled else 300) }}
 Nice=10
 UMask=0077
 NoNewPrivileges=yes

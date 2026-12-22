@@ -20,8 +20,11 @@ ran every test exactly once, and fails unless every shard passed.
 from __future__ import annotations
 
 import copy
+import os
 import re
 import shlex
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -33,9 +36,25 @@ ROOT = Path(__file__).resolve().parents[2]
 FLOOR_TEST = "tools/tests/test_coverage_floor.py::test_this_repo_meets_the_floor"
 #: the jobs that carry Q-01: tests, lint (in precheck, `make precheck`) and the two secret scans
 GUARDED_JOBS = ("test", "precheck", "leak-scan", "secret-scan")
-#: the one job-level condition the docs-only lane puts on the test shards: skipped when
-#: tools/docs_lane.py (the base commit's copy, run by the lane job) found the diff to be documentation
-LANE_SKIP = "needs.lane.outputs.docs_only != 'true'"
+#: the job-level condition of the docs-only lane: skipped when tools/docs_lane.py (the base commit's
+#: copy, run by the lane job) found the diff to be documentation
+DOCS_SKIP = "needs.lane.outputs.docs_only != 'true'"
+#: false only on a push to main of a commit the merge queue already ran green (the lane job's
+#: ``proven``; tools/tests/test_ci_push_proven.py)
+UNPROVEN = "needs.lane.outputs.proven != 'true'"
+#: the condition of the test shards and of most jobs: the lane's skip, or already tested
+LANE_SKIP = f"{DOCS_SKIP} && {UNPROVEN}"
+#: of an aggregate check: whatever its jobs did
+AGGREGATE_IF = f"always() && {UNPROVEN}"
+#: of a gate that needs nothing but the lane job: it runs even when that job failed
+GATE_IF = "${{ !cancelled() && " + UNPROVEN + " }}"
+#: the lane-skipped jobs that still run on a proven push, because they save a cache on main
+CACHE_JOBS = (
+    "go-modules",
+    "orchestration-conformance",
+    "agent-runtime-hermes",
+    "agent-runtime-hermes-install",
+)
 LANE_ONLY = "needs.lane.outputs.docs_only == 'true'"
 #: the job that decides the lane in each workflow.  In ci.yml it was a step of precheck until
 #: 2026-12-20; every job then waited for precheck (7.5 min) before it could start
@@ -47,6 +66,7 @@ LANE_SKIPPED_JOBS = (
     "test-role-keyorder",
     "external-tools",
     "real-tools",
+    "secret-store-recovery",
     "handler-units",
     "unit-launcher",
     "agent-runtime-hermes-unit",
@@ -240,8 +260,10 @@ def shard_problems(doc, run: str) -> list[str]:
     for need in ("test", "precheck", LANE_JOB, "docs-tests"):
         if need not in needs:
             out.append(f"test-ok: must need {need}, so it waits for it and reads its result")
-    if ok.get("if") != "always()" or "continue-on-error" in ok:
-        out.append("test-ok: must run whatever the shards did (if: always()), and fail with them")
+    if ok.get("if") != AGGREGATE_IF or "continue-on-error" in ok:
+        out.append(
+            f"test-ok: must run whatever the shards did (if: {AGGREGATE_IF}), and fail with them"
+        )
     versions = sorted(
         str(p.get("version")) for p in test.get("strategy", {}).get("matrix", {}).get("python", [])
     )
@@ -390,8 +412,9 @@ def lane_problems(doc, *, workflow: str = "ci", job: str = LANE_JOB, first: int 
         out.append(f"{job}: the lane job waits for nothing and always runs, once")
     if workflow == "ci":
         for name in LANE_SKIPPED_JOBS:
-            if (jobs.get(name) or {}).get("if") != LANE_SKIP:
-                out.append(f"{name}: must carry exactly `if: {LANE_SKIP}`")
+            want = DOCS_SKIP if name in CACHE_JOBS else LANE_SKIP
+            if (jobs.get(name) or {}).get("if") != want:
+                out.append(f"{name}: must carry exactly `if: {want}`")
             if job not in _needs(jobs.get(name) or {}):
                 out.append(f"{name}: must need {job}, whose output its `if` reads")
         for name in LANE_KEPT_JOBS:
@@ -411,8 +434,8 @@ def lane_problems(doc, *, workflow: str = "ci", job: str = LANE_JOB, first: int 
         env = go.get("env") or (go.get("steps") or [{}])[0].get("env") or {}
         if env.get("DOCS_ONLY") != "${{ needs.lane.outputs.docs_only }}":
             out.append(f"go-ok: must read the lane output from {job}")
-        if not {"precheck", job} <= set(_needs(go)) or go.get("if") != "always()":
-            out.append(f"go-ok: must need precheck and {job}, and run always()")
+        if not {"precheck", job} <= set(_needs(go)) or go.get("if") != AGGREGATE_IF:
+            out.append(f"go-ok: must need precheck and {job}, and run `if: {AGGREGATE_IF}`")
         # the Go jobs do not wait for precheck, so go-ok asks for its result, in the lane and out
         go_run = (go.get("steps") or [{}])[0].get("run", "")
         asked = go_run.count('[ "$PRECHECK" = success ] && [ "$MODULES" = ')
@@ -464,8 +487,10 @@ def coverage_problems(doc) -> list[str]:
         out.append("coverage-part: the floor must not be conditional or allowed to fail")
     if not {"coverage-part", LANE_JOB} <= set(_needs(ok)):
         out.append(f"coverage: must need coverage-part and {LANE_JOB}")
-    if ok.get("if") != "always()" or "continue-on-error" in ok:
-        out.append("coverage: must run whatever the parts did (if: always()), and fail with them")
+    if ok.get("if") != AGGREGATE_IF or "continue-on-error" in ok:
+        out.append(
+            f"coverage: must run whatever the parts did (if: {AGGREGATE_IF}), and fail with them"
+        )
     steps = ok.get("steps") or []
     if len(steps) != 1 or any(k in steps[0] for k in ("if", "continue-on-error", "shell")):
         return [*out, "coverage: one unconditional step decides"]
@@ -511,9 +536,10 @@ def job_problems(doc) -> list[str]:
         if job is None:
             out.append(f"{name}: job is missing")
             continue
+        allowed = LANE_SKIP if name == "test" else GATE_IF
         for key in ("if", "continue-on-error"):
-            if key == "if" and name == "test" and job.get(key) == LANE_SKIP:
-                continue  # the docs-only lane: test-ok then requires docs-tests (lane_problems)
+            if key == "if" and job.get(key) == allowed:
+                continue  # the docs-only lane (test-ok then requires docs-tests) and a proven push
             if key in job:
                 out.append(f"{name}: job-level {key}: lets it skip or pass while red")
         for step in job.get("steps") or []:
@@ -858,7 +884,7 @@ def test_the_docs_lane_is_decided_from_the_base_commit_and_every_skip_carries_it
         lambda d: d["jobs"]["external-tools"].update({"if": "always()"}),
         lambda d: d["jobs"]["pip-audit"].pop("if"),
         # a scan or a gate skipped in the lane
-        lambda d: d["jobs"]["leak-scan"].update({"if": LANE_SKIP}),
+        lambda d: d["jobs"]["leak-scan"].update({"if": DOCS_SKIP}),
         lambda d: d["jobs"]["dependency-review"].update({"if": LANE_SKIP}),
         # docs-tests missing, always on, or narrowed
         lambda d: d["jobs"].pop("docs-tests"),
@@ -1006,3 +1032,81 @@ def test_every_sudo_step_hands_its_hnx_variables_to_env_by_name():
                 if key.startswith("HNX_") and f'"{key}=${key}"' not in run:
                     problems.append(f"{job_name}: {key} is set but not handed to env by name")
     assert problems == []
+
+
+def _recovery_steps():
+    return _ci()["jobs"]["secret-store-recovery"]["steps"]
+
+
+@pytest.mark.parametrize(
+    ("changed", "affected"),
+    [
+        ("ansible/roles/store/defaults/main.yml", "true"),
+        ("ansible/roles/store/tasks/main.yml", "true"),
+        ("tests/roles/test_secret_store_recovery.py", "true"),
+        ("tests/suite_policy.py", "true"),
+        (".github/workflows/ci.yml", "true"),
+        ("ansible/roles/other/defaults/main.yml", "false"),
+        ("tests/suite_policy.pyc", "false"),
+        ("docs/ansible/roles/store/notes.txt", "false"),
+    ],
+)
+def test_the_recovery_rehearsal_runs_when_the_role_the_test_or_the_job_changes(
+    tmp_path, changed, affected
+):
+    """LL-566: the job's own decide script, over a change in a repository of its own."""
+    (decide,) = [s for s in _recovery_steps() if s.get("id") == "decide"]
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path),
+        "PYTHONPATH": str(ROOT),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.com",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.com",
+    }
+    repo = tmp_path / "repo"
+
+    def git(*args):
+        return subprocess.run(
+            ["git", "-C", str(repo), *args], env=env, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    def commit(rel, text):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+        git("add", "-A")
+        git("commit", "-qm", "c")
+
+    repo.mkdir()
+    git("init", "-q")
+    for role, text in (("other", "x: 1\n"), ("store", "store_admin_socket: ''\n")):
+        commit(f"ansible/roles/{role}/defaults/main.yml", text)
+    base = git("rev-parse", "HEAD")
+    commit(changed, "store_admin_socket: ''\n# changed\n" if "store/defaults" in changed else "#\n")
+    out = tmp_path / "out"
+    env |= {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_OUTPUT": str(out),
+        "HNX_PR_BASE": base,
+        "RECOVERY_PATHS": decide["env"]["RECOVERY_PATHS"],
+    }
+    subprocess.run(
+        ["bash", "-c", decide["run"]], cwd=repo, env=env, check=True, capture_output=True
+    )
+    assert out.read_text() == f"affected={affected}\n"
+
+
+def test_the_recovery_rehearsal_fetches_the_roles_pin_and_gates_every_step_on_the_decision():
+    steps = _recovery_steps()
+    (decide,) = [s for s in steps if s.get("id") == "decide"]
+    for step in steps[steps.index(decide) + 1 :]:
+        assert step["if"] == "steps.decide.outputs.affected == 'true'", step
+    fetch = next(s for s in steps if "sha256sum" in s.get("run", ""))["run"]
+    script = fetch.split("<<'PIN'\n", 1)[1].split("\nPIN\n", 1)[0]
+    out = subprocess.run(
+        [sys.executable, "-c", script], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout.split()
+    assert re.fullmatch(r"https://\S+/v([0-9.]+)/[a-z]+_\1_linux_amd64\.tar\.gz", out[0]), out
+    assert re.fullmatch(r"[0-9a-f]{64}", out[1]), out

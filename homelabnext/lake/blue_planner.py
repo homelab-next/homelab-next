@@ -74,6 +74,7 @@ _CONTROL_POINTS = (
     *range(0x00, 0x09), 0x0B, 0x0C, *range(0x0E, 0x20), *range(0x7F, 0xA0),
     0x2028, 0x2029, *range(0x202A, 0x202F), *range(0x2066, 0x206A),
 )  # fmt: skip
+_CELL = str.maketrans("|[]<>`", "/()()'")
 _CONTROL = re.compile("[" + "".join(re.escape(chr(c)) for c in _CONTROL_POINTS) + "]")
 
 _DOMAIN = re.compile(
@@ -889,9 +890,13 @@ def render_proposal(
         out += ["| asset | service | product | version (source) | reach | auth | agent reads it |", "|---|---|---|---|---|---|---|"]  # fmt: skip
         for e in sorted(case.exposure, key=lambda e: (e.get("asset_id", ""), e.get("service", ""))):
             version = f"{clean(e.get('version'), 30) or 'not recorded'} ({clean(e.get('version_source'), 20) or 'unknown'})"
+            # an inventory's names come from the endpoint: none may open a cell, a link or a tag
+            service, product = (
+                clean(e.get(k), n).translate(_CELL) for k, n in (("service", 80), ("product", 40))
+            )
             out.append(
-                f"| {clean(e.get('asset_id'), 40)} | {clean(e.get('service'), 40)} | "
-                f"{clean(e.get('product'), 40)} | {version} | {clean(e.get('reach'), 20)} | "
+                f"| {clean(e.get('asset_id'), 40)} | {service} | "
+                f"{product} | {version} | {clean(e.get('reach'), 20)} | "
                 f"{clean(e.get('auth'), 12)} | {'yes' if e.get('agent_input') else 'no'} |"
             )
     else:

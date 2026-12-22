@@ -67,6 +67,15 @@ argument_specs:
         description: 'secret: references the sites read from the environment (a front door''s shared secret); exactly the ones they name.'
         elements: str
         default: []
+      caddy_trusted_proxies: &trusted_proxies
+        type: list
+        elements: str
+        description: Addresses or networks (IPv4 /24, IPv6 /64 or narrower) of proxies in front of the edge, whose word about the client the access log takes. Empty (the default) trusts none.
+        default: []
+      caddy_client_ip_header: &client_ip_header
+        type: str
+        description: The header in which a trusted proxy gives the client's address (e.g. Cf-Connecting-Ip).
+        default: X-Forwarded-For
       caddy_edge_tls_key_area: &edge_tls_key_area
         type: str
         description: The secret-store area (the first path segment of a reference) every upstream client key the sites name must come from, the module's own (caddy), so a registry row cannot make the edge serve another holder's private key.
@@ -195,6 +204,8 @@ argument_specs:
       caddy_hnx_cli: *hnx_cli
       caddy_acme_domains: *acme_domains
       caddy_front_door_refs: *front_door_refs
+      caddy_trusted_proxies: *trusted_proxies
+      caddy_client_ip_header: *client_ip_header
       caddy_edge_tls_key_area: *edge_tls_key_area
       caddy_acme_server: *acme_server
       caddy_acme_email: *acme_email
@@ -236,6 +247,8 @@ argument_specs:
       caddy_hnx_cli: *hnx_cli
       caddy_acme_domains: *acme_domains
       caddy_front_door_refs: *front_door_refs
+      caddy_trusted_proxies: *trusted_proxies
+      caddy_client_ip_header: *client_ip_header
       caddy_edge_tls_key_area: *edge_tls_key_area
       caddy_acme_server: *acme_server
       caddy_acme_email: *acme_email
@@ -276,6 +289,8 @@ argument_specs:
       caddy_hnx_cli: *hnx_cli
       caddy_acme_domains: *acme_domains
       caddy_front_door_refs: *front_door_refs
+      caddy_trusted_proxies: *trusted_proxies
+      caddy_client_ip_header: *client_ip_header
       caddy_edge_tls_key_area: *edge_tls_key_area
       caddy_acme_server: *acme_server
       caddy_acme_email: *acme_email
@@ -316,6 +331,8 @@ argument_specs:
       caddy_hnx_cli: *hnx_cli
       caddy_acme_domains: *acme_domains
       caddy_front_door_refs: *front_door_refs
+      caddy_trusted_proxies: *trusted_proxies
+      caddy_client_ip_header: *client_ip_header
       caddy_edge_tls_key_area: *edge_tls_key_area
       caddy_acme_server: *acme_server
       caddy_acme_email: *acme_email
@@ -360,6 +377,8 @@ argument_specs:
       caddy_hnx_cli: *hnx_cli
       caddy_acme_domains: *acme_domains
       caddy_front_door_refs: *front_door_refs
+      caddy_trusted_proxies: *trusted_proxies
+      caddy_client_ip_header: *client_ip_header
       caddy_edge_tls_key_area: *edge_tls_key_area
       caddy_acme_server: *acme_server
       caddy_acme_email: *acme_email
@@ -404,6 +423,8 @@ argument_specs:
       caddy_hnx_cli: *hnx_cli
       caddy_acme_domains: *acme_domains
       caddy_front_door_refs: *front_door_refs
+      caddy_trusted_proxies: *trusted_proxies
+      caddy_client_ip_header: *client_ip_header
       caddy_edge_tls_key_area: *edge_tls_key_area
       caddy_acme_server: *acme_server
       caddy_acme_email: *acme_email

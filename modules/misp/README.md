@@ -45,6 +45,11 @@ lives under `misp_data_root` (`/var/lib/hnx-modules/misp`): `mysql/`, `cache/`, 
 `docker inspect` hold none. Each is read by `lookup('hnx_secret', ...)` under `no_log`, and a
 reference with no value is **named** and refused before anything is rendered.
 
+The database may take 600 s to stop (`stop_grace_period`). A platform installed before this still has a
+container that is killed after 10 s, and the converge that recreates it stops it with that old value. Before
+that one converge, on the guest, in `misp_dir`: `docker compose stop misp-core`, then
+`docker compose stop --timeout 600 db`.
+
 ### The workers (LL-386)
 
 The image ships every job-processing program (default, prio, email, cache, update) with

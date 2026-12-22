@@ -15,7 +15,7 @@ overlay grant (`grants.upstreams.<module>: [cap:idp]`).
 |---|---|
 | Slot | `idp` (contract `conformance/protocols/idp.py`), stateful, migration format `json` |
 | Adapter | `homelabnext.conform.adapters.keycloak:make` (a scratch realm of its own) |
-| Product | Keycloak 26.8.2 (`quay.io/keycloak/keycloak`), PostgreSQL 17.10 (`docker.io/library/postgres`), both pinned by tag and digest |
+| Product | Keycloak 26.8.4 (`quay.io/keycloak/keycloak`), PostgreSQL 17.10 (`docker.io/library/postgres`), both pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 2 vCPU, 2560 MB, 8 GB |
 | Role | `keycloak` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets` (the credentials and the client secrets, read by name at deploy time) |
@@ -76,7 +76,7 @@ deployment as before. The same option scopes the edge's Caddy output.
   on the host has it), its cluster in `<data root>/pgdata` (0700). **No published port**: the IdP
   reaches it by its compose service name on the project's own network. Its password is set at the
   cluster's first start (`POSTGRES_PASSWORD`, env_file only).
-- **`keycloak`** (Keycloak 26.8.2, `start`): runs as `keycloak_uid:0` (61020; the image is built
+- **`keycloak`** (Keycloak 26.8.4, `start`): runs as `keycloak_uid:0` (61020; the image is built
   for an arbitrary uid in the root group), **HTTPS only** on `keycloak_bind:keycloak_port` (the
   guest's own address; all interfaces is refused), with the server certificate and key the lab's
   internal CA issued (`tls/server.crt`, `tls/server.key`, read-only, root's group). Fixed, not
@@ -85,7 +85,7 @@ deployment as before. The same option scopes the edge's Caddy output.
   console's URL is the internal name (`KC_HOSTNAME_ADMIN`); `X-Forwarded-*` read only from
   `keycloak_edge_addresses` (`KC_PROXY_TRUSTED_ADDRESSES`); health on the management port inside
   the container (never published); no metrics; impersonation and Kerberos disabled.
-- Both containers: every capability dropped, `no-new-privileges`, a memory limit, bounded logs, a
+- Both containers: every capability dropped, `no-new-privileges`, a memory limit, bounded logs (the IdP's are in the host journal when `keycloak_event_log` is on), a
   healthcheck (`pg_isready`; `/health/ready` on the management port).
 
 Then it **imports or converges the realm** through the admin API (`files/keycloak_api.py`, run on
@@ -105,6 +105,17 @@ The break-glass admin (`keycloak_admin_user`, default `hnx-admin`) is the **mast
 created at the first start from `secret:keycloak/admin-password` (ADR-0034 decision 6); the
 master realm keeps Keycloak's built-in flows (password only), which is why the admin console and
 the master realm must never be public (see "The edge").
+
+## Sign-in events
+
+With `keycloak_event_log` (on by default) the IdP's sign-ins, token and grant events and the admin
+changes, successes included, go to the guest's journal under the identifier `keycloak-keycloak`, so
+whatever collects the journal carries them. Each line is `org.keycloak.events` with `type=` (or
+`operationType=` for an admin change), `realmName=`, `clientId=`, `userId=`, `ipAddress=` and the
+event's details; no token and no admin representation. `username=` is whatever was typed, so a
+password typed into that field by mistake is in the line. Look
+with `journalctl -t keycloak-keycloak --since -1h`. The events are not stored in the IdP's database.
+`docker logs` still works.
 
 ## Hooks
 
@@ -183,7 +194,7 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
    `planned`); `grants.public_routes.keycloak: [idp]` (the row is public); and, for the auth
    proxy's module, `grants.upstreams.<its module>: [cap:idp]`.
 3. **The registry row** (`lab/services.yml`): `registry/services.yml`'s `idp` row renamed to the
-   instance, `host` the guest's name, `version: "26.8.2"`, **its own `public_hostname`**
+   instance, `host` the guest's name, `version: "26.8.4"`, **its own `public_hostname`**
    (the site's sign-in name, e.g. `sso.<domain>`) and **its own `edge_tls`** (`ca:` the secret
    name of the lab CA the edge verifies this certificate with, and `server_name:` when the
    certificate is not issued for the capability alias), plus at most `standing`, `backup_job`
@@ -276,3 +287,10 @@ HNX_IDP_ADMIN_USER=hnx-admin HNX_IDP_ADMIN_PASSWORD=<from the secret store> \
 - **Removal** exports first, takes both containers down and deletes the env_files and the
   server's key; the data root (with the export) stays for the operator. Every passkey is in the
   database: removing the data root ends every sign-in.
+
+## Time to stop
+
+`postgres` has 120 s to stop (`stop_grace_period`); the runtime's own 10 s can kill a service that is still writing
+out. A platform installed before this has containers that are still killed after 10 s, and the converge that
+recreates them (once) stops them with that old value. Before that one converge, on the guest, in `keycloak_dir`:
+`sudo docker compose stop --timeout 120`. The converge starts the services again.

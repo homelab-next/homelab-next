@@ -27,7 +27,7 @@ It reads `gateway/gateway.json`, rendered by `hnx gen gateway render`
 | `POST /v1/embeddings` | any key (telemetry: 403) | embeddings |
 | `POST /v1/systemone` | any key (telemetry: 403) | a decision model's noul questions (role kind `decision`, below) |
 | `GET /v1/usage?start=&end=[&tag=]` | admin, telemetry | usage records in a time range |
-| `GET /metrics` | admin, telemetry | Prometheus counters: `hnx_gateway_requests_total{role,outcome}` (outcome `ok`, `refused`, `client_gone` or `error`), `hnx_gateway_upstream_attempts_total{role,deployment,result}` (`answered` or `failed`) and `hnx_gateway_usage_records_dropped_total`; every configured role and deployment starts at 0, so a role that never succeeds has an `ok` series of 0 |
+| `GET /metrics` | admin, telemetry | Prometheus counters: `hnx_gateway_requests_total{role,outcome}` (outcome `ok`, `refused`, `client_gone` or `error`), `hnx_gateway_upstream_attempts_total{role,deployment,result}` (`answered` or `failed`), the stream failure series (below, "Streaming failover") and `hnx_gateway_usage_records_dropped_total`; every configured role and deployment starts at 0, so a role that never succeeds has an `ok` series of 0 |
 
 Everything else is a 404. The code is `orchestrator/internal/gateway`, standard library only. It
 follows ADR-0038 with the four departures its security review made, recorded as R15 to R18 in
@@ -98,7 +98,27 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   `secret`, `api_key`, `token`, `access_key`, `private_key` or `authorization` (JSON, YAML,
   `key=value`, HTTP headers), secrets recognisable by shape (JWTs, private key blocks, AWS access key
   ids, GitHub, Slack and provider keys, bearer tokens) and the password in `scheme://user:pass@host`
-  become `[redacted credential]`; keys and structure stay. There is no switch. A masked request is
+  become `[redacted credential]`; keys and structure stay. So that a pasted sudo or audit log
+  line does not carry a rollout task's `environment:`, the assignments after Ansible's `BECOME-SUCCESS-`
+  marker are masked as one value, a hex run that holds the marker is masked whole, and the value of a
+  shell assignment (`NAME=value`; the name in upper case, ending in `PW`, `PWD`, `_KEY`, `_SPEC` or
+  `_LOGINS`) is masked too. What that last rule leaves as it is:
+  - the names `PWD` and `OLDPWD`, names in lower or mixed case, and a name after any character but
+    a space, newline, `;`, a quote, `=`, `(`, a backtick or an escaped `\n`, `\r`, `\t`;
+  - an empty value, one that starts with `{{` in any quoting, and the words the list keeps for every
+    pattern (`keep_values`: `true`, `false`, `null`, `none`, `nil`, `undefined`, `required`,
+    `optional`, `string`, `bearer`, `basic`, `digest`, `negotiate`, `token`, `password`, `secret`,
+    `redacted`, `example`, `...`);
+  - a value in double quotes that starts with `$`, a quote, a space, `,`, `)`, `]`, `}`, a `{name}`
+    or a backslash (but `\$`, `\\` and a backslash-backtick are masked);
+  - a value without quotes that starts with `$`, a quote, a backslash, a backtick, `;`, `&`, `|`,
+    `<`, `>`, `(`, `)`, `[`, `]`, `{` or `}`; and past its first character, everything from a space,
+    a quote, a backslash, `;`, `&`, `|`, `<`, `>`, `(` or `)` on;
+  - a value over several lines, and one in plain `'…'` or `"…"` whose closing quote is missing (cut
+    in the `\'` or `'"'"'` form of a logged command it is masked);
+  - a value that already holds `[redacted credential]`, left by an earlier pattern.
+  Not covered either: the values without such a name on a `(command continued)` line, and hex split
+  into several runs. There is no switch. A masked request is
   logged as `credentials masked` with the request id, the caller's alias and the **count** only, never
   a value. Replies are not masked. The Python reference is `homelabnext/credential_mask.py`, which
   reads a byte-identical copy of the list (`homelabnext/credential_patterns.json`); both test suites
@@ -158,7 +178,7 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   the call's own reservation), not a 429; send a smaller `max_tokens` (or `n`). After the reply the reservation is released
   and the real usage spent. An attempt whose upstream answered 2xx but whose reply the gateway
   threw away (malformed, over the 16 MiB cap, over the reply budget, a stream that broke before
-  its first chunk) is charged its reservation estimate on the key and the attempted role, since
+  its first content) is charged its reservation estimate on the key and the attempted role, since
   the upstream may have generated it; an upstream error status (429, 5xx, 401/403) costs nothing. A fallback role reserves the same way. A restart starts every window
   again, and two gateway processes would each allow the full budget.
 - **Routing.** Deployments in config order, no shuffle. A connection error, timeout, upstream 429,
@@ -178,6 +198,18 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   at all (an Anthropic translation refusal, or a URL part for a local deployment) is skipped
   without being called; when no deployment was called, that refusal (400, usually
   `unsupported_parameter`) is the answer, recorded with `deployment` null.
+- **A request that may not fit is sent elsewhere first.** Deployments of one role may serve different context
+  windows. A deployment that declares its own (`max_context_tokens`; the spec's
+  `backends.<svc>.context_tokens`) is passed over when the request needs more: the input estimated as
+  `ceil(body bytes / 3)` (more tokens than the usage estimate counts, on purpose) plus the request's
+  `max_completion_tokens` or `max_tokens`. When no deployment of the role is large enough, the ones
+  with the largest window are still tried, so the caller gets the upstream's own refusal. A
+  deployment that declares nothing is never passed over. Embedding requests are never judged: a
+  window bounds each input, not the batch. A role's deployments are tried in this order, before any
+  fallback role: (1) those the request fits that are not resting; (2) those it fits that are resting
+  (below); (3) passed-over ones it fits at 4 bytes a token, the resting ones after the others;
+  (4) the other passed-over ones, largest window first, only while nothing of the role was sent the
+  request. A deployment that is both resting and passed over counts as passed over.
 - **Decision roles (`kind: decision`).** A decision model (llama.cpp serving a decision model, the
   lab's fast classifier) refuses `/v1/chat/completions` (501) and answers
   `POST /v1/systemone {"model", "state", "questions": {"<id>": {"type": "noul", "instructions": "..."}}}`
@@ -223,12 +255,38 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   set one, and it applies to cloud deployments only. Redirects are never followed (a 3xx is an
   eligible failure): following one would carry the provider key (`x-api-key` is not stripped by Go
   on a cross-host redirect) to wherever `Location` points.
-- **Streaming failover** happens only before the first byte reaches the caller: the gateway reads
-  the upstream stream until its first real chunk (OpenAI) or `message_start` (Anthropic) before it
-  sends headers. After that, an upstream error or a chunk it cannot rewrite ends the stream; it is
-  never spliced onto another deployment's answer. Before the first byte, an upstream that answers a
-  stream request with a non-SSE 2xx, or whose first chunk carries `error` and no `choices`, is a
-  failed attempt and the next deployment is tried. A reply or stream with no usage is counted as
+- **Streaming failover** happens only before any part of an answer reaches the caller. The gateway
+  holds a stream back, headers included, until its first content: for OpenAI, a delta with anything
+  but the role (text, `tool_calls`, `reasoning_content`, `refusal` and the like); for Anthropic, the
+  first text or the `stop_reason`. A stream that ends, breaks, times out or carries an error (an
+  `error` field that is not null, an `error` event, `finish_reason: "error"`) before that is a failed
+  attempt and the next deployment is tried, as is a stream request answered with a non-SSE 2xx.
+  The hold of an OpenAI stream ends after 60 s of content-less chunks (or 1 MiB of them): they are
+  then passed on, so that a caller watching for silence sees them, and a later failure is one after
+  content. A caller
+  that hangs up while a stream is held is charged the usage so far (reported, else estimated).
+- **An empty answer stays possible.** A stream that ends in order with no content is the answer when
+  it has a `finish_reason` and either a usage report (the gateway asks every OpenAI deployment for
+  one) or a reason that explains the emptiness (`length`, as with `max_tokens` 0 or 1, or
+  `content_filter`). Without both it is a failed attempt. A tool-call-only or reasoning-only reply
+  is content.
+- **After content was sent** the reply is never spliced onto another deployment's answer. If the
+  stream then fails (an error, a broken or unreadable stream, an end with no `finish_reason` and no
+  `[DONE]`), the caller gets an error event (`upstream_stream_broken`, on `/v1/messages` an `error`
+  event) and no `[DONE]`. The usage record has `status` 502, `error_code` `upstream_stream_broken`
+  and the reason in `upstream_error`, although the caller's HTTP status was already 200.
+- **A deployment that gives an empty stream (failed before content) rests for 2 minutes**: it is
+  tried only after the role's other deployments that the request fits (still before any fallback role), so the next
+  requests do not pay for the same failed try, and it is still asked when nothing else answers, unless the request is far too large for it (the
+  order above).
+  The rest ends by time; the first empty stream after it rests it again.
+  `hnx_gateway_upstream_empty_streams_total`, `hnx_gateway_upstream_broken_streams_total` and
+  `hnx_gateway_deployment_resting` (all by role and deployment) show it, and the log has
+  `deployment resting`. When every deployment fails this way the answer is the usual 502, and its
+  record names the last such reason in `upstream_error`. A stream that fails after content does not
+  rest its deployment. Decision, embedding and non-streamed calls are never judged empty: a
+  classifier's reply with 0 output tokens is a normal answer.
+- A reply or stream with no usage is counted as
   an estimate: input `ceil(request body bytes / 4)`, output `ceil(content bytes / 4)`,
   `usage_estimated: true`.
 - **Anthropic translation.** System and developer messages become `system` (joined by a blank
@@ -243,8 +301,8 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   refused, with the turn-record field names (`turn_id`, `gateway_tag` from `X-HNX-Tag`,
   `model_role`, `served_role`, `deployment`, token counts, `cache_read_tokens`/`cache_hit` null
   when upstream reports none, `cost_usd` (null when the call did not succeed), `ttft_ms`,
-  `duration_ms`, `fallbacks`, the TLP verdict, `count` and `aggregated_overflow`; and, on a call the upstream
-  refused, `upstream_error`, above). Names and numbers only, never prompt or reply text. The admin and telemetry keys are recorded as `@admin` and `@telemetry`.
+  `duration_ms`, `fallbacks`, `masked_credentials` (how many credential values were masked in one call's body, never a value; on a record with `count` above 1 it is the number for each refusal, and on an `aggregated_overflow` record it is the first refusal's), the TLP verdict, `count` and `aggregated_overflow`; and, on a call the upstream
+  refused or whose stream failed, `upstream_error`, above). Names and numbers only, never prompt or reply text. The admin and telemetry keys are recorded as `@admin` and `@telemetry`.
   - `count` is 1, except on a refusal at admission (scope, TLP, limits): identical refusals, those
     that agree on every field but `ts`, `turn_id`, `duration_ms` and `count` (so the key, tag,
     roles, status, error code and the whole TLP verdict), are merged into at most one record per
@@ -270,7 +328,7 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
 
 ## The Anthropic Messages caller route (`/v1/messages`)
 
-[ADR-0058](adr/0058-the-gateway-answers-the-anthropic-messages-protocol-to-callers.md) (proposed). A
+[ADR-0058](adr/0058-the-gateway-answers-the-anthropic-messages-protocol-to-callers.md) (accepted). A
 tool that speaks only Anthropic's protocol (an Anthropic SDK, RAPTOR's Anthropic provider, Claude Code)
 is answered by the lab's roles. The route is a translation at both ends of the chat path
 (`orchestrator/internal/gateway/messages.go`), not a second path: the same in-flight caps, body and
@@ -286,6 +344,11 @@ usage record apply, and the usage record is a `chat` call under the caller's key
   server-side tools and other block types are refused with 400 `unsupported_parameter`. `metadata`,
   `top_k`, `thinking`, `cache_control` and `service_tier` are ignored. A tool's `input_schema` is exempt
   from the URL-part scan as a chat tool's `parameters` are.
+  A message of role `system` in the middle of the conversation (some clients send one for a model
+  they do not know) is passed on as a `system` message at the same place, text blocks only. The
+  backend's chat template must allow that; one that takes a system message only at the start answers
+  4xx, and such a client has to be told not to send it. On an `anthropic` deployment its text joins
+  the top-level `system`.
 - **Reply.** A `message` with `content` blocks (`text`, `tool_use`), `stop_reason` (`stop` is
   `end_turn`, `length` `max_tokens`, `tool_calls` `tool_use`, `content_filter` `refusal`) and `usage`
   (`input_tokens`, `output_tokens`, `cache_read_input_tokens` when reported; estimated from the request's
@@ -318,15 +381,16 @@ usage record apply, and the usage record is a `chat` call under the caller's key
   through, so they support whatever the backend does.
 - No `/v1/completions`, no admin API, no key provisioning: keys are config.
 - No scheduling, queuing or session admission (that is the serving engine's and the controller's).
-- `max_context_tokens` is carried but not enforced; the backend enforces its own context.
+- A role's `max_context_tokens` is carried but not enforced; the backend enforces its own context.
+  (A deployment's own only orders the deployments: see above.)
 - No usage-file rotation in v1; rotate by stopping the gateway.
 - No shared state between processes: run one gateway.
 
 ## Conformance in CI
 
 CI's `gateway-conformance` job (`.github/workflows/ci.yml`, ADR-0038 decision 7 as ADR-0026
-amends it) runs the `inference` suite against this binary on every pull request and every push to
-`main`, and `go-ok` (the Go modules' one stable check) passes only when it passed. Its steps are
+amends it) runs the `inference` suite against this binary on every pull request and in the merge
+queue (and on a push to `main` the queue did not run green), and `go-ok` (the Go modules' one stable check) passes only when it passed. Its steps are
 [`tools/gateway_conformance.sh`](../tools/gateway_conformance.sh):
 
 1. build `orchestrator/cmd/gateway` with the Go version `orchestrator/go.mod` names

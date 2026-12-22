@@ -40,7 +40,7 @@ import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from conformance.protocols.cases import (
@@ -100,6 +100,36 @@ _NAME_PREFIX = re.compile(r"^#\d+\s+-\s+")
 _NEXT = {"open": ("in_progress", "closed"), "in_progress": ("closed",), "closed": ("open",)}
 _STATE_TO_STATUS = {"In progress": "in_progress", "Closed": "closed"}
 _STATUS_TO_STATE = {"open": "Open", "in_progress": "In progress"}
+
+
+_DETAIL_KEYS = (
+    ("host", "hnx_host"),
+    ("user", "hnx_user"),
+    ("ip", "hnx_ip"),
+    ("domain", "hnx_domain"),
+    ("process", "hnx_process"),
+    ("rule", "hnx_rule"),
+    ("level", "hnx_level"),
+    ("detection", "hnx_detection"),
+    ("reference", "hnx_event_ref"),
+)
+
+
+def _describe(title: str, ctx: Mapping[str, Any]) -> str:
+    """One line: when, where, who, which rule, how often, and the reference of the first event."""
+    count = int(ctx.get("hnx_count", 1))
+    words = [
+        str(ctx.get("hnx_first_seen", "")),
+        *(f"{label} {ctx[key]}" for label, key in
+          (("host", "hnx_host"), ("user", "hnx_user"), ("ip", "hnx_ip"), ("domain", "hnx_domain"),
+           ("process", "hnx_process"), ("rule", "hnx_rule"), ("level", "hnx_level"))
+          if ctx.get(key)),
+    ]  # fmt: skip
+    if count > 1:
+        words.append(f"{count} events, last {ctx.get('hnx_last_seen', 'unknown')}")
+    if ctx.get("hnx_event_ref"):
+        words.append(f"ref {ctx['hnx_event_ref']}")
+    return f"{', '.join(w for w in words if w)}: {title}"
 
 
 class IrisCases:
@@ -257,6 +287,28 @@ class IrisCases:
             "alert_context": {"hnx_count": 1},
         }
         return self._alert(self._ok("POST", "/alerts/add", body))
+
+    def annotate(self, alert_id: str, details: Mapping[str, str]) -> None:
+        """Write one event's details on an alert (not part of the ``cases`` contract: a store that
+        lacks it keeps the title only).  The keys are alert-intake's neutral ones; here they become
+        ``alert_context.hnx_*``, the event time and one readable description line.  What the alert
+        already says is kept (the first event's), ``hnx_last_seen`` follows each repeat.  An alert
+        that was repeating before it had details never gets a first time: it would be wrong."""
+        doc = self._raw_alert(alert_id)
+        ctx = dict(doc.get("alert_context") or {})
+        count = int(ctx.get("hnx_count", 1))
+        for key, name in _DETAIL_KEYS:
+            if details.get(key):
+                ctx.setdefault(name, details[key])
+        body: dict[str, Any] = {}
+        if details.get("time"):
+            ctx["hnx_last_seen"] = max(str(ctx.get("hnx_last_seen", "")), details["time"])
+            if count == 1:
+                ctx.setdefault("hnx_first_seen", details["time"])
+                body["alert_source_event_time"] = ctx["hnx_first_seen"].rstrip("Z")
+        body["alert_context"] = ctx
+        body["alert_description"] = _describe(str(doc.get("alert_title") or ""), ctx)
+        self._ok("POST", f"/alerts/update/{self._num(alert_id, 'alert')}", body)
 
     def _find_open(self, dedup_key: str) -> dict | None:
         q = urllib.parse.urlencode(

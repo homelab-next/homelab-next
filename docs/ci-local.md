@@ -112,7 +112,7 @@ ci-local: INCOMPLETE precheck test SKIPPED-orchestration-conformance SKIPPED-go-
 * A full run (a change to shared code selects everything) takes as long as the whole suite on this host's CPUs;
   `--only precheck,test` or `--skip keyorder` shorten it and make the verdict `INCOMPLETE`.
 
-CI's selection is a floor, not a promise: it reads the diff, and a push to main runs everything.
+CI's selection is a floor, not a promise: it reads the diff, and the merge queue runs everything.
 
 ## The pre-push routine
 

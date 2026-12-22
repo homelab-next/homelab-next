@@ -28,6 +28,7 @@
       - publishing_gate_notify_cred == '' or publishing_gate_notify_cred is match(publishing_gate_ref_pattern)
       - >-
         publishing_gate_lane_sources is sequence and publishing_gate_lane_sources is not string
+      - publishing_gate_textfile_dir == '' or publishing_gate_textfile_dir is match(publishing_gate_path_pattern)
       - >-
         publishing_gate_lane_sources | select('mapping') | list | length == publishing_gate_lane_sources | length
       - >-

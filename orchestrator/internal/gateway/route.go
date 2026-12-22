@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 )
 
@@ -48,7 +49,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, cl *call) {
 		// no deployment could take the request: that is the caller's error, not the upstream's
 		e = cl.unsupported
 	}
-	cl.status, cl.errorCode = e.status, e.code
+	cl.status, cl.errorCode, cl.upstreamEr = e.status, e.code, cl.streamEr
 	e.write(w)
 }
 
@@ -61,16 +62,71 @@ func (cl *call) markServed(w http.ResponseWriter) {
 }
 
 // tryRole tries the role's tiers lowest first, and within a tier its deployments balanced (tier.go); true once one answered the caller.
+// The attempts go in this order, all before any fallback role:
+//  1. the deployments the request fits and that are not resting (stream.go);
+//  2. those it fits that are resting, so a resting one takes no traffic while another can answer;
+//  3. those whose window looks too small (fit.go) but that it fits at the usage estimate's bytes a
+//     token, the ones not resting first: the estimate that passed them over must not turn a request
+//     they could serve into an error;
+//  4. the rest, largest window first, and only while nothing of the role was sent the request, so
+//     that the refusal the caller gets is that one's.
+//
 // credsRefused is set when an upstream answered 401 or 403 (ADR-0038 d4).
 func (s *Server) tryRole(w http.ResponseWriter, r *http.Request, cl *call, role *Role, credsRefused *bool) bool {
+	now := s.now()
+	need := cl.contextNeed(fitBytesPerToken)
+	floor := contextFloor(role, need)
+	var resting, small []*Deployment
+	// cl.called is narrowed to this role while it is tried
+	before := cl.called
+	cl.called = false
+	defer func() { cl.called = cl.called || before }()
+	try := func(d *Deployment) (stop bool) {
+		return s.tryDeployment(w, r, cl, role, d, credsRefused) || r.Context().Err() != nil
+	}
+	answered := func() bool { return cl.servedRole != "" }
 	for _, t := range role.tierList() {
 		for _, d := range t.order() {
-			if s.tryDeployment(w, r, cl, role, d, credsRefused) {
-				return true
+			if d.tooSmall(floor) {
+				s.log.Info("deployment passed over: the request may not fit its context", "request_id", cl.id,
+					"deployment", d.ID, "need_tokens", need, "context_tokens", d.MaxContextTokens)
+				small = append(small, d)
+			} else if d.resting(now) {
+				resting = append(resting, d)
+			} else if try(d) {
+				return answered()
 			}
-			if r.Context().Err() != nil {
-				return false
-			}
+		}
+	}
+	for _, d := range resting {
+		if try(d) {
+			return answered()
+		}
+	}
+	// classes 3 and 4 of the order above
+	slices.SortStableFunc(small, func(a, b *Deployment) int {
+		ar, br := a.resting(now), b.resting(now)
+		switch {
+		case ar == br:
+			return 0
+		case ar:
+			return 1
+		}
+		return -1
+	})
+	likely := cl.contextNeed(usageBytesPerToken)
+	var hopeless []*Deployment
+	for _, d := range small {
+		if likely > d.MaxContextTokens {
+			hopeless = append(hopeless, d)
+		} else if try(d) {
+			return answered()
+		}
+	}
+	slices.SortStableFunc(hopeless, func(a, b *Deployment) int { return b.MaxContextTokens - a.MaxContextTokens })
+	for _, d := range hopeless {
+		if !cl.called && try(d) {
+			return answered()
 		}
 	}
 	return false
@@ -86,13 +142,26 @@ func (s *Server) tryDeployment(w http.ResponseWriter, r *http.Request, cl *call,
 	res := s.attempt(w, r, cl, d)
 	d.inflight.Add(-1)
 	s.counters.attempt(role.alias, d.ID, res.answered)
+	s.streamOutcome(cl, role, d, res)
+	if res.emptyStream {
+		cl.streamEr = clip("deployment "+d.ID+": "+res.reason, 2*maxExcerptBytes)
+	}
 	if res.upstreamOK && (!res.answered || res.code == errOverloaded.code) {
 		// the reply was discarded: charge the attempt what it reserved (settled in record)
-		cl.discarded = append(cl.discarded, spent{role: role.alias, tokens: s.estimate(cl, role)})
+		tokens := s.estimate(cl, role)
+		if res.hungUp {
+			tokens = res.usage.total()
+		}
+		cl.discarded = append(cl.discarded, spent{role: role.alias, tokens: tokens})
 	}
 	if res.answered {
 		cl.status, cl.errorCode, cl.servedRole, cl.deployment = res.status, res.code, role.alias, d.ID
 		cl.usage, cl.ttft, cl.upstreamEr = res.usage, res.ttft, res.upstreamErr
+		if res.broken != "" {
+			// the caller got a 200 and then an error event: the record says the call failed
+			cl.status, cl.errorCode = http.StatusBadGateway, codeStreamBroken
+			cl.upstreamEr = clip("deployment "+d.ID+": "+res.broken, 2*maxExcerptBytes)
+		}
 		return true
 	}
 	if res.unsupported != nil && cl.unsupported == nil {

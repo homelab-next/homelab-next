@@ -5,8 +5,8 @@ summary_of: outline:sha256:38552004d519beca
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: what the census gathers
 
-> Part of [the module manifest](../modules.md) ([[modules]]), the draft for operator review
-> ([ADR-0027](../adr/0027-feature-and-provider-modules.md), proposed); the census itself and the
+> Part of [the module manifest](../modules.md) ([[modules]])
+> ([ADR-0027](../adr/0027-feature-and-provider-modules.md), accepted); the census itself and the
 > deploy-time loader are on [the loader at deploy time](loader-deploy.md).
 
 ## What the census gathers
@@ -190,7 +190,9 @@ unowned. Each runs as a read-only scoped identity (the IdP's `view-clients` role
 view zones), whose token is in the environment, never an argument. Each asks for one thing and
 refuses the rest in code: the client listing, or the zone and record listing. A client secret, a
 record's data, a write and a setting are out of reach, and only names and labels are returned.
-Wiring the hooks into the roles and the `firewall_rules` and `secrets` adapters follow.
+A reader client of the
+IdP also needs the client scope `kc-admin-api`: since Keycloak 26.8.2 the admin API answers 401 to a token
+without it. Wiring the hooks into the roles and the `firewall_rules` and `secrets` adapters follow.
 
 **Why the other kinds are not gathered.** The census lists only what a host, or a query the runner
 can make without new credentials, reports truthfully and in full; a kind it cannot measure stays in

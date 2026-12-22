@@ -21,6 +21,8 @@
         services:
           postgres:
             image: "{{ lakekeeper_db_repository }}"
+            # the default 10 s can kill PostgreSQL during its shutdown checkpoint: crash recovery at the next start
+            stop_grace_period: 120s
             tag: "{{ lakekeeper_db_tag }}"
             digest: "{{ lakekeeper_db_digest }}"
             user: "{{ lakekeeper_db_uid | int }}:{{ lakekeeper_db_gid | int }}"

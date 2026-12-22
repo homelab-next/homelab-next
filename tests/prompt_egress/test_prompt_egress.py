@@ -199,6 +199,7 @@ def test_output_and_record_never_hold_the_value():
         "verdict",
         "mode",
         "classes",
+        "checked",
         "rule_version",
         "release_id",
     }
@@ -273,3 +274,26 @@ def test_command_observe_exits_zero(monkeypatch, capsys, tmp_path):
 
 def test_command_is_registered():
     assert "prompt-check" in cli.COMMANDS
+
+
+def test_observe_mode_does_not_block_what_it_could_not_read_but_never_calls_it_clean():
+    for prompt, settings, cls in (
+        (b"\xff\xfe\x00", pe.Settings(mode="observe"), "unscannable"),
+        ("x" * 50, pe.Settings(mode="observe", max_bytes=10), "unscannable"),
+    ):
+        v = pe.check(prompt, settings)
+        assert v.verdict == pe.OBSERVED and not v.refused and v.checked is False
+        assert set(v.classes) == {cls}
+    enforce = pe.check(b"\xff\xfe\x00", pe.Settings(mode="enforce"))
+    assert enforce.refused and enforce.checked is False
+    assert pe.check(CLEAN, pe.Settings(mode="observe")).checked is True
+
+
+def test_observe_mode_fault_is_recorded_as_not_checked(monkeypatch):
+    def boom(text, settings, starts):
+        raise RuntimeError(f"leaked {text}")
+
+    monkeypatch.setattr(pe, "DETECTORS", (boom,))
+    v = pe.check("harmless text", pe.Settings(mode="observe"))
+    assert v.verdict == pe.OBSERVED and v.checked is False and set(v.classes) == {"error"}
+    assert "harmless" not in json.dumps(v.record())

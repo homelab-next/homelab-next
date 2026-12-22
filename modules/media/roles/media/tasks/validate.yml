@@ -19,6 +19,7 @@
       - media_library_path not in ['/srv', '/mnt', '/media', '/home', '/opt', '/var', '/usr', '/etc']
       - media_library_marker is match('^\.?[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}\Z')
       - media_quick_connect is boolean
+      - media_realtime_monitor in ['keep', 'on', 'off']
       - media_hwaccel in media_hwaccel_values
       - media_timezone is match('^[A-Za-z][A-Za-z0-9_+/-]{0,63}\Z')
       - media_published_url == '' or media_published_url is match('^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9_.-]*)*\Z')
@@ -39,8 +40,8 @@
       media: a registry id, an image pinned by tag and digest, the guest's IPv4 address to publish
       on (not all interfaces), a port, a container uid and gid of 1000 or more, absolute canonical
       directories with the library outside the data root and not a host-wide directory,
-      media_quick_connect true or false, media_hwaccel none (hardware transcoding is not supported
-      yet), a timezone, an http(s) published URL or empty, a 32-hex expected server id or empty,
+      media_quick_connect true or false, media_realtime_monitor the string keep, on or off (quoted),
+      media_hwaccel none (hardware transcoding is not supported yet), a timezone, an http(s) published URL or empty, a 32-hex expected server id or empty,
       a minimum library count (0 to 9999) and a secret:<name> API key reference,
       and a memory limit like 12g that covers the transcode tmpfs (a byte count, 0 or 1 GiB to 1 TiB)
       plus /tmp and 2 GiB of headroom

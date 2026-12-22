@@ -10,7 +10,8 @@ on:
     # push or label event checks again without it), and removing it runs CI again
     types: [opened, synchronize, reopened, labeled, unlabeled]
   # GitHub's merge queue: a run on the queue's temporary branch is the FULL suite (the lane and
-  # selection steps act on pull_request only, so every other event runs everything); the base
+  # selection steps act on pull_request only, so every other event runs everything, but for a
+  # push to main this queue already ran: the comment above `jobs:`); the base
   # for the gates is the group's base_sha (HNX_PR_BASE below, homelabnext.gitbase)
   merge_group:
     types: [checks_requested]
@@ -61,7 +62,19 @@ env:
 # in all, run 50683302059). Now precheck (the static gates, `make precheck`) starts beside the matrix, and a change that
 # breaks a repository rule still fails the pull request: precheck is a required check itself, and test-ok and go-ok need it
 # and fail unless it passed. The price is the runner minutes the matrix spends on a change whose precheck fails.
-# What every job does wait for is `lane`, a few seconds: the docs-only decision the jobs' `if` reads.
+# What every job does wait for is `lane`, a few seconds: the docs-only decision and the already-tested decision
+# the jobs' `if` reads.
+#
+# A push to main does not run the suite twice (2026-12-22). The merge queue tests the very commit that then becomes
+# main, so when every commit of the push has a merge_group run of this workflow that ended in success (the lane job's
+# `proven`), the push runs only the jobs that save a cache: a cache saved by a merge_group run sits on the queue's temporary branch,
+# where no other run can read it, while one saved on main is read by every pull request. Those jobs are go-modules and
+# go (the Go modules' cache and the pip cache), orchestration-conformance (the orchestrator's Go cache),
+# agent-runtime-hermes and agent-runtime-hermes-install (the pinned runtime's archives). Everything else is skipped, so
+# a new job must say `needs.lane.outputs.proven != 'true'` in its `if` (tools/tests/test_ci_push_proven.py fails one that
+# does not). Anything uncertain runs everything: a commit with no green merge_group run (also one still running, when the queue merged
+# before a check that is not required had ended), an API that cannot be read, a re-run of all jobs, a direct push.
+# codeql, pages and scorecard are workflows of their own and are not affected; the nightly is as it was.
 jobs:
   # Every static gate, in one job: `make precheck` (tools/precheck.sh, the Makefile's
   # precheck-run target) runs ruff, the schema and docs-facts checks, the script catalog, the
@@ -74,6 +87,8 @@ jobs:
   # Caddy is installed for the F-23 semantic check (caddy_lint) and the edge module's suite, which
   # must run here (HNX_CADDY_REQUIRED, HNX_EDGE_SERVER_REQUIRED); a local precheck may skip them.
   precheck:
+    needs: lane
+    if: ${{ !cancelled() && needs.lane.outputs.proven != 'true' }}  # whatever became of lane: skipped counts as passed
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     env:
@@ -130,7 +145,12 @@ jobs:
   lane:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read  # the proven step lists this workflow's merge_group runs
     outputs:
+      # `true` only on a push to main whose commits the merge queue all ran green (the top of this file)
+      proven: ${{ steps.proven.outputs.proven }}
       docs_only: ${{ steps.lane.outputs.docs_only }}
       # the change-aware selection (the select step below): `full` or `selected`; how many of the
       # test and key-order shards have work (the rest of each matrix skip their steps); the test
@@ -174,6 +194,29 @@ jobs:
           fi
           echo "docs lane: docs_only=$docs_only (base ${base:-none})"
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+      # Did the merge queue already run every commit of this push green?  Only a run of this workflow, of event
+      # merge_group, on exactly that SHA, concluded success, counts.  Every commit and not only the last: the queue can
+      # merge several entries in one push, each run judging what it changes against the entry before it (lab-paths, the
+      # unit jobs), and a red job that is not a required check does not keep an entry out.  Every failure to find that
+      # out is `false`.
+      - name: already tested in the merge queue? (push to main only)
+        id: proven
+        if: github.event_name == 'push' && github.run_attempt == 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -uo pipefail
+          commits=$(git rev-list "$BEFORE..$GITHUB_SHA") || commits=
+          proven=false
+          if [ -n "$commits" ]; then proven=true; fi
+          for c in $commits; do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$c&event=merge_group&status=success&per_page=1" --jq .total_count) || n=
+            echo "green merge_group runs of $c: ${n:-unreadable}"
+            if ! [[ "$n" =~ ^[1-9][0-9]*$ ]]; then proven=false; fi
+          done
+          echo "proven=$proven"
+          echo "proven=$proven" >> "$GITHUB_OUTPUT"
       # The test shard budget: the repository variable HNX_TEST_SHARDS (default 48; a number from 1 to 256, the matrix's own
       # limit, else 48 with a warning) is the count of check names `test (3.13, n/N)`; tools/pr_guard.py is given the same variable.
       - name: test shard budget (HNX_TEST_SHARDS)
@@ -193,7 +236,7 @@ jobs:
       # whose every changed path lies in a role, a module, a test file or the docs lane, the test
       # shards leave out the tests/roles and tests/modules files that name other roles and modules,
       # the key-order rerun does the same, and the coverage floor runs only the parts the change
-      # touches.  Anything shared or unknown, the full-ci label, a push to main and the nightly
+      # touches.  Anything shared or unknown, the full-ci label, the queue, the nightly and a push to main
       # run everything.  As for the lane above, the tool is the BASE commit's copy (the worktree
       # that step made), so a pull request cannot edit the rules it is selected by, and a base
       # without the tool, or any failure here, is the full run.  The three counts are the sizes of
@@ -251,7 +294,7 @@ jobs:
     # top of this file); then, and only while the pool conditions above hold, they run on the pool.  The expression is the pool one
     # with `vars.HNX_CI_SHARDS_POOL == 'on' &&` in front, word for word (tests/overlay/test_private_overlay_example.py)
     needs: lane  # not precheck: the shards start with it (the top of this file); test-ok needs both
-    if: needs.lane.outputs.docs_only != 'true'
+    if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
     runs-on: ${{ vars.HNX_CI_SHARDS_POOL == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 30  # backstop: a 48th of the suite takes 4.5-9 min hosted on xdist workers (run 50696729836), and the pool runs it 1.85x slower
     strategy:
@@ -353,7 +396,7 @@ jobs:
   # fails unless every shard passed and together they ran the whole suite once
   test-ok:
     needs: [precheck, lane, test, docs-tests]
-    if: always()
+    if: always() && needs.lane.outputs.proven != 'true'
     runs-on: ${{ vars.HNX_CI_SHARDS_POOL == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}  # beside its shards
     timeout-minutes: 5
     steps:
@@ -435,10 +478,10 @@ jobs:
   # (branch protection stays on it), but the job's red is the signal.
   # On a selected pull request (the lane job's select step) only the role tests the change can
   # affect are rerun, in as many shards as they need (none, when it touches no role): shard n
-  # runs when n <= needs.lane.outputs.keyorder_shards.  A push to main and the nightly rerun all.
+  # runs when n <= needs.lane.outputs.keyorder_shards.  The queue, the nightly and an unproven push rerun all.
   test-role-keyorder:
     needs: lane
-    if: needs.lane.outputs.docs_only != 'true'
+    if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -492,7 +535,7 @@ jobs:
   # and playwright for node (a browser download).
   external-tools:
     needs: lane
-    if: needs.lane.outputs.docs_only != 'true'
+    if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     env:
@@ -578,7 +621,7 @@ jobs:
   # -rs prints the skips, which must be none of nft, dnsmasq, unshare or setpriv.
   real-tools:
     needs: lane
-    if: needs.lane.outputs.docs_only != 'true'
+    if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
@@ -617,12 +660,89 @@ jobs:
           # the hosted sudo ignores -E: HNX_REQUIRE_TOOLS is handed to env by name, or a missing tool skips here
           sudo -E env "PATH=$PATH" "HOME=$HOME" "HNX_REQUIRE_TOOLS=$HNX_REQUIRE_TOOLS" python -m pytest -q -rs -m "not experimental" "$ROOT_TESTS"
 
+  # The way back to a root token (LL-566), rehearsed against the secret store's real pinned release:
+  # the archive the role installs, refused unless its sha256 is the role's own.  It runs only when
+  # the role (the pin and its checksums with it), the test or this job changes; otherwise the decide
+  # step says so and the job passes with nothing run, so it always reports under its name.  A skip
+  # of the test is a failure here.
+  secret-store-recovery:
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the base commit
+          persist-credentials: false
+      - name: does the change touch the role, the test or this job?
+        id: decide
+        env:
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HNX_PUSH_BEFORE: ${{ github.event.before }}
+          RECOVERY_PATHS: 'tests/roles/test_secret_store_recovery\.py|tests/suite_policy\.py|\.github/workflows/ci\.yml'
+        run: |
+          set -euo pipefail
+          base=$(python3 -m homelabnext.gitbase)
+          # read the whole list first: grep -q closing the pipe early would read as "not affected"
+          changed=$(git diff --name-only "$base" HEAD)
+          # the secret store's role, found as the test finds it: the one with the admin socket option
+          defaults=$(grep -l '_admin_socket:' ansible/roles/*/defaults/main.yml)
+          role=${defaults%/defaults/main.yml}
+          test -d "$role"
+          if grep -Eq "^($role/|($RECOVERY_PATHS)\$)" <<< "$changed"; then
+            echo "affected=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "affected=false" >> "$GITHUB_OUTPUT"
+            echo "nothing the rehearsal reads changed: it is not run"
+          fi
+      - uses: ./.github/actions/python-deps
+        if: steps.decide.outputs.affected == 'true'
+        with:
+          python-version: "3.13"
+          extras: test,ansible
+      - name: fetch the pinned release, refused unless its sha256 is the role's
+        if: steps.decide.outputs.affected == 'true'
+        run: |
+          set -euo pipefail
+          pin=$(python3 - <<'PIN'
+          import pathlib
+
+          import yaml
+
+          roles = sorted(pathlib.Path("ansible/roles").glob("*/defaults/main.yml"))
+          d = yaml.safe_load(next(p for p in roles if "_admin_socket:" in p.read_text()).read_text())
+          (name,) = [k.removesuffix("_admin_socket") for k in d if k.endswith("_admin_socket")]
+          v = d[f"{name}_version"]
+          assert d[f"{name}_checksums_release"] == v, "the checksums are another release's"
+          print(f'{d[f"{name}_release_repository"]}/v{v}/{name}_{v}_linux_amd64.tar.gz', d[f"{name}_checksums"]["amd64"])
+          PIN
+          )
+          read -r url sum <<< "$pin"
+          mkdir "$RUNNER_TEMP/secret-store"
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/secret-store/release.tar.gz" "$url"
+          echo "$sum  $RUNNER_TEMP/secret-store/release.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/secret-store/release.tar.gz" -C "$RUNNER_TEMP/secret-store" bao
+      - name: the recovery rehearsal against the pinned release; may not skip
+        if: steps.decide.outputs.affected == 'true'
+        env:
+          HNX_REQUIRE_TOOLS: bao
+          RECOVERY_TESTS: tests/roles/test_secret_store_recovery.py
+        # the report is read back, so a skip for any reason fails this step
+        run: |
+          set -euo pipefail
+          export HNX_BAO="$RUNNER_TEMP/secret-store/bao"
+          report="$RUNNER_TEMP/secret-store-recovery.xml"
+          python -m pytest -q -rs -m "not live and not experimental" -p no:cacheprovider --junitxml="$report" "$RECOVERY_TESTS"
+          grep -Eq 'errors="0" failures="0" skipped="0" tests="[1-9][0-9]*"' "$report" ||
+            { echo "::error::the recovery rehearsal did not run whole"; exit 1; }
+
   # The broker role's handler units, for real (ADR-0054 step 8): accounts, root-owned units and a
   # probe handler that runs as its own user under the hardened units.  Hosted only: the job
   # changes its host, so it never runs on the self-hosted pool.
   handler-units:
     needs: lane
-    if: needs.lane.outputs.docs_only != 'true'
+    if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -669,7 +789,7 @@ jobs:
   # run, so the check name stays stable for branch protection.
   unit-launcher:
     needs: lane
-    if: needs.lane.outputs.docs_only != 'true'
+    if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
@@ -770,7 +890,7 @@ jobs:
   # address): the orchestration role's post-deploy probe covers that class on the real host.
   agent-runtime-hermes-unit:
     needs: lane
-    if: needs.lane.outputs.docs_only != 'true'
+    if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
@@ -893,12 +1013,12 @@ jobs:
   # (`--part I/N`: group n runs in part n modulo N; each part holds its own units to the floor, so
   # there is nothing to combine).  `coverage` below is the required check name.
   # On a pull request only the parts the change touches run (the lane job's select step:
-  # needs.lane.outputs.coverage_parts); the others skip their steps and report success.  A push
-  # to main and the nightly run every part.
+  # needs.lane.outputs.coverage_parts); the others skip their steps and report success.  The queue,
+  # the nightly and a push to main it did not run green run every part.
   coverage-part:
     name: coverage (${{ matrix.part }}/17)
     needs: lane
-    if: needs.lane.outputs.docs_only != 'true'
+    if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -930,7 +1050,7 @@ jobs:
   # coverage job was, and this passes on that alone.
   coverage:
     needs: [lane, coverage-part]
-    if: always()
+    if: always() && needs.lane.outputs.proven != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -952,7 +1072,7 @@ jobs:
   # that they do not rot unseen.  Do not make it a required check (tools/tests/test_experimental.py).
   experimental:
     needs: lane
-    if: needs.lane.outputs.docs_only != 'true'
+    if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     continue-on-error: true
@@ -1195,7 +1315,7 @@ jobs:
   # tests do; deps, which downloads, runs before it with the network.
   gateway-conformance:
     needs: lane
-    if: needs.lane.outputs.docs_only != 'true'
+    if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     env:
@@ -1449,7 +1569,7 @@ jobs:
   # precheck must have passed too: the Go jobs no longer wait for it, so its result is asked here.
   go-ok:
     needs: [precheck, lane, go-modules, go, gateway-conformance, orchestration-conformance]
-    if: always()
+    if: always() && needs.lane.outputs.proven != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1480,6 +1600,8 @@ jobs:
   # reads changed and it was skipped.  No secret is used (.env.example's throwaway values), so a
   # Dependabot pull request, which gets a read-only token and no Actions secrets, runs it as is.
   lab-paths:
+    needs: lane
+    if: ${{ !cancelled() && needs.lane.outputs.proven != 'true' }}  # whatever became of lane: skipped counts as passed
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
@@ -1648,8 +1770,8 @@ jobs:
           retention-days: 14
 
   lab-ok:
-    needs: [lab-paths, lab-in-a-box, lab-gateway]
-    if: always()
+    needs: [lane, lab-paths, lab-in-a-box, lab-gateway]
+    if: always() && needs.lane.outputs.proven != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1669,7 +1791,7 @@ jobs:
   # path allowlist for both artefacts is tests/packaging/test_artifacts.py, run by `test`).
   packaging:
     needs: lane
-    if: needs.lane.outputs.docs_only != 'true'
+    if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -1695,6 +1817,8 @@ jobs:
           python tools/leak_scan.py "$out"
 
   leak-scan:
+    needs: lane
+    if: ${{ !cancelled() && needs.lane.outputs.proven != 'true' }}  # whatever became of lane: skipped counts as passed
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -1731,10 +1855,10 @@ jobs:
   # Q-08: every bugfix commit of this push or pull request touches a test file, and that test fails
   # on the fix's parent (tools/fix_has_test.py --prove; CONTRIBUTING.md "Bug fixes").  It reports a
   # warning annotation and passes, never fails the run (operator 2026-11-25).  25 minutes: a push to
-  # main re-proves the whole merged range and is never cancelled; a 17-fix range took about 4 min.
+  # main that runs this job re-proves the whole merged range and is never cancelled; a 17-fix range took about 4 min.
   regression-tests:
     needs: [lane, go-modules]
-    if: needs.lane.outputs.docs_only != 'true'
+    if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
@@ -1781,6 +1905,8 @@ jobs:
           fi
 
   secret-scan:
+    needs: lane
+    if: ${{ !cancelled() && needs.lane.outputs.proven != 'true' }}  # whatever became of lane: skipped counts as passed
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     env:
@@ -1810,7 +1936,7 @@ jobs:
 
   pip-audit:
     needs: lane
-    if: needs.lane.outputs.docs_only != 'true'
+    if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:

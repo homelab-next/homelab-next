@@ -14,6 +14,12 @@
     dest: "{{ trivy_script }}"
     mode: "0750"
 
+- name: Install the package comparison (what is new, gone or changed since the last scan)
+  ansible.builtin.copy:
+    src: trivy-sbom-delta.py
+    dest: "{{ trivy_delta_script }}"
+    mode: "0750"
+
 - name: Install the intake sender and its root-only configuration (when trivy_intake_url is set)
   when: trivy_intake_url != ''
   block:

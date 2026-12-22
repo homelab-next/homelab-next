@@ -147,6 +147,11 @@ argument_specs:
         elements: dict
         description: The acknowledged-quiet list, each {name or match, owner, reason, expires YYYY-MM-DD}; an expired entry covers nothing.
         default: []
+      source_census_event_driven:
+        type: list
+        elements: dict
+        description: Sources that arrive only when something happens (an error log), each {match, reason}; counted, never judged for silence.
+        default: []
       source_census_dark_tables:
         type: list
         elements: str

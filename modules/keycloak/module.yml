@@ -20,7 +20,7 @@ version: 0.1.0
 origin: {kind: in-tree}
 product:
   name: keycloak
-  version: 26.8.2
+  version: 26.8.4
 licence:
   kind: open-source
   spdx: Apache-2.0

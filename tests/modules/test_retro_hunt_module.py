@@ -69,7 +69,11 @@ def test_the_timer_job_is_the_one_the_units_report_as():
 @pytest.mark.static
 def test_the_unit_runs_a_command_that_exists_with_the_settings_the_role_writes():
     service = (ROLE / "templates" / "retro-hunt-run.service.j2").read_text()
-    (line,) = [x for x in service.splitlines() if x.startswith("ExecStart=")]
+    line, feeds = [x for x in service.splitlines() if x.startswith("ExecStart=")]
+    assert shlex.split(feeds.replace("{{ ", "{{").replace(" }}", "}}"))[1:4] == [
+        "retro", "baseline", "run",
+    ]  # fmt: skip
+    assert "{% if retro_hunt_baseline_enabled %}" in service
     argv = shlex.split(line.removeprefix("ExecStart=").replace("{{ ", "{{").replace(" }}", "}}"))
     assert argv[0] == "/opt/hnx/bin/hnx"  # the runtime release
     assert argv[1:3] == ["retro", "run"] and argv[3] == "--config" and len(argv) == 5

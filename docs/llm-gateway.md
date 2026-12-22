@@ -30,7 +30,7 @@ inputs:
 |---|---|
 | the role table (`schemas/platform/model_roles.json`) | roles, bindings in priority order, `fallback`, `limits`, context length, cost per 1k tokens |
 | the agent profiles (`schemas/agent/profile.schema.json`) | one key per profile (`profile:reader` gets `agent-reader`, secret `secret:llm-gateway/key-reader`), the role it calls and its `data_tier` |
-| a small gateway spec (YAML) | where each `svc:` backend is (`local`, or `cloud` with a provider), the secrets for the master key and the database, and any extra non-agent keys |
+| a small gateway spec (YAML) | where each `svc:` backend is (`local`, or `cloud` with a provider), the secrets for the master key and the database, any extra non-agent keys, and optionally each backend's `context_tokens` (the window it serves: the own gateway sends a request that may not fit it to another deployment first; the LiteLLM rendering ignores it) |
 | optionally, a serving spec (`serving:`, [model-serving.md](model-serving.md)) | the store-served backends: each becomes `{locality: local, port}` from the serving plan, and every binding on it must resolve to a store entry its engine may serve; the plan's `exposure` must be `zone`, and a registry service for a backend must have the plan's port |
 
 ```bash
@@ -340,7 +340,7 @@ come from the role table, not from the gateway itself. The lab ships two target 
 `targets/inference-gateway.yml` (LiteLLM) and `targets/inference-own-gateway.yml` (the lab's own
 gateway on the conformance spec, below). Switching gateways means a renderer for the new
 product, a target file, and passing this suite.
-[ADR-0038](adr/0038-the-llm-gateway-is-our-own-behind-the-same-contract.md) (proposed) takes that
+[ADR-0038](adr/0038-the-llm-gateway-is-our-own-behind-the-same-contract.md) (accepted) takes that
 exit with the lab's own gateway, which reads a product-neutral `gateway/gateway.json`; LiteLLM
 stays deployed until that gateway passes this suite.
 

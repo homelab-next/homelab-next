@@ -17,8 +17,8 @@ the change can reach: the role and module tests of the test shards (``tests/role
 of the suite's time), the key-order rerun of ``tests/roles`` (``test-role-keyorder``) and the
 coverage floor of the security-critical units.  CI's ``lane`` job runs the BASE commit's copy of
 this file (as it runs ``tools/docs_lane.py``, so a pull request cannot edit the rules it is
-judged by) and the jobs read its answer.  A push to main and the nightly never ask: they run
-everything, and that run is what catches whatever a selection wrongly left out.
+judged by) and the jobs read its answer.  The merge queue, the nightly and a push to main never ask: they run
+everything (a push the queue already ran green runs none of the three again), and that run is what catches whatever a selection wrongly left out.
 
 **The rule errs one way only.**  Every changed path must be *placed*; one that is not makes the
 whole answer ``full`` (every test, every key-order shard, every coverage part), and so does

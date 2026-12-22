@@ -148,7 +148,7 @@ The standard for this already exists and the lab's threat-intel sources already 
    Declaring the ceiling is the operator's step; docs/modules.md lists the channel
    as an egress point.
 
-   *(Clarified 2026-12-19.)* `/` is the one route with two readers: the public page (`clear`) and the HUD (`red`). Which one answers is decided per request by the viewer's grant, so the effective ceiling is still the lower of the grant and the reader's ceiling, and no released reader gains a field.
+   *(Clarified 2026-12-19, extended 2026-12-22 to `/index.html`.)* `/` and `/index.html` are the two routes with two readers: the public page (`clear`) and the HUD or its named view (`red`). Which one answers is decided per request by the viewer's grant, so the effective ceiling is still the lower of the grant and the reader's ceiling, and no released reader gains a field.
 7. **Release transforms are the only declassification.** A wider-audience product derived from
    labelled data (a health badge, a count, a redacted summary, a public rollup) is produced by a
    declared *release transform*: a named, reviewed piece of code or configuration that records

@@ -4,6 +4,9 @@
 # with the new pin (set the three images in the overlay). A newer product image migrates its data
 # forward as it starts, so the export is the way back.
 #   ansible-playbook -i <inventory> modules/wazuh/playbooks/upgrade.yml -e wazuh_target_manager_image=<ref>
+# By hand: ANSIBLE_ROLES_PATH=modules/wazuh/roles:ansible/roles, and -e hnx_module_slice=<the running
+# containers' slice> (the upgrade hook refuses without it).
+
 - name: Upgrade the SIEM provider
   hosts: mod_wazuh_server
   become: true
@@ -16,10 +19,23 @@
       ansible.builtin.include_role:
         name: wazuh
         tasks_from: export
-    - name: Converge on the new pin
+    # One conditional task per target (the upgrade hook admits exactly one), so there is one converge.
+    # An image variable must not name itself as its fallback: that is a recursive template.
+    - name: Converge on the new manager pin
       ansible.builtin.include_role:
         name: wazuh
       vars:
-        wazuh_manager_image: "{{ wazuh_target_manager_image | default(wazuh_manager_image, true) }}"
-        wazuh_indexer_image: "{{ wazuh_target_indexer_image | default(wazuh_indexer_image, true) }}"
-        wazuh_dashboard_image: "{{ wazuh_target_dashboard_image | default(wazuh_dashboard_image, true) }}"
+        wazuh_manager_image: "{{ wazuh_target_manager_image }}"
+      when: wazuh_target_manager_image | default('') | length > 0
+    - name: Converge on the new indexer pin
+      ansible.builtin.include_role:
+        name: wazuh
+      vars:
+        wazuh_indexer_image: "{{ wazuh_target_indexer_image }}"
+      when: wazuh_target_indexer_image | default('') | length > 0
+    - name: Converge on the new dashboard pin
+      ansible.builtin.include_role:
+        name: wazuh
+      vars:
+        wazuh_dashboard_image: "{{ wazuh_target_dashboard_image }}"
+      when: wazuh_target_dashboard_image | default('') | length > 0

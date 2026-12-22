@@ -21,6 +21,11 @@ docker_engine_log_max_file: 3
 # pools, about 15 networks of the 172 range and then pieces of the 192.168 range, which can cover a site's own networks: set it on a guest whose
 # applications create many networks (modules/assemblyline makes one per analysis service). Existing networks keep their addresses.
 docker_engine_address_pools: []
+# How long systemd waits at a guest shutdown or reboot before it kills the engine and each container's scope. systemd's own
+# default is 90 s, which cuts a container's longer stop_grace_period short. Keep it under the time the hypervisor gives the
+# guest to shut down (Proxmox: 180 s unless the VM says otherwise).
+docker_engine_stop_timeout_s: 150
+docker_engine_systemd_dir: /etc/systemd/system
 docker_engine_config_file: /etc/docker/daemon.json
 docker_engine_cli: docker
 docker_engine_daemon_cli: dockerd

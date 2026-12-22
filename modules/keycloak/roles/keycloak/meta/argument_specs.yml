@@ -35,7 +35,7 @@ argument_specs:
       keycloak_image: &image
         type: str
         description: "repository:tag@sha256:<digest> of the Keycloak image."
-        default: "quay.io/keycloak/keycloak:26.8.2@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406"
+        default: "quay.io/keycloak/keycloak:26.8.4@sha256:787cf57bff6f1b363a17e15bb87e08b9807159c67c22dc643cf794b740157504"
       keycloak_postgres_image: &dbimage
         type: str
         description: "repository:tag@sha256:<digest> of the PostgreSQL image."
@@ -121,6 +121,13 @@ argument_specs:
         type: str
         description: "The database container's memory limit."
         default: 512m
+      keycloak_event_log:
+        type: bool
+        description: >-
+          Write the IdP's sign-in and admin events, successes included, to the host journal
+          (identifier keycloak-keycloak). False keeps the image's default (errors only, in the
+          container's own log file).
+        default: true
       keycloak_start:
         type: bool
         description: "Start the containers and converge the realm (false renders only)."

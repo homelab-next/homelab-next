@@ -783,13 +783,13 @@
         "1": "the list could not be read or the issue not written"
       },
       "id": "ci-unowned-red",
-      "inputs": "GH_TOKEN with read access to pull requests and checks and write access to issues; .github/rulesets/main.json for the required checks; ALERT_PUSH_URL (optional secret)",
+      "inputs": "GH_TOKEN with read access to pull requests and checks and write access to issues; .github/rulesets/main.json for the required checks",
       "kind": "tool",
       "language": "python",
-      "outputs": "one alert issue (opened, edited or closed), a job summary, a push notification when ALERT_PUSH_URL is set",
+      "outputs": "one alert issue (opened, edited or closed), a job summary",
       "owner": "maintainers",
       "path": "tools/ci_unowned_red.py",
-      "purpose": "List the open pull requests whose newest commit has a required check that failed over 30 minutes ago with no newer push, keep one issue up to date with them, and page once when a pull request joins the list.",
+      "purpose": "List the open pull requests whose newest commit has a required check that failed over 30 minutes ago with no newer push, keep one issue up to date with them, for the agent seat that owns CI; it pages nobody.",
       "status": "active",
       "trigger": [
         "ci:ci-unowned-red/alert"
@@ -1396,6 +1396,25 @@
     },
     {
       "exit": {
+        "0": "the file was written, with garage_scrub_read_ok 1 or 0"
+      },
+      "id": "garage-scrub-metrics",
+      "inputs": "two variables of the running server, asked with `garage worker get` in its container",
+      "installs_to": "/usr/local/libexec/homelabnext/garage-scrub-metrics",
+      "kind": "job",
+      "language": "python",
+      "outputs": "garage_scrub.prom in the textfile directory (atomic); a failed read writes garage_scrub_read_ok 0 and no other value",
+      "owner": "platform",
+      "path": "modules/garage/roles/garage/templates/scrub-metrics.py.j2",
+      "purpose": "Write Garage's data check (\"scrub\") as node-exporter textfile metrics.",
+      "status": "active",
+      "trigger": [
+        "timer:garage/hnx-garage-scrub-metrics",
+        "role:garage"
+      ]
+    },
+    {
+      "exit": {
         "0": "deps installed, or every check of the suite passed",
         "1": "a setting is missing or wrong, a process did not come up, or a check did not pass"
       },
@@ -1434,6 +1453,27 @@
       "trigger": [
         "role:ghidra",
         "timer:ghidra/hnx-ghidra-analyze"
+      ]
+    },
+    {
+      "exit": {
+        "0": "caught up, or stopped by the rate limit or the page budget with its position kept",
+        "1": "failed (token missing or refused, GitHub or the object store unreachable, no progress, unreadable position); the reason on stderr",
+        "2": "refused to start (a setting is missing or malformed)"
+      },
+      "id": "github-audit",
+      "inputs": "no argument for a pull, or publish <metrics file> <textfile>; environment HNX_GHA_* and HNX_ENDPOINT_OBJECT_STORE; the read-only GitHub token in the systemd credential github-token (a file under CREDENTIALS_DIRECTORY, never an argument or a variable); the object store key pair in the root-only credentials file; runs under the hnx runtime release python",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-github-audit",
+      "kind": "job",
+      "language": "python",
+      "outputs": "gzip NDJSON objects under <prefix>github_audit/dt=YYYY-MM-DD/hour=HH/ in the staging bucket, the position in <state dir>/state.json, a metrics file in node-exporter's text form (last run, last success, lag, token and rate-limit verdicts) and journal lines",
+      "owner": "operator",
+      "path": "modules/github-audit/roles/github_audit/files/hnx_github_audit.py",
+      "purpose": "Pull an organization's GitHub audit log over HTTPS from a kept position, keep a closed list of fields per event (never an IP address, user agent or token), and stage the rows as gzip NDJSON batches in the object store for the lake writer's github_audit table.",
+      "status": "active",
+      "trigger": [
+        "timer:github_audit/github-audit",
+        "role:github_audit"
       ]
     },
     {
@@ -1740,19 +1780,19 @@
     },
     {
       "exit": {
-        "0": "walked every type to the end",
-        "1": "a type failed (its checkpoint is saved; the next run resumes)",
-        "2": "paused at the wall-clock cap or on a signal (progress, not failure)"
+        "0": "nothing is left to read (single failed events are counted in the metrics and retried), or another run holds the lock",
+        "1": "the run failed (event list, state not understood, low disk, or 5 events failing in a row for the first time)",
+        "2": "paused at the wall-clock cap, on a signal, or because a service stayed away (progress, not failure)"
       },
       "id": "intel-ingest",
-      "inputs": "the platform's attribute search and the graph store's query API over HTTPS (credentials and URLs from the environment), the state file",
+      "inputs": "the platform's event index and attribute search and the graph store's query API over HTTPS (credentials and URLs from the environment), the state files",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-intel-ingest",
       "kind": "job",
       "language": "python",
-      "outputs": "graph nodes, the state file, and journal lines",
+      "outputs": "graph nodes, events.json and in_hand, backlog metrics (textfile), and journal lines",
       "owner": "operator",
       "path": "modules/intel-ingest/roles/intel_ingest/files/hnx_intel_ingest.py",
-      "purpose": "Pull the threat-intel platform's actionable indicators per type and write them as graph nodes, resuming from an atomically saved per-page checkpoint.",
+      "purpose": "Read the threat-intel platform's new and changed events and write their actionable indicators as graph nodes, keeping one record per event.",
       "status": "active",
       "trigger": [
         "timer:intel_ingest/intel-ingest",
@@ -2158,7 +2198,9 @@
         "timer:compose_app/export",
         "timer:context/reindex",
         "timer:drift_check/hnx-drift-check",
+        "timer:garage/hnx-garage-scrub-metrics",
         "timer:ghidra/hnx-ghidra-analyze",
+        "timer:github_audit/github-audit",
         "timer:gpu_watchdog/hnx-gpu-watchdog",
         "timer:hardware_metrics/hnx-hardware-metrics",
         "timer:honeypot/lake",
@@ -2201,7 +2243,8 @@
         "timer:vulnerability_scanner/export",
         "timer:vulnerability_scanner/feeds",
         "timer:vulnerability_scanner/scan",
-        "timer:wazuh/hnx-wazuh-liveness"
+        "timer:wazuh/hnx-wazuh-liveness",
+        "timer:wazuh/hnx-wazuh-software"
       ]
     },
     {
@@ -2453,6 +2496,24 @@
     },
     {
       "exit": {
+        "0": "done (the keys that differ are listed; \"no settings file\" when there is none yet)",
+        "1": "refused, a bad value or a settings file that is a link"
+      },
+      "id": "media-qbittorrent-settings",
+      "inputs": "the settings file, the values as one JSON object",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the settings file (only with --apply), and the names of the keys that differ",
+      "owner": "operator",
+      "path": "modules/media-automation/roles/media_automation/files/qbittorrent-settings.py",
+      "purpose": "Set the declared speed and queue keys in the [BitTorrent] section of qBittorrent.conf, or say which of them differ.",
+      "status": "active",
+      "trigger": [
+        "role:media_automation"
+      ]
+    },
+    {
+      "exit": {
         "0": "ran",
         "1": "a manager could not be asked (the renames of the other are not attempted)"
       },
@@ -2477,14 +2538,14 @@
         "2": "the torrent client could not be reached"
       },
       "id": "media-stalled-repair",
-      "inputs": "the torrent client and the two library managers over their web interfaces (their API keys read from each config.xml), the state file",
+      "inputs": "the torrent client and the three library managers over their web interfaces (their API keys read from each config.xml), the completed-downloads folder, the state file",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-media-stalled-repair",
       "kind": "job",
       "language": "python",
       "outputs": "removals and re-searches through those interfaces, the state file, and journal lines",
       "owner": "operator",
       "path": "modules/media-automation/roles/media_automation/files/stalled-torrent-repair.py",
-      "purpose": "Remove and re-search a torrent whose progress has not moved for the stall window, and clear already-imported or unimportable queue items.",
+      "purpose": "Remove and re-search a torrent whose progress has not moved for the stall window, and clear already-imported torrents and queue items that can never be imported.",
       "status": "active",
       "trigger": [
         "timer:media_automation/stalled-repair",
@@ -3498,7 +3559,26 @@
     },
     {
       "exit": {
-        "0": "the run finished (the scanner's own status is in last-run)"
+        "0": "always (a problem here never fails the scan; the reason is on stderr)"
+      },
+      "id": "trivy-sbom-delta",
+      "inputs": "the scan's reports (rootfs.json, images/*.json, images/failed, images/unlisted) and the package list the last run kept (packages.json), all under the role's state directory",
+      "installs_to": "/usr/local/libexec/homelabnext/trivy-sbom-delta",
+      "kind": "job",
+      "language": "python",
+      "outputs": "journal lines \"sbom-delta {json}\" (one per compared target, one per changed package), sbom-delta.json and packages.json under the state directory",
+      "owner": "platform",
+      "path": "ansible/roles/trivy/files/trivy-sbom-delta.py",
+      "purpose": "After the nightly Trivy scan, say which packages are new, gone or at another version since the last scan, per host and container image; never fail the scan.",
+      "status": "active",
+      "trigger": [
+        "role:trivy"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the run finished and last-run holds the scanner's status (the service fails the job when that is not 0)",
+        "1": "last-run could not be written"
       },
       "id": "trivy-scan",
       "inputs": "the role's rendered settings (baked into this file)",
@@ -3513,6 +3593,23 @@
       "trigger": [
         "timer:trivy/scan",
         "role:trivy"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
+      "id": "vector-become-env",
+      "inputs": "a decoded event and the sudo processes already seen",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the event without the values",
+      "owner": "platform",
+      "path": "modules/vector/roles/vector/files/hnx_modules/vector/become_env.py",
+      "purpose": "Take the values of a rollout task's environment out of an event before anything is made of it.",
+      "status": "active",
+      "trigger": [
+        "role:vector"
       ]
     },
     {
@@ -3798,6 +3895,27 @@
       "purpose": "Load the site's native rule and decoder files into the SIEM manager, test them with the manager's own configuration test before it restarts, and put the previous set back when the test or the restart fails.",
       "status": "active",
       "trigger": [
+        "role:wazuh"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every named agent's inventory was written",
+        "1": "the manager could not be read, or a named agent is unknown or has no inventory (the others are written; nothing stale is kept)",
+        "2": "usage error or an unsafe output path"
+      },
+      "id": "wazuh-software-inventory",
+      "inputs": "--compose-file FILE --out FILE [--owner USER] --agent NAME [--agent NAME ...]; runs docker compose exec to read the manager's agent databases read-only",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-wazuh-software",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the metrics file (atomic rename, 0600); one line on stdout with counts",
+      "owner": "platform",
+      "path": "modules/wazuh/roles/wazuh/files/hnx_wazuh_software.py",
+      "purpose": "Write the software (product, version) and browser extensions (browser, id, name, version) of named SIEM agents as node-exporter textfile metrics, from the manager's own inventory, so \"is the installed version fixed\" and \"is this extension installed\" can be answered.",
+      "status": "active",
+      "trigger": [
+        "timer:wazuh/hnx-wazuh-software",
         "role:wazuh"
       ]
     },

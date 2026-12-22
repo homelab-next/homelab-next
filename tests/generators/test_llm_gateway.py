@@ -592,6 +592,39 @@ def test_the_schema_accepts_priority_and_refuses_a_non_integer_or_negative_one()
         assert schema_problems(doc), bad
 
 
+# --- a backend's declared context window --------------------------------------------------------
+
+
+def _with_window(window):
+    backends = copy.deepcopy(spec_doc()["backends"])
+    backends["svc:infer-b"]["context_tokens"] = window
+    return backends
+
+
+def test_a_declared_window_is_on_that_backend_s_deployments_only_and_audited(tmp_path):
+    spec = make_spec(tmp_path, backends=_with_window(131072))
+    doc = json.loads(gw.render_file(spec)["gateway/gateway.json"])
+    seen = {
+        d["backend"]: d.get("max_context_tokens")
+        for r in doc["roles"].values()
+        for d in r["deployments"]
+    }
+    assert seen["infer-b"] == 131072
+    assert all(v is None for k, v in seen.items() if k != "infer-b")
+    loaded = gw.load_spec(spec)
+    assert not gw._neutral_spec_problems(doc, loaded)
+    for d in [d for r in doc["roles"].values() for d in r["deployments"]]:
+        d.pop("max_context_tokens", None)
+    assert "max_context_tokens must be 131072" in "\n".join(gw._neutral_spec_problems(doc, loaded))
+
+
+@pytest.mark.parametrize("window", [0, -1, "131072", 1.5, True, None])
+def test_a_window_that_is_not_a_whole_number_of_tokens_is_refused(tmp_path, window):
+    with pytest.raises(gw.GatewaySpecError) as e:
+        gw.render_file(make_spec(tmp_path, backends=_with_window(window)))
+    assert "context_tokens" in "\n".join(e.value.problems)
+
+
 # --- one secret, one credential ------------------------------------------------------------------
 
 

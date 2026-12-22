@@ -108,6 +108,59 @@ def ind(raw):
     return r
 
 
+def test_each_event_counts_once_when_the_two_schemes_fall_in_different_chunks():
+    lake = Lake()
+    lake.http(NOW - timedelta(days=3), "/x", "bad.example.com")
+    urls = [ind("http://bad.example.com/x"), ind("https://bad.example.com/x")]
+    res = run_sweep(lake, urls, batch_size=1)
+    assert sorted((s.value, s.events) for s in res.sightings) == [
+        ("http://bad.example.com/x", 1),
+        ("https://bad.example.com/x", 1),
+    ]
+
+
+@pytest.mark.parametrize(
+    "raw, url, host",
+    [
+        ("http://bad.example.com", "/", "bad.example.com"),
+        ("http://bad.example.com?a=1", "/?a=1", "bad.example.com"),
+        ("HTTP://BAD.example.com/x#frag", "/x", "Bad.Example.com"),
+    ],
+)
+def test_a_url_is_compared_in_the_form_a_request_shows_it(raw, url, host):
+    lake = Lake()
+    lake.http(NOW - timedelta(days=3), url, host)
+    assert [s.events for s in run_sweep(lake, [ind(raw)]).sightings] == [1]
+
+
+def test_a_hand_sweep_finds_a_url_in_path_only_and_full_url_rows():
+    lake = Lake()
+    when = NOW - timedelta(days=3)
+    lake.http(when, "/x", "bad.example.com")
+    lake.http(when, "HTTP://bad.example.com/x", "bad.example.com")
+    lake.http(when, "/x", "good.example.com")
+    res = run_sweep(lake, [ind("http://bad.example.com/x"), ind("https://bad.example.com/x")])
+    assert sorted((s.value, s.events) for s in res.sightings) == [
+        ("http://bad.example.com/x", 2),
+        ("https://bad.example.com/x", 2),
+    ]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "1.1.1.1",
+        "8.8.4.4",
+        V6(["2001", "4860", "4860", "", "8888"]),
+        "dns.google",
+        "a.cloudflare-dns.com",
+    ],
+)
+def test_a_big_public_resolver_is_never_searched(raw):
+    r = normalise(raw)
+    assert isinstance(r, Skipped) and r.reason == "a big public resolver"
+
+
 def test_planted_indicators_are_found_with_the_retro_labels():
     lake = Lake()
     when = NOW - timedelta(days=3)
@@ -117,14 +170,19 @@ def test_planted_indicators_are_found_with_the_retro_labels():
     lake.file(when, SHA)
     res = run_sweep(
         lake,
-        [ind("bad.example.com"), ind("8.8.8.8"), ind(SHA), ind("https://bad.example.com/x?a=1")],
+        [
+            ind("bad.example.com"),
+            ind(addr(93, 184, 216, 34)),
+            ind(SHA),
+            ind("https://bad.example.com/x?a=1"),
+        ],
     )
     got = {(s.kind, s.table, s.column) for s in res.sightings}
     assert ("domain", "dns_activity", "query_hostname") in got
     assert ("domain", "http_activity", "host_name") in got
     assert ("sha256", "file_activity", "file_hash_sha256") in got
     assert ("url", "http_activity", "url") in got
-    assert not [s for s in res.sightings if s.kind == "ip"]  # 8.8.8.8 was never in the data
+    assert not [s for s in res.sightings if s.kind == "ip"]  # that address was never in the data
     for s in res.sightings:
         assert s.found_how == "retro"
         assert s.caught_at_the_time is False
@@ -173,7 +231,12 @@ def test_every_statement_bounds_the_partition_column_by_whole_utc_days():
     lake = Lake()
     run_sweep(
         lake,
-        [ind("a.example.com"), ind("8.8.8.8"), ind(SHA), ind("http://e.example.com/p")],
+        [
+            ind("a.example.com"),
+            ind(addr(93, 184, 216, 34)),
+            ind(SHA),
+            ind("http://e.example.com/p"),
+        ],
         days=30,
     )
     assert lake.statements
@@ -251,9 +314,9 @@ def test_ignore_lists_skip_names_and_networks_and_say_so():
 def test_normalising_folds_case_and_refangs():
     assert normalise("Bad[.]Example.COM.") == Indicator("domain", "bad.example.com")
     assert normalise(SHA.upper()) == Indicator("sha256", SHA)
-    assert normalise("8.8.4.4") == Indicator("ip", "8.8.4.4")
-    assert normalise(V6(["2606", "4700", "4700", "0", "0", "0", "0", "1111"])) == Indicator(
-        "ip", V6(["2606", "4700", "4700", "", "1111"])
+    assert normalise(addr(93, 184, 216, 35)) == Indicator("ip", addr(93, 184, 216, 35))
+    assert normalise(V6(["2606", "4700", "4700", "0", "0", "0", "0", "1112"])) == Indicator(
+        "ip", V6(["2606", "4700", "4700", "", "1112"])
     )
 
 

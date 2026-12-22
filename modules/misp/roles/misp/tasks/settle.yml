@@ -54,7 +54,8 @@
   no_log: true
 
 - name: Restart the application once when it answers with an internal error
-  when: misp_settle_probe.stdout | default('') | trim == '500'
+  # not in --check: the restart is skipped there, so the wait after it could never end
+  when: misp_settle_probe.stdout | default('') | trim == '500' and not ansible_check_mode
   block:
     - name: Restart it
       ansible.builtin.command:

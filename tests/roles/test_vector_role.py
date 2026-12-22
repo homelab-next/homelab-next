@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import pwd
+import re
 import stat
 import sys
 from pathlib import Path
@@ -137,7 +138,7 @@ def test_main_renders_the_project_and_everything_the_sidecar_runs(first):
         "logpipeline",
         "tlp.py",
     ]
-    for name in ("__init__.py", "log_pipeline.py", "ocsf.py", "sidecar.py"):
+    for name in ("__init__.py", "become_env.py", "log_pipeline.py", "ocsf.py", "sidecar.py"):
         src = MODULE / "roles" / "vector" / "files" / "hnx_modules" / "vector" / name
         assert (data / "code" / "hnx_modules" / "vector" / name).read_bytes() == src.read_bytes()
     # the tables are the rendered files, and the routes are the configuration's
@@ -160,6 +161,8 @@ def test_main_renders_the_project_and_everything_the_sidecar_runs(first):
         "except": ["detection_finding"],
     }
     assert enrich["detection_ids"] == {"5712": "det:ssh-auth-failure-burst"}
+    named = json.loads((data / "tables" / "endpoints.json").read_text())
+    assert named == {"schema": "hnx-vector.endpoints/v1", "names": {}}
     # ownership: the containers' user owns what it writes, root's files are group readable only
     assert oct((data / "state").stat().st_mode & 0o777) == "0o700"
     assert oct((data / "run").stat().st_mode & 0o777) == "0o700"
@@ -182,6 +185,9 @@ def _first_main_refuses_bad_inputs_and_credentials(tmp_path, over, env):
         ({"vector_image": "docker.io/timberio/vector:latest"}, {}),
         ({"vector_sidecar_image": "docker.io/library/python:3"}, {}),
         ({"ansible_host": "0.0.0.0"}, {}),
+        ({"vector_endpoint_names": ["a-list"]}, {}),
+        ({"vector_endpoint_names": {GUEST + "/32": "host-a"}}, {}),
+        ({"vector_endpoint_names": {GUEST: "two words"}}, {}),
         ({"ansible_host": "pipeline.example.internal"}, {}),
         ({"vector_siem_syslog_port": 514}, {}),  # the manager's input is not the listener's port
         ({"vector_siem_syslog_protocol": "icmp"}, {}),
@@ -216,6 +222,26 @@ def test_main_refuses_bad_inputs_and_credentials(first, over, env):
     assert not (tmp_path / "app" / "docker-compose.yml").exists()
     assert not (tmp_path / "data" / "tls" / "key.pem").exists()
     assert KEY_ID not in r.stdout and SIGNING not in r.stdout
+
+
+def _first_main_writes_the_endpoint_names(tmp_path):
+    v = vector_vars(tmp_path, vector_endpoint_names={GUEST: "log-host.example.test"})
+    return {"role": ROLE, "tasks_from": "main", "extra_vars": v, "env": SECRETS, "setup": {"v": v}}
+
+
+@first_run(_first_main_writes_the_endpoint_names)
+def test_main_writes_the_endpoint_names_the_sidecar_loads(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    named = json.loads((tmp_path / "data" / "tables" / "endpoints.json").read_text())
+    assert named["names"] == {GUEST: "log-host.example.test"}
+
+
+def test_a_changed_endpoint_names_file_restarts_the_sidecar():
+    tasks = yaml.safe_load((MODULE / "roles/vector/tasks/main.yml").read_text())
+    [restart] = [t for t in tasks if t["name"].startswith("Restart the sidecar")]
+    assert "vector_endpoint_names_written.changed" in restart["when"]
+    assert restart["ansible.builtin.command"]["argv"][-1] == "sidecar"
 
 
 def _first_a_table_of_the_wrong_schema_is_refused_before_anything_is_written(tmp_path):
@@ -398,3 +424,34 @@ def test_the_timer_is_wired_to_the_textfile_dir_and_off_when_it_is_empty():
     d = yaml.safe_load((role / "defaults/main.yml").read_text())
     assert d["vector_textfile_dir"].startswith("/")
     assert "vector_textfile_dir" in (role / "tasks/validate.yml").read_text()
+
+
+def test_check_mode_shows_the_configuration_change_writes_nothing_and_reaches_the_end(tmp_path):
+    """--check wrote no candidate, so copying it failed every check run of the module."""
+    v = vector_vars(tmp_path)
+    first = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert first.returncode == 0, first.stdout + first.stderr
+    config = tmp_path / "data" / "config" / "vector.yaml"
+    before = config.read_bytes()
+    r = run_role(
+        tmp_path,
+        ROLE,
+        "main",
+        {**v, "vector_s3_region": "region-b"},
+        env={**SECRETS, "ANSIBLE_DIFF_ALWAYS": "1"},
+        check=True,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "failed=0" in r.stdout
+    assert re.search(r"^\+.*region-b", r.stdout, re.M), r.stdout  # the difference to the live file
+    assert re.search(r"^-.*region-a", r.stdout, re.M), r.stdout
+    assert config.read_bytes() == before
+    assert not config.with_name("vector.yaml.candidate").exists()
+    for secret in (KEY_ID, SIGNING, PEM_KEY):
+        assert secret not in r.stdout
+
+
+def test_check_mode_passes_where_nothing_is_installed_yet(tmp_path):
+    r = run_role(tmp_path, ROLE, "main", vector_vars(tmp_path), env=SECRETS, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (tmp_path / "data").exists()

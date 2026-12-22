@@ -26,6 +26,7 @@
       {%- set extra = {'path': f.path, 'exclude': f.exclude | default([])} -%}
       {%- if f.pre_exec is defined -%}{%- set extra = extra | combine({'pre_exec': f.pre_exec}) -%}{%- endif -%}
       {%- if f.stop_service | default(false) -%}{%- set extra = extra | combine({'stop_service': true}) -%}{%- endif -%}
+      {%- if f.newest | default(false) -%}{%- set extra = extra | combine({'newest': true}) -%}{%- endif -%}
       {%- endif -%}
       {%- set _ = out.append(base | combine(extra)) -%}
       {%- endfor -%}
@@ -81,7 +82,8 @@
       - compose_app_export_files | selectattr('kind', 'eq', 'tree') | selectattr('pre_exec', 'defined') | map(attribute='pre_exec.argv') | map('length') | reject('gt', 0) | list | length == 0
       - compose_app_export_files | selectattr('kind', 'eq', 'sqlite') | selectattr('pre_exec', 'defined') | list | length == 0
       - compose_app_export_files | selectattr('kind', 'eq', 'sqlite') | selectattr('stop_service', 'defined') | list | length == 0
-    fail_msg: "compose_app_export_files: each entry has a unique name, a kind (sqlite with a glob, tree with a path) and a name no service of the spec uses; a tree's pre_exec is {service, argv: [str, ...]} and stop_service is a bool; a sqlite entry has neither"
+      - compose_app_export_files | selectattr('kind', 'eq', 'sqlite') | selectattr('newest', 'defined') | list | length == 0
+    fail_msg: "compose_app_export_files: each entry has a unique name, a kind (sqlite with a glob, tree with a path) and a name no service of the spec uses; a tree's pre_exec is {service, argv: [str, ...]} and stop_service and newest are bools; a sqlite entry has none of them"
 
 - name: Remove the timer an application with no database no longer wants
   when: compose_app_export_jobs | length == 0

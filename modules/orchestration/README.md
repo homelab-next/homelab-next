@@ -79,7 +79,7 @@ control host). Everything else has a default; the ones that size the service:
 | `orchestration_tasks_max`, `orchestration_memory_max` | the unit's bounds over the controller **and every session together** |
 | `orchestration_runner_argv` (+ `_usage_args`, `_toolsets_args`, `_exit_classes`, `_env_allowlist`) | the exec runner's command; **the default is the smoke session**, a real agent's command is the site's |
 | `orchestration_runner_dispatch`, `orchestration_job_units` | the exec runner's command is the dispatcher, which runs each agent's session as its module's job unit ("Module job units" below) |
-| `orchestration_agent_probe`, `_probe_systemd_run`, `_probe_python` | health's post-deploy probe of the run units (default on; the host's `systemd-run` and `python3`): a transient unit under the installed template's own `IPAddressDeny=`/`IPAddressAllow=` and syscall properties asks the gateway's `/healthz`, so a unit that cannot reach the gateway is a failed health check, not an empty journal (LL-703) |
+| `orchestration_agent_probe`, `_probe_systemd_run`, `_probe_python` | health's post-deploy probe of the run units (default on; the host's `systemd-run` and `python3`): a transient unit under the installed template's own `IPAddressDeny=`/`IPAddressAllow=` and syscall properties asks the gateway's `/healthz`, so a unit that cannot reach the gateway is a failed health check, not an empty journal (LL-703). Each profile's granted network MCP servers are then asked from a unit that also runs as the template's `User=`, which is how those servers know the caller (LL-705) |
 | `orchestration_runner_kind`, `orchestration_agent_profiles`, `orchestration_agent_body` | `profile`: one controller runs the job units on the exec runner and the listed agent profiles on the agent runner's unit launcher ("Agent profiles" below) |
 
 ## Module job units: a job that runs as its module's own unit
@@ -428,6 +428,10 @@ the replaced store, with its `-wal` and `-shm`, is moved aside whole as
 a kept store; delete it yourself when you no longer need it), then the copy is renamed into place, 0600), and starts the unit again whatever happened. On start the controller
 reconciles: a job that was `running` becomes `failed` (never run a second time), `admitted` becomes
 `queued`. The export holds task text and answers: it is owner-only, like the database.
+
+`orchestration_db_dump: true` copies `controller.db` every night (`orchestration_db_dump_calendar`, 08:10 UTC) with SQLite's online
+backup while the module runs: `integrity_check` on the copy, one previous copy, mode 0600, lowest CPU and
+I/O priority, into `<export>/db/`, with its own last-run record. Off by default.
 
 ## Upgrade
 

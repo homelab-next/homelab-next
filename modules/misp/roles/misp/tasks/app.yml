@@ -42,6 +42,8 @@
               start_period: 10s
           db:
             image: "{{ misp_db_repository }}"
+            # the default 10 s kills MariaDB while it still writes out its buffer pool: crash recovery
+            stop_grace_period: 600s
             tag: "{{ misp_db_tag }}"
             digest: "{{ misp_db_digest }}"
             command:

@@ -42,7 +42,11 @@ takes a product-consistent snapshot of its own (e.g. the object store's ``meta s
 subsequent tar then copies.  ``stop_service: true`` runs ``docker compose stop`` before the tar and
 ``docker compose up -d`` after it (in a ``try/finally``, so a failed tar still restarts the
 service), for a product whose repositories are a live database no snapshot command captures
-(the dataflow engine's state).  Either needs ``compose_file`` in the manifest."""
+(the dataflow engine's state).  Either needs ``compose_file`` in the manifest.
+
+``newest: true`` on a tree job says ``path`` holds one folder per snapshot the product itself writes (named so
+that they sort by age): only the last one is archived, taken after ``pre_exec``, and the older ones and
+whatever lies beside them are left out."""
 
 import argparse
 import contextlib
@@ -237,6 +241,8 @@ def load_manifest(path):
                     )
             if job.get("stop_service") not in (None, False, True):
                 raise Refused(f"job {name!r}: stop_service is a bool")
+            if job.get("newest") not in (None, False, True):
+                raise Refused(f"job {name!r}: newest is a bool")
             if job.get("stop_service") and "compose_file" not in doc:
                 raise Refused(
                     f"manifest lacks 'compose_file' for tree job {name!r} with stop_service"
@@ -363,8 +369,6 @@ def compose_project(doc, action):
 def tree_job(job, out, doc, info):
     root, exclude = job["path"].rstrip("/"), job.get("exclude", [])
     pre_exec, stop_service = job.get("pre_exec"), bool(job.get("stop_service"))
-    if not os.path.isdir(root):
-        raise RuntimeError(f"{job['service']}: {root} is not a directory")
 
     def keep(info):
         rel = info.name.split("/", 1)[1] if "/" in info.name else ""
@@ -381,9 +385,18 @@ def tree_job(job, out, doc, info):
         os.unlink(tmp)
 
     def _tar_it():
+        if not os.path.isdir(root):  # after pre_exec: a product's first snapshot makes the folder
+            raise RuntimeError(f"{job['service']}: {root} is not a directory")
+        src = root
+        if job.get("newest"):  # looked up now: pre_exec has just written the one wanted
+            with os.scandir(root) as entries:
+                folders = sorted(e.path for e in entries if e.is_dir(follow_symlinks=False))
+            if not folders:
+                raise RuntimeError(f"{job['service']}: {root} holds no snapshot folder")
+            src = folders[-1]
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as tar:
-            tar.add(root, arcname="tree", filter=keep)
+            tar.add(src, arcname="tree", filter=keep)
 
     if stop_service:
         # the service MUST be brought back whatever happens, so the tar sits in try/finally
@@ -655,7 +668,13 @@ def main(argv=None):
                 failed.append(job["service"])
                 print(f"hnx-export-run: {job['service']}: FAILED: {exc}", file=sys.stderr)
                 continue
-            publish(export_fd, stage, job["service"])
+            try:
+                publish(export_fd, stage, job["service"])
+            except OSError as exc:
+                # a full or read-only target: the last good dump stays where it is
+                failed.append(job["service"])
+                print(f"hnx-export-run: {job['service']}: FAILED: {exc}", file=sys.stderr)
+                continue
             results[job["service"]] = {"engine": job["engine"], "files": files, "dumps": dumps}
             print(f"hnx-export-run: {job['service']}: {len(files)} dump(s) verified")
         if results:

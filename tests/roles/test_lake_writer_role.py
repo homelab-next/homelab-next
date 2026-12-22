@@ -144,6 +144,7 @@ def test_main_installs_the_writer_with_no_secret_in_any_world_readable_file(tmp_
         "agent_audit.v1.json",
         "compliance_finding.v1.json",
         "file_activity.v1.json",
+        "github_audit.v1.json",
         "http_activity.v1.json",
         "process_activity.v1.json",
         "raw_archive.v1.json",

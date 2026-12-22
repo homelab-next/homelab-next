@@ -38,7 +38,7 @@ from datetime import datetime, timedelta, timezone
 
 _UTC = timezone(timedelta(0))  # the product's own Python is 3.10: no UTC alias
 TYPE = "homelabnext.alert.created"
-SCHEMA = "https://schemas.example.internal/homelabnext/events/alert.created/1.3"
+SCHEMA = "https://schemas.example.internal/homelabnext/events/alert.created/1.4"
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUTBOX = os.environ.get("HNX_ALERT_OUTBOX", "/var/ossec/logs/hnx-alert-outbox")
 OUTBOX_MAX = 500
@@ -114,6 +114,24 @@ def entities(alert: dict) -> list[dict]:
     return out[:50]
 
 
+def origin(alert: dict) -> dict:
+    """Where the record is in the source, so a person can find it again: rule number, level and, for a
+    Windows event, the account (its entities carry none).  Shown to people, never used to route or
+    deduplicate.  No command line and no log text."""
+    rule = alert.get("rule") or {}
+    out: dict = {}
+    rid = re.sub(r"[^A-Za-z0-9._-]", "-", str(rule.get("id", "")))[:32]
+    if rid:
+        out["rule"] = rid
+    level = str(rule.get("level", ""))
+    if re.fullmatch(r"\d{1,2}", level) and int(level) <= 20:
+        out["level"] = int(level)
+    account = _dig(alert, ("data", "win", "eventdata", "user"))
+    if account:
+        out["account"] = account[:256]
+    return out
+
+
 def build(alert: dict, cfg: dict) -> dict:
     rule = alert.get("rule") or {}
     rid = str(rule.get("id", ""))
@@ -131,6 +149,9 @@ def build(alert: dict, cfg: dict) -> dict:
         "severity_id": SEVERITY_ID[sev],
         "observed_at": _timestamp(alert.get("timestamp")),
     }
+    where = origin(alert)
+    if where:
+        data["origin"] = where
     ents = entities(alert)
     if ents:
         data["entities"] = ents

@@ -83,7 +83,7 @@ def test_a_stored_indicator_is_found_with_window_lag_and_the_retro_labels(tmp_pa
 
 
 def test_every_kind_is_found_in_its_tables(tmp_path):
-    ip, url = addr(8, 8, 8, 8), "https://bad.example.com/x"
+    ip, url = addr(93, 184, 216, 34), "https://bad.example.com/x"
     s, eng, intel = job(
         tmp_path, [("ip-dst", ip), ("sha256", SHA), ("url", url), ("hostname", "bad.example.com")]
     )
@@ -99,6 +99,20 @@ def test_every_kind_is_found_in_its_tables(tmp_path):
         ("url", "http_activity", "url"),
         ("domain", "http_activity", "host_name"),
     }
+
+
+def test_a_url_is_found_in_a_row_that_holds_only_the_path(tmp_path):
+    both = ["http://bad.example.com/x?a=1", "https://bad.example.com/x?a=1"]
+    s, eng, intel = job(tmp_path, [("url", u) for u in both])
+    when = NOW - timedelta(days=2)
+    eng.http(when, "/x?a=1", "bad.example.com")
+    eng.http(when, "/x?a=1", "good.example.com")  # the same path on another host is not a hit
+    eng.http(when, "/x", "bad.example.com")
+    go(s, eng, intel)
+    rows = eng.rows("sighting")
+    assert sorted(r["value"] for r in rows) == both  # the sensor's row carries no scheme
+    assert {r["events"] for r in rows} == {1}
+    assert len({r["sighting_id"] for r in rows}) == 2
 
 
 def test_events_in_two_spans_are_one_sighting(tmp_path):

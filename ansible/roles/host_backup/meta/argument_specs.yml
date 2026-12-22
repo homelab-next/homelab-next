@@ -85,6 +85,14 @@ argument_specs:
         type: int
         description: "The health hook fails when the last run is older than this."
         default: 36
+      host_backup_nice: &nice
+        type: int
+        description: "The nice level of the scheduled run (0 to 19)."
+        default: 10
+      host_backup_cpu_weight: &weight
+        type: int
+        description: "The unit's CPUWeight (1 to 10000); 0 leaves it unset (systemd's 100)."
+        default: 0
       host_backup_systemctl_cli: &sctl
         type: str
         description: "The systemctl command."
@@ -120,6 +128,8 @@ argument_specs:
       host_backup_secret_env: *senv
       host_backup_env_file: *env
       host_backup_schedule: *sched
+      host_backup_nice: *nice
+      host_backup_cpu_weight: *weight
       host_backup_systemctl_cli: *sctl
       host_backup_unit_dir: *units
       host_backup_state_dir: *state

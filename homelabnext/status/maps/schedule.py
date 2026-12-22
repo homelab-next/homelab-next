@@ -97,6 +97,7 @@ def _role_vars(owner_dir: Path) -> dict[str, Any]:
 
 #: the shared last-run writer (role last_run) every timer's service runs on start and on stop
 WRITER = "/usr/local/libexec/homelabnext/hnx-last-run"
+_JOB_SUFFIX = re.compile(r"\{\{\w+_job_suffix\}\}\Z")
 _WRITER_LINES = (("start", "ExecStartPre"), ("finish", "ExecStopPost"))
 
 
@@ -145,6 +146,10 @@ def record_problems(
             )
         rest = argv[2:]
         opts = {rest[i]: rest[i + 1] for i in range(0, len(rest) - 1, 2)}  # --flag value pairs
+        # a role that several applications of one host include gives each its own record: the job id
+        # plus a suffix variable (compose_app_export_job_suffix, empty unless the includer sets it)
+        if "--job" in opts:
+            opts["--job"] = _JOB_SUFFIX.sub("", opts["--job"])
         for opt, value in want.items():
             if value is not None and opts.get(opt) != value:
                 out.append(

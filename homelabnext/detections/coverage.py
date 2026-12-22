@@ -90,7 +90,7 @@ def _count(rules: list[Rule], run: RunReport, refused: dict[str, str]) -> dict[s
 
 def _backend(rules: list[Rule], b: BackendRun) -> dict[str, Any]:
     refused = {d: f"not expressible in {b.backend}: {why}" for d, why in b.not_expressible.items()}
-    c = _count(rules, b.report, refused)
+    c = _count(rules, b.report, {**b.stored_failed, **refused})
     mf = [r for rr in b.report.rules for r in rr.of("must_fire")]
     return {
         "counted_from": "the same fixtures, run through the backend's compiled rules",

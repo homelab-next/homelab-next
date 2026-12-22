@@ -44,19 +44,26 @@ def test_the_ddl_matches_the_golden_files(name):
     _golden(f"{name}.v1.engine.sql", engine_ddl(sch, catalog="lake", schema_name="retro"))
 
 
-def test_the_three_tables_are_pinned():
+def test_the_tables_are_pinned():
     assert (
-        set(tables.TABLES) == set(tables.TABLE_VERSIONS) == {"indicator", "sighting", "self_test"}
+        set(tables.TABLES)
+        == set(tables.TABLE_VERSIONS)
+        == {"indicator", "sighting", "self_test", "ingress_pair", "ingress_new", "rare_domain"}
     )
 
 
 def test_ddl_creates_the_namespace_then_the_tables_and_nothing_else():
     out = tables.ddl(WRITE)
     assert out[0] == f'CREATE SCHEMA IF NOT EXISTS "{WRITE}"."retro"'
-    assert len(out) == 4
+    assert len(out) == 1 + len(tables.TABLES)
     for sql, name in zip(out[1:], tables.TABLES, strict=True):
         assert sql.startswith(f'CREATE TABLE IF NOT EXISTS "{WRITE}"."retro"."{name}"')
         assert not re.search(r"\b(DROP|ALTER|DELETE|INSERT)\b", sql)
+
+
+def test_only_a_derived_table_is_replaced():
+    with pytest.raises(RetroError):
+        tables.delete_range_sql("sighting", catalog=WRITE)
 
 
 def test_every_write_statement_names_the_retro_namespace_only():

@@ -14,7 +14,8 @@
     name: "{{ lab_checks_reader_user }}"
     group: "{{ lab_checks_reader_user }}"
     groups: "{{ [lab_checks_reader_ssh_group] if lab_checks_reader_ssh_group != '' else omit }}"
-    append: true
+    # append without groups fails the task, so both follow the same condition
+    append: "{{ lab_checks_reader_ssh_group != '' }}"
     system: true
     shell: /bin/sh
     home: "{{ lab_checks_reader_home }}"

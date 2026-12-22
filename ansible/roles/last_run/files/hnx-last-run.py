@@ -17,7 +17,9 @@
 #     - timer:compose_app/export
 #     - timer:context/reindex
 #     - timer:drift_check/hnx-drift-check
+#     - timer:garage/hnx-garage-scrub-metrics
 #     - timer:ghidra/hnx-ghidra-analyze
+#     - timer:github_audit/github-audit
 #     - timer:gpu_watchdog/hnx-gpu-watchdog
 #     - timer:hardware_metrics/hnx-hardware-metrics
 #     - timer:honeypot/lake
@@ -61,6 +63,7 @@
 #     - timer:vulnerability_scanner/feeds
 #     - timer:vulnerability_scanner/scan
 #     - timer:wazuh/hnx-wazuh-liveness
+#     - timer:wazuh/hnx-wazuh-software
 #   inputs: the job's id, unit, schedule and record directory (arguments); systemd's SERVICE_RESULT, EXIT_CODE and EXIT_STATUS (finish)
 #   outputs: <dir>/<job id as a file name>.json, mode 0640, group-readable by --group
 #   installs_to: /usr/local/libexec/homelabnext/hnx-last-run

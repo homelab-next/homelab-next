@@ -276,6 +276,11 @@ def main(argv=None) -> int:
         previous=previous,
         skip=skip,
     )
+    if ns.module:
+        # a scheduled per-module document says when it ran and until when it counts, so a reader
+        # (the hub) shows a runner that stopped as not measured instead of its last green
+        name = modsel.cadence_name(ns.cadence) if " " in ns.cadence else ns.cadence
+        doc.update(modsel.validity(name))
     out.parent.mkdir(parents=True, exist_ok=True)
     _write_atomic(out, json.dumps(doc, indent=2, sort_keys=True) + "\n")
     for i, x in sorted(doc["results"].items()):
@@ -290,6 +295,7 @@ def main(argv=None) -> int:
             pager(sender, ceiling),
             baseline=ns.baseline,
             statements=statements,
+            seat={c["id"] for c in criteria if c.get("route") == "seat"},
             standing_after_s=None
             if ns.standing_after_h is None
             else int(ns.standing_after_h * 3600),

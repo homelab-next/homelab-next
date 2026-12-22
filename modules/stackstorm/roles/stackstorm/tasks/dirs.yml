@@ -25,8 +25,11 @@
     - {path: "{{ stackstorm_data_root }}/state", owner: "{{ stackstorm_uid | int }}", group: "{{ stackstorm_gid | int }}", mode: "0700"}
     - {path: "{{ stackstorm_data_root }}/dist", owner: "{{ stackstorm_owner }}", group: "{{ stackstorm_gid | int }}", mode: "0750"}
     - {path: "{{ stackstorm_data_root }}/pack-releases", owner: "{{ stackstorm_owner }}", group: "{{ stackstorm_gid | int }}", mode: "0750"}
-    - {path: "{{ stackstorm_data_root }}/export", owner: "{{ stackstorm_owner }}", group: "{{ stackstorm_group }}", mode: "0700"}
+    # mongo's group may pass through (not list): its container user has no capability to cross a root-only folder to reach
+    # its own export/mongo and export/nightly below (/export in the container).
+    - {path: "{{ stackstorm_data_root }}/export", owner: "{{ stackstorm_owner }}", group: "{{ stackstorm_mongo_gid | int }}", mode: "0710"}
     - {path: "{{ stackstorm_data_root }}/export/mongo", owner: "{{ stackstorm_mongo_uid | int }}", group: "{{ stackstorm_mongo_gid | int }}", mode: "0700"}
+    - {path: "{{ stackstorm_data_root }}/export/nightly", owner: "{{ stackstorm_mongo_uid | int }}", group: "{{ stackstorm_mongo_gid | int }}", mode: "0700"}
   loop_control:
     label: "{{ item.path }}"
   tags: [backup, export, restore]

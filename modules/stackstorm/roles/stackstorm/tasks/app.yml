@@ -78,6 +78,27 @@
       compose_app_start: "{{ stackstorm_start }}"
       compose_app_validate_with_docker: "{{ stackstorm_validate_with_docker }}"
       compose_app_network_subnet: "{{ stackstorm_network_subnet }}"
+      # the scheduled copy (compose_app_export_timer): compose_app dumps PostgreSQL and MariaDB by itself, MongoDB it does
+      # not, so mongodump runs in the database's container first and the job archives what it wrote. Its own folder, never
+      # export/mongo: that one holds the export the upgrade and restore hooks rely on, which a nightly run must not replace.
+      compose_app_export_files:
+        - name: st2-database
+          kind: tree
+          path: "{{ stackstorm_data_root }}/export/nightly"
+          exclude: ["*.partial"]
+          pre_exec:
+            service: mongo
+            argv:
+              - sh
+              - -c
+              - |
+                set -eu
+                umask 077
+                trap 'rm -f /tmp/nightly.cfg {{ stackstorm_c_export }}/nightly/st2.archive.gz.partial' EXIT
+                printf 'password: "%s"\n' "$MONGO_INITDB_ROOT_PASSWORD" > /tmp/nightly.cfg
+                mongodump --quiet --config=/tmp/nightly.cfg --db=st2 --username=root --authenticationDatabase=admin --gzip --archive={{ stackstorm_c_export }}/nightly/st2.archive.gz.partial
+                test "$(stat -c %s {{ stackstorm_c_export }}/nightly/st2.archive.gz.partial)" -gt 512
+                mv -f {{ stackstorm_c_export }}/nightly/st2.archive.gz.partial {{ stackstorm_c_export }}/nightly/st2.archive.gz
       compose_app_bind_extra: >-
         {{ ([{'path': stackstorm_broker_socket_dir,
               'reason': 'the broker socket the link keeps up, mounted so the action runner can reach the broker'}]
@@ -87,6 +108,8 @@
         services:
           mongo:
             image: "{{ stackstorm_mongo_image.split('@')[0].rsplit(':', 1)[0] }}"
+            # 10 s can kill MongoDB during its final checkpoint: it then replays its journal at the next start
+            stop_grace_period: 120s
             tag: "{{ stackstorm_mongo_image.split('@')[0].rsplit(':', 1)[1] }}"
             digest: "{{ stackstorm_mongo_image.split('@')[1] }}"
             command: [mongod, --bind_ip_all, --auth, --wiredTigerCacheSizeGB, "{{ stackstorm_mongo_cache_gb }}"]
@@ -104,6 +127,9 @@
               start_period: 40s
           rabbitmq:
             image: "{{ stackstorm_rabbitmq_image.split('@')[0].rsplit(':', 1)[0] }}"
+            # 10 s can kill the broker while it still writes its queues and indexes out: a long recovery, or lost
+            # messages, at the next start
+            stop_grace_period: 120s
             tag: "{{ stackstorm_rabbitmq_image.split('@')[0].rsplit(':', 1)[1] }}"
             digest: "{{ stackstorm_rabbitmq_image.split('@')[1] }}"
             user: "{{ stackstorm_rabbitmq_uid | int }}:{{ stackstorm_rabbitmq_gid | int }}"

@@ -95,6 +95,13 @@ that carries `no_log: true`:
 variable) or `<hnx_secrets_dir>/<name>`, and fails on a missing or empty secret. A role's
 default may be a reference (`secret:<name>`), never a value.
 
+A task may hand a secret to its command in `environment:`. Ansible's own sudo plugin writes such
+values on the command line, which sudo logs on the target, `no_log` or not, so `ansible.cfg` uses
+`become_method = hnx_sudo` (`ansible/plugins/become/hnx_sudo.py`), which gives them to sudo as its
+environment. A private overlay's `ansible.cfg` does the same with the checkout's plugin. Never give
+a secret a variable name that sudo sets or removes itself (`PATH`, `LD_*`, `PYTHONPATH`; the
+plugin's `STAYS` has them all): those stay on the logged command line.
+
 A role that writes guests' addresses into a product's configuration holds them to the guest
 model's own rules with `ansible/plugins/filter/hnx_address.py`:
 
@@ -181,7 +188,8 @@ first on a `compose_app` module's host.
   set it).
 * `healthcheck.test` is mandatory for every service; `depends_on` entries must
   name services in the spec and render as `condition: service_healthy`.
-* Logging is bounded (`json-file`, size and file count), restart policy defaults to
+* Logging is bounded (`json-file`, size and file count; a service that sets `log_driver: journald`
+  is bounded by the host journal's limits instead), restart policy defaults to
   `unless-stopped`, ports and secrets are never defaulted.
 * Only the documented service keys are accepted, and every scalar is rendered
   JSON-quoted, so no value can add YAML of its own. The tag must match
@@ -195,6 +203,9 @@ first on a `compose_app` module's host.
   the host, which does not resolve by name inside an image), never 0. A GPU container still gets
   `cap_drop: [ALL]` and `no-new-privileges`.
 * `ulimits` is optional and accepts only `memlock` (`-1` for unlimited, or a number of bytes; soft and hard are the same), for a model server that pins RAM for its GPU. Output is byte-identical without it.
+* `stop_grace_period` is optional: how long a stop or a recreate waits before the runtime kills the
+  service (`600s`, `10m`, `1h`; the runtime's default is 10 s). Set it on a database. Output is
+  byte-identical without it.
 * `tmpfs` is a list of RAM-backed mounts, `[{target, size_bytes, mode, uid, gid, exec}]`, rendered in the compose
   long syntax (`type: tmpfs`, `tmpfs: {size, mode}`) after the service's `volumes`. `target` is an
   absolute, canonical container path (not `/`) that equals, lies inside or contains no other mount

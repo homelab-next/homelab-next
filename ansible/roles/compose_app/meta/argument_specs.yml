@@ -6,7 +6,8 @@ argument_specs:
     - 'Typed application spec. services: mapping of service name to {image (repository, no tag), tag (not
       ''latest''), digest (sha256:<64 hex>), healthcheck {test: list, interval, timeout, retries, start_period}
       (required), optional command, entrypoint (a list of words), user, env_file, environment, ports (host_ip:host_port:container_port),
-      volumes, depends_on, restart, cap_add, read_only, mem_limit, privileged, devices (DRM render nodes, CDI GPU names or /dev/net/tun), network_mode (service:<another service>), ipv4_address (an address of compose_app_network_subnet), hostname (one lower-case label instead of the container id), init,
+      volumes, depends_on, restart, cap_add, read_only, mem_limit, privileged, devices (DRM render nodes, CDI GPU names or /dev/net/tun), network_mode (service:<another service>), ipv4_address (an address of compose_app_network_subnet), hostname (one lower-case label instead of the container id), init, stop_grace_period (a duration with its unit: 600s, 10m, 1h),
+      log_driver (json-file, the default, or journald: the lines go to the host journal under the identifier <project>-<service>),
       group_add (group numbers), ulimits ({memlock: -1 or bytes}, the only limit accepted), tmpfs (list of {target, size_bytes, mode, uid, gid, exec}, RAM-backed mounts, uid and gid only the own user of the service, /run only with them)}. No other key is accepted.'
     - Every service gets security_opt no-new-privileges and cap_drop ALL. Secrets go in
       compose_app_secret_env, never in environment. Privileged containers, docker socket mounts and
@@ -197,8 +198,9 @@ argument_specs:
           project's container first (a product's own snapshot command, such as the object store's
           `meta snapshot`), or stop_service: true to stop the compose project before the tar and
           start it again after (for a product whose repositories are a live database no snapshot
-          command captures). Either needs the compose spec. A glob that matches nothing is a
-          failed run.
+          command captures). Either needs the compose spec. newest: true on a tree says path holds one
+          folder per snapshot (named so they sort by age) and only the last one is archived. A glob that
+          matches nothing is a failed run.
         default: []
       compose_app_export_calendar:
         type: str
@@ -212,6 +214,16 @@ argument_specs:
         type: path
         description: Where the role writes the dump script's manifest (the jobs, the export directory).
         default: "{{ compose_app_dir }}/export-manifest.json"
+      compose_app_export_job_suffix:
+        type: str
+        description: >-
+          Appended to the job id of the dump's last-run record, so two applications on one guest keep
+          their own record.
+        default: ""
+      compose_app_export_low_priority:
+        type: bool
+        description: The dump runs at nice 19, idle I/O class and CPU weight 1.
+        default: false
       compose_app_export_last_run_dir:
         type: path
         description: The directory of the timer's last-run record (role last_run).

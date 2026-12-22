@@ -201,6 +201,7 @@ Each is a deliberately broken fake (`hnx conform run events --target broken:<mut
 | `dlq-drops-messages` | `dlq-after-max-deliver` | exhausted messages vanish instead of being dead-lettered |
 | `double-settle` | `settle-twice-is-noop` | a delivery can be settled more than once |
 | `loses-unsettled-on-restart` | `unsettled-redelivered-on-reopen` | a message fetched but not settled is lost when the consumer restarts |
+| `nack-discards` | `nack-redelivers-with-attempt-count` | a nacked message is dropped: no redelivery and no dead letter |
 | `new-consumer-replays-history` | `new-consumer-starts-at-creation` | a new durable consumer is handed every message published before it existed |
 | `restart-at-tail` | `durable-resumes-after-reopen` | reopening a durable consumer skips everything not yet delivered |
 | `settled-nack-requeues` | `settle-twice-is-noop` | a nack of a delivery no longer in flight requeues the message unless already queued |

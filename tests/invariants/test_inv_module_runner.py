@@ -4,17 +4,21 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
 from homelabnext.generators import fleet_units
 from homelabnext.invariants import modules as mods
+from homelabnext.invariants import runner
 from homelabnext.invariants.__main__ import main
 from homelabnext.registers.schema import RegisterError, validate_invariants
-from homelabnext.status.mapping import apply_mapping
+from homelabnext.status.mapping import MappingError, apply_mapping
+from homelabnext.status.model import parse_iso
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -208,6 +212,36 @@ def test_the_results_file_is_what_the_hubs_invariants_results_mapper_reads(regis
     assert by["demo/up"].link == "inv:demo/up"
 
 
+def test_an_expired_results_document_is_not_measured_never_green(register, tmp_path):
+    out = tmp_path / "r.json"
+    main(["run", str(register), "--module", "demo", "--cadence", "hourly", "--no-notify",
+          "--out", str(out)])  # fmt: skip
+    doc = json.loads(out.read_text())
+    ran = parse_iso(doc["generated_at"])
+    assert parse_iso(doc["valid_until"]) - ran == 5400
+    builtin = {"builtin": "invariants-results"}
+    live = {d.item: d for d in apply_mapping(doc, builtin, now=ran + 5399, fallback_item="x")}
+    assert live["demo/up"].state == "ok" and doc["generated_at"] in live["demo/up"].summary
+    old = apply_mapping(doc, builtin, now=ran + 5400, fallback_item="x")
+    assert [d.state for d in old] == ["unknown", "unknown"]
+    assert all(d.summary.startswith("not measured: the last run was ") for d in old)
+
+
+def test_a_results_document_with_an_unreadable_valid_until_is_refused():
+    doc = {"schema": "homelabnext.invariants.results/1", "results": {}, "valid_until": "soon"}
+    with pytest.raises(MappingError):
+        apply_mapping(doc, {"builtin": "invariants-results"}, now=0.0, fallback_item="x")
+
+
+@pytest.mark.parametrize(
+    ("name", "seconds"),
+    [("hourly", 5400), ("daily", 93600), ("every-5m", 2100), ("every-6h", 23400)],
+)
+def test_validity_is_one_period_and_a_grace(name, seconds):
+    got = mods.validity(name, dt.datetime(2026, 1, 1, tzinfo=dt.UTC))
+    assert parse_iso(got["valid_until"]) - parse_iso(got["generated_at"]) == seconds
+
+
 def test_a_selection_with_no_criterion_is_a_usage_failure_not_an_empty_pass(
     register, tmp_path, capsys
 ):
@@ -254,7 +288,17 @@ def test_two_cadences_never_overwrite_each_other_or_diff_across_each_other(regis
     assert set(json.loads((tmp_path / "state.daily.json").read_text())) == {"demo/daily"}
 
 
-def test_an_unchanged_rerun_keeps_checked_at(register, tmp_path):
+def test_an_unchanged_rerun_keeps_checked_at(register, tmp_path, monkeypatch):
+    now = dt.datetime(2026, 1, 1, 12, tzinfo=dt.UTC)
+
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    clock_dt = SimpleNamespace(datetime=Clock, UTC=dt.UTC, timedelta=dt.timedelta)
+    monkeypatch.setattr(runner, "dt", clock_dt)
+    monkeypatch.setattr(mods, "dt", clock_dt)
     out = tmp_path / "d.json"
     args = [
         "run",
@@ -268,9 +312,15 @@ def test_an_unchanged_rerun_keeps_checked_at(register, tmp_path):
         "--no-notify",
     ]
     main(args)
-    first = out.read_text()
+    first = json.loads(out.read_text())
+    now += dt.timedelta(seconds=90)
     main(args)
-    assert out.read_text() == first
+    second = json.loads(out.read_text())
+    ran = "2026-01-01T12:00:00+00:00"
+    assert {i: r["checked_at"] for i, r in first["results"].items()} == {"demo/daily": ran}
+    assert {i: r["checked_at"] for i, r in second["results"].items()} == {"demo/daily": ran}
+    for key in ("generated_at", "valid_until"):
+        assert parse_iso(second[key]) - parse_iso(first[key]) == 90
 
 
 def test_assemble_reads_a_modules_manifest_and_writes_a_register_that_validates(tmp_path):

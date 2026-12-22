@@ -325,7 +325,8 @@ def test_lab_ok_passes_only_when_both_lab_jobs_passed_or_were_rightly_skipped(
     paths, affected, lab, gateway, ok
 ):
     job = JOBS["lab-ok"]
-    assert job["needs"] == ["lab-paths", "lab-in-a-box", "lab-gateway"] and job["if"] == "always()"
+    assert job["needs"] == ["lane", "lab-paths", "lab-in-a-box", "lab-gateway"]
+    assert job["if"] == "always() && needs.lane.outputs.proven != 'true'"
     (step,) = job["steps"]
     assert step["env"] == {
         "PATHS": "${{ needs.lab-paths.result }}",
