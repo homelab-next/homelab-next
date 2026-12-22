@@ -49,9 +49,15 @@ EXPECTED = frozenset(
 def spec_services(document):
     """``(name, service)`` for each literal service of every ``compose_app_spec`` in a task file."""
     if isinstance(document, dict):
-        services = (document.get("compose_app_spec") or {}) if "compose_app_spec" in document else {}
+        services = (
+            (document.get("compose_app_spec") or {}) if "compose_app_spec" in document else {}
+        )
         if isinstance(services, dict) and isinstance(services.get("services"), dict):
-            yield from ((n, s) for n, s in services["services"].items() if isinstance(s, dict) and "image" in s)
+            yield from (
+                (n, s)
+                for n, s in services["services"].items()
+                if isinstance(s, dict) and "image" in s
+            )
         for value in document.values():
             yield from spec_services(value)
     elif isinstance(document, list):
@@ -62,10 +68,14 @@ def spec_services(document):
 def image_names(expression, variables, seen=()):
     """The repository names (last path part) an image expression can resolve to."""
     names = set()
-    literal = re.fullmatch(r"(?:[\w.-]+(?::\d+)?/)*([\w.-]+)(?::[\w.-]+)?(?:@sha256:\w+)?", expression)
+    literal = re.fullmatch(
+        r"(?:[\w.-]+(?::\d+)?/)*([\w.-]+)(?::[\w.-]+)?(?:@sha256:\w+)?", expression
+    )
     if literal and "{{" not in expression:
         names.add(literal.group(1))
-    for word in re.findall(r"\b[a-z_][a-z0-9_]*\b", " ".join(re.findall(r"{{(.*?)}}", expression, re.S))):
+    for word in re.findall(
+        r"\b[a-z_][a-z0-9_]*\b", " ".join(re.findall(r"{{(.*?)}}", expression, re.S))
+    ):
         if word in variables and word not in seen and isinstance(variables[word], str):
             names |= image_names(variables[word], variables, (*seen, word))
     return names
@@ -101,21 +111,31 @@ def databases(modules=MODULES):
             if not names and (module, name) not in APPLICATION_IMAGES:
                 unresolved.append((module, name, service["image"]))
             elif names & DATABASE_IMAGES and not isinstance(service.get("volumes", []), list):
-                unresolved.append((module, name, service["volumes"]))  # volumes built by a template: cannot be judged
+                unresolved.append(
+                    (module, name, service["volumes"])
+                )  # volumes built by a template: cannot be judged
             elif names & DATABASE_IMAGES and data_volumes(service):
                 found[module, name] = service
     return found, unresolved
 
 
 def without_grace(found):
-    return sorted(key for key, service in found.items() if key not in EXEMPT and not service.get("stop_grace_period"))
+    return sorted(
+        key
+        for key, service in found.items()
+        if key not in EXEMPT and not service.get("stop_grace_period")
+    )
 
 
 def test_every_database_of_every_module_has_a_stop_grace_period():
     found, unresolved = databases()
-    assert not unresolved, f"image or volumes this test cannot read through the role's defaults and vars: {unresolved}"
+    assert not unresolved, (
+        f"image or volumes this test cannot read through the role's defaults and vars: {unresolved}"
+    )
     missing = EXPECTED - set(found)
-    assert not missing, f"the rule no longer sees {sorted(missing)}: fix the test, or drop them from EXPECTED"
+    assert not missing, (
+        f"the rule no longer sees {sorted(missing)}: fix the test, or drop them from EXPECTED"
+    )
     assert not without_grace(found), (
         f"set stop_grace_period (the runtime's 10 s kills a database while it writes out): {without_grace(found)}"
     )
@@ -151,8 +171,14 @@ DATA = "{{ x_data_root }}/pg:/var/lib/postgresql/data"
         ("{{ x_repository }}", "{{ [x_data_root ~ '/pg:/data'] }}", None, False, True),
     ],
 )  # fmt: skip
-def test_the_rule_reports_a_database_without_one(tmp_path, image, volumes, grace, reported, unreadable):
-    service = {"image": image, "volumes": volumes, **({"stop_grace_period": grace} if grace else {})}
+def test_the_rule_reports_a_database_without_one(
+    tmp_path, image, volumes, grace, reported, unreadable
+):
+    service = {
+        "image": image,
+        "volumes": volumes,
+        **({"stop_grace_period": grace} if grace else {}),
+    }
     found, unresolved = databases(module_tree(tmp_path, service))
     assert (without_grace(found) == [("x", "db")]) is reported
     assert bool(unresolved) is unreadable

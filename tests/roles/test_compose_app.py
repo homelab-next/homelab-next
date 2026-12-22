@@ -303,7 +303,9 @@ def test_a_stop_grace_period_renders_and_nothing_without_the_key(tmp_path):
     spec["services"]["web"]["stop_grace_period"] = "600s"
     r, _ = _boot(tmp_path, compose_app_spec=spec)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert '    stop_grace_period: "600s"\n' in (tmp_path / "app" / "docker-compose.yml").read_text()
+    assert (
+        '    stop_grace_period: "600s"\n' in (tmp_path / "app" / "docker-compose.yml").read_text()
+    )
     plain = tmp_path / "plain"
     plain.mkdir()
     r, _ = _boot(plain, compose_app_spec=_ulimit_spec())
@@ -311,7 +313,9 @@ def test_a_stop_grace_period_renders_and_nothing_without_the_key(tmp_path):
     assert "stop_grace_period" not in (plain / "app" / "docker-compose.yml").read_text()
 
 
-@pytest.mark.parametrize("bad", [600, "600", "0s", "-5s", "ten minutes", "1s\nprivileged: true", ["600s"]])
+@pytest.mark.parametrize(
+    "bad", [600, "600", "0s", "-5s", "ten minutes", "1s\nprivileged: true", ["600s"]]
+)
 def test_a_stop_grace_period_is_a_duration_with_its_unit(tmp_path, bad):
     spec = _ulimit_spec()
     spec["services"]["web"]["stop_grace_period"] = bad

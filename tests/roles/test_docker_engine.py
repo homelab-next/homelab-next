@@ -592,7 +592,14 @@ def test_the_engine_and_container_scopes_get_the_stop_timeout_without_a_restart(
     assert calls(tmp) == ["systemctl daemon-reload"]
 
 
-@first_run(lambda tmp: {"role": ROLE, "tasks_from": "stop_timeout", "extra_vars": stop_vars(tmp), "check": True})
+@first_run(
+    lambda tmp: {
+        "role": ROLE,
+        "tasks_from": "stop_timeout",
+        "extra_vars": stop_vars(tmp),
+        "check": True,
+    }
+)
 def test_a_dry_run_writes_no_drop_in(first):
     r, tmp = first
     assert r.returncode == 0, r.stdout + r.stderr
@@ -600,7 +607,13 @@ def test_a_dry_run_writes_no_drop_in(first):
 
 
 @pytest.mark.parametrize("bad", [89, 3601, "150s", "infinity"])
-@first_run(lambda tmp, bad: {"role": ROLE, "tasks_from": "validate", "extra_vars": base(docker_engine_stop_timeout_s=bad)})
+@first_run(
+    lambda tmp, bad: {
+        "role": ROLE,
+        "tasks_from": "validate",
+        "extra_vars": base(docker_engine_stop_timeout_s=bad),
+    }
+)
 def test_a_stop_timeout_outside_90_to_3600_seconds_is_refused(first, bad):
     r, _ = first
     assert r.returncode != 0, bad
