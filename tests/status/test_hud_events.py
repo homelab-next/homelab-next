@@ -128,17 +128,19 @@ def test_without_a_time_the_entry_the_product_lists_first_speaks():
     assert dated.summary == "dated"  # a known time goes before none
 
 
-def test_two_titles_that_make_the_same_id_stay_two_readings():
-    for a, b in (("Вход", "Сбой"), ("a b", "a, b"), ("t" * 128 + "1", "t" * 128 + "2")):
-        got = drafts(entry(a, ident=1), entry(b, ident=2))
-        assert [g.details["title"] for g in got] == [a, b]
-        assert len({g.item for g in got}) == 2 and all(len(g.item) <= 128 for g in got)
-        again = drafts(entry(b, ident=2), entry(a, ident=1))
-        assert {g.item for g in again} == {g.item for g in got}  # whatever the order
-    assert [g.item for g in drafts(entry("a b"), entry("a b"))] == ["a-b"]
+def test_two_titles_that_make_the_same_id_are_both_named_and_the_id_never_moves():
+    for a, b in (("Сбой", "Вход"), ("a b!", "a b?"), ("t" * 128 + "1", "t" * 128 + "2")):
+        (alone,) = drafts(entry(a, ident=1))
+        for given in ([entry(a), entry(b)], [entry(b), entry(a)], [entry(a), entry(b, "low")]):
+            (one,) = drafts(*given)
+            assert one.item == alone.item  # else the hub would report a recovery that is none
+        (both,) = drafts(entry(a), entry(b))
+        assert both.details["title"] == " / ".join(sorted((a, b))) and both.details["count"] == 2
 
 
-@pytest.mark.parametrize("never", ["0001-01-01T00:00:00Z", "1970-01-01T00:00:00Z"])
+@pytest.mark.parametrize(
+    "never", ["0001-01-01T00:00:00Z", "1970-01-01T00:00:00Z", "9999-12-31T23:59:59-01:00"]
+)
 def test_a_product_that_writes_a_zero_time_means_no_time(never):
     (one,) = drafts(entry(first=never, last="2026-01-02T00:00:00Z"))
     assert "first" not in one.details and one.details["last"] == "2026-01-02T00:00:00Z"
@@ -341,6 +343,10 @@ def test_a_link_into_a_product_must_be_one_a_browser_opens():
         ("fail: a = 0.999 (want min 1)", "0.999 found, at least 1 expected"),
         ("fail: a = 10800.4 (want max 10800)", "10800.4 found, at most 10800 expected"),
         ("fail: a = 10900.4 (want max 10800)", "10900 found, at most 10800 expected"),
+        ("pass: a = 0.001 (want max 10)", "0.001 found, at most 10 expected"),
+        ("pass: a = -0.001 (want min -5)", "-0.001 found, at least -5 expected"),
+        ("pass: a = 2.004 (want max 5)", "2 found, at most 5 expected"),
+        ("pass: a = 40.126 (want max 85)", "40.13 found, at most 85 expected"),
         ("fail: a = 1.2.3 (want eq 0)", "a = 1.2.3 (want eq 0)"),
         ("pass: a.example:443: connected", "it accepts connections"),
         ('pass: {"jobs": {}}', "the result stands in the technical text"),
