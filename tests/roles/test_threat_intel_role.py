@@ -132,6 +132,7 @@ def test_main_renders_four_narrow_containers_with_no_secret_in_the_compose_file(
     published = {n: s["ports"] for n, s in doc["services"].items() if "ports" in s}
     assert published == {APP: [f"{GUEST}:443:443"]}  # the guest's own address, one port
     root = str(tmp_path / "data")
+    assert doc["services"]["db"]["stop_grace_period"] == "600s"  # not killed while it writes out
     assert f"{root}/mysql:/var/lib/mysql" in doc["services"]["db"]["volumes"]
     assert f"{root}/files:{VARS[P + 'container_files']}" in doc["services"][APP]["volumes"]
     assert any(c == "--innodb-buffer-pool-size=10G" for c in doc["services"]["db"]["command"])
