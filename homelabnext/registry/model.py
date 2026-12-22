@@ -834,7 +834,10 @@ _KIND_BUILTINS = {
         "poll-http-json",
         {"module", "item", "warn_after_s", "fail_after_s", _PLAIN},
     ),
-    "backup-snapshot-age": ("poll-http-json", {"module", "warn_after_s", "fail_after_s", _PLAIN}),
+    "backup-snapshot-age": (
+        "poll-http-json",
+        {"module", "warn_after_s", "fail_after_s", "expected", _PLAIN},
+    ),
 }
 _RAW_ADDRESS = re.compile(r"://|(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w])|\blocalhost\b", re.I)
 
