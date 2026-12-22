@@ -20,7 +20,7 @@
 - name: Point the probes at the container that serves HTTPS
   ansible.builtin.set_fact:
     misp_web_service: "{{ 'misp-core' if old else 'misp-nginx' }}"
-    misp_web_base: "{{ 'https://localhost' if old else 'https://localhost:8443' }}"
+    misp_web_base: "https://localhost{{ '' if old else ':' ~ misp_web_inner_port }}"
     misp_ready_line: "{{ 'INIT | Done' if old else 'MISP | Starting PHP FPM' }}"
     # what an export, a restore and the ownership step stop and start together: a web server left
     # running without its application turns unhealthy

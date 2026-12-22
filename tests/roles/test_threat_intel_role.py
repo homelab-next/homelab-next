@@ -54,6 +54,7 @@ MODULES_REPO = MODULES_IMAGE.split("@")[0].rsplit(":", 1)[0]
 NGINX_IMAGE = DEFAULTS[P + "nginx_image"]
 NGINX_REPO = NGINX_IMAGE.split("@")[0].rsplit(":", 1)[0]
 WEB = f"{MID}-nginx"
+WEB_BASE = f"https://localhost:{8443}"  # where the web server listens inside its container
 #: the last one-container image (nginx, PHP and the supervisor together)
 OLD_CORE_IMAGE = CORE_REPO + ":v2.5.44@sha256:" + "d" * 64
 #: the example registry's edge address (a documentation-range address, never connected to)
@@ -143,11 +144,11 @@ def test_main_renders_five_narrow_containers_with_no_secret_in_the_compose_file(
     assert web["depends_on"] == {APP: {"condition": "service_healthy"}}
     assert web["environment"]["BASE_URL"] == f"https://{GUEST}"
     assert web["volumes"] == [f"{tmp_path / 'data'}/ssl:/etc/nginx/certs:ro"]
-    assert "https://localhost:8443/users/heartbeat" in web["healthcheck"]["test"][-1]
+    assert f"{WEB_BASE}/users/heartbeat" in web["healthcheck"]["test"][-1]
     # the application is PHP-FPM: no web server to publish or to ask, no certificate key
     assert (
         app["cap_add"] == ["AUDIT_WRITE"]
-        and "/dev/tcp/127.0.0.1/9002" in app["healthcheck"]["test"][-1]
+        and "/dev/tcp/localhost/9002" in app["healthcheck"]["test"][-1]
     )
     assert not [v for v in app["volumes"] if "/ssl" in v or "certs" in v]
     assert app["healthcheck"]["start_period"] == "14400s"  # a migration runs inside it
@@ -277,7 +278,7 @@ if a[0] == "run":
         if have("not_owned"):
             os.remove(St + "/not_owned")
     elif have("not_owned"):
-        sys.stdout.write("/var/www/MISP/app/files/1" + chr(10))
+        sys.stdout.write("/var/www/{MID.upper()}/app/files/1" + chr(10))
 elif a[0] == "pull":
     sys.exit(1 if have("pull.fails") else 0)
 elif a[:2] == ["image", "inspect"]:
@@ -291,7 +292,7 @@ elif "inspect" in a:
     sys.stdout.write(json.dumps([{{"State": {{"StartedAt": "2026-01-01T00:00:00.000000000Z"}}}}]))
 elif "logs" in a:
     if not have("init_pending"):
-        sys.stdout.write("MISP | Starting PHP FPM\\n" if split() else "INIT | Done ...\\n")
+        sys.stdout.write("{MID.upper()} | Starting PHP FPM\\n" if split() else "INIT | Done ...\\n")
 elif "restart" in a:
     open({str(tmp_path / "restart.log")!r}, "a").write("restart\\n")
     for f, service in (("api500", {APP!r}), ("api502", {WEB!r})):
@@ -328,7 +329,7 @@ elif "exec" in a:
     code, rest, service = a[k + 1], a[k + 3:], a[k - 2]
     if "curl" in code:
         # who listens where: the one container on 443, or only the web server's on 8443
-        web = ({WEB!r}, "https://localhost:8443$") if split() else ({APP!r}, "https://localhost$")
+        web = ({WEB!r}, "{WEB_BASE}$") if split() else ({APP!r}, "https://localhost$")
         if service != web[0] or web[1] not in code:
             sys.stdout.write("000"); sys.exit(7)
     elif service != {APP!r}:
@@ -696,7 +697,7 @@ def test_the_upgrades_export_keeps_its_own_copy_names_the_version_it_dumped_and_
     latest = (export / "latest" / "manifest.json").stat().st_ino
     (tmp_path / "docker.log").unlink()
     r = run_role(tmp_path, ROLE, "export", v, env=env)
-    assert r.returncode == 0 and "misp: no export" in r.stdout, r.stdout + r.stderr
+    assert r.returncode == 0 and f"{MID}: no export" in r.stdout, r.stdout + r.stderr
     assert not [c for c in _calls(tmp_path) if " stop " in c or "mariadb" in c]
     assert (export / "latest" / "manifest.json").stat().st_ino == latest
     assert len(list(export.glob("pre-upgrade-*"))) == 1
@@ -735,7 +736,7 @@ def test_a_compose_file_that_was_never_started_stops_the_upgrade(tmp_path):
     # an upgrade that took its copy and ended before `up`: the re-run goes on and names it
     (export / "pre-upgrade-2.5.44-20260201T000000Z").mkdir()
     r = run_role(tmp_path, ROLE, "export", v, env=env)
-    assert r.returncode == 0 and "misp: no export" in r.stdout, r.stdout + r.stderr
+    assert r.returncode == 0 and f"{MID}: no export" in r.stdout, r.stdout + r.stderr
     assert "pre-upgrade-2.5.44-20260201T000000Z" in r.stdout and "NO COPY" not in r.stdout
     assert not [c for c in _calls(tmp_path) if " stop " in c or " up " in c or "mariadb" in c]
     _st(tmp_path, "container_image", CORE_IMAGE)  # the usual re-run: the container is the new one
@@ -751,7 +752,7 @@ def test_the_same_version_in_another_image_is_exported_before_an_upgrade(tmp_pat
     r = run_role(
         tmp_path, ROLE, "export", dv(tmp_path, start=True, export_for_upgrade=own), env=env
     )
-    assert r.returncode == 0 and "misp: no export" not in r.stdout, r.stdout + r.stderr
+    assert r.returncode == 0 and f"{MID}: no export" not in r.stdout, r.stdout + r.stderr
     assert len(list((tmp_path / "data" / "export").glob(f"pre-upgrade-{VERSION}-*"))) == 1
 
 
@@ -879,7 +880,7 @@ def test_a_helper_that_never_ran_is_reported_with_ansibles_reason(tmp_path):
     v = dv(tmp_path, start=True, ansible_async_dir=str(tmp_path / "a-file" / "async"))
     r = _export(tmp_path, v)
     assert r.returncode != 0
-    said = r.stdout.split("misp: dump failed:", 1)[1].split("\n", 1)[0]
+    said = r.stdout.split(f"{MID}: dump failed:", 1)[1].split("\n", 1)[0]
     assert len(said.strip(' "')) > 10, said
 
 

@@ -115,7 +115,7 @@
             healthcheck:
               # PHP-FPM listens only once the entrypoint's setup (schema, migrations) is done, which
               # the web server waits for; failures within the start period do not count
-              test: [CMD, bash, -c, "echo > /dev/tcp/127.0.0.1/9002"]
+              test: [CMD, bash, -c, "echo > /dev/tcp/localhost/9002"]
               interval: 30s
               timeout: 10s
               retries: 5
@@ -129,13 +129,13 @@
               TZ: "{{ misp_timezone }}"
               BASE_URL: "{{ misp_effective_url }}"
               DISABLE_IPV6: "true"
-            ports: ["{{ misp_bind }}:{{ misp_port | int }}:8443"]
+            ports: ["{{ misp_bind }}:{{ misp_port | int }}:{{ misp_web_inner_port }}"]
             volumes:
               - "{{ misp_data_root }}/ssl:{{ misp_container_ssl }}:ro"
             mem_limit: "{{ misp_nginx_mem_limit }}"
             healthcheck:
               # through the web server and the application: the whole chain
-              test: [CMD-SHELL, 'curl -fks https://localhost:8443/users/heartbeat > /dev/null']
+              test: [CMD-SHELL, "curl -fks https://localhost:{{ misp_web_inner_port }}/users/heartbeat > /dev/null"]
               interval: 30s
               timeout: 10s
               retries: 5

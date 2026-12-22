@@ -23,7 +23,8 @@ misp_app_uid: 33
 # where the role's probes go: the web server's container, on the port it listens on inside. A
 # deployment still in the old one-container layout (before its upgrade) is told apart by layout.yml.
 misp_web_service: misp-nginx
-misp_web_base: https://localhost:8443
+misp_web_inner_port: 8443
+misp_web_base: "https://localhost:{{ misp_web_inner_port }}"
 # How long the application's container may take to become healthy before docker calls it unhealthy:
 # `up` waits for it, and after an upgrade it migrates a large database first. At least four hours,
 # and fixed, so that no later run renders another value and recreates the container.

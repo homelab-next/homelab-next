@@ -257,7 +257,7 @@ def test_a_stopped_container_whose_php_was_upgraded_inside_it_is_not_judged_by_i
     r = run_role(tmp_path, m.role, "php_guard", m.vars(tmp_path), env=env)
     assert r.returncode != 0 and "changed inside it" in r.stdout, r.stdout + r.stderr
     # what a run of the application writes is not PHP
-    usual = "C /etc/php/8.4/fpm/php.ini\nC /var/www/MISP/app/Config\nC /usr/bin\n"
+    usual = f"C /etc/php/8.4/fpm/php.ini\nC /var/www/{m.mid.upper()}/app/Config\nC /usr/bin\n"
     env = docker(tmp_path, NEW, NEW, "exited", changed=usual)
     r = run_role(tmp_path, m.role, "php_guard", m.vars(tmp_path), env=env)
     assert r.returncode == 0, r.stdout + r.stderr
