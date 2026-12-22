@@ -37,8 +37,8 @@ lab_checks_max_runtime_s: 900
 # health: the results document must be younger than this many seconds (two missed runs)
 lab_checks_results_max_age_s: 7800
 lab_checks_start: true
-# Opt-in: an install that changed the units or the register starts one run at once, without waiting for it
-# (lesson: an installed unit that nothing ever started). That run can page newly red criteria.
+# Opt-in: an install that changed the units or the register starts one run at once, waits for it and fails when
+# the run itself fails (lesson: an installed unit that nothing ever started). That run can page newly red criteria.
 lab_checks_run_on_install: false
 lab_checks_unit_dir: /etc/systemd/system
 lab_checks_systemctl_cli: systemctl

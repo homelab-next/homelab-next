@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: No state to check (the caller's health reads its own unit)
+  ansible.builtin.debug:
+    msg: unit_first_run installs nothing
+  tags: [health]

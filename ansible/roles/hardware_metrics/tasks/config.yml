@@ -96,3 +96,12 @@
   register: hardware_metrics_first
   changed_when: false
   when: not ansible_check_mode
+
+- name: Run the service once when its unit changed (role unit_first_run)
+  ansible.builtin.include_role:
+    name: unit_first_run
+  vars:
+    unit_first_run_unit: "{{ hardware_metrics_unit }}.service"
+    unit_first_run_enabled: "{{ hardware_metrics_run_on_install }}"
+    unit_first_run_changed: "{{ hardware_metrics_units is changed }}"
+    unit_first_run_systemctl_cli: "{{ hardware_metrics_systemctl_cli }}"

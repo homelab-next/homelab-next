@@ -261,7 +261,9 @@ def test_the_install_starts_a_run_only_with_the_switch_and_only_after_a_change(t
         assert r.returncode == 0, r.stdout + r.stderr
         log = sub / "systemctl.log"
         calls.append(log.read_text().splitlines() if log.exists() else [])
-    assert calls == [[], ["start --no-block hnx-checks.service"], []]
+    asked = "is-failed hnx-checks.service"
+    # the start is waited for: no --no-block
+    assert calls == [[], [asked, "start hnx-checks.service"], [asked]]
 
 
 def test_only_the_run_on_install_tasks_start_the_checks_service():

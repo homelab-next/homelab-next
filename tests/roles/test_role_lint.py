@@ -105,6 +105,7 @@ SHIPPED = [
     "thermal_guard",
     "trivy",
     "unattended_upgrades",
+    "unit_first_run",
     "vllm_server",
     "wazuh_agent",
 ]

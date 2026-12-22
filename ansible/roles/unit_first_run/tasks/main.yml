@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# A changed oneshot service is started once, and the install fails when the run ends outside the
+# unit's SuccessExitStatus (systemd's own verdict: `systemctl start` waits for it). A unit that is
+# still failed from an earlier run is started again, so a repeated install cannot pass over it.
+- name: Validate the inputs
+  ansible.builtin.assert:
+    that:
+      - unit_first_run_unit is match('^[A-Za-z0-9@_.-]+\.service\Z')
+    fail_msg: "unit_first_run: unit_first_run_unit is the name of one .service unit"
+
+- name: Run the changed service once
+  when: unit_first_run_enabled | bool and not ansible_check_mode
+  block:
+    - name: Ask whether the service is failed
+      ansible.builtin.command:
+        argv: ["{{ unit_first_run_systemctl_cli }}", is-failed, "{{ unit_first_run_unit }}"]
+      register: unit_first_run_state
+      changed_when: false
+      failed_when: false
+
+    - name: Start the service once and wait for its end
+      ansible.builtin.command:
+        argv: ["{{ unit_first_run_systemctl_cli }}", start, "{{ unit_first_run_unit }}"]
+      when: unit_first_run_changed | bool or unit_first_run_state.stdout | default('') | trim == 'failed'
+      register: unit_first_run_start
+      changed_when: true
+      failed_when: false
+
+    - name: Read how the run ended
+      ansible.builtin.command:
+        argv: ["{{ unit_first_run_systemctl_cli }}", show, --property=Result, --property=ExecMainStatus, "{{ unit_first_run_unit }}"]
+      when: unit_first_run_start.rc | default(0) != 0
+      register: unit_first_run_end
+      changed_when: false
+      failed_when: false
+
+    - name: Fail the install when the run failed
+      ansible.builtin.fail:
+        msg: >-
+          {{ unit_first_run_unit }} was started once after its install and failed
+          ({{ unit_first_run_end.stdout_lines | default([]) | join(', ') }}); read `journalctl -u
+          {{ unit_first_run_unit }}` on this host
+      when: unit_first_run_start.rc | default(0) != 0

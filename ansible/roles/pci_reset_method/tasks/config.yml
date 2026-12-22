@@ -93,3 +93,12 @@
     argv: ["{{ pci_reset_method_script }}", --config, "{{ pci_reset_method_config }}"]
   changed_when: false
   when: not ansible_check_mode
+
+- name: Run the service once when its unit changed (role unit_first_run)
+  ansible.builtin.include_role:
+    name: unit_first_run
+  vars:
+    unit_first_run_unit: "{{ pci_reset_method_unit }}.service"
+    unit_first_run_enabled: "{{ pci_reset_method_run_on_install }}"
+    unit_first_run_changed: "{{ pci_reset_method_units is changed }}"
+    unit_first_run_systemctl_cli: "{{ pci_reset_method_systemctl_cli }}"

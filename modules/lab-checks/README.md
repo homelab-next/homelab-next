@@ -59,8 +59,10 @@ The runner exits 1 when a criterion is red and 100 when one could not be measure
 (`SuccessExitStatus=1 100`), because the page is the signal.
 
 **A first run at install (opt-in).** With `lab_checks_run_on_install: true` an install that changed the units or the
-register starts one run at once (`systemctl start --no-block`), so it neither waits for the run nor fails on a red
-check. That run pages each newly red criterion, as any run does. Off by default: the run then waits for the timer.
+register starts one run at once and waits for it (up to `lab_checks_max_runtime_s`). The install fails when the run
+ends outside the unit's `SuccessExitStatus`, so a red or unmeasured criterion does not fail it; a unit still failed
+from an earlier run is started again. That run pages each newly red criterion, as any run does. Off by default: the
+run then waits for the timer.
 
 ## Using it in a site
 

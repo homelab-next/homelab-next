@@ -617,14 +617,15 @@ def test_config_installs_the_collector_its_units_runs_it_once_and_is_idempotent(
         and 'hw_collector_up{collector="ipmi"} 1' in prom
     )
     timer = "hnx-hardware-metrics.timer"
+    started = "systemctl start hnx-hardware-metrics.service"  # the changed unit is run once
     assert [c for c in calls(tmp_path) if " is-" not in c] == [
-        "systemctl daemon-reload", f"systemctl enable --now {timer}"]  # fmt: skip
+        "systemctl daemon-reload", f"systemctl enable --now {timer}", started]  # fmt: skip
     r2 = run_role(tmp_path, "hardware_metrics", "config", v)
     assert r2.returncode == 0, r2.stdout + r2.stderr
     assert "changed=0" in r2.stdout, r2.stdout
-    # no second reload, and an enabled, active timer is left alone
+    # no second reload or start, and an enabled, active timer is left alone
     assert [c for c in calls(tmp_path) if " is-" not in c] == [
-        "systemctl daemon-reload", f"systemctl enable --now {timer}"]  # fmt: skip
+        "systemctl daemon-reload", f"systemctl enable --now {timer}", started]  # fmt: skip
 
 
 def test_config_under_check_on_a_fresh_host_asks_nothing_it_cannot_answer(tmp_path):

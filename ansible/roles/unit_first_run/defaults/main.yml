@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Included by a role that ships a timer, after it wrote and reloaded the unit: an installed unit is
+# proof of nothing until it has run once. unit_first_run_unit is required and has no default.
+# Off unless the calling role says the unit is safe to run at any time: a unit that acts on the host
+# or on a service (reboots, restarts, sends, deletes) is left to its timer.
+unit_first_run_enabled: false
+# true when this run of the role wrote the unit's files anew
+unit_first_run_changed: false
+unit_first_run_systemctl_cli: systemctl

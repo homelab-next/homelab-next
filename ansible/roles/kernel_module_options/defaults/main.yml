@@ -21,5 +21,7 @@ kernel_module_options_conf_dir: /etc/homelabnext
 kernel_module_options_libexec_dir: /usr/local/libexec/homelabnext
 kernel_module_options_systemd_dir: /etc/systemd/system
 kernel_module_options_systemctl_cli: systemctl
+# the unit is safe to run at any time, so a changed install starts it once (role unit_first_run)
+kernel_module_options_run_on_install: true
 kernel_module_options_last_run_dir: /var/lib/homelabnext/last-run
 kernel_module_options_last_run_group: root

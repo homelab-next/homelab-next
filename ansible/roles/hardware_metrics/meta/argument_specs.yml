@@ -79,6 +79,10 @@ argument_specs:
         type: str
         description: The systemctl command.
         default: systemctl
+      hardware_metrics_run_on_install: &run_on_install
+        type: bool
+        description: Start the unit once when this install changed it, and fail the install when the run fails.
+        default: true
       hardware_metrics_health_max_age_seconds: &id015
         type: int
         description: health fails when the metrics file is older than this.
@@ -151,6 +155,7 @@ argument_specs:
       hardware_metrics_libexec_dir: *id012
       hardware_metrics_systemd_dir: *id013
       hardware_metrics_systemctl_cli: *id014
+      hardware_metrics_run_on_install: *run_on_install
       hardware_metrics_health_max_age_seconds: *id015
       hardware_metrics_last_run_dir: *id016
       hardware_metrics_last_run_group: *id017
@@ -187,6 +192,7 @@ argument_specs:
       hardware_metrics_libexec_dir: *id012
       hardware_metrics_systemd_dir: *id013
       hardware_metrics_systemctl_cli: *id014
+      hardware_metrics_run_on_install: *run_on_install
       hardware_metrics_health_max_age_seconds: *id015
       hardware_metrics_last_run_dir: *id016
       hardware_metrics_last_run_group: *id017
@@ -223,6 +229,7 @@ argument_specs:
       hardware_metrics_libexec_dir: *id012
       hardware_metrics_systemd_dir: *id013
       hardware_metrics_systemctl_cli: *id014
+      hardware_metrics_run_on_install: *run_on_install
       hardware_metrics_health_max_age_seconds: *id015
       hardware_metrics_last_run_dir: *id016
       hardware_metrics_last_run_group: *id017

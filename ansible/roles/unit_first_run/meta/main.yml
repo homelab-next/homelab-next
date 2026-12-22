@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: "Start a timer's changed oneshot service once at install, and fail the install when the run fails."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []
