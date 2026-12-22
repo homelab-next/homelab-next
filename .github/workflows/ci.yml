@@ -9,10 +9,11 @@ on:
     # let tools/experimental.yml grow (the label approves the head it was applied to; any later
     # push or label event checks again without it), and removing it runs CI again
     types: [opened, synchronize, reopened, labeled, unlabeled]
-  # GitHub's merge queue: a run on the queue's temporary branch is the FULL suite (the lane and
-  # selection steps act on pull_request only, so every other event runs everything, but for a
-  # push to main this queue already ran: the comment above `jobs:`); the base
-  # for the gates is the group's base_sha (HNX_PR_BASE below, homelabnext.gitbase)
+  # GitHub's merge queue: a run on the queue's temporary branch is the FULL suite, but for an
+  # entry that only adds video links to READMEs (the lane job, tools/docs_lane.py).  The selection
+  # step acts on pull_request only.  A push to main this queue already ran repeats nothing (the
+  # comment above `jobs:`).  The base for the gates is the group's base_sha (HNX_PR_BASE below,
+  # homelabnext.gitbase): with the queue grouping ALLGREEN, the entry before this one, or main
   merge_group:
     types: [checks_requested]
 
@@ -175,9 +176,9 @@ jobs:
           HNX_PUSH_BEFORE: ${{ github.event.before }}
         run: make invariants PY=python
 
-  # The docs-only lane (tools/docs_lane.py): true when a pull request's whole diff is documentation.
-  # Every job that the lane skips or keeps reads it from here (needs.lane.outputs.docs_only); a push
-  # never sets it.  A job of its own, a few seconds on a hosted runner with nothing installed, so
+  # The docs-only lane (tools/docs_lane.py): true when a pull request's whole diff is documentation,
+  # and, there and in the merge queue, when it only adds video links to READMEs.  Every job that the
+  # lane skips or keeps reads it from here (needs.lane.outputs.docs_only); a push never sets it.  A job of its own, a few seconds on a hosted runner with nothing installed, so
   # that the matrix can start at once instead of after precheck, which decided it until 2026-12-20
   # (codeql.yml has had the same job since the lane began).
   lane:
@@ -211,7 +212,7 @@ jobs:
       # documentation; a base without the tool (the change that adds it), a push, or anything the
       # tool cannot decide is false, and the whole suite runs.  Limit: the ci.yml that runs is the
       # pull request's own, so a change to it can skip anything; review of .github/ covers that.
-      - name: docs-only lane (does the pull request change documentation only?)
+      - name: docs-only lane (is the whole diff documentation, or video links added to a README?)
         id: lane
         env:
           HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
@@ -219,7 +220,7 @@ jobs:
         run: |
           set -uo pipefail
           docs_only=false
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$GITHUB_EVENT_NAME" = merge_group ]; then
             base=$(python3 -m homelabnext.gitbase) || base=
             if [ -n "$base" ] && git cat-file -e "$base:tools/docs_lane.py" 2>/dev/null \
                 && git worktree add --detach "$RUNNER_TEMP/judge" "$base"; then
@@ -459,8 +460,8 @@ jobs:
           pattern: shard-*
           path: ${{ runner.temp }}/shards
       # standard library only (tests/shard_report.py): the runner's own python3, nothing installed.
-      # In the docs-only lane (a pull request whose whole diff tools/docs_lane.py found to be
-      # documentation) the shards are skipped and docs-tests is the suite: it must have passed, and
+      # In the docs-only lane (a diff tools/docs_lane.py found to be documentation, or video links
+      # added to a README) the shards are skipped and docs-tests is the suite: it must have passed, and
       # precheck and precheck-parts too.  Anywhere else the rules are what they were, and docs-tests must not have run.
       # precheck must have passed in both: the shards no longer wait for it, so its result is asked here.
       - name: precheck and its parts passed, every shard passed, together they ran each test once, no suite over twice its budget (docs-only lane, docs-tests passed)
@@ -480,7 +481,7 @@ jobs:
           fi
 
   # The docs-only lane's suite: the tests that read a docs-lane file (tests/docs_readers.txt marks
-  # them `docs`), run only when the lane job found the pull request's whole diff to be documentation.
+  # them `docs`), run only when the lane job found the whole diff to be documentation or video links added to a README.
   # test-ok (the required name) passes on it in place of the shards.
   docs-tests:
     needs: lane

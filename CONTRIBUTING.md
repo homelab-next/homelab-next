@@ -298,13 +298,19 @@ and an entry that no longer excuses anything fails the lint.
   modules, reruns the key-order check (`test-role-keyorder`) for the same files only, and runs
   the coverage floor only for the units the change touches. Anything else (`homelabnext/`,
   `tools/`, a `conftest.py` or test helper, `pyproject.toml`, the workflows, a path nobody
-  placed) runs everything, and so do the `full-ci` label, the merge queue and the nightly. A push to
+  placed) runs everything, and so do the `full-ci` label, the merge queue (but for video links,
+  below; the queue does not see the label) and the nightly. A push to
   main runs everything only when the queue did not run every one of its commits green; else it just saves the
   caches (`.github/workflows/ci.yml`, the comment above `jobs:`).
   `tools/test_selection.py` holds the rules and their limits; CI runs main's copy
   (`python tools/test_selection.py --repo . --shards 96 --keyorder-shards 40 --coverage-parts 17 PATH...`
   shows what a change would select). What a selection wrongly leaves out is found by the full
   run on main after the merge.
+- **Video links.** A change that only adds empty lines and
+  `https://github.com/user-attachments/assets/<uuid>` lines to the root `README.md` or a
+  `modules/<name>/README.md` takes the docs lane on the pull request and in the merge queue: the
+  static gates, the scans and the tests that read a README, not the shards
+  (`tools/docs_lane.py` holds the rule).
 - **Shards.** CI runs the suite as 96 jobs: `pytest --shard I/96
   --shard-report FILE` runs the I-th of the 96 parts and writes what it
   collected, ran and timed (and what each test took). The parts are dealt out from the recorded seconds in

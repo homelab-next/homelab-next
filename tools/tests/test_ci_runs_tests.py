@@ -56,6 +56,11 @@ CACHE_JOBS = (
     "agent-runtime-hermes-install",
 )
 LANE_ONLY = "needs.lane.outputs.docs_only == 'true'"
+#: the two events the classifier is asked about; in the queue it says yes to video links only
+LANE_EVENTS = (
+    'if [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$GITHUB_EVENT_NAME" = merge_group ]; then'
+)
+LANE_BASE = "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}"
 #: the job that decides the lane in each workflow.  In ci.yml it was a step of precheck until
 #: 2026-12-20; every job then waited for precheck (7.5 min) before it could start
 LANE_JOB = "lane"
@@ -409,8 +414,12 @@ def lane_problems(doc, *, workflow: str = "ci", job: str = LANE_JOB, first: int 
     ]
     if len(calls) != 1 or 'python3 -I "$RUNNER_TEMP/judge/tools/docs_lane.py"' not in calls[0]:
         out.append(f"{job}: the classifier must run only as python3 -I from the base worktree")
-    if '"$GITHUB_EVENT_NAME" = pull_request' not in run or "--base" not in run:
-        out.append(f"{job}: only a pull request, against its base, can be in the lane")
+    if LANE_EVENTS not in run or "--base" not in run:
+        out.append(
+            f"{job}: only a pull request or a queue entry, against its base, can be in the lane"
+        )
+    if (step.get("env") or {}).get("HNX_PR_BASE") != LANE_BASE:
+        out.append(f"{job}: the lane's base must be the pull request's or the queue entry's")
     if (j.get("outputs") or {}).get("docs_only") != "${{ steps.lane.outputs.docs_only }}":
         out.append(f"{job}: docs_only must be the lane step's output")
     if "needs" in j or "if" in j or "continue-on-error" in j or "strategy" in j:
@@ -877,6 +886,14 @@ def test_the_docs_lane_is_decided_from_the_base_commit_and_every_skip_carries_it
         lambda d: _lane_step(d).update(
             run=_lane_step(d)["run"].replace('"$GITHUB_EVENT_NAME" = pull_request', "true")
         ),
+        # every event in the lane, or a queue entry judged against no base of its own
+        lambda d: _lane_step(d).update(
+            run=_lane_step(d)["run"].replace('"$GITHUB_EVENT_NAME" = merge_group', "true")
+        ),
+        lambda d: _lane_step(d)["env"].update(
+            HNX_PR_BASE="${{ github.event.pull_request.base.sha }}"
+        ),
+        lambda d: _lane_step(d)["env"].update(HNX_PR_BASE="${{ github.event.before }}"),
         lambda d: d["jobs"][LANE_JOB]["outputs"].update(docs_only="true"),
         lambda d: d["jobs"][LANE_JOB]["steps"].insert(0, {"run": "true"}),
         # a lane job that may not run, or a skipped job that does not wait for its answer
@@ -953,6 +970,81 @@ def test_a_lane_that_could_skip_real_work_is_caught(edit):
 
 def _lane_step(doc):
     return next(s for s in doc["jobs"][LANE_JOB]["steps"] if s.get("id") == "lane")
+
+
+@pytest.mark.parametrize("workflow", ["ci", "codeql"])
+@pytest.mark.parametrize(
+    ("event", "changed", "want"),
+    [
+        ("merge_group", "video", "true"),
+        ("pull_request", "video", "true"),
+        ("merge_group", "docs", "false"),
+        ("pull_request", "docs", "true"),
+        ("merge_group", "code", "false"),
+        ("push", "video", "false"),
+    ],
+)
+def test_the_lane_step_answers_for_a_queue_entry_and_a_pull_request(
+    tmp_path, workflow, event, changed, want
+):
+    """The step's own script, over a repository whose base commit holds the classifier."""
+    doc = _ci() if workflow == "ci" else _codeql()
+    repo, temp = tmp_path / "repo", tmp_path / "temp"
+    temp.mkdir()
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path),
+        "PYTHONPATH": str(ROOT),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.com",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.com",
+    }
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(repo), *args], env=env, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    def commit(files: dict[str, str]) -> str:
+        for rel, text in files.items():
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (repo / rel).write_text(text)
+        git("add", "-A")
+        git("commit", "-q", "-m", "c")
+        return git("rev-parse", "HEAD")
+
+    repo.mkdir()
+    git("init", "-q", "-b", "main")
+    base = commit(
+        {
+            "tools/docs_lane.py": (ROOT / "tools" / "docs_lane.py").read_text(),
+            "modules/a/README.md": "# a\n",
+            "docs/guide.md": "# g\n",
+            "code.py": "x = 1\n",
+        }
+    )
+    link = "https://github.com/user-attachments/assets/0a1b2c3d-0000-4000-8000-0123456789ab"
+    commit(
+        {
+            "video": {"modules/a/README.md": f"{link}\n\n# a\n"},
+            "docs": {"docs/guide.md": "# other\n"},
+            "code": {"code.py": "x = 2\n"},
+        }[changed]
+    )
+    output = tmp_path / "output"
+    env |= {
+        "GITHUB_EVENT_NAME": event,
+        "GITHUB_WORKSPACE": str(repo),
+        "GITHUB_OUTPUT": str(output),
+        "RUNNER_TEMP": str(temp),
+        "HNX_PR_BASE": "" if event == "push" else base,
+        "LABELS": "",
+    }
+    script = _lane_step(doc)["run"]
+    subprocess.run(["bash", "-e", "-c", script], cwd=repo, env=env, check=True)
+    assert output.read_text() == f"docs_only={want}\n"
 
 
 def test_a_codeql_matrix_job_skipped_at_job_level_is_caught():
