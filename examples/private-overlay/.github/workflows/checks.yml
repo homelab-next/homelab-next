@@ -293,8 +293,8 @@ jobs:
   # against lab/model-serving/model_store.json, lab/model_roles.eval.json and lab/model-evals/ as
   # the pull request's BASE has them, so a change cannot vouch for itself.  A change to what
   # vouches for a model, or to the records, is human-approve (CODEOWNERS, site-review-tier).  hnx
-  # is the pinned commit and supplies the code and the golden suites only, the base is read
-  # through git, no secret.
+  # is the pinned commit and supplies the code and the shipped golden suites only (the overlay's
+  # own, lab/golden-suites/, are read from the base), the base is read through git, no secret.
   swap-gate:
     name: swap gate
     needs: hnx-pin

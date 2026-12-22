@@ -639,3 +639,10 @@ def test_an_emptied_notify_credential_takes_its_file_away(tmp_path):
     r = run_role(tmp_path, ROLE, "credentials", v)
     assert r.returncode == 0, r.stdout + r.stderr
     assert not (creds / "notify-token").exists()
+
+
+def test_a_first_dry_run_of_config_does_not_need_the_textfile_yet(tmp_path):
+    # --check creates nothing, so the link's source does not exist on a first install
+    (tmp_path / "textfile").mkdir()
+    r = run_role(tmp_path, ROLE, "config", good(tmp_path), check=True)
+    assert r.returncode == 0, r.stdout + r.stderr

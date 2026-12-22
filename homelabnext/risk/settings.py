@@ -66,12 +66,22 @@ from homelabnext._cliargs import load_doc
 
 from .expected import ExpectedChangeConfig
 from .intake import IntakeConfig, IntakeError
+from .pairs import PairsConfig
 from .score import DEFAULT_HALF_LIFE_HOURS, DEFAULT_WEIGHTS, Settings
 
 __all__ = ["RiskSettings", "SettingsError", "load_settings", "settings_from"]
 
 WINDOWS = (24, 168)
-_TOP = {"lake", "state_dir", "expected", "intake", "coverage", "score", "expected_change"}
+_TOP = {
+    "lake",
+    "state_dir",
+    "expected",
+    "intake",
+    "coverage",
+    "score",
+    "expected_change",
+    "process_pairs",
+}
 _EXPECTED_CHANGE = {
     "applies_file",
     "lag_hours",
@@ -81,6 +91,14 @@ _EXPECTED_CHANGE = {
     "live_paths",
     "live_lag_minutes",
     "never_paths",
+}
+_PAIRS = {
+    "process_keys",
+    "learn_days",
+    "max_pairs_per_host",
+    "backfill_days",
+    "days_per_run",
+    "max_rows",
 }
 _LAKE = {"domain", "warehouse", "catalog", "namespace", "user", "credential_file", "ca_file"}
 _LAKE_REQUIRED = ("domain", "warehouse", "catalog", "credential_file")
@@ -125,6 +143,7 @@ class RiskSettings:
     max_unlisted: int
     score: Settings
     expected_change: ExpectedChangeConfig | None = None  # None: the feature is off
+    process_pairs: PairsConfig | None = None  # None: the feature is off
 
     @property
     def catalog(self) -> str:
@@ -246,6 +265,27 @@ def _expected_change(doc: Mapping[str, Any]) -> ExpectedChangeConfig | None:
         raise SettingsError(f"settings: expected_change: {exc}") from None
 
 
+def _process_pairs(doc: Mapping[str, Any]) -> PairsConfig | None:
+    if "process_pairs" not in doc:
+        return None
+    raw = _section(doc, "process_pairs", _PAIRS)
+    kw: dict[str, Any] = {
+        k: _number(f"process_pairs.{k}", raw[k], integer=True)
+        for k in _PAIRS - {"process_keys"}
+        if k in raw
+    }
+    if "process_keys" in raw:
+        if not isinstance(raw["process_keys"], list):
+            raise SettingsError("settings: process_pairs.process_keys is a list of audit rule keys")
+        kw["process_keys"] = tuple(
+            _text("process_pairs.process_keys entry", k) for k in raw["process_keys"]
+        )
+    try:
+        return PairsConfig(**kw)
+    except ValueError as exc:
+        raise SettingsError(f"settings: process_pairs: {exc}") from None
+
+
 def settings_from(doc: Any) -> RiskSettings:
     """:class:`RiskSettings` from a parsed document; anything unknown or malformed is refused."""
     if not isinstance(doc, Mapping):
@@ -290,6 +330,7 @@ def settings_from(doc: Any) -> RiskSettings:
         max_unlisted=max_unlisted,
         score=_score(doc),
         expected_change=_expected_change(doc),
+        process_pairs=_process_pairs(doc),
     )
 
 

@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # The ruleset is written only after nft -c accepts it (template validate), and loading it leaves
-# a load-pending marker until nft -f succeeds, so a failed (or disabled) load is retried on the
-# next run. nft -f replaces the table in one transaction: established connections, ansible's own
-# included, survive it.
+# a load-pending marker until nft -f succeeds and a new sign-in gets through, so a failed (or
+# disabled) load is retried on the next run. nft -f replaces the table in one transaction:
+# established connections, ansible's own included, survive it, so only a new sign-in afterwards
+# shows that the rules let one in.
 - name: Validate the inputs
   ansible.builtin.include_tasks: validate.yml
 
@@ -32,14 +33,23 @@
     path: "{{ nftables_host_state_dir }}/load-pending"
   register: nftables_host_pending
 
-- name: Load the ruleset while a load is owed
+# Each step repeats the condition: a block's `when` would reach the included file, and
+# `meta: reset_connection` cannot be conditional. There is no rollback: a ruleset that refuses
+# new sign-ins fails the run here, with the load still marked as owed. On a first run main.yml has
+# not enabled the unit yet, so a reboot opens the host again. Later it is enabled, and a reboot
+# loads the same ruleset: go in through the console and correct the configuration file.
+- name: Load the ruleset (one transaction)
+  ansible.builtin.command:
+    argv: ["{{ nftables_host_nft_cli }}", -f, "{{ nftables_host_config_file }}"]
+  changed_when: true
   when: nftables_host_pending.stat.exists and nftables_host_apply | bool
-  block:
-    - name: Load the ruleset (one transaction)
-      ansible.builtin.command:
-        argv: ["{{ nftables_host_nft_cli }}", -f, "{{ nftables_host_config_file }}"]
-      changed_when: true
-    - name: Clear the owed load
-      ansible.builtin.file:
-        path: "{{ nftables_host_state_dir }}/load-pending"
-        state: absent
+
+- name: Sign in anew under the loaded ruleset
+  ansible.builtin.include_tasks: fresh_signin.yml
+  when: nftables_host_pending.stat.exists and nftables_host_apply | bool
+
+- name: Clear the owed load
+  ansible.builtin.file:
+    path: "{{ nftables_host_state_dir }}/load-pending"
+    state: absent
+  when: nftables_host_pending.stat.exists and nftables_host_apply | bool

@@ -32,6 +32,8 @@ ROLE = str(ROOT / "modules" / "ntfy" / "roles" / "ntfy")
 USER = pwd.getpwuid(os.getuid()).pw_name
 GUEST = "192.0.2.40"  # no-raw-endpoint: allow a documentation-range guest address
 TOKEN = "tk_fakefakefakefakefakefakefake0"
+NEXT = "tk_nextnextnextnextnextnextnext0"
+NEXT_REF = {"ntfy_publisher_next_key_ref": "secret:ntfy/publisher-token-next"}
 PASSWORD = "admin-password-fake"
 HASH = "$2b$10$" + "f" * 53
 READER_PASSWORD = "-".join(["subscriber", "password", "fake"])  # built from parts: not a secret
@@ -40,6 +42,7 @@ SECRETS = {
     "HNX_SECRET_NTFY_ADMIN_PASSWORD": PASSWORD,
     "HNX_SECRET_NTFY_ADMIN_PASSWORD_HASH": HASH,
     "HNX_SECRET_NTFY_PUBLISHER_TOKEN": TOKEN,
+    "HNX_SECRET_NTFY_PUBLISHER_TOKEN_NEXT": NEXT,
     "HNX_SECRET_NTFY_SUBSCRIBER_PASSWORD": READER_PASSWORD,
     "HNX_SECRET_NTFY_SUBSCRIBER_PASSWORD_HASH": READER_HASH,
 }
@@ -126,6 +129,28 @@ def test_main_renders_deny_all_with_the_credentials_only_in_the_env_file(first):
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
 
 
+def _first_main_with_a_second_token(tmp_path):
+    return {
+        "role": ROLE,
+        "tasks_from": "main",
+        "extra_vars": ntfy_vars(tmp_path, **NEXT_REF),
+        "env": SECRETS,
+    }
+
+
+@first_run(_first_main_with_a_second_token)
+def test_main_provisions_a_second_publisher_token_beside_the_first(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    secrets = (tmp_path / "app" / "secrets" / "ntfy.env").read_text()
+    assert (
+        f"NTFY_AUTH_TOKENS='publisher:{TOKEN}:notify-publisher,publisher:{NEXT}:notify-publisher-next'"
+        in secrets
+    )
+    text = (tmp_path / "app" / "docker-compose.yml").read_text()
+    assert NEXT not in text and NEXT not in r.stdout
+
+
 def _first_main_puts_the_container_in_the_role_slice_the_module_play_names(tmp_path):
     v = ntfy_vars(tmp_path, hnx_module_slice="hnx-ntfy-server.slice")
     return {"role": ROLE, "tasks_from": "main", "extra_vars": v, "env": SECRETS}
@@ -165,6 +190,9 @@ def _first_main_refuses_bad_inputs_and_credentials(tmp_path, over, env):
         ({"ntfy_dir": "relative/dir"}, {}),
         ({"ntfy_uid": 0}, {}),
         ({"ntfy_subscriber_user": "publisher"}, {}),
+        ({"ntfy_publisher_next_key_ref": "secret:ntfy/publisher-token"}, {}),  # the same reference
+        (NEXT_REF, {"HNX_SECRET_NTFY_PUBLISHER_TOKEN_NEXT": "tk_short"}),
+        (NEXT_REF, {"HNX_SECRET_NTFY_PUBLISHER_TOKEN_NEXT": TOKEN}),  # the same value
         ({"ntfy_subscriber_hash_ref": "secret:ntfy/admin-password-hash"}, {}),
         ({"ntfy_subscriber_topics": []}, {}),
         ({"ntfy_subscriber_topics": ["alerts:rw"]}, {}),  # cannot smuggle a permission in
@@ -240,11 +268,11 @@ def _auth_db(root: Path, minted: int = 0, unprovisioned: tuple[str, ...] = ()) -
     c.close()
 
 
-def _health(tmp_path, srv, **env):
+def _health(tmp_path, srv, over=None, **env):
     if not (tmp_path / "data" / "db" / "auth.db").exists():
         _auth_db(tmp_path / "data")
     host, port = srv._httpd.server_address[:2]
-    v = ntfy_vars(tmp_path, ntfy_bind=host, ntfy_port=port)
+    v = ntfy_vars(tmp_path, ntfy_bind=host, ntfy_port=port, **(over or {}))
     return run_role(tmp_path, ROLE, "health", v, env={**SECRETS, **_docker(tmp_path), **env})
 
 
@@ -258,6 +286,19 @@ def test_health_passes_against_a_deny_all_server(tmp_path):
     (m,) = kept  # the round trip published one message, on a scratch topic
     assert m["topic"].startswith("hnxconf-health-")
     assert TOKEN not in r.stdout and PASSWORD not in r.stdout
+
+
+@pytest.mark.parametrize("server_takes_it", [True, False])
+def test_health_publishes_with_the_second_token_too(tmp_path, server_takes_it):
+    accepted = NEXT if server_takes_it else None
+    with DenyAllNtfy(
+        token=TOKEN, admin=("admin", PASSWORD), subscriber=READER, next_token=accepted
+    ) as srv:
+        r = _health(tmp_path, srv, over=NEXT_REF)
+        kept = len(srv.messages)
+    assert (r.returncode == 0) is server_takes_it, r.stdout + r.stderr
+    assert kept == (2 if server_takes_it else 1)
+    assert NEXT not in r.stdout
 
 
 def test_health_fails_when_anonymous_publishing_is_open(tmp_path):

@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from homelabnext import tlp as _tlp
+from homelabnext.fitted import IDENTITY_KEYS
 
 __all__ = [
     "ADMIN_ENV",
@@ -100,6 +101,10 @@ class JudgeConfig:
     key_env: str
     role: str = "fast-classifier"
     threshold: float = 0.10
+    #: ``{model, quantisation}`` the threshold was fitted on, and the pair served now; the service
+    #: refuses the threshold (the gate is then off) unless both are whole and equal
+    fitted_on: Mapping[str, str] | None = None
+    served: Mapping[str, str] | None = None
     workers: int = 2
     top_k: int = 5
     ceiling: _tlp.Label = _tlp.Label.AMBER  # the most restrictive label a passage sent may carry
@@ -336,6 +341,17 @@ def _caller(raw: Any, i: int) -> Caller:
     )
 
 
+def _identity(raw: Any, where: str) -> dict[str, str] | None:
+    """A ``{model, quantisation}`` mapping.  Absent or partial is allowed here: the service refuses
+    the fitted threshold for it (and says why), it does not stop serving."""
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise ConfigError(f"{where} must be a mapping or null")
+    _only(raw, set(IDENTITY_KEYS), where)
+    return {k: _str(v, f"{where}.{k}") for k, v in raw.items() if v not in (None, "")}
+
+
 def _judge(raw: Any, *, allow_http: bool) -> JudgeConfig | None:
     if raw is None:
         return None
@@ -355,6 +371,8 @@ def _judge(raw: Any, *, allow_http: bool) -> JudgeConfig | None:
         key_env=_str(_need(raw, "key_env", where), "judge.key_env", _ENV),
         role=_str(raw.get("role", "fast-classifier"), "judge.role", _ROLE),
         threshold=_num(raw.get("threshold", 0.10), "judge.threshold", 0.0, 1.0),
+        fitted_on=_identity(raw.get("fitted_on"), "judge.fitted_on"),
+        served=_identity(raw.get("served"), "judge.served"),
         workers=_int(raw.get("workers", 2), "judge.workers", 1, 16),
         top_k=_int(raw.get("top_k", 5), "judge.top_k", 1, 50),
         ceiling=_label(raw.get("ceiling", "amber"), "judge.ceiling"),

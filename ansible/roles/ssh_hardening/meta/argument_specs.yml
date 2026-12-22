@@ -106,6 +106,10 @@ argument_specs:
         type: bool
         description: Reload sshd after a change (false leaves the reload owed to a later run).
         default: true
+      ssh_hardening_signin_timeout: &signin
+        type: int
+        description: Seconds within which a new SSH sign-in must succeed after a reload (the run fails otherwise).
+        default: 30
       ssh_hardening_state_dir: &state
         type: path
         description: Where the role stages and tests a new drop-in and keeps its reload-pending marker.
@@ -138,6 +142,7 @@ argument_specs:
       ssh_hardening_systemctl_cli: *systemctl
       ssh_hardening_service: *service
       ssh_hardening_reload: *reload
+      ssh_hardening_signin_timeout: *signin
       ssh_hardening_state_dir: *state
   health:
     short_description: Fail unless the live effective configuration is key-only, refuses root, admits the kept account and uses the CA, principals and revocation files the role wrote.

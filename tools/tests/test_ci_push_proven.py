@@ -3,7 +3,7 @@
 
 ci.yml's lane job says ``proven`` when every commit of the push has a merge_group run of the
 workflow that ended in success; the push then runs only the jobs that save a cache on main.  These tests hold that every
-other job, one added later too, is skipped then, that each cache still has a job that saves it, and
+other job but secret-scan, one added later too, is skipped then, that each cache still has a job that saves it, and
 that the decision is ``false`` whenever it cannot be known.
 """
 
@@ -34,6 +34,8 @@ RUNS = (
     "agent-runtime-hermes",
     "agent-runtime-hermes-install",
 )
+#: runs on every event: the merge queue reads only a group's own commits, so only this push reads main's history
+HISTORY = "secret-scan"
 #: skipped on a proven push by something else, with the exact condition that does it
 SKIPPED_OTHERWISE = {
     "docs-tests": "needs.lane.outputs.docs_only == 'true'",  # never true on a push
@@ -52,7 +54,10 @@ def skip_problems(doc: dict) -> list[str]:
     out = []
     jobs = doc["jobs"]
     for name, job in jobs.items():
-        if name in RUNS:
+        if name == HISTORY:
+            if "if" in job or "needs" in job:
+                out.append(f"{name}: reads main's history, so a proven push must run it")
+        elif name in RUNS:
             if "proven" in str(job.get("if", "")):
                 out.append(f"{name}: saves a cache, so a proven push must run it")
         elif name in SKIPPED_OTHERWISE:
@@ -73,7 +78,8 @@ def test_every_job_is_skipped_on_a_proven_push_or_saves_a_cache():
         lambda jobs: jobs.update(new={"runs-on": "ubuntu-latest", "steps": []}),
         lambda jobs: jobs.update(new={"needs": "lane", "if": "always()", "steps": []}),
         lambda jobs: jobs["test"].update({"if": "needs.lane.outputs.docs_only != 'true'"}),
-        lambda jobs: jobs["secret-scan"].pop("needs"),
+        lambda jobs: jobs["leak-scan"].pop("needs"),
+        lambda jobs: jobs["secret-scan"].update({"needs": "lane", "if": SKIPS[2]}),
         lambda jobs: jobs["go-modules"].update({"if": SKIPS[0]}),
         lambda jobs: jobs["lab-gateway"].update({"if": "always()"}),
     ],

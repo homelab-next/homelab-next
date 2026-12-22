@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: Apache-2.0
+# Facts about the agent fleet (docs/modules.md; README.md beside this file). `hnx facts mcp` runs as a systemd unit on the guest
+# that holds the vault snapshot, as its own service account, and answers streamable HTTP to the agents of that guest only: each
+# caller is the OS user owning its socket, with the tools the site lists for it. It reads the vault snapshot, a repository mirror
+# and the controller's queue and job summaries (a token of scope `read`), stores nothing and writes nothing. OFF until the site
+# sets agent_facts_enable. Every real value is the site's: the overlay's lab/modules.yml and secret store.
+manifest_version: "1.0"
+id: agent-facts
+kind: feature
+title: Agent fleet facts (read-only MCP server)
+description: Read-only facts for the agents that manage the fleet, computed on each call (profiles against the run schedule and
+  job history, adjudication verdicts per agent, proposals that share a rule id, open tasking items already cited as resolved).
+  A source that cannot be read is an error, never an empty answer. Off by default.
+owner: operator
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+requires:
+  capabilities:
+    - cap: cap:orchestration
+      version: "1.0"
+      purpose: the server reads the queue summary and job summaries as its own read-scope caller (GET only)
+    - cap: cap:secrets
+      version: "1.0"
+      purpose: the read-scope token is read by name at deploy time
+  hosts:
+    - role: server
+      kind: any
+      footprint: {cpu: 0.5, memory_mb: 256, disk_gb: 1}
+      roles: [role:agent_facts]
+      purpose: runs the server as its own service account on the guest that holds the vault snapshot and the repository mirror and
+        runs the agents (the runtime release, role hnx_runtime, is applied first)
+egress: none
+contributes:
+  roles:
+    - file: roles/agent_facts
+  invariants:
+    - file: criteria/criteria.yml
+  preflight:
+    - {role: role:agent_facts, hook: readiness}
+  docs:
+    - file: README.md
+config:
+  enable:
+    type: boolean
+    description: install and run the server (off, the role removes its unit)
+    default: false
+    overlay: optional
+  listen_host:
+    type: string
+    description: the one address of the server's host the listener binds (never 0.0.0.0 or ::)
+    overlay: required
+  listen_port:
+    type: integer
+    description: the TCP port the listener binds (1024-65535)
+    overlay: required
+  controller_url:
+    type: string
+    description: the job controller's base URL
+    overlay: required
+  read_token:
+    type: secret
+    description: the token of the server's own caller on the controller, of scope read (the controller's tokens file holds its sha256)
+    default: secret:agent-facts/read-token
+    overlay: required
+lifecycle:
+  install: {playbook: playbooks/install.yml}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "the server is code in the runtime release (hnx facts mcp): the role's upgrade hook proves the installed release answers it, then the settings and unit converge"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: false
+    discard_reason: the server keeps no data (its settings are rendered from the overlay, its token is in the secret store)
+    audit: [inventory, playbooks, live-refs, secret-names, contributions]

@@ -16,6 +16,7 @@ The limits are the ones the source's registry mapping already holds (``warn_afte
 from __future__ import annotations
 
 import html
+import json
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -33,6 +34,9 @@ NO_SOURCE = "not connected yet"
 #: the word and shape of a thing nothing feeds (no source, or a source never read): grey, not a state
 NOT_CONNECTED = "NOT CONNECTED"
 NOT_CONNECTED_SHAPE = "○"
+#: ... and of a thing the hub reads only a part of: fine as far as it can see is not OK
+PARTLY = "PARTLY CONNECTED"
+PARTLY_SHAPE = "◐"
 UNITS = ("seconds", "count", "percent", "celsius", "watts", "bytes", "up", "passed")
 #: yes-or-no units: the words of 1 and of 0 (a limit in words would say nothing)
 YES_NO = {"up": ("up", "down"), "passed": ("passed", "failed")}
@@ -49,6 +53,8 @@ _NAMES = {
 }
 #: the same with a plain name for the item (a guest's name, a criterion's title), its id kept
 _LABELLED = {
+    "table-snapshot-age": "newest data in {label} ({item})",
+    "job-last-run": "scheduled job {label} ({item})",
     "backup-snapshot-age": "newest backup of {label} ({item})",
     "drill-records": "last proven restore of {label} ({item})",
     "invariants-results": "{label} ({item})",
@@ -94,6 +100,11 @@ def clean_state(state: Any) -> str:
 def state_html(state: Any) -> str:
     s = clean_state(state)
     return f'<span class="s {s}">{SHAPE[s]} {WORD[s]}</span>'
+
+
+def partly_connected_html() -> str:
+    """The tag of a thing whose readings are fine while a declared part of it is not read yet."""
+    return f'<span class="s unknown">{PARTLY_SHAPE} {PARTLY}</span>'
 
 
 def not_connected_html() -> str:
@@ -264,10 +275,15 @@ def _bare(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", text.lower())
 
 
+def heading(title: str) -> str:
+    """A title without its full stop: a colon and a sentence follow it in the lines."""
+    return re.sub(r"(?<=[^.\s])\.$", "", title.strip())
+
+
 def _titled(row: Mapping[str, Any]) -> str:
     """The summary, when the item is only that text made into an id (a queue keyed by title)."""
     item, summary = _bare(str(row.get("item", ""))), str(row.get("summary") or "")
-    return summary if len(item) > 8 and _bare(summary).startswith(item) else ""
+    return heading(summary) if len(item) > 8 and _bare(summary).startswith(item) else ""
 
 
 def alert_name(item: str) -> str:
@@ -297,12 +313,62 @@ def name_of(
     return f"{title}: {label or item}" if title else f"{row.get('module', '')} / {label or item}"
 
 
+#: the texts the standing checks' own tools write (a query, an address or JSON, then the finding)
+_PROBED = re.compile(r"^.+ = (-?[0-9.]+(?:e[+-]?[0-9]+)?) \(want (eq|min|max) (-?[0-9.]+)\)$", re.I)
+_ANSWERED = re.compile(r"^https?://\S+: HTTP ([0-9]{3})$")
+_EXPECTED = {"eq": "", "min": "at least ", "max": "at most "}
+
+
+#: a result as JSON that was cut to the length of a summary, so that it no longer parses
+_CUT_JSON = re.compile(r'(?:\{\s*"[^"]*"\s*:|\[\s*[{\["]).*\.\.\.', re.S)
+
+
+def _is_json(text: str) -> bool:
+    try:
+        return isinstance(json.loads(text), dict | list)
+    except (ValueError, RecursionError):
+        return bool(_CUT_JSON.fullmatch(text))
+
+
+def _found(raw: str, limit: float) -> str:
+    """A measured number, rounded for reading; as it was written when the rounded one would stand
+    on another side of the limit (or of nothing) than the real one."""
+    value = float(raw)
+    rounded = round(value, 0 if abs(value) >= 100 else 2)
+    if any((rounded > x, rounded < x) != (value > x, value < x) for x in (limit, 0.0)):
+        return raw
+    return str(int(rounded)) if rounded.is_integer() else str(rounded)
+
+
+def _plain_check(text: str) -> str:
+    """``count(...) = 3 (want eq 0)`` -> ``3 found, none expected``; any other text as it is.
+    The limit is never rounded, and an answer is named without a judgement: the verdict stands
+    beside it, and some addresses must answer 401."""
+    if m := _PROBED.fullmatch(text):
+        try:
+            limit = float(m.group(3))
+            found = _found(m.group(1), limit)
+        except (ValueError, OverflowError):
+            return text
+        how = m.group(2).lower()
+        expected = "none" if how == "eq" and limit == 0 else f"{_EXPECTED[how]}{m.group(3)}"
+        return f"{found} found, {expected} expected"
+    if m := _ANSWERED.fullmatch(text):
+        return f"the answer was HTTP {m.group(1)}"
+    if text.endswith(": connected") and " " not in text[:-11]:
+        return "it accepts connections"
+    if text.startswith(("{", "[")) and _is_json(text):
+        return "the result stands in the technical text"
+    return text
+
+
 def plain_reason(summary: str, item: str) -> str:
     """A mapper's summary without the machine words the state and the name already say: the
-    verdict and its run time, the exit code, the check's own id and an alert's severity."""
+    verdict and its run time, the exit code, the check's own id and an alert's severity.  A bare
+    query with its number becomes a sentence; the page of the reading keeps the raw text."""
     text = _SEVERITY.sub("", _EXIT.sub("", _VERDICT.sub("", summary)))
     text = re.sub(rf"^(?:pass|fail|error)\s+{re.escape(item)}\s+", "", text, flags=re.IGNORECASE)
-    return text.strip() or summary
+    return _plain_check(text.strip()) or summary
 
 
 def since(row: Mapping[str, Any]) -> str:
@@ -485,7 +551,7 @@ def group_words(
     ``silent``: ``(source's name, last read)`` of every selected source it cannot read, as in
     :func:`silence_words`.
     ``empty``: what an answer with no readings means, when the lab's words say it."""
-    tail = "".join(f"; {m}: {NO_SOURCE}" for m in missing)
+    tail = missing_tail(missing)
     bad = [r for r in readings if r.state != "ok"]
     n = len(readings)
     if silent:
@@ -518,6 +584,26 @@ def group_words(
         top = max(ranked, key=lambda r: (r.ratio or 0.0, r.name))
         s += f". Closest to its limit: {line_of(top)}"
     return s + tail + ".", f"{n} of {n} OK"
+
+
+def missing_tail(missing: Sequence[str]) -> str:
+    """The end of a sentence that names the declared parts nothing reads yet; "" for none."""
+    return f". Not counted here yet: {', '.join(missing)}" if missing else ""
+
+
+def waiting_words(count: int | None) -> tuple[str, str, str]:
+    """``(state, sentence, short)`` of the requests that wait for a person's decision; None: the
+    count could not be taken, which is never told as "none"."""
+    if count is None:
+        return (
+            "unknown",
+            "Could not measure: the approval service did not answer.",
+            "could not measure",
+        )
+    if not count:
+        return "ok", "No request is waiting for a decision.", "none waiting"
+    said = "1 request is" if count == 1 else f"{count} requests are"
+    return "warn", f"{said} waiting for a decision.", f"{count} waiting"
 
 
 def unmapped_words(needs: str = "") -> tuple[str, str]:

@@ -54,6 +54,11 @@
       - llamacpp_power_cap_attrs | reject('match', '^power[0-9]+_[a-z]+\Z') | list | length == 0
       - llamacpp_unit_name is match('^[A-Za-z0-9@._-]+[.]service\Z')
       - llamacpp_start_timeout_s | int >= 60 and llamacpp_start_timeout_s | int <= 86400
+      - llamacpp_decision_state_chars is integer and llamacpp_decision_state_chars >= 0 and llamacpp_decision_state_chars <= 1000000
+      - llamacpp_longcheck_bin is match(llamacpp_path_pattern)
+      # a slot holds the whole state in one batch: log-like text takes about 0.6 tokens a character, so a smaller
+      # context could never pass the start check and would be refused only after the running server was replaced
+      - llamacpp_mode != 'decision' or llamacpp_context_size | int >= (llamacpp_decision_state_chars * 0.6) | int
       # the start-log check: each entry {line, every_match, timeout_s} of plain one-line patterns (a pattern that is
       # not a regular expression is refused by the check itself, before the unit is written)
       - llamacpp_startup_log_checks is sequence and llamacpp_startup_log_checks is not string and llamacpp_startup_log_checks is not mapping

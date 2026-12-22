@@ -160,6 +160,7 @@ def test_the_role_defaults_hold_no_lab_value():
     assert DEFAULTS["context_health_query"] == {}  # required: the site's own known item
     assert DEFAULTS["context_gateway_id"] == ""  # the judge is off until the site names a gateway
     assert DEFAULTS["context_judge_threshold"] == 0.10 and DEFAULTS["context_judge_workers"] == 2
+    assert DEFAULTS["context_judge_fitted_on"] == {} == DEFAULTS["context_judge_served"]
     assert DEFAULTS["context_build_repositories"] == ["localhost/hnx-context"]
 
 

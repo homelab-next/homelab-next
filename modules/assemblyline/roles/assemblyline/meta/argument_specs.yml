@@ -124,6 +124,10 @@ argument_specs:
         type: str
         description: secret:<name> of the administrator's password (created on an empty datastore, used by the health sign-in).
         default: secret:assemblyline/admin-password
+      assemblyline_admin_set_from_store: &idpwenf
+        type: bool
+        description: Set the existing administrator's password to the stored value on every apply.
+        default: false
       assemblyline_elastic_login_ref: &id029
         type: str
         description: secret:<name> of the datastore superuser's password.
@@ -306,6 +310,7 @@ argument_specs:
       assemblyline_service_min_instances: *id026
       assemblyline_admin_user: *id027
       assemblyline_admin_login_ref: *id028
+      assemblyline_admin_set_from_store: *idpwenf
       assemblyline_elastic_login_ref: *id029
       assemblyline_filestore_login_ref: *id030
       assemblyline_service_api_ref: *id031
@@ -370,6 +375,7 @@ argument_specs:
       assemblyline_service_min_instances: *id026
       assemblyline_admin_user: *id027
       assemblyline_admin_login_ref: *id028
+      assemblyline_admin_set_from_store: *idpwenf
       assemblyline_elastic_login_ref: *id029
       assemblyline_filestore_login_ref: *id030
       assemblyline_service_api_ref: *id031

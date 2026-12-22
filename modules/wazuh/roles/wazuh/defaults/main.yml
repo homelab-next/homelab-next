@@ -41,6 +41,10 @@ wazuh_textfile_owner: root
 # Software inventory (README, "Software inventory"): the SIEM agents (by their enrolled names) whose software
 # and browser extensions a timer writes into the same directory. Empty: off.
 wazuh_software_inventory_agents: []
+# of their programs only the ones whose name matches a pattern here are written (shell-style, the whole
+# name), and a browser's extensions only if the browser's name does; empty: neither.  The operating system
+# is written either way.
+wazuh_software_inventory_products: []
 wazuh_last_run_dir: /var/lib/homelabnext/last-run
 wazuh_last_run_group: root
 wazuh_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run

@@ -29,6 +29,8 @@ from homelabnext.status import build_status, load_views
 from homelabnext.status.agents import AgentsConfigError, load_config
 from homelabnext.status.agents.config import ApprovalsSettings
 from homelabnext.status.approvals import (
+    COUNT_TIMEOUT_S,
+    COUNT_TTL_S,
     MAX_FORM_BYTES,
     MAX_NOTE,
     TOKEN_TTL_S,
@@ -1016,3 +1018,46 @@ def test_a_caller_who_is_not_let_in_cannot_write_a_log_line_per_request(served, 
 class _NullSite:
     def token(self, *a):
         return "x"
+
+
+# ---------------------------------------------------------------- the count for the home page
+def test_the_count_is_the_undecided_requests_and_never_a_zero_for_no_answer(tmp_path, capsys):
+    broker, now = FakeBroker(), [T0]
+    asked = []
+    pending = broker.pending
+    broker.pending = lambda: asked.append(1) or pending()
+    site = ApprovalsSite(broker, SETTINGS, front_door(tmp_path), clock=lambda: now[0])
+    assert site.waiting() == 1
+    # approved and only not yet run: listed on the page, no decision is asked of anyone
+    broker.rows.append({**broker.rows[0], "request_id": "req-two", "approval_state": "valid"})
+    broker.rows.append({**broker.rows[0], "request_id": "req-three", "approval_state": "expired"})
+    assert site.waiting() == 1 and len(asked) == 1  # within the half minute nobody is asked again
+    now[0] += COUNT_TTL_S
+    assert site.waiting() == 2 and len(asked) == 2
+    broker.down = True
+    assert site.waiting() == 2  # the last answer still counts
+    now[0] += COUNT_TTL_S
+    assert site.waiting() is None and len(asked) == 3
+    assert site.waiting() is None and len(asked) == 3  # nor is a silent broker asked every time
+    err = capsys.readouterr().err
+    assert err.count("approvals count: RuntimeError") == 1 and "no socket" not in err
+    broker.down, broker.rows = False, []
+    now[0] += COUNT_TTL_S
+    assert site.waiting() == 0
+    now[0] -= 3600  # a clock set back does not keep an old count
+    broker.rows = [dict(FakeBroker().rows[0])]
+    assert site.waiting() == 1
+
+
+def test_an_answer_that_is_not_a_list_of_requests_is_not_a_count(tmp_path):
+    broker = FakeBroker()
+    site = ApprovalsSite(broker, SETTINGS, front_door(tmp_path), clock=lambda: T0)
+    broker.pending = lambda: ["not a request"]
+    assert site.waiting() is None
+
+
+def test_the_count_asks_with_a_shorter_patience_than_the_page(tmp_path):
+    site = ApprovalsSite.from_settings(SETTINGS, front_door(tmp_path))
+    assert site._count_client is not site.client
+    assert site._count_client.timeout_s == min(COUNT_TIMEOUT_S, SETTINGS.timeout_s)
+    assert site.waiting() is None  # no broker listens there

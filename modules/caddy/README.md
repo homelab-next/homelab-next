@@ -107,7 +107,8 @@ may give a recreated network another subnet: the log then shows the gateway agai
 
 **Check first** that a request from the local network is logged with the caller's own address as
 `remote_ip`. If it shows the gateway (a proxy or NAT in the way of the published port), do not
-set this: every such client would be trusted.
+set this: every such client would be trusted. Look at a VPN client too: a subnet router on the
+edge host (Tailscale, WireGuard) rewrites its clients' addresses, so they arrive as the gateway.
 
 - **Who can use the trust**: every process and container on the edge host that reaches the
   published port from that address, not only the connector. Any of them can choose the logged

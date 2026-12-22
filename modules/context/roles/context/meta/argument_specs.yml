@@ -102,6 +102,14 @@ argument_specs:
         type: float
         description: Abstain when no top passage reaches this probability (the eval's 0.10).
         default: 0.1
+      context_judge_fitted_on:
+        type: dict
+        description: '{model, quantisation} the threshold was fitted on; without it, or when it differs from context_judge_served, the judge is off.'
+        default: {}
+      context_judge_served:
+        type: dict
+        description: '{model, quantisation} the decision role serves now (from the site''s model table).'
+        default: {}
       context_judge_workers:
         type: int
         description: Concurrent judge calls (the decision server's parallel slots).
@@ -286,6 +294,14 @@ argument_specs:
         type: float
         description: Abstain when no top passage reaches this probability (the eval's 0.10).
         default: 0.1
+      context_judge_fitted_on:
+        type: dict
+        description: '{model, quantisation} the threshold was fitted on; without it, or when it differs from context_judge_served, the judge is off.'
+        default: {}
+      context_judge_served:
+        type: dict
+        description: '{model, quantisation} the decision role serves now (from the site''s model table).'
+        default: {}
       context_judge_workers:
         type: int
         description: Concurrent judge calls (the decision server's parallel slots).
@@ -469,6 +485,14 @@ argument_specs:
         type: float
         description: Abstain when no top passage reaches this probability (the eval's 0.10).
         default: 0.1
+      context_judge_fitted_on:
+        type: dict
+        description: '{model, quantisation} the threshold was fitted on; without it, or when it differs from context_judge_served, the judge is off.'
+        default: {}
+      context_judge_served:
+        type: dict
+        description: '{model, quantisation} the decision role serves now (from the site''s model table).'
+        default: {}
       context_judge_workers:
         type: int
         description: Concurrent judge calls (the decision server's parallel slots).
@@ -652,6 +676,14 @@ argument_specs:
         type: float
         description: Abstain when no top passage reaches this probability (the eval's 0.10).
         default: 0.1
+      context_judge_fitted_on:
+        type: dict
+        description: '{model, quantisation} the threshold was fitted on; without it, or when it differs from context_judge_served, the judge is off.'
+        default: {}
+      context_judge_served:
+        type: dict
+        description: '{model, quantisation} the decision role serves now (from the site''s model table).'
+        default: {}
       context_judge_workers:
         type: int
         description: Concurrent judge calls (the decision server's parallel slots).
@@ -834,6 +866,14 @@ argument_specs:
         type: float
         description: Abstain when no top passage reaches this probability (the eval's 0.10).
         default: 0.1
+      context_judge_fitted_on:
+        type: dict
+        description: '{model, quantisation} the threshold was fitted on; without it, or when it differs from context_judge_served, the judge is off.'
+        default: {}
+      context_judge_served:
+        type: dict
+        description: '{model, quantisation} the decision role serves now (from the site''s model table).'
+        default: {}
       context_judge_workers:
         type: int
         description: Concurrent judge calls (the decision server's parallel slots).
@@ -1016,6 +1056,14 @@ argument_specs:
         type: float
         description: Abstain when no top passage reaches this probability (the eval's 0.10).
         default: 0.1
+      context_judge_fitted_on:
+        type: dict
+        description: '{model, quantisation} the threshold was fitted on; without it, or when it differs from context_judge_served, the judge is off.'
+        default: {}
+      context_judge_served:
+        type: dict
+        description: '{model, quantisation} the decision role serves now (from the site''s model table).'
+        default: {}
       context_judge_workers:
         type: int
         description: Concurrent judge calls (the decision server's parallel slots).
@@ -1198,6 +1246,14 @@ argument_specs:
         type: float
         description: Abstain when no top passage reaches this probability (the eval's 0.10).
         default: 0.1
+      context_judge_fitted_on:
+        type: dict
+        description: '{model, quantisation} the threshold was fitted on; without it, or when it differs from context_judge_served, the judge is off.'
+        default: {}
+      context_judge_served:
+        type: dict
+        description: '{model, quantisation} the decision role serves now (from the site''s model table).'
+        default: {}
       context_judge_workers:
         type: int
         description: Concurrent judge calls (the decision server's parallel slots).

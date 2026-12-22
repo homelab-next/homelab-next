@@ -752,17 +752,12 @@ NOT_FILLED = {
     },
     "detection_finding": {"confidence_id": "the manager's rules carry none"},
     "dns_activity": {"message": "the other columns say it all"},
-    "file_activity": {
-        "actor_process": "only a whodata event names one, and those fields are not mapped",
-        "actor_user": "only a whodata event names one, and those fields are not mapped",
-    },
     "http_activity": {"message": "the other columns say it all"},
     "raw_archive": {"source": "route, source_kind and location hold it"},
     "vulnerability_finding": {
         "fix_available": "the vulnerability scanner's own feed fills it, not this pipeline",
         "fixed_version": "the vulnerability scanner's own feed fills it, not this pipeline",
         "image": "the vulnerability scanner's own feed fills it, not this pipeline",
-        "severity": "the vulnerability scanner's own feed fills it; severity_id here",
     },
 }
 
@@ -1158,13 +1153,14 @@ def test_execve_arguments_keep_their_order_past_a9_and_join_split_arguments():
     [
         ("tool --password=hunter2", "tool --password=[REDACTED]"),
         ("tool --passwd secret", "tool --passwd [REDACTED]"),
-        ("tool --pass='secret value'", "tool --pass=[REDACTED]"),
+        # an EXECVE argument that opens a quote: the rest of the quoted text is masked too
+        ("tool --pass='secret value'", "tool --pass=[REDACTED] [REDACTED]"),
         ("tool --token tkn", "tool --token [REDACTED]"),
         ("tool --secret s3cr3t", "tool --secret [REDACTED]"),
         ("tool --api-key=abc", "tool --api-key=[REDACTED]"),
         ("tool --apikey abc", "tool --apikey [REDACTED]"),
         ("tool --key abc", "tool --key [REDACTED]"),
-        ("tool -psecret", "tool -p[REDACTED]"),
+        ("mysql -psecret", "mysql -p[REDACTED]"),
         ("mkdir -p /srv/work", "mkdir -p /srv/work"),
         ("ssh -p 2222 host", "ssh -p 2222 host"),
         ("docker run -p8080 img", "docker run -p8080 img"),
@@ -1238,6 +1234,97 @@ def test_a_file_event_carries_the_file_name_and_size(path, name):
 
 
 @pytest.mark.parametrize(
+    ("event_id", "activity", "digest"),
+    [("11", 1, None), ("15", 1, "b" * 64), ("23", 4, "b" * 64)],
+)
+def test_a_sysmon_file_event_is_a_file_activity_row_and_no_process_row(event_id, activity, digest):
+    eventdata = {
+        "image": "C:\\\\Windows\\\\explorer.exe",  # the manager doubles each backslash
+        "user": "EXAMPLE\\\\alice",
+        "targetFilename": "C:\\\\Users\\\\alice\\\\a.iso",
+    }
+    if digest:
+        eventdata["hash" if event_id == "15" else "hashes"] = f"MD5={'1' * 32},SHA256={digest}"
+    event = {
+        "timestamp": "2026-12-21T03:00:00.000+0000",
+        "agent": {"id": "023", "name": "desk-example"},
+        "data": {
+            "win": {
+                "system": {"providerName": "Microsoft-Windows-Sysmon", "eventID": event_id},
+                "eventdata": eventdata,
+            }
+        },
+        "labels": {"hnx_tlp": "amber"},
+    }
+    rows = ocsf.map_event(event, "siem", "agent-stream", NOW)
+    assert [t for t, _ in rows] == ["raw_archive", "file_activity"]
+    row = rows[1][1]
+    assert (row["activity_id"], row["file_path"], row["file_name"]) == (
+        activity, "C:\\Users\\alice\\a.iso", "a.iso",
+    )  # fmt: skip
+    assert (row["actor_process"], row["actor_user"]) == (
+        "C:\\Windows\\explorer.exe", "EXAMPLE\\\\alice",
+    )  # fmt: skip
+    assert row.get("file_hash_sha256") == digest
+    schema = lake_tables.schema_from_json(
+        json.loads((LAKE_WRITER_SCHEMAS / "file_activity.v1.json").read_text())
+    )
+    lake_validate.normalize_rows(schema, [lake_rows.row_from_event(row, schema)])
+
+
+@pytest.mark.parametrize(
+    ("audit", "full_log", "starts"),
+    [
+        ({"type": "SYSCALL", "syscall": "59"}, "", True),
+        ({"type": "SYSCALL", "syscall": "322"}, "", True),
+        ({"type": "SYSCALL", "arch": "c00000b7", "syscall": "221"}, "", True),
+        ({"type": "SYSCALL", "arch": "c00000b7", "syscall": "59"}, "", False),
+        ({"type": "SYSCALL", "syscall": "319"}, "", False),
+        ({"type": "SYSCALL", "syscall": "319"}, "type=EXECVE msg=audit(1.1:1): argc=0", True),
+        ({"execve": {"a0": "id"}}, "", True),
+        ({"type": "USER_CMD"}, "", True),
+        *[
+            ({"type": kind}, f"type={kind} msg=audit(1.1:1): pid=1", False)
+            for kind in (
+                "USER_START", "USER_END", "USER_ACCT", "USER_AUTH", "CRED_ACQ", "CRED_DISP",
+                "CRED_REFR", "LOGIN", "ADD_USER", "SERVICE_START", "SERVICE_STOP",
+                "NETFILTER_CFG", "BPF",
+            )
+        ],
+    ],
+)  # fmt: skip
+def test_only_an_audit_record_that_starts_a_program_is_a_process_row(audit, full_log, starts):
+    event = {
+        "timestamp": "2026-12-21T03:00:00.000+0000",
+        "agent": {"id": "007", "name": "sensor-host"},
+        "full_log": full_log,
+        "data": {"audit": {"exe": "/usr/bin/sudo", "pid": "812"} | audit},
+        "labels": {"hnx_tlp": "amber"},
+    }
+    tables = [t for t, _ in ocsf.map_event(event, "siem", "agent-stream", NOW)]
+    assert ("process_activity" in tables) is starts
+
+
+@pytest.mark.parametrize("exe", ['/usr/bin/x"', '"/usr/bin/x', "/usr/bin/x'"])
+def test_a_stray_quote_is_not_part_of_the_process_path(exe):
+    row = _process_rows({"audit": {"type": "SYSCALL", "syscall": "59", "exe": exe}})[0]
+    assert (row["process_path"], row["process_name"]) == ("/usr/bin/x", "x")
+
+
+def test_a_login_record_keeps_its_authentication_row():
+    event = {
+        "timestamp": "2026-12-21T03:00:00.000+0000",
+        "agent": {"id": "007", "name": "sensor-host"},
+        "rule": {"id": "80781", "level": 3, "groups": ["audit", "authentication_success"]},
+        "decoder": {"name": "auditd"},
+        "data": {"dstuser": "alice", "audit": {"type": "USER_AUTH", "exe": "/usr/sbin/sshd"}},
+        "labels": {"hnx_tlp": "amber"},
+    }
+    tables = [t for t, _ in ocsf.map_event(event, "siem", "agent-stream", NOW)]
+    assert tables == ["raw_archive", "detection_finding", "authentication"]
+
+
+@pytest.mark.parametrize(
     ("data", "name", "pid"),
     [
         (  # Sysmon event 1: the parent's path and pid
@@ -1255,11 +1342,23 @@ def test_a_file_event_carries_the_file_name_and_size(path, name):
             42192,
         ),
         (  # auditd: a pid only, never a guessed name
-            {"audit": {"exe": "/usr/bin/id", "pid": "812", "ppid": "811"}},
+            {
+                "audit": {
+                    "type": "SYSCALL",
+                    "syscall": "59",
+                    "exe": "/usr/bin/id",
+                    "pid": "812",
+                    "ppid": "811",
+                }
+            },
             None,
             811,
         ),
-        ({"audit": {"exe": "/usr/bin/id", "pid": "812"}}, None, None),
+        (
+            {"audit": {"type": "SYSCALL", "syscall": "59", "exe": "/usr/bin/id", "pid": "812"}},
+            None,
+            None,
+        ),
     ],
 )
 def test_process_activity_names_the_parent_process(data, name, pid):
@@ -1547,3 +1646,62 @@ def test_a_bad_table_split_is_refused(extra):
     cfg["routes"]["vector/siem-alerts"].update(extra)
     with pytest.raises(sidecar.ConfigError):
         sidecar.load_config({"schema": sidecar.CONFIG_SCHEMA, **cfg})
+
+
+def split_config():
+    """The role's two SIEM routes: detections from alerts.json, everything else from archives.json."""
+    cfg = config()
+    cfg["routes"]["vector/siem-alerts"]["only"] = ["detection_finding"]
+    cfg["routes"]["vector/siem-archives"]["except"] = ["detection_finding"]
+    return cfg
+
+
+def scanner(route="vector/siem-archives", **data):
+    fields = {"ov_finding": "true", "ov_target_ip": MODEL, "ov_port": "443/tcp",
+              "ov_nvt_name": "Example check", "ov_threat": "high", "ov_cvss": "9.800000",
+              "ov_cve": "CVE-2026-0001"} | data  # fmt: skip
+    event = {"decoder": {"name": "json"}, "data": fields}
+    line = json.dumps({"route": route, "event": event})
+    out = [json.loads(x) for x in sidecar.handle_line(line, split_config(), *tables(), NOW)]
+    return [r["row"] for r in out if r["table"] == "vulnerability_finding"]
+
+
+def test_a_scanner_finding_is_one_row_per_cve():
+    rows = scanner(ov_cve="CVE-2026-0001,CVE-2026-0002,CVE-2026-0001,GHSA-xxxx")
+    assert [r["cve_uid"] for r in rows] == ["CVE-2026-0001", "CVE-2026-0002"]
+    assert len({r["uid"] for r in rows}) == len({r["finding_uid"] for r in rows}) == 2
+    assert rows[0]["metadata"]["product"] == "greenbone" and rows[0]["host_name"] == MODEL
+    assert rows[0]["cvss_score"] == 9.8 and rows[0]["severity"] == "HIGH"
+
+
+@pytest.mark.parametrize(("score", "want"), [("10", 5), ("7", 4), ("4.000000", 3), ("0.1", 2)])
+def test_a_scanner_findings_severity_comes_from_its_score(score, want):
+    assert [r["severity_id"] for r in scanner(ov_cvss=score)] == [want]
+
+
+@pytest.mark.parametrize(
+    "data", [{"ov_cvss": "0"}, {"ov_cvss": "x"}, {"ov_cvss": "11"}, {"ov_finding": "false"}]
+)
+def test_a_record_with_no_severity_is_no_vulnerability_row(data):
+    assert scanner(**data) == []
+
+
+def test_the_alert_stream_makes_no_second_row_of_a_scanner_finding():
+    assert scanner(route="vector/siem-alerts") == []
+
+
+@pytest.mark.parametrize(
+    ("route", "data", "counted"),
+    [
+        ("vector/siem-archives", {"ov_cve": ""}, 1),
+        ("vector/siem-archives", {"ov_cve": "", "ov_cvss": "0"}, None),
+        ("vector/siem-archives", {}, None),
+        ("vector/siem-alerts", {"ov_cve": ""}, None),  # the archive record is the one counted
+    ],
+)
+def test_a_scanner_finding_without_a_cve_is_counted(route, data, counted):
+    fields = {"ov_finding": "true", "ov_cvss": "9.8", "ov_cve": "CVE-2026-0001"} | data
+    counters = sidecar.Counters()
+    line = json.dumps({"route": route, "event": {"data": fields}})
+    sidecar.handle_line(line, split_config(), *tables(), NOW, counters)
+    assert counters[route].get("vulnerability_without_cve") == counted

@@ -31,6 +31,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -132,6 +133,8 @@ def env(tmp_path):
             "prometheus_heartbeat_every_minutes": 5,
             "prometheus_alert_body_max_bytes": 4000,
             "prometheus_alert_routes": [],
+            "prometheus_alert_hold": [],
+            "prometheus_alert_hold_textfile_dir": "",
             "prometheus_route_auth_dir": str(tmp_path / "routes"),
             # the role's defaults: no alert events
             "prometheus_event_intake_url": "",
@@ -334,6 +337,7 @@ def test_the_units_run_the_script_report_their_runs_and_tick_on_the_schedule():
         "prometheus_alert_interval_seconds": 60,
         "prometheus_last_run_dir": "/var/lib/homelabnext/last-run",
         "prometheus_last_run_group": "root",
+        "prometheus_alert_hold_textfile_dir": "",
     }
     units = TEMPLATE.parent
     service = env.from_string((units / "alerts.service.j2").read_text()).render(**values)
@@ -881,3 +885,441 @@ def test_the_channel_test_posts_no_event(tmp_path, env, servers):
     metrics, notify, intake = servers(alerts=[firing_at("DiskAlmostFull")]), servers(), servers()
     assert run(evented(tmp_path, env, metrics, notify, intake), "--test").returncode == 0
     assert intake.seen == []
+
+
+# ── held alerts (prometheus_alert_hold) ──────────────────────────────────────
+
+
+def ago(seconds):
+    """An activeAt as the metrics service writes it, `seconds` before now."""
+    now = time.time()  # hermetic: allow the forwarder under test reads the real clock
+    at = time.gmtime(now - seconds)
+    return time.strftime("%Y-%m-%dT%H:%M:%S", at) + ".123456789Z"
+
+
+def started(name, age=0, **kw):
+    return {**alert(name, **kw), "activeAt": ago(age)}
+
+
+def hold(seconds, *names, **regex):
+    match = {}
+    if names:
+        match["alertname_in"] = list(names)
+    if regex:
+        match["label_regex"] = regex
+    return {"match": match, "for_seconds": seconds}
+
+
+def bodies(notify):
+    return [body for _, path, _, body in notify.posts if path == "/alerts"]
+
+
+def hold_state(tmp_path):
+    return tmp_path / "state" / "hold-state.json"
+
+
+def age_hold_state(tmp_path, seconds, gone=0):
+    """Make the forwarder's own first sight of every held alert `seconds` older, and the time it
+    has been missing `gone` seconds longer."""
+    doc = json.loads(hold_state(tmp_path).read_text())
+    doc["seen"] = {k: v - seconds for k, v in doc["seen"].items()}
+    doc["gone"] = {k: v - gone for k, v in doc["gone"].items()}
+    hold_state(tmp_path).write_text(json.dumps(doc))
+
+
+def held_env(tmp_path, env, servers, alerts, holds, **over):
+    metrics, notify = servers(alerts=alerts), servers()
+    return metrics, notify, env(metrics, notify, prometheus_alert_hold=holds, **over)
+
+
+def test_a_held_alert_that_ends_in_time_posts_nothing(tmp_path, env, servers):
+    metrics, notify, script = held_env(
+        tmp_path, env, servers, [started("JobFailed")], [hold(3600, "JobFailed")]
+    )
+    r = run(script)
+    assert r.returncode == 0, r.stderr
+    metrics.alerts = [watchdog()]
+    assert run(script).returncode == 0
+    assert notify.posts == []
+    age_hold_state(tmp_path, 0, gone=901)
+    assert run(script).returncode == 0
+    assert json.loads(hold_state(tmp_path).read_text())["seen"] == {}
+
+
+def test_a_held_alert_past_its_time_is_posted_once_and_says_since_when(tmp_path, env, servers):
+    metrics, notify, script = held_env(
+        tmp_path, env, servers, [started("JobFailed", age=3700)], [hold(3600, "JobFailed")]
+    )
+    since = metrics.alerts[0]["activeAt"][:16]
+    for _ in range(2):
+        r = run(script)
+        assert r.returncode == 0, r.stderr
+    [body] = bodies(notify)
+    assert f"FIRING JobFailed on a (firing since {since}Z, held back until now)" in body
+    metrics.alerts = []
+    assert run(script).returncode == 0
+    assert "RESOLVED JobFailed on a" in bodies(notify)[1]
+    assert "since" not in bodies(notify)[1]
+
+
+def test_the_held_time_survives_a_restart_and_a_restarted_metrics_service(tmp_path, env, servers):
+    """The first sight is in the state file: a later activeAt (the metrics service restarted) does
+    not start the clock again, and every run of the script is a new process."""
+    metrics, notify, script = held_env(
+        tmp_path, env, servers, [started("JobFailed")], [hold(3600, "JobFailed")]
+    )
+    assert run(script).returncode == 0
+    assert notify.posts == []
+    age_hold_state(tmp_path, 3700)
+    metrics.alerts = [started("JobFailed")]
+    r = run(script)
+    assert r.returncode == 0, r.stderr
+    assert "held back until now" in bodies(notify)[0]
+
+
+@pytest.mark.parametrize("early", [False, True])
+def test_a_posted_alert_back_after_a_short_gap_is_posted_at_once(tmp_path, env, servers, early):
+    """Posted because its hold ran out, or early in doubt: never held again after a short gap."""
+    metrics, notify, script = held_env(
+        tmp_path,
+        env,
+        servers,
+        [watchdog(), started("JobFailed", age=0 if early else 3700)],
+        [hold(3600, "JobFailed")],
+    )
+    if early:
+        hold_state(tmp_path).parent.mkdir()
+        hold_state(tmp_path).write_text("not json")
+    assert run(script).returncode == 0
+    assert run(script).returncode == 0
+    metrics.alerts = [watchdog()]
+    assert run(script).returncode == 0
+    metrics.alerts = [watchdog(), started("JobFailed")]
+    assert run(script).returncode == 0
+    assert [b.split()[0] for b in bodies(notify)] == ["FIRING", "RESOLVED", "FIRING"]
+
+
+def test_an_answer_without_the_watchdog_keeps_the_clock(tmp_path, env, servers):
+    """Right after a restart the rules are not evaluated yet: the empty answer must not forget
+    how long a held alert has been firing."""
+    metrics, notify, script = held_env(
+        tmp_path, env, servers, [watchdog(), started("JobFailed")], [hold(3600, "JobFailed")]
+    )
+    assert run(script).returncode == 0
+    age_hold_state(tmp_path, 3700)
+    metrics.alerts = []
+    assert run(script).returncode == 0
+    metrics.alerts = [watchdog(), started("JobFailed")]
+    assert run(script).returncode == 0
+    assert len(bodies(notify)) == 1
+
+
+def test_a_rule_still_pending_after_a_restart_keeps_the_clock_for_a_while(tmp_path, env, servers):
+    """The Watchdog fires at once; a rule with a "for" is pending again for a while, then fires with
+    a new activeAt."""
+    metrics, notify, script = held_env(
+        tmp_path, env, servers, [watchdog(), started("JobFailed")], [hold(3600, "JobFailed")]
+    )
+    assert run(script).returncode == 0
+    age_hold_state(tmp_path, 3700)
+    metrics.alerts = [watchdog(), started("JobFailed", state="pending")]
+    assert run(script).returncode == 0
+    age_hold_state(tmp_path, 0, gone=600)
+    assert run(script).returncode == 0
+    assert bodies(notify) == []
+    metrics.alerts = [watchdog(), started("JobFailed")]
+    assert run(script).returncode == 0
+    assert "held back until now" in bodies(notify)[0]
+
+
+@pytest.mark.parametrize(
+    "holds",
+    [
+        [hold(3600, alertname="(JobFailed")],
+        [hold(3600, "Other"), hold(3600, alertname="(")],
+        [hold(3600, "JobFailed"), hold(60, alertname="(")],
+    ],
+)
+def test_a_hold_that_does_not_compile_holds_nothing_and_fails_the_run(
+    tmp_path, env, servers, holds
+):
+    _, notify, script = held_env(tmp_path, env, servers, [started("JobFailed")], holds)
+    r = run(script)
+    assert r.returncode == 2
+    assert "does not compile" in r.stderr
+    assert "FIRING JobFailed" in bodies(notify)[0]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["not json", "[]", '{"seen": []}', '{"seen": {"JobFailed|instance=a": "x"}}']
+    + [
+        f'{{"seen": {{"JobFailed|instance=a": {n}}}}}'
+        for n in ("NaN", "-Infinity", "1e999", "-1e20", "1" + "0" * 400)
+    ]
+    + ['{"seen": {}, "at": NaN}', '{"seen": {}, "gone": {"x": NaN}}'],
+)
+def test_an_unreadable_hold_state_posts_at_once(tmp_path, env, servers, text):
+    _, notify, script = held_env(
+        tmp_path, env, servers, [started("JobFailed")], [hold(3600, "JobFailed")]
+    )
+    hold_state(tmp_path).parent.mkdir()
+    hold_state(tmp_path).write_text(text)
+    r = run(script)
+    assert r.returncode == 0, r.stderr
+    assert "hold state" in r.stderr
+    assert "FIRING JobFailed" in bodies(notify)[0]
+
+
+def test_an_alert_released_early_stays_owed_when_its_post_fails(tmp_path, env, servers):
+    _, notify, script = held_env(
+        tmp_path, env, servers, [started("JobFailed")], [hold(3600, "JobFailed")]
+    )
+    hold_state(tmp_path).parent.mkdir()
+    hold_state(tmp_path).write_text("not json")
+    notify.post = 500
+    assert run(script).returncode == 2
+    notify.post = 200
+    assert run(script).returncode == 0
+    assert "FIRING JobFailed" in bodies(notify)[-1]
+    assert len(bodies(notify)) == 2
+
+
+def test_a_hold_state_that_cannot_be_written_posts_at_once(tmp_path, env, servers):
+    _, notify, script = held_env(
+        tmp_path, env, servers, [started("JobFailed")], [hold(3600, "JobFailed")]
+    )
+    (tmp_path / "state" / "hold-state.json.tmp").mkdir(parents=True)
+    r = run(script)
+    assert r.returncode == 2
+    assert "FIRING JobFailed" in bodies(notify)[0]
+
+
+@pytest.mark.parametrize("doc", [{"seen": {}, "at": 3600}, {"seen": {}, "at": None}])
+def test_a_clock_that_stepped_back_posts_at_once(tmp_path, env, servers, doc):
+    """`at` is the last run's time: one far ahead of now means the clock stepped back."""
+    _, notify, script = held_env(
+        tmp_path, env, servers, [started("JobFailed")], [hold(3600, "JobFailed")]
+    )
+    hold_state(tmp_path).parent.mkdir()
+    if doc["at"] is not None:
+        now = time.time()  # hermetic: allow the forwarder under test reads the real clock
+        doc = {**doc, "at": now + doc["at"]}
+    hold_state(tmp_path).write_text(json.dumps(doc))
+    assert run(script).returncode == 0
+    assert len(bodies(notify)) == (0 if doc["at"] is None else 1)
+
+
+def test_a_start_in_the_future_posts_at_once(tmp_path, env, servers):
+    _, notify, script = held_env(
+        tmp_path, env, servers, [started("JobFailed", age=-7200)], [hold(3600, "JobFailed")]
+    )
+    assert run(script).returncode == 0
+    assert len(bodies(notify)) == 1
+
+
+def test_an_unmatched_alert_is_posted_as_before_while_another_is_held(tmp_path, env, servers):
+    _, notify, script = held_env(
+        tmp_path,
+        env,
+        servers,
+        [started("JobFailed"), started("DiskAlmostFull")],
+        [hold(3600, "JobFailed")],
+    )
+    assert run(script).returncode == 0
+    [(_, _, headers, body)] = notify.posts
+    assert headers["Title"] == "1 alert(s) firing on metrics: DiskAlmostFull"
+    assert body == "FIRING DiskAlmostFull on a"
+
+
+def test_a_cleared_message_says_that_a_held_alert_still_fires(tmp_path, env, servers):
+    metrics, notify, script = held_env(
+        tmp_path,
+        env,
+        servers,
+        [started("JobFailed"), started("DiskAlmostFull")],
+        [hold(3600, "JobFailed")],
+    )
+    assert run(script).returncode == 0
+    metrics.alerts = metrics.alerts[:1]
+    assert run(script).returncode == 0
+    assert "1 held alert(s) still firing" in bodies(notify)[1]
+
+
+def test_the_first_matching_hold_wins(tmp_path, env, servers):
+    holds = [hold(60, severity="critical$"), hold(3600, alertname="Job")]
+    _, notify, script = held_env(
+        tmp_path,
+        env,
+        servers,
+        [
+            started("JobFailed", age=120, instance="c", severity="critical"),
+            started("JobFailed", age=120, instance="w"),
+        ],
+        holds,
+    )
+    assert run(script).returncode == 0
+    [body] = bodies(notify)
+    assert "on c" in body and "on w" not in body
+
+
+def test_an_alert_already_posted_is_not_taken_back_by_a_new_hold(tmp_path, env, servers):
+    metrics, notify = servers(alerts=[started("JobFailed")]), servers()
+    assert run(env(metrics, notify)).returncode == 0
+    script = env(metrics, notify, prometheus_alert_hold=[hold(3600, "JobFailed")])
+    assert run(script).returncode == 0
+    assert len(notify.posts) == 1
+
+
+def test_routes_and_events_see_a_held_alert_at_once(tmp_path, env, servers):
+    intake = servers(post=202)
+    token = tmp_path / "event-token"
+    token.write_text(TOKEN)
+    _, notify, script = held_env(
+        tmp_path,
+        env,
+        servers,
+        [{**labelled("JobFailed", instance="a"), "activeAt": ago(0)}],
+        [hold(3600, "JobFailed")],
+        prometheus_alert_routes=[gpu_route(match={"alertname_in": ["JobFailed"]})],
+        prometheus_event_intake_url=intake.url + "/v1/events",
+    )
+    r = run(script)
+    assert r.returncode == 0, r.stderr
+    assert bodies(notify) == []
+    assert len(on(notify, gpu_route()["topic"])) == 1
+    assert len(intake.posts) == 1
+
+
+def held_route(**over):
+    return gpu_route(hold=True, match={"alertname_in": ["GpuLost", "GpuDriverError"]}, **over)
+
+
+def test_a_route_with_hold_posts_a_held_alert_only_after_its_time(tmp_path, env, servers):
+    hook, alerts = servers(), [started("GpuLost")]
+    metrics, notify = servers(alerts=alerts), servers()
+    holds = {"prometheus_alert_hold": [hold(3600, "GpuLost")]}
+    script = routed(tmp_path, metrics, notify, env, [held_route(hook=hook)], **holds)
+    assert run(script).returncode == 0
+    assert bodies(notify) == [] and on(notify, "gpu-critical") == []
+    assert len(hook.posts) == 1  # the webhook starts an agent: it is called at once
+    metrics.alerts = [started("GpuLost", age=3700)]
+    for _ in range(2):
+        assert run(script).returncode == 0
+    assert len(bodies(notify)) == 1 and len(on(notify, "gpu-critical")) == 1  # once each
+
+
+def test_a_held_alert_that_ends_in_time_posts_nothing_on_a_route_with_hold(tmp_path, env, servers):
+    metrics, notify = servers(alerts=[started("GpuLost")]), servers()
+    holds = {"prometheus_alert_hold": [hold(3600, "GpuLost")]}
+    script = routed(tmp_path, metrics, notify, env, [held_route()], **holds)
+    assert run(script).returncode == 0
+    metrics.alerts = []
+    assert run(script).returncode == 0
+    assert notify.posts == []
+
+
+def test_a_route_with_hold_posts_what_no_hold_matches_at_once_and_counts_the_rest(
+    tmp_path, env, servers
+):
+    metrics, notify = servers(alerts=[started("GpuLost"), started("GpuDriverError")]), servers()
+    holds = {"prometheus_alert_hold": [hold(3600, "GpuLost")]}
+    script = routed(tmp_path, metrics, notify, env, [held_route()], **holds)
+    assert run(script).returncode == 0
+    metrics.alerts = metrics.alerts[:1]
+    assert run(script).returncode == 0
+    first, cleared = (body for _, _, _, body in on(notify, "gpu-critical"))
+    assert "FIRING GpuDriverError" in first and "GpuLost" not in first
+    assert first.endswith("firing now: 1, new: 1, resolved: 0, held back: 1")
+    assert cleared.startswith(
+        "1 held alert(s) still firing, not posted yet.\nRESOLVED GpuDriverError"
+    )
+    assert cleared.endswith("firing now: 0, new: 0, resolved: 1, held back: 1")
+
+
+def test_an_alert_a_route_has_posted_is_not_taken_back_by_a_new_hold(tmp_path, env, servers):
+    metrics, notify = servers(alerts=[started("GpuLost")]), servers()
+    assert run(routed(tmp_path, metrics, notify, env, [held_route()])).returncode == 0
+    # the main post is not known to have gone out
+    (tmp_path / "state" / "alert-state.json").unlink()
+    holds = {"prometheus_alert_hold": [hold(3600, "GpuLost")]}
+    assert run(routed(tmp_path, metrics, notify, env, [held_route()], **holds)).returncode == 0
+    assert len(on(notify, "gpu-critical")) == 1  # no "cleared" for an alert that still fires
+
+
+def test_a_route_with_hold_posts_at_once_when_the_hold_state_is_in_doubt(tmp_path, env, servers):
+    metrics, notify = servers(alerts=[started("GpuLost")]), servers()
+    (tmp_path / "state").mkdir(exist_ok=True)
+    hold_state(tmp_path).write_text("not json")
+    holds = {"prometheus_alert_hold": [hold(3600, "GpuLost")]}
+    assert run(routed(tmp_path, metrics, notify, env, [held_route()], **holds)).returncode == 0
+    assert len(on(notify, "gpu-critical")) == 1
+
+
+def test_the_heartbeat_and_the_watchdog_are_never_held(tmp_path, env, servers):
+    _, notify, script = held_env(
+        tmp_path,
+        env,
+        servers,
+        [watchdog()],
+        [hold(3600, alertname=".*")],
+        prometheus_heartbeat_topic="beat",
+    )
+    assert run(script).returncode == 0
+    assert [s[1] for s in notify.posts] == ["/beat"]
+
+
+def test_the_body_limit_holds_for_released_alerts(tmp_path, env, servers):
+    alerts = [started("JobFailed", age=120, instance=f"guest-{i}") for i in range(60)]
+    _, notify, script = held_env(
+        tmp_path,
+        env,
+        servers,
+        alerts,
+        [hold(60, "JobFailed")],
+        prometheus_alert_body_max_bytes=600,
+    )
+    assert run(script).returncode == 0
+    [body] = bodies(notify)
+    assert len(body.encode()) <= 600 and "more (see Prometheus /alerts)" in body
+
+
+def test_the_held_count_is_a_gauge_in_the_textfile_directory(tmp_path, env, servers):
+    textfiles = tmp_path / "textfile"
+    textfiles.mkdir()
+    metrics, _, script = held_env(
+        tmp_path,
+        env,
+        servers,
+        [started("JobFailed"), started("JobFailed", instance="b")],
+        [hold(3600, "JobFailed")],
+        prometheus_alert_hold_textfile_dir=str(textfiles),
+    )
+    assert run(script).returncode == 0
+    prom = textfiles / "hnx_alert_forwarder.prom"
+    assert "\nhnx_alerts_held 2\n" in prom.read_text()
+    assert prom.stat().st_mode & 0o777 == 0o644
+    metrics.alerts = []
+    assert run(script).returncode == 0
+    assert "\nhnx_alerts_held 0\n" in prom.read_text()
+
+
+def test_a_gauge_that_cannot_be_written_stops_no_post(tmp_path, env, servers):
+    _, notify, script = held_env(
+        tmp_path,
+        env,
+        servers,
+        [started("DiskAlmostFull")],
+        [hold(3600, "JobFailed")],
+        prometheus_alert_hold_textfile_dir=str(tmp_path / "absent"),
+    )
+    r = run(script)
+    assert r.returncode == 0, r.stderr
+    assert "held count not written" in r.stderr
+    assert len(bodies(notify)) == 1
+
+
+def test_without_holds_no_hold_state_and_no_gauge_are_written(tmp_path, env, servers):
+    metrics, notify = servers(alerts=[started("JobFailed")]), servers()
+    assert run(env(metrics, notify)).returncode == 0
+    assert not hold_state(tmp_path).exists()

@@ -1,12 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
-"""``hnx exercise``: the attack-the-lab loop.  This slice has one sub-command.
+"""``hnx exercise``: the attack-the-lab loop.
+
+``check --checks F --guests DIR --state DIR --check NAME --target HOST`` runs one harmless
+technique on one listed test guest, waits (``--window-minutes``, 60) for the SIEM's alert and
+records ``caught`` or ``missed`` (docs/detection-checks.md).  Exit codes: 0 caught, 1 missed,
+seen only by another rule, or blind, 2 refused (nothing was run), 3 the cleanup could not be
+verified, 100 could not measure.  ``report --state DIR`` prints the score and the gaps.
 
 ``check-targets --guests DIR [--site F] [--agents F] [--protect-tag TAG] [--json]`` reads the guest
 records and says which guests the target guard would pass and why each other one would not.
 ``--protect-tag`` and the site can only add protected tags.  There is no option that lets a
 target through; the guard has none.
 
-Exit codes: 0 at least one guest would pass and no agent sits on a protected guest, 1 none would
+``check-targets`` exit codes: 0 at least one guest would pass and no agent sits on a protected guest, 1 none would
 pass, an agent sits on a protected guest, or the inventory is refused (missing, invalid, stale),
 2 a usage error or an input that cannot be read."""
 
@@ -16,9 +22,11 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from datetime import timedelta
+from getpass import getuser
 from pathlib import Path
 
-from . import guard
+from . import checks, guard
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -35,7 +43,61 @@ def _parser() -> argparse.ArgumentParser:
         help="one more protected tag (repeatable); it can add, never remove",
     )
     c.add_argument("--json", action="store_true", help="print JSON")
+    r = sub.add_parser("check", help="one technique on one listed test guest: caught or missed")
+    r.add_argument("--checks", required=True, help="the site's checks file")
+    r.add_argument("--guests", required=True, help="directory of guest files")
+    r.add_argument("--state", required=True, help="directory for run records and results")
+    r.add_argument("--check", required=True, choices=sorted(checks.CHECKS))
+    r.add_argument("--target", required=True, help="a guest name from the checks file's list")
+    r.add_argument("--window-minutes", type=int, default=checks.WINDOW_MINUTES)
+    r.add_argument("--poll-seconds", type=int, default=60)
+    r.add_argument("--known-hosts", help="ssh known_hosts file")
+    r.add_argument("--site", help="site selection file whose scope.exclude.offensive is refused")
+    r.add_argument("--protect-tag", action="append", default=[], help="one more protected tag")
+    t = sub.add_parser("report", help="the score and each miss as a gap entry")
+    t.add_argument("--state", required=True)
+    t.add_argument("--json", action="store_true", help="print JSON")
     return p
+
+
+def _check(args: argparse.Namespace) -> int:
+    options = ["-o", f"UserKnownHostsFile={args.known_hosts}"] if args.known_hosts else []
+    try:
+        result = checks.run_check(
+            args.check,
+            args.target,
+            checks.load_checks(args.checks),
+            guard.load_inventory(args.guests, args.site, extra_protected=args.protect_tag),
+            args.state,
+            started_by=getuser(),
+            window=timedelta(minutes=args.window_minutes),
+            poll=max(5, args.poll_seconds),
+            remote=checks.ssh_remote(options),
+        )
+    except (checks.CheckError, guard.TargetRefused) as exc:
+        print(f"hnx exercise: refused: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2))
+    if result["cleanup"].startswith("NOT VERIFIED"):
+        return 3
+    if result["verdict"] == "caught":
+        return 0
+    return 100 if result["verdict"] in ("not_run", "not_yet") else 1
+
+
+def _report(args: argparse.Namespace) -> int:
+    out = checks.report(args.state)
+    if args.json:
+        print(json.dumps(out, indent=2))
+        return 0
+    print(f"caught {out['caught']} of {out['scored']} scored")
+    for r in out["rows"]:
+        print(
+            f"{r['verdict']:10} {r['technique']:10} {r['check']:15} {r['target']}  {r['started_at']}"
+        )
+    for g in out["gaps"]:
+        print(f"gap: {g['technique']} on {g['target']}: {g['why']} (run {g['run_id']})")
+    return 0
 
 
 def _read_agents(path: str) -> list[guard.Agent]:
@@ -100,7 +162,7 @@ def _check_targets(args: argparse.Namespace) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(list(argv) if argv is not None else None)
-    return _check_targets(args)
+    return {"check-targets": _check_targets, "check": _check, "report": _report}[args.cmd](args)
 
 
 if __name__ == "__main__":

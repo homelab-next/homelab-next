@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy: the settings and the credential file are in place with the right modes and the command, run
+# as the service user, accepts the settings. No lake read. Reads only.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Stat the settings and the credential file
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ daily_brief_config_file }}"
+        - "{{ daily_brief_cred_dir }}/reader-password"
+      register: daily_brief_stats
+    - name: They exist
+      ansible.builtin.assert:
+        that: item.stat.exists
+        fail_msg: "daily-brief: {{ item.item }} is missing"
+      loop: "{{ daily_brief_stats.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+    - name: The credential is 0600
+      ansible.builtin.assert:
+        that: daily_brief_stats.results[1].stat.mode == '0600'
+        fail_msg: "daily-brief: {{ daily_brief_cred_dir }}/reader-password is not 0600"
+    - name: The command accepts the settings, as the service user
+      ansible.builtin.command:
+        argv: "{{ daily_brief_as_service_user + [daily_brief_hnx_bin, 'brief', 'check', '--config', daily_brief_config_file] }}"
+      changed_when: false
+  tags: [health]

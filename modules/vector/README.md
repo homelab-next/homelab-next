@@ -39,7 +39,7 @@ live only in the private overlay.
    `{route, peer, line}` (or `{route, event}` for a sensor event that arrives structured). The route
    is a constant of the configuration; the peer is the socket source's own field; the line is the
    raw text. The stamp reads **no field of the event body** (a test holds every stamp to that).
-3. **Label and remap** (the sidecar, `roles/vector/files/hnx_modules/vector/sidecar.py` and `ocsf.py`).
+3. **Label and remap** (the sidecar, `roles/vector/files/hnx_modules/vector/sidecar.py`, `ocsf.py` and `mask.py`).
    - `labels.hnx_runtime`, `labels.hnx_known` and `labels.hnx_tlp` are set by the core library's own rules,
      `homelabnext.logpipeline.enrich` and `enrich_tlp`, from the rendered `runtime-labels.json` and
      `tlp-sources.json` (see below). The role copies the library's files **verbatim**
@@ -62,7 +62,8 @@ live only in the private overlay.
      replay can then add a second row. Without a process id in the line, all continued lines of that
      user on that host are hidden for 10 minutes. Chunks of one argument spread over several
      events, the raw syslog relayed to the manager and Vector's own buffers are not cleaned.
-   - The labelled event is archived whole (`raw_archive`) and remapped to its OCSF classes.
+   - Command lines are masked (see "Secrets in command lines"), then the event is archived
+     (`raw_archive`) and remapped to its OCSF classes.
 4. **Stage** (Vector). Each row goes to `s3://<bucket>/<prefix><table>/dt=YYYY-MM-DD/hour=HH/<id>.ndjson.gz`
    (gzipped newline-delimited JSON), batched at 32 MiB or 60 s, through a disk buffer that blocks its
    source when full and never drops. The lake writer commits each table to the lake.
@@ -138,8 +139,8 @@ finding. A line that is not JSON keeps its raw row on either route.
 | `authentication` | 3002 | manager archives (sshd, pam and the authentication groups); a NAS connection-log login (`Users: .., Source IP: .., Action: Login OK/Fail`) forwarded by syslog |
 | `vulnerability_finding` | 2002 | the manager's vulnerability detector |
 | `compliance_finding` | 2003 | the manager's configuration assessment |
-| `file_activity` | 1001 | file integrity events |
-| `process_activity` | 1007 | audit and Sysmon process events |
+| `file_activity` | 1001 | file integrity events; Sysmon events 11 and 15 (created) and 23 (deleted): the file, its SHA256 when the event has one, the acting program and user (no size) |
+| `process_activity` | 1007 | audit and Sysmon process events. Of the audit records only a program start: an `execve`/`execveat` system call, an `EXECVE` part or sudo's `USER_CMD`; logins, credentials, services and the rest are not |
 | `network_activity` | 4001 | Zeek `conn.log` records, through the SIEM or the sensor stream (one record is one row, as for `dns.log` below): the source is the side that opened the connection, `bytes_out` what it sent, `direction_id` 1 in, 2 out, 3 between two local networks, `status_id` 1 established, 2 refused or unanswered, `message` the service, state and duration; router CEF records with a source and a destination; sensor flows |
 | `dns_activity` | 4003 | Zeek `dns.log` records: through the SIEM (the sensor's agent ships the log; the record is the event's `full_log`, whichever decoder the manager chose) or the sensor stream. One record is one row: its time is Zeek's `ts` and its uid a digest of the record alone, so the archive and alert copies of a record are the same row. Query, type, `rcode_id` (NXDOMAIN is 3), answers (64 at most, each cut to 253 characters), client (`src_endpoint`), resolver (`dst_endpoint`), Zeek's `uid` (`connection_uid`); `activity_id` 6 with a response, 1 without |
 | `http_activity` | 4002 | Zeek `http.log` records, through the SIEM or the sensor stream; sensor HTTP records; the edge's access log (Caddy JSON via the host's SIEM agent: client, site, method, URI, status, bytes) |
@@ -153,7 +154,43 @@ vulnerability_finding) are written in exactly the columns of the pinned lake sch
 conventions and are staged under their own table names for the lake writer to take. `raw_archive` is the source census's table; its
 columns are the module's contract.
 
-Command-line values in `process_activity` are redacted at write, and the table stays TLP red.
+## Secrets in command lines
+
+No row holds a secret the pipeline can recognise, `raw_archive` included (`full_log` and `raw`).
+Every row is made from the event after masking; a recognised secret reads `[REDACTED]`.
+
+- **Where:** auditd `EXECVE` arguments (split `aN[0]` form and `aN_len` included), `PROCTITLE`,
+  `USER_CMD`; Sysmon and Security 4688 command lines, PowerShell script blocks, `details`, `payload`
+  and `contextInfo` (event data, message and JSON `full_log`); a file integrity `diff` (and its log
+  line); sudo's `COMMAND=`; a rule description that quotes one of these.
+- **What, by name** (one or two dashes, `=`, `:` or the next argument; JSON fields too): a name that
+  is or ends in `password`, `passwd`, `pass`, `passphrase`, `token`, `secret`, `api-key`, `apikey`,
+  `access-key` or `secret-key`, and `--key` unless its value looks like a path or a sort key. A
+  variable whose name says so (`DB_PASSWORD=x`, `$env:API_TOKEN='x'`). A name that goes on with
+  `_file`, `_path`, `_dir`, `_url`, `_uri`, `_name`, `_id`, `_type`, `_length` or the like is kept.
+- **What, by shape:** a URL password (up to the last `@`; a token of 16 characters or a known prefix
+  in the user's place), the `Authorization`, `Proxy-Authorization`, `X-Api-Key`, `X-Auth-Token`,
+  `Private-Token` and `Cookie` headers, JSON web tokens, AWS key ids.
+- **What, by program:** an attached `-pVALUE` **only** for `mysql`, `mariadb` and their tools,
+  `mycli`, `7z`, `rar`, `unrar` and `sshpass`, found behind `sudo`, `env`, `nohup`, `timeout`, `nice`,
+  a path or `sh -c`. For every other program `-p...` is kept (`nmap -p22,80`, `cp -pr`): this masks
+  less than the earlier `process_activity` redaction did. Also `docker`/`podman`/`nerdctl`/`helm
+  login -p`, `redis-cli -a`, `net user NAME SECRET`, `curl -u`, `openssl -passin pass:`,
+  `htpasswd -b`, `useradd -p`, `smbclient -U user%secret`, `ConvertTo-SecureString`.
+  Program and option names stay.
+- **Read as:** a text of several lines line by line and then whole; a diff line behind its `<`, `>`,
+  `+` or `-`; `&` as a command separator only between blanks.
+- **Kept by name:** a value that only switches (`yes`, `no`, `true`, `false`, `none`, `ask`,
+  `always`, `never`, `0`, `1`), an `--ask-...` flag, and `--secret id=...` or `type=...`.
+- **Replay:** an argument auditd wrote in hex is written in hex again, so the record still parses.
+  Row ids are made from the event as it came, so a replay adds no second row.
+- **Failure:** if masking fails, the event is kept without its command text, the sidecar counts
+  `mask_failed` for the route and logs the error's type. A broken (unparsed) line that holds a
+  command is kept without it.
+- **Not masked:** a secret typed as a bare word; `-p SECRET` as two arguments except where listed;
+  an attached `-p` of a client not listed, or of a listed one run through `ssh`, `xargs` or another
+  wrapper not listed; terminal keystroke records; and text in other logs (shell history, cron,
+  container output). Treat the tables as TLP red.
 
 **Severity** is OCSF's `severity_id` (1 informational, 2 low, 3 medium, 4 high, 5 critical), derived from
 the severity the **source** grades, through a documented band table, never a rule level copied across
@@ -168,6 +205,12 @@ the severity the **source** grades, through a documented band table, never a rul
 | No grade of its own (flows, DNS, HTTP, access logs) | informational; an authentication failure is low |
 
 An event cannot bring its own severity: a `severity_id` in the event is ignored (a test holds it).
+A network scanner's record (`ov_finding`, the vulnerability-scanner module's export through the SIEM
+agent) becomes one `vulnerability_finding` row per CVE when its score is above 0: product `greenbone`,
+`severity_id` from the score (9 critical, 7 high, 4 medium, below that low). A finding that names no CVE
+is no row, as in the vulnerability feed's receiver; the sidecar counts it
+(`counters.<route>.vulnerability_without_cve`).
+
 `detection_id` is `det:siem-unmapped` unless `vector_detection_ids` maps the rule id to a logical id,
 and the rule number stays in `finding_uid`: a detection id is never an engine rule number.
 

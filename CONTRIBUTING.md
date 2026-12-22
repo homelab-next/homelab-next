@@ -285,7 +285,8 @@ and an entry that no longer excuses anything fails the lint.
   example still satisfies `component_tests`). One limit of the stream: a parent test that fails
   silently (`t.Fail()`) next to a quarantined subtest is tolerated with it, so fail with a message.
 - **Time budgets.** Each suite (a test file's first two directories, e.g. `tests/lake`) has a budget
-  (`suite_budget_default`, `suite_budgets`); a suite over it fails the run. `pytest --suite-times`
+  (`suite_budget_default`, `suite_budgets`); a suite over it is warned about,
+  and one over twice it fails the run. `pytest --suite-times`
   prints the table; `HNX_SUITE_BUDGET_SCALE=3` scales every budget on a slow machine.
   `tests/roles` starts the session's independent first role runs (`rolerun.first_run`, every
   module's) together, one per CPU and at most 8 at once, and `run_cases(..., parallel=True)`
@@ -313,7 +314,7 @@ and an entry that no longer excuses anything fails the lint.
   folder) with `python -m tests.shard_report --write-timings tests/shard_timings.json DIR`. Each shard holds the budgets on its own share of each suite; the `test-ok` job
   (`python -m tests.shard_report --groups 3.13 DIR`) fails unless every shard passed, together
   they ran each collected test exactly once, and each suite's time summed over the shards is
-  within its budget. A module- or session-scoped fixture runs, and is timed, once per shard that
+  within twice its budget. A module- or session-scoped fixture runs, and is timed, once per shard that
   uses it, so the summed time can exceed a whole run's; a module marked
   `pytestmark = pytest.mark.shard_by_module` goes to one shard whole, so its module fixtures run
   once (the packaging builds do). Branch protection requires `test-ok`, the

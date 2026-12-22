@@ -2,7 +2,8 @@
 # Healthy means: the container runs and is healthy; /health answers; /ready says ready (unauthenticated,
 # it shows nothing else); and the service's self-check passes: the index holds documents, the last
 # reindex succeeded, the canned query
-# (context_health_query) finds its known item and, with the judge on, the gateway's decision role
+# (context_health_query) finds its known item and, with the judge on (a judge whose fitted threshold is
+# refused is off, and the check says why), the gateway's decision role
 # answers that it does (POST /v1/check with the admin token, run inside the container). The reindex
 # timer is enabled. Nothing is written.
 - block:
@@ -63,8 +64,14 @@
           - (context_check.stdout | from_json).ok
           - (context_check.stdout | from_json).documents | default(0) | int > 0
           - (context_check.stdout | from_json).last_reindex_ok | default(false)
-          - (context_check.stdout | from_json).judge.on == (context_gateway_id != '')
+          - >-
+            (context_check.stdout | from_json).judge.on == (context_gateway_id != '')
+            or (context_gateway_id != '' and (context_check.stdout | from_json).judge.refused | default('') != '')
         fail_msg: "context: the self-check failed (exit {{ context_check.rc }}): {{ context_check.stdout | default('') | truncate(400) }}"
+    - name: The judge is off because its fitted threshold was refused
+      ansible.builtin.debug:
+        msg: "WARNING: {{ (context_check.stdout | from_json).judge.refused }}"
+      when: (context_check.stdout | from_json).judge.refused | default('') != ''
     - name: The reindex timer is enabled
       ansible.builtin.command:
         argv: ["{{ context_systemctl_cli }}", is-enabled, "{{ context_reindex_unit }}.timer"]

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# The settings (no secret). The command itself checks them (`hnx brief check`) before they replace the
+# live file, so a bad setting stops the deploy and the old file stays.
+- name: The brief settings
+  ansible.builtin.template:
+    src: brief.yml.j2
+    dest: "{{ daily_brief_config_file }}"
+    owner: "{{ daily_brief_root_owner }}"
+    group: "{{ daily_brief_group }}"
+    mode: "0644"
+    validate: "{{ daily_brief_hnx_bin }} brief check --config %s"

@@ -23,7 +23,7 @@ One event is one ``homelabnext.alert.created`` document (CloudEvents structured 
   file and runs nothing again; the same id with a different body is refused (409).  The
   progress of each event (alert recorded, promoted, paged) is saved as it happens, so a retry
   after a downstream failure (502) resumes where it stopped and never double-counts or re-pages.
-* **Deduplicated** on ``detection`` plus the sorted ``entities`` (the key the ADR names): a repeat
+* **Deduplicated** on ``detection``, the sorted ``entities`` and the source's rule when the event names one: a repeat
   while the alert is still new collapses into it and raises its count (the contract's rule, done by
   the case store).  A repeat never pages.
 * **Alerts, not cases**: the alert is recorded with ``create_alert``; ``promote`` runs only when
@@ -166,9 +166,12 @@ def validate(event: Any, allowed_source: str) -> dict[str, Any]:
 
 
 def dedup_key(data: dict[str, Any]) -> str:
-    """``detection`` plus the sorted entities, hashed (ADR-0049 decision 5)."""
+    """``detection`` plus the sorted entities, hashed (ADR-0049 decision 5), and the source's rule
+    when the event names one: a detection may stand for several rules (a conflict and an outage of
+    one device family), and those are not repeats of each other."""
     ents = sorted(f"{e['kind']}:{e['value']}" for e in data.get("entities", []))
-    text = "\n".join([data["detection"], *ents])
+    rule = data.get("origin", {}).get("rule")
+    text = "\n".join([data["detection"], *ents, *([f"rule:{rule}"] if rule else [])])
     return "hnx-" + hashlib.sha256(text.encode()).hexdigest()[:40]
 
 

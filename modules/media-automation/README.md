@@ -176,6 +176,10 @@ media_automation_qbittorrent_settings:
 The client rewrites the file when it exits, so a difference stops the client, edits the file and starts it.
 With no difference nothing restarts. A client that has never run has no file yet: deploy once more.
 
+A changed excluded-file-name list does not un-skip files of torrents already added: set their file
+priority back to normal (API `torrents/filePrio`), otherwise they sit at 0% and the queue item is only
+reported.
+
 ## Lessons encoded
 
 * **LL-023** the download clients are addressed by the compose service name `gluetun`, never an IP; the migration

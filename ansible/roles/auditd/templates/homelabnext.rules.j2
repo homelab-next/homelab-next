@@ -38,3 +38,21 @@
 ## shell can still carry environment values in its arguments.
 -a always,exit -F arch=b64 -S execve -F euid=0 -F auid>=1000 -F auid!=-1 -k privileged_exec
 {% endif %}
+{% if 'log_tamper' in auditd_rule_groups %}
+## log_tamper: the login records written, and logs or shell history deleted or renamed. A log emptied
+## in place (a shell redirect, truncate(1), which use ftruncate or O_TRUNC) is not seen.
+## Opt-in: how many events a host's own services make here is for the site to measure first.
+## The programs whose work this is are left out before the rules that record (order matters).
+{% set tamper_calls = ('unlinkat,renameat,renameat2,truncate' if ansible_facts['architecture'] | default('x86_64') == 'aarch64' else 'unlink,unlinkat,rename,renameat,renameat2,truncate') %}
+{% for exe in auditd_log_tamper_writers %}
+-a never,exit -F dir=/var/log -F exe={{ exe }}
+{% endfor %}
+-w /var/log/wtmp -p wa -k log_tamper
+-w /var/log/btmp -p wa -k log_tamper
+-w /var/log/lastlog -p wa -k log_tamper
+-a always,exit -F arch=b64 -S {{ tamper_calls }} -F dir=/var/log -k log_tamper
+{% for file in auditd_log_tamper_history_files %}
+## the shell rewrites its own history file at every logout: it is left out
+-a always,exit -F arch=b64 -S {{ tamper_calls }} -F path={{ file }} -F exe!=/usr/bin/bash -k log_tamper
+{% endfor %}
+{% endif %}

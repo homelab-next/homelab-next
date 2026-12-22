@@ -24,6 +24,10 @@ ntfy_admin_login_ref: secret:ntfy/admin-password
 ntfy_admin_hash_ref: secret:ntfy/admin-password-hash
 ntfy_publisher_user: publisher
 ntfy_publisher_key_ref: secret:ntfy/publisher-token
+# A SECOND token of the publisher, for replacing the first with no silent gap: set it to the new
+# token's secret: reference and both publish; move every sender; then make it
+# ntfy_publisher_key_ref and empty this again, which ends the old token. Empty (the default): one token.
+ntfy_publisher_next_key_ref: ""
 # The read-only subscriber: the login a person's phone app uses. It reads ntfy_subscriber_topics
 # and can publish nowhere. The server is given the hash only; the plain password
 # (ntfy_subscriber_login_ref) is the operator-held login, read by the health hook.

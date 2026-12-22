@@ -917,9 +917,8 @@ def _route(**over):
 
 
 def test_a_well_formed_alert_route_is_accepted(tmp_path):
-    r = run_steps(
-        tmp_path, RENDER, pvars(tmp_path, prometheus_alert_routes=[_route()]), ROUTE_SECRETS
-    )
+    routes = [_route(), _route(name="held", hold=True)]
+    r = run_steps(tmp_path, RENDER, pvars(tmp_path, prometheus_alert_routes=routes), ROUTE_SECRETS)
     assert r.returncode == 0, r.stdout + r.stderr
 
 
@@ -951,6 +950,7 @@ def test_a_well_formed_alert_route_is_accepted(tmp_path):
         [_route(webhook_auth_ref="plain-token-value")],
         [_route(webhook_every_minutes=0)],
         [_route(unknown_key=1)],
+        [_route(hold="yes")],
     ],
     ids=lambda r: json.dumps(r)[:60],
 )
@@ -2919,3 +2919,69 @@ def test_a_site_that_expects_the_ingest_is_also_paged_when_it_says_nothing(tmp_p
     assert "or absent(hnx_intel_ingest_last_finished_timestamp_seconds)" in expr(
         prometheus_alert_intel_ingest_expected=True
     )
+
+
+# ----------------------------------------------------------------------------- held alerts
+
+
+def _hold(**over):
+    return {
+        "match": {"label_regex": {"alertname": "JobLastRunFailed$"}},
+        "for_seconds": 3600,
+        **over,
+    }
+
+
+def test_a_well_formed_hold_is_accepted(tmp_path):
+    holds = [_hold(), _hold(match={"alertname_in": ["ContainerNotRunning"]}, for_seconds=86400)]
+    r = run_steps(tmp_path, RENDER, pvars(tmp_path, prometheus_alert_hold=holds), SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(
+    "holds",
+    [
+        "all",
+        [_hold(match=None)],
+        [_hold(match={})],
+        [_hold(match={"alertname_in": [], "label_regex": {}})],
+        [_hold(match={"alertname_in": ["A"], "label_regex": {"severity": "x"}})],
+        [_hold(match={"alertname_in": "A"})],
+        [_hold(match={"label_regex": {"name": ""}})],
+        [_hold(for_seconds=0)],
+        [_hold(for_seconds=86401)],
+        [_hold(for_seconds="4h")],
+        [_hold(unknown_key=1)],
+    ],
+    ids=lambda h: json.dumps(h)[:60],
+)
+def test_a_malformed_hold_is_refused(tmp_path, holds):
+    r = run_steps(tmp_path, ["validate"], pvars(tmp_path, prometheus_alert_hold=holds), SECRETS)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "held alerts" in out or "prometheus_alert_hold" in out, out
+
+
+@pytest.mark.parametrize("textfiles", ["", "/var/lib/homelabnext-textfile"])
+def test_the_unit_may_write_the_gauge_only_where_a_directory_is_set(textfiles):
+    import jinja2
+
+    unit = Path(ROLE) / "templates" / "alerts.service.j2"
+    text = (
+        jinja2.Environment(  # trim_blocks as Ansible; a unit file, not html: from_string stays unescaped
+            undefined=jinja2.StrictUndefined,
+            trim_blocks=True,
+            autoescape=jinja2.select_autoescape(default_for_string=False),
+        )
+        .from_string(unit.read_text())
+        .render(
+            prometheus_state_dir="/s",
+            prometheus_last_run_dir="/l",
+            prometheus_last_run_group="g",
+            prometheus_alert_schedule="*",
+            prometheus_alert_hold_textfile_dir=textfiles,
+        )
+    )
+    [line] = [ln for ln in text.splitlines() if ln.startswith("ReadWritePaths=")]
+    assert line == "ReadWritePaths=/s /l" + (f" -{textfiles}" if textfiles else "")
+    assert "PrivateTmp=true" in text.splitlines()

@@ -20,7 +20,7 @@ from homelabnext.compute.model import ZoneFlow
 from homelabnext.graph.model import Edge, Graph, Node
 from homelabnext.registry.model import load
 from homelabnext.status.cli import main
-from homelabnext.status.maps import MapSite, architecture, assets, dataflow, roadmap, topology
+from homelabnext.status.maps import MapSite, architecture, assets, dataflow, roadmap, svg, topology
 from homelabnext.status.maps.lab import Index, host_flows
 from homelabnext.status.maps.mdtables import parse_tables, split_row
 from homelabnext.status.maps.pages import JSON_ROUTES
@@ -875,3 +875,13 @@ def test_a_map_draws_a_guest_set_that_breaks_a_validate_rule_and_says_so(tmp_pat
     (guests / "bus-core.yml").write_text("id: guest:bus-core\nnonsense: [\n")
     with pytest.raises(ComputeError):
         topology.load(guests, SITE)
+
+
+def test_every_table_cell_names_its_column_for_a_narrow_screen():
+    html = svg.table("Jobs <x>", ["Job", 'Last "run"'], [["a", "1"], ["b", "2"]])
+    assert html.count('<td data-h="Job">') == 2
+    assert (
+        html.count('<td data-h="Last &quot;run&quot;">') == 2
+    )  # a heading cannot leave its attribute
+    with pytest.raises(ValueError):
+        svg.table("Jobs", ["Job", "Last run"], [["a"]])  # a missing cell would shift the names

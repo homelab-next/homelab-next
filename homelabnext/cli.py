@@ -189,7 +189,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         _ids,
     ),
     "decide": (
-        "decision specs and cascade: eval|scan|lint|safety|questions",
+        "decision specs and cascade: eval|scan|lint|safety|questions|audit",
         lambda a: importlib.import_module("homelabnext.decide.cli").main(a),
     ),
     "models": (
@@ -338,7 +338,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "backfill (history, a snapshot for every hour with a full window) | top (blind hosts first, then hosts by "
         "score) | explain (the tree behind one score) | coverage (exit 1 when a host is blind) | check (the settings "
         "and the expected list) | export (a consistent copy of the ledger) | restore (into an empty ledger); top, "
-        "explain and coverage read the ledger only",
+        "explain and coverage read the ledger only; pairs (the baseline of which program starts which, per host)",
         lambda a: importlib.import_module("homelabnext.risk.cli").main(a),
     ),
     "metrics": (
@@ -399,6 +399,13 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "file grants are the settings'; --check resolves the ref)",
         lambda a: importlib.import_module("homelabnext.repo_mcp").main(a),
     ),
+    "facts": (
+        "mcp (the read-only agent-fleet facts MCP server over streamable HTTP: schedule_facts, "
+        "proposal_scorecard, proposal_duplicates, stale_tasking from a vault snapshot, a "
+        "repository mirror and the job controller's read API; the caller is the OS user that owns "
+        "the connecting socket; --check runs each granted tool once)",
+        lambda a: importlib.import_module("homelabnext.facts_mcp").main(a),
+    ),
     "ghidra": (
         "mcp (the read-only static-analysis MCP server over streamable HTTP: list_analyses, "
         "get_summary, list_functions, get_decompiled, list_imports, list_strings over the results "
@@ -452,7 +459,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.drift.cli").main(a),
     ),
     "exercise": (
-        "the attack-the-lab loop: check-targets (who would pass the target guard)",
+        "the attack-the-lab loop: check-targets (who would pass the target guard), check (one "
+        "harmless technique on a listed test guest), report",
         lambda a: importlib.import_module("homelabnext.exercise.cli").main(a),
     ),
     "governance": (

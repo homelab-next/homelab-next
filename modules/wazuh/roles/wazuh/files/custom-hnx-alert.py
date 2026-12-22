@@ -54,6 +54,7 @@ RETRY = {
 }  # transient or fixable by configuration: held, not dropped
 ENTITY_FIELDS = (
     ("host", ("agent", "name")),
+    ("host", ("data", "device_name")),  # a network controller's event names the device it is about
     ("ip", ("data", "srcip")),
     ("ip", ("data", "dstip")),
     ("user", ("data", "srcuser")),
@@ -116,8 +117,8 @@ def entities(alert: dict) -> list[dict]:
 
 def origin(alert: dict) -> dict:
     """Where the record is in the source, so a person can find it again: rule number, level and, for a
-    Windows event, the account (its entities carry none).  Shown to people, never used to route or
-    deduplicate.  No command line and no log text."""
+    Windows event, the account (its entities carry none).  Shown to people; the rule also keeps two
+    rules' events apart in the intake's dedup.  No command line and no log text."""
     rule = alert.get("rule") or {}
     out: dict = {}
     rid = re.sub(r"[^A-Za-z0-9._-]", "-", str(rule.get("id", "")))[:32]

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# The server is code in the runtime release: this proves the installed release answers the server command.
+- name: The release answers the server command
+  ansible.builtin.command:
+    argv: ["{{ agent_facts_hnx_bin }}", facts, mcp, --help]
+  changed_when: false
+  check_mode: false
+  when: agent_facts_enable | default(false) | bool
+  tags: [upgrade]

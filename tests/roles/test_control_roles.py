@@ -923,7 +923,10 @@ def test_ssh_hardening_tests_the_drop_in_then_installs_and_reloads(first):
     assert "AuthorizedKeysCommand" not in text
     assert calls(tmp_path) == ["sshd -t", "sshd -T", "systemctl reload ssh"]
     assert sorted(p.name for p in (tmp_path / "state").iterdir()) == []  # nothing staged or owed
-    assert run_role(tmp_path, "ssh_hardening", "config", v).returncode == 0
+    signin = "TASK [ssh_hardening : Fail unless a new sign-in gets through the reloaded sshd]"
+    assert signin in r.stdout and "reset_connection" not in r.stderr
+    again = run_role(tmp_path, "ssh_hardening", "config", v)
+    assert again.returncode == 0 and signin not in again.stdout
     assert len(calls(tmp_path)) == 3  # unchanged: not tested or reloaded again
     health = run_role(tmp_path, "ssh_hardening", "health", v)
     assert health.returncode == 0, health.stdout
@@ -1335,6 +1338,131 @@ def test_nftables_host_renders_the_models_rules_checks_and_loads_once(first):
     assert calls(tmp_path) == [f"nft -f {tmp_path / 'nftables.conf'}"]
     assert run_role(tmp_path, "nftables_host", "config", v).returncode == 0
     assert len(calls(tmp_path)) == 1
+
+
+@pytest.mark.parametrize(
+    "role,applies,signs_in,clears",
+    [
+        (
+            "nftables_host",
+            "Load the ruleset (one transaction)",
+            "Sign in anew under the loaded ruleset",
+            "Clear the owed load",
+        ),
+        (
+            "ssh_hardening",
+            "Reload sshd while a reload is owed (open sessions stay up)",
+            "Sign in anew under the reloaded sshd",
+            "Clear the owed reload",
+        ),
+    ],
+)
+def test_a_role_that_can_lock_out_ssh_signs_in_anew(role, applies, signs_in, clears):
+    """An open (multiplexed) connection survives rules or settings that refuse new sign-ins, so
+    the change is followed by a fresh one, before the owed step is recorded as done."""
+    tasks_dir = ROOT / "ansible" / "roles" / role / "tasks"
+    tasks = yaml.safe_load((tasks_dir / "config.yml").read_text())
+    names = [t["name"] for t in tasks]
+    apply, signin, clear = names.index(applies), names.index(signs_in), names.index(clears)
+    assert apply < signin < clear
+    assert tasks[apply]["when"] == tasks[signin]["when"] == tasks[clear]["when"]
+    assert tasks[signin]["ansible.builtin.include_tasks"] == "fresh_signin.yml"
+    reset, wait = yaml.safe_load((tasks_dir / "fresh_signin.yml").read_text())
+    assert reset["ansible.builtin.meta"] == "reset_connection"
+    assert wait["ansible.builtin.wait_for_connection"] == {
+        "timeout": f"{{{{ {role}_signin_timeout }}}}"
+    }
+    # a refused sign-in has to end the run: nothing may turn it into a pass
+    assert set(wait) == {"name", "ansible.builtin.wait_for_connection"}
+    assert not {"ignore_errors", "failed_when"} & set(tasks[signin])
+
+
+# A fake ssh with connection reuse: the first sign-in opens a master, which later commands use and
+# "-O stop" ends. REFUSE names a text in calls.log after which no new sign-in is accepted.
+SSH = r"""
+import os, subprocess, sys
+args, logged, master = sys.argv[1:], LOG, BASE + "/master"
+at = args.index("guest.test")
+if "-O" in args:
+    what = args[args.index("-O") + 1]
+    known = os.path.exists(master)
+    if known and what == "stop":
+        os.remove(master)
+    sys.exit(0 if known else 255)
+if not os.path.exists(master):
+    done = open(logged).read() if os.path.exists(logged) else ""
+    refused = bool(REFUSE) and REFUSE in done
+    open(logged, "a").write(("refused " if refused else "sign-in ") + " ".join(args[:at]) + "\n")
+    if refused:
+        sys.exit(print("Permission denied (publickey).", file=sys.stderr) or 255)
+    open(master, "w").close()
+sys.exit(subprocess.run(" ".join(args[at + 1 :]), shell=True).returncode)
+"""
+
+
+def over_ssh(tmp_path, refuse=""):
+    """Connection variables for a guest on another port behind a jump host, through the fake ssh."""
+    body = SSH.replace("LOG", repr(str(tmp_path / "calls.log"))).replace(
+        "BASE", repr(str(tmp_path))
+    )
+    return {
+        "ansible_connection": "ssh",
+        "ansible_host": "guest.test",
+        "ansible_user": "deployer",
+        "ansible_port": 2222,
+        "ansible_ssh_common_args": "-J jump.example.com",
+        "ansible_ssh_executable": fake(tmp_path / "ssh", body.replace("REFUSE", repr(refuse))),
+        "ansible_ssh_transfer_method": "piped",
+        "ansible_remote_tmp": str(tmp_path / "remote"),
+        "ssh_hardening_signin_timeout": 2,
+        "nftables_host_signin_timeout": 2,
+    }
+
+
+LOCKOUT_ROLES = {
+    "ssh_hardening": (lambda tmp: ssh_setup(tmp), "systemctl reload ssh", "reload-pending"),
+    "nftables_host": (lambda tmp: nft_vars(tmp), "nft -f", "load-pending"),
+}
+
+
+@pytest.mark.parametrize("role", LOCKOUT_ROLES)
+def test_the_new_sign_in_takes_the_same_way_and_a_refused_one_fails_the_run(tmp_path, role):
+    """The guest is reached on another port through a jump host, as the deploy user, whatever a
+    Match block says about some other account. Without the reset, the open master would hide a
+    refusal; with it the run fails and the step stays owed."""
+    setup, applied, owed = LOCKOUT_ROLES[role]
+    for case, refuse in (("open", ""), ("locked", applied)):
+        tmp = tmp_path / case
+        tmp.mkdir()
+        v = {**setup(tmp), **over_ssh(tmp, refuse)}
+        if role == "ssh_hardening":
+            block = "Match User svc-relay\n  PermitTTY no\n  ForceCommand /bin/false\n"
+            (tmp / "sshd_config.d" / "50-svc-relay.conf").write_text(block)
+        r = run_role(tmp, role, "config", v)
+        log = calls(tmp)
+        step = next(i for i, c in enumerate(log) if c.startswith(applied))
+        before = [c for c in log[:step] if c.startswith("sign-in ")]
+        after = [c for c in log[step:] if c.startswith(("sign-in ", "refused "))]
+        assert len(before) == 1 and after, log  # reused up to the step, then a new one
+        for c in (*before, *after):
+            assert "Port=2222" in c and "-J jump.example.com" in c and 'User="deployer"' in c, c
+        assert (r.returncode == 0) is (case == "open"), r.stdout + r.stderr
+        assert (tmp / "state" / owed).exists() is (case == "locked")
+
+
+def test_nftables_host_signs_in_anew_only_after_a_real_load(tmp_path):
+    v = nft_vars(tmp_path)
+    ran = "TASK [nftables_host : Fail unless a new sign-in gets through the loaded ruleset]"
+    for check, loaded in ((True, False), (False, True), (False, False)):
+        r = run_role(tmp_path, "nftables_host", "config", v, check=check)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (ran in r.stdout) is loaded, r.stdout
+        # meta: reset_connection ignores `when`, and says so if it inherits one
+        assert "reset_connection" not in r.stderr, r.stderr
+    (tmp_path / "state" / "load-pending").write_text("owed\n")
+    r = run_role(tmp_path, "nftables_host", "config", v, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert len(calls(tmp_path)) == 1  # a dry run loads nothing
 
 
 def _first(tmp_path):
@@ -2516,6 +2644,14 @@ def scanner_vars(tmp_path, role, **kw):
         f"{role}_systemctl_cli": logging_fake(tmp_path, "systemctl"),
         **last_run_vars(tmp_path, role),
     }
+    if role == "trivy":
+        # the role's other fixed paths: an empty trivy_intake_url removes the sender and its configuration, and the
+        # package comparison is copied to its path, so the defaults would reach a real machine's files
+        d.update(
+            trivy_delta_script=str(tmp_path / "bin" / "sbom-delta"),
+            trivy_intake_script=str(tmp_path / "bin" / "intake-send"),
+            trivy_intake_config=str(tmp_path / "etc" / "trivy-intake.conf"),
+        )
     (tmp_path / "units").mkdir(exist_ok=True)
     d.update(kw)
     return d
@@ -2990,16 +3126,21 @@ def _first(tmp_path):
         "role": "trivy",
         "tasks_from": "config",
         "base_vars": v,
+        # the role's vars/ paths outrank the play's variables but not a case's: a refusal that stops working must not
+        # write to the machine's own scripts
         "overrides": [
-            {"trivy_severity": "high"},
-            {"trivy_version": "0.60"},
-            # pinned only: an empty version (the repository's newest) is refused for every profile
-            {"trivy_version": ""},
-            {"trivy_db_repository": "mirror db"},
-            {"trivy_release_url": "http://mirror.example.internal/trivy"},
-            # a version moved without its sums, and a sum that is not one
-            {"trivy_version": "0.78.0"},
-            {"trivy_checksums": {"x86_64": "abc", "aarch64": "0" * 64}},
+            {**v, **over}
+            for over in (
+                {"trivy_severity": "high"},
+                {"trivy_version": "0.60"},
+                # pinned only: an empty version (the repository's newest) is refused for every profile
+                {"trivy_version": ""},
+                {"trivy_db_repository": "mirror db"},
+                {"trivy_release_url": "http://mirror.example.internal/trivy"},
+                # a version moved without its sums, and a sum that is not one
+                {"trivy_version": "0.78.0"},
+                {"trivy_checksums": {"x86_64": "abc", "aarch64": "0" * 64}},
+            )
         ],
     }
 
@@ -3176,6 +3317,41 @@ def test_auditd_health_looks_for_the_commands_key(first):
     results, _ = first
     assert [not f for f, _ in results] == [True, False], results
     assert "no rule is loaded for privileged_exec" in results[1][1]
+
+
+def _first(tmp_path):
+    v = auditd_vars(tmp_path, auditd_rule_groups=["log_tamper"])
+    return {"role": "auditd", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_first)
+def test_auditd_log_tamper_group_leaves_the_log_writers_out_before_it_records(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    lines = [
+        line
+        for line in (tmp_path / "50-homelabnext.rules").read_text().splitlines()
+        if line.startswith("-")
+    ]
+    never = [i for i, line in enumerate(lines) if line.startswith("-a never,exit")]
+    keyed = [i for i, line in enumerate(lines) if line.endswith("-k log_tamper")]
+    assert len(never) == 4 and len(keyed) == 5 and max(never) < min(keyed)
+    # one exe field to a rule: the kernel refuses a second
+    assert all(line.count("-F exe") <= 1 for line in lines)
+    assert "-F path=/root/.bash_history -F exe!=/usr/bin/bash" in lines[-1]
+
+
+def _first(tmp_path):
+    bad = ["/no/such/folder/.bash_history", "relative/.bash_history", "~/.bash_history"]
+    v = auditd_vars(tmp_path, auditd_rule_groups=["log_tamper"])
+    return {"runner": run_cases, "role": "auditd", "tasks_from": "validate", "base_vars": v,
+            "overrides": [{"auditd_log_tamper_history_files": [b]} for b in bad]}  # fmt: skip
+
+
+@first_run(_first)
+def test_auditd_refuses_a_history_path_the_kernel_would_refuse(first):
+    results, _ = first
+    assert [bool(f) for f, _ in results] == [True, True, True], results
 
 
 AUDIT_STATES = [

@@ -973,6 +973,7 @@ def test_codeowners_guards_the_workflows_and_the_deploy_tools():
         "/lab/model-serving/model_store.json",
         "/lab/model_roles.eval.json",
         "/lab/model-evals/",
+        "/lab/golden-suites/",
         # which hosts the deploy reaches and how, the host keys it trusts, and tasks a hook adds
         "/ansible/inventory/",
         "/ansible/known_hosts",
@@ -1261,6 +1262,30 @@ def test_ansible_cfg_uses_the_client():
     assert os.access(SKELETON / script, os.X_OK)
     assert cp.get("defaults", "host_key_checking") == "True"
     assert cp.get("diff", "always") == "False"
+
+
+@pytest.mark.static
+def test_every_ssh_args_line_keeps_connection_reuse():
+    """``ssh_args`` replaces Ansible's defaults: a line without them signs in anew per task."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True
+    )
+    setting = re.compile(r"\s*(?:ssh_args|ansible_ssh_args|ANSIBLE_SSH_ARGS)\s*[=:](.*)")
+    found, bad = [], []
+    for name in filter(None, listed.stdout.split("\0")):
+        path = ROOT / name
+        if not path.is_file():
+            continue
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        for number, line in enumerate(lines, 1):
+            m = setting.match(line)
+            if not m:
+                continue
+            found.append(name)
+            if "ControlMaster=auto" not in m[1] or "ControlPersist=" not in m[1]:
+                bad.append(f"{name}:{number}")
+    assert (SKELETON / "ansible.cfg").relative_to(ROOT).as_posix() in found
+    assert not bad, f"ssh_args without ControlMaster and ControlPersist: {bad}"
 
 
 @pytest.mark.static

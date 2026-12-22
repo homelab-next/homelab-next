@@ -540,7 +540,12 @@ def test_raising_the_overlays_model_role_ceiling_is_human(lab):
 
 @pytest.mark.parametrize(
     "path",
-    ["lab/model-serving/model_store.json", "lab/model_roles.eval.json", "lab/model-evals/x.json"],
+    [
+        "lab/model-serving/model_store.json",
+        "lab/model_roles.eval.json",
+        "lab/model-evals/x.json",
+        "lab/golden-suites/x.yml",
+    ],
 )
 def test_the_overlays_swap_evidence_is_human(lab, path):
     """What vouches for a model a swap rebinds to, as the module tier rates the repository's."""

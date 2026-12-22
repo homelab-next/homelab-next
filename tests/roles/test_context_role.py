@@ -205,8 +205,17 @@ def test_the_data_root_has_one_owner_when_the_container_user_is_another(first):
         assert any(ln.endswith(f"(item={tmp_path}/data/{sub})") for ln in changed), again.stdout
 
 
+FIT = {"model": "test-decider", "quantisation": "q4_k_m"}
+
+
 def _first_the_judge_is_on_with_a_gateway_found_in_the_registry(tmp_path):
-    v = context_vars(tmp_path, context_gateway_id="llm-gateway", context_judge_ceiling="green")
+    v = context_vars(
+        tmp_path,
+        context_gateway_id="llm-gateway",
+        context_judge_ceiling="green",
+        context_judge_fitted_on=FIT,
+        context_judge_served=FIT,
+    )
     return {"role": ROLE, "tasks_from": "main", "extra_vars": v, "env": SECRETS}
 
 
@@ -222,6 +231,7 @@ def test_the_judge_is_on_with_a_gateway_found_in_the_registry(first):
     assert judge["threshold"] == 0.1 and judge["workers"] == 2 and judge["top_k"] == 5
     assert judge["ceiling"] == "green" and judge["on_error"] == "fallback"
     assert judge["allow_plaintext"] is False
+    assert judge["fitted_on"] == FIT == judge["served"]
     env = (tmp_path / "app" / "secrets" / "context.env").read_text()
     assert f"CONTEXT_GATEWAY_KEY='{GATEWAY}'" in env
     assert GATEWAY not in (tmp_path / "app" / "config.json").read_text()
@@ -264,6 +274,9 @@ def test_malformed_settings_are_refused_before_anything_is_written(tmp_path):
         {"context_judge_ceiling": "blue"},
         {"context_judge_threshold": 2},
         {"context_judge_on_error": "guess"},
+        {"context_judge_served": {"model": "test-decider", "quantization": "q8_0"}},
+        {"context_judge_fitted_on": {"model": "test-decider", "quantisation": 8}},
+        {"context_judge_fitted_on": "test-decider"},
         {"context_admin_ref": "secret:other/admin"},
     ]
     results = run_cases(tmp_path, ROLE, "main", base, cases, env=SECRETS, parallel=True)
@@ -526,3 +539,17 @@ def test_a_malformed_documents_source_is_refused_before_anything_is_written(tmp_
         (c, m) for c, (f, m) in zip(cases, results, strict=True) if not f
     ]
     assert not (tmp_path / "app" / "config.json").exists()
+
+
+@needs_ansible
+def test_health_passes_and_warns_when_the_judges_threshold_was_refused(tmp_path):
+    check = {
+        "ok": True,
+        "judge": {"on": False, "refused": "fitted threshold refused: synthetic reason"},
+        "documents": 7,
+        "last_reindex_ok": True,
+    }
+    with _Front() as front:
+        r = _health(tmp_path, front, check, 0, context_gateway_id="llm-gateway")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "WARNING: fitted threshold refused: synthetic reason" in r.stdout

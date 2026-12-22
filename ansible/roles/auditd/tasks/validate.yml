@@ -9,3 +9,30 @@
     fail_msg: >-
       auditd: rule groups among {{ auditd_known_groups | join(', ') }} (at least one), a log size
       of at least 1 MB, and 1 to 999 kept logs
+
+# a line the kernel refuses stops the load there, so a list of group log_tamper is checked first
+- name: Validate the paths of group log_tamper
+  when: "'log_tamper' in auditd_rule_groups"
+  ansible.builtin.assert:
+    that:
+      - auditd_log_tamper_writers is not string and auditd_log_tamper_history_files is not string
+      - (auditd_log_tamper_writers + auditd_log_tamper_history_files) | reject('match', '/[^\\s]*[^/\\s]$') | list | length == 0
+      - auditd_log_tamper_writers | unique | length == auditd_log_tamper_writers | length
+      - auditd_log_tamper_history_files | unique | length == auditd_log_tamper_history_files | length
+    fail_msg: "auditd: the log_tamper lists are absolute paths without spaces, each once"
+
+- name: Look for the folder of each watched history file
+  when: "'log_tamper' in auditd_rule_groups"
+  ansible.builtin.stat:
+    path: "{{ item | dirname }}"
+  loop: "{{ auditd_log_tamper_history_files }}"
+  register: auditd_history_dirs
+
+- name: Fail unless each history file's folder is there
+  when: "'log_tamper' in auditd_rule_groups"
+  ansible.builtin.assert:
+    that: item.stat.exists
+    fail_msg: "auditd: no folder {{ item.item | dirname }}: its rule would not load"
+  loop: "{{ auditd_history_dirs.results }}"
+  loop_control:
+    label: "{{ item.item }}"

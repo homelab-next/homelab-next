@@ -1175,6 +1175,403 @@
     },
     "table": "http_activity"
    }
+  ],
+  [
+   {
+    "row": {
+     "agent_id": "002",
+     "agent_ip": "198.51.100.40",
+     "agent_name": "lake-core",
+     "decoder_name": "auditd",
+     "full_log": "type=SYSCALL msg=audit(1795000000.100:41): arch=c000003e syscall=59 success=yes comm=\"backup\" exe=\"/usr/bin/backup\" type=EXECVE msg=audit(1795000000.100:41): argc=3 a0=\"backup\" a1=\"--password\" a2=\"[REDACTED]\" type=PROCTITLE msg=audit(1795000000.100:41): proctitle=6261636B7570002D2D70617373776F7264005B52454441435445445D",
+     "labels": {
+      "hnx_runtime": "none",
+      "hnx_tlp": "green"
+     },
+     "location": "/var/log/audit/audit.log",
+     "raw": "{\"agent\":{\"id\":\"002\",\"ip\":\"198.51.100.40\",\"name\":\"lake-core\"},\"data\":{\"audit\":{\"exe\":\"/usr/bin/backup\",\"execve\":{\"a0\":\"backup\",\"a1\":\"--password\",\"a2\":\"[REDACTED]\"},\"pid\":\"5151\",\"syscall\":\"59\",\"type\":\"SYSCALL\"}},\"decoder\":{\"name\":\"auditd\"},\"full_log\":\"type=SYSCALL msg=audit(1795000000.100:41): arch=c000003e syscall=59 success=yes comm=\\\"backup\\\" exe=\\\"/usr/bin/backup\\\" type=EXECVE msg=audit(1795000000.100:41): argc=3 a0=\\\"backup\\\" a1=\\\"--password\\\" a2=\\\"[REDACTED]\\\" type=PROCTITLE msg=audit(1795000000.100:41): proctitle=6261636B7570002D2D70617373776F7264005B52454441435445445D\",\"location\":\"/var/log/audit/audit.log\",\"timestamp\":\"2026-11-22T10:20:00.000+0000\"}",
+     "route": "vector/siem-archives",
+     "source_kind": "siem",
+     "time": "2026-11-22T10:20:00.000000Z",
+     "uid": "a5c97478281b949c64b7a57a776efb856be16ac8"
+    },
+    "table": "raw_archive"
+   },
+   {
+    "row": {
+     "activity_id": 1,
+     "category_uid": 1,
+     "class_uid": 1007,
+     "host_name": "lake-core",
+     "labels": {
+      "hnx_runtime": "none",
+      "hnx_tlp": "green"
+     },
+     "metadata": {
+      "log_source": "lake-core",
+      "product": "siem",
+      "version": "1.3.0"
+     },
+     "process_cmd_line": "backup --password [REDACTED]",
+     "process_name": "backup",
+     "process_path": "/usr/bin/backup",
+     "process_pid": 5151,
+     "severity_id": 1,
+     "status_id": 1,
+     "time": "2026-11-22T10:20:00.000000Z",
+     "type_uid": 100701,
+     "uid": "2baa19aa503ae60878d2032c3a589cb5a58ae162"
+    },
+    "table": "process_activity"
+   }
+  ],
+  [
+   {
+    "row": {
+     "agent_id": "023",
+     "agent_ip": "198.51.100.23",
+     "agent_name": "desk-example",
+     "decoder_name": "windows_eventchannel",
+     "labels": {
+      "hnx_tlp": "amber"
+     },
+     "location": "EventChannel",
+     "raw": "{\"agent\":{\"id\":\"023\",\"ip\":\"198.51.100.23\",\"name\":\"desk-example\"},\"data\":{\"win\":{\"eventdata\":{\"image\":\"C:\\\\\\\\Windows\\\\\\\\System32\\\\\\\\cmd.exe\",\"processId\":\"4200\",\"targetFilename\":\"C:\\\\\\\\Users\\\\\\\\alice\\\\\\\\Downloads\\\\\\\\setup.exe\",\"user\":\"EXAMPLE\\\\\\\\alice\",\"utcTime\":\"2026-11-22 10:21:00.000\"},\"system\":{\"eventID\":\"11\",\"providerName\":\"Microsoft-Windows-Sysmon\"}}},\"decoder\":{\"name\":\"windows_eventchannel\"},\"location\":\"EventChannel\",\"rule\":{\"description\":\"Sysmon file event\",\"groups\":[\"sysmon\"],\"id\":\"92200\",\"level\":4},\"timestamp\":\"2026-11-22T10:21:00.000+0000\"}",
+     "route": "vector/siem-alerts",
+     "rule_id": "92200",
+     "rule_level": 4,
+     "source_kind": "siem",
+     "time": "2026-11-22T10:21:00.000000Z",
+     "uid": "41ecc5468646eac79eded654da11eb6761e8fe78"
+    },
+    "table": "raw_archive"
+   },
+   {
+    "row": {
+     "activity_id": 1,
+     "category_uid": 2,
+     "class_uid": 2004,
+     "detection_id": "det:siem-unmapped",
+     "finding_title": "Sysmon file event",
+     "finding_uid": "92200",
+     "host_name": "desk-example",
+     "labels": {
+      "hnx_tlp": "amber"
+     },
+     "message": "Sysmon file event",
+     "metadata": {
+      "log_source": "desk-example",
+      "product": "siem",
+      "version": "1.3.0"
+     },
+     "risk_score": 40,
+     "severity_id": 2,
+     "status_id": 1,
+     "time": "2026-11-22T10:21:00.000000Z",
+     "type_uid": 200401,
+     "uid": "35f7908db82db6136ca96cf73637dded1cc8600d"
+    },
+    "table": "detection_finding"
+   },
+   {
+    "row": {
+     "activity_id": 1,
+     "actor_process": "C:\\Windows\\System32\\cmd.exe",
+     "actor_user": "EXAMPLE\\\\alice",
+     "category_uid": 1,
+     "class_uid": 1001,
+     "file_name": "setup.exe",
+     "file_path": "C:\\Users\\alice\\Downloads\\setup.exe",
+     "host_name": "desk-example",
+     "labels": {
+      "hnx_tlp": "amber"
+     },
+     "message": "Sysmon file event",
+     "metadata": {
+      "log_source": "desk-example",
+      "product": "siem",
+      "version": "1.3.0"
+     },
+     "severity_id": 2,
+     "status_id": 1,
+     "time": "2026-11-22T10:21:00.000000Z",
+     "type_uid": 100101,
+     "uid": "083b5f4c377c700d6492d19c5eaa0769af92f71c",
+     "user_name": "EXAMPLE\\\\alice"
+    },
+    "table": "file_activity"
+   }
+  ],
+  [
+   {
+    "row": {
+     "agent_id": "023",
+     "agent_ip": "198.51.100.23",
+     "agent_name": "desk-example",
+     "decoder_name": "windows_eventchannel",
+     "labels": {
+      "hnx_tlp": "amber"
+     },
+     "location": "EventChannel",
+     "raw": "{\"agent\":{\"id\":\"023\",\"ip\":\"198.51.100.23\",\"name\":\"desk-example\"},\"data\":{\"win\":{\"eventdata\":{\"hashes\":\"MD5=11111111111111111111111111111111,SHA256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"image\":\"C:\\\\\\\\Windows\\\\\\\\explorer.exe\",\"targetFilename\":\"C:\\\\\\\\Users\\\\\\\\alice\\\\\\\\Downloads\\\\\\\\old.log\",\"user\":\"EXAMPLE\\\\\\\\alice\",\"utcTime\":\"2026-11-22 10:22:00.000\"},\"system\":{\"eventID\":\"23\",\"providerName\":\"Microsoft-Windows-Sysmon\"}}},\"decoder\":{\"name\":\"windows_eventchannel\"},\"location\":\"EventChannel\",\"rule\":{\"description\":\"Sysmon file event\",\"groups\":[\"sysmon\"],\"id\":\"92200\",\"level\":4},\"timestamp\":\"2026-11-22T10:22:00.000+0000\"}",
+     "route": "vector/siem-alerts",
+     "rule_id": "92200",
+     "rule_level": 4,
+     "source_kind": "siem",
+     "time": "2026-11-22T10:22:00.000000Z",
+     "uid": "f2b0cf46344e3250ac2ba35a5a07065b96b17e06"
+    },
+    "table": "raw_archive"
+   },
+   {
+    "row": {
+     "activity_id": 1,
+     "category_uid": 2,
+     "class_uid": 2004,
+     "detection_id": "det:siem-unmapped",
+     "finding_title": "Sysmon file event",
+     "finding_uid": "92200",
+     "host_name": "desk-example",
+     "labels": {
+      "hnx_tlp": "amber"
+     },
+     "message": "Sysmon file event",
+     "metadata": {
+      "log_source": "desk-example",
+      "product": "siem",
+      "version": "1.3.0"
+     },
+     "risk_score": 40,
+     "severity_id": 2,
+     "status_id": 1,
+     "time": "2026-11-22T10:22:00.000000Z",
+     "type_uid": 200401,
+     "uid": "dfeba01006c6580e86e6bd6f0c3853dec227bf2d"
+    },
+    "table": "detection_finding"
+   },
+   {
+    "row": {
+     "activity_id": 4,
+     "actor_process": "C:\\Windows\\explorer.exe",
+     "actor_user": "EXAMPLE\\\\alice",
+     "category_uid": 1,
+     "class_uid": 1001,
+     "file_hash_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "file_name": "old.log",
+     "file_path": "C:\\Users\\alice\\Downloads\\old.log",
+     "host_name": "desk-example",
+     "labels": {
+      "hnx_tlp": "amber"
+     },
+     "message": "Sysmon file event",
+     "metadata": {
+      "log_source": "desk-example",
+      "product": "siem",
+      "version": "1.3.0"
+     },
+     "severity_id": 2,
+     "status_id": 1,
+     "time": "2026-11-22T10:22:00.000000Z",
+     "type_uid": 100104,
+     "uid": "48f2a2392e7a0f9897c41405cc616a486da0f31e",
+     "user_name": "EXAMPLE\\\\alice"
+    },
+    "table": "file_activity"
+   }
+  ],
+  [
+   {
+    "row": {
+     "agent_id": "002",
+     "agent_ip": "198.51.100.40",
+     "agent_name": "lake-core",
+     "decoder_name": "auditd",
+     "full_log": "type=USER_AUTH msg=audit(1795000001.000:42): pid=900 uid=0 msg='op=PAM:authentication acct=\"alice\" exe=\"/usr/sbin/sshd\" res=success'",
+     "labels": {
+      "hnx_runtime": "none",
+      "hnx_tlp": "amber"
+     },
+     "location": "/var/log/audit/audit.log",
+     "raw": "{\"agent\":{\"id\":\"002\",\"ip\":\"198.51.100.40\",\"name\":\"lake-core\"},\"data\":{\"audit\":{\"exe\":\"/usr/sbin/sshd\",\"pid\":\"900\",\"type\":\"USER_AUTH\"},\"dstuser\":\"alice\"},\"decoder\":{\"name\":\"auditd\"},\"full_log\":\"type=USER_AUTH msg=audit(1795000001.000:42): pid=900 uid=0 msg='op=PAM:authentication acct=\\\"alice\\\" exe=\\\"/usr/sbin/sshd\\\" res=success'\",\"location\":\"/var/log/audit/audit.log\",\"rule\":{\"description\":\"Audit: user authenticated\",\"groups\":[\"audit\",\"authentication_success\"],\"id\":\"80781\",\"level\":3},\"timestamp\":\"2026-11-22T10:24:00.000+0000\"}",
+     "route": "vector/siem-alerts",
+     "rule_id": "80781",
+     "rule_level": 3,
+     "source_kind": "siem",
+     "time": "2026-11-22T10:24:00.000000Z",
+     "uid": "0f3afb1de3419eeae78076489a794ee8c861015a"
+    },
+    "table": "raw_archive"
+   },
+   {
+    "row": {
+     "activity_id": 1,
+     "category_uid": 2,
+     "class_uid": 2004,
+     "detection_id": "det:siem-unmapped",
+     "finding_title": "Audit: user authenticated",
+     "finding_uid": "80781",
+     "host_name": "lake-core",
+     "labels": {
+      "hnx_runtime": "none",
+      "hnx_tlp": "amber"
+     },
+     "message": "Audit: user authenticated",
+     "metadata": {
+      "log_source": "lake-core",
+      "product": "siem",
+      "version": "1.3.0"
+     },
+     "risk_score": 20,
+     "severity_id": 1,
+     "status_id": 1,
+     "time": "2026-11-22T10:24:00.000000Z",
+     "type_uid": 200401,
+     "uid": "45b42225435f06fcfef4faea532e0bfd5d3b2bd8"
+    },
+    "table": "detection_finding"
+   },
+   {
+    "row": {
+     "activity_id": 1,
+     "auth_protocol": "auditd",
+     "category_uid": 3,
+     "class_uid": 3002,
+     "labels": {
+      "hnx_runtime": "none",
+      "hnx_tlp": "amber"
+     },
+     "message": "Audit: user authenticated",
+     "metadata": {
+      "log_source": "lake-core",
+      "product": "siem",
+      "version": "1.3.0"
+     },
+     "severity_id": 1,
+     "status_id": 1,
+     "time": "2026-11-22T10:24:00.000000Z",
+     "type_uid": 300201,
+     "uid": "3a815f8cfe7e9c447523b454bbd034f3a5be4a92",
+     "user_name": "alice"
+    },
+    "table": "authentication"
+   }
+  ],
+  [
+   {
+    "row": {
+     "agent_id": "002",
+     "agent_ip": "198.51.100.40",
+     "agent_name": "lake-core",
+     "decoder_name": "auditd",
+     "labels": {
+      "hnx_runtime": "none",
+      "hnx_tlp": "green"
+     },
+     "location": "/var/log/audit/audit.log",
+     "raw": "{\"agent\":{\"id\":\"002\",\"ip\":\"198.51.100.40\",\"name\":\"lake-core\"},\"data\":{\"audit\":{\"exe\":\"/usr/bin/true\\\"\",\"pid\":\"5300\",\"syscall\":\"59\",\"type\":\"SYSCALL\"}},\"decoder\":{\"name\":\"auditd\"},\"location\":\"/var/log/audit/audit.log\",\"timestamp\":\"2026-11-22T10:25:00.000+0000\"}",
+     "route": "vector/siem-archives",
+     "source_kind": "siem",
+     "time": "2026-11-22T10:25:00.000000Z",
+     "uid": "47898e8f103179ef8009d291160a00ab81263e13"
+    },
+    "table": "raw_archive"
+   },
+   {
+    "row": {
+     "activity_id": 1,
+     "category_uid": 1,
+     "class_uid": 1007,
+     "host_name": "lake-core",
+     "labels": {
+      "hnx_runtime": "none",
+      "hnx_tlp": "green"
+     },
+     "metadata": {
+      "log_source": "lake-core",
+      "product": "siem",
+      "version": "1.3.0"
+     },
+     "process_name": "true",
+     "process_path": "/usr/bin/true",
+     "process_pid": 5300,
+     "severity_id": 1,
+     "status_id": 1,
+     "time": "2026-11-22T10:25:00.000000Z",
+     "type_uid": 100701,
+     "uid": "76a6625578a0374b5ba40c578ffeb3fa40fda0d8"
+    },
+    "table": "process_activity"
+   }
+  ],
+  [
+   {
+    "row": {
+     "agent_id": "031",
+     "agent_ip": "198.51.100.47",
+     "agent_name": "scanner-example",
+     "decoder_name": "json",
+     "full_log": "{\"ov_cve\": \"CVE-2026-0001\", \"ov_cvss\": \"9.800000\", \"ov_expected\": \"false\", \"ov_finding\": \"true\", \"ov_nvt_name\": \"Example check\", \"ov_page\": \"true\", \"ov_port\": \"443/tcp\", \"ov_qod\": \"80\", \"ov_target_host\": \"web.example.com\", \"ov_target_ip\": \"192.0.2.10\", \"ov_threat\": \"high\"}",
+     "labels": {
+      "hnx_tlp": "green"
+     },
+     "location": "/var/log/vulnerability-scanner/findings.jsonl",
+     "raw": "{\"agent\":{\"id\":\"031\",\"ip\":\"198.51.100.47\",\"name\":\"scanner-example\"},\"data\":{\"ov_cve\":\"CVE-2026-0001\",\"ov_cvss\":\"9.800000\",\"ov_expected\":\"false\",\"ov_finding\":\"true\",\"ov_nvt_name\":\"Example check\",\"ov_page\":\"true\",\"ov_port\":\"443/tcp\",\"ov_qod\":\"80\",\"ov_target_host\":\"web.example.com\",\"ov_target_ip\":\"192.0.2.10\",\"ov_threat\":\"high\"},\"decoder\":{\"name\":\"json\"},\"full_log\":\"{\\\"ov_cve\\\": \\\"CVE-2026-0001\\\", \\\"ov_cvss\\\": \\\"9.800000\\\", \\\"ov_expected\\\": \\\"false\\\", \\\"ov_finding\\\": \\\"true\\\", \\\"ov_nvt_name\\\": \\\"Example check\\\", \\\"ov_page\\\": \\\"true\\\", \\\"ov_port\\\": \\\"443/tcp\\\", \\\"ov_qod\\\": \\\"80\\\", \\\"ov_target_host\\\": \\\"web.example.com\\\", \\\"ov_target_ip\\\": \\\"192.0.2.10\\\", \\\"ov_threat\\\": \\\"high\\\"}\",\"location\":\"/var/log/vulnerability-scanner/findings.jsonl\",\"timestamp\":\"2026-11-22T23:43:00.000+0000\"}",
+     "route": "vector/siem-archives",
+     "source_kind": "siem",
+     "time": "2026-11-22T23:43:00.000000Z",
+     "uid": "8d25e4a585edeaf8bea07ceedd4c55e461b6d7dc"
+    },
+    "table": "raw_archive"
+   },
+   {
+    "row": {
+     "activity_id": 1,
+     "category_uid": 2,
+     "class_uid": 2002,
+     "cve_uid": "CVE-2026-0001",
+     "cvss_score": 9.8,
+     "finding_uid": "68dea2fe5035eaac5def9fd05396446d2d735c61",
+     "host_name": "web.example.com",
+     "labels": {
+      "hnx_tlp": "green"
+     },
+     "message": "Example check 443/tcp",
+     "metadata": {
+      "log_source": "scanner-example",
+      "product": "greenbone",
+      "version": "1.3.0"
+     },
+     "severity": "HIGH",
+     "severity_id": 5,
+     "status_id": 1,
+     "time": "2026-11-22T23:43:00.000000Z",
+     "type_uid": 200201,
+     "uid": "9350518b72bc67891fe316272cdf8cf973f6fabc"
+    },
+    "table": "vulnerability_finding"
+   }
+  ],
+  [
+   {
+    "row": {
+     "agent_id": "031",
+     "agent_ip": "198.51.100.47",
+     "agent_name": "scanner-example",
+     "decoder_name": "json",
+     "full_log": "{\"ov_cvss\": \"5\", \"ov_expected\": \"false\", \"ov_finding\": \"true\", \"ov_nvt_name\": \"Another check\", \"ov_page\": \"false\", \"ov_port\": \"general/tcp\", \"ov_qod\": \"80\", \"ov_target_host\": \"web.example.com\", \"ov_target_ip\": \"192.0.2.10\", \"ov_threat\": \"medium\"}",
+     "labels": {
+      "hnx_tlp": "green"
+     },
+     "location": "/var/log/vulnerability-scanner/findings.jsonl",
+     "raw": "{\"agent\":{\"id\":\"031\",\"ip\":\"198.51.100.47\",\"name\":\"scanner-example\"},\"data\":{\"ov_cvss\":\"5\",\"ov_expected\":\"false\",\"ov_finding\":\"true\",\"ov_nvt_name\":\"Another check\",\"ov_page\":\"false\",\"ov_port\":\"general/tcp\",\"ov_qod\":\"80\",\"ov_target_host\":\"web.example.com\",\"ov_target_ip\":\"192.0.2.10\",\"ov_threat\":\"medium\"},\"decoder\":{\"name\":\"json\"},\"full_log\":\"{\\\"ov_cvss\\\": \\\"5\\\", \\\"ov_expected\\\": \\\"false\\\", \\\"ov_finding\\\": \\\"true\\\", \\\"ov_nvt_name\\\": \\\"Another check\\\", \\\"ov_page\\\": \\\"false\\\", \\\"ov_port\\\": \\\"general/tcp\\\", \\\"ov_qod\\\": \\\"80\\\", \\\"ov_target_host\\\": \\\"web.example.com\\\", \\\"ov_target_ip\\\": \\\"192.0.2.10\\\", \\\"ov_threat\\\": \\\"medium\\\"}\",\"location\":\"/var/log/vulnerability-scanner/findings.jsonl\",\"timestamp\":\"2026-11-22T23:43:00.000+0000\"}",
+     "route": "vector/siem-archives",
+     "source_kind": "siem",
+     "time": "2026-11-22T23:43:00.000000Z",
+     "uid": "c1b66aab11fbd7e552c203a1abc9ca96ce199376"
+    },
+    "table": "raw_archive"
+   }
   ]
  ],
  "router-cef": [

@@ -2112,15 +2112,15 @@
     },
     {
       "exit": {
-        "0": "every table's count at its snapshot equals the reference, every table's whole snapshot history is readable (and the table count is the expected one)",
-        "1": "a count differs, a snapshot cannot be read, a table's history ($all_manifests) is unreadable, a reference table is missing, or the table count is not the expected one",
-        "2": "usage error or an unreadable reference file"
+        "0": "every table's count at its snapshot equals the reference, every table's whole snapshot history is readable (and the table count is the expected one; with --listing, every file the engine names is in it)",
+        "1": "a count differs, a snapshot cannot be read, a table's history ($all_manifests) is unreadable, a file a table names is not in the listing, a reference table is missing, or the table count is not the expected one",
+        "2": "usage error or an unreadable reference file or listing"
       },
       "id": "lake-verify",
-      "inputs": "a reference TSV (one row per table - the schema, table, snapshot id and row count the source answered); the query engine's URL, a sign-in and its CA",
+      "inputs": "a reference TSV (one row per table - the schema, table, snapshot id and row count the source answered); the query engine's URL, a sign-in and its CA; optionally a listing of the object store's keys",
       "kind": "tool",
       "language": "python",
-      "outputs": "one line per table (ok, MISMATCH, ERROR, HISTORY), with --all-catalog-tables a separate section for catalog tables the reference does not list, and a summary, or the same as JSON",
+      "outputs": "one line per table (ok, MISMATCH, ERROR, HISTORY, MISSING), with --all-catalog-tables a separate section for catalog tables the reference does not list, and a summary, or the same as JSON",
       "owner": "maintainers",
       "path": "tools/migrate/lake_verify.py",
       "purpose": "Compare each lake table's row count at a fixed snapshot with a reference TSV, to prove a copied lake (catalog and bucket) equals its source.",
@@ -2197,6 +2197,7 @@
         "timer:clamav/scan",
         "timer:compose_app/export",
         "timer:context/reindex",
+        "timer:daily_brief/daily-brief-run",
         "timer:drift_check/hnx-drift-check",
         "timer:garage/hnx-garage-scrub-metrics",
         "timer:ghidra/hnx-ghidra-analyze",
@@ -2318,6 +2319,26 @@
       "status": "active",
       "trigger": [
         "role:module_census"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the server answered the long state with a probability in [0, 1]",
+        "1": "the server never said it was healthy, exited, refused the long state or gave no probability",
+        "2": "usage error"
+      },
+      "id": "llamacpp-longcheck",
+      "inputs": "the server's URL and model name, the state length in characters and the readiness timeout, as arguments; the unit's main pid from the environment",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-llamacpp-longcheck",
+      "kind": "job",
+      "language": "python",
+      "outputs": "one line on stdout when the long state was answered; the refusal on stderr",
+      "owner": "platform",
+      "path": "modules/llamacpp/roles/llamacpp/files/hnx-llamacpp-longcheck",
+      "purpose": "After a decision model's server starts, ask it one question about a state as long as the longest a caller sends, and fail the start unless it answers with a probability (a server whose batch or context is too small for real input never serves).",
+      "status": "active",
+      "trigger": [
+        "role:llamacpp"
       ]
     },
     {
@@ -3048,11 +3069,11 @@
         "2": "the alert, a route's alert or webhook call, the heartbeat or an alert event could not be sent; it stays owed to the next run"
       },
       "id": "prometheus-alert-notify",
-      "inputs": "the metrics service's /api/v1/alerts on this host; the previous state files; each alert route's webhook token file; the event intake's token file (only when prometheus_event_intake_url is set); --test (post one channel-test message to the alert topic and to each route's topic; no event); --self-test-storm (render a 60-alert storm, post nothing)",
+      "inputs": "the metrics service's /api/v1/alerts on this host; the previous state files (and, with prometheus_alert_hold, how long each held alert has fired); each alert route's webhook token file; the event intake's token file (only when prometheus_event_intake_url is set); --test (post one channel-test message to the alert topic and to each route's topic; no event); --self-test-storm (render a 60-alert storm, post nothing)",
       "installs_to": "/usr/local/libexec/homelabnext/prometheus-alert-notify",
       "kind": "job",
       "language": "python",
-      "outputs": "the state files and the last send's outcome (owner-only) and, on a change of the firing set, one alert to the notify service (ntfy, publish token); for each alert route, on a change of the set it matches, one alert to its topic at its priority, and while that set is not empty a content-free POST to its webhook at most every webhook_every_minutes; and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes); and, only when prometheus_event_intake_url is set, one homelabnext.ops.alert.firing event per firing episode of an alert not on the ignore list to the event intake (names and the start time only, never alert text)",
+      "outputs": "the state files and the last send's outcome (owner-only), with prometheus_alert_hold_textfile_dir the held count as a node-exporter textfile and, on a change of the firing set, one alert to the notify service (ntfy, publish token); for each alert route, on a change of the set it matches, one alert to its topic at its priority, and while that set is not empty a content-free POST to its webhook at most every webhook_every_minutes; and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes); and, only when prometheus_event_intake_url is set, one homelabnext.ops.alert.firing event per firing episode of an alert not on the ignore list to the event intake (names and the start time only, never alert text)",
       "owner": "platform",
       "path": "modules/prometheus/roles/prometheus/templates/alert-notify.py.j2",
       "purpose": "Post to the notify service when the set of firing alerts of the metrics service changes, and when the metrics service itself cannot be asked.",
@@ -3672,6 +3693,23 @@
       "exit": {
         "0": "imported"
       },
+      "id": "vector-mask",
+      "inputs": "one event, or one command line",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the same with each recognised secret replaced by [REDACTED]",
+      "owner": "platform",
+      "path": "modules/vector/roles/vector/files/hnx_modules/vector/mask.py",
+      "purpose": "Mask secrets in the command lines an event carries, before any row is made from it.",
+      "status": "active",
+      "trigger": [
+        "role:vector"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
       "id": "vector-ocsf",
       "inputs": "a labelled event, its kind and a seed",
       "kind": "tool",
@@ -3791,7 +3829,7 @@
       "installs_to": "/usr/local/libexec/hnx-vulnerability-scanner/vs.py",
       "kind": "job",
       "language": "python",
-      "outputs": "JSON lines of findings for the log pipeline, one status line or JSON summary on stdout",
+      "outputs": "JSON lines of findings for the log pipeline, a node-exporter textfile (hnx_vulnerability_scanner.prom), one status line or JSON summary on stdout",
       "owner": "platform",
       "path": "modules/vulnerability-scanner/roles/vulnerability_scanner/files/vs.py",
       "purpose": "Drive the lab's authorised vulnerability audit scanner (wait, reconcile, scan, export, feeds, version, status) through its management daemon, and export finished-report findings as JSON lines for the SIEM.",
@@ -3905,7 +3943,7 @@
         "2": "usage error or an unsafe output path"
       },
       "id": "wazuh-software-inventory",
-      "inputs": "--compose-file FILE --out FILE [--owner USER] --agent NAME [--agent NAME ...]; runs docker compose exec to read the manager's agent databases read-only",
+      "inputs": "--compose-file FILE --out FILE [--owner USER] --agent NAME [--agent NAME ...] [--product PATTERN ...]; runs docker compose exec to read the manager's agent databases read-only",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-wazuh-software",
       "kind": "tool",
       "language": "python",

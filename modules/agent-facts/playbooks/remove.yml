@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: the unit, then the settings and the token. The service account is kept (removing it is the operator's call).
+- name: Remove the agent-facts server
+  hosts: mod_agent_facts_server
+  become: true
+  tasks:
+    - name: Remove it
+      ansible.builtin.include_role:
+        name: agent_facts
+      vars:
+        agent_facts_enable: false

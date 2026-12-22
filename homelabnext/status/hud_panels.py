@@ -137,23 +137,16 @@ def gaps(site: HudSite, ctx: Ctx, doc: Mapping[str, Any]) -> list[Gap]:
 
 # ---------------------------------------------------------------- cards
 def _reasons(ctx: Ctx, bad: Sequence[Reading]) -> str:
-    """The readings that are not OK, by name with the reason.  Two sources can report the same
-    thing (one guest's copies on two stores): those also say which source."""
+    """The readings that are not OK: name (a link to the reading's own page), reason, when and
+    where.  The source is part of "where": one guest's copies on two stores are two lines."""
     if not bad:
         return ""
-    names = [r.name for r in bad]
 
     def _reason(r: Reading) -> str:
-        name = f"<b>{esc(r.name)}</b>"
-        if names.count(r.name) > 1:
-            name += f" [{esc(ctx.source_title(r.source))}]"
+        name = f'<a href="{esc(H.reading_href(r))}"><b>{esc(r.name)}</b></a>'
         more = f": {esc(r.sentence)}" if W.adds(r) else ""
-        when = (
-            f'<div class="meta">since {esc(W.stamp_text(ctx.now, r.since))}</div>'
-            if r.since
-            else ""
-        )
-        return f"<li>{state_html(r.state)} {name}{more}{when}</li>"
+        meta = " \u00b7 ".join(x for x in (ctx.when(r), ctx.where(r)) if x)
+        return f'<li>{state_html(r.state)} {name}{more}<div class="meta">{esc(meta)}</div></li>'
 
     rest = bad[SHOWN:]
     more = (
@@ -211,7 +204,7 @@ def card(site: HudSite, ctx: Ctx, module: str, select: Mapping[str, Any]) -> Car
     href = f"{H.LIST}?module={H._q(module)}"
     g = H.make_group(ctx, module, title, {"sources": ids or [""]}, href)
     readings = tuple(r for r in g.readings if r.key.split("/", 2)[1] == module)
-    bad = sorted((r for r in readings if r.state != "ok"), key=lambda r: (_ORDER[r.state], r.name))
+    bad = ctx.newest_first([r for r in readings if r.state != "ok"])
     mine = [s for s in ctx.sources if s["id"] in ids]
     g = replace(g, readings=readings)
     last = max((str(s.get("last_ok") or "") for s in mine), default="")

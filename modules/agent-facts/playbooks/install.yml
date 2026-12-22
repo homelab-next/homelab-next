@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install (and converge) the agent-facts server on the guest the site placed the module's `server` role on. With
+# agent_facts_enable false (the default) it installs nothing. Needs the runtime release (role hnx_runtime) on the guest.
+#   ansible-playbook -i <inventory with --selection> modules/agent-facts/playbooks/install.yml
+- name: Install the agent-facts server
+  hosts: mod_agent_facts_server
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: agent_facts
+        tasks_from: readiness
+      when: agent_facts_enable | default(false) | bool
+      tags: [mod_agent_facts]
+  roles:
+    - role: agent_facts
+      tags: [mod_agent_facts]

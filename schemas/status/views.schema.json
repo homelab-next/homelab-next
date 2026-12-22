@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/status/views/1.14",
+  "$id": "https://schemas.example.internal/homelabnext/status/views/1.16",
   "title": "Status hub views (views.yml)",
   "description": "The status hub shell: a main page and a left menu of views (ADR-0013). A view is a built-in panel (exceptions-first summary, per-module grid, source table) over a selection of the registered status sources, or an external link entry naming a registry service. Nothing here acts: the hub is read-only. 1.1 adds the live agent-activity pages as panels (agents, activity, agent-analytics; agent-detail and agent-access-log, which must sit in the private group and render only for an authorized request) and the optional menu group. 1.2 adds the strategy pages as panels (strategy, requirements, objectives, rfis: homelabnext.strategy.pages, served by hnx status serve --strategy DIR). 1.3 adds the baselines page as a panel (the guest x defense-layer coverage matrix: homelabnext.compute.pages, served by hnx status serve --guests DIR --guests-site SITE). 1.4 adds the approvals page as a panel (the broker Approvals page, ADR-0017 stage 2b: homelabnext.status.approvals, served when agents.yml configures approvals), which must sit in the private group. 1.5 adds the generated map pages as panels (topology, dataflow, architecture, roadmap: homelabnext.status.maps, ADR-0018; the topology served with hnx status serve --guests DIR --guests-site SITE, the other three with --maps ROOT; hnx status render also writes them as static files). 1.6 adds the projects page as a panel (open projects with step progress, blocked work, work by strategy record: homelabnext.projects.pages, served by hnx status serve --projects DIR). 1.7 adds the directory pages as panels (links, schedule, roster: the service link directory, every scheduled job with its cadence and last/next run, the agent roster; homelabnext.status.maps, served with hnx status serve --maps ROOT and written by hnx status render). 1.8 adds the MCP servers directory page as a panel (mcp-servers: every MCP catalog server with its owner, origin and pin, transport, classes, grants, review and lifecycle; homelabnext.status.maps.mcp, served with hnx status serve --maps ROOT). 1.9 adds the orchestration page as a panel (agent jobs of the orchestration controller per profile, backend and lane, and one job's gateway turns: homelabnext.orchestration.pages, served by hnx status serve --orchestration DB). 1.10 adds TLP ceilings (ADR-0033 decisions 6 and 8): tlp on every menu entry and exports, the TLP ceiling of each public export; hnx status views check refuses an entry or export without one, a public one that is not clear, a private one that is not red, and a public export or view no release transform serves. 1.12 adds the optional hud block: the lab's own mapping of its sources onto the signed-in HUD home page (eight sections, cards, lines of stations, units), read-only and never part of the public status document. 1.13 adds hud.pins: the lab's default set of pinned readings (up to 12, each a source and an item) for the HUD's Pinned column. 1.14 adds the optional words block (a title and one line of plain English per module, and per source its title, what is missing while it is not connected, what an empty answer means and what each of its readings means) and hud needs texts; both are for the signed-in pages only and never part of the public status document. Evolve additively.",
   "type": "object",
@@ -65,7 +65,26 @@
                 "title": {"$ref": "#/$defs/hud_text"},
                 "needs": {"$ref": "#/$defs/sentence", "description": "What is missing while the hub has never read this source."},
                 "empty": {"$ref": "#/$defs/sentence", "description": "What an answer with no readings means; such an answer then counts as OK."},
-                "means": {"$ref": "#/$defs/sentence", "description": "What each reading of this source means, when its own text is only a title."}
+                "means": {"$ref": "#/$defs/sentence", "description": "What each reading of this source means, when its own text is only a title."},
+                "do": {"$ref": "#/$defs/sentence", "description": "1.16: what a person does about a reading that is not OK, or what already happens by itself."},
+                "runbook": {"type": "string", "pattern": "^[A-Z]{1,4}-[0-9]{1,6}$(?!\\n)", "description": "1.16: the runbook's id; the reading's page links to it."},
+                "items": {
+                  "type": "object", "minProperties": 1, "maxProperties": 200,
+                  "description": "1.16: a plain title for an item this source names only by an id, by that item.",
+                  "propertyNames": {"maxLength": 128},
+                  "additionalProperties": {"$ref": "#/$defs/hud_text"}
+                },
+                "open": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["service", "path", "title"],
+                  "description": "1.16: the product that holds the event: the address is the registry service's, {id} in the path is the event's own id (mapping.details.id). The title says who can open it from where.",
+                  "properties": {
+                    "service": {"$ref": "#/$defs/slug"},
+                    "path": {"type": "string", "pattern": "^/[A-Za-z0-9._~/%@+=&?,{}-]*$(?!\\n)", "maxLength": 200},
+                    "title": {"$ref": "#/$defs/hud_text"}
+                  }
+                }
               }
             }
           }

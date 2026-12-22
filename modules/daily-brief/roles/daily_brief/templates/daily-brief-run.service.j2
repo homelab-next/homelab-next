@@ -1,0 +1,47 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module daily-brief): writes the day's brief.
+# A failed run sends nothing: it is read from the last-run record (the status hub), not paged.
+# Exit 1 is "written, but a source could not be read" and fails the unit on purpose. A date that is
+# already written exits 0 and changes nothing.
+[Unit]
+Description=Daily brief: read the lake, write one dated document
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ daily_brief_user }}
+Group={{ daily_brief_group }}
+EnvironmentFile={{ daily_brief_env_file }}
+# the timer's runs are reported to the shared last-run record (the writer runs privileged: +)
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ daily_brief_last_run_dir }} --group {{ daily_brief_last_run_group }} --job timer:daily_brief/daily-brief-run --unit %n --calendar "{{ daily_brief_oncalendar }}" --delay 60
+ExecStart=/opt/hnx/bin/hnx brief write --config {{ daily_brief_config_file }}
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ daily_brief_last_run_dir }} --group {{ daily_brief_last_run_group }} --job timer:daily_brief/daily-brief-run --unit %n --calendar "{{ daily_brief_oncalendar }}" --delay 60
+TimeoutStartSec=900
+Nice=10
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+ProtectProc=invisible
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths={{ daily_brief_briefs_dir }}
+MemoryMax=512M
+CPUQuota=50%
+TasksMax=64
