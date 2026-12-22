@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Criteria of the agent-facts module (registers/invariant 1.1 ids, <module id>/<slug>). A site that leaves the module off
+# (agent_facts_enable false) does not select it, so this runs only where the server is meant to answer.
+criteria:
+  - id: agent-facts/every-source-measured
+    cadence: "*-*-* 06:35:00 UTC"
+    runs_on: server
+    statement: Every tool the facts server grants can read all of its sources (the vault snapshot's folders, the repository ref, the controller).
+    evidence: auto
+    observable: /opt/hnx/bin/hnx facts mcp --config /etc/hnx-modules/agent-facts/facts.yml --check
+    expected: exit 0; one ok line per granted tool
+    timeout: 300
+    remediation: >-
+      The line names the source: a folder missing from the vault snapshot (no vault lane reads it, or the sync stopped), a
+      repository mirror that no longer resolves, or a controller that does not answer or refuses the token. Until it is fixed the
+      agents that use the tool report it as not measured.

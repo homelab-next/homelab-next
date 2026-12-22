@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Install and run the server
+  when: agent_facts_enable | bool
+  block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The service group
+      ansible.builtin.group:
+        name: "{{ agent_facts_group }}"
+        system: true
+    - name: The service account (locked, no login)
+      ansible.builtin.user:
+        name: "{{ agent_facts_user }}"
+        group: "{{ agent_facts_group }}"
+        groups: "{{ agent_facts_groups }}"
+        append: true
+        system: true
+        shell: /usr/sbin/nologin
+        create_home: false
+        password: "!"
+    - name: The settings directory
+      ansible.builtin.file:
+        path: "{{ agent_facts_config_dir }}"
+        state: directory
+        owner: "{{ agent_facts_root_owner }}"
+        group: "{{ agent_facts_group }}"
+        mode: "0755"
+    - name: The controller read token (owner only)
+      ansible.builtin.copy:
+        dest: "{{ agent_facts_token_file }}"
+        content: "{{ lookup('hnx_secret', agent_facts_read_cred) }}\n"
+        owner: "{{ agent_facts_user }}"
+        group: "{{ agent_facts_group }}"
+        mode: "0600"
+      no_log: true
+    - name: The settings (no secret in them)
+      ansible.builtin.copy:
+        dest: "{{ agent_facts_config_file }}"
+        content: |
+          # Managed by homelabnext (module agent-facts); local changes are overwritten.
+          {{ agent_facts_settings | to_nice_yaml(indent=2) }}
+        owner: "{{ agent_facts_root_owner }}"
+        group: "{{ agent_facts_group }}"
+        mode: "0644"
+      register: agent_facts_written
+    - name: The unit
+      ansible.builtin.template:
+        src: agent-facts.service.j2
+        dest: "{{ agent_facts_unit_dir }}/{{ agent_facts_unit }}"
+        owner: "{{ agent_facts_root_owner }}"
+        group: "{{ agent_facts_group }}"
+        mode: "0644"
+      register: agent_facts_unit_written
+    - name: Enable and start the server (restart when its unit or settings changed)
+      ansible.builtin.systemd_service:
+        name: "{{ agent_facts_unit }}"
+        state: "{{ 'restarted' if (agent_facts_written is changed or agent_facts_unit_written is changed) else 'started' }}"
+        enabled: true
+        daemon_reload: "{{ agent_facts_unit_written is changed }}"
+      when: agent_facts_systemd_manage | bool and not ansible_check_mode
+
+# Off: nothing of the server stays installed or listening
+- name: Remove the server
+  when: not (agent_facts_enable | bool)
+  block:
+    - name: The installed unit
+      ansible.builtin.stat:
+        path: "{{ agent_facts_unit_dir }}/{{ agent_facts_unit }}"
+      register: agent_facts_unit_stat
+    - name: Stop and disable it
+      ansible.builtin.systemd_service:
+        name: "{{ agent_facts_unit }}"
+        state: stopped
+        enabled: false
+      when: agent_facts_unit_stat.stat.exists and agent_facts_systemd_manage | bool and not ansible_check_mode
+    - name: Remove the unit, the settings and the token
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ agent_facts_unit_dir }}/{{ agent_facts_unit }}"
+        - "{{ agent_facts_config_file }}"
+        - "{{ agent_facts_config_dir }}/read-token"
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: agent_facts_unit_stat.stat.exists and agent_facts_systemd_manage | bool and not ansible_check_mode

@@ -1,0 +1,43 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module agent-facts); local changes are overwritten.
+# Read-only facts about the agent fleet. Callers are told apart by the OS user of their socket (this host only).
+[Unit]
+Description=Read-only agent fleet facts MCP server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User={{ agent_facts_user }}
+Group={{ agent_facts_group }}
+ExecStart={{ agent_facts_hnx_bin }} facts mcp --config {{ agent_facts_config_file }}
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+IPAddressDeny=any
+IPAddressAllow={{ ([agent_facts_listen_host] + agent_facts_ip_allow) | join(' ') }}
+ReadOnlyPaths={{ agent_facts_config_dir }} {{ agent_facts_notes_root }} {{ agent_facts_repo }}
+
+[Install]
+WantedBy=multi-user.target

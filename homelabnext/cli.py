@@ -399,6 +399,13 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "file grants are the settings'; --check resolves the ref)",
         lambda a: importlib.import_module("homelabnext.repo_mcp").main(a),
     ),
+    "facts": (
+        "mcp (the read-only agent-fleet facts MCP server over streamable HTTP: schedule_facts, "
+        "proposal_scorecard, proposal_duplicates, stale_tasking from a vault snapshot, a "
+        "repository mirror and the job controller's read API; the caller is the OS user that owns "
+        "the connecting socket; --check runs each granted tool once)",
+        lambda a: importlib.import_module("homelabnext.facts_mcp").main(a),
+    ),
     "ghidra": (
         "mcp (the read-only static-analysis MCP server over streamable HTTP: list_analyses, "
         "get_summary, list_functions, get_decompiled, list_imports, list_strings over the results "

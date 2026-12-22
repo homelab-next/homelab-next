@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy (when enabled): the server's own --check, run as its account, measures every granted tool's sources, and the unit is
+# active. Reads only. runuser, not become_user: the account has the groups it needs and no tool for Ansible's ACL hand-over.
+- when: agent_facts_enable | default(false) | bool
+  tags: [health]
+  block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Every granted tool measures its sources
+      ansible.builtin.command:
+        argv: [runuser, -u, "{{ agent_facts_user }}", --, "{{ agent_facts_hnx_bin }}", facts, mcp, --config, "{{ agent_facts_config_file }}", --check]
+      changed_when: false
+      check_mode: false
+    - name: The server is active
+      ansible.builtin.command:
+        argv: [systemctl, is-active, "{{ agent_facts_unit }}"]
+      changed_when: false
+      check_mode: false
+      when: agent_facts_systemd_manage | bool

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fail unless the host can run the server, before anything is written.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The runtime release answers the server command
+      ansible.builtin.command:
+        argv: ["{{ agent_facts_hnx_bin }}", facts, mcp, --help]
+      register: agent_facts_help
+      changed_when: false
+      check_mode: false
+      failed_when: false
+    - name: It is new enough
+      ansible.builtin.assert:
+        that: agent_facts_help.rc == 0
+        fail_msg: >-
+          agent-facts: `{{ agent_facts_hnx_bin }} facts mcp --help` failed (exit {{ agent_facts_help.rc }}): install a runtime
+          release that carries the server first
+    - name: The token is set in the secret store
+      ansible.builtin.assert:
+        that: (lookup('hnx_secret', agent_facts_read_cred, errors='ignore') or '') | string | length > 0
+        fail_msg: "agent-facts: not set in the secret store: {{ agent_facts_read_cred }}"
+      no_log: true
+  tags: [readiness]
