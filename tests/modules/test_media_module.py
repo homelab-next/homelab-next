@@ -146,6 +146,7 @@ def test_the_manifest_keeps_local_accounts_and_declares_its_egress():
     defaults = ld.load_yaml(MODULE / "roles" / "media" / "defaults" / "main.yml")
     assert defaults["media_api_login_ref"] == "secret:media/api-token"
     assert defaults["media_health_min_libraries"] == 0  # read only when a site sets a minimum
+    assert defaults["media_health_new_files_hours"] == 0  # opt-in
     assert manifest["egress"][0]["to"] == ["internet"]
     row = ld.load_yaml(MODULE / "registry" / "services.yml")["services"]["media"]
     assert row["auth"] == "own" and row["port"] == 8096 and row["health"]["path"] == "/health"
