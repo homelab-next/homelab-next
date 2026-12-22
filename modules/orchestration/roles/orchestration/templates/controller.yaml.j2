@@ -73,6 +73,9 @@ runner:
     exit_classes: {{ '{' }}{% set ac = orchestration_agent_exit_classes %}{% for k in ac | list | map('int') | unique | sort %}{{ k }}: {{ (ac[k | string] if (k | string) in ac else ac[k]) | to_json }}{{ ', ' if not loop.last else '' }}{% endfor %}{{ '}' }}
 {% endif %}
     gateway_url: {{ orchestration_gateway_base_url | to_json }}
+{% if orchestration_gateway_usage_key_ref != '' %}
+    gateway_usage_key_file: {{ (orchestration_config_dir ~ '/gateway-usage-key') | to_json }}
+{% endif %}
     # a backend's home above is the exec runner's; an agent session asks the gateway for this role
     model_roles: {{ '{' }}{% for b in orchestration_backends %}{{ b.name | to_json }}: {{ b.role | to_json }}{{ ', ' if not loop.last else '' }}{% endfor %}{{ '}' }}
     unit:

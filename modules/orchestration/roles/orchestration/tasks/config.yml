@@ -81,6 +81,23 @@
   diff: false
   when: orchestration_events_forwarder_url != ''
 
+- name: Write the gateway's telemetry reader key (the controller's read of usage records)
+  ansible.builtin.copy:
+    dest: "{{ orchestration_config_dir }}/gateway-usage-key"
+    content: "{{ lookup('hnx_secret', orchestration_gateway_usage_key_ref) }}"
+    owner: "{{ orchestration_owner }}"
+    group: "{{ orchestration_group }}"
+    mode: "0640"
+  no_log: true
+  diff: false
+  when: orchestration_gateway_usage_key_ref != ''
+
+- name: No telemetry reader key without its reference
+  ansible.builtin.file:
+    path: "{{ orchestration_config_dir }}/gateway-usage-key"
+    state: absent
+  when: orchestration_gateway_usage_key_ref == ''
+
 - name: Copy the MCP catalog
   ansible.builtin.copy:
     src: "{{ orchestration_grants_catalog_src }}"

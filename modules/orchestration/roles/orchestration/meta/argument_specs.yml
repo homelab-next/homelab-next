@@ -410,6 +410,12 @@ argument_specs:
         type: str
         description: 'secret: reference of the key each runner home carries for the gateway.'
         default: secret:orchestration/gateway-key
+      orchestration_gateway_usage_key_ref:
+        type: str
+        description: >-
+          secret: reference of the gateway's telemetry reader key, with which the controller reads a run's usage records (kind profile
+          with a gateway only). Empty: no key on the host and the records are not read.
+        default: ""
       orchestration_allow_plain_http:
         type: bool
         description: Opt in to a forwarder or gateway without TLS (the token or key then travels in clear on the LAN).
