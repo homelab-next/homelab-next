@@ -11,12 +11,26 @@
 #   exit:
 #     "0": the answer was printed (false is the answer to anything it cannot decide)
 #     "2": usage error
-"""The docs-only lane's classifier: is this pull request's whole diff documentation?
+"""The docs-only lane's classifier: is this whole diff documentation?
 
-``docs_only=true`` only when the event is ``pull_request``, the diff is not empty, no ``full-ci``
+Two classes say ``docs_only=true``; the second alone holds in the merge queue.
+
+**Video links added to a README** (a pull request or a ``merge_group`` run): every changed path is
+``README.md`` or ``modules/<name>/README.md``, a regular file before and after with the same mode
+(not added, deleted or renamed), with no generated span, and the new bytes are the old lines, each
+unchanged and in order, plus added lines that are empty or exactly one
+``https://github.com/user-attachments/assets/<uuid>`` link.  A missing newline at the end of the
+file is not a change to the last line: appending after it counts (git shows it as removed and
+added).  In the queue the range must also be the entry's one commit on its base, because a short
+run counts as that commit's proof on the push to main (ci.yml, ``proven``).
+
+**Documentation** (a pull request only): ``docs_only=true`` when the event is ``pull_request``, the diff is not empty, no ``full-ci``
 label is on the pull request and EVERY path of ``git diff --no-renames --name-only BASE HEAD``
 (so a file moved out of code into ``docs/`` counts its old path too) is eligible.  Anything else,
 and anything this tool cannot decide, is ``false``: the whole suite runs, as it always did.
+
+The ``full-ci`` label turns both off.  A ``merge_group`` run carries no labels, so it does not
+reach the queue.
 
 CI runs the BASE commit's copy of this file (``python3 -I <base worktree>/tools/docs_lane.py
 --repo <checkout>``), never the pull request's, so a change cannot edit the allowlist below and
@@ -24,7 +38,7 @@ call itself docs-only; when the base has no copy (the change that adds it) the a
 The workflow file that runs is still the pull request's own ``ci.yml``; review of the CI tier
 covers that, not this tool.
 
-The allowlist is version 1 and deliberately narrow.  Markdown is not inert here: register
+The documentation allowlist is version 1 and deliberately narrow.  Markdown is not inert here: register
 records, ADRs, generated pages and prompts are ``.md`` too, and many tests read ``docs/``.  Kept
 here and nowhere else (tools/tests/test_docs_lane.py holds it against CODEOWNERS and against the
 tests that read an eligible file).
@@ -37,10 +51,21 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import re
 import subprocess
 import sys
 
-__all__ = ["ELIGIBLE", "EXCLUDED", "FORCE_LABEL", "GENERATED_MARK", "classify", "eligible", "main"]
+__all__ = [
+    "ELIGIBLE",
+    "EXCLUDED",
+    "FORCE_LABEL",
+    "GENERATED_MARK",
+    "MEDIA_LINE",
+    "MEDIA_README",
+    "classify",
+    "eligible",
+    "main",
+]
 
 #: a pull request carrying this label always runs the whole suite
 FORCE_LABEL = "full-ci"
@@ -70,6 +95,13 @@ EXCLUDED = (
     "docs/status/*",
     "docs/scripts/*",
     "docs/changelog/*",
+)
+
+#: the READMEs that may take a video link: the root's, or a module's own
+MEDIA_README = re.compile(r"(?:modules/[^/]+/)?README\.md")
+#: a line that may be added to one: empty, or what GitHub's web editor writes for a dropped video
+MEDIA_LINE = re.compile(
+    rb"(?:https://github\.com/user-attachments/assets/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?"
 )
 
 
@@ -103,12 +135,64 @@ def _generated(repo: str, rev: str, path: str) -> bool | None:
     return GENERATED_MARK.encode() in r.stdout
 
 
+def _only_media_added(old: bytes, new: bytes) -> bool:
+    """Whether ``new`` is ``old``'s lines, unchanged and in order, plus media lines only."""
+    if GENERATED_MARK.encode() in old + new:
+        return False
+    kept, i = old.split(b"\n"), 0
+    for line in new.split(b"\n"):
+        if i < len(kept) and line == kept[i]:
+            i += 1
+        elif not MEDIA_LINE.fullmatch(line):
+            return False
+    return i == len(kept)
+
+
+def _media_only(repo: str, base: str, head: str) -> bool:
+    """The diff only adds video links to READMEs that were there (the module docstring)."""
+    r = _git(repo, "diff", "--raw", "--no-renames", "--no-abbrev", "-z", base, head)
+    fields = r.stdout.split("\0")[:-1]
+    if r.returncode != 0 or not fields:
+        return False
+    pairs = iter(fields)  # ":<modes> <blobs> <status>", then the path
+    for meta, path in zip(pairs, pairs, strict=True):
+        old_mode, new_mode, old, new, status = meta.removeprefix(":").split(" ")
+        if status != "M" or not old_mode == new_mode == "100644":
+            return False
+        if not MEDIA_README.fullmatch(path):
+            return False
+        blobs = [
+            subprocess.run(
+                ["git", "-C", repo, "cat-file", "blob", sha], capture_output=True, check=True
+            ).stdout
+            for sha in (old, new)
+        ]
+        if not _only_media_added(*blobs):
+            return False
+    return True
+
+
+def _one_commit(repo: str, base: str, head: str) -> bool:
+    """Whether ``base..head`` is one commit, and ``base`` its only parent."""
+    at = _git(repo, "rev-parse", "--verify", f"{base}^{{commit}}")
+    r = _git(repo, "rev-list", "--parents", f"{base}..{head}")
+    commits = [ln.split() for ln in r.stdout.splitlines()]
+    if at.returncode != 0 or r.returncode != 0 or len(commits) != 1:
+        return False
+    return commits[0][1:] == [at.stdout.strip()]
+
+
 def classify(
     repo: str, event: str, base: str, head: str = "HEAD", labels: tuple[str, ...] = ()
 ) -> bool:
-    """True only for a non-empty, all-eligible pull request diff; False for everything else."""
-    if event != "pull_request" or not base or FORCE_LABEL in labels:
+    """True for a pull request's non-empty, all-eligible diff, and for one that only adds video
+    links to READMEs (there also in the merge queue); False for everything else."""
+    if event not in ("pull_request", "merge_group") or not base or FORCE_LABEL in labels:
         return False
+    if event == "merge_group":
+        return _one_commit(repo, base, head) and _media_only(repo, base, head)
+    if _media_only(repo, base, head):
+        return True
     r = _git(repo, "diff", "--no-renames", "--name-only", "-z", base, head)
     if r.returncode != 0:
         return False

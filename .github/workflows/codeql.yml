@@ -36,15 +36,15 @@ jobs:
         with:
           fetch-depth: 0  # the base commit
           persist-credentials: false
-      - name: docs-only lane (does the pull request change documentation only?)
+      - name: docs-only lane (is the whole diff documentation, or video links added to a README?)
         id: lane
         env:
-          HNX_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
           set -uo pipefail
           docs_only=false
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$GITHUB_EVENT_NAME" = merge_group ]; then
             base=$(python3 -m homelabnext.gitbase) || base=
             if [ -n "$base" ] && git cat-file -e "$base:tools/docs_lane.py" 2>/dev/null \
                 && git worktree add --detach "$RUNNER_TEMP/judge" "$base"; then

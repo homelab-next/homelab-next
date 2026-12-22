@@ -14,6 +14,8 @@ tests/conform/test_conform_suites.py
 tests/context_service/test_context_service.py
 tests/customization/test_custom_apply.py
 tests/customization/test_custom_profiles.py
+tests/drift/test_drift_check.py
+tests/events/test_bus_health.py
 tests/events/test_bus_publish_paths.py
 tests/gates/test_gate_no_raw_endpoints.py
 tests/generators/test_gen_golden.py
@@ -35,6 +37,7 @@ tests/modules/test_egress_policy.py
 tests/modules/test_endpoint_forensics_module.py
 tests/modules/test_footprint_limits.py
 tests/modules/test_ghidra_module.py
+tests/modules/test_guest_deploy_defects.py
 tests/modules/test_image_inference_module.py
 tests/modules/test_inference_module.py
 tests/modules/test_lake_mcp_module.py
@@ -46,6 +49,7 @@ tests/modules/test_orchestration_module.py
 tests/modules/test_parley_module.py
 tests/modules/test_retro_hunt_module.py
 tests/modules/test_review_tier.py
+tests/modules/test_siem_alert_delivery.py
 tests/modules/test_siem_scripts.py
 tests/modules/test_source_census_module.py
 tests/modules/test_staging_proof.py

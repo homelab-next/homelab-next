@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Pytest plugin: mark the tests that read a docs-lane file ``docs``.
 
-A pull request whose whole diff is documentation (tools/docs_lane.py) skips the test shards and
-runs ``pytest -m "not live and not experimental and not static and not perf and docs"`` instead
-(CI's ``docs-tests`` job), so every test that reads an eligible path must be in that selection.
+A change the docs lane takes (tools/docs_lane.py: documentation, or video links added to a README)
+skips the test shards and runs ``pytest -m "not live and not experimental and not static and not
+perf and docs"`` instead (CI's ``docs-tests`` job), so every test that reads an eligible path or a
+module's README must be in that selection.
 ``tests/docs_readers.txt`` is the one list of those test files, one repository path a line;
 tools/tests/test_docs_lane.py finds the readers from the tests' own source and fails when one is
 missing from the list or the list names a file that is gone.  The marker is never written by hand

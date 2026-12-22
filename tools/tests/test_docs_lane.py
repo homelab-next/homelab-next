@@ -210,6 +210,198 @@ def test_an_allowlisted_path_is_eligible(path):
     assert lane.eligible(path), path
 
 
+# --- the second class: only video links added to a README -------------------------------------
+
+LINK = "https://github.com/user-attachments/assets/0a1b2c3d-0000-4000-8000-0123456789ab"
+#: what GitHub's web editor adds when a video is dropped at the top of a file
+VIDEO = f"\n\n{LINK}\n\n"
+BODY = "<!-- SPDX-License-Identifier: Apache-2.0 -->\n# Module `a`\n\nText.\n"
+MOD = "modules/a/README.md"
+
+
+def _commit(repo: Path, edits: dict[str, str]) -> None:
+    for rel, text in edits.items():
+        p = repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(text.encode())
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "more")
+
+
+@pytest.fixture
+def readmes(repo):
+    _commit(repo, {MOD: BODY, "modules/a/files/README.md": BODY, "modules/a/main.py": "x = 1\n"})
+    return repo
+
+
+EVENTS = ("pull_request", "merge_group")
+
+
+@pytest.mark.parametrize("event", EVENTS)
+@pytest.mark.parametrize(
+    "new",
+    [
+        VIDEO + BODY,
+        BODY + VIDEO,
+        BODY.replace("Text.\n", f"{LINK}\nText.\n"),
+        f"{LINK}\n{LINK}\n" + BODY,
+        "\n" + BODY,
+    ],
+)
+def test_a_video_link_added_to_a_module_readme_takes_the_lane(readmes, event, new):
+    assert _answer(readmes, _change(readmes, {MOD: new}), event=event) is True
+
+
+@pytest.mark.parametrize("event", EVENTS)
+def test_video_links_in_the_root_and_a_module_readme_take_the_lane(readmes, event):
+    base = _change(readmes, {MOD: VIDEO + BODY, "README.md": "# top\n" + VIDEO})
+    assert _answer(readmes, base, event=event) is True
+
+
+@pytest.mark.parametrize("event", EVENTS)
+@pytest.mark.parametrize(
+    "new",
+    [
+        # another host, a look-alike host, another scheme, another path
+        "https://example.com/user-attachments/assets/0a1b2c3d-0000-4000-8000-0123456789ab\n" + BODY,
+        LINK.replace("github.com", "github.com.example.com") + "\n" + BODY,
+        LINK.replace("github.com", "githubXcom") + "\n" + BODY,
+        LINK.replace("https:", "http:") + "\n" + BODY,
+        LINK.replace("/assets/", "/files/") + "\n" + BODY,
+        LINK[:-1] + "\n" + BODY,
+        LINK + "0\n" + BODY,
+        LINK + "?x=1\n" + BODY,
+        # anything beside the link on its line, and any other text
+        LINK + " and more\n" + BODY,
+        "see " + LINK + "\n" + BODY,
+        " " + LINK + "\n" + BODY,
+        LINK + " \n" + BODY,
+        LINK + "\r\n" + BODY,
+        "   \n" + BODY,
+        f'<video src="{LINK}"></video>\n' + BODY,
+        f"[clip]({LINK})\n" + BODY,
+        f"![x]({LINK})\n" + BODY,
+        "<script>x</script>\n" + BODY,
+        "A new sentence.\n" + BODY,
+        # a link, and a removed, changed or moved line
+        LINK + "\n" + BODY.replace("Text.\n", ""),
+        LINK + "\n" + BODY.replace("Text.", "Other."),
+        LINK + "\nText.\n" + BODY.replace("Text.\n", ""),
+        # the last line's newline taken away; a link glued onto the last line
+        BODY.removesuffix("\n"),
+        BODY.removesuffix("\n") + LINK + "\n",
+        "",
+    ],
+)
+def test_anything_else_in_a_module_readme_runs_the_suite(readmes, event, new):
+    assert _answer(readmes, _change(readmes, {MOD: new}), event=event) is False
+
+
+@pytest.mark.parametrize("event", EVENTS)
+def test_an_unterminated_last_line_may_be_appended_after_when_it_is_unchanged(readmes, event):
+    """git shows that line as removed and added again; its bytes are the same, so it counts as
+    kept, and only what follows it is added."""
+    _commit(readmes, {MOD: BODY.removesuffix("\n")})
+    base = _change(readmes, {MOD: BODY + "\n" + LINK})
+    assert _answer(readmes, base, event=event) is True
+
+
+@pytest.mark.parametrize("event", EVENTS)
+@pytest.mark.parametrize(
+    "edits",
+    [
+        {MOD: VIDEO + BODY, "modules/a/main.py": "x = 2\n"},
+        {MOD: VIDEO + BODY, "changelog.d/two.md": "two\n"},
+        {MOD: VIDEO + BODY, "modules/a/files/README.md": VIDEO + BODY},
+        {"modules/a/files/README.md": VIDEO + BODY},
+        {"modules/b/README.md": VIDEO},  # a new file
+        {"modules/a/readme.md": VIDEO},
+    ],
+)
+def test_any_other_path_or_a_new_file_runs_the_suite(readmes, event, edits):
+    assert _answer(readmes, _change(readmes, edits), event=event) is False
+
+
+@pytest.mark.parametrize("event", EVENTS)
+def test_a_deleted_or_renamed_readme_runs_the_suite(readmes, event):
+    assert _answer(readmes, _change(readmes, {MOD: None}), event=event) is False
+    _commit(readmes, {MOD: BODY})
+    base = _change(readmes, {}, move=(MOD, "modules/b/README.md"))
+    assert _answer(readmes, base, event=event) is False
+
+
+@pytest.mark.parametrize("event", EVENTS)
+def test_a_mode_change_or_a_symlink_runs_the_suite(readmes, event):
+    base = _git(readmes, "rev-parse", "HEAD")
+    (readmes / MOD).write_text(VIDEO + BODY)
+    (readmes / MOD).chmod(0o755)
+    _commit(readmes, {})
+    assert _answer(readmes, base, event=event) is False
+    # a file that was executable before, and stays so
+    base = _git(readmes, "rev-parse", "HEAD")
+    (readmes / MOD).write_text(VIDEO + VIDEO + BODY)
+    _commit(readmes, {})
+    assert _answer(readmes, base, event=event) is False
+    # a file replaced by a symlink, and a symlink pointed elsewhere
+    base = _git(readmes, "rev-parse", "HEAD")
+    (readmes / MOD).unlink()
+    (readmes / MOD).symlink_to("../../README.md")
+    _commit(readmes, {})
+    assert _answer(readmes, base, event=event) is False
+    base = _git(readmes, "rev-parse", "HEAD")
+    (readmes / MOD).unlink()
+    (readmes / MOD).symlink_to("../../docs/guide.md")
+    _commit(readmes, {})
+    assert _answer(readmes, base, event=event) is False
+
+
+@pytest.mark.parametrize("event", EVENTS)
+def test_a_readme_with_a_generated_span_runs_the_suite(readmes, event):
+    span = "<!-- hnx:gen:fact:x -->1<!-- /hnx:gen -->\n"
+    _commit(readmes, {MOD: BODY + span})
+    base = _change(readmes, {MOD: VIDEO + BODY + span})
+    assert _answer(readmes, base, event=event) is False
+
+
+@pytest.mark.parametrize("event", EVENTS)
+def test_many_module_readmes_in_one_change_take_the_lane_unless_one_of_them_differs(readmes, event):
+    """All the videos may arrive as one pull request, with module READMEs only."""
+    paths = [f"modules/m{n:02}/README.md" for n in range(70)]
+    _commit(readmes, dict.fromkeys(paths, BODY))
+    base = _change(readmes, dict.fromkeys(paths, VIDEO + BODY))
+    assert _answer(readmes, base, event=event) is True
+    base = _change(readmes, dict.fromkeys(paths[:-1], VIDEO + VIDEO + BODY) | {paths[-1]: BODY})
+    assert _answer(readmes, base, event=event) is False
+
+
+def test_the_full_ci_label_also_forces_the_suite_for_a_video(readmes):
+    base = _change(readmes, {MOD: VIDEO + BODY})
+    assert _answer(readmes, base, labels=("full-ci",)) is False
+
+
+def test_the_merge_queue_has_no_lane_for_other_documentation(readmes):
+    for edits in ({"docs/guide.md": "# other\n"}, {"changelog.d/two.md": "two\n"}):
+        base = _change(readmes, edits)
+        assert _answer(readmes, base, event="pull_request") is True
+        assert _answer(readmes, base, event="merge_group") is False
+
+
+def test_a_queue_run_is_short_only_for_the_one_commit_of_its_entry(readmes):
+    """A short run counts as this commit's proof on the push to main, so nothing may hide in
+    the range: not even code that a later commit of it takes back."""
+    base = _git(readmes, "rev-parse", "HEAD")
+    _commit(readmes, {"modules/a/main.py": "x = 2\n"})
+    _commit(readmes, {"modules/a/main.py": "x = 1\n", MOD: VIDEO + BODY})
+    assert _answer(readmes, base, event="merge_group") is False
+    assert _answer(readmes, _git(readmes, "rev-parse", "HEAD~1"), event="merge_group") is False
+
+
+def test_a_push_of_a_video_is_never_the_lane(readmes):
+    base = _change(readmes, {MOD: VIDEO + BODY})
+    for event in ("push", "workflow_dispatch", ""):
+        assert _answer(readmes, base, event=event) is False
+
+
 # --- the two static rules --------------------------------------------------------------------
 
 
@@ -222,7 +414,8 @@ def _tracked() -> list[str]:
 
 @pytest.mark.static
 def test_no_eligible_path_is_owned_beyond_the_catch_all_in_codeowners():
-    """An operator-tier path (a CODEOWNERS line after ``*``) never rides the lane."""
+    """An operator-tier path (a CODEOWNERS line after ``*``) is never in the documentation class
+    (the video-link class is content-checked and takes a module's README, owned or not)."""
     rules = rt.parse_codeowners((ROOT / ".github" / "CODEOWNERS").read_text())
     narrow = [r for r in rules if r[0] != "*"]
     bad = [
@@ -236,6 +429,11 @@ def test_no_eligible_path_is_owned_beyond_the_catch_all_in_codeowners():
 
 
 _EXCLUDED_FROM_READERS = ("docs/adr/", "docs/systems/", "docs/capabilities/", "docs/strategy/")
+
+
+def _module_readme(path: str) -> bool:
+    """A module's README, which the lane takes when only video links were added to it."""
+    return bool(lane.MEDIA_README.fullmatch(path)) and path != "README.md"
 
 
 def docs_readers(root: Path = ROOT, files: list[str] | None = None) -> dict[str, list[str]]:
@@ -269,7 +467,7 @@ def docs_readers(root: Path = ROOT, files: list[str] | None = None) -> dict[str,
                 why.add(c)
             if "docs" in consts and f"docs/{c}" in elig:
                 why.add(f"docs/{c}")
-            if c == "README.md":
+            if c == "README.md" or (_module_readme(c) and c in files):
                 why.add(c)
             if c in ("docs", "docs/", "changelog.d") and walks:
                 why.add(f"{c} (walked)")
@@ -300,8 +498,10 @@ def test_a_reader_is_found_by_the_detector(tmp_path):
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_a.py").write_text('P = "docs/guide.md"\n')
     (tmp_path / "tests" / "test_b.py").write_text('P = "other.txt"\n')
-    files = ["docs/guide.md", "tests/test_a.py", "tests/test_b.py"]
-    assert list(docs_readers(tmp_path, files)) == ["tests/test_a.py"]
+    (tmp_path / "tests" / "test_c.py").write_text('P = "modules/a/README.md"\n')
+    files = ["docs/guide.md", "modules/a/README.md", "tests/test_a.py", "tests/test_b.py"]
+    files.append("tests/test_c.py")
+    assert list(docs_readers(tmp_path, files)) == ["tests/test_a.py", "tests/test_c.py"]
 
 
 def test_the_docs_marker_comes_from_the_list():
