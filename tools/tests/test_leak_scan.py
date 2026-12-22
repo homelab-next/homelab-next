@@ -705,6 +705,32 @@ def test_lowercase_entropy_ignores_words_and_digests():
         }
 
 
+# the example recipient of age's own README: a public key nobody uses
+AGE_RECIPIENT = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"
+
+
+@pytest.mark.parametrize("line", ["age: {}", "      - {}", "recipient: {}", "key {}"])
+def test_an_age_recipient_is_a_public_key_not_a_credential(line: str):
+    assert leak_scan.scan_text(line.format(AGE_RECIPIENT), "t") == []
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        AGE_RECIPIENT[:-1] + "q",  # the checksum no longer holds
+        AGE_RECIPIENT[:20] + "2" + AGE_RECIPIENT[21:],  # one character altered
+        AGE_RECIPIENT[:-1],  # cut short
+        AGE_RECIPIENT + "q",  # too long
+        "xyz" + AGE_RECIPIENT[3:],  # another prefix
+    ],
+)
+def test_only_a_recipient_whose_checksum_holds_is_let_through(token: str):
+    assert token != AGE_RECIPIENT
+    assert "lowercase-entropy-string" in {
+        h.pattern for h in leak_scan.scan_text("key " + token, "t")
+    }
+
+
 # --- history and commit identities ---------------------------------------------------------------
 
 

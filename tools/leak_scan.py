@@ -329,8 +329,31 @@ def _is_hit_private_key(m: re.Match[str], line: str, _path: str = "") -> bool:
     return not re.match(r"\s*(?:\.{3}|\u2026)", line[m.end() :])
 
 
+# An age recipient (``age1`` and 58 characters, the last six a checksum) is a public key: a
+# ``.sops.yaml`` names who may open a file and must hold it in the clear.  The checksum is
+# verified, so a random token, an altered recipient or another tool's key still counts.
+AGE_RECIPIENT_RE = re.compile(r"age1[02-9ac-hj-np-z]{58}")
+BECH32_ALPHABET = "qpzry9x8gf2tvdw0" + "s3jn54khce6mua7l"  # in two parts: whole, it is a hit itself
+BECH32_GENERATOR = (0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)
+
+
+def _is_age_recipient(token: str) -> bool:
+    if not AGE_RECIPIENT_RE.fullmatch(token):
+        return False
+    prefix, data = token[:3], token[4:]
+    values = [ord(c) >> 5 for c in prefix] + [0] + [ord(c) & 31 for c in prefix]
+    chk = 1
+    for v in values + [BECH32_ALPHABET.index(c) for c in data]:
+        top, chk = chk >> 25, (chk & 0x1FFFFFF) << 5 ^ v
+        for i, gen in enumerate(BECH32_GENERATOR):
+            chk ^= gen if top >> i & 1 else 0
+    return chk == 1
+
+
 def _is_hit_lower_entropy(m: re.Match[str], line: str, _path: str = "") -> bool:
     token = m.group("tok")
+    if _is_age_recipient(token):
+        return False
     if re.fullmatch(r"[0-9a-f]+", token):  # hex digests: see hex-secret
         return False
     if PLACEHOLDER_RE.search(token):
