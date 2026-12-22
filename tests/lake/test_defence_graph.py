@@ -653,7 +653,7 @@ def _spec_row(**over):
     return {
         "asset_id": "apps-01",
         "item": "chat",
-        "url": "http://metrics.example.internal:9090/api/v1/query?query=x",
+        "url": "http://metrics.example.internal/api/v1/query?query=x",
         "product": "name",
         "version": "version",
         "key": ["browser", "extension_id"],

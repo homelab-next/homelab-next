@@ -6,9 +6,9 @@
   "min_lines": 5
  },
  "summary": {
-  "clones": 50,
-  "duplicated_lines": 789,
-  "total_lines": 281295,
+  "clones": 52,
+  "duplicated_lines": 821,
+  "total_lines": 298535,
   "duplicated_percent": 0.28
  },
  "increases": [
@@ -31,6 +31,11 @@
    "reason": "retro-hunt's intel reader sends the same lean search parameters as the intel ingest script, which is stdlib-only and installed standalone, so it cannot import them from the package",
    "from": 763,
    "to": 789
+  },
+  {
+   "reason": "two standalone root-run textfile writers of the SIEM role install as single files; the atomic owner-only write is repeated, not imported",
+   "from": 789,
+   "to": 821
   }
  ],
  "clones": {
@@ -49,7 +54,7 @@
   "090a0ca506a53791": {
    "tokens": 79,
    "lines": 6,
-   "count": 1,
+   "count": 2,
    "files": [
     "tools/role_lint.py"
    ],
@@ -546,6 +551,24 @@
     "0191c018bc",
     "048c09574f",
     "0693c73579"
+   ]
+  },
+  "eb540ac98c749e1b": {
+   "tokens": 111,
+   "lines": 13,
+   "count": 1,
+   "files": [
+    "modules/wazuh/roles/wazuh/files/hnx_wazuh_liveness.py",
+    "modules/wazuh/roles/wazuh/files/hnx_wazuh_software.py"
+   ],
+   "fingerprints": [
+    "002b716ef2",
+    "08055af13f",
+    "08cf292791",
+    "0a7472734a",
+    "1118f3360a",
+    "1203852237",
+    "20220fcfb2"
    ]
   },
   "f9006a1460db2aee": {
