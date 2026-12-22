@@ -41,10 +41,10 @@ def _errors(doc):
     return list(jsonschema.Draft202012Validator(CURRENT, registry=REG).iter_errors(doc))
 
 
-def test_version_is_2_18_frozen_and_additive():
-    assert CURRENT["$id"].endswith("/platform/service/2.18")
-    assert FROZEN_218 == CURRENT
-    assert sc.is_additive(FROZEN_217, CURRENT) == []
+def test_version_2_18_is_frozen_and_additive():
+    assert FROZEN_218["$id"].endswith("/platform/service/2.18")
+    assert sc.is_additive(FROZEN_217, FROZEN_218) == []
+    assert sc.is_additive(FROZEN_218, CURRENT) == []
 
 
 def test_a_list_of_backup_groups_is_accepted():
