@@ -165,9 +165,10 @@ orchestration_agent_probe: true
 orchestration_agent_probe_systemd_run: /usr/bin/systemd-run
 orchestration_agent_probe_python: /usr/bin/python3
 # One tools/call on each network MCP server a profile is granted (LL-705), from a transient unit with that
-# profile's own address properties: the grants file lists the servers, a server's call is
-# {name, arguments} under its id here; none given, the first tool its tools/list shows with no required
-# argument is called, and a server with no such tool fails the probe naming this variable.
+# profile's own address properties and user: the grants file lists the servers, a server's call is
+# {name, arguments} under its id here; none given, the first read tool its tools/list shows with no
+# required argument is called. The repo server is asked to list its grants and the vault server's
+# tools/list is enough (vars/main.yml); any other server with no such tool fails naming this variable.
 orchestration_agent_probe_mcp_calls: {}
 # The verdict notifier's timer (LL-707), which the site installs (its own unit, user and settings file): a
 # timer name here makes units.yml enable it only after the notifier's own `--no-notify` pass, run as its

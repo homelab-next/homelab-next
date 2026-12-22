@@ -273,7 +273,7 @@ argument_specs:
         default: /usr/bin/python3
       orchestration_agent_probe_mcp_calls:
         type: dict
-        description: The probe's tools/call per granted network MCP server id, {name, arguments}; a server not listed is asked for the first tool its tools/list shows with no required argument (tasks/agent_mcp_probe.yml).
+        description: The probe's tools/call per granted network MCP server id, {name, arguments}; a server not listed is asked for the first read tool its tools/list shows with no required argument; the repo server is asked to list its grants and the vault server's tools/list is enough. The probe unit runs as the template's User= (tasks/agent_mcp_probe.yml).
         default: {}
       orchestration_verdict_notify_timer:
         type: str

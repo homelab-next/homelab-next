@@ -4,6 +4,9 @@
 # while the deploy's own check, run outside the unit, passed. So this makes one tools/call on each network
 # server the profile's grants file lists, from a transient unit under that profile's installed template's
 # own address, syscall and capability properties (read back, never restated), and fails on an error answer.
+# The unit also runs as the template's own User= and Group=: most of these servers have no token and tell
+# their callers apart by the OS user that owns the connecting socket, and answer anyone else 403. So the
+# probe gets what a run of this profile gets; there is no credential to pass and no caller to add.
 # Included once per profile key (orchestration_mcp_key); stdio servers have no address and are not asked.
 - name: Read the installed template and grants file of the profile
   ansible.builtin.slurp:
@@ -21,8 +24,16 @@
          | selectattr('value.transport', 'equalto', 'http') | list }}
     orchestration_mcp_properties: >-
       {{ (orchestration_mcp_files.results[0].content | default('') | b64decode).splitlines()
-         | select('match', '^(IPAddressDeny|IPAddressAllow|SystemCallFilter|SystemCallErrorNumber|SystemCallArchitectures|RestrictAddressFamilies|NoNewPrivileges|CapabilityBoundingSet)=')
+         | select('match', '^(IPAddressDeny|IPAddressAllow|User|Group|SystemCallFilter|SystemCallErrorNumber|SystemCallArchitectures|RestrictAddressFamilies|NoNewPrivileges|CapabilityBoundingSet)=')
          | map('regex_replace', '^', '--property=') | list }}
+
+- name: The template names the user the profile's runs, and so the probe, are
+  ansible.builtin.assert:
+    that: orchestration_mcp_properties | select('match', '^--property=User=.') | list | length == 1
+    fail_msg: >-
+      orchestration: hnx-agent-{{ orchestration_mcp_key }}@.service has no single User= line: it is not the controller's
+      render (agent-units), and a probe without it would ask as another caller than a run does
+  when: orchestration_mcp_servers | length > 0
 
 - name: Name each server's request
   ansible.builtin.set_fact:
@@ -51,6 +62,7 @@
       and syscall filter, got an error answer or none from a granted network server (exit {{ orchestration_mcp_result.rc }}:
       {{ ((orchestration_mcp_result.stderr | default('')) ~ ' ' ~ (orchestration_mcp_result.stdout | default(''))) | trim | truncate(400) }}).
       Allowed: {{ orchestration_mcp_properties | select('match', '^--property=IPAddressAllow=') | list | first | default('') }}.
+      HTTP 403 is a server that does not list the profile's user among its callers.
       A docker published port is rewritten to the container's own address before the unit's filter sees it: allow that address
       (the kind's declared addresses), then run the probe again.
   when: orchestration_mcp_servers | length > 0

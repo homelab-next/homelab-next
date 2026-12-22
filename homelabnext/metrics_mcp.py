@@ -453,8 +453,24 @@ def make_http_server(
         def log_message(self, fmt: str, *args: Any) -> None:  # one line per request, no body
             sys.stderr.write(f"{name} {self.address_string()} {fmt % args}\n")
 
+        def _refuse(self, status: int) -> None:
+            """``status`` with no body, for a request whose body is still unread. On a kept
+            connection those bytes would be parsed as the next request, so they are read and
+            dropped (at most MAX_BODY), or the connection is closed when that cannot be done."""
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                n = -1
+            if "Transfer-Encoding" in self.headers or not 0 <= n <= MAX_BODY:
+                self.close_connection = True
+            elif n:
+                self.rfile.read(n)
+            self._send(status)
+
         def _send(self, status: int, body: bytes = b"", ctype: str = "application/json") -> None:
             self.send_response(status)
+            if self.close_connection:
+                self.send_header("Connection", "close")
             if body:
                 self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
@@ -464,31 +480,31 @@ def make_http_server(
             self.wfile.write(body)
 
         def do_GET(self) -> None:
-            self._send(405)
+            self._refuse(405)
 
         do_PUT = do_DELETE = do_PATCH = do_GET
 
         def do_POST(self) -> None:
             if self.path not in paths:
-                return self._send(404)
+                return self._refuse(404)
             if "Origin" in self.headers:
-                return self._send(403)  # a browser: this server is for agents
+                return self._refuse(403)  # a browser: this server is for agents
             who = None
             if resolve is not None:
                 who = resolve(self)
                 if who is None:
-                    return self._send(403)
+                    return self._refuse(403)
             if (
                 self.headers.get("Content-Type", "").split(";")[0].strip().lower()
                 != "application/json"
             ):
-                return self._send(415)
+                return self._refuse(415)
             try:
                 n = int(self.headers.get("Content-Length", ""))
             except ValueError:
-                return self._send(411)
+                return self._refuse(411)
             if not 0 < n <= MAX_BODY:
-                return self._send(413)
+                return self._refuse(413)
             try:
                 msg = json.loads(self.rfile.read(n))
             except ValueError:
