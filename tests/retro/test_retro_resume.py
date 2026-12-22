@@ -235,3 +235,14 @@ def test_a_state_from_before_resumes_without_losing_or_repeating(tmp_path):
     r.finish()
     r.once(range(2, 42))
     assert r.entry()["watermark_id"] == 41
+
+
+def test_a_search_starts_above_the_place_reached_and_ends_past_it(monkeypatch):
+    """At the real page size, anywhere in a list of millions: a little overlap, and new rows.
+    Very small pages cannot promise this (no whole page reaches far enough)."""
+    monkeypatch.setattr(intake_mod, "PAGE_SIZE", 1000)
+    for rank in [*range(1, 5000), *range(5000, 5_000_000, 997)]:
+        page, limit = intake_mod._window(rank)
+        offset = (page - 1) * limit
+        assert limit <= 1000 and offset < rank, rank  # starts above the place reached
+        assert offset + limit > rank + 100, rank  # and brings at least a tenth of a page more

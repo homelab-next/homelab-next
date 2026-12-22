@@ -123,7 +123,8 @@ def _window(rank: int) -> tuple[int, int]:
     """``(page, limit)`` of a search that starts a little above position ``rank`` of the list and
     reaches past it.  The platform takes only whole pages (``(page - 1) * limit`` rows are passed
     over), so the limit is the one, above half a page, that reaches furthest from a page border at or
-    just below the wanted start."""
+    just below the wanted start.  At :data:`PAGE_SIZE` that always reaches well past ``rank``; with
+    pages of a few rows it need not."""
     start = rank - max(1, PAGE_SIZE // 10)
     if start <= PAGE_SIZE // 2:
         return 1, PAGE_SIZE
