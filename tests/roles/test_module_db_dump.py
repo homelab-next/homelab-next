@@ -17,6 +17,8 @@ import yaml
 from rolerun import _invocation
 from test_compose_app_export_timer import role_vars
 
+from homelabnext.modules import egress
+
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location(
     "hnx_export_run_dumps", ROOT / "ansible/roles/compose_app/files/hnx-export-run.py"
@@ -29,6 +31,10 @@ MODULES = {
     "cti-pipeline": ("cti_pipeline", "cti_pipeline"),
     "risk-score": ("risk_score", "risk_score"),
 }
+
+
+def _load(path):
+    return yaml.safe_load(path.read_text())
 
 
 def include_of(module):
@@ -134,6 +140,35 @@ def test_the_document_library_refuses_its_switch_without_the_export_timer():
         "not (documents_db_dump | bool) or (compose_app_export_timer | default(false) | bool)"
         in task["ansible.builtin.assert"]["that"]
     )
+
+
+@pytest.mark.static
+@pytest.mark.parametrize("module", sorted(MODULES))
+def test_the_dump_timer_does_not_make_a_native_role_a_container_role(module):
+    """A role read as a container role gets no egress policy: the timer-only include must not count."""
+    role = MODULES[module][0]
+    assert not egress.runs_containers(ROOT / f"modules/{module}/roles/{role}", _load)
+
+
+@pytest.mark.static
+@pytest.mark.parametrize(
+    "tasks_from,spec",
+    [
+        (None, {}),
+        ("export_timer", None),
+        ("export_timer", "{{ app }}"),
+        ("export_timer", {"services": {}}),
+    ],
+)
+def test_any_other_include_of_compose_app_still_counts_as_containers(tmp_path, tasks_from, spec):
+    include = {"name": "compose_app"} | ({"tasks_from": tasks_from} if tasks_from else {})
+    task = {
+        "ansible.builtin.include_role": include,
+        "vars": {} if spec is None else {"compose_app_spec": spec},
+    }
+    (tmp_path / "tasks").mkdir()
+    (tmp_path / "tasks" / "main.yml").write_text(yaml.safe_dump([task]))
+    assert egress.runs_containers(tmp_path, _load)
 
 
 def db(path, rows=2000):

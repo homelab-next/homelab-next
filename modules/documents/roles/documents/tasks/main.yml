@@ -32,7 +32,7 @@
     compose_app_dir: "{{ documents_app.compose_app_dir }}"
     compose_app_data_dir: "{{ documents_app.compose_app_data_dir }}"
     compose_app_export_dir: "{{ documents_app.compose_app_export_dir }}"
-    compose_app_export_files: "{{ documents_app.compose_app_export_files }}"
+    compose_app_export_files: "{{ [] if not (documents_db_dump | bool) else documents_app.compose_app_export_files }}"
     compose_app_export_calendar: "{{ documents_db_dump_calendar }}"
     compose_app_export_job_suffix: "-documents"
     compose_app_export_low_priority: true
