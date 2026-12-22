@@ -142,23 +142,31 @@ def test_a_failed_check_is_explained_by_the_line_that_does_not_hold(status, evid
 def test_every_way_the_lab_probe_says_fine_or_failed_is_told_apart():
     """The sentences of ``hnx-lab-probe``, read from its source: a new one must be known here."""
     probe = ROOT / "modules/lab-checks/roles/lab_checks/files/hnx-lab-probe"
-    said = {"PASS": [], "FAIL": []}
-    for call in ast.walk(ast.parse(probe.read_text(encoding="utf-8"))):
+    source = probe.read_text(encoding="utf-8")
+    #: what stands for each placeholder: a value of the kind the probe puts there
+    values = {"status": "200", "e.code": "403", "r.status": "500", "url": "https://node-a.example/x",
+              "qtype": "AAAA", "age": "-2"}  # fmt: skip
+    said = {"PASS": [], "FAIL": [], "CANT": []}
+    other = []
+    for call in ast.walk(ast.parse(source)):
         if not (isinstance(call, ast.Call) and getattr(call.func, "id", "") == "_out"):
             continue
-        verdict, text = call.args[0], call.args[1]
-        if isinstance(verdict, ast.Name) and verdict.id in said:
-            parts = text.values if isinstance(text, ast.JoinedStr) else [text]
-            said[verdict.id].append(
-                "".join(str(p.value) if isinstance(p, ast.Constant) else "7" for p in parts)
-            )
-    fine = [
-        line.replace(": 7 7 -> 7", ": 7 A -> 7").replace("HTTP 7", "HTTP 200")
-        for line in said["PASS"]
-    ]
-    assert len(fine) >= 9 and len(said["FAIL"]) >= 9
-    assert [line for line in fine if not _holds(line)] == []
-    assert [line for line in said["FAIL"] if _holds(line)] == []
+        verdict = ast.unparse(call.args[0])
+        text = call.args[1]
+        parts = text.values if isinstance(text, ast.JoinedStr) else [text]
+        line = "".join(
+            str(p.value)
+            if isinstance(p, ast.Constant)
+            else values.get(ast.unparse(getattr(p, "value", p)), "7")
+            for p in parts
+        )
+        said[verdict].append(line) if verdict in said else other.append(verdict)
+    # the one call that decides by the value is the measurement, whose sentence is judged itself
+    assert other == ["PASS if ok else FAIL"]
+    assert len(said["PASS"]) >= 9 and len(said["FAIL"]) >= 9
+    assert "notify refused the canary: HTTP 403" in said["FAIL"]
+    assert [line for line in said["PASS"] if not _holds(f"[exit 1] {line}")] == []
+    assert [line for line in said["FAIL"] + said["CANT"] if _holds(line)] == []
 
 
 @pytest.mark.static

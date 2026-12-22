@@ -308,8 +308,9 @@ _MEASURED = re.compile(
     r" = (-?[0-9.]+(?:e[+-]?[0-9]+)?) \(want (eq|min|max) (-?[0-9.]+(?:e[+-]?[0-9]+)?)\)$", re.I
 )
 _FINE = re.compile(
-    r"(?:: connected|: HTTP [0-9]{3}|: \S+ [A-Z]+ -> \S+|: in progress, started [0-9]+ s ago"
-    r"|: succeeded [0-9]+ s ago|last post succeeded [0-9]+ s ago|: last write [0-9]+ s ago"
+    r"(?:: connected|https?://\S+: HTTP [0-9]{3}|: \S+ [A-Z]+ -> \S+"
+    r"|: in progress, started -?[0-9]+ s ago|: succeeded -?[0-9]+ s ago"
+    r"|last post succeeded -?[0-9]+ s ago|: last write -?[0-9]+ s ago"
     r"|canary \S+ published to \S+ and read back|: no current snapshot \(nothing to collect\)"
     r"|: \.stats present for snapshot \S+)$"
 )

@@ -393,7 +393,11 @@ def test_the_middle_never_says_nothing_needs_you_while_requests_wait(lab):
     lab.site.waiting = lambda: 2
     page = lab.root()
     assert "Nothing needs you right now." not in page
-    assert "Nothing is wrong right now. 2 requests are waiting for a decision." in page
+    said = "No reading needs you right now. Decisions: 2 requests are waiting for a decision."
+    assert said in page
+    lab.site.waiting = lambda: None  # not measured is not "nothing" either
+    page = lab.root()
+    assert "Nothing needs you right now." not in page and "Decisions: Could not measure" in page
 
 
 def test_without_an_approvals_page_nothing_claims_a_count(lab):

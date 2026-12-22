@@ -854,9 +854,8 @@ class HudSite:
             '<p class="calm">No page of this hub is a card yet.</p>'
         )
         calm = "Nothing needs you right now."
-        for g in sections:
-            if g.id == "decisions" and g.state == "warn":  # it is on this page: no "nothing" here
-                calm = f"Nothing is wrong right now. {g.sentence}"
+        if ctx.waiting is not None and ctx.waiting[0] != "ok":  # said above: no "nothing" beside it
+            calm = f"No reading needs you right now. Decisions: {ctx.waiting[1]}"
         centre = (
             f"<h3>Needs you now ({len(now_items)})</h3>"
             + self._lane(ctx, now_items, NOW_CAP, "now", calm)
