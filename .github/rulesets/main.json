@@ -74,6 +74,14 @@
           {
             "context": "analyze (python)",
             "integration_id": 15368
+          },
+          {
+            "context": "lab-ok",
+            "integration_id": 15368
+          },
+          {
+            "context": "real-tools",
+            "integration_id": 15368
           }
         ]
       }
