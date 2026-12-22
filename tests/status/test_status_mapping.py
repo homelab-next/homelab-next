@@ -10,9 +10,16 @@ import json
 import pytest
 from status_helpers import ROOT, T0, spec
 
+from homelabnext.lake.census import FAILING
 from homelabnext.status import CollectContext, MappingError, apply_mapping, select_pairs
 from homelabnext.status.collectors import COLLECTORS, CollectError
-from homelabnext.status.mapping import _holds, deciding_line
+from homelabnext.status.mapping import (
+    _AT_FAULT,
+    MAX_SUMMARY,
+    _holds,
+    deciding_line,
+    named_parts,
+)
 from homelabnext.status.model import parse_iso
 
 ALERTS = {
@@ -136,6 +143,31 @@ def test_invariants_results_builtin_on_the_example_register():
 )  # fmt: skip
 def test_a_failed_check_is_explained_by_the_line_that_does_not_hold(status, evidence, said):
     assert deciding_line(evidence, status) == said
+
+
+@pytest.mark.static
+def test_a_failed_check_names_the_parts_its_evidence_lists():
+    """ "3 flagged" without the names sends the reader to another machine to ask which."""
+    evidence = (
+        "[exit 1] FAIL  census/flowing  8/10 sources, 2 flagged\n  [MISSING] feed-a: never seen\n"
+        "  [STALE] /var/log/web.log / web: silent 9h\n  [ACKNOWLEDGED] feed-c: until 2026-12-31\n"
+        "  [OK] feed-d\n  [SKIP] feed-e: off\nsome other line"
+    )
+    assert _AT_FAULT == FAILING  # the marks the census writes for what it flags
+    assert named_parts(evidence, 300) == ": feed-a, /var/log/web.log / web"
+    assert named_parts(evidence, 20) == ": feed-a and 1 more"
+    assert named_parts(evidence, 9) == named_parts("[exit 1] broken\nmore", 300) == ""
+
+    def summary(status, text):
+        doc = {"schema": "homelabnext.invariants.results/1",
+               "results": {"census/flowing": {"status": status, "evidence": text}}}  # fmt: skip
+        (draft,) = _map(doc, {"builtin": "invariants-results"})
+        return draft.summary
+
+    assert summary("fail", evidence).endswith("2 flagged: feed-a, /var/log/web.log / web")
+    assert "feed-a" not in summary("pass", evidence)
+    many = "[exit 1] 90 flagged\n" + "\n".join(f"  [MISSING] feed-{n:03}: gone" for n in range(90))
+    assert len(summary("fail", many)) <= MAX_SUMMARY and summary("fail", many).endswith(" more")
 
 
 @pytest.mark.static

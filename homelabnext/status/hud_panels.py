@@ -164,13 +164,11 @@ def _lead(ctx: Ctx, g: Group, sources: Sequence[Mapping[str, Any]], bad: int) ->
     parts = W.silence_words([(ctx.source_title(sid), last) for sid, last in g.silent], ctx.now)
     n = len(g.readings)
     if bad:
-        parts.append(
-            f"{bad} of {n} reading{'' if n == 1 else 's'} need{'s' if bad == 1 else ''} attention"
-        )
+        parts.append(W.attention(bad, n, "reading" if n == 1 else "readings"))
     elif n > 1:
-        parts.append(f"All {n} readings are OK" if not parts else f"The other {n} readings are OK")
+        parts.append(W.all_ok(n, "readings") if not parts else f"The other {n} readings are OK")
     elif n == 1:
-        parts.append(W.line_of(g.readings[0]))
+        parts.append(W.alone(g.readings[0]))
     elif not parts:
         parts.append(g.sentence.rstrip("."))
     failing = [s for s in sources if s["state"] in ("warn", "fail") and s.get("error")]
@@ -206,9 +204,11 @@ def card(site: HudSite, ctx: Ctx, module: str, select: Mapping[str, Any]) -> Car
     readings = tuple(r for r in g.readings if r.key.split("/", 2)[1] == module)
     bad = ctx.newest_first([r for r in readings if r.state != "ok"])
     mine = [s for s in ctx.sources if s["id"] in ids]
-    g = replace(g, readings=readings)
+    # an alert that fires by design is in the list and in no count, as on the home page
+    counted = tuple(r for r in readings if not H.by_design(ctx, r.source, r.state))
+    g = replace(g, readings=counted)
     last = max((str(s.get("last_ok") or "") for s in mine), default="")
-    ok = len(readings) - len(bad)
+    ok = len(counted) - len(bad)
     meta = [f"{ok} OK"] if bad and ok else []
     if last:
         meta.append(f"last read {W.ago(ctx.now, last)} ago")

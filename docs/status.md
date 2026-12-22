@@ -787,7 +787,10 @@ station's own sources.
 Every figure is written in words (`homelabnext.status.hud_words`): what it is, the value with its
 unit, a state word with a shape (OK ●, WATCH ▲, ACT ■, UNKNOWN ?), and what it means against its
 limit, which is the one the source's registry mapping already holds (`warn_after_s`,
-`fail_after_s`, `thresholds`). A value with no known unit shows no figure ("unit not declared").
+`fail_after_s`, `thresholds`). A value with no known unit shows no figure, only the
+side of its limit it stands on ("over its warning limit"). An alert of severity `none`, which fires to show
+that the alert rules work, is listed and not counted. A failed standing check names the parts its evidence
+lists (`[MISSING] name: why`) as far as they fit.
 A section, card or station no source feeds says `Not connected yet` and what is missing, never a
 number.
 The page reloads every 60 s with a meta refresh and has no script, form or `style=` attribute.
@@ -795,7 +798,7 @@ The page reloads every 60 s with a meta refresh and has no script, form or `styl
 **Pinned readings and trend lines.** The Pinned column shows one block per entry of `hud.pins`: the
 reading's name, its value with unit, state word, what the value means against its limit, a trend
 line, its limit and its normal range. A pin whose source cannot be read, or whose reading is gone,
-reads `? UNKNOWN` with "No reading since 14:02Z" (or "Never read."), never its last value. Trend
+reads `? UNKNOWN` with "No reading since 14:02Z (3h 10m ago)" (or "Never read."), never its last value. Trend
 lines and normal ranges need a **value history**: with `hnx status collect --hud-history FILE` the
 collector keeps one sample per reading with a finite value, at most one per five minutes, in one
 SQLite file (rollback journal, so two processes share it), and drops samples older than 7 days (data
