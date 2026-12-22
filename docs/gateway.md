@@ -178,6 +178,15 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   at all (an Anthropic translation refusal, or a URL part for a local deployment) is skipped
   without being called; when no deployment was called, that refusal (400, usually
   `unsupported_parameter`) is the answer, recorded with `deployment` null.
+- **A request that may not fit is sent elsewhere first.** Deployments of one role may serve different context
+  windows. A deployment that declares its own (`max_context_tokens`; the spec's
+  `backends.<svc>.context_tokens`) is passed over when the request needs more: the input estimated as
+  `ceil(body bytes / 3)` (more tokens than the usage estimate counts, on purpose) plus the request's
+  `max_completion_tokens` or `max_tokens`. When no deployment of the role is large enough, the ones
+  with the largest window are still tried, so the caller gets the upstream's own refusal. A
+  deployment that declares nothing is never passed over. A passed-over deployment is tried after all
+  the others of its role when none of them could be sent the request, or when the request fits it at
+  4 bytes a token. Embedding requests are never judged: a window bounds each input, not the batch.
 - **Decision roles (`kind: decision`).** A decision model (llama.cpp serving a decision model, the
   lab's fast classifier) refuses `/v1/chat/completions` (501) and answers
   `POST /v1/systemone {"model", "state", "questions": {"<id>": {"type": "noul", "instructions": "..."}}}`
@@ -343,7 +352,8 @@ usage record apply, and the usage record is a `chat` call under the caller's key
   through, so they support whatever the backend does.
 - No `/v1/completions`, no admin API, no key provisioning: keys are config.
 - No scheduling, queuing or session admission (that is the serving engine's and the controller's).
-- `max_context_tokens` is carried but not enforced; the backend enforces its own context.
+- A role's `max_context_tokens` is carried but not enforced; the backend enforces its own context.
+  (A deployment's own only orders the deployments: see above.)
 - No usage-file rotation in v1; rotate by stopping the gateway.
 - No shared state between processes: run one gateway.
 

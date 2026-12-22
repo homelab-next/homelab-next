@@ -64,6 +64,9 @@ type Deployment struct {
 	// members share the load. Absent (0): every deployment of the role is its own tier in list
 	// order (strict failover). All or none per role (validate).
 	Priority int `json:"priority,omitempty"`
+	// MaxContextTokens is the context window this backend serves, when the site declares it: a
+	// request that may not fit goes to another deployment first (fit.go). Absent (0): not declared.
+	MaxContextTokens int `json:"max_context_tokens,omitempty"`
 
 	inflight  atomic.Int64 // requests being attempted on it now (least-in-flight balancing)
 	restUntil atomic.Int64 // until when (unix ns) it rests for an empty stream (stream.go)

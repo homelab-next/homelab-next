@@ -71,6 +71,6 @@ Filled from [the template](_template.md).
   failure loses the group and a crash loses the queue; no rotation, and the file is on the same host.
 - **LiteLLM is still the deployed gateway** (medium): this model covers our binary; until it serves
   the lab, the live path is a third-party proxy with its own supply-chain risk, not modelled here.
-- **`max_context_tokens` is carried but not enforced** (low): the backend enforces its own limit.
+- **A role's `max_context_tokens` is carried but not enforced** (low): the backend enforces its own limit.
 - **The example unit is not a deployment** (low): nothing in this repository checks that the lab's
   private unit keeps the same hardening.
