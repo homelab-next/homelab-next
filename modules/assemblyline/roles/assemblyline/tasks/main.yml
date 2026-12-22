@@ -62,6 +62,33 @@
       HNX_ADMIN_PASSWORD: "{{ lookup('hnx_secret', assemblyline_admin_login_ref) }}"
   when: assemblyline_start | bool
 
+# The first account is only created when it is missing, so a new reference alone changes nothing.
+# With the setting on, an existing account takes the stored value. The value goes on stdin and the
+# script as an argument: neither a command line nor the environment of any process carries it.
+- name: Set the administrator's password from the secret store
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - -f
+      - "{{ assemblyline_dir }}/docker-compose.yml"
+      - exec
+      - -T
+      - -e
+      - HNX_MODE=password
+      - -e
+      - "HNX_ADMIN_USER={{ assemblyline_admin_user }}"
+      - ui
+      - python3
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'hnx-al-configure.py') }}"
+    stdin: "{{ lookup('hnx_secret', assemblyline_admin_login_ref) }}"
+  register: assemblyline_password_set
+  changed_when: "'HNX-PASSWORD changed' in assemblyline_password_set.stdout"
+  failed_when: assemblyline_password_set.rc != 0 or 'HNX-PASSWORD ' not in assemblyline_password_set.stdout
+  no_log: true
+  when: assemblyline_start | bool and assemblyline_admin_set_from_store | bool
+
 - name: Queue the wanted services that are not installed
   ansible.builtin.include_tasks: exec.yml
   vars:

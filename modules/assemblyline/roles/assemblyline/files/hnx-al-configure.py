@@ -14,6 +14,8 @@
 # the datastore settings). Parameters come through the environment; it prints HNX-<label> lines.
 #   HNX_MODE=admin    create the first account when the datastore holds none (HNX_ADMIN_USER,
 #                     HNX_ADMIN_PASSWORD), the way upstream's own bootstrap does
+#   HNX_MODE=password set HNX_ADMIN_USER's password to the value on the first line of stdin, only
+#                     when it differs (this mode runs as ``python3 -c``, so stdin is the value's)
 #   HNX_MODE=wanted   queue every service of the configured list that is not installed: the updater reads that
 #                     list only while the appliance is empty, so a service added later would never come
 #   HNX_MODE=cape     HNX_CAPE_BACKEND (json {host, port}) + HNX_CAPE_TOKEN: set the CAPE service's
@@ -21,6 +23,7 @@
 #   HNX_MODE=report   print {service: enabled} for the installed services
 import json
 import os
+import sys
 
 from assemblyline.common import forge
 
@@ -51,6 +54,22 @@ if mode == "admin":
         )
         ds.user_settings.save(user, UserSettings())
         print("HNX-ADMIN created")
+
+elif mode == "password":
+    from assemblyline.common.security import get_password_hash, verify_password
+
+    user = os.environ["HNX_ADMIN_USER"]
+    value = sys.stdin.readline().rstrip("\n")
+    account = ds.user.get_if_exists(user, as_obj=False)
+    if not value or account is None:
+        sys.exit("HNX-PASSWORD nothing to set: no account or no value")
+    if verify_password(value, account["password"]):
+        print("HNX-PASSWORD unchanged")
+    else:
+        account["password"] = get_password_hash(value)
+        ds.user.save(user, account)
+        ds.user.commit()
+        print("HNX-PASSWORD changed")
 
 elif mode == "wanted":
     from assemblyline.remote.datatypes import get_client
