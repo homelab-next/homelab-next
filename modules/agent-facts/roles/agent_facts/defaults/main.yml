@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # OFF by default: nothing is installed until the site sets this and names every value below.
 agent_facts_enable: false
-agent_facts_user: hnx-agent-facts
-agent_facts_group: hnx-agent-facts
+# not hnx-agent-*: that prefix is an AI agent to role agent_users, which would stop the controller's deploy
+agent_facts_user: hnx-facts
+agent_facts_group: hnx-facts
 # existing groups that may read the vault snapshot and the repository mirror
 agent_facts_groups: []
 # the one address the server binds (never 0.0.0.0 or ::) and its port

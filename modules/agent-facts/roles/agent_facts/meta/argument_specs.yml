@@ -4,9 +4,9 @@ argument_specs:
     short_description: The read-only agent-facts server's account, settings, token and unit (off unless agent_facts_enable).
     options: &opts
       agent_facts_logical_id: {type: str, required: true, description: "The instance's id (the module's selection instance)."}
-      agent_facts_group: {type: str, default: hnx-agent-facts, description: "The service account's group."}
+      agent_facts_group: {type: str, default: hnx-facts, description: "The service account's group."}
       agent_facts_enable: {type: bool, default: false, description: "Install and run the server; false removes its unit, settings and token."}
-      agent_facts_user: {type: str, default: hnx-agent-facts, description: The service account.}
+      agent_facts_user: {type: str, default: hnx-facts, description: The service account.}
       agent_facts_groups: {type: list, elements: str, default: [], description: "Existing groups that may read the vault snapshot and the repository mirror."}
       agent_facts_listen_host: {type: str, default: "", description: One plain address of this host.}
       agent_facts_listen_port: {type: int, default: 0, description: "The TCP port (1024-65535)."}

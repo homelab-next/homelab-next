@@ -101,7 +101,7 @@ def test_the_rendered_unit_and_settings(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     unit = (tmp_path / "unit").read_text()
     for line in (
-        "User=hnx-agent-facts",
+        "User=hnx-facts",
         f"ExecStart=/opt/hnx/bin/hnx facts mcp --config {tmp_path}/etc/facts.yml",
         "ProtectSystem=strict",
         "IPAddressDeny=any",
