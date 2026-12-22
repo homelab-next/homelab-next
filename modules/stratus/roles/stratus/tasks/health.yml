@@ -28,6 +28,7 @@
       failed_when: false
       timeout: "{{ stratus_health_timeout | int }}"
     - name: It is the pinned version
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: stratus_version in (stratus_version_out.stdout | default('')) or stratus_version in (stratus_version_out.stderr | default(''))
         fail_msg: "stratus: the installed CLI is not {{ stratus_version }} ({{ (stratus_version_out.stdout | default('')) | truncate(120) }}): run the upgrade"
@@ -42,6 +43,7 @@
       changed_when: false
       failed_when: false
     - name: No technique is left standing
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: stratus_standing.rc == 0
         fail_msg: "stratus: a technique is not cleaned up or its status cannot be read (exit {{ stratus_standing.rc }}): {{ stratus_standing.stdout | default('') | truncate(300) }}"

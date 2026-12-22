@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -482,3 +483,34 @@ def test_role_lint_passes_the_role_and_the_lifecycle_playbooks():
         [*lint, "--playbook", *books, "--inventory", inv], capture_output=True, text=True
     )
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize(
+    "answer", ["echo starting", "exit 1"], ids=["not healthy yet", "no project (first install)"]
+)
+def test_a_dry_run_asks_for_the_health_once_and_ends(tmp_path, answer):
+    """Under --check the command used to be skipped, and the wait then ran out its 12 tries."""
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "docker").write_text(f"#!/bin/sh\necho ran >> {tmp_path / 'asked'}\n{answer}\n")
+    (fake / "docker").chmod(0o755)
+    tasks = yaml.safe_load(_text("tasks/main.yml"))
+    wait = next(t for t in tasks if t["name"] == "Wait for the container to be healthy")
+    play = [{"hosts": "localhost", "connection": "local", "gather_facts": False, "tasks": [wait]}]
+    (tmp_path / "play.yml").write_text(yaml.safe_dump(play))
+    extra = ["-e", "update_relay_start=true", "-e", f"update_relay_dir={tmp_path}"]
+    r = subprocess.run(
+        ["ansible-playbook", "-i", "localhost,", *extra, str(tmp_path / "play.yml"), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env=dict(
+            os.environ,
+            PATH=f"{fake}{os.pathsep}{os.environ['PATH']}",
+            ANSIBLE_HOME=str(tmp_path / ".ansible"),
+            ANSIBLE_LOCALHOST_WARNING="False",
+        ),
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "asked").read_text().splitlines() == ["ran"]

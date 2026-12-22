@@ -3,7 +3,7 @@
   "audit": true,
   "description": "Run one allowlisted read-only check of the site's bin/checks (port-probe) with typed arguments and return its JSON, at most 64 KiB; exit 3 (could not measure) is status not-measured. Values naming hosts, URLs, repositories or resolvers must also be in the site's allowlist. Sends one connection attempt or ping; changes nothing.",
   "handler": "handlers/checks-run.sh",
-  "handler_digest": "sha256:f1cd4f3d95f3530f0a671994a30643f45cf3d742849ccc5e1d496d788004e9ec",
+  "handler_digest": "sha256:624c20c0eff923ac4cf602b2f342f2d16e7c41efefce160184eb58a665f19433",
   "idempotent": true,
   "max_output_bytes": 65536,
   "params_schema": {

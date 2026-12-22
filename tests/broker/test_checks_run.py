@@ -948,3 +948,52 @@ def test_the_handler_program_exits_1_for_an_action_it_does_not_serve(tmp_path):
         tmp_path, "notify.page", {"check": "host-health", "args": {}}, write_allow(tmp_path)
     )
     assert p.returncode == 1 and p.stdout == ""
+
+
+@pytest.mark.parametrize("script", ["checks-run.sh", "container-triage.sh"])
+def test_in_the_brokers_environment_a_system_python_without_the_package_is_never_used(
+    tmp_path, monkeypatch, script
+):
+    """The broker hands a handler only PATH, LANG, HOME, TMPDIR and HNX_BROKER_*, and the python3 on
+    that PATH need not have homelabnext: the interpreter comes from the installed runtime's command."""
+    from homelabnext.broker import execute
+
+    def program(path, text):
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text)
+        path.chmod(0o755)
+        return path
+
+    program(tmp_path / "bin/python3", "#!/bin/sh\nexit 1\n")
+    release = program(
+        tmp_path / "release/python",
+        f'#!/bin/sh\nPYTHONPATH={ROOT} exec {sys.executable} "$@"\n',
+    )
+    monkeypatch.setattr(execute, "SAFE_PATH", f"{tmp_path}/bin:/usr/bin:/bin")
+
+    def run(interpreter):
+        hnx = program(tmp_path / "hnx", f"#!{interpreter}\n")
+        source = (HANDLERS / script).read_text("utf-8")
+        assert source.count("\nruntime=/opt/hnx/bin/hnx\n") == 1
+        copy = program(tmp_path / script, source.replace("=/opt/hnx/bin/hnx\n", f"={hnx}\n"))
+        run_dir = tmp_path / f"run-{interpreter.parent.name}"
+        run_dir.mkdir(mode=0o700)
+        return execute.run_handler(
+            copy,
+            "sha256:" + hashlib.sha256(copy.read_bytes()).hexdigest(),
+            params={"check": "host-health", "args": {"hosts": ["nope"]}},
+            run_dir=run_dir,
+            timeout_s=60,
+            env={"HNX_BROKER_ACTION": "checks.run"},
+        )
+
+    good = run(release)
+    assert b"cannot be imported" not in good.stderr and b"ModuleNotFound" not in good.stderr
+    if script == "checks-run.sh":
+        # checks_run's own answer (here: no allowlist, or a refusal of the made-up host)
+        doc = json.loads(good.stdout)
+        assert "allowlist" in doc["stderr"] or doc["status"] == "refused", doc
+    for bad in (tmp_path / "bin/python3", tmp_path / "gone/python"):
+        got = run(bad)
+        said = got.stdout if script == "checks-run.sh" else got.stderr
+        assert b"cannot be imported" in said or b"no interpreter" in said, (bad, got)

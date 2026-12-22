@@ -57,7 +57,7 @@ argument_specs:
         type: list
         elements: path
         description: "Directories the root filesystem scan skips."
-        default: [/proc, /sys, /dev, /run, /var/lib/docker, /var/lib/containers]
+        default: [/proc, /sys, /dev, /run, /var/lib/docker, /var/lib/containers, /var/lib/containerd]
       trivy_intake_url: &intake_url
         type: str
         description: "The vulnerability-intake receiver's ingest address (https, ending /api/v1/vulnerability/ingest). Set with trivy_intake_key_ref, the role installs the sender that posts each night's whole scan after the scan; empty (the default) = no sender."

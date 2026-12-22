@@ -213,6 +213,25 @@ MAX_RECORDS = 4096
 MAX_RECORD = 64 << 10
 
 
+def _never_pulled(root: Path, file: str) -> str | None:
+    """The pull that files ``file`` and has never succeeded (the pull helper's report,
+    ``<root>/.pulls.json``), else None."""
+    try:
+        report = root / ".pulls.json"
+        if report.stat().st_size > MAX_RECORD:
+            return None
+        entries = json.loads(report.read_text(encoding="utf-8"))["entries"]
+        folder, _, name = file.rpartition("/")
+        for pull, e in entries.items():
+            bundle = e.get("bundle") or {}
+            member = bundle.get("dir") == folder and name.split(".")[0] in bundle.get("modules", ())
+            if e.get("ok_once") is False and (e.get("dest") == file or member):
+                return str(pull)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return None
+
+
 def _load_last_runs(path: Path) -> dict[str, list[Any]]:
     """Every ``*.json`` of a last-run record directory, at its top level and one level down
     (``<dir>/<host>/<job>.json``, one subdirectory per shipped host).  A file that cannot be read
@@ -260,6 +279,11 @@ class FileCollector:
                 raise CollectError(f"{spec.file}: larger than {MAX_PAYLOAD} bytes")
             text = path.read_text(encoding="utf-8")
         except OSError as exc:
+            missing = isinstance(exc, FileNotFoundError)
+            if missing and (pull := _never_pulled(ctx.root, spec.file or "")):
+                raise CollectError(
+                    f"{spec.file}: not hooked up yet: the pull {pull} has never succeeded"
+                ) from None
             raise CollectError(f"{spec.file}: {exc.strerror or exc}") from None
         if path.suffix in (".yml", ".yaml"):
             import yaml

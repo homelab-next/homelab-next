@@ -156,6 +156,8 @@ def test_main_renders_one_container_with_the_application_secrets_only_as_read_on
         env[f"{P.upper()}__server__SSH_PORT"] == "2222"
         and env[f"{P.upper()}__server__DOMAIN"] == NAME
     )
+    kex = env[f"{P.upper()}__server__SSH_SERVER_KEY_EXCHANGES"].split(",")
+    assert "curve25519-sha256" in kex and not [k for k in kex if k.startswith("diffie-hellman")]
     assert "SSL_CERT_FILE" not in env  # only with an identity provider to trust
     # no value anywhere `docker inspect` can show: not in the compose file, not in the environment,
     # not in an env_file; the environment names a file for each of the three

@@ -56,6 +56,7 @@
   changed_when: false
 
 - name: HEAD is the pinned commit
+  when: not ansible_check_mode
   ansible.builtin.assert:
     that: atomic_red_team_head_after.stdout == atomic_red_team_upstream_commit
     fail_msg: "atomic-red-team: the checkout is at {{ atomic_red_team_head_after.stdout }}, not the pinned commit; refusing to run tests from it"

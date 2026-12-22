@@ -519,6 +519,9 @@ def _applies(
     return pbs_ids is None or bool(dest & pbs_ids)  # "pbs"
 
 
+_MANIFEST = "index.json.blob"
+
+
 class BackupOutcomes:
     """Hypervisors and backup servers read through their own APIs, one bounded GET at a time.
     Nothing a tool call carries picks the address, the path, the method or the token."""
@@ -853,8 +856,35 @@ class BackupOutcomes:
             if not isinstance(r, dict) or r.get("backup-type") not in ("vm", "ct"):
                 continue
             guest, when = _vmid(r.get("backup-id")), _num(r.get("backup-time"))
-            if guest and when and _iso(when):
+            if guest and when and _iso(when) and self._finished(e, r):
                 out.append((r["backup-type"], guest, float(when)))
+        return out
+
+    def _finished(self, e: Endpoint, row: Mapping[str, Any]) -> bool:
+        """Whether a listed snapshot (or a group's newest one) has its manifest, which is written
+        last: without it the backup is running or broken. A row without ``files`` is unreadable."""
+        files = row.get("files")
+        if not isinstance(files, list):
+            raise ToolError(f"{e.name}: a listing row has no files list")
+        return any((f.get("filename") if isinstance(f, dict) else f) == _MANIFEST for f in files)
+
+    def _groups(self, e: Endpoint, store: str, ns: str) -> list[tuple[int, float | None, int]]:
+        """One namespace's guest groups as ``(vmid, newest finished snapshot, snapshot count)``.
+        A group listing opens one snapshot per guest, a snapshot listing opens every one of them,
+        which on a busy datastore outlasts the request. A failure is a ToolError."""
+        base = f"/admin/datastore/{urllib.parse.quote(store, safe='')}/groups"
+        out = []
+        for r in self._list(e, base, {"ns": ns}):
+            if not isinstance(r, dict) or r.get("backup-type") not in ("vm", "ct"):
+                continue
+            guest, when = _vmid(r.get("backup-id")), _num(r.get("last-backup"))
+            if not guest:
+                continue
+            if when is None:
+                raise ToolError(f"{e.name}: a group has no last-backup")
+            # a group with one snapshot reports its time even while it is unfinished
+            newest = float(when) if self._finished(e, r) and when and _iso(when) else None
+            out.append((guest, newest, int(_num(r.get("backup-count")) or 0)))
         return out
 
     def _read_namespaces(
@@ -873,13 +903,15 @@ class BackupOutcomes:
             for store in stores:
                 item: dict[str, Any] = {"datastore": store[:64], "namespace": ns, "node": node}
                 try:
-                    snaps = self._snapshots(e, store, ns)
+                    groups = self._groups(e, store, ns)
                 except ToolError as exc:
                     item |= {"ok": False, "reason": str(exc)}
                     node_gaps.setdefault(node, []).append(str(exc))
                 else:
-                    item |= {"ok": True, "snapshots": len(snaps)}
-                    for _kind, guest, when in snaps:
+                    item |= {"ok": True, "snapshots": sum(n for _, _, n in groups)}
+                    for guest, when, _count in groups:
+                        if when is None:
+                            continue
                         slot = copies.setdefault(node, {}).setdefault(guest, {})
                         where = f"{e.name}/{store}"
                         slot[where] = max(when, slot.get(where, 0.0))

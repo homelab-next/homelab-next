@@ -20,10 +20,12 @@
       changed_when: false
       failed_when: false
     - name: The checkout is a readable repository
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: atomic_red_team_head.rc == 0
         fail_msg: "atomic-red-team: cannot read the checkout's commit (repo missing or corrupt: run the install): {{ atomic_red_team_head.stderr | default('') }}"
     - name: It is the pinned commit
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: atomic_red_team_head.stdout | default('') == atomic_red_team_upstream_commit
         fail_msg: "atomic-red-team: the checkout is not at the pinned commit: run the upgrade"
@@ -37,7 +39,7 @@
       ansible.builtin.assert:
         that: atomic_red_team_active.rc == 0
         fail_msg: "atomic-red-team: the run timer is not active ({{ atomic_red_team_active.stdout | default('') }})"
-      when: atomic_red_team_held_reason == ''
+      when: [not ansible_check_mode, atomic_red_team_held_reason == '']
     - name: Report the owner hold
       ansible.builtin.debug:
         msg: "atomic-red-team held: {{ atomic_red_team_held_reason }}"
@@ -75,5 +77,5 @@
       ansible.builtin.assert:
         that: atomic_red_team_run_is_failed.stdout | default('') != 'failed'
         fail_msg: "atomic-red-team: {{ atomic_red_team_run_unit }} is failed (journalctl -u {{ atomic_red_team_run_unit }})"
-      when: atomic_red_team_held_reason == ''
+      when: [not ansible_check_mode, atomic_red_team_held_reason == '']
   tags: [health]

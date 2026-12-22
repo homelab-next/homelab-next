@@ -12,6 +12,7 @@
       changed_when: false
       failed_when: false
     - name: The egress table is loaded, refuses private space and ends in a deny
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - ci_runner_health_table.rc == 0
@@ -26,6 +27,7 @@
       register: ci_runner_health_status
       changed_when: false
     - name: The golden image is in place
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: (ci_runner_health_status.stdout | from_json).golden == ci_runner_golden
         fail_msg: "ci-runner: images/current names {{ (ci_runner_health_status.stdout | from_json).golden }}, not {{ ci_runner_golden }} (run the install)"
@@ -36,6 +38,7 @@
       changed_when: false
       failed_when: false
     - name: Every slot runs
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: ci_runner_health_active.stdout_lines | reject('in', ['active', 'activating']) | list | length == 0
         fail_msg: "ci-runner: a slot is not active ({{ ci_runner_health_active.stdout_lines | join(', ') }})"
@@ -46,5 +49,5 @@
           | selectattr('state', 'in', ['booting', 'running']) | list | length > 0
           or ((ci_runner_health_status.stdout | from_json).spooled | length) > 0
         fail_msg: "ci-runner: no slot holds a registration and none is spooled: the feeder is not running (modules/ci-runner README, The feeder)"
-      when: ci_runner_health_max_waiting_s | int > 0
+      when: [not ansible_check_mode, ci_runner_health_max_waiting_s | int > 0]
   tags: [health]

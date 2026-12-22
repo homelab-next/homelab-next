@@ -391,6 +391,10 @@ hub's `job-last-run` mapping, [docs/status.md](status.md#scheduled-jobs-last-run
 * It says whether the job **ran**. What a scanner found stays with the role's health hook (the
   scan scripts still write their own `last-run` exit status beside their report).
 
+A job that changes its id passes the old one as `--replaces <job>`: the old record is removed by the
+unit that wrote it once the new one exists, so the job is never missing and nothing stale stays.
+`compose_app`'s dumps do this: each application's job is `timer:compose_app/export-<application>`.
+
 Enforced: `homelabnext.status.maps.schedule.record_problems` lists every role or profile timer
 whose service lacks either line, names another job, calendar or delay, or whose role does not
 include `last_run`; the Schedule page shows those as problems and

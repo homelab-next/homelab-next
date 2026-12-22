@@ -55,7 +55,8 @@ Families (the metrics service's hardware rules read them):
            systemd's SERVICE_RESULT is success, else 0; absent while running, the record then holds no
            result), hw_job_last_run_duration_seconds (finished runs), hw_job_next_run_due_timestamp_seconds
            (finished runs whose record's calendar is the installed timer's: the next elapse after the
-           end plus the randomized delay), hw_job_last_run_unreadable_total (files skipped by this run).
+           end plus the randomized delay), hw_job_never_ran (an enabled timer whose job has no record:
+           1 once its first run was due), hw_job_last_run_unreadable_total (files skipped by this run).
            A job that never ran has no record and so no series. A host without the directory exports
            nothing of these and no hw_collector_up for it.
   runtime_release (role hnx_runtime's scan, <runtime prefix>/bin/hnx-release-procs):
@@ -84,9 +85,11 @@ import argparse
 import calendar
 import datetime
 import glob
+import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -1003,26 +1006,102 @@ def next_due(cfg, rec):
     systemd_dir = cfg.get("systemd_dir", "/etc/systemd/system")
     if timer_calendars(systemd_dir, rec["unit"]) != [rec["on_calendar"]]:
         return None
+    return elapse(cfg, rec["job"], rec["on_calendar"], rec["finished"], rec["delay"])
+
+
+def elapse(cfg, job, calendar, base, delay):
+    """-> the first time ``calendar`` names after ``base``, plus ``delay``; None when unreadable."""
     try:
         text = run(
             [
                 cfg.get("systemd_analyze_cli", "systemd-analyze"),
                 "calendar",
                 "--iterations=1",
-                f"--base-time=@{int(rec['finished'])}",
+                f"--base-time=@{int(base)}",
                 "--",
-                rec["on_calendar"],
+                calendar,
             ]
         )
     except RuntimeError as e:
-        print(f"hardware-metrics: {rec['job']}: schedule not evaluated: {e}", file=sys.stderr)
+        print(f"hardware-metrics: {job}: schedule not evaluated: {e}", file=sys.stderr)
         return None
     for pattern in ELAPSE:
         m = pattern.search(text)
         if m:
             utc = datetime.datetime.fromisoformat(m.group(1) + "+00:00")
-            return int(utc.timestamp()) + rec["delay"]
+            return int(utc.timestamp()) + delay
     return None
+
+
+def unit_lines(systemd_dir, name):
+    """-> (the unit file's path, its lines) for ``name``, or for its template when it is an
+    instance without a file of its own; (None, []) when there is neither."""
+    stem, _, kind = name.rpartition(".")
+    for candidate in [name] + ([f"{stem.split('@', 1)[0]}@.{kind}"] if "@" in stem else []):
+        path = os.path.join(systemd_dir, candidate)
+        try:
+            with open(path, encoding="utf-8") as f:
+                return path, [ln.strip() for ln in f]
+        except (OSError, ValueError):
+            continue
+    return None, []
+
+
+def expected_jobs(cfg, directory):
+    """The jobs this host should have a record of, read from what installs them: every enabled
+    timer whose service runs the last-run writer with ``directory``.  -> dicts of job, unit,
+    calendar, delay and ``since``, when the job was last enabled or rewritten."""
+    systemd_dir = cfg.get("systemd_dir", "/etc/systemd/system")
+    wants = os.path.join(systemd_dir, "timers.target.wants")
+    try:
+        enabled = sorted(n for n in os.listdir(wants) if n.endswith(".timer"))
+    except OSError:
+        return []
+    out = {}
+    for name in enabled[:LAST_RUN_MAX_RECORDS]:
+        stem = name.removesuffix(".timer")
+        timer_path, timer = unit_lines(systemd_dir, name)
+        instance = stem.partition("@")[2]
+        unit = next((ln[5:].strip() for ln in timer if ln.startswith("Unit=")), stem + ".service")
+        unit = unit.replace("%i", instance)  # a template timer names its instance's service
+        service_path, service = unit_lines(systemd_dir, unit)
+        for line in service:
+            if not (line.startswith("ExecStartPre=") and "hnx-last-run start " in line):
+                continue
+            try:
+                argv = shlex.split(line.split("=", 1)[1])
+                opts = {
+                    a: b.replace("%n", unit).replace("%i", instance)
+                    for a, b in itertools.pairwise(argv)
+                    if a.startswith("--")
+                }
+                job, calendar = opts["--job"], opts["--calendar"]
+                delay = int(opts.get("--delay", 0))
+                since = max(
+                    os.lstat(p).st_mtime
+                    for p in (os.path.join(wants, name), timer_path, service_path)
+                )
+            except (ValueError, KeyError, OSError, TypeError):
+                print(
+                    f"hardware-metrics: last-run: {unit}: its writer line is not read",
+                    file=sys.stderr,
+                )
+                continue
+            if (
+                os.path.normpath(opts.get("--dir", "")) == os.path.normpath(directory)
+                and LAST_RUN_JOB.fullmatch(job)
+                and LAST_RUN_UNIT.fullmatch(unit)
+                and [ln.split("=", 1)[1].strip() for ln in timer if ln.startswith("OnCalendar=")]
+                == [calendar]
+            ):
+                out[job, unit] = {
+                    "job": job,
+                    "unit": unit,
+                    "calendar": calendar,
+                    "delay": delay,
+                    "since": since,
+                }
+    return list(out.values())
 
 
 def collect_last_runs(cfg, o):
@@ -1034,7 +1113,12 @@ def collect_last_runs(cfg, o):
             n for n in os.listdir(directory) if n.endswith(".json") and not n.startswith(".")
         )
     except FileNotFoundError:
-        raise Skip from None  # a host without records exports nothing
+        names = None
+    expected = expected_jobs(cfg, directory)
+    if names is None:
+        if not expected:
+            raise Skip  # a host without records and without jobs exports nothing
+        names = []
     unreadable = max(0, len(names) - LAST_RUN_MAX_RECORDS)
     if unreadable:
         print(
@@ -1065,6 +1149,14 @@ def collect_last_runs(cfg, o):
         o.add("hw_job_last_run_duration_seconds", max(0, int(rec["finished"] - rec["started"])), lb, "how long the last run took")  # fmt: skip
         o.add("hw_job_next_run_due_timestamp_seconds", next_due(cfg, rec), lb,
               "when the next run should have started, from the timer's own calendar and randomized delay")  # fmt: skip
+    present = set(names)
+    for job in expected:
+        if job["job"].replace(":", "%3A").replace("/", "%2F") + ".json" in present:
+            continue
+        due = elapse(cfg, job["job"], job["calendar"], job["since"], job["delay"])
+        if due is not None:
+            o.add("hw_job_never_ran", int(now > due), {"job": job["job"], "unit": job["unit"]},
+                  "1 when an enabled job has no last-run record although its first run was due (0: not due yet)")  # fmt: skip
     o.add("hw_job_last_run_unreadable_total", unreadable, None,
           "last-run record files skipped by this run (corrupt, partial, unreadable or over the limit)", "counter")  # fmt: skip
 

@@ -85,6 +85,12 @@
       - compose_app_export_files | selectattr('kind', 'eq', 'sqlite') | selectattr('newest', 'defined') | list | length == 0
     fail_msg: "compose_app_export_files: each entry has a unique name, a kind (sqlite with a glob, tree with a path) and a name no service of the spec uses; a tree's pre_exec is {service, argv: [str, ...]} and stop_service and newest are bools; a sqlite entry has none of them"
 
+- name: Refuse a job suffix that would share or spoil the last-run record
+  ansible.builtin.assert:
+    that: compose_app_export_job_suffix is match('^-[A-Za-z0-9_.-]{1,57}\\Z')
+    fail_msg: "compose_app_export_job_suffix is - and up to 57 of [A-Za-z0-9_.-]: each application's dump has its own record"
+  when: compose_app_export_jobs | length > 0
+
 - name: Remove the timer an application with no database no longer wants
   when: compose_app_export_jobs | length == 0
   block:

@@ -218,8 +218,8 @@ argument_specs:
         type: str
         description: >-
           Appended to the job id of the dump's last-run record, so two applications on one guest keep
-          their own record.
-        default: ""
+          their own record. Starts with "-"; never empty.
+        default: "-{{ compose_app_name }}"
       compose_app_export_low_priority:
         type: bool
         description: The dump runs at nice 19, idle I/O class and CPU weight 1.

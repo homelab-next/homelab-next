@@ -243,6 +243,13 @@ hub's own configuration for the host it dialled, never a name the stream supplie
 reaches the hub: only the hub's address needs SSH to the producer. Short-lived certificates instead of a
 static key (ADR-0049) can replace the key without changing the producer's forced command.
 
+**A producer that is not ready yet.** The helper also writes `<status_hub_root_dir>/.pulls.json`: per
+pull whether this run succeeded and whether any run ever did (a document already on disk counts). The
+role goes on when the only pulls that fail have never succeeded, and says `NOT HOOKED UP YET` at the end
+of the play; the source's reading says `not hooked up yet`. The unit stays failed. A pull that has worked
+before and now fails still fails the play, as does a failed run that wrote no report. A status root that
+was emptied or rebuilt has no memory: every failing pull then counts as never hooked up, once.
+
 **One pull for a host's per-module verdict files.** A pull may carry `bundle: {dir, modules}` in place of
 `dest`: the producer's forced command (role `criteria_runner`, `hnx-status-reader`) prints every
 `<module>.<cadence>.json` of its results directory as one object `{"files": {name: document}}`, and the

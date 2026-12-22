@@ -59,7 +59,7 @@
   ansible.builtin.command:
     argv: "{{ ['docker', 'compose', '-f', velociraptor_server_dir ~ '/docker-compose.yml', 'exec', '-T', 'velociraptor', 'nc', '-z', 'localhost', '8000'] }}"
   register: velociraptor_server_back
-  until: velociraptor_server_back.rc == 0
+  until: ansible_check_mode or (velociraptor_server_back.rc == 0)
   retries: "{{ ((velociraptor_server_ready_timeout | int) / 5) | int }}"
   delay: 5
   changed_when: false

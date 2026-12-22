@@ -33,6 +33,7 @@
       register: garage_bucket_info
       changed_when: false
     - name: The lake key may read and write the bucket
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - >-

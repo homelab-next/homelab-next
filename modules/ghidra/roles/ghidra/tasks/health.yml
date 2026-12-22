@@ -45,6 +45,7 @@
       loop_control:
         label: "{{ item.unit }}"
     - name: The path and the timer are active and the analysis unit has not failed
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - ghidra_state.results[0].rc == 0 or not (ghidra_start | bool)
@@ -57,6 +58,7 @@
       register: ghidra_net
       changed_when: false
     - name: It has no network at run time
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: ghidra_net.stdout | trim == 'PrivateNetwork=yes'
         fail_msg: "ghidra: the analysis unit is not network-isolated (PrivateNetwork)"

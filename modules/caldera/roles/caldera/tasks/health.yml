@@ -35,6 +35,7 @@
       changed_when: false
       no_log: true
     - name: The answer is the server of the pinned release
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - caldera_health.json.application | default('') | lower == 'caldera'

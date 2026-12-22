@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Report the producers not hooked up yet
+  ansible.builtin.debug:
+    msg: >-
+      NOT HOOKED UP YET: {{ status_hub_pulls_not_hooked | join(', ') }}. No pull from them has ever
+      succeeded, so the play did not stop. hnx-hub-pull.service stays failed until they answer.

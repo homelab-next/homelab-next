@@ -57,6 +57,7 @@
       changed_when: false
       no_log: true
     - name: The registered pack is the rendered one, its rules are the rendered ones, off unless named
+      when: not ansible_check_mode
       vars:
         _names: "{{ stackstorm_rule_files.files | map(attribute='path') | map('basename') | map('regex_replace', '\\.yaml\\Z', '') | sort | list }}"
         _rules: "{{ stackstorm_api.results[1].json }}"
@@ -106,6 +107,7 @@
       changed_when: false
       no_log: true
     - name: The no-op execution succeeded
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: stackstorm_smoke_state.json.status == 'succeeded'
         fail_msg: "stackstorm: the no-op execution {{ stackstorm_smoke.json.id }} ended {{ stackstorm_smoke_state.json.status }}: look at the scheduler, workflow engine and action runner logs"

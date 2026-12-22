@@ -33,13 +33,13 @@
           - risk_score_copy_stat.stat.isreg and not risk_score_copy_stat.stat.islnk
           - (risk_score_exported.stdout | from_json).sha256 == risk_score_copy_stat.stat.checksum
         fail_msg: "risk-score: the copy is not the file the export wrote (a link, or it changed); run the export again"
-      when: risk_score_ledger_stat.stat.exists
+      when: [not ansible_check_mode, risk_score_ledger_stat.stat.exists]
     - name: Record its sha256
+      when: [not ansible_check_mode, risk_score_ledger_stat.stat.exists]
       ansible.builtin.copy:
         dest: "{{ risk_score_export_dir }}/ledger.sha256"
         content: "{{ risk_score_copy_stat.stat.checksum }}  ledger.db\n"
         owner: "{{ risk_score_user }}"
         group: "{{ risk_score_group }}"
         mode: "0640"
-      when: risk_score_ledger_stat.stat.exists
   tags: [export]

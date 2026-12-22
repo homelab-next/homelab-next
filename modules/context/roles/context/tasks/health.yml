@@ -34,6 +34,7 @@
       register: context_ready
       changed_when: false
     - name: It is ready
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - context_ready.status == 200
@@ -58,6 +59,7 @@
       changed_when: false
       failed_when: false
     - name: The self-check passed
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - context_check.rc == 0
@@ -71,7 +73,9 @@
     - name: The judge is off because its fitted threshold was refused
       ansible.builtin.debug:
         msg: "WARNING: {{ (context_check.stdout | from_json).judge.refused }}"
-      when: (context_check.stdout | from_json).judge.refused | default('') != ''
+      when:
+        - not ansible_check_mode
+        - (context_check.stdout | from_json).judge.refused | default('') != ''
     - name: The reindex timer is enabled
       ansible.builtin.command:
         argv: ["{{ context_systemctl_cli }}", is-enabled, "{{ context_reindex_unit }}.timer"]

@@ -21,6 +21,7 @@
       changed_when: false
       failed_when: false
     - name: It can
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: prowler_venv_probe.rc == 0
         fail_msg: "prowler: python3 cannot make a virtualenv (exit {{ prowler_venv_probe.rc }}): the guest's baseline must provide the venv and ensurepip modules (on Debian, the python3-venv package)"

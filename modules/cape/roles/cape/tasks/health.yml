@@ -13,6 +13,7 @@
       changed_when: false
       failed_when: false
     - name: Every service is active
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: cape_active.results | map(attribute='stdout') | unique | list == ['active']
         fail_msg: "cape: services not active: {{ cape_active.results | rejectattr('stdout', 'equalto', 'active') | map(attribute='item') | list }}"

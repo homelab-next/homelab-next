@@ -3,7 +3,7 @@
   "audit": true,
   "description": "Read this host's crash-looping containers (docker ps, inspect, logs --tail) and return the deterministic classifier's verdict for each: class, confidence, evidence lines, suggested check. Read-only; changes nothing.",
   "handler": "handlers/container-triage.sh",
-  "handler_digest": "sha256:10f673ed326d6d1b870e0a630083efb76b69f6568185fd2f3aa7812d59812c1d",
+  "handler_digest": "sha256:95683425d03af0a4c1f1c51b29e35bb7a0e1632cd44e3038b11f690c79142518",
   "idempotent": true,
   "max_output_bytes": 65536,
   "params_schema": {

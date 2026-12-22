@@ -70,6 +70,7 @@
       changed_when: false
       no_log: true
     - name: The signed-in account is the admin
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - ntfy_admin_account.json.username | default('') == ntfy_admin_user
@@ -88,6 +89,7 @@
       changed_when: false
       no_log: true
     - name: The signed-in account is the subscriber, not an admin
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - ntfy_subscriber_account.json.username | default('') == ntfy_subscriber_user
@@ -173,6 +175,7 @@
       register: ntfy_drift
       changed_when: false
     - name: The user database holds only what the environment provisions
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - (ntfy_drift.stdout | from_json).minted == 0

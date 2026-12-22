@@ -46,7 +46,11 @@
   ansible.builtin.command:
     argv: [docker, compose, -f, "{{ update_relay_dir }}/docker-compose.yml", ps, --format, "{{ '{{' }}.Health{{ '}}' }}", squid]
   register: update_relay_up
-  until: update_relay_up.stdout | trim == 'healthy'
+  # it only reads, so a dry run asks once and shows the real state; on a first install there is no
+  # project to ask, which is no failure of a dry run
+  check_mode: false
+  failed_when: not ansible_check_mode and update_relay_up.rc != 0
+  until: "ansible_check_mode or (update_relay_up.stdout | trim == 'healthy')"
   retries: 12
   delay: 5
   changed_when: false

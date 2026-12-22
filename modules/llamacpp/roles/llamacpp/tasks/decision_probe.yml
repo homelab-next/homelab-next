@@ -19,6 +19,7 @@
   changed_when: false
   failed_when: false
 - name: The answer is a probability
+  when: not ansible_check_mode
   ansible.builtin.assert:
     that:
       - llamacpp_decision.status == 200

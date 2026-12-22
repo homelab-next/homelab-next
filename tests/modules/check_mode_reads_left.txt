@@ -1,0 +1,54 @@
+# tasks that use a result a dry run skips (file name: task name), older than the check in
+# test_until_check_mode.py. Fix one, drop its line. Never add one.
+api.yml: Keep the result
+copy_out.yml: Copy both databases and list them
+copy_out.yml: Copy the complete usage records and list them
+copy_out.yml: Name the copied files
+dump.yml: Write the listing
+dump.yml: Write the listing
+export.yml: Say so when the final results pass could not read the datastore (the exit copy still has every earlier summary)
+export.yml: The copy is whole and the database holds what the site expects
+export.yml: Write the manifest
+export_one.yml: Read what the application and the copy report
+health.yml: A no-op execution goes through the API, the scheduler and the action runner
+health.yml: Fail when renewal has not kept the certificate ahead of its expiry
+health.yml: It is the media server, and the expected one
+health.yml: It succeeds
+health.yml: List the accounts and tokens the environment does not provision (read-only)
+health.yml: Probe the edge on its own address
+health.yml: Read the answer
+health.yml: Read the pack and its rules
+health.yml: Read the probe's findings
+health.yml: Read the rule names and the retention that are loaded
+health.yml: Read the running connection settings
+health.yml: The server runs its configured setup (not the startup page)
+health.yml: The server serves at least the expected libraries
+health.yml: The timer is armed
+health.yml: Wait for the job to finish
+health.yml: Warn about usage lines the gateway could not read at start
+java.yml: Read the JDK's release file
+java.yml: Record the JDK's home
+keys.yml: Set the admin's token for the next calls
+keys.yml: Store the runtime's datastore key, encrypted (only when it is not what is stored)
+keys.yml: Work out which keys are missing or stale
+main.yml: Refuse to go on when it never answered
+main.yml: Run the migration (one way, the dump is the way back)
+migrate.yml: Migrate (a new backup file in the owner-only export directory)
+quiesce.yml: Name the lane's units
+readiness.yml: Refuse a guest without zstd
+recover.yml: Fail with the reason and the state
+restore.yml: Check the export before changing anything
+restore.yml: Copy, verify and install the database
+restore.yml: Count what the target holds
+restore.yml: Refuse an archive that leaves its directory, holds a link or a special file, or has no server id
+restore.yml: Say which analyzers lost a stored key
+restore.yml: Say which mail rules and workflows were found
+restore.yml: Stage beside the lane root, move the replaced entries aside and rename the restored ones in
+restore.yml: Take a safety export of the live database before it is replaced
+restore.yml: The staged config is what it should be
+restore_state.yml: Move each live path the archive replaces aside (never deleted)
+slots.yml: Stop and disable the slots beyond the count
+token.yml: Report that the token was written
+token.yml: Say that the API account does not exist yet
+token.yml: Say that the agents' account waits for the administrator
+token.yml: Say that the service account does not exist yet

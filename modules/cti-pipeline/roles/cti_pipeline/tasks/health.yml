@@ -40,6 +40,7 @@
       register: cti_pipeline_load_states
       changed_when: false
     - name: No job unit is masked (an export or restore that died before it unmasked them)
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: "'LoadState=masked' not in cti_pipeline_load_states.stdout_lines"
         fail_msg: >-
@@ -80,7 +81,7 @@
       ansible.builtin.assert:
         that: cti_pipeline_gateway_probe.rc == 0 and (cti_pipeline_gateway_probe.stdout | from_json).ok
         fail_msg: "cti-pipeline: the gateway probe failed: {{ cti_pipeline_gateway_probe.stdout | default('') | truncate(400) }}"
-      when: cti_pipeline_gateway_id != ''
+      when: [not ansible_check_mode, cti_pipeline_gateway_id != '']
     - name: The lake query service answers over the lab CA
       ansible.builtin.uri:
         url: "{{ lookup('hnx_registry', cti_pipeline_lake_query_id, field='url') ~ cti_pipeline_lake_probe_path }}"
@@ -100,6 +101,7 @@
       failed_when: false
       loop: "{{ cti_pipeline_active_lanes | select('in', cti_pipeline_freshness_by_lane.keys() | list) | list }}"
     - name: Every judged job last ended ok within its max age
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: item.rc == 0
         fail_msg: "cti-pipeline: lane {{ item.item }} has a stale or failed job: {{ item.stdout | default('') | truncate(800) }}"
@@ -116,6 +118,7 @@
       failed_when: false
       loop: "{{ cti_pipeline_active_lanes if cti_pipeline_handoff_enabled | bool else [] }}"
     - name: No handoff conflict or refusal is outstanding
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: item.rc == 0
         fail_msg: >-

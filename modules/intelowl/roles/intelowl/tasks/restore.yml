@@ -103,6 +103,7 @@
           register: intelowl_toc
           changed_when: false
         - name: Refuse a dump that is not this product's database
+          when: not ansible_check_mode
           ansible.builtin.assert:
             that: >-
               intelowl_count_tables.values() | map('regex_replace', '^', 'TABLE DATA public ') | map('regex_replace', '$', ' ')
@@ -126,6 +127,7 @@
           register: intelowl_counted
           changed_when: false
         - name: The restored tables hold exactly what the source held
+          when: not ansible_check_mode
           ansible.builtin.assert:
             that:
               - >-

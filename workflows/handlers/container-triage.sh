@@ -18,14 +18,22 @@
 # (homelabnext.container_triage).  It starts, stops and changes nothing, and it takes no
 # container name from its params: the alert event names an instance, never text an attacker could
 # choose, and the host decides which containers loop.  The instance only labels the records.  The
-# collector is run through the interpreter in HNX_TRIAGE_PYTHON when the site sets it, else the
-# broker's python3; a site whose containers run on other hosts runs this handler on those hosts'
+# collector is run through the installed runtime's interpreter (below), or HNX_TRIAGE_PYTHON where a
+# caller can set it; a site whose containers run on other hosts runs this handler on those hosts'
 # brokers (or replaces it with its own, same schema).
 set -eu
 params=$(cat)
 # the schema restricts the instance to [A-Za-z0-9_.:/-], so it is safe as an argument as it stands
 instance=$(printf '%s' "$params" | sed -n 's/.*"instance"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_.:/-]*\)".*/\1/p')
-py=${HNX_TRIAGE_PYTHON:-python3}
+# The broker hands a handler PATH, LANG, HOME, TMPDIR and HNX_BROKER_* only, and the system python3 need
+# not have homelabnext: the interpreter is the one the installed runtime's own command starts with.
+runtime=/opt/hnx/bin/hnx
+py=${HNX_TRIAGE_PYTHON:-}
+[ -n "$py" ] || py=$(sed -n '1s/^#![[:space:]]*//p' "$runtime" 2>/dev/null) || py=
+if [ -z "$py" ] || ! "$py" -c 'import homelabnext.container_triage_collect' >/dev/null 2>&1; then
+  echo "container.triage: homelabnext cannot be imported by ${py:-any interpreter ($runtime names none)}" >&2
+  exit 1
+fi
 if [ -n "$instance" ]; then
   exec "$py" -m homelabnext.container_triage_collect --host-label "$instance"
 fi

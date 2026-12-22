@@ -38,6 +38,7 @@
       failed_when: freshrss_before.rc != 0 or (freshrss_before.stdout_lines | select('match', '^HNX-COUNTS \{') | list | length) != 1
       no_log: true
     - name: The account holds nothing yet
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - (freshrss_before.stdout_lines | select('match', '^HNX-COUNTS ') | first | regex_replace('^HNX-COUNTS ', '') | from_json).feeds | int == 0
@@ -113,6 +114,7 @@
       failed_when: freshrss_imported.rc != 0 or (freshrss_imported.stdout_lines | select('match', '^HNX-COUNTS \{') | list | length) != 1
       no_log: true
     - name: The account's counts equal the export's
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - >-

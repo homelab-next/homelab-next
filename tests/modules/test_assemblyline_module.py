@@ -280,7 +280,9 @@ SECRETS = {
 BACKEND = {"url": "http://cape.example.org", "api_token_secret_name": "secret:cape/api-token"}
 
 
-def _ansible(tmp: Path, tasks: list[dict], extra: dict) -> subprocess.CompletedProcess:
+def _ansible(
+    tmp: Path, tasks: list[dict], extra: dict, *flags: str, path: str = ""
+) -> subprocess.CompletedProcess:
     me = pwd.getpwuid(os.getuid()).pw_name
     vars_ = {
         "assemblyline_logical_id": "triage",
@@ -312,8 +314,18 @@ def _ansible(tmp: Path, tasks: list[dict], extra: dict) -> subprocess.CompletedP
         ANSIBLE_LOCALHOST_WARNING="False",
         **{secret_env_name(f"secret:{k}"): v for k, v in SECRETS.items()},
     )
+    if path:
+        env["PATH"] = f"{path}{os.pathsep}{env['PATH']}"
     return subprocess.run(
-        ["ansible-playbook", "-i", "localhost,", "-e", f"@{tmp / 'vars.json'}", str(tmp / "play.yml")],
+        [
+            "ansible-playbook",
+            "-i",
+            "localhost,",
+            "-e",
+            f"@{tmp / 'vars.json'}",
+            str(tmp / "play.yml"),
+            *flags,
+        ],
         capture_output=True, text=True, env=env, cwd=tmp,
     )  # fmt: skip
 
@@ -733,3 +745,32 @@ def test_the_backend_names_the_machines_the_service_may_pick(monkeypatch, capsys
         assert config["auto_architecture"]["win"]["x64"] == allowed
     assert config["remote_host_details"]["hosts"][0]["port"] == 8000
     assert sent == [("CAPE", "modified", "CAPE")]  # the running service is told, so it restarts
+
+
+@ansible
+def test_a_dry_run_of_the_whole_role_ends(tmp_path):
+    """Under --check the CAPE command is skipped: its wait must pass, not run to the ready timeout
+    (it did, 2026-12-22)."""
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    for name, body in (
+        ("docker", "exit 0"),
+        ("systemctl", "printf 'LoadState=loaded\\nActiveState=inactive\\n'"),
+    ):
+        (fake / name).write_text(f"#!/bin/sh\n{body}\n")
+        (fake / name).chmod(0o755)
+    r = _ansible(
+        tmp_path,
+        [{"ansible.builtin.include_role": {"name": str(ROLE)}}],
+        {
+            "assemblyline_start": True,
+            "assemblyline_ready_timeout": 20,  # without the guard: one short retry, then red
+            "assemblyline_unit_dir": str(tmp_path / "units"),
+            "assemblyline_sysctl_file": str(tmp_path / "sysctl.conf"),
+        },
+        "--check",
+        path=str(fake),
+    )
+    assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
+    assert "Configure the CAPE service" in r.stdout
+    assert "Install the timers" in r.stdout and "FAILED - RETRYING" not in r.stdout

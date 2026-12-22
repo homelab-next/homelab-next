@@ -25,6 +25,7 @@
       failed_when: false
       when: stratus_wrapper_stat.stat.exists
     - name: Refuse while anything is left standing
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: not stratus_wrapper_stat.stat.exists or stratus_standing.rc == 0
         fail_msg: >-

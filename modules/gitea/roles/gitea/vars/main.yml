@@ -59,6 +59,8 @@ gitea_fixed_env:
   GITEA__server__START_SSH_SERVER: "true"
   GITEA__server__DISABLE_SSH: "false"
   GITEA__server__SSH_LISTEN_PORT: "2222"
+  # the built-in SSH server offers no finite-field Diffie-Hellman key exchange (CVE-2002-20001, "D(HE)ater")
+  GITEA__server__SSH_SERVER_KEY_EXCHANGES: "mlkem768x25519-sha256,curve25519-sha256,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521"
   GITEA__server__LFS_START_SERVER: "false"
   GITEA__server__OFFLINE_MODE: "true"
   GITEA__database__DB_TYPE: sqlite3

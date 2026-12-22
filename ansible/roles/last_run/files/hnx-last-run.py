@@ -82,6 +82,10 @@ A timer's service runs this twice (docs/role-interface.md section 8):
 
 ``start`` writes the record with ``running: true``; ``finish`` (systemd runs ExecStopPost after
 a success, a failure, a timeout or a kill alike) adds the end time and systemd's own verdict.
+``--replaces <job>`` names the id this job was recorded under before: once the new record is
+written, the old one is removed if it is this unit's or a removed unit's (another installed unit's
+stays until that unit writes its own), so a renamed job is never without a record and leaves no stale one behind.
+
 The record carries the schedule the host actually runs, so the status hub's ``job-last-run``
 mapping (docs/status.md) judges lateness without the repository.  The write is atomic (a
 temporary file renamed over the record), mode 0640, group ``--group``, so a shipping account in
@@ -98,6 +102,7 @@ import sys
 import tempfile
 
 SCHEMA = "homelabnext.status.last-run/1"
+UNIT_DIR = "/etc/systemd/system"
 JOB = re.compile(r"^(?:timer|fleet-unit):[A-Za-z0-9_.-]{1,64}(?:/[A-Za-z0-9_.-]{1,64})?\Z")
 CALENDAR = re.compile(r"^[A-Za-z0-9*:,./~ -]{1,128}\Z")
 
@@ -167,6 +172,23 @@ def write(path, rec, gid):
         raise
 
 
+def forget(path, unit):
+    """Remove the record at ``path`` if it is ``unit``'s, or a unit's this host no longer has."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            old = json.load(f)
+        owner = old.get("unit") if isinstance(old, dict) else None
+        gone = isinstance(owner, str) and not os.path.exists(
+            os.path.join(UNIT_DIR, os.path.basename(owner))
+        )
+        if owner == unit or gone:
+            os.unlink(path)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as exc:
+        print(f"hnx-last-run: {path} stays: {type(exc).__name__}", file=sys.stderr)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="hnx-last-run")
     p.add_argument("action", choices=["start", "finish"])
@@ -176,9 +198,11 @@ def main(argv=None):
     p.add_argument("--unit", required=True)
     p.add_argument("--calendar", required=True)
     p.add_argument("--delay", type=int, default=0)
+    p.add_argument("--replaces")
     args = p.parse_args(argv)
-    if not JOB.match(args.job) or not CALENDAR.match(args.calendar) or args.delay < 0:
-        print("hnx-last-run: bad --job, --calendar or --delay", file=sys.stderr)
+    bad_old = args.replaces is not None and not JOB.match(args.replaces)
+    if bad_old or not JOB.match(args.job) or not CALENDAR.match(args.calendar) or args.delay < 0:
+        print("hnx-last-run: bad --job, --replaces, --calendar or --delay", file=sys.stderr)
         return 2
     path = record_path(args.dir, args.job)
     try:
@@ -200,6 +224,8 @@ def main(argv=None):
     except OSError as exc:
         print(f"hnx-last-run: {path}: {exc.strerror or exc}", file=sys.stderr)
         return 1
+    if args.replaces and args.replaces != args.job:
+        forget(record_path(args.dir, args.replaces), args.unit)
     return 0
 
 

@@ -12,6 +12,7 @@
       register: raptor_health_head
       changed_when: false
     - name: The checkout is the pinned commit
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: raptor_health_head.stdout | trim == raptor_source_commit
         fail_msg: "raptor: the checkout is at {{ raptor_health_head.stdout | trim }}, not {{ raptor_source_commit }}"

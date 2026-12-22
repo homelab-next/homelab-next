@@ -1,0 +1,7 @@
+<!-- det:planted -->
+<rule id="900001" level="5">
+  <if_group>hnx_generic</if_group>
+  <field name="win.eventdata.commandLine" type="pcre2">a(?>\\{2}|[\\/])b</field>
+  <description>planted</description>
+  <mitre><id>T1059</id></mitre>
+</rule>

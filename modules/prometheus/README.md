@@ -341,7 +341,7 @@ host exporter's own temperature sensors and on the families the core role `hardw
 | `GuestDown` | a hypervisor guest set to start at boot is not running | 5m | critical |
 | `ContainerCrashLooping`, `ContainerRestartingRepeatedly`, `ContainerNotRunning`, `ContainerUnhealthy` | container restarts, state and health (see Container alerts below) | | |
 | `SiemAlertDeliveryStalled` | a SIEM alert has waited over 30 minutes for the case store, or delivery is not measured (see SIEM alert delivery below) | 10m / 15m | critical |
-| `JobLastRunFailed`, `JobNotRunRecently` | a scheduled job failed, or missed its next run (see Scheduled job alerts below) | | warning |
+| `JobLastRunFailed`, `JobNotRunRecently`, `JobNeverRan` | a scheduled job failed, missed its next run, or never ran (see Scheduled job alerts below) | | warning |
 | `AgentJobFailed` | a job the orchestration controller ran ended failed, by agent (see Dispatched job alerts below) | 0 | warning |
 | `RuntimeServiceOnReplacedRelease` | a service still runs a homelab-next runtime release other than the current one (see Runtime release alerts below) | 10m | critical |
 | `EventBridgeEventsQuarantined` | an event bridge refused to forward an event, which is not retried (see Runtime release alerts below) | 0 | critical |
@@ -448,11 +448,15 @@ hw_job_last_run_ok{exported_job="timer:trino/lake-maintenance"}
 |---|---|---|---|
 | `JobLastRunFailed` | the last finished run (of the past 10 minutes of samples) did not succeed | `prometheus_alert_job_failed_for` (15m) | warning |
 | `JobNotRunRecently` | the next run is past due and the metrics file is fresh | `prometheus_alert_job_overdue_for` (1h) | warning |
+| `JobNeverRan` | an enabled job has no record at all and its first run was due | `prometheus_alert_job_overdue_for` (1h) | warning |
 
 Limits, deliberately silent rather than guessed:
 
-- **Never ran** is not seen: a job without a record has no series. No host-side list of declared
-  jobs exists (the lab check that reports "never ran" names the job in its own criterion).
+- **Never ran** has its own series and alert. The jobs a host should have are its enabled timers
+  (`timers.target.wants`) whose service runs the writer: each one without a record is
+  `hw_job_never_ran`, 0 until its first run was due (counted from the newest of enabling and
+  rewriting its units) and 1 after, which fires `JobNeverRan`. A timer that was never installed or
+  enabled is not seen, nor is a host without the `last_runs` collector.
 - No due time (so no `JobNotRunRecently`) when the job has no installed timer file in
   `hardware_metrics_systemd_dir`, the timer's `OnCalendar` is not exactly the record's (changed since
   the last run), `systemd-analyze` cannot evaluate it, or the job is running. A run that hangs for

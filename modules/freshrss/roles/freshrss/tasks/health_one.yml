@@ -64,6 +64,7 @@
   no_log: true
 
 - name: The account holds the subscriptions it is expected to
+  when: not ansible_check_mode
   ansible.builtin.assert:
     that:
       - >-

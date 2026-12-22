@@ -40,6 +40,7 @@
       register: media_automation_member_types
       changed_when: false
     - name: Refuse an archive that leaves its directory, holds a link or a special file, or lacks a library manager's config.xml
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - media_automation_members.stdout_lines | select('match', '^/') | list | length == 0
@@ -83,6 +84,7 @@
           register: media_automation_staged_links
           changed_when: false
         - name: The staged config is what it should be
+          when: not ansible_check_mode
           ansible.builtin.assert:
             that:
               - media_automation_staged_links.stdout_lines | length == 0

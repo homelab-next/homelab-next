@@ -35,7 +35,7 @@
   environment:
     HNX_PORT: "{{ synapse_cortex_https_port | int }}"
   register: synapse_cortex_up
-  until: synapse_cortex_up.rc == 0
+  until: ansible_check_mode or (synapse_cortex_up.rc == 0)
   retries: "{{ ((synapse_cortex_ready_timeout | int) / 10) | int }}"
   delay: 10
   changed_when: false
