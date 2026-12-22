@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The threat-intel module's role (modules/<id>/roles/<id>), run on localhost against fakes (CI is
-unprivileged): main renders the four containers through compose_app with no secret in the compose
+unprivileged): main renders the five containers through compose_app with no secret in the compose
 file and a second run is ``changed=0``; a reference with no value in the secret store, or a malformed
 input or credential, is refused by name before anything is written; with the containers "started" (a
 fake docker holding the application's state) the workers are started and every account's key is set
@@ -51,6 +51,11 @@ CORE_IMAGE = DEFAULTS[P + "core_image"]
 CORE_REPO = CORE_IMAGE.split("@")[0].rsplit(":", 1)[0]
 MODULES_IMAGE = DEFAULTS[P + "modules_image"]
 MODULES_REPO = MODULES_IMAGE.split("@")[0].rsplit(":", 1)[0]
+NGINX_IMAGE = DEFAULTS[P + "nginx_image"]
+NGINX_REPO = NGINX_IMAGE.split("@")[0].rsplit(":", 1)[0]
+WEB = f"{MID}-nginx"
+#: the last one-container image (nginx, PHP and the supervisor together)
+OLD_CORE_IMAGE = CORE_REPO + ":v2.5.44@sha256:" + "d" * 64
 #: the example registry's edge address (a documentation-range address, never connected to)
 GUEST = yaml.safe_load((ROOT / "examples" / "services.yml").read_text())["hosts"]["edge-core"][
     "address"
@@ -102,6 +107,8 @@ def dv(tmp_path: Path, **kw) -> dict:
         "consumers": CONSUMERS,
         "start": False,
         "validate_with_docker": False,
+        # an unprivileged test can give a file only to its own group (the web server's is 101)
+        "web_gid": os.getgid(),
     }
     v.update(kw)
     out = {"ansible_host": GUEST}
@@ -116,21 +123,34 @@ def compose(tmp_path: Path) -> dict:
 # ----------------------------------------------------------------------------- render
 
 
-def test_main_renders_four_narrow_containers_with_no_secret_in_the_compose_file(tmp_path):
+def test_main_renders_five_narrow_containers_with_no_secret_in_the_compose_file(tmp_path):
     v = dv(tmp_path, hnx_module_slice=f"hnx-{MID}-server.slice")
     r = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
     assert r.returncode == 0, r.stdout + r.stderr
     doc = compose(tmp_path)
     # the footprint's CPU quota and memory limit are the slice (LL-504)
     assert {sv["cgroup_parent"] for sv in doc["services"].values()} == {f"hnx-{MID}-server.slice"}
-    assert sorted(doc["services"]) == sorted(["db", APP, MODS, "redis"])
+    assert sorted(doc["services"]) == sorted(["db", APP, WEB, MODS, "redis"])
     for name, svc in doc["services"].items():
         assert "@sha256:" in svc["image"], name
         assert svc["cap_drop"] == ["ALL"] and svc["security_opt"] == ["no-new-privileges:true"]
         assert "privileged" not in svc and svc["mem_limit"], name
     assert doc["services"][APP]["image"] == CORE_IMAGE
     published = {n: s["ports"] for n, s in doc["services"].items() if "ports" in s}
-    assert published == {APP: [f"{GUEST}:443:443"]}  # the guest's own address, one port
+    assert published == {WEB: [f"{GUEST}:443:8443"]}  # the guest's own address, one port
+    web, app = doc["services"][WEB], doc["services"][APP]
+    assert web["image"] == NGINX_IMAGE and "cap_add" not in web and "environment" in web
+    assert web["depends_on"] == {APP: {"condition": "service_healthy"}}
+    assert web["environment"]["BASE_URL"] == f"https://{GUEST}"
+    assert web["volumes"] == [f"{tmp_path / 'data'}/ssl:/etc/nginx/certs:ro"]
+    assert "https://localhost:8443/users/heartbeat" in web["healthcheck"]["test"][-1]
+    # the application is PHP-FPM: no web server to publish or to ask, no certificate key
+    assert (
+        app["cap_add"] == ["AUDIT_WRITE"]
+        and "/dev/tcp/127.0.0.1/9002" in app["healthcheck"]["test"][-1]
+    )
+    assert not [v for v in app["volumes"] if "/ssl" in v or "certs" in v]
+    assert app["healthcheck"]["start_period"] == "14400s"  # a migration runs inside it
     root = str(tmp_path / "data")
     assert f"{root}/mysql:/var/lib/mysql" in doc["services"]["db"]["volumes"]
     assert f"{root}/files:{VARS[P + 'container_files']}" in doc["services"][APP]["volumes"]
@@ -169,9 +189,15 @@ def test_main_renders_four_narrow_containers_with_no_secret_in_the_compose_file(
 
 BAD = [
     ({"logical_id": "Intel"}, "registry id"),
-    ({"core_image": CORE_REPO + ":v2.5.44"}, "pinned by tag and digest"),
+    ({"core_image": CORE_REPO + ":v2.5.54"}, "pinned by tag and digest"),
     ({"core_image": CORE_REPO + ":latest@sha256:" + "a" * 64}, "pinned by tag and digest"),
     ({"modules_image": MODULES_REPO + ":3.0.9@sha256:" + "a" * 64}, "pinned by tag and digest"),
+    ({"core_image": OLD_CORE_IMAGE}, "the role runs the application from"),
+    (
+        {"nginx_image": NGINX_REPO + ":v2.5.55@sha256:" + "a" * 64},
+        "the role runs the application from",
+    ),
+    ({"nginx_image": NGINX_REPO + ":v2.5.54"}, "pinned by tag and digest"),
     ({"bind": "0.0.0.0"}, "not all interfaces"),
     ({"bind": "intel.example.internal"}, "not all interfaces"),
     ({"port": 0}, "a port"),
@@ -210,26 +236,34 @@ def test_readiness_credentials_pass_with_every_reference_and_name_a_missing_one(
 
 def _fakes(tmp_path: Path, health: str = "healthy", counts: dict | None = None) -> dict:
     """A fake docker holding the application's state in files under ``st/`` (so a second run sees what
-    the first did), and a fake zstd that is a plain copy.  ``compose ps`` lists the four services in
+    the first did), and a fake zstd that is a plain copy.  ``compose ps`` lists the services in
     ``health``.  ``exec`` answers by what it is asked: a status call by the key's presence in
     ``accepted`` (a key the application knows), the version call (``version``), the key-setting
     command (adds the key to ``accepted``; logs the address, never the key), the supervisor (the lines
     of ``workers`` once started; ``started`` marks it), the database client (the counts: the contents
     of ``counts``, the tables: 104, a load: stdin to ``loaded.sql``, which then replaces the counts
-    with ``after``) and the dump (a text with the completion line).  Every call is logged."""
+    with ``after``) and the dump (a text with the completion line).  Every call is logged.
+
+    The layout is the one the compose file's application image has: below v2.5.53 one container
+    serves HTTPS and ends its setup with ``INIT | Done``; from v2.5.53 the application's container
+    serves no HTTP at all, only the web server's does (on 8443), and the setup ends with ``MISP |
+    Starting PHP FPM``.  ``run`` answers the ownership probe by ``not_owned`` and clears it."""
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     st = tmp_path / "st"
     st.mkdir(exist_ok=True)
     (st / "counts").write_text(json.dumps(counts if counts is not None else COUNTS))
-    rows = "".join(
-        json.dumps({"Service": s, "State": "running", "Health": health}) + "\n"
-        for s in ("db", APP, MODS, "redis")
-    )
     body = f"""
-import json, os, sys
+import json, os, sys, yaml
 a = sys.argv[1:]
 St = {str(st)!r}
+def split():
+    f = a[a.index("-f") + 1] if "-f" in a else {str(tmp_path / "app" / "docker-compose.yml")!r}
+    if not os.path.exists(f):
+        return True  # a hook run without a converge: the layout the role deploys
+    image = yaml.safe_load(open(f))["services"][{APP!r}]["image"]
+    version = image.split("@")[0].rsplit(":", 1)[1].split("-php")[0][1:]
+    return tuple(map(int, version.split("."))) >= (2, 5, 53)
 open({str(tmp_path / "docker.log")!r}, "a").write(" ".join(a).replace(chr(10), " ") + "\\n")
 def read(name, default=""):
     p = St + "/" + name
@@ -238,22 +272,36 @@ def have(name):
     return os.path.exists(St + "/" + name)
 env = os.environ
 KEYS = ["events", "attributes", "objects", "galaxy_clusters", "feeds", "users"]
-if a[0] == "ps":
-    pass  # no container before this converge (the PHP guard: test_php_fixed_images_role)
+if a[0] == "run":
+    if "chown" in a[-1]:
+        if have("not_owned"):
+            os.remove(St + "/not_owned")
+    elif have("not_owned"):
+        sys.stdout.write("/var/www/MISP/app/files/1" + chr(10))
+elif a[0] == "pull":
+    sys.exit(1 if have("pull.fails") else 0)
+elif a[:2] == ["image", "inspect"]:
+    sys.exit(1 if have("images.missing") else 0)
+elif a[0] == "ps":
+    if have("container_image"):  # an application container made from that image
+        sys.stdout.write("cid9" + chr(10))
+elif a[0] == "inspect" and "{{{{.Config.Image}}}}" in a:
+    sys.stdout.write(read("container_image"))  # no container before this converge (the PHP guard: test_php_fixed_images_role)
 elif "inspect" in a:
     sys.stdout.write(json.dumps([{{"State": {{"StartedAt": "2026-01-01T00:00:00.000000000Z"}}}}]))
 elif "logs" in a:
     if not have("init_pending"):
-        sys.stdout.write("INIT | Configure PHP ...\\nINIT | Done ...\\n")
+        sys.stdout.write("MISP | Starting PHP FPM\\n" if split() else "INIT | Done ...\\n")
 elif "restart" in a:
     open({str(tmp_path / "restart.log")!r}, "a").write("restart\\n")
-    for f in ("api500",):
-        if have(f):
+    for f, service in (("api500", {APP!r}), ("api502", {WEB!r})):
+        if have(f) and a[-1] == service:
             os.remove(St + "/" + f)
 elif "ps" in a and "-q" in a:
     sys.stdout.write("0123abcd\\n")
 elif "ps" in a:
-    sys.stdout.write({rows!r})
+    for s in ["db", {APP!r}, {MODS!r}, "redis"] + ([{WEB!r}] if split() else []):
+        sys.stdout.write(json.dumps({{"Service": s, "State": "running", "Health": {health!r}}}) + chr(10))
 elif "exec" in a:
     if "mariadb-dump" in a:
         open(St + "/dump.env", "w").write("pwd=" + ("yes" if env.get("MYSQL_PWD") else "no"))
@@ -277,7 +325,14 @@ elif "exec" in a:
                 open(St + "/counts", "w").write(read("after"))
         sys.exit(0)
     k = a.index("-c")
-    code, rest = a[k + 1], a[k + 3:]
+    code, rest, service = a[k + 1], a[k + 3:], a[k - 2]
+    if "curl" in code:
+        # who listens where: the one container on 443, or only the web server's on 8443
+        web = ({WEB!r}, "https://localhost:8443$") if split() else ({APP!r}, "https://localhost$")
+        if service != web[0] or web[1] not in code:
+            sys.stdout.write("000"); sys.exit(7)
+    elif service != {APP!r}:
+        sys.exit(127)
     path, key = env.get("HNX_PATH", ""), env.get("HNX_KEY", "")
     accepted = read("accepted").split()
     if "supervisorctl" in code:
@@ -298,7 +353,9 @@ elif "exec" in a:
         open({str(tmp_path / "post.log")!r}, "a").write(path + " " + ("key" if key else "nokey") + chr(10))
         sys.stdout.write(read("post", "200")); sys.exit(0)
     if "-w" in code:
-        if path in ("/users/heartbeat", "/users/login"):
+        if have("api502"):
+            code_ = "502"
+        elif path in ("/users/heartbeat", "/users/login"):
             code_ = "200"
         elif have("api500") and key and key in accepted:
             code_ = "500"
@@ -389,11 +446,69 @@ def test_a_first_start_that_left_the_application_broken_is_restarted_once_and_a_
     _st(tmp_path, "api500", "")  # every API call is an internal error until the restart
     r = run_role(tmp_path, ROLE, "main", _live(tmp_path), env=env)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert (tmp_path / "restart.log").read_text().splitlines() == ["restart"]
-    assert any(f"restart {APP}" in c for c in _calls(tmp_path))
+    # the application once (the web server also restarts, for the certificate the role just made)
+    assert len([c for c in _calls(tmp_path) if c.endswith(f"restart {APP}")]) == 1
     (tmp_path / "restart.log").unlink()
     again = run_role(tmp_path, ROLE, "main", _live(tmp_path), env=env)
     assert again.returncode == 0 and not (tmp_path / "restart.log").exists()
+
+
+def test_a_web_server_that_cannot_reach_the_application_is_restarted_not_the_application(tmp_path):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    _st(tmp_path, "accepted", KEY("a") + "\n")
+    _st(tmp_path, "api502", "")
+    r = run_role(tmp_path, ROLE, "main", _live(tmp_path), env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    restarts = [c for c in _calls(tmp_path) if " restart " in c]
+    assert restarts and all(c.endswith(f"restart {WEB}") for c in restarts), restarts
+
+
+def test_files_the_applications_user_does_not_own_are_given_to_it_with_the_application_stopped(
+    tmp_path,
+):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    _st(tmp_path, "accepted", KEY("a") + "\n")
+    r = run_role(tmp_path, ROLE, "main", _live(tmp_path), env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    runs = [c for c in _calls(tmp_path) if c.startswith("run ")]
+    assert len(runs) == 1 and "chown" not in runs[0]  # nothing to fix: looked, changed nothing
+    assert not [c for c in _calls(tmp_path) if f"stop {APP}" in c]
+    (tmp_path / "docker.log").unlink()
+    _st(tmp_path, "not_owned", "")  # what an older image, or an import as root, leaves behind
+    r = run_role(tmp_path, ROLE, "main", _live(tmp_path), env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = _calls(tmp_path)
+    stop = next(i for i, c in enumerate(calls) if c.endswith(f"stop {APP} {WEB}"))
+    fix = next(i for i, c in enumerate(calls) if c.startswith("run ") and "chown" in c)
+    up = next(i for i, c in enumerate(calls) if " up -d" in c)
+    assert stop < fix < up
+    assert "chown -R -h 33:0" in calls[fix] and "--network=none" in calls[fix]
+    assert "chmod" not in calls[fix]  # the owner is enough; modes stay
+    for name in ("configs", "logs", "files", "gnupg"):
+        assert f"--volume={tmp_path / 'data'}/{name}:" in calls[fix]
+    assert f"/{MID}" not in calls[fix].split("--volume=")[0] and "/ssl" not in calls[fix]
+
+
+@pytest.mark.parametrize("given", [False, True])
+def test_the_certificate_pair_is_made_or_kept_and_the_key_is_never_world_readable(tmp_path, given):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    _st(tmp_path, "accepted", KEY("a") + "\n")
+    ssl_dir = tmp_path / "data" / "ssl"
+    if given:  # the pair an older image made on its first start
+        ssl_dir.mkdir(parents=True)
+        (ssl_dir / "cert.pem").write_text("old cert\n")
+        (ssl_dir / "key.pem").write_text("old key\n")
+        (ssl_dir / "key.pem").chmod(0o600)
+    r = run_role(tmp_path, ROLE, "main", _live(tmp_path), env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert oct(ssl_dir.stat().st_mode & 0o777) == "0o750"
+    assert oct((ssl_dir / "key.pem").stat().st_mode & 0o777) == "0o640"
+    assert oct((ssl_dir / "cert.pem").stat().st_mode & 0o777) == "0o644"
+    made = (ssl_dir / "cert.pem").read_text()
+    assert made == "old cert\n" if given else made.startswith("-----BEGIN CERTIFICATE")
+    again = run_role(tmp_path, ROLE, "main", _live(tmp_path), env=env)
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+    assert (ssl_dir / "cert.pem").read_text() == made
 
 
 def test_main_fails_when_the_start_never_finishes(tmp_path):
@@ -514,13 +629,163 @@ def test_export_writes_a_whole_dump_a_manifest_and_a_listing_and_restarts_the_ap
     assert (tmp_path / "st" / "dump.env").read_text() == "pwd=yes"
     # the application is stopped for the dump, started after it, and its workers started again
     stop = next(i for i, c in enumerate(calls) if f" stop {APP}" in c)
-    up = max(i for i, c in enumerate(calls) if f"up -d --wait {APP}" in c)
+    up = max(i for i, c in enumerate(calls) if f"up -d --wait {APP} {WEB}" in c)
     dump_i = next(i for i, c in enumerate(calls) if "mariadb-dump" in c)
     assert stop < dump_i < up
     assert any("supervisorctl" in c and "start" in c for c in calls[up:])
     # a second export replaces the first, whole
     again = _export(tmp_path, v)
     assert again.returncode == 0 and not (tmp_path / "data" / "export" / ".previous").exists()
+
+
+def test_an_export_from_a_deployment_not_yet_upgraded_asks_the_one_container(tmp_path):
+    # the upgrade exports from the running old version, with the new role, before it converges
+    env = {**SECRETS, **_fakes(tmp_path)}
+    _st(tmp_path, "accepted", "\n".join([KEY("a"), KEY("b")]) + "\n")
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "docker-compose.yml").write_text(
+        yaml.safe_dump({"services": {APP: {"image": OLD_CORE_IMAGE}}})
+    )
+    v = _live(tmp_path, core_image=OLD_CORE_IMAGE)
+    r = run_role(tmp_path, ROLE, "export", v, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = _calls(tmp_path)
+    assert any(c.endswith(f"up -d --wait {APP}") for c in calls), calls
+    assert not [c for c in calls if WEB in c]
+
+
+def _on_disk(tmp_path, image, *extra):
+    (tmp_path / "app").mkdir(exist_ok=True)
+    services = {APP: {"image": image}, **{s: {"image": NGINX_IMAGE} for s in extra}}
+    (tmp_path / "app" / "docker-compose.yml").write_text(yaml.safe_dump({"services": services}))
+
+
+def test_an_export_and_a_restore_stop_and_start_the_web_server_with_the_application(tmp_path):
+    # left running alone, the web server turns unhealthy and `up --wait` then fails on it
+    r = _export(tmp_path, dv(tmp_path, start=True))
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = _calls(tmp_path)
+    assert any(c.endswith(f"stop {APP} {WEB}") for c in calls), calls
+    assert any(c.endswith(f"up -d --wait {APP} {WEB}") for c in calls), calls
+
+
+def test_the_upgrades_export_keeps_its_own_copy_names_the_version_it_dumped_and_is_taken_once(
+    tmp_path,
+):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    _st(tmp_path, "accepted", KEY("a") + "\n" + KEY("b") + "\n")
+    _on_disk(tmp_path, OLD_CORE_IMAGE)
+    v = dv(tmp_path, start=True, export_for_upgrade=CORE_IMAGE)
+    export = tmp_path / "data" / "export"
+
+    r = run_role(tmp_path, ROLE, "export", v, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    # the pin already names the new version: the manifest names what was dumped
+    assert json.loads((export / "latest" / "manifest.json").read_text())["version"] == "2.5.44"
+    (kept,) = export.glob("pre-upgrade-2.5.44-*")
+    before = (kept / "manifest.json").read_text()
+
+    # a later (nightly) export replaces latest and leaves the upgrade's copy
+    _on_disk(tmp_path, CORE_IMAGE, WEB)
+    r = run_role(tmp_path, ROLE, "export", dv(tmp_path, start=True), env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (kept / "manifest.json").read_text() == before
+    assert json.loads((export / "latest" / "manifest.json").read_text())["version"] == VERSION
+
+    # a second run of the upgrade finds the target on disk: it stops and dumps nothing
+    latest = (export / "latest" / "manifest.json").stat().st_ino
+    (tmp_path / "docker.log").unlink()
+    r = run_role(tmp_path, ROLE, "export", v, env=env)
+    assert r.returncode == 0 and "misp: no export" in r.stdout, r.stdout + r.stderr
+    assert not [c for c in _calls(tmp_path) if " stop " in c or "mariadb" in c]
+    assert (export / "latest" / "manifest.json").stat().st_ino == latest
+    assert len(list(export.glob("pre-upgrade-*"))) == 1
+    assert kept.name in r.stdout and "NO COPY" not in r.stdout
+
+
+def test_a_skipped_export_names_the_newest_copy_or_says_there_is_none(tmp_path):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    _on_disk(tmp_path, CORE_IMAGE, WEB)
+    v = dv(tmp_path, start=True, export_for_upgrade=CORE_IMAGE)
+    r = run_role(tmp_path, ROLE, "export", v, env=env)
+    assert r.returncode == 0 and "NO COPY of the version before exists" in r.stdout, r.stdout
+    export = tmp_path / "data" / "export"
+    assert not (export / "latest").exists()
+    # the newest by its time, whatever the version in the name sorts like
+    for name in ("pre-upgrade-2.5.9-20260101T000000Z", "pre-upgrade-2.5.44-20260301T000000Z"):
+        (export / name).mkdir(parents=True)
+    r = run_role(tmp_path, ROLE, "export", v, env=env)
+    assert r.returncode == 0 and "pre-upgrade-2.5.44-20260301T000000Z" in r.stdout, r.stdout
+    assert "pre-upgrade-2.5.9-" not in r.stdout and "NO COPY" not in r.stdout
+
+
+def test_a_compose_file_that_was_never_started_stops_the_upgrade(tmp_path):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    _on_disk(tmp_path, CORE_IMAGE, WEB)
+    _st(tmp_path, "container_image", OLD_CORE_IMAGE)
+    v = dv(tmp_path, start=True, export_for_upgrade=CORE_IMAGE)
+    r = run_role(tmp_path, ROLE, "export", v, env=env)
+    assert r.returncode != 0 and "written and never started" in r.stdout, r.stdout
+    assert not [c for c in _calls(tmp_path) if " stop " in c or " up " in c or "mariadb" in c]
+    _st(tmp_path, "container_image", CORE_IMAGE)  # the usual re-run: the container is the new one
+    r = run_role(tmp_path, ROLE, "export", v, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_same_version_in_another_image_is_exported_before_an_upgrade(tmp_path):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    _st(tmp_path, "accepted", KEY("a") + "\n" + KEY("b") + "\n")
+    _on_disk(tmp_path, CORE_IMAGE, WEB)
+    own = f"localhost/hnx-{MID}-core:v{VERSION}-php8.4.29@sha256:" + "f" * 64
+    r = run_role(
+        tmp_path, ROLE, "export", dv(tmp_path, start=True, export_for_upgrade=own), env=env
+    )
+    assert r.returncode == 0 and "misp: no export" not in r.stdout, r.stdout + r.stderr
+    assert len(list((tmp_path / "data" / "export").glob(f"pre-upgrade-{VERSION}-*"))) == 1
+
+
+@pytest.mark.static
+def test_the_upgrade_playbook_names_its_target_to_the_export():
+    (play,) = yaml.safe_load((ROOT / "modules" / MID / "playbooks" / "upgrade.yml").read_text())
+    export = [
+        t for t in play["tasks"] if t["ansible.builtin.include_role"].get("tasks_from") == "export"
+    ]
+    assert export[0]["vars"][P + "export_for_upgrade"] == "{{ " + P + "target_core_image }}"
+
+
+def test_an_image_that_cannot_be_pulled_stops_nothing(tmp_path):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    _on_disk(tmp_path, OLD_CORE_IMAGE)
+    _st(tmp_path, "not_owned", "")
+    _st(tmp_path, "images.missing", "")
+    _st(tmp_path, "pull.fails", "")
+    r = run_role(tmp_path, ROLE, "main", _live(tmp_path), env=env)
+    assert r.returncode != 0, r.stdout
+    calls = _calls(tmp_path)
+    assert any(c.startswith("pull ") for c in calls), calls
+    assert not [c for c in calls if " stop " in c or " up " in c or c.startswith("run ")], calls
+    # the upgrade hook pulls its targets before its export stops the application
+    (tmp_path / "docker.log").unlink()
+    v = _live(tmp_path)
+    for kind, image in (("core", CORE_IMAGE), ("nginx", NGINX_IMAGE), ("modules", MODULES_IMAGE)):
+        v[P + f"target_{kind}_image"] = image
+    r = run_role(tmp_path, ROLE, "upgrade", v, env=env)
+    assert r.returncode != 0 and any(c.startswith("pull ") for c in _calls(tmp_path)), r.stdout
+    assert not (tmp_path / "app" / "pending-upgrade.json").exists()
+
+
+def test_a_key_whose_group_or_mode_was_changed_is_put_right_and_the_web_server_restarted(tmp_path):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    _st(tmp_path, "accepted", KEY("a") + "\n")
+    r = run_role(tmp_path, ROLE, "main", _live(tmp_path), env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    key = tmp_path / "data" / "ssl" / "key.pem"
+    key.chmod(0o600)  # a renewal that wrote the file its own way
+    (tmp_path / "docker.log").unlink()
+    r = run_role(tmp_path, ROLE, "main", _live(tmp_path), env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert oct(key.stat().st_mode & 0o777) == "0o640"
+    assert any(c.endswith(f"restart {WEB}") for c in _calls(tmp_path))
 
 
 def test_an_export_that_is_not_whole_fails_keeps_the_previous_and_still_starts_the_application(
@@ -542,7 +807,9 @@ def test_an_export_that_is_not_whole_fails_keeps_the_previous_and_still_starts_t
     assert r.returncode != 0 and "the export is not whole" in r.stdout + r.stderr
     assert (latest / "manifest.json").read_text() == before  # the previous copy is untouched
     calls = _calls(tmp_path)
-    assert any(f"up -d --wait {APP}" in c for c in calls)  # the application is not left stopped
+    assert any(
+        f"up -d --wait {APP} {WEB}" in c for c in calls
+    )  # the application is not left stopped
     assert any("supervisorctl" in c and "start" in c for c in calls)
 
 
@@ -556,7 +823,7 @@ def test_a_failing_dump_or_a_database_with_too_few_tables_writes_no_copy(tmp_pat
     r = run_role(tmp_path, ROLE, "export", v, env=env)
     assert r.returncode != 0 and why in r.stdout + r.stderr
     assert not (tmp_path / "data" / "export" / "latest").exists()
-    assert any(f"up -d --wait {APP}" in c for c in _calls(tmp_path))
+    assert any(f"up -d --wait {APP} {WEB}" in c for c in _calls(tmp_path))
 
 
 # ----------------------------------------------------------------------------- restore
@@ -596,6 +863,15 @@ def _restore(tmp_path, *, counts=EMPTY, after=None, dump=None, **kw):
     return run_role(tmp_path, ROLE, "restore", v, env=env)
 
 
+def test_a_helper_that_never_ran_is_reported_with_ansibles_reason(tmp_path):
+    (tmp_path / "a-file").write_text("")
+    v = dv(tmp_path, start=True, ansible_async_dir=str(tmp_path / "a-file" / "async"))
+    r = _export(tmp_path, v)
+    assert r.returncode != 0
+    said = r.stdout.split("misp: dump failed:", 1)[1].split("\n", 1)[0]
+    assert len(said.strip(' "')) > 10, said
+
+
 def test_restore_loads_the_dump_proves_the_counts_before_starting_and_sets_the_keys(tmp_path):
     r = _restore(tmp_path, after=SOURCE_COUNTS)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -606,7 +882,7 @@ def test_restore_loads_the_dump_proves_the_counts_before_starting_and_sets_the_k
     load = next(
         i for i, c in enumerate(calls) if " exec " in c and f"mariadb --user=root {MID}" in c
     )
-    start = max(i for i, c in enumerate(calls) if f"up -d --wait {APP}" in c)
+    start = max(i for i, c in enumerate(calls) if f"up -d --wait {APP} {WEB}" in c)
     assert stop < load < start
     assert any("supervisorctl" in c and "start" in c for c in calls[start:])
     assert (tmp_path / "keys.log").read_text().splitlines()[0] == "admin@example.internal"
@@ -621,7 +897,7 @@ def test_restore_leaves_the_application_stopped_when_the_counts_differ_from_the_
         in r.stdout
     )
     assert "left STOPPED" in r.stdout
-    assert not any(f"up -d --wait {APP}" in c for c in _calls(tmp_path))
+    assert not any(f"up -d --wait {APP} {WEB}" in c for c in _calls(tmp_path))
     assert not (tmp_path / "keys.log").exists()
 
 
@@ -773,8 +1049,9 @@ def _upgrade(tmp_path, core=None, modules=None):
     (tmp_path / "app").mkdir(exist_ok=True)  # the project directory an installed module has
     v = dv(tmp_path, target_core=None)
     v.pop(P + "target_core")
-    v[P + "target_core_image"] = core or CORE_REPO + ":v2.5.45@sha256:" + "b" * 64
+    v[P + "target_core_image"] = core or CORE_REPO + ":v2.5.55@sha256:" + "b" * 64
     v[P + "target_modules_image"] = modules or MODULES_REPO + ":v3.0.9@sha256:" + "c" * 64
+    v[P + "target_nginx_image"] = NGINX_REPO + ":v2.5.55@sha256:" + "e" * 64
     return run_role(tmp_path, ROLE, "upgrade", v, env=SECRETS)
 
 
@@ -782,7 +1059,7 @@ def test_upgrade_records_a_newer_pinned_bump(tmp_path):
     r = _upgrade(tmp_path)
     assert r.returncode == 0, r.stdout + r.stderr
     pending = json.loads((tmp_path / "app" / "pending-upgrade.json").read_text())
-    assert pending["service"] == APP and pending["tag"] == "v2.5.45"
+    assert pending["service"] == APP and pending["tag"] == "v2.5.55"
 
 
 # ----------------------------------------------------------------------------- keys never on argv, TLS
@@ -812,7 +1089,7 @@ def test_no_script_the_role_runs_in_a_container_puts_a_key_in_an_argument():
     )
 
 
-def test_a_tls_pair_is_written_to_ssl_and_a_change_restarts_the_application(tmp_path):
+def test_a_tls_pair_is_written_to_ssl_and_a_change_restarts_the_web_server(tmp_path):
     env = {**SECRETS, **TLS_ENV, **_fakes(tmp_path)}
     v = _live(tmp_path, **TLS)
     r = run_role(tmp_path, ROLE, "main", v, env=env)
@@ -820,7 +1097,8 @@ def test_a_tls_pair_is_written_to_ssl_and_a_change_restarts_the_application(tmp_
     ssl_dir = tmp_path / "data" / "ssl"
     assert (ssl_dir / "cert.pem").read_text() == PEM_CERT + "\n"
     assert (ssl_dir / "key.pem").read_text() == PEM_KEY + "\n"
-    assert oct((ssl_dir / "key.pem").stat().st_mode & 0o777) == "0o600"
+    assert oct((ssl_dir / "key.pem").stat().st_mode & 0o777) == "0o640"
+    assert any(c.endswith(f"restart {WEB}") for c in _calls(tmp_path))
     assert not [s for s in (PEM_KEY,) if s in "\n".join(_calls(tmp_path))]
     again = run_role(tmp_path, ROLE, "main", v, env=env)
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
@@ -887,15 +1165,17 @@ def test_restore_refuses_an_import_that_expects_nothing_or_names_no_sha(tmp_path
 
 def test_upgrade_refuses_an_unpinned_foreign_or_older_target(tmp_path):
     (tmp_path / "app").mkdir(exist_ok=True)
-    new_core = CORE_REPO + ":v2.5.45@sha256:" + "b" * 64
+    new_core = CORE_REPO + ":v2.5.55@sha256:" + "b" * 64
     new_mods = MODULES_REPO + ":v3.0.9@sha256:" + "c" * 64
     base = dv(tmp_path)
     base[P + "target_core_image"], base[P + "target_modules_image"] = new_core, new_mods
+    base[P + "target_nginx_image"] = NGINX_REPO + ":v2.5.55@sha256:" + "e" * 64
     cases = [
-        {P + "target_core_image": CORE_REPO + ":v2.5.45"},  # unpinned
-        {P + "target_core_image": CORE_REPO + ":v2.5.43@sha256:" + "b" * 64},  # older
-        {P + "target_core_image": f"docker.io/other/{MID}:v2.5.45@sha256:" + "b" * 64},  # foreign
+        {P + "target_core_image": CORE_REPO + ":v2.5.55"},  # unpinned
+        {P + "target_core_image": CORE_REPO + ":v2.5.53@sha256:" + "b" * 64},  # older
+        {P + "target_core_image": f"docker.io/other/{MID}:v2.5.55@sha256:" + "b" * 64},  # foreign
         {P + "target_modules_image": MODULES_REPO + ":v3.0.8@sha256:" + "c" * 64},  # modules older
+        {P + "target_nginx_image": NGINX_IMAGE},  # the web server of another version
     ]
     results = run_cases(tmp_path, ROLE, "upgrade", base, cases, env=SECRETS)
     assert all(f and "the targets must be" in m for f, m in results), results

@@ -11,6 +11,27 @@ misp_php_pattern: '^PHP [0-9]+\.[0-9]+\.[0-9]+'
 misp_modules_repository: "{{ misp_modules_image.split('@')[0].rsplit(':', 1)[0] }}"
 misp_modules_tag: "{{ misp_modules_image.split('@')[0].rsplit(':', 1)[1] | default('') }}"
 misp_modules_digest: "{{ misp_modules_image.split('@')[1] | default('') }}"
+misp_nginx_repository: "{{ misp_nginx_image.split('@')[0].rsplit(':', 1)[0] }}"
+misp_nginx_tag: "{{ misp_nginx_image.split('@')[0].rsplit(':', 1)[1] | default('') }}"
+misp_nginx_digest: "{{ misp_nginx_image.split('@')[1] | default('') }}"
+# the oldest application version whose upstream image has the layout this role runs
+misp_split_layout_version: "2.5.53"
+# the web server's uid and gid in its image (read-only on the certificate and key), and the
+# application's uid in its image (group 0): who the data directories belong to
+misp_web_gid: 101
+misp_app_uid: 33
+# where the role's probes go: the web server's container, on the port it listens on inside. A
+# deployment still in the old one-container layout (before its upgrade) is told apart by layout.yml.
+misp_web_service: misp-nginx
+misp_web_base: https://localhost:8443
+# How long the application's container may take to become healthy before docker calls it unhealthy:
+# `up` waits for it, and after an upgrade it migrates a large database first. At least four hours,
+# and fixed, so that no later run renders another value and recreates the container.
+misp_core_start_period: "{{ [misp_ready_timeout | int, 14400] | max }}"
+# the upgrade playbook's export names the image it is about to move to (export.yml)
+misp_export_for_upgrade: ""
+# the line the application's entrypoint prints once its setup is done, before PHP-FPM starts
+misp_ready_line: "MISP | Starting PHP FPM"
 misp_db_repository: "{{ misp_db_image.split('@')[0].rsplit(':', 1)[0] }}"
 misp_db_tag: "{{ misp_db_image.split('@')[0].rsplit(':', 1)[1] | default('') }}"
 misp_db_digest: "{{ misp_db_image.split('@')[1] | default('') }}"
@@ -58,26 +79,34 @@ misp_refs: >-
 # the background programs the application's supervisor must be running (autostart=false in the
 # image: nothing runs a job until something starts them, LL-386)
 misp_workers_program: "misp-workers:*"
-# the scripts the role runs in the application container. Every value arrives in the environment of
+# the scripts the role runs in the web server's container. Every value arrives in the environment of
 # the one command (an API key is never an argument and never in a file); the paths are fixed by the
 # caller. api_status prints the HTTP status the application answers a call with (no key: an empty
 # Authorization header, which curl drops). The page the people sign in on is asked for as a page
 # (HNX_ACCEPT): with a JSON Accept the same address is an API answer and refuses an anonymous caller.
 misp_api_status_script: |
   set -eu
-  { if [ -n "${HNX_KEY:-}" ]; then printf 'header = "Authorization: %s"\n' "$HNX_KEY"; fi; printf 'header = "Accept: %s"\n' "${HNX_ACCEPT:-application/json}"; } | curl -ks --max-time 60 -o /dev/null -w '%{http_code}' -K - "https://localhost${HNX_PATH}"
+  { if [ -n "${HNX_KEY:-}" ]; then printf 'header = "Authorization: %s"\n' "$HNX_KEY"; fi; printf 'header = "Accept: %s"\n' "${HNX_ACCEPT:-application/json}"; } | curl -ks --max-time 60 -o /dev/null -w '%{http_code}' -K - "{{ misp_web_base }}${HNX_PATH}"
 misp_api_body_script: |
   set -eu
-  { if [ -n "${HNX_KEY:-}" ]; then printf 'header = "Authorization: %s"\n' "$HNX_KEY"; fi; printf 'header = "Accept: application/json"\n'; } | curl -ksf --max-time 60 -K - "https://localhost${HNX_PATH}"
+  { if [ -n "${HNX_KEY:-}" ]; then printf 'header = "Authorization: %s"\n' "$HNX_KEY"; fi; printf 'header = "Accept: application/json"\n'; } | curl -ksf --max-time 60 -K - "{{ misp_web_base }}${HNX_PATH}"
 misp_api_post_script: |
   set -eu
-  { if [ -n "${HNX_KEY:-}" ]; then printf 'header = "Authorization: %s"\n' "$HNX_KEY"; fi; printf 'header = "Accept: application/json"\nheader = "Content-Type: application/json"\n'; } | curl -ks --max-time 120 -X POST -d '{}' -o /dev/null -w '%{http_code}' -K - "https://localhost${HNX_PATH}"
-# set one account's API key from the environment (the account must exist). The key is never an
-# argument: the console command takes its arguments from argv, so a wrapper builds them from the
+  { if [ -n "${HNX_KEY:-}" ]; then printf 'header = "Authorization: %s"\n' "$HNX_KEY"; fi; printf 'header = "Accept: application/json"\nheader = "Content-Type: application/json"\n'; } | curl -ks --max-time 120 -X POST -d '{}' -o /dev/null -w '%{http_code}' -K - "{{ misp_web_base }}${HNX_PATH}"
+# set one account's API key from the environment, in the application's container (the account must
+# exist). The key is never an argument: the console command takes its arguments from argv, so a
+# wrapper builds them from the
 # environment inside the interpreter (a process's argv is readable by every user of the container)
 misp_set_key_script: |
   set -eu
   exec php -r '$a = ["cake.php", "-working", "/var/www/MISP/app", "user", "change_authkey", getenv("HNX_EMAIL"), getenv("HNX_KEY")]; $_SERVER["argv"] = $argv = $a; $_SERVER["argc"] = $argc = count($a); require "/var/www/MISP/app/Lib/cakephp/lib/Cake/Console/cake.php";' >/dev/null
+# the ownership step, run in a throwaway container of the application's image as root with the four
+# directories mounted (so a link planted in one cannot lead a recursive chown out of them)
+misp_owned_dirs: ["{{ misp_container_configs }}", "{{ misp_container_logs }}", "{{ misp_container_files }}", "{{ misp_container_gnupg }}"]
+misp_owned_probe_script: find {{ misp_owned_dirs | join(' ') }} ! -uid {{ misp_app_uid }} -print -quit
+misp_owned_fix_script: |
+  set -eu
+  chown -R -h {{ misp_app_uid }}:0 {{ misp_owned_dirs | join(' ') }}
 # the application's supervisor: its background workers. supervisorctl talks to the container's own
 # unix socket and reads the credentials the image's entrypoint sets for its own supervisor (the
 # image's fixed defaults, local to the container, never a secret of the lab's) from the environment

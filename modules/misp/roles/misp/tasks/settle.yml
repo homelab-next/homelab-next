@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-# Settle the application after a start. Its first start ends with `supervisorctl restart php-fpm`;
-# against the real image that restart can leave the first PHP master running (the new one stops with
-# "Another FPM instance seems to already listen", supervisor gives up on it) and that master has
-# cached the table list from BEFORE the schema updates, so every API call is an internal error until
-# the container is restarted (found against the real image: two clean first starts, both). The
-# entrypoint prints "INIT | Done" when it has finished; the role waits for it, asks the API with the
-# administrator's key, and restarts the application once when the answer is an internal error (a
-# restart is a second start of an initialised database: seconds, and it repeats nothing). A start
-# that is already settled answers 200 and is left alone.
+# Settle the application after a start. Its entrypoint sets the database and the settings up, prints
+# its ready line and starts PHP-FPM; the role waits for that line, asks the API through the web
+# server with the administrator's key, and restarts once what answers wrongly: the application on an
+# internal error (a PHP master that cached the table list from before a schema update answers every
+# call so; found against the real v2.5.44 image), the web server on a 502 (it holds the address the
+# application's replaced container had). A start that is already settled answers 200 and is left
+# alone.
+- name: Point the probes at the container that serves HTTPS
+  ansible.builtin.include_tasks: layout.yml
+
 - name: Find the application's container
   ansible.builtin.command:
     argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", ps, -q, misp-core]
@@ -23,12 +24,12 @@
   check_mode: false
   failed_when: misp_core_inspect.rc != 0 or (misp_core_inspect.stdout | from_json)[0].State.StartedAt is not defined
 
-- name: Wait for this start to finish (its entrypoint prints INIT | Done; earlier starts' lines are not counted)
+- name: Wait for this start to finish (the entrypoint's ready line; earlier starts' lines are not counted)
   ansible.builtin.command:
     argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", logs, --no-color, --no-log-prefix,
            --since, "{{ (misp_core_inspect.stdout | from_json)[0].State.StartedAt }}", misp-core]
   register: misp_init_log
-  until: misp_init_log.rc == 0 and 'INIT | Done' in misp_init_log.stdout
+  until: misp_init_log.rc == 0 and misp_ready_line in misp_init_log.stdout
   retries: "{{ ((misp_ready_timeout | int) / 10) | int }}"
   delay: 10
   changed_when: false
@@ -37,12 +38,12 @@
 
 - name: Refuse to go on when the start never finished
   ansible.builtin.assert:
-    that: "'INIT | Done' in misp_init_log.stdout | default('')"
+    that: misp_ready_line in misp_init_log.stdout | default('')
     fail_msg: "misp: the application's start did not finish within {{ misp_ready_timeout }} seconds (docker compose logs misp-core)"
 
 - name: Ask the API who the administrator is
   ansible.builtin.command:
-    argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", exec, -T, -e, HNX_KEY, -e, HNX_PATH, misp-core, sh, -c, "{{ misp_api_status_script }}"]
+    argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", exec, -T, -e, HNX_KEY, -e, HNX_PATH, "{{ misp_web_service }}", sh, -c, "{{ misp_api_status_script }}"]
     expand_argument_vars: false
   environment:
     HNX_KEY: "{{ lookup('hnx_secret', misp_admin_key_ref) }}"
@@ -53,16 +54,22 @@
   check_mode: false
   no_log: true
 
-- name: Restart the application once when it answers with an internal error
-  when: misp_settle_probe.stdout | default('') | trim == '500'
+- name: Restart once what answers with an internal error or cannot reach the application
+  when: misp_settle_probe.stdout | default('') | trim in ['500', '502']
   block:
     - name: Restart it
       ansible.builtin.command:
-        argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", restart, misp-core]
+        argv:
+          - docker
+          - compose
+          - -f
+          - "{{ misp_dir }}/docker-compose.yml"
+          - restart
+          - "{{ misp_web_service if misp_settle_probe.stdout | trim == '502' else 'misp-core' }}"
       changed_when: true
-    - name: Wait until it no longer answers with an internal error
+    - name: Wait until the API answers
       ansible.builtin.command:
-        argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", exec, -T, -e, HNX_KEY, -e, HNX_PATH, misp-core, sh, -c, "{{ misp_api_status_script }}"]
+        argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", exec, -T, -e, HNX_KEY, -e, HNX_PATH, "{{ misp_web_service }}", sh, -c, "{{ misp_api_status_script }}"]
         expand_argument_vars: false
       environment:
         HNX_KEY: "{{ lookup('hnx_secret', misp_admin_key_ref) }}"
@@ -74,7 +81,7 @@
       changed_when: false
       failed_when: false
       no_log: true
-    - name: Refuse to go on when it still answers with an internal error
+    - name: Refuse to go on when it still does not answer
       ansible.builtin.assert:
         that: misp_settled.stdout | default('') | trim in ['200', '401', '403']
-        fail_msg: "misp: the application still answers with an internal error after a restart (docker compose logs misp-core)"
+        fail_msg: "misp: the API still does not answer after a restart (docker compose logs misp-core misp-nginx)"

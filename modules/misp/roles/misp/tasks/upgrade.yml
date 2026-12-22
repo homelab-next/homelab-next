@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-# Validate and record a bump of the application and its modules service (compose_app upgrade). Only
+# Validate and record a bump of the application, its web server and its modules service (compose_app upgrade). Only
 # the same or a NEWER version of the same repository: the application migrates its schema forward on
 # first start and cannot be taken back, so an older tag is refused. The playbook exports first, then
-# converges. compose_app records one service's pin, the application's; the modules service's pin
-# is checked above and set by the converge. The database and cache images are bumped by their own pins in the overlay; this hook
+# converges. compose_app records one service's pin, the application's; the web server's and the
+# modules service's pins are checked above and set by the converge. The database and cache images are bumped by their own pins in the overlay; this hook
 # does not touch them (a database engine upgrade is a migration of its own).
 - block:
     - name: Refuse a target that is not pinned by tag and digest, is another repository or is older
@@ -11,6 +11,14 @@
         that:
           - misp_target_core_image is match(misp_pinned_ref_pattern)
           - misp_target_modules_image is match(misp_pinned_ref_pattern)
+          - misp_target_nginx_image is match(misp_pinned_ref_pattern)
+          - misp_target_nginx_image.split('@')[0].rsplit(':', 1)[0] == misp_nginx_repository
+          - >-
+            misp_target_nginx_image.split('@')[0].rsplit(':', 1)[1]
+            == misp_target_core_image.split('@')[0].rsplit(':', 1)[1].split('-php')[0]
+          - >-
+            misp_target_core_image.split('@')[0].rsplit(':', 1)[1].split('-php')[0][1:]
+            is version(misp_split_layout_version, '>=')
           - >-
             misp_target_core_image.split('@')[0].rsplit(':', 1)[0] == misp_core_repository
             or misp_target_core_image.split('@')[0].rsplit(':', 1)[0] in misp_core_build_repositories
@@ -31,7 +39,8 @@
           image, <repository>:v<version>-php<php version>@sha256:<64 hex>) and
           {{ misp_modules_repository }}:v<version>@sha256:<64 hex>, versions equal to or newer than
           {{ misp_core_version_tag }} and {{ misp_modules_tag }} (the schema is migrated forward on first start
-          and cannot go back)
+          and cannot go back); the application's from v{{ misp_split_layout_version }} on, with
+          {{ misp_nginx_repository }} of the same version
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
     - name: Load the target image when it is the lab's own and the daemon lacks it
@@ -49,6 +58,14 @@
           tags: [upgrade]
       vars:
         misp_core_image: "{{ misp_target_core_image }}"
+    - name: Fetch the target images before the export stops anything
+      ansible.builtin.include_tasks:
+        file: pull.yml
+        apply:
+          tags: [upgrade]
+      vars:
+        misp_pull_images: ["{{ misp_target_core_image }}", "{{ misp_target_nginx_image }}", "{{ misp_target_modules_image }}", "{{ misp_db_image }}", "{{ misp_redis_image }}"]
+      when: misp_start | bool
     - name: Build the application spec
       ansible.builtin.include_tasks: app.yml
     - name: Validate and record the bump of the application (compose_app upgrade)

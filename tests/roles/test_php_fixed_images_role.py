@@ -67,6 +67,7 @@ class Module:
         else:
             v[self.var("admin_email")] = "admin@example.test"
             v[self.var("admin_org")] = "Example"
+            v[self.var("web_gid")] = os.getgid()  # unprivileged: only its own group
         v.update(kw)
         return v
 
@@ -82,8 +83,11 @@ class Module:
     def target(self, ref: str) -> dict:
         if self.mid == FEEDS:
             return {self.var("target_image"): ref}
+        version = ref.split("@")[0].rsplit(":", 1)[-1].split("-php")[0]
+        nginx = self.defaults[self.var("nginx_image")].split("@")[0].rsplit(":", 1)[0]
         return {
             self.var("target_core_image"): ref,
+            self.var("target_nginx_image"): f"{nginx}:{version}@{DIGEST}",
             self.var("target_modules_image"): self.defaults[self.var("modules_image")],
         }
 
@@ -103,6 +107,7 @@ def docker(
     target: str = NEW,
     state: str = "running",
     loads: str = "",
+    changed: str = "",
 ) -> dict:
     """A fake docker: ``ps`` lists a container in ``state`` when ``running`` (its PHP version) is set,
     a stopped one only with ``--all``; ``exec`` answers ``php -v`` in a running one, ``run`` in the
@@ -120,6 +125,12 @@ def php(v):
 if a[0] == "ps":
     if {running!r} and ({state!r} not in ("exited", "created") or "--all" in a):
         print("abc123 " + {state!r})
+elif a[0] == "diff":
+    sys.stdout.write({changed!r})
+elif a[0] == "inspect":
+    print("sha256:of-the-container")
+elif a[0] == "run" and "sha256:of-the-container" in a:
+    php({running!r})
 elif a[0] == "exec":
     if {state!r} != "running":
         sys.exit(1)
@@ -152,7 +163,10 @@ def test_the_dockerfile_builds_on_the_image_the_role_pins(m):
     assert [x.split()[1] for x in text.splitlines() if x.startswith("FROM ")] == [m.upstream]
     # the upstream's user, entrypoint, command, ports and health check are left alone
     words = {x.split()[0] for x in text.splitlines() if x[:1].isalpha()}
-    assert words == {"FROM", "ARG", "RUN"}
+    assert words - {"USER"} == {"FROM", "ARG", "RUN"}
+    # an upstream that runs unprivileged needs root for apt, and gets its own user back at the end
+    users = [x for x in text.splitlines() if x.startswith("USER ")]
+    assert users == (["USER 0", "USER 33"] if m.mid == INTEL else [])
 
 
 def test_the_derived_reference_is_accepted_and_rendered(m, tmp_path):
@@ -213,6 +227,14 @@ def test_the_guard_lets_the_rest_through(m, tmp_path, running, target, allow):
 @pytest.mark.parametrize("state", ["exited", "restarting"])
 def test_a_container_that_cannot_answer_is_replaced_only_by_the_labs_own_image(m, tmp_path, state):
     env = docker(tmp_path, NEW, NEW, state)
+    if m.mid == INTEL and state == "exited":
+        # a run that failed after stopping it: its image says what it has, older or not
+        r = run_role(tmp_path, m.role, "php_guard", m.vars(tmp_path), env=env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        env = docker(tmp_path, NEW, OLD, state)
+        r = run_role(tmp_path, m.role, "php_guard", m.vars(tmp_path), env=env)
+        assert r.returncode != 0 and "refused to replace" in r.stdout, r.stdout
+        return
     r = run_role(tmp_path, m.role, "php_guard", m.vars(tmp_path), env=env)
     assert r.returncode != 0 and f"it is {state} and its PHP could not be" in r.stdout, r.stdout
     assert f"{m.var('allow_older_php')}=true" in r.stdout
@@ -223,6 +245,22 @@ def test_a_container_that_cannot_answer_is_replaced_only_by_the_labs_own_image(m
         r = run_role(tmp_path, m.role, "php_guard", m.vars(tmp_path, **over), env=env)
         assert r.returncode == 0 and said in r.stdout, r.stdout + r.stderr
     assert not [c for c in calls(tmp_path) if c.startswith("run ")]
+
+
+def test_a_stopped_container_whose_php_was_upgraded_inside_it_is_not_judged_by_its_image(
+    m, tmp_path
+):
+    if m.mid != INTEL:
+        return  # only this role judges a stopped container by its image
+    by_hand = "C /usr/lib/php\nA /usr/lib/php/20240924/opcache.so\nC /usr/sbin/php-fpm8.4\n"
+    env = docker(tmp_path, NEW, NEW, "exited", changed=by_hand)
+    r = run_role(tmp_path, m.role, "php_guard", m.vars(tmp_path), env=env)
+    assert r.returncode != 0 and "changed inside it" in r.stdout, r.stdout + r.stderr
+    # what a run of the application writes is not PHP
+    usual = "C /etc/php/8.4/fpm/php.ini\nC /var/www/MISP/app/Config\nC /usr/bin\n"
+    env = docker(tmp_path, NEW, NEW, "exited", changed=usual)
+    r = run_role(tmp_path, m.role, "php_guard", m.vars(tmp_path), env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 @pytest.mark.parametrize("state", ["running", "exited"])

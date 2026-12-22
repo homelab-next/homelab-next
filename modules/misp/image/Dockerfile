@@ -4,13 +4,15 @@
 # the application, its version, user, entrypoint, command and ports, is the upstream's. FROM is the
 # reference the role's default pins (tests hold the two together); move them in one change.
 #   docker build --provenance=false --sbom=false -t <repository>:<tag> modules/misp/image
-FROM ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+FROM ghcr.io/misp/misp-docker/misp-core:v2.5.54@sha256:9b03c586f77447a9df5ed05d27824d80480689d2e83a11cc4b06e023d0a7acfd
 # An exact Debian version. The security archive keeps only its newest one, so a later rebuild
 # stops here until this is moved to the version the archive then holds.
 ARG PHP_VERSION=8.4.29-1~deb13u1
 # Upgrades the installed binary packages of Debian's source package php8.4 (php8.4-* and the web
 # server's module) from the image's own signed repositories, then refuses the build when one of
 # them or `php -v` is older than wanted, or when any other package changed, appeared or went.
+# The upstream image runs as uid 33; apt needs root, and USER below puts the upstream's back.
+USER 0
 RUN set -eu; \
     export DEBIAN_FRONTEND=noninteractive; \
     listing() { dpkg-query -W -f='${source:Package} ${binary:Package} ${Version} ${db:Status-Status}\n' | awk '$4 == "installed"'; }; \
@@ -28,3 +30,4 @@ RUN set -eu; \
     cmp /tmp/other.before /tmp/other.after || { echo "a package other than PHP's changed"; exit 1; }; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /tmp/other.before /tmp/other.after
+USER 33

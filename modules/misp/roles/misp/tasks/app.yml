@@ -2,12 +2,13 @@
 # The compose_app inputs (shared by main and the hooks that delegate to compose_app). No environment
 # holds a secret: they reach the containers only through compose_app's 0600 env files
 # (compose_app_secret_env, built in main). The database engine is tuned for a large attribute table
-# (the buffer pool is a setting) and publishes nothing; only the application publishes a port, on
-# the guest's own address. Capabilities: the application's entrypoint chowns and drops privileges
-# for nginx, PHP and its supervisor and writes the audit log (AUDIT_WRITE); the database's SYS_NICE
-# is what its image asks for to stop a runaway log. Every container joins the module's role slice
-# (compose_app's cgroup_parent), whose CPU quota and memory limit are the module's footprint: the
-# database cannot take the guest (LL-504).
+# (the buffer pool is a setting) and publishes nothing; only the web server publishes a port, on the
+# guest's own address, and passes PHP requests to the application over FastCGI (misp-core:9002 on
+# the project's network). Capabilities: the application runs as its image's ordinary user (33) and
+# keeps AUDIT_WRITE for the audit log; the web server has none; the database's SYS_NICE is what its
+# image asks for to stop a runaway log. Every container joins the module's role slice (compose_app's
+# cgroup_parent), whose CPU quota and memory limit are the module's footprint: the database cannot
+# take the guest (LL-504).
 - name: Build the application spec
   ansible.builtin.set_fact:
     misp_app:
@@ -104,21 +105,41 @@
               MISP_MODULES_FQDN: http://misp-modules
               DISABLE_IPV6: "true"
               INNODB_BUFFER_POOL_SIZE: "{{ misp_innodb_buffer_pool_size }}"
-            cap_add: [AUDIT_WRITE, CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, NET_BIND_SERVICE]
-            ports: ["{{ misp_bind }}:{{ misp_port | int }}:443"]
+            cap_add: [AUDIT_WRITE]
             volumes:
               - "{{ misp_data_root }}/configs:{{ misp_container_configs }}"
               - "{{ misp_data_root }}/logs:{{ misp_container_logs }}"
               - "{{ misp_data_root }}/files:{{ misp_container_files }}"
               - "{{ misp_data_root }}/gnupg:{{ misp_container_gnupg }}"
-              - "{{ misp_data_root }}/ssl:{{ misp_container_ssl }}"
             mem_limit: "{{ misp_core_mem_limit }}"
             healthcheck:
-              test: [CMD-SHELL, 'curl -fks https://localhost/users/heartbeat > /dev/null']
+              # PHP-FPM listens only once the entrypoint's setup (schema, migrations) is done, which
+              # the web server waits for; failures within the start period do not count
+              test: [CMD, bash, -c, "echo > /dev/tcp/127.0.0.1/9002"]
               interval: 30s
               timeout: 10s
               retries: 5
-              start_period: 180s
+              start_period: "{{ misp_core_start_period }}s"
+          misp-nginx:
+            image: "{{ misp_nginx_repository }}"
+            tag: "{{ misp_nginx_tag }}"
+            digest: "{{ misp_nginx_digest }}"
+            depends_on: [misp-core]
+            environment:
+              TZ: "{{ misp_timezone }}"
+              BASE_URL: "{{ misp_effective_url }}"
+              DISABLE_IPV6: "true"
+            ports: ["{{ misp_bind }}:{{ misp_port | int }}:8443"]
+            volumes:
+              - "{{ misp_data_root }}/ssl:{{ misp_container_ssl }}:ro"
+            mem_limit: "{{ misp_nginx_mem_limit }}"
+            healthcheck:
+              # through the web server and the application: the whole chain
+              test: [CMD-SHELL, 'curl -fks https://localhost:8443/users/heartbeat > /dev/null']
+              interval: 30s
+              timeout: 10s
+              retries: 5
+              start_period: 60s
   vars:
     misp_effective_url: "{{ misp_base_url if misp_base_url | length > 0 else 'https://' ~ misp_bind ~ (':' ~ (misp_port | int) if (misp_port | int) != 443 else '') }}"
   tags: [health, backup, restore, export, upgrade]
