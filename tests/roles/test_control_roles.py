@@ -923,7 +923,10 @@ def test_ssh_hardening_tests_the_drop_in_then_installs_and_reloads(first):
     assert "AuthorizedKeysCommand" not in text
     assert calls(tmp_path) == ["sshd -t", "sshd -T", "systemctl reload ssh"]
     assert sorted(p.name for p in (tmp_path / "state").iterdir()) == []  # nothing staged or owed
-    assert run_role(tmp_path, "ssh_hardening", "config", v).returncode == 0
+    signin = "TASK [ssh_hardening : Fail unless a new sign-in gets through the reloaded sshd]"
+    assert signin in r.stdout and "reset_connection" not in r.stderr
+    again = run_role(tmp_path, "ssh_hardening", "config", v)
+    assert again.returncode == 0 and signin not in again.stdout
     assert len(calls(tmp_path)) == 3  # unchanged: not tested or reloaded again
     health = run_role(tmp_path, "ssh_hardening", "health", v)
     assert health.returncode == 0, health.stdout
@@ -1335,6 +1338,56 @@ def test_nftables_host_renders_the_models_rules_checks_and_loads_once(first):
     assert calls(tmp_path) == [f"nft -f {tmp_path / 'nftables.conf'}"]
     assert run_role(tmp_path, "nftables_host", "config", v).returncode == 0
     assert len(calls(tmp_path)) == 1
+
+
+@pytest.mark.parametrize(
+    "role,applies,signs_in,clears",
+    [
+        (
+            "nftables_host",
+            "Load the ruleset (one transaction)",
+            "Sign in anew under the loaded ruleset",
+            "Clear the owed load",
+        ),
+        (
+            "ssh_hardening",
+            "Reload sshd while a reload is owed (open sessions stay up)",
+            "Sign in anew under the reloaded sshd",
+            "Clear the owed reload",
+        ),
+    ],
+)
+def test_a_role_that_can_lock_out_ssh_signs_in_anew(role, applies, signs_in, clears):
+    """An open (multiplexed) connection survives rules or settings that refuse new sign-ins, so
+    the change is followed by a fresh one, before the owed step is recorded as done."""
+    tasks_dir = ROOT / "ansible" / "roles" / role / "tasks"
+    tasks = yaml.safe_load((tasks_dir / "config.yml").read_text())
+    names = [t["name"] for t in tasks]
+    apply, signin, clear = names.index(applies), names.index(signs_in), names.index(clears)
+    assert apply < signin < clear
+    assert tasks[apply]["when"] == tasks[signin]["when"] == tasks[clear]["when"]
+    assert tasks[signin]["ansible.builtin.include_tasks"] == "fresh_signin.yml"
+    reset, wait = yaml.safe_load((tasks_dir / "fresh_signin.yml").read_text())
+    assert reset["ansible.builtin.meta"] == "reset_connection"
+    assert 0 < wait["ansible.builtin.wait_for_connection"]["timeout"] <= 60
+    # a refused sign-in has to end the run: nothing may turn it into a pass
+    assert set(wait) == {"name", "ansible.builtin.wait_for_connection"}
+    assert not {"ignore_errors", "failed_when"} & set(tasks[signin])
+
+
+def test_nftables_host_signs_in_anew_only_after_a_real_load(tmp_path):
+    v = nft_vars(tmp_path)
+    ran = "TASK [nftables_host : Fail unless a new sign-in gets through the loaded ruleset]"
+    for check, loaded in ((True, False), (False, True), (False, False)):
+        r = run_role(tmp_path, "nftables_host", "config", v, check=check)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (ran in r.stdout) is loaded, r.stdout
+        # meta: reset_connection ignores `when`, and says so if it inherits one
+        assert "reset_connection" not in r.stderr, r.stderr
+    (tmp_path / "state" / "load-pending").write_text("owed\n")
+    r = run_role(tmp_path, "nftables_host", "config", v, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert len(calls(tmp_path)) == 1  # a dry run loads nothing
 
 
 def _first(tmp_path):

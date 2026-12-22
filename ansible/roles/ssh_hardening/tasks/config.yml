@@ -9,7 +9,7 @@
 # sshd -T for the kept account, be key-only, refuse root, admit that account and name the files
 # the role wrote. Only then does it
 # replace the live file. Replacing it leaves a reload-pending marker that only a successful reload
-# removes, so a failed (or disabled) reload is retried on the next run.
+# and a new sign-in after it remove, so a failed (or disabled) reload is retried on the next run.
 - name: Validate the inputs
   ansible.builtin.include_tasks: validate.yml
 
@@ -182,14 +182,21 @@
     path: "{{ ssh_hardening_state_dir }}/reload-pending"
   register: ssh_hardening_pending
 
+# Each step repeats the condition: a block's `when` would reach the included file, and
+# `meta: reset_connection` cannot be conditional. There is no rollback: settings that refuse new
+# sign-ins fail the run here, with the reload still marked as owed.
 - name: Reload sshd while a reload is owed (open sessions stay up)
+  ansible.builtin.command:
+    argv: ["{{ ssh_hardening_systemctl_cli }}", reload, "{{ ssh_hardening_service }}"]
+  changed_when: true
   when: ssh_hardening_pending.stat.exists and ssh_hardening_reload | bool
-  block:
-    - name: Reload sshd
-      ansible.builtin.command:
-        argv: ["{{ ssh_hardening_systemctl_cli }}", reload, "{{ ssh_hardening_service }}"]
-      changed_when: true
-    - name: Clear the owed reload
-      ansible.builtin.file:
-        path: "{{ ssh_hardening_state_dir }}/reload-pending"
-        state: absent
+
+- name: Sign in anew under the reloaded sshd
+  ansible.builtin.include_tasks: fresh_signin.yml
+  when: ssh_hardening_pending.stat.exists and ssh_hardening_reload | bool
+
+- name: Clear the owed reload
+  ansible.builtin.file:
+    path: "{{ ssh_hardening_state_dir }}/reload-pending"
+    state: absent
+  when: ssh_hardening_pending.stat.exists and ssh_hardening_reload | bool
