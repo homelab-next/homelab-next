@@ -484,19 +484,34 @@ SLOW = {
 }
 
 
+def in_proportion(call, text: str) -> bool:
+    """Four times the text takes about four times the CPU time; a pattern that backtracks takes
+    sixteen times or more. The ratio holds on a slow or busy machine, where seconds do not."""
+
+    def cpu(value):
+        began = time.process_time()
+        call(value)
+        return time.process_time() - began
+
+    for _ in range(3):  # once more when a disturbed measurement looks out of proportion
+        whole = cpu(text)
+        if whole < 0.05 or whole < 9 * cpu(text[: len(text) // 4]):
+            return True
+    return False
+
+
 @pytest.mark.parametrize("name", sorted(SLOW))
 def test_masking_takes_time_in_proportion_to_the_text(name):
-    text = SLOW[name]
-
     def diff(value):
         mask.mask_event({"syscheck": {"diff": value}, "full_log": value})
 
     for call in (mask.redact_command_line, mask.mask_text, diff):
-        began = time.perf_counter()
-        call(text)
-        took = time.perf_counter() - began
-        print(f"{name} {call.__name__} {took:.3f}s")
-        assert took < 0.5
+        assert in_proportion(call, SLOW[name]), call.__name__
+
+
+def test_time_out_of_proportion_is_seen():
+    assert in_proportion(lambda text: sum(1 for _ in range(200 * len(text))), "x" * 20000)
+    assert not in_proportion(lambda text: sum(1 for _ in range(len(text) ** 2 // 100)), "x" * 20000)
 
 
 # ------------------------------------------------------------ what a second review found
