@@ -67,6 +67,17 @@ library's real source; those live in the private overlay.
     about 3.75 GiB (12 GiB minus 8 GiB minus 256 MiB) for Jellyfin itself, which is enough but not generous:
     sites with tight RAM lower `media_transcode_tmpfs_size` (the lab will use 4 GiB, with a smaller limit if it wants). Size it for the concurrent transcodes you
     expect (about 1 GiB each at 20 Mbps, less at typical bitrates), not for the library.
+- **New files: the realtime monitor.** By default the server finds new files at its 12-hourly scan,
+  unless a library's options say to watch its folders. `media_realtime_monitor` is `"keep"`
+  (default: the role touches nothing), `"on"` or `"off"` (quote it: a bare `on` is a YAML boolean
+  and is refused). `on` or `off` sets `EnableRealtimeMonitor` in
+  `config/root/default/<library>/options.xml` of every library with a media folder (the built-in
+  Collections library has none and is left alone); a link, or a file that is not well-formed
+  `LibraryOptions`, refuses the run and nothing is written. **A changed setting restarts the server
+  once, which interrupts whoever is watching** (a run that also recreates the container, for a new
+  image or tmpfs size, interrupts twice); an unchanged run restarts nothing. A library added later
+  is set on the next run. The limit: watching sees only changes made through this guest's own
+  kernel; files written from another machine into a network share still wait for the scan.
 - **Read-only root.** The container runs with `read_only: true`: the server writes only `/config`,
   `/cache`, a 256 MiB tmpfs `/tmp` (the .NET runtime's pipes and sockets) and the transcode directory.
   Checked against the pinned image with the same flags (`--read-only --cap-drop ALL`, user 61010, no

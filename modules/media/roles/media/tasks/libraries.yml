@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+# Each library's EnableRealtimeMonitor (config/root/default/<name>/options.xml), set only when
+# media_realtime_monitor is on or off; see media_realtime_script for how the container-writable
+# files are handled. The server reads them at start and compose_app's `up -d` does not recreate a
+# container for a changed file, so a change restarts it here. The script leaves restart-pending in
+# the data root (not the container's to write) before its first write, so a run that stops half way
+# restarts the server next time. The restart comes before compose_app: it can then never hit a new
+# image that is still migrating its databases.
+- name: Set the realtime monitor in every library that has a media folder
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - -c
+      - "{{ media_realtime_script }}"
+      - "{{ media_data_root }}"
+      - "{{ 'true' if media_realtime_monitor == 'on' else 'false' }}"
+      - "{{ 'check' if ansible_check_mode else 'write' }}"
+  register: media_realtime_edit
+  changed_when: media_realtime_edit.stdout_lines | first == 'changed'
+  check_mode: false
+
+- name: Say what --check would change
+  ansible.builtin.debug:
+    msg: >-
+      media: would set EnableRealtimeMonitor and restart the server, for
+      {{ media_realtime_edit.stdout_lines[1:] | join(', ') }}
+  when: ansible_check_mode and media_realtime_edit is changed
+
+- name: Restart the server so it reads the changed options, when a restart is waiting
+  when: media_start | bool and not ansible_check_mode
+  block:
+    - name: Look for a waiting restart
+      ansible.builtin.stat:
+        path: "{{ media_data_root }}/restart-pending"
+      register: media_restart_pending
+    - name: Look for the application's compose file (none yet means the container is not created)
+      ansible.builtin.stat:
+        path: "{{ media_dir }}/docker-compose.yml"
+      register: media_restart_compose
+    - name: Restart the media server (whoever is watching is interrupted)
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ media_dir }}/docker-compose.yml", restart, media]
+      changed_when: true
+      when: media_restart_pending.stat.exists and media_restart_compose.stat.exists
+    - name: Nothing is waiting for a restart any more
+      ansible.builtin.file:
+        path: "{{ media_data_root }}/restart-pending"
+        state: absent

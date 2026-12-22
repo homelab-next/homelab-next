@@ -780,3 +780,150 @@ def test_restore_compares_the_server_id_without_the_byte_order_mark(tmp_path):
         {**v, "media_restore_source": str(src), "media_expected_server_id": "f" * 32}, env=env,
     )  # fmt: skip
     assert bad.returncode != 0 and f"({SERVER_ID}) is not the expected" in bad.stdout
+
+
+# ----------------------------------------------------------------------------- realtime monitor
+
+
+def _options(monitor: str = "false", path: str = "/srv/media/movies") -> str:
+    element = f"  <EnableRealtimeMonitor>{monitor}</EnableRealtimeMonitor>\n" if monitor else ""
+    return (
+        '\ufeff<?xml version="1.0" encoding="utf-8"?>\n<LibraryOptions>\n'
+        f"  <Enabled>true</Enabled>\n{element}  <PathInfos>\n    <MediaPathInfo>\n"
+        f"      <Path>{path}</Path>\n    </MediaPathInfo>\n  </PathInfos>\n</LibraryOptions>"
+    )
+
+
+def _library(tmp_path: Path, name: str, text: str) -> Path:
+    d = tmp_path / "data" / "config" / "root" / "default" / name
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "options.xml").write_text(text, encoding="utf-8")
+    return d / "options.xml"
+
+
+def _realtime_vars(tmp_path: Path, value: str = "on") -> dict:
+    # started, so that the restart shows; the boot unit is not these tests' business
+    return media_vars(
+        tmp_path,
+        media_realtime_monitor=value,
+        media_start=True,
+        compose_app_boot_unit=False,
+        compose_app_unit_dir=str(tmp_path / "units"),
+    )
+
+
+def _main(tmp_path: Path, v: dict, check: bool = False):
+    env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
+    return run_role(tmp_path, ROLE, "main", v, env=env, check=check)
+
+
+def _restarts(log: Path) -> int:
+    calls = log.read_text().splitlines() if log.exists() else []
+    return sum(c.endswith(" restart media") for c in calls)
+
+
+def test_realtime_monitor_on_and_off_restart_once_and_leave_collections_alone(tmp_path):
+    log = _docker_log(tmp_path)
+    v = _realtime_vars(tmp_path)
+    first = _main(tmp_path, v)  # a fresh install: no library yet, no error
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert _restarts(log) == 0
+    movies = _library(tmp_path, "Home Movies", _options())
+    movies.chmod(0o640)
+    shows = _library(tmp_path, "Shows", _options(monitor=""))  # no element yet
+    boxed = _options(path="%AppDataPath%/collections")
+    collections = _library(tmp_path, "Collections", boxed)
+    r = _main(tmp_path, v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert movies.read_text(encoding="utf-8") == _options("true")  # only the one element
+    assert (movies.stat().st_mode & 0o777) == 0o640
+    assert [p.name for p in movies.parent.iterdir()] == ["options.xml"]
+    root = ET.fromstring(shows.read_bytes())
+    assert [e.text for e in root.findall("EnableRealtimeMonitor")] == ["true"]
+    assert collections.read_text(encoding="utf-8") == boxed
+    assert _restarts(log) == 1
+    assert not (tmp_path / "data" / "restart-pending").exists()
+    again = _main(tmp_path, v)
+    assert again.returncode == 0 and _restarts(log) == 1, again.stdout
+    assert "changed=0" in again.stdout, again.stdout
+    off = _main(tmp_path, {**v, "media_realtime_monitor": "off"})
+    assert off.returncode == 0, off.stdout + off.stderr
+    assert movies.read_text(encoding="utf-8") == _options("false")
+    assert _restarts(log) == 2
+
+
+def test_realtime_monitor_keep_is_the_default_and_touches_nothing(tmp_path):
+    log = _docker_log(tmp_path)
+    f = _library(tmp_path, "Movies", "not even xml")
+    v = _realtime_vars(tmp_path)
+    del v["media_realtime_monitor"]
+    r = _main(tmp_path, v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f.read_text() == "not even xml" and _restarts(log) == 0
+
+
+def test_a_restart_left_waiting_happens_on_the_next_started_run(tmp_path):
+    log = _docker_log(tmp_path)
+    v = _realtime_vars(tmp_path)
+    assert _main(tmp_path, v).returncode == 0
+    f = _library(tmp_path, "Movies", _options())
+    assert _main(tmp_path, {**v, "media_start": False}).returncode == 0
+    assert f.read_text(encoding="utf-8") == _options("true") and _restarts(log) == 0
+    r = _main(tmp_path, v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _restarts(log) == 1
+
+
+def test_realtime_monitor_check_mode_writes_nothing(tmp_path):
+    log = _docker_log(tmp_path)
+    assert _main(tmp_path, _realtime_vars(tmp_path, "keep")).returncode == 0
+    f = _library(tmp_path, "Home Movies", _options())
+    r = _main(tmp_path, _realtime_vars(tmp_path), check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "would set EnableRealtimeMonitor" in r.stdout and "Home Movies" in r.stdout
+    assert f.read_text(encoding="utf-8") == _options()
+    assert not (tmp_path / "data" / "restart-pending").exists() and _restarts(log) == 0
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["file link", "directory link", "root link", "fifo", "broken", "other root", "one line"],
+)
+def test_realtime_monitor_refuses_and_changes_nothing(tmp_path, bad):
+    good = _library(tmp_path, "A first", _options())  # read before the bad one: still not written
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "options.xml").write_text(_options(), encoding="utf-8")
+    base = good.parent.parent
+    text = {
+        "broken": _options()[:120],
+        "other root": "<Other/>",
+        "one line": _options().replace("\n", ""),
+    }.get(bad)
+    if text is not None:
+        victim = _library(tmp_path, "Z bad", text)
+    elif bad == "directory link":
+        (base / "Z bad").symlink_to(outside)
+    elif bad == "root link":
+        shutil.move(base, tmp_path / "moved")
+        base.symlink_to(tmp_path / "moved")
+    else:
+        (base / "Z bad").mkdir()
+        if bad == "fifo":
+            os.mkfifo(base / "Z bad" / "options.xml")
+        else:
+            (base / "Z bad" / "options.xml").symlink_to(outside / "options.xml")
+    r = run_role(tmp_path, ROLE, "main", media_vars(tmp_path, media_realtime_monitor="on"))
+    assert r.returncode != 0, r.stdout
+    assert "left unchanged" in r.stdout and str(base) in r.stdout, r.stdout
+    assert good.read_text(encoding="utf-8") == _options()
+    assert (outside / "options.xml").read_text(encoding="utf-8") == _options()
+    if text is not None:
+        assert victim.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("value", ["yes", True])
+def test_realtime_monitor_refuses_another_value(tmp_path, value):
+    r = run_role(tmp_path, ROLE, "main", media_vars(tmp_path, media_realtime_monitor=value))
+    assert r.returncode != 0, r.stdout
+    assert not (tmp_path / "app" / "docker-compose.yml").exists()

@@ -47,6 +47,11 @@ media_mem_limit: 12g
 # the cache volume (/cache/transcodes) as before. The size is memory the guest must have and
 # playback fails when it fills: see the README's sizing rule.
 media_transcode_tmpfs_size: 8589934592
+# Jellyfin's per-library realtime monitor (EnableRealtimeMonitor in each library's options.xml): the
+# server sees new files at once instead of at its 12-hourly scan. "keep" (default) touches nothing;
+# "on" or "off" sets every library that has a media folder, and restarts the server once when it
+# changed something. Quote the value: a bare on/off is a YAML boolean and is refused.
+media_realtime_monitor: "keep"
 media_start: true
 media_validate_with_docker: true
 media_health_timeout: 10

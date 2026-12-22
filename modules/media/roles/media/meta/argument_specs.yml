@@ -88,6 +88,13 @@ argument_specs:
           (encoding.xml) names, with throttling and segment deletion on. 0 turns it off: transcodes go to the
           cache volume. Otherwise 1 GiB to 1 TiB; playback fails when it fills.
         default: 8589934592
+      media_realtime_monitor:
+        type: str
+        description: >-
+          Jellyfin's realtime monitor for every library with a media folder. keep touches nothing; on or off
+          sets it in each library's options.xml and restarts the server when it changed.
+        choices: [keep, "on", "off"]
+        default: keep
       media_start:
         type: bool
         description: Start the container (false renders only).
@@ -199,6 +206,13 @@ argument_specs:
           (encoding.xml) names, with throttling and segment deletion on. 0 turns it off: transcodes go to the
           cache volume. Otherwise 1 GiB to 1 TiB; playback fails when it fills.
         default: 8589934592
+      media_realtime_monitor:
+        type: str
+        description: >-
+          Jellyfin's realtime monitor for every library with a media folder. keep touches nothing; on or off
+          sets it in each library's options.xml and restarts the server when it changed.
+        choices: [keep, "on", "off"]
+        default: keep
       media_start:
         type: bool
         description: Start the container (false renders only).
@@ -310,6 +324,13 @@ argument_specs:
           (encoding.xml) names, with throttling and segment deletion on. 0 turns it off: transcodes go to the
           cache volume. Otherwise 1 GiB to 1 TiB; playback fails when it fills.
         default: 8589934592
+      media_realtime_monitor:
+        type: str
+        description: >-
+          Jellyfin's realtime monitor for every library with a media folder. keep touches nothing; on or off
+          sets it in each library's options.xml and restarts the server when it changed.
+        choices: [keep, "on", "off"]
+        default: keep
       media_start:
         type: bool
         description: Start the container (false renders only).
@@ -421,6 +442,13 @@ argument_specs:
           (encoding.xml) names, with throttling and segment deletion on. 0 turns it off: transcodes go to the
           cache volume. Otherwise 1 GiB to 1 TiB; playback fails when it fills.
         default: 8589934592
+      media_realtime_monitor:
+        type: str
+        description: >-
+          Jellyfin's realtime monitor for every library with a media folder. keep touches nothing; on or off
+          sets it in each library's options.xml and restarts the server when it changed.
+        choices: [keep, "on", "off"]
+        default: keep
       media_start:
         type: bool
         description: Start the container (false renders only).
@@ -532,6 +560,13 @@ argument_specs:
           (encoding.xml) names, with throttling and segment deletion on. 0 turns it off: transcodes go to the
           cache volume. Otherwise 1 GiB to 1 TiB; playback fails when it fills.
         default: 8589934592
+      media_realtime_monitor:
+        type: str
+        description: >-
+          Jellyfin's realtime monitor for every library with a media folder. keep touches nothing; on or off
+          sets it in each library's options.xml and restarts the server when it changed.
+        choices: [keep, "on", "off"]
+        default: keep
       media_start:
         type: bool
         description: Start the container (false renders only).
@@ -647,6 +682,13 @@ argument_specs:
           (encoding.xml) names, with throttling and segment deletion on. 0 turns it off: transcodes go to the
           cache volume. Otherwise 1 GiB to 1 TiB; playback fails when it fills.
         default: 8589934592
+      media_realtime_monitor:
+        type: str
+        description: >-
+          Jellyfin's realtime monitor for every library with a media folder. keep touches nothing; on or off
+          sets it in each library's options.xml and restarts the server when it changed.
+        choices: [keep, "on", "off"]
+        default: keep
       media_start:
         type: bool
         description: Start the container (false renders only).
@@ -762,6 +804,13 @@ argument_specs:
           (encoding.xml) names, with throttling and segment deletion on. 0 turns it off: transcodes go to the
           cache volume. Otherwise 1 GiB to 1 TiB; playback fails when it fills.
         default: 8589934592
+      media_realtime_monitor:
+        type: str
+        description: >-
+          Jellyfin's realtime monitor for every library with a media folder. keep touches nothing; on or off
+          sets it in each library's options.xml and restarts the server when it changed.
+        choices: [keep, "on", "off"]
+        default: keep
       media_start:
         type: bool
         description: Start the container (false renders only).
