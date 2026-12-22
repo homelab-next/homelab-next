@@ -81,7 +81,7 @@ precheck-run: agent-lint prompts-lint injection-check workflows scripts-check de
 precheck-run: ids-check conform-check spdx leak-scan changelog-check docs-site gateway-check bindings-check
 precheck-run: mcp-check contracts private-overlay-check licence-check helpers-lint dup-check tls-lint
 precheck-run: caddy-lint workstation-lint keyring-check run-output-lint invariants hygiene ratchets
-precheck-run: static-tests go-lint
+precheck-run: static-tests go-lint actions-lint
 
 # gofmt, vet and the pinned staticcheck of CI's `go` job, before the push: only when the change touches a
 # Go module, and not in CI, where that job runs them.  Without a Go toolchain it says so and passes.
@@ -92,6 +92,16 @@ go-lint:
 	elif ! command -v go >/dev/null; then echo "go-lint: SKIPPED, no go here: CI's go job runs gofmt, vet and staticcheck"; \
 	else cd orchestrator && bad=$$(gofmt -l .) && if [ -n "$$bad" ]; then echo "not gofmt-formatted: $$bad"; exit 1; fi \
 	  && go vet ./... && go tool -modfile=tools/go.mod staticcheck ./... && echo "go-lint: ok"; fi
+
+# actionlint (with shellcheck over the run: blocks) as CI's `external-tools` job calls it.  ~/.local/bin
+# is looked in too: a push hook over ssh does not always have it.  Without the tools it says so and
+# passes; CI then is the first to check the workflows.
+.PHONY: actions-lint
+actions-lint:
+	@PATH="$$PATH:$$HOME/.local/bin"; if [ -n "$$CI" ]; then echo "actions-lint: left to CI's external-tools job"; \
+	elif ! command -v actionlint >/dev/null || ! command -v shellcheck >/dev/null; then \
+	  echo "actions-lint: SKIPPED, actionlint or shellcheck is not installed: the workflows were NOT checked here"; \
+	else actionlint -no-color && echo "actions-lint: ok"; fi
 
 # once per clone or worktree: `make precheck` as the git pre-push hook (git push --no-verify skips it)
 .PHONY: prepush-hook
