@@ -38,6 +38,19 @@
         ci_runner_toolcache_pythons
         | rejectattr('sha256', 'match', '^[0-9a-f]{64}\Z')
         | list | length == 0
+      - >-
+        ci_runner_private_jobs
+        | rejectattr('repository', 'match', '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z')
+        | list | length == 0
+      - >-
+        ci_runner_private_jobs
+        | rejectattr('workflow', 'match', '^[A-Za-z0-9_-][A-Za-z0-9_.-]*\.ya?ml\Z')
+        | list | length == 0
+      - ci_runner_private_jobs | map(attribute='events') | select('string') | list | length == 0
+      - ci_runner_private_jobs | map(attribute='events') | map('length') | select('lt', 1) | list | length == 0
+      - >-
+        ci_runner_private_jobs | map(attribute='events') | flatten
+        | difference(['push', 'pull_request', 'merge_group', 'schedule', 'workflow_dispatch']) | length == 0
       - ci_runner_egress_tcp_ports | length >= 1
       - (ci_runner_egress_tcp_ports + ci_runner_egress_udp_ports) | map('int') | select('lt', 1) | list | length == 0
       - (ci_runner_egress_tcp_ports + ci_runner_egress_udp_ports) | map('int') | select('gt', 65535) | list | length == 0
@@ -48,6 +61,6 @@
     fail_msg: >-
       ci-runner: an input is invalid (the instance and account names, the https locations and
       sha256 digests of the base image and the agent, the feeder's public key, the resolver
-      addresses, the slot sizes and limits, the package names, the egress ports and absolute
-      paths of at least three components are all checked)
+      addresses, the slot sizes and limits, the package names, the private-jobs list, the egress
+      ports and absolute paths of at least three components are all checked)
   tags: [readiness, health, backup, export, restore, upgrade]

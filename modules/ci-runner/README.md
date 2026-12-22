@@ -58,6 +58,22 @@ trusted side (holds the forge credential)          runner host (holds no forge c
   workflow side (route same-repository events only; fork events always to hosted runners) and the
   forge's fork-approval policy are the repository's settings, not this module's.
 
+## Jobs from a private repository
+
+The job-started hook accepts a push to `main` or a same-repository pull request, from `ci.yml`, and nothing else.
+`ci_runner_private_jobs` adds, per repository, one workflow file and its events (any of `push`, `pull_request`,
+`merge_group`, `schedule`, `workflow_dispatch`): push, schedule and dispatch on `main`, pull requests from the
+repository itself, the merge queue of `main`. The list is baked into the golden image, root-owned, so a change
+builds a new image.
+
+```yaml
+ci_runner_private_jobs:
+  - {repository: example/private, workflow: checks.yml, events: [pull_request, merge_group, schedule]}
+```
+
+**List private repositories only.** In a public one anybody can open a pull request with its own workflow files; the
+hook's narrow default is what keeps those off the pool. The repository must also be one the feeder serves (`--also`).
+
 ## Inputs (required, no defaults)
 
 | Input | What |
