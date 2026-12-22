@@ -15,7 +15,7 @@
 """Fold changelog fragments into CHANGELOG.md.
 
 A PR adds ``changelog.d/<slug>.md`` instead of editing CHANGELOG.md, so two PRs never touch the
-same lines. A fragment is one entry: optional front matter ``group: Added|Changed|Fixed|Breaking``
+same lines. A fragment is one entry: optional front matter ``group: Added|Changed|Fixed|Security|Breaking``
 (default ``Added``), then the entry text (a leading ``- `` is optional). Whoever cuts a release
 runs this first; the entries land at the top of their group in ``## [Unreleased]`` (oldest slug
 first, so the newest fragment name ends up lowest of the batch and existing entries stay below),
@@ -30,7 +30,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CHANGELOG_NAME = "CHANGELOG.md"
-GROUPS = ("Added", "Changed", "Fixed", "Breaking")
+GROUPS = ("Added", "Changed", "Fixed", "Security", "Breaking")
 _FRONT = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 
 
