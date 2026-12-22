@@ -258,8 +258,8 @@ DRIVER = """
         return [p for p in map(int, pids.read_text().split()) if running(p)]
 
     def running(pid):
-        try:
-            return Path(f"/proc/{{pid}}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        try:  # an ended process has no memory left; its state still says R for some milliseconds
+            return Path(f"/proc/{{pid}}/statm").read_text().split()[0] != "0"
         except OSError:
             return False
 
@@ -269,8 +269,10 @@ DRIVER = """
 
 
 def _running(pid: int) -> bool:
+    """Whether a process still has memory.  Its state is no measure: a killed one says R until the
+    kernel has freed its memory, which ci_local rightly takes for ended."""
     try:
-        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        return Path(f"/proc/{pid}/statm").read_text().split()[0] != "0"
     except OSError:
         return False
 
@@ -355,3 +357,23 @@ def test_base_runs_with_the_same_path_as_head_but_its_own_venv(monkeypatch):
     head = path_of({})
     assert head[0] == "/repo/.venv-ci/bin" and base[0] == "/base/venv/bin"
     assert head[1:] == base[1:] and "/home/someone/bin" not in base
+
+
+@pytest.mark.skipif(not Path("/proc/self/statm").is_file(), reason="needs /proc")
+def test_a_killed_process_is_not_running_while_its_memory_is_freed():
+    hold = "b = bytearray(64 << 20)\nb[::4096] = b[::4096].replace(b'\\0', b'x')\nprint(flush=True)\ninput()"
+    with subprocess.Popen(
+        [sys.executable, "-c", hold], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=clean_env()
+    ) as proc:
+        assert proc.stdout.readline() == b"\n"
+        assert _running(proc.pid)
+        proc.kill()
+        deadline = time.monotonic() + 10
+        while Path(f"/proc/{proc.pid}/environ").exists() and time.monotonic() < deadline:
+            try:
+                if Path(f"/proc/{proc.pid}/environ").read_bytes():
+                    continue
+            except OSError:
+                pass
+            break  # what ci_local reads is empty: from here on it counts as ended
+        assert not _running(proc.pid)
