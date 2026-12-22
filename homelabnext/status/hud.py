@@ -35,7 +35,7 @@ import hashlib
 import re
 import urllib.parse
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any
 
 from . import hud_words as W
@@ -192,11 +192,9 @@ class Ctx:
                 label=self.names.label(str(row.get("item", "")), criteria),
                 means=str(self.source_words(sid).get("means") or ""),
                 title=str(self.source_words(sid).get("title") or ""),
+                text=self.names.text,
             )
-            text = self.names.text  # after the words are chosen: they compare item and summary
-            self.readings[r.key] = replace(
-                r, name=text(r.name), sentence=text(r.sentence), short=text(r.short)
-            )
+            self.readings[r.key] = r
 
     def source_words(self, sid: str) -> Mapping[str, Any]:
         return (self.words.get("sources") or {}).get(sid) or {}

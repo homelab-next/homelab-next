@@ -18,7 +18,7 @@ from __future__ import annotations
 import html
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -368,18 +368,20 @@ def reading(
     label: str | None = None,
     means: str = "",
     title: str = "",
+    text: Callable[[str], str] = str,
 ) -> Reading:
     """The words for one observation row.  ``label``: a plain name for its item; ``means``: what a
     reading of this source says, for a source whose own text is only a title; ``title``: the
-    source's title in the lab's words."""
+    source's title in the lab's words; ``text`` puts host names in place of addresses."""
     state = clean_state(row.get("state"))
     when = since(row)
-    name = name_of(row, spec, label, title)
+    name = text(name_of(row, spec, label, title))
     summary = plain_reason(str(row.get("summary") or ""), str(row.get("item", "")))
     if m := _BEGAN.search(summary):
         when, summary = m.group(1), summary[: m.start()]
-    if _titled(row):
-        summary = means
+    # after the comparison of item and summary, before anything is cut short: a cut address can
+    # be another host's
+    summary = means if _titled(row) else text(summary)
     silent = state in ("stale", "unknown")
     vt = "" if silent else value_text(row.get("value"), limit.unit)
     ratio = None

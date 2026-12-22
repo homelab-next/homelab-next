@@ -345,6 +345,16 @@ def test_an_item_that_is_its_own_text_as_an_id_is_shown_as_the_text(lab):
     assert "Two-devices-use" not in part
 
 
+def test_a_shortened_line_never_names_another_host():
+    """Cut after 40 characters, the address of node-b reads as the address of node-a."""
+    names = Names(hosts={f"{NET}.1": "node-a", f"{NET}.10": "node-b"})
+    pad = "x" * (40 - len(f" {NET}.1"))
+    row = {"source": "s", "module": "m", "item": "i", "state": "fail",
+           "summary": f"{pad} {NET}.10 today"}  # fmt: skip
+    r = W.reading(row, None, W.Limit("count", 1, 2), now=0.0, text=names.text)
+    assert "node-a" not in r.short + r.sentence and "node-b today" in r.sentence
+
+
 def test_a_guest_a_host_and_a_criterion_are_named_on_the_page(lab):
     lab.site.names = Names(
         hosts={f"{NET}.10": "node-a"}, criteria=lambda: {"X-01": "Backups are fresh"}
