@@ -205,6 +205,12 @@ the severity the **source** grades, through a documented band table, never a rul
 | No grade of its own (flows, DNS, HTTP, access logs) | informational; an authentication failure is low |
 
 An event cannot bring its own severity: a `severity_id` in the event is ignored (a test holds it).
+A network scanner's record (`ov_finding`, the vulnerability-scanner module's export through the SIEM
+agent) becomes one `vulnerability_finding` row per CVE when its score is above 0: product `greenbone`,
+`severity_id` from the score (9 critical, 7 high, 4 medium, below that low). A finding that names no CVE
+is no row, as in the vulnerability feed's receiver; the sidecar counts it
+(`counters.<route>.vulnerability_without_cve`).
+
 `detection_id` is `det:siem-unmapped` unless `vector_detection_ids` maps the rule id to a logical id,
 and the rule number stays in `finding_uid`: a detection id is never an engine rule number.
 

@@ -297,6 +297,10 @@ def process_envelope(
             parsed
         ):  # a line that is not JSON keeps its raw row on every route: nothing else shows it
             rows = [(t, r) for t, r in rows if keep_table(policy, t)]
+            if keep_table(policy, "vulnerability_finding") and ocsf.scanner_finding_without_cve(
+                labelled
+            ):
+                counters.bump(route, "vulnerability_without_cve")
     except Exception:
         counters.bump(route, "unmapped")
         labels = {k: v for k, v in labelled.items() if k in ("labels",)}

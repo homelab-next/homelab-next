@@ -758,7 +758,6 @@ NOT_FILLED = {
         "fix_available": "the vulnerability scanner's own feed fills it, not this pipeline",
         "fixed_version": "the vulnerability scanner's own feed fills it, not this pipeline",
         "image": "the vulnerability scanner's own feed fills it, not this pipeline",
-        "severity": "the vulnerability scanner's own feed fills it; severity_id here",
     },
 }
 
@@ -1647,3 +1646,62 @@ def test_a_bad_table_split_is_refused(extra):
     cfg["routes"]["vector/siem-alerts"].update(extra)
     with pytest.raises(sidecar.ConfigError):
         sidecar.load_config({"schema": sidecar.CONFIG_SCHEMA, **cfg})
+
+
+def split_config():
+    """The role's two SIEM routes: detections from alerts.json, everything else from archives.json."""
+    cfg = config()
+    cfg["routes"]["vector/siem-alerts"]["only"] = ["detection_finding"]
+    cfg["routes"]["vector/siem-archives"]["except"] = ["detection_finding"]
+    return cfg
+
+
+def scanner(route="vector/siem-archives", **data):
+    fields = {"ov_finding": "true", "ov_target_ip": MODEL, "ov_port": "443/tcp",
+              "ov_nvt_name": "Example check", "ov_threat": "high", "ov_cvss": "9.800000",
+              "ov_cve": "CVE-2026-0001"} | data  # fmt: skip
+    event = {"decoder": {"name": "json"}, "data": fields}
+    line = json.dumps({"route": route, "event": event})
+    out = [json.loads(x) for x in sidecar.handle_line(line, split_config(), *tables(), NOW)]
+    return [r["row"] for r in out if r["table"] == "vulnerability_finding"]
+
+
+def test_a_scanner_finding_is_one_row_per_cve():
+    rows = scanner(ov_cve="CVE-2026-0001,CVE-2026-0002,CVE-2026-0001,GHSA-xxxx")
+    assert [r["cve_uid"] for r in rows] == ["CVE-2026-0001", "CVE-2026-0002"]
+    assert len({r["uid"] for r in rows}) == len({r["finding_uid"] for r in rows}) == 2
+    assert rows[0]["metadata"]["product"] == "greenbone" and rows[0]["host_name"] == MODEL
+    assert rows[0]["cvss_score"] == 9.8 and rows[0]["severity"] == "HIGH"
+
+
+@pytest.mark.parametrize(("score", "want"), [("10", 5), ("7", 4), ("4.000000", 3), ("0.1", 2)])
+def test_a_scanner_findings_severity_comes_from_its_score(score, want):
+    assert [r["severity_id"] for r in scanner(ov_cvss=score)] == [want]
+
+
+@pytest.mark.parametrize(
+    "data", [{"ov_cvss": "0"}, {"ov_cvss": "x"}, {"ov_cvss": "11"}, {"ov_finding": "false"}]
+)
+def test_a_record_with_no_severity_is_no_vulnerability_row(data):
+    assert scanner(**data) == []
+
+
+def test_the_alert_stream_makes_no_second_row_of_a_scanner_finding():
+    assert scanner(route="vector/siem-alerts") == []
+
+
+@pytest.mark.parametrize(
+    ("route", "data", "counted"),
+    [
+        ("vector/siem-archives", {"ov_cve": ""}, 1),
+        ("vector/siem-archives", {"ov_cve": "", "ov_cvss": "0"}, None),
+        ("vector/siem-archives", {}, None),
+        ("vector/siem-alerts", {"ov_cve": ""}, None),  # the archive record is the one counted
+    ],
+)
+def test_a_scanner_finding_without_a_cve_is_counted(route, data, counted):
+    fields = {"ov_finding": "true", "ov_cvss": "9.8", "ov_cve": "CVE-2026-0001"} | data
+    counters = sidecar.Counters()
+    line = json.dumps({"route": route, "event": {"data": fields}})
+    sidecar.handle_line(line, split_config(), *tables(), NOW, counters)
+    assert counters[route].get("vulnerability_without_cve") == counted

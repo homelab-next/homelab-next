@@ -1503,6 +1503,75 @@
     },
     "table": "process_activity"
    }
+  ],
+  [
+   {
+    "row": {
+     "agent_id": "031",
+     "agent_ip": "198.51.100.47",
+     "agent_name": "scanner-example",
+     "decoder_name": "json",
+     "full_log": "{\"ov_cve\": \"CVE-2026-0001\", \"ov_cvss\": \"9.800000\", \"ov_expected\": \"false\", \"ov_finding\": \"true\", \"ov_nvt_name\": \"Example check\", \"ov_page\": \"true\", \"ov_port\": \"443/tcp\", \"ov_qod\": \"80\", \"ov_target_host\": \"web.example.com\", \"ov_target_ip\": \"192.0.2.10\", \"ov_threat\": \"high\"}",
+     "labels": {
+      "hnx_tlp": "green"
+     },
+     "location": "/var/log/vulnerability-scanner/findings.jsonl",
+     "raw": "{\"agent\":{\"id\":\"031\",\"ip\":\"198.51.100.47\",\"name\":\"scanner-example\"},\"data\":{\"ov_cve\":\"CVE-2026-0001\",\"ov_cvss\":\"9.800000\",\"ov_expected\":\"false\",\"ov_finding\":\"true\",\"ov_nvt_name\":\"Example check\",\"ov_page\":\"true\",\"ov_port\":\"443/tcp\",\"ov_qod\":\"80\",\"ov_target_host\":\"web.example.com\",\"ov_target_ip\":\"192.0.2.10\",\"ov_threat\":\"high\"},\"decoder\":{\"name\":\"json\"},\"full_log\":\"{\\\"ov_cve\\\": \\\"CVE-2026-0001\\\", \\\"ov_cvss\\\": \\\"9.800000\\\", \\\"ov_expected\\\": \\\"false\\\", \\\"ov_finding\\\": \\\"true\\\", \\\"ov_nvt_name\\\": \\\"Example check\\\", \\\"ov_page\\\": \\\"true\\\", \\\"ov_port\\\": \\\"443/tcp\\\", \\\"ov_qod\\\": \\\"80\\\", \\\"ov_target_host\\\": \\\"web.example.com\\\", \\\"ov_target_ip\\\": \\\"192.0.2.10\\\", \\\"ov_threat\\\": \\\"high\\\"}\",\"location\":\"/var/log/vulnerability-scanner/findings.jsonl\",\"timestamp\":\"2026-11-22T23:43:00.000+0000\"}",
+     "route": "vector/siem-archives",
+     "source_kind": "siem",
+     "time": "2026-11-22T23:43:00.000000Z",
+     "uid": "8d25e4a585edeaf8bea07ceedd4c55e461b6d7dc"
+    },
+    "table": "raw_archive"
+   },
+   {
+    "row": {
+     "activity_id": 1,
+     "category_uid": 2,
+     "class_uid": 2002,
+     "cve_uid": "CVE-2026-0001",
+     "cvss_score": 9.8,
+     "finding_uid": "68dea2fe5035eaac5def9fd05396446d2d735c61",
+     "host_name": "web.example.com",
+     "labels": {
+      "hnx_tlp": "green"
+     },
+     "message": "Example check 443/tcp",
+     "metadata": {
+      "log_source": "scanner-example",
+      "product": "greenbone",
+      "version": "1.3.0"
+     },
+     "severity": "HIGH",
+     "severity_id": 5,
+     "status_id": 1,
+     "time": "2026-11-22T23:43:00.000000Z",
+     "type_uid": 200201,
+     "uid": "9350518b72bc67891fe316272cdf8cf973f6fabc"
+    },
+    "table": "vulnerability_finding"
+   }
+  ],
+  [
+   {
+    "row": {
+     "agent_id": "031",
+     "agent_ip": "198.51.100.47",
+     "agent_name": "scanner-example",
+     "decoder_name": "json",
+     "full_log": "{\"ov_cvss\": \"5\", \"ov_expected\": \"false\", \"ov_finding\": \"true\", \"ov_nvt_name\": \"Another check\", \"ov_page\": \"false\", \"ov_port\": \"general/tcp\", \"ov_qod\": \"80\", \"ov_target_host\": \"web.example.com\", \"ov_target_ip\": \"192.0.2.10\", \"ov_threat\": \"medium\"}",
+     "labels": {
+      "hnx_tlp": "green"
+     },
+     "location": "/var/log/vulnerability-scanner/findings.jsonl",
+     "raw": "{\"agent\":{\"id\":\"031\",\"ip\":\"198.51.100.47\",\"name\":\"scanner-example\"},\"data\":{\"ov_cvss\":\"5\",\"ov_expected\":\"false\",\"ov_finding\":\"true\",\"ov_nvt_name\":\"Another check\",\"ov_page\":\"false\",\"ov_port\":\"general/tcp\",\"ov_qod\":\"80\",\"ov_target_host\":\"web.example.com\",\"ov_target_ip\":\"192.0.2.10\",\"ov_threat\":\"medium\"},\"decoder\":{\"name\":\"json\"},\"full_log\":\"{\\\"ov_cvss\\\": \\\"5\\\", \\\"ov_expected\\\": \\\"false\\\", \\\"ov_finding\\\": \\\"true\\\", \\\"ov_nvt_name\\\": \\\"Another check\\\", \\\"ov_page\\\": \\\"false\\\", \\\"ov_port\\\": \\\"general/tcp\\\", \\\"ov_qod\\\": \\\"80\\\", \\\"ov_target_host\\\": \\\"web.example.com\\\", \\\"ov_target_ip\\\": \\\"192.0.2.10\\\", \\\"ov_threat\\\": \\\"medium\\\"}\",\"location\":\"/var/log/vulnerability-scanner/findings.jsonl\",\"timestamp\":\"2026-11-22T23:43:00.000+0000\"}",
+     "route": "vector/siem-archives",
+     "source_kind": "siem",
+     "time": "2026-11-22T23:43:00.000000Z",
+     "uid": "c1b66aab11fbd7e552c203a1abc9ca96ce199376"
+    },
+    "table": "raw_archive"
+   }
   ]
  ],
  "router-cef": [

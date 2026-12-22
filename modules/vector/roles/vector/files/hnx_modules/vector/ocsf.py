@@ -92,6 +92,7 @@ PINNED = frozenset(
 
 _TECHNIQUE = re.compile(r"T[0-9]{4}(\.[0-9]{3})?\Z")
 _DETECTION = re.compile(r"det:[a-z0-9][a-z0-9-]{0,62}\Z")
+_CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
 #: the logical detection id of a Wazuh alert no mapping names (never an engine rule number)
 UNMAPPED_DETECTION = "det:siem-unmapped"
 
@@ -648,6 +649,66 @@ def _starts_program(audit: Mapping[str, Any], full_log: Any) -> bool:
     return str(audit.get("syscall") or "") in calls
 
 
+def _scanner_score(data: Any) -> float:
+    """The CVSS score of a network scanner's finding record (``ov_finding``), 0 for any other
+    record or one with no readable score (the manager's decoder writes numbers as strings)."""
+    if not isinstance(data, Mapping) or str(data.get("ov_finding")).lower() != "true":
+        return 0.0
+    try:
+        score = float(data.get("ov_cvss"))
+    except (TypeError, ValueError):
+        return 0.0
+    return score if 0 < score <= 10 else 0.0
+
+
+def _scanner_cves(data: Mapping[str, Any]) -> list[str]:
+    words = str(data.get("ov_cve") or "").split(",")
+    return list(dict.fromkeys(w.strip() for w in words if _CVE.fullmatch(w.strip())))
+
+
+def scanner_finding_without_cve(event: Mapping[str, Any]) -> bool:
+    """A scanner finding with a severity that names no CVE: ``cve_uid`` is required and a CVE id,
+    so it is no vulnerability_finding row (as the vulnerability feed's receiver does)."""
+    data = event.get("data")
+    return _scanner_score(data) > 0 and not _scanner_cves(data)
+
+
+def _scanner_findings(
+    event: Mapping[str, Any], data: Mapping[str, Any], seed: str, now: datetime, log_source: Any
+) -> list[tuple[str, dict[str, Any]]]:
+    """One vulnerability_finding row per CVE of a scanner finding with a severity above 0."""
+    score = _scanner_score(data)
+    if not score:
+        return []
+    band = 5 if score >= 9 else 4 if score >= 7 else 3 if score >= 4 else 2
+    port, name = _s(data.get("ov_port"), 64), _s(data.get("ov_nvt_name"), 1024)
+    host = _s(_first(data.get("ov_target_host"), data.get("ov_target_ip")), 253)
+    out = []
+    for cve in _scanner_cves(data):
+        key = "\0".join(str(x) for x in (data.get("ov_target_ip"), port, name, cve))
+        row = _row(
+            "vulnerability_finding",
+            event,
+            f"{seed}\0{cve}",
+            now,
+            1,
+            band,
+            1,
+            " ".join(x for x in (name, port) if x),
+            log_source,
+            "greenbone",
+        )
+        row.update(
+            finding_uid=hashlib.sha256(key.encode()).hexdigest()[:40],
+            cve_uid=cve[:64],
+            cvss_score=score,
+            host_name=host,
+            severity=(_s(data.get("ov_threat"), 16) or "").upper() or None,
+        )
+        out.append(("vulnerability_finding", _drop_none(row)))
+    return out
+
+
 def siem(
     event: Mapping[str, Any], seed: str, now: datetime, ids: Mapping[str, str]
 ) -> list[tuple[str, dict[str, Any]]]:
@@ -753,6 +814,7 @@ def siem(
             host_name=_s(agent_name),
         )  # fmt: skip
         out.append(("vulnerability_finding", _drop_none(row)))
+    out.extend(_scanner_findings(event, data, seed, now, log_source))
 
     sca = data.get("sca") if isinstance(data.get("sca"), Mapping) else None
     if sca and (_s(_get(sca, "check", "id")) or _s(_get(sca, "check", "title"))):
