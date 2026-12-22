@@ -22,6 +22,9 @@ TimeoutStartSec=120
 # collector needs the controller's device node, so devices stay visible
 ProtectSystem=strict
 ReadWritePaths={{ hardware_metrics_textfile_dir }} {{ hardware_metrics_last_run_dir }}
+# the GPU collector's memory of a lost card: in /run, so a reboot clears it and nothing else does
+RuntimeDirectory=homelabnext-hardware-metrics
+RuntimeDirectoryPreserve=yes
 ProtectHome=true
 PrivateTmp=true
 NoNewPrivileges=true

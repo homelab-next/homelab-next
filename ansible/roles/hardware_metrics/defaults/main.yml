@@ -8,7 +8,9 @@
 #               the metrics service alerts on any INCREASE, not on a threshold (LL-717)
 #   ipmi        the board controller's sensors (temperatures, fans, voltages, power supplies) and its
 #               event log, in-band through the local device (no network login to the controller)
-#   nvidia      per-GPU temperature, power, power limit, load and memory (nvidia-smi)
+#   nvidia      per-GPU temperature, power, power limit, load and memory (nvidia-smi). After a lost card in
+#               this boot's kernel log (Xid 79 or 154) nvidia-smi is not run again until a reboot: any access
+#               to a fallen-off card can hard-reset the host. hw_gpu_lost then comes from the log.
 #   xe          per-GPU temperature, power limit, energy, fan and engine idle time (the xe driver's sysfs)
 #   hypervisor  the node's guests: running or not, and set to start at boot or not
 #   containers  the host's containers (docker): restart count, running, restarting, OOM-killed, last exit

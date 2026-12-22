@@ -34,6 +34,8 @@ Families (the metrics service's hardware rules read them):
   board:   hw_ipmi_sensor_state{sensor,kind} (0 ok, 1 non-critical, 2 critical, 3 non-recoverable),
            hw_ipmi_temperature_celsius, hw_ipmi_fan_rpm, hw_ipmi_voltage_volts, hw_ipmi_power_watts,
            hw_ipmi_sel_entries, hw_ipmi_sel_critical_events_total, hw_ipmi_sel_last_critical_info{sensor,event}
+           (nvidia: once this boot's kernel log shows a lost card, nvidia-smi is not run again until a
+           reboot; only the counts and hw_gpu_driver_errors_total are written, from the kernel log)
   gpus:    hw_gpu_temperature_celsius, hw_gpu_power_watts, hw_gpu_power_limit_watts,
            hw_gpu_energy_joules_total, hw_gpu_utilization_percent, hw_gpu_idle_residency_seconds_total{gt},
            hw_gpu_memory_{used,total}_bytes, hw_gpu_fan_percent, hw_gpu_fan_rpm  (labels gpu, bus, driver)
@@ -440,6 +442,13 @@ KERNEL_ERRORS = {
     "nvidia": r"NVRM: Xid ",
     "xe": r"xe [0-9a-f:.]+: .*(wedged|reset failed|\*ERROR\*|GuC .*(fail|timed out))",
 }
+# kernel lines that mean a card is gone or unsafe to touch: Xid 79 (fallen off the bus), Xid 154 (the
+# driver's recovery action), and the same without an Xid number. After one of them nvidia-smi is not run
+# again until the next boot: any access to a fallen-off card can hard-reset the host.
+KERNEL_LOST = r"NVRM: Xid \([^)]*\): (79|154),|fallen off the bus|GPU lost from the bus"
+LOST_ADDRESS = re.compile(r"(?:PCI:|GPU )([0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2})")
+# the unit's RuntimeDirectory: kept between runs, gone at the next boot
+STATE_DIR = "/run/homelabnext-hardware-metrics"
 # a process holding at least this much device memory is computing on the card (not merely probing it)
 PROCESS_MIN_BYTES = 64 * 1048576
 
@@ -556,13 +565,79 @@ def gpu_common(cfg, o, driver, listed, lost, pci_vendor):
         )
 
 
+def kernel_lost_lines(cfg):
+    """This boot's kernel log lines that name a lost card. Raises when the log cannot be read."""
+    argv = [
+        cfg.get("journal_cli", "journalctl"),
+        "-k",
+        "-b",
+        "-o",
+        "cat",
+        "--no-pager",
+        "--grep",
+        KERNEL_LOST,
+    ]
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise RuntimeError(f"{argv[0]}: {type(e).__name__}") from None
+    # 1 with nothing printed is "no match"; 1 with a message is a failure to read
+    if r.returncode != 0 and (r.returncode != 1 or r.stderr.strip()):
+        raise RuntimeError(f"{argv[0]}: exit {r.returncode}")
+    return [ln for ln in r.stdout.splitlines() if re.search(KERNEL_LOST, ln)]
+
+
+def lost_cards(cfg):
+    """-> how many cards were lost in this boot (0: none). Remembered in the state directory, so it
+    stays when the kernel log rotates the line away or cannot be read."""
+    state = os.path.join(cfg.get("state_dir", STATE_DIR), "gpu-lost.json")
+    known = read_or(state)
+    try:
+        lines = kernel_lost_lines(cfg)
+    except RuntimeError as e:
+        if known is None:
+            raise RuntimeError(f"kernel log unreadable, so nvidia-smi was not run: {e}") from None
+        lines = []
+    if known is None and not lines:
+        return 0
+    try:
+        seen = json.loads(known or "{}")
+        addresses, count = set(seen.get("addresses", [])), int(seen.get("count", 0))
+    except (ValueError, TypeError, AttributeError):
+        addresses, count = set(), 0  # a damaged record still means a card was lost
+    # Xid 154 is also raised for healthy neighbours: only the other lines say which card is gone
+    addresses |= {m.group(1).lower() for ln in lines if "Xid" not in ln or "): 79," in ln
+                  for m in [LOST_ADDRESS.search(ln)] if m}  # fmt: skip
+    count = max(len(addresses), count, 1)
+    try:
+        os.makedirs(os.path.dirname(state), exist_ok=True)
+        with open(state + ".tmp", "w") as f:
+            json.dump({"addresses": sorted(addresses), "count": count}, f)
+        os.replace(state + ".tmp", state)
+    except OSError as e:
+        print(f"hardware-metrics: cannot record the lost card in {state}: {e}", file=sys.stderr)
+    return count
+
+
 def collect_nvidia(cfg, o):
+    lost = lost_cards(cfg)
+    if lost:
+        # no nvidia-smi and so no per-card readings until the next boot; the PCI ids are cached by
+        # the kernel, reading them does not touch a card
+        print(
+            "hardware-metrics: a GPU was lost in this boot: nvidia-smi is not run", file=sys.stderr
+        )
+        gpu_common(cfg, o, "nvidia", max(pci_gpus(cfg, "0x10de")[0] - lost, 0), lost, "0x10de")
+        return
     smi = cfg.get("nvidia_smi_cli", "nvidia-smi")
     gpus, lost = parse_nvidia(
         run([smi, f"--query-gpu={NV_FIELDS}", "--format=csv,noheader,nounits"], tolerant=True)
     )
     if not gpus and not lost:
         raise RuntimeError("no GPU listed")
+    # the query may itself be the access that made the driver log the loss: look again before a second one
+    logged = lost_cards(cfg)
+    lost = max(lost, logged)
     apps = (
         parse_compute_apps(
             run(
@@ -574,8 +649,8 @@ def collect_nvidia(cfg, o):
                 tolerant=True,
             )
         )
-        if gpus
-        else {}
+        if gpus and not lost
+        else None
     )
     for g in gpus:
         lb = {"gpu": g["index"], "bus": g["bus"], "driver": "nvidia"}
@@ -588,6 +663,8 @@ def collect_nvidia(cfg, o):
         if g["mtotal"] is not None:
             o.add("hw_gpu_memory_total_bytes", g["mtotal"] * 1048576, lb, "GPU memory total")
         o.add("hw_gpu_fan_percent", g["fan"], lb, "GPU fan duty, percent")
+        if apps is None:
+            continue  # not asked: a card is lost
         n, b = apps.get(g["bus"], (0, 0))
         o.add(
             "hw_gpu_compute_processes",
