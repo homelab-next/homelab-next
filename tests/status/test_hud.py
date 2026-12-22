@@ -364,6 +364,38 @@ def test_what_opens_the_approvals_page_says_how_many_requests_wait(
     assert "waiting for a decision" not in json.dumps(lab.doc())
 
 
+def test_a_count_with_a_part_that_is_not_counted_is_partly_connected(lab):
+    lab.views["hud"]["sections"]["decisions"] = {"page": "approvals", "missing": ["other queues"]}
+    lab.site.waiting = lambda: 0
+    chip = section(lab.root(), "Decisions waiting")
+    assert "◐ PARTLY CONNECTED" in chip and "● OK" not in chip
+    assert "No request is waiting for a decision. Not counted here yet: other queues." in chip
+
+
+def test_a_partly_connected_station_says_so_without_a_hover_text(lab):
+    lab.views["hud"]["lines"] = [
+        {"id": "work", "title": "Work", "stations": [
+            {"title": "Checks", "select": {"sources": ["invariants"]}, "missing": ["the rest"]}]}
+    ]  # fmt: skip
+    lab.rec("invariants", d("N-01", "ok", "holds"), d("N-02", "ok", "holds"))
+    dot = r'<span class="dot ([a-z]+)">([^<]*)</span><b>Checks</b><span>([^<]*)</span>'
+    assert re.search(dot, lab.root()).groups() == ("unknown", "", "2 of 2 OK, partly connected")
+    lab.rec("invariants", d("N-01", "fail", "no"), d("N-02", "ok", "holds"))
+    assert re.search(dot, lab.root()).groups() == ("fail", "!", "1 of 2 need attention")
+
+
+def test_the_middle_never_says_nothing_needs_you_while_requests_wait(lab):
+    lab.views["hud"]["sections"]["decisions"] = {"page": "approvals"}
+    for source in lab.specs:
+        lab.rec(source.id, d("x", "ok", "fine"))
+    lab.site.waiting = lambda: 0
+    assert "Nothing needs you right now." in lab.root()
+    lab.site.waiting = lambda: 2
+    page = lab.root()
+    assert "Nothing needs you right now." not in page
+    assert "Nothing is wrong right now. 2 requests are waiting for a decision." in page
+
+
 def test_without_an_approvals_page_nothing_claims_a_count(lab):
     lab.views["hud"]["sections"]["decisions"] = {"page": "approvals"}
     lab.site.waiting = lambda: 3

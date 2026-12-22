@@ -225,7 +225,7 @@ def test_group_sentences_follow_the_table():
         "Not connected yet: a, b.", "not connected yet"
     )  # fmt: skip
     kw["missing"] = ("open cases",)
-    assert W.group_words([ok, ok], [], **kw)[0].endswith("; open cases: not connected yet.")
+    assert W.group_words([ok, ok], [], **kw)[0].endswith(". Not counted here yet: open cases.")
     assert W.unmapped_words() == ("Not connected yet.", "not connected yet")
     assert W.unmapped_words("a feed.")[0] == "Not connected yet: a feed."
 

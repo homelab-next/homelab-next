@@ -551,7 +551,7 @@ def group_words(
     ``silent``: ``(source's name, last read)`` of every selected source it cannot read, as in
     :func:`silence_words`.
     ``empty``: what an answer with no readings means, when the lab's words say it."""
-    tail = f". Not counted here yet: {', '.join(missing)}" if missing else ""
+    tail = missing_tail(missing)
     bad = [r for r in readings if r.state != "ok"]
     n = len(readings)
     if silent:
@@ -584,6 +584,11 @@ def group_words(
         top = max(ranked, key=lambda r: (r.ratio or 0.0, r.name))
         s += f". Closest to its limit: {line_of(top)}"
     return s + tail + ".", f"{n} of {n} OK"
+
+
+def missing_tail(missing: Sequence[str]) -> str:
+    """The end of a sentence that names the declared parts nothing reads yet; "" for none."""
+    return f". Not counted here yet: {', '.join(missing)}" if missing else ""
 
 
 def waiting_words(count: int | None) -> tuple[str, str, str]:

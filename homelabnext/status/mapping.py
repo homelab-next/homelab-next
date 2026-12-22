@@ -302,16 +302,22 @@ def apply_declarative(payload: Any, mapping: Mapping[str, Any], fallback_item: s
 _INV_STATES = {"pass": "ok", "fail": "fail", "error": "unknown", "skip": "unknown"}
 
 
-#: what the lab probe (``hnx-lab-probe``) prints for a measurement, and for the answers that pass
+#: what the lab probe (``hnx-lab-probe``) prints for a measurement, and every way it says that a
+#: part is fine (a test reads them from the probe)
 _MEASURED = re.compile(
     r" = (-?[0-9.]+(?:e[+-]?[0-9]+)?) \(want (eq|min|max) (-?[0-9.]+(?:e[+-]?[0-9]+)?)\)$", re.I
 )
-_ANSWERED = re.compile(r": (?:connected|HTTP [0-9]{3})$")
+_FINE = re.compile(
+    r"(?:: connected|: HTTP [0-9]{3}|: \S+ [A-Z]+ -> \S+|: in progress, started [0-9]+ s ago"
+    r"|: succeeded [0-9]+ s ago|last post succeeded [0-9]+ s ago|: last write [0-9]+ s ago"
+    r"|canary \S+ published to \S+ and read back|: no current snapshot \(nothing to collect\)"
+    r"|: \.stats present for snapshot \S+)$"
+)
 
 
 def _holds(line: str) -> bool:
     """Whether a line of evidence says by itself that its part of the check is fine."""
-    if _ANSWERED.search(line):
+    if _FINE.search(line):
         return True
     m = _MEASURED.search(line)
     if m is None:
@@ -326,12 +332,14 @@ def _holds(line: str) -> bool:
 def deciding_line(evidence: str, status: str) -> str:
     """The line of a result's evidence that explains its verdict: the first one, but for a failed
     check the first that does not hold.  A check of several parts prints one line each and stops
-    at the part that fails; the parts before it are fine and would explain nothing."""
+    at the part that fails; the parts before it are fine and would explain nothing.  When every
+    line reads as fine, the last is the nearest to the failure."""
     lines = [x.strip() for x in evidence.splitlines() if x.strip()]
     if status == "fail":
         for line in lines:
             if not _holds(line):
                 return line
+        return lines[-1] if lines else ""
     return lines[0] if lines else ""
 
 

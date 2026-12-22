@@ -4,6 +4,7 @@ against the repository's own example data."""
 
 from __future__ import annotations
 
+import ast
 import json
 
 import pytest
@@ -11,7 +12,7 @@ from status_helpers import ROOT, T0, spec
 
 from homelabnext.status import CollectContext, MappingError, apply_mapping, select_pairs
 from homelabnext.status.collectors import COLLECTORS, CollectError
-from homelabnext.status.mapping import deciding_line
+from homelabnext.status.mapping import _holds, deciding_line
 from homelabnext.status.model import parse_iso
 
 ALERTS = {
@@ -119,7 +120,12 @@ def test_invariants_results_builtin_on_the_example_register():
          "job: never ran"),
         ("fail", "[exit 1] https://node-a.example/x: HTTP 500, wanted [200]\nmore",
          "[exit 1] https://node-a.example/x: HTTP 500, wanted [200]"),
-        # nothing in it says why: the first line, as before
+        ("fail", "[exit 1] last post succeeded 3 s ago\nstorm self-test failed", "storm self-test failed"),
+        ("fail", "[exit 1] node-a.example: www.example.com A -> node-b\njob: last run failure (exit 1)",
+         "job: last run failure (exit 1)"),
+        # every line reads as fine: the last one is the nearest to the failure
+        ("fail", "[exit 1] a = 1 (want min 1)\nb = 0 (want eq 0)", "b = 0 (want eq 0)"),
+        # nothing more in it than one line
         ("fail", "[exit 1] a = 1 (want min 1)", "[exit 1] a = 1 (want min 1)"),
         ("fail", "[exit 1] a = 1.2.3 (want eq 0)\nmore", "[exit 1] a = 1.2.3 (want eq 0)"),
         ("fail", "", ""),
@@ -130,6 +136,29 @@ def test_invariants_results_builtin_on_the_example_register():
 )  # fmt: skip
 def test_a_failed_check_is_explained_by_the_line_that_does_not_hold(status, evidence, said):
     assert deciding_line(evidence, status) == said
+
+
+@pytest.mark.static
+def test_every_way_the_lab_probe_says_fine_or_failed_is_told_apart():
+    """The sentences of ``hnx-lab-probe``, read from its source: a new one must be known here."""
+    probe = ROOT / "modules/lab-checks/roles/lab_checks/files/hnx-lab-probe"
+    said = {"PASS": [], "FAIL": []}
+    for call in ast.walk(ast.parse(probe.read_text(encoding="utf-8"))):
+        if not (isinstance(call, ast.Call) and getattr(call.func, "id", "") == "_out"):
+            continue
+        verdict, text = call.args[0], call.args[1]
+        if isinstance(verdict, ast.Name) and verdict.id in said:
+            parts = text.values if isinstance(text, ast.JoinedStr) else [text]
+            said[verdict.id].append(
+                "".join(str(p.value) if isinstance(p, ast.Constant) else "7" for p in parts)
+            )
+    fine = [
+        line.replace(": 7 7 -> 7", ": 7 A -> 7").replace("HTTP 7", "HTTP 200")
+        for line in said["PASS"]
+    ]
+    assert len(fine) >= 9 and len(said["FAIL"]) >= 9
+    assert [line for line in fine if not _holds(line)] == []
+    assert [line for line in said["FAIL"] if _holds(line)] == []
 
 
 @pytest.mark.static

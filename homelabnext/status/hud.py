@@ -378,7 +378,10 @@ def make_group(
     Approvals page, for one that opens it and selects no source."""
     if select is None and waiting is not None:
         state, sentence, short = waiting
-        return Group(gid, title, True, state, sentence, short, href, connected=True)
+        sentence = sentence.rstrip(".") + W.missing_tail(missing) + "."
+        return Group(
+            gid, title, True, state, sentence, short, href, connected=True, partly=bool(missing)
+        )
     if select is None:
         sentence, short = W.unmapped_words(needs)
         return Group(gid, title, False, "unknown", sentence, short, href, feed=needs or feed)
@@ -850,9 +853,13 @@ class HudSite:
         control = "".join(self._cpc(g) for g in cards) or (
             '<p class="calm">No page of this hub is a card yet.</p>'
         )
+        calm = "Nothing needs you right now."
+        for g in sections:
+            if g.id == "decisions" and g.state == "warn":  # it is on this page: no "nothing" here
+                calm = f"Nothing is wrong right now. {g.sentence}"
         centre = (
             f"<h3>Needs you now ({len(now_items)})</h3>"
-            + self._lane(ctx, now_items, NOW_CAP, "now", "Nothing needs you right now.")
+            + self._lane(ctx, now_items, NOW_CAP, "now", calm)
             + "<h3>What is running now</h3>"
             + self._running(ctx, lines)
         )
@@ -981,11 +988,14 @@ class HudSite:
         return f'<div class="hcard">{body}</div>'
 
     def _station(self, g: Group) -> str:
-        s = W.clean_state(g.state)
+        s = g.colour
         mark = "!" if s == "fail" else ("?" if s in ("unknown", "stale") else "")
+        short = g.short
+        if g.partly and g.state == "ok":  # no tag here, and a phone shows no hover text
+            mark, short = "", f"{g.short}, partly connected"
         return (
             f'<a class="stn" href="{esc(g.href)}" title="{esc(g.sentence)}">'
-            f'<span class="dot {s}">{mark}</span><b>{esc(g.title)}</b><span>{esc(g.short)}</span></a>'
+            f'<span class="dot {s}">{mark}</span><b>{esc(g.title)}</b><span>{esc(short)}</span></a>'
         )
 
     # -- the named view ---------------------------------------------------
