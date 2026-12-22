@@ -233,6 +233,71 @@ def test_only_http_is_served_no_icp_htcp_ftp_or_peer(tmp_path):
     assert deny < min(i for i, ln in enumerate(lines) if ln.startswith("http_access allow"))
 
 
+# ----------------------------------------------------------------------------- plain http only
+
+#: a client held to plain http beside one that may still use CONNECT
+PLAIN = [
+    {"name": "beta", "address": B, "domains": ["registry.example.net"]},
+    {"name": "alpha", "address": A, "domains": ["deb.example.com"], "plain_http_only": True},
+]
+_PLAIN_DENIES = [
+    "http_access deny client-alpha-src update_relay_connect",
+    "http_access deny client-alpha-src !update_relay_get_head",
+    "http_access deny client-alpha-src update_relay_long_url",
+    "http_access deny client-alpha-src update_relay_has_body",
+    "http_access deny client-alpha-src update_relay_chunked",
+]
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_a_plain_http_client_is_denied_before_any_allow_and_its_neighbour_keeps_connect(tmp_path):
+    assert _render(tmp_path, PLAIN).returncode == 0
+    lines = _lines((tmp_path / "squid.conf").read_text())
+    rules = [ln for ln in lines if ln.startswith("http_access")]
+    first_allow = min(i for i, ln in enumerate(rules) if " allow " in ln)
+    assert rules[first_allow - len(_PLAIN_DENIES) : first_allow] == _PLAIN_DENIES
+    assert not [ln for ln in rules if "deny client-beta" in ln]
+    assert "http_access allow client-beta-src client-beta-dst" in rules
+    assert "acl update_relay_get_head method GET HEAD" in lines
+    assert "acl update_relay_has_body req_header Content-Length ^0*[1-9]" in lines
+    assert "acl update_relay_chunked req_header Transfer-Encoding ." in lines
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize("flag", [{}, {"plain_http_only": False}], ids=["absent", "false"])
+def test_without_the_switch_the_file_is_as_before(tmp_path, flag):
+    assert _render(tmp_path, [{**c, **flag} for c in CLIENTS]).returncode == 0
+    conf = (tmp_path / "squid.conf").read_text()
+    for name in ("update_relay_get_head", "update_relay_long_url", "update_relay_has_body"):
+        assert name not in conf, name
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_the_url_limit_is_one_character_past_the_setting(tmp_path):
+    assert _render(tmp_path, PLAIN, update_relay_plain_url_max=100).returncode == 0
+    lines = _lines((tmp_path / "squid.conf").read_text())
+    (acl,) = [ln for ln in lines if ln.startswith("acl update_relay_long_url")]
+    assert acl == "acl update_relay_long_url url_regex ^.{101}"
+    pattern = re.compile(acl.split()[-1])
+    assert pattern.match("x" * 101) and not pattern.match("x" * 100)
+    assert DEFAULTS["update_relay_plain_url_max"] == 512
+    assert SPEC["main"]["options"]["update_relay_plain_url_max"]["default"] == 512
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize("flag", ["yes", "false", 1, None], ids=["yes", "text false", "one", "null"])
+def test_the_switch_must_be_a_boolean(tmp_path, flag):
+    out = _render(tmp_path, [{**PLAIN[1], "plain_http_only": flag}])
+    assert out.returncode != 0 and not (tmp_path / "squid.conf").exists()
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize("limit", [63, 4097, "512", True])
+def test_the_url_limit_must_be_a_number_in_range(tmp_path, limit):
+    out = _render(tmp_path, PLAIN, update_relay_plain_url_max=limit)
+    assert out.returncode != 0 and not (tmp_path / "squid.conf").exists()
+
+
 # ----------------------------------------------------------------------------- refusals
 
 _BAD_DOMAINS = {
