@@ -147,8 +147,19 @@ def test_main_renders_one_narrow_container_with_no_secret_in_any_file(tmp_path):
         body = p.read_text(errors="ignore")
         assert not [s for s in secrets if s in body], p
     assert not (tmp_path / "app" / "secrets").exists()
-    assert oct((tmp_path / "data" / "data").stat().st_mode & 0o777) == "0o750"
+    assert oct((tmp_path / "data" / "data").stat().st_mode & 0o777) == "0o770"
     assert oct((tmp_path / "data" / "export").stat().st_mode & 0o777) == "0o700"
+    again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+
+
+def test_a_converge_after_the_entrypoint_fixed_the_permissions_is_no_change(tmp_path):
+    v = dv(tmp_path)
+    r = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    data = tmp_path / "data" / "data"
+    # what the image's cli/access-permissions.sh does to it at every container start: g+rX, g+w
+    data.chmod(data.stat().st_mode | 0o070)
     again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
 
