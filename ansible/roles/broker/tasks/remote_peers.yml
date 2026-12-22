@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The remote peers (defaults: broker_remote_peers): a peer on another host reaches the broker's
 # Unix socket through `ssh <user>@<this host>` as a login whose key and whose sshd Match block let
-# it run one command, `socat STDIO UNIX-CONNECT:<socket>`, and nothing else. The account and key are
+# it run one command, `socat -t <wait> STDIO UNIX-CONNECT:<socket>`, and nothing else. The account and key are
 # written first; the sshd drop-in is tested (sshd -t on the drop-in before it replaces the live file,
 # and on the whole configuration after) and sshd is RELOADED, never restarted (open sessions stay up).
 #
@@ -54,7 +54,7 @@
 - name: Each remote peer's one key, able to run the socket relay and nothing else
   ansible.builtin.copy:
     dest: "{{ broker_remote_home }}/{{ item.user }}/.ssh/authorized_keys"
-    content: "restrict,from=\"{{ item['from'] | join(',') }}\",command=\"{{ broker_remote_socat }} STDIO UNIX-CONNECT:{{ broker_socket }}\" {{ item.pubkey }}\n"
+    content: "restrict,from=\"{{ item['from'] | join(',') }}\",command=\"{{ broker_remote_socat }} -t {{ broker_remote_relay_wait_s }} STDIO UNIX-CONNECT:{{ broker_socket }}\" {{ item.pubkey }}\n"
     owner: root
     group: root
     mode: "0644"

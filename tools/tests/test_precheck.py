@@ -128,7 +128,9 @@ def test_ci_starts_precheck_at_once_and_only_the_aggregate_checks_wait_for_it():
     jobs = yaml.safe_load(CI.read_text())["jobs"]
     runs = [s.get("run", "") for s in jobs["precheck"]["steps"]]
     assert "make precheck PY=python" in runs
-    assert "needs" not in jobs["precheck"] and "if" not in jobs["precheck"]
+    # the lane job takes seconds; the one condition skips a push the merge queue already ran green
+    assert jobs["precheck"]["needs"] == "lane"
+    assert jobs["precheck"]["if"] == "${{ !cancelled() && needs.lane.outputs.proven != 'true' }}"
     assert "continue-on-error" not in jobs["precheck"]
 
     def needs(name):
@@ -138,7 +140,7 @@ def test_ci_starts_precheck_at_once_and_only_the_aggregate_checks_wait_for_it():
     assert sorted(n for n in jobs if "precheck" in needs(n)) == ["go-ok", "test-ok"]
     for name in ("go-ok", "test-ok"):
         step = jobs[name]["steps"][-1]
-        assert jobs[name]["if"] == "always()", name
+        assert jobs[name]["if"] == "always() && needs.lane.outputs.proven != 'true'", name
         assert step["env"]["PRECHECK"] == "${{ needs.precheck.result }}", name
         assert step["run"].count('[ "$PRECHECK" = success ] && ') == 2, name  # lane and not
     for gone in ("lint", "schemas", "trusted-gates", "invariants", "register-ids", "hygiene"):

@@ -9,6 +9,7 @@ Measured 2026-12-21 (runs since 10:00Z, the repository's hosted jobs, from each 
 * Hosted jobs running at once: at most 195 (14:39Z); while a queue stood, half the time 163 or fewer and 90% of the time 190 or fewer. Not the 500 the Enterprise plan lists (docs.github.com, Actions limits). Where the cap sits (the account's plan, an org setting, a support-raised limit) is not readable with a repository token: ask in the organization's billing and Actions settings, or GitHub Support, which raises job concurrency on request.
 * A hosted job waited 8 s (median), 325 s (90th percentile), 570 s (99th); the queue was empty 59% of the time and over 50 jobs deep 22% of it.
 * A full run at 96 shards is 167 hosted jobs and about 700 job-minutes; at 48 shards 119 jobs and about 535. Each extra shard costs about 3.5 job-minutes of setup and collection, so shards beyond what the cap can run at once only add work.
+* Since 2026-12-22 a push to `main` whose commits the merge queue all ran green is not a second full run: it runs the lane job and the five jobs that save caches (`ci.yml`, the comment above `jobs:`).
 
 The budget is the repository variable `HNX_TEST_SHARDS` (default 48, a number from 1 to 256; anything else is 48). `ci.yml`'s lane job lists the matrix from it and `tools/pr_guard.py` waits for exactly that many `test (3.13, n/N)` checks, so it changes without a pull request (a run in flight keeps its own count; change it between runs). Fewer shards: shorter queue, longer shards. More: the other way round.
 

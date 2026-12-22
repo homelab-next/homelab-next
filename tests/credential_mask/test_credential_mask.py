@@ -22,6 +22,17 @@ def test_vector(case):
     assert (got, count) == ("".join(case["want"]), case["count"])
 
 
+@pytest.mark.parametrize(
+    "case",
+    [c for c in CASES if c["name"].endswith(("-in-json", "-tool-argument"))],
+    ids=lambda c: c["name"],
+)
+def test_masked_json_still_parses(case):
+    text = "".join(case["input"])
+    json.loads(text)
+    json.loads(cm.mask_text(text)[0])
+
+
 def test_vectors_cover_both_kinds():
     assert sum(1 for c in CASES if c["count"]) >= 15
     assert sum(1 for c in CASES if not c["count"]) >= 8

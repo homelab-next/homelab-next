@@ -98,7 +98,27 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   `secret`, `api_key`, `token`, `access_key`, `private_key` or `authorization` (JSON, YAML,
   `key=value`, HTTP headers), secrets recognisable by shape (JWTs, private key blocks, AWS access key
   ids, GitHub, Slack and provider keys, bearer tokens) and the password in `scheme://user:pass@host`
-  become `[redacted credential]`; keys and structure stay. There is no switch. A masked request is
+  become `[redacted credential]`; keys and structure stay. So that a pasted sudo or audit log
+  line does not carry a rollout task's `environment:`, the assignments after Ansible's `BECOME-SUCCESS-`
+  marker are masked as one value, a hex run that holds the marker is masked whole, and the value of a
+  shell assignment (`NAME=value`; the name in upper case, ending in `PW`, `PWD`, `_KEY`, `_SPEC` or
+  `_LOGINS`) is masked too. What that last rule leaves as it is:
+  - the names `PWD` and `OLDPWD`, names in lower or mixed case, and a name after any character but
+    a space, newline, `;`, a quote, `=`, `(`, a backtick or an escaped `\n`, `\r`, `\t`;
+  - an empty value, one that starts with `{{` in any quoting, and the words the list keeps for every
+    pattern (`keep_values`: `true`, `false`, `null`, `none`, `nil`, `undefined`, `required`,
+    `optional`, `string`, `bearer`, `basic`, `digest`, `negotiate`, `token`, `password`, `secret`,
+    `redacted`, `example`, `...`);
+  - a value in double quotes that starts with `$`, a quote, a space, `,`, `)`, `]`, `}`, a `{name}`
+    or a backslash (but `\$`, `\\` and a backslash-backtick are masked);
+  - a value without quotes that starts with `$`, a quote, a backslash, a backtick, `;`, `&`, `|`,
+    `<`, `>`, `(`, `)`, `[`, `]`, `{` or `}`; and past its first character, everything from a space,
+    a quote, a backslash, `;`, `&`, `|`, `<`, `>`, `(` or `)` on;
+  - a value over several lines, and one in plain `'…'` or `"…"` whose closing quote is missing (cut
+    in the `\'` or `'"'"'` form of a logged command it is masked);
+  - a value that already holds `[redacted credential]`, left by an earlier pattern.
+  Not covered either: the values without such a name on a `(command continued)` line, and hex split
+  into several runs. There is no switch. A masked request is
   logged as `credentials masked` with the request id, the caller's alias and the **count** only, never
   a value. Replies are not masked. The Python reference is `homelabnext/credential_mask.py`, which
   reads a byte-identical copy of the list (`homelabnext/credential_patterns.json`); both test suites
@@ -355,8 +375,8 @@ usage record apply, and the usage record is a `chat` call under the caller's key
 ## Conformance in CI
 
 CI's `gateway-conformance` job (`.github/workflows/ci.yml`, ADR-0038 decision 7 as ADR-0026
-amends it) runs the `inference` suite against this binary on every pull request and every push to
-`main`, and `go-ok` (the Go modules' one stable check) passes only when it passed. Its steps are
+amends it) runs the `inference` suite against this binary on every pull request and in the merge
+queue (and on a push to `main` the queue did not run green), and `go-ok` (the Go modules' one stable check) passes only when it passed. Its steps are
 [`tools/gateway_conformance.sh`](../tools/gateway_conformance.sh):
 
 1. build `orchestrator/cmd/gateway` with the Go version `orchestrator/go.mod` names
