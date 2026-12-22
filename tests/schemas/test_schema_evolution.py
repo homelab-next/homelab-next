@@ -47,6 +47,7 @@ DRAFTS = {
     "codemode/execution_result.schema.json",
     "codemode/token.schema.json",
     "codemode/journal_step.schema.json",
+    "status/brief.schema.json",  # PRJ-074: the daily brief document, draft until it has run for real
 }
 
 
