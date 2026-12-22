@@ -738,7 +738,7 @@ mapping:
 Entries with the same `item` then are one reading in the worst state among them. Its words, facts, first
 and last time and count come only from the entries in that state, so a red line never shows the words of
 one that is fine; the newest speaks (without times the first the product lists), and machines or accounts
-that differ are all named. Titles that differ but make the same id stay two readings. A time that cannot
+that differ are all named. Titles that differ but make the same id are both named. A time that cannot
 be read is left out, never guessed, and an event that brings no facts says "no details delivered". Only
 declarative selectors deliver details; a built-in mapper ignores them. Details can name people and machines, so the hub keeps
 them beside the observation and never in the status document: no public page, export or `status.json`

@@ -317,11 +317,12 @@ def _is_json(text: str) -> bool:
 
 def _found(raw: str, limit: float) -> str:
     """A measured number, rounded for reading; as it was written when the rounded one would stand
-    on another side of the limit than the real one."""
+    on another side of the limit (or of nothing) than the real one."""
     value = float(raw)
-    rounded = round(value) if value.is_integer() or abs(value) >= 100 else round(value, 2)
-    same_side = (rounded > limit, rounded < limit) == (value > limit, value < limit)
-    return str(rounded) if same_side else raw
+    rounded = round(value, 0 if abs(value) >= 100 else 2)
+    if any((rounded > x, rounded < x) != (value > x, value < x) for x in (limit, 0.0)):
+        return raw
+    return str(int(rounded)) if rounded.is_integer() else str(rounded)
 
 
 def _plain_check(text: str) -> str:

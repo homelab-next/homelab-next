@@ -62,7 +62,6 @@ source's error, exactly like a timeout, so one malformed source never touches an
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
@@ -211,7 +210,7 @@ def age_text(seconds: float) -> str:
 DETAIL_TIMES = ("first", "last")
 DETAIL_FACTS = ("host", "address", "account", "process", "domain", "rule", "level", "ref", "id")
 #: facts that differ between the entries of one reading are all named; the rest are the newest's
-_JOINED = ("host", "address", "account", "process", "domain", "rule")
+_JOINED = ("title", "host", "address", "account", "process", "domain", "rule")
 _WORSE = {"ok": 0, "unknown": 1, "warn": 2, "fail": 3}
 
 
@@ -228,11 +227,12 @@ def _details(entry: Any, wanted: Mapping[str, Any], key: str) -> dict[str, Any]:
             if name in DETAIL_TIMES:
                 try:
                     at = parse_iso(str(raw))
+                    said = iso(at)
                 except (ValueError, OverflowError):
                     continue
                 if at <= 0:  # the year 1 or the epoch: a product's way to say "no time"
                     continue
-                out[name] = iso(at)
+                out[name] = said
             elif name == "count":
                 if isinstance(raw, bool) or not re.fullmatch(r"[0-9]{1,9}", str(raw)):
                     continue
@@ -249,26 +249,13 @@ def _named(name: Any, details: dict[str, Any]) -> dict[str, Any]:
     return {"title": title, **details} if title else details
 
 
-def _told_apart(drafts: list[Draft]) -> list[Draft]:
-    """Two titles that make the same id are two readings: each gets its title's digest."""
-    titles: dict[str, set[str]] = {}
-    for d in drafts:
-        titles.setdefault(d.item, set()).add(str((d.details or {}).get("title") or ""))
-    out = []
-    for d in drafts:
-        if len(titles[d.item]) > 1:
-            title = str((d.details or {}).get("title") or "")
-            digest = hashlib.sha256(title.encode()).hexdigest()[:8]
-            d = replace(d, item=f"{d.item[:119]}-{digest}")
-        out.append(d)
-    return out
-
-
 def _merged(drafts: list[Draft]) -> Draft:
     """Several entries of one item as one reading: the worst state and, of the entries in that
     state only, the newest one's words, the first and last time, and how often it happened (a red
     line never carries the words or the link of an entry that is fine).  Without times the entry
-    the product lists first stands for the newest."""
+    the product lists first stands for the newest.  Titles that differ and still make the same id
+    are both named: the id must not depend on what else is listed, or a reading would seem to
+    recover and come back."""
     worst = max(_WORSE[d.state] for d in drafts)
     drafts = [d for d in drafts if _WORSE[d.state] == worst]
     every = [d.details or {} for d in drafts]
@@ -281,7 +268,7 @@ def _merged(drafts: list[Draft]) -> Draft:
         details.update(first=min(times), last=max(times))
     for fact in _JOINED:
         if values := sorted({str(e[fact]) for e in every if e.get(fact)}):
-            details[fact] = clean_summary(", ".join(values))
+            details[fact] = clean_summary((" / " if fact == "title" else ", ").join(values))
     return replace(newest, details=details)
 
 
@@ -303,7 +290,7 @@ def apply_declarative(payload: Any, mapping: Mapping[str, Any], fallback_item: s
     if not wanted:
         return out
     same: dict[str, list[Draft]] = {}
-    for d in _told_apart(out):
+    for d in out:
         same.setdefault(d.item, []).append(d)
     return [_merged(ds) if len(ds) > 1 else ds[0] for ds in same.values()]
 
