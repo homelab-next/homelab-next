@@ -19,7 +19,7 @@ argument_specs:
       agent_facts_guests_dir: {type: str, default: "", description: "Repository directory of the guest records (ends with /)."}
       agent_facts_guest_nodes: {type: list, elements: str, default: [], description: "Nodes whose guests are counted; empty counts every node."}
       agent_facts_board_file: {type: str, default: "", description: Repository path of the kanban register; board_summary needs it.}
-      agent_facts_names_file: {type: str, default: "", description: "Repository path of the agent renames and short names (YAML)."}
+      agent_facts_names_file: {type: str, default: "", description: "Repository path of the agents' short names and replaced names (YAML)."}
       agent_facts_controller_url: {type: str, default: "", description: The job controller's base URL.}
       agent_facts_read_cred: {type: str, default: "secret:agent-facts/read-token", description: The read-scope token by name.}
       agent_facts_callers: {type: list, elements: dict, default: [], description: "[{user, agent, tools}]: who may call which tool."}

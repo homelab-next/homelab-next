@@ -30,7 +30,7 @@ Settings (YAML, :func:`load_settings`): ``listen_host``, ``listen_port``, ``path
 ``guests_dir``, ``guest_nodes`` (empty: every node), ``controller_url``, ``token_file``,
 ``citation_skip_dirs`` and ``callers`` (``{user, agent, tools}``). Optional repository files:
 ``board_file`` (the kanban register ``board_summary`` reads) and ``names_file``
-(``renamed: {old: new}`` and ``aliases: {short: full}``, agent names the scorecard counts as one).
+(``aliases: {short: full}``, and ``replaced: [name]``, earlier agents whose verdicts count for nobody).
 """
 
 from __future__ import annotations
@@ -412,20 +412,19 @@ class Facts:
             raise ToolError(f"{path} is not a mapping")
         return doc
 
-    def _names_map(self, commit: str) -> dict[str, str]:
-        """``{a name in a note: the agent it counts as}``; empty without ``names_file``."""
+    def _agent_names(self, commit: str) -> tuple[dict[str, str], set[str]]:
+        """``names_file``'s aliases and replaced names; both empty without one."""
         if not self.s.names_file:
-            return {}
+            return {}, set()
         doc = self._yaml_file(commit, self.s.names_file)
-        out: dict[str, str] = {}
-        for key in ("aliases", "renamed"):
-            part = doc.get(key) or {}
-            if not isinstance(part, dict) or not all(
-                isinstance(k, str) and isinstance(v, str) for k, v in part.items()
-            ):
-                raise ToolError(f"{self.s.names_file}: {key} maps a name to a name")
-            out.update(part)
-        return out
+        aliases, replaced = doc.get("aliases") or {}, doc.get("replaced") or []
+        if not isinstance(aliases, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in aliases.items()
+        ):
+            raise ToolError(f"{self.s.names_file}: aliases maps a name to a name")
+        if not isinstance(replaced, list) or not all(isinstance(n, str) for n in replaced):
+            raise ToolError(f"{self.s.names_file}: replaced is a list of names")
+        return aliases, set(replaced)
 
     def _profiles(self, commit: str) -> list[str]:
         keys = []
@@ -604,14 +603,15 @@ class Facts:
         for entry in self._schedule(commit):
             modes[entry["agent_key"]].append(bool(entry.get("shadow")))
         roster = sorted(set(self._profiles(commit)) | set(modes))
-        same = {k: v for k, v in self._names_map(commit).items() if v in roster}
+        aliases, replaced = self._agent_names(commit)
+        same = {k: v for k, v in aliases.items() if v in roster}
         # the name after the date, longest first: a slug may mention other agents
         names = [
             (a, re.compile(rf"\d{{4}}-\d\d-\d\d-(?:\d{{4}}-)?{re.escape(a)}(?![a-z0-9])"))
-            for a in sorted(set(roster) | set(same), key=len, reverse=True)
+            for a in sorted(set(roster) | set(same) | replaced, key=len, reverse=True)
         ]
         tally: dict[str, Counter[str]] = defaultdict(Counter)
-        unmatched = no_verdict = excluded = unread = 0
+        unmatched = no_verdict = excluded = unread = superseded = 0
         missing = []
         snap = self._snapshot()
         try:
@@ -639,13 +639,12 @@ class Facts:
                 author = ""
                 if subject in proposals:
                     author = (self._front(snap, proposals[subject]) or {}).get("agent", "")
-                if author:
-                    agent = same.get(author, author)
-                    agent = agent if agent in roster else None
-                else:
-                    agent = next((a for a, rx in names if rx.match(subject)), None)
-                    agent = same.get(agent, agent) if agent else None
-                if agent is None:
+                agent = author or next((a for a, rx in names if rx.match(subject)), None)
+                if agent in replaced:
+                    superseded += 1
+                    continue
+                agent = same.get(agent, agent) if agent else None
+                if agent not in roster:
                     unmatched += 1
                     continue
                 tally[agent][verdict] += 1
@@ -688,6 +687,7 @@ class Facts:
                 "no_known_agent": unmatched,
                 "no_known_verdict": no_verdict,
                 "before_since": excluded,
+                "replaced_agent": superseded,
             },
         }
 

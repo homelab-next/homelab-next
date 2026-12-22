@@ -17,7 +17,7 @@ agent_facts_profiles_dir: ""
 agent_facts_schedule_file: ""
 agent_facts_guests_dir: ""
 agent_facts_guest_nodes: []
-# optional repository files: the kanban register (needed by board_summary) and {renamed: {old: new}, aliases: {short: full}}
+# optional repository files: the kanban register (needed by board_summary) and {aliases: {short: full}, replaced: [name]}
 agent_facts_board_file: ""
 agent_facts_names_file: ""
 agent_facts_controller_url: ""

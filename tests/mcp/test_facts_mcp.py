@@ -267,7 +267,12 @@ def test_scorecard(facts, snap):
     assert rows["area-lead"]["judgement"] == "too few"
     assert rows["area-lead"]["tier"] == "shadow" and rows["lead"]["tier"] == "real"
     assert rows["sweeper"]["judgement"] == "no adjudications"
-    assert got["not_scored"] == {"no_known_agent": 1, "no_known_verdict": 1, "before_since": 0}
+    assert got["not_scored"] == {
+        "no_known_agent": 1,
+        "no_known_verdict": 1,
+        "before_since": 0,
+        "replaced_agent": 0,
+    }
     again = facts.proposal_scorecard({"min_sample": 3})
     assert {r["agent"]: r["judgement"] for r in again["agents"]}["area-lead"] == "flag"
     later = facts.proposal_scorecard({"since": "2027-01-10"})
@@ -475,14 +480,18 @@ def test_board_summary_without_a_board_is_not_measured(tmp_path, doc):
         built(tmp_path, bad)
 
 
-def test_a_renamed_agent_keeps_its_verdicts(tmp_path, doc, snap):
+def test_names_file_counts_aliases_and_drops_replaced_agents(tmp_path, doc, snap):
     adj = snap / "agents/findings/adjudication"
-    (adj / "v.md").write_text(note({"verdict": "CONTRADICTED", "proposal": "p.md"}))
-    (snap / "human/completed/p.md").write_text(note({"agent": "leader-old"}))
-    committed(doc, {"lab/names.yml": "renamed: {leader-old: lead}\n"})
+    (adj / "a.md").write_text(note({"verdict": "CONTRADICTED", "proposal": "p.md"}))
+    (snap / "human/completed/p.md").write_text(note({"agent": "ld"}))
+    # no author: the old agent's file name begins with the new one's name
+    (adj / "b.md").write_text(note({"verdict": "STALE", "proposal": "2027-01-09-lead-old-x.md"}))
+    committed(doc, {"lab/names.yml": "aliases: {ld: lead}\nreplaced: [lead-old]\n"})
 
-    def lead(extra):
-        rows = built(tmp_path, {**doc, **extra}).proposal_scorecard({})["agents"]
-        return next(r for r in rows if r["agent"] == "lead")["adjudications"]
+    def scored(extra):
+        got = built(tmp_path, {**doc, **extra}).proposal_scorecard({})
+        lead = next(r for r in got["agents"] if r["agent"] == "lead")
+        return lead["verdicts"], got["not_scored"]["replaced_agent"]
 
-    assert (lead({}), lead({"names_file": "lab/names.yml"})) == (0, 1)
+    assert scored({}) == ({"STALE": 1}, 0)
+    assert scored({"names_file": "lab/names.yml"}) == ({"CONTRADICTED": 1}, 1)
