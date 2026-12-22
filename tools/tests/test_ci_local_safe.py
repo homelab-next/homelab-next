@@ -79,36 +79,73 @@ def test_workers_write_the_whole_explanation_so_two_failures_are_told_apart(tmp_
 
 def test_the_recorder_says_where_a_failure_was(tmp_path):
     got = _run_recorded(tmp_path / "head", "def test_rc():\n    rc = 1\n    assert rc == 0\n")
-    assert got.where["test_out.py::test_rc"] == [["test_out.py", 3, "assert rc == 0"]]
+    assert got.where["test_out.py::test_rc"] == [["test_out.py", "test_rc", "assert rc == 0"]]
 
 
-# -- messages that say nothing ------------------------------------------------------------------
+def _raising(where: str) -> str:
+    return (
+        "def read():\n    {}['name']\n"
+        "def parse():\n    {}['name']\n"
+        f"def test_key():\n    {where}()\n"
+    )
+
+
+def test_the_same_message_from_another_place_is_the_changes(tmp_path):
+    head = _run_recorded(tmp_path / "head", _raising("parse"))
+    base = _run_recorded(tmp_path / "base", _raising("read"))
+    assert head.failed == base.failed
+    host, real = ci_local.compare(head, base, [tmp_path / "head", tmp_path / "base"])
+    assert real and not host
+
+
+# -- the same message is not the same failure --------------------------------------------------
+
+HERE = [["tests/t.py", "test_a", "assert run().returncode == 0"]]
+
+
+def _outcome(message, frames):
+    return ci_local.Outcome({"t.py::a": message}, exits=[1], where={"t.py::a": frames})
 
 
 @pytest.mark.parametrize(
     "message",
-    ["assert 1 == 0", "Failed: DID NOT RAISE <class 'ValueError'>", "", "AssertionError"],
+    [
+        "subprocess.CalledProcessError: Command 'x' returned non-zero exit status 1.",
+        "assert 1 == 0\n +  where 1 = CompletedProcess(args='x', returncode=1).returncode",
+        "KeyError: 'name'",
+    ],
 )
-def test_a_message_that_says_nothing_is_the_hosts_only_at_the_same_untouched_line(message):
-    def outcome(places):
-        return ci_local.Outcome({"t.py::a": message}, exits=[1], where={"t.py::a": places})
-
-    here = [["t.py", 3, "assert run() == 0"]]
-    there = [["t.py", 9, "assert run() == 0"]]
-    assert ci_local.compare(outcome(here), outcome(here), [])[0]
+def test_host_needs_the_same_frames_of_untouched_files(message):
+    assert ci_local.compare(_outcome(message, HERE), _outcome(message, HERE), [])[0]
     for head, base, changed in (
-        (here, there, frozenset()),
+        (HERE, [["tests/t.py", "test_a", "assert other()"]], frozenset()),
+        (HERE, [["tests/t.py", "helper", HERE[0][2]]], frozenset()),
         ([], [], frozenset()),
-        (here, here, frozenset({"t.py"})),
+        (HERE, HERE, frozenset({"tests/t.py"})),
     ):
-        host, real = ci_local.compare(outcome(head), outcome(base), [], changed)
+        host, real = ci_local.compare(_outcome(message, head), _outcome(message, base), [], changed)
         assert real and not host
 
 
-def test_a_message_that_says_something_needs_no_place():
-    text = "assert 1 == 0\n +  where 1 = run().returncode"
-    assert not ci_local.says_nothing(text)
-    assert not ci_local.says_nothing("PermissionError: /x")
+def test_a_worker_that_crashed_is_never_the_hosts():
+    crash = _outcome("worker 'gw0' crashed while running 't.py::a'", HERE)
+    host, real = ci_local.compare(crash, crash, [])
+    assert real and not host
+
+
+@pytest.mark.parametrize(
+    "head, base, hosts",
+    [
+        ("assert port == 22", "assert port == 2222", False),
+        ("assert port == 2222\nport 22", "assert port == 2222\nport 80", False),
+        ("127.0.0.1:8080 refused", "127.0.0.1:9090 refused", False),
+        ("127.0.0.1:40123 refused", "127.0.0.1:51000 refused", True),
+        ("port=32768", "port=65535", True),
+    ],
+)
+def test_only_a_port_the_kernel_hands_out_is_noise(head, base, hosts):
+    host, real = ci_local.compare(_outcome(head, HERE), _outcome(base, HERE), [])
+    assert bool(host) is hosts and bool(real) is not hosts
 
 
 # -- what a fast run leaves out ------------------------------------------------------------------
@@ -146,21 +183,26 @@ def test_fast_keeps_the_tests_that_name_a_changed_file(tree, changed, kept):
 )
 def test_a_path_that_cannot_be_placed_is_named_with_the_tests_left_out(tree, changed):
     ignore, _ = test_selection.fast_select(tree, [changed], parts=17)
-    unplaced, left = test_selection.not_placed(tree, [changed], ignore)
-    assert unplaced == [changed] and left > 0
+    unplaced, left = test_selection.not_placed([changed], ignore)
+    assert unplaced == [changed] and left == len(ignore) > 0
 
 
 def test_a_placed_change_is_not_partial(tree):
     path = "ansible/roles/last_run/files/hnx-last-run.py"
     ignore, _ = test_selection.fast_select(tree, [path], parts=17)
-    assert test_selection.not_placed(tree, [path], ignore)[0] == []
+    assert test_selection.not_placed([path], ignore)[0] == []
+
+
+def test_left_out_module_tests_count_too():
+    left = ["tests/modules/test_a.py", "tests/roles/test_b.py"]
+    assert test_selection.not_placed(["a.cfg"], left) == (["a.cfg"], 2)
 
 
 def test_left_out_playbook_tests_end_the_line_and_it_is_never_a_bare_pass():
     sel = ci_local.Selection(unplaced=[f"p{n}.cfg" for n in range(6)], unrun=101)
     note = ci_local.partial_note(sel)
     line = ci_local.verdict([R("test", "ok")], 3, True, note)
-    assert line.startswith("ci-local: PASS-PARTIAL (fast) test 3s; 101 playbook tests NOT run")
+    assert line.startswith("ci-local: PASS-PARTIAL (fast) test 3s; 101 test files NOT run")
     assert "p0.cfg" in line and "+2 more" in line
     host = ci_local.verdict([R("test", "HOST")], 3, True, note)
     assert host.startswith("ci-local: PASS-HOST ") and host.endswith(note)
@@ -169,7 +211,7 @@ def test_left_out_playbook_tests_end_the_line_and_it_is_never_a_bare_pass():
 
 def test_the_hook_takes_a_partial_stamp_and_shows_what_was_not_placed(tmp_path):
     stamp = tmp_path / "stamp.json"
-    line = "ci-local: PASS-PARTIAL (fast) test 3s; 101 playbook tests NOT run; not placed: a.cfg"
+    line = "ci-local: PASS-PARTIAL (fast) test 3s; 101 test files NOT run; not placed: a.cfg"
     ci_local.write_stamp(stamp, "PASS-PARTIAL", line, True, "b", unplaced=["a.cfg"])
     ok, why = ci_local.verify_stamp(stamp, False)
     assert ok and line in why and "NOT PLACED a.cfg" in why
@@ -211,7 +253,6 @@ DRIVER = """
                 ci_local.run_job(host, "test", argv, top / "job.log", {{}},
                                  netns={how!r} == "netns", cwd=top)
         finally:
-            ci_local.end_leftovers()  # as main() does before it removes BASE's checkout
             Path(top, "removed-base").write_text(str(alive(Path(top, "pids"))))
         return 0
 
@@ -297,7 +338,7 @@ def test_a_finished_command_leaves_nothing_running(tmp_path):
     assert not _running(int(pids.read_text()))
 
 
-def test_a_part_that_was_never_held_to_its_floor_is_incomplete():
+def test_a_part_that_was_never_held_to_its_floor_blocks_the_push():
     results = [R("test", "ok"), R("coverage", "HOST"), R("coverage-floor", "SKIPPED")]
     assert ci_local.verdict(results, 3, True).startswith("ci-local: INCOMPLETE ")
-    assert ci_local.hook_allows(results)
+    assert not ci_local.hook_allows(results)

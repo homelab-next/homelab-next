@@ -49,26 +49,26 @@ ones that merely refer to it, and the ones that walk the trees). A test file who
 conformance suite are left to CI, so a fast `PASS` does not promise CI's. The verdict line says `(fast)`.
 
 **`PASS-PARTIAL`.** A changed path that is no role, module, test or document (a plugin, `ansible.cfg`,
-`pyproject.toml`, `tests/suite_policy.py`, `homelabnext/`, `tools/`) leaves playbook tests out that may well
+`pyproject.toml`, `tests/suite_policy.py`, `homelabnext/`, `tools/`) leaves test files out that may well
 exercise it. A fast run that would otherwise pass then ends `PASS-PARTIAL` (exit 5, 0 with `--hook`): the
-summary lists each such path, the verdict line says how many playbook tests did not run, and the hook lets
+summary lists each such path, the verdict line says how many test files did not run, and the hook lets
 the push go while showing that line and the paths. A `PASS-HOST`, `INCOMPLETE` or `FAIL` line says it too.
 Run `tools/ci-local` without `--fast` to run them.
 
 **Failures of the host.** When `test`, `coverage` or `keyorder` fails, what failed is run again at BASE on the
 same host, in a worktree with its own venv (`uv`, under `~/.cache/hnx-ci-local/`, removed afterwards). A test
-failing at both with the same message is `HOST` (under `-n` the workers write the whole assertion
-explanation); one that passes at BASE, is new or fails differently is `FAIL`. A message that says nothing
-(`assert 1 == 0`, `DID NOT RAISE`, an empty one) is `HOST` only when the traceback's files, lines and source
-are also the same and the change touches none of those files. Nothing is compared when BASE already holds
-HEAD. A suite over its time budget is `HOST` only when it is over at BASE too and HEAD took at most 1.25 times
-as long; both times are printed. A run whose only failures are `HOST` ends `PASS-HOST` (exit 4, 0 with
-`--hook`), lists them, and the hook lets the push go (`HNX_CI_LOCAL_STRICT=1` refuses it). It is not a
-`PASS`: CI is still the judge. A run that was killed or also failed as a whole (a temporary directory left
-behind), a failure naming no test (a coverage floor) or a BASE that cannot be run stays `FAIL`. When a
-coverage part's tests fail for the host's reasons its floor is not evaluated (and the part stops at its first
-failing group), so the verdict is `INCOMPLETE` with `SKIPPED-coverage-floor`; the hook lets that push go.
-`precheck` is not compared.
+is `HOST` only when it fails at both with the same message **through the same traceback frames** (file,
+function, source line) and the branch changes none of those files. It is `FAIL` when it passes at BASE or is
+new, when its worker crashed, and when there is no traceback to compare (a collection error,
+`pytest.fail(pytrace=False)`). Only process ids, temporary names, times, addresses and ports from 32768 up are
+ignored in a message. Nothing is compared when BASE already holds HEAD. A suite over its time budget is `HOST`
+only when it is over at BASE too and HEAD took at most 1.25 times as long; both times are printed. A run whose
+only failures are `HOST` ends `PASS-HOST` (exit 4, 0 with `--hook`), lists them, and the hook lets the push go
+(`HNX_CI_LOCAL_STRICT=1` refuses it). It is not a `PASS`: CI is still the judge. A run that was killed or also
+failed as a whole (a temporary directory left behind), a failure naming no test (a coverage floor) or a BASE
+that cannot be run stays `FAIL`. When a coverage part's tests fail for the host's reasons its floor is not
+evaluated (and the part stops at its first failing group), so the verdict is `INCOMPLETE` with
+`SKIPPED-coverage-floor` and the hook refuses the push. `precheck` is not compared.
 
 The last line is the verdict, for a report to quote:
 
@@ -78,10 +78,11 @@ ci-local: FAIL precheck FAIL-test NOTRUN-coverage NOTRUN-keyorder NOTRUN-orchest
 ci-local: INCOMPLETE precheck test SKIPPED-orchestration-conformance SKIPPED-go-tests 340s
 ```
 
-* No process outlives a run: every child starts in a session of its own, and when it ends, or the run is
-  stopped (SIGTERM, SIGINT, SIGHUP, an error), everything in that session or below it gets TERM, then KILL
-  after 10 seconds, before the BASE checkout is removed. A test's process that left its session and lost its
-  parent is adopted (Linux) and ended when the jobs are done, with a `NOTE` naming it.
+* Every child starts in a session of its own with a mark of its own in its environment. When it ends, or the
+  run is stopped (SIGTERM, SIGINT, SIGHUP unless it was ignored, as under `nohup`; an error), every process
+  carrying that mark gets TERM, then KILL after 10 seconds, before the BASE checkout is removed. A detached
+  process inherits the mark. A process without it is never signalled: what a test starts with a cleaned
+  environment and does not end itself is left running. Without `/proc` (not Linux) only the direct child is ended.
 * `FAIL` stops at the first failed job (`--keep-going` runs the rest) and prints the tail of its log; every log
   is under `build/ci-local/`.
 * A job this host cannot run prints `SKIPPED-<job>` and the reason, and the verdict is `INCOMPLETE`, never
@@ -96,7 +97,7 @@ ci-local: INCOMPLETE precheck test SKIPPED-orchestration-conformance SKIPPED-go-
   precheck running twice. On `INCOMPLETE` the stamp passes the hook only when every skip is about the host
   (`HNX_CI_LOCAL_STRICT=1` refuses it). A run with `--only` or `--skip` writes no stamp. Never `git push --no-verify`.
 * The stamp lets an `INCOMPLETE` push through only when every skip is about the host
-  (`SKIPPED-orchestration-conformance`, `SKIPPED-go-tests`, `SKIPPED-netns`, `SKIPPED-coverage-floor`). A skipped `precheck`, `test`, `keyorder` or
+  (`SKIPPED-orchestration-conformance`, `SKIPPED-go-tests`, `SKIPPED-netns`). A skipped `precheck`, `test`, `keyorder` or
   `coverage`, or a dirty tree (`SKIPPED-clean-tree`: what ran is not the pushed commit), blocks it. It also refuses a
   push of any commit other than the checked-out one, and runs nothing for a pure deletion. A Go build that fails is
   a `FAIL`, not a skip.

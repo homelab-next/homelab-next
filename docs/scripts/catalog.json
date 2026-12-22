@@ -638,11 +638,11 @@
     },
     {
       "exit": {
-        "0": "PASS (or INCOMPLETE with --hook, unless HNX_CI_LOCAL_STRICT is 1)",
+        "0": "PASS; with --hook also INCOMPLETE on host skips only and PASS-HOST (both not with HNX_CI_LOCAL_STRICT=1) and PASS-PARTIAL",
         "1": "FAIL",
         "3": "INCOMPLETE, a selected job could not run here (SKIPPED-job in the verdict)",
-        "4": "PASS-HOST, what failed also fails at BASE on this host (HOST-job in the verdict; 0 with --hook)",
-        "5": "PASS-PARTIAL, a --fast run that left out the playbook tests of changed paths it cannot place (0 with --hook)"
+        "4": "PASS-HOST, what failed also fails at BASE on this host (HOST-job in the verdict)",
+        "5": "PASS-PARTIAL, a --fast run that left out test files while it could not place a changed path"
       },
       "id": "ci-local",
       "inputs": "--base, --head, the working tree; CI's own selection (tools/test_selection.py and tools/docs_lane.py of the BASE commit); .github/workflows/ci.yml for the shard counts and the required modules",

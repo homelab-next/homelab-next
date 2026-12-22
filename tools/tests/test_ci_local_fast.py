@@ -161,7 +161,8 @@ ROOTS = [Path("/work/head"), Path("/cache/base/repo")]
 
 
 def outcome(failed=None, over=None, times=None, exits=(1,)):
-    return Outcome(failed or {}, over or {}, times or {}, list(exits))
+    where = {nodeid: [["t.py", "a", "assert x"]] for nodeid in failed or {}}
+    return Outcome(failed or {}, over or {}, times or {}, list(exits), where=where)
 
 
 def test_the_same_failure_at_base_is_the_hosts():
@@ -300,16 +301,18 @@ def test_numbers_and_names_still_tell_two_failures_apart(at_head, at_base):
 
 def test_noise_does_not_tell_two_failures_apart():
     head = (
-        "pid 4711 port 5000 at 0xdead 12:00:01 took 1.5s /tmp/pytest-of-a/pytest-3/x 0.0735165660"
+        "pid 4711 port 45000 at 0xdead 12:00:01 took 1.5s /tmp/pytest-of-a/pytest-3/x 0.0735165660"
     )
-    base = "pid 99 port 6000 at 0xbeef 13:10:09 took 2.25s /tmp/pytest-of-a/pytest-9/x 0.0912345678"
+    base = (
+        "pid 99 port 46000 at 0xbeef 13:10:09 took 2.25s /tmp/pytest-of-a/pytest-9/x 0.0912345678"
+    )
     assert ci_local.normalise(head, ROOTS) == ci_local.normalise(base, ROOTS)
 
 
 def test_a_file_that_does_not_load_is_the_changes_when_the_change_touches_it():
-    head, base = outcome({"t.py": "no lib"}), outcome({"t.py": "no lib"})
+    head, base = outcome({"u.py": "no lib"}), outcome({"u.py": "no lib"})
     assert ci_local.compare(head, base, ROOTS)[0]
-    host, real = ci_local.compare(head, base, ROOTS, frozenset({"t.py"}))
+    host, real = ci_local.compare(head, base, ROOTS, frozenset({"u.py"}))
     assert real and not host
 
 

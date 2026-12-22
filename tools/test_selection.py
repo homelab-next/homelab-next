@@ -438,12 +438,10 @@ def _named_by(paths: list[str]) -> re.Pattern[str] | None:
     )
 
 
-def not_placed(tree: Tree, paths: list[str], ignore: list[str]) -> tuple[list[str], int]:
-    """``(the changed paths that are no role, module, test or document, the playbook tests
-    ``ignore`` leaves out)``: what a fast run cannot speak for when both are there."""
-    unplaced = [path for path in paths if place(path) is None]
-    left = [p for p in ignore if p.startswith("tests/roles/") and PLAYBOOK.search(tree.text(p))]
-    return unplaced, len(left)
+def not_placed(paths: list[str], ignore: list[str]) -> tuple[list[str], int]:
+    """``(the changed paths that are no role, module, test or document, the test files ``ignore``
+    leaves out)``: what a fast run cannot speak for when both are there."""
+    return [path for path in paths if place(path) is None], len(ignore)
 
 
 def fast_select(tree: Tree, paths: list[str], *, parts: int) -> tuple[list[str], list[int]]:

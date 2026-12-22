@@ -9,11 +9,11 @@
 #   inputs: --base, --head, the working tree; CI's own selection (tools/test_selection.py and tools/docs_lane.py of the BASE commit); .github/workflows/ci.yml for the shard counts and the required modules
 #   outputs: a status line per job, the tail of a failed job's log, logs under build/ci-local/, the failures that are the host's, and the verdict line (PASS, PASS-PARTIAL, PASS-HOST, FAIL or INCOMPLETE, the jobs, the seconds)
 #   exit:
-#     "0": PASS (or INCOMPLETE with --hook, unless HNX_CI_LOCAL_STRICT is 1)
+#     "0": PASS; with --hook also INCOMPLETE on host skips only and PASS-HOST (both not with HNX_CI_LOCAL_STRICT=1) and PASS-PARTIAL
 #     "1": FAIL
 #     "3": INCOMPLETE, a selected job could not run here (SKIPPED-job in the verdict)
-#     "4": PASS-HOST, what failed also fails at BASE on this host (HOST-job in the verdict; 0 with --hook)
-#     "5": PASS-PARTIAL, a --fast run that left out the playbook tests of changed paths it cannot place (0 with --hook)
+#     "4": PASS-HOST, what failed also fails at BASE on this host (HOST-job in the verdict)
+#     "5": PASS-PARTIAL, a --fast run that left out test files while it could not place a changed path
 """CI-equivalent check before a push: the jobs CI would select for this diff, run here.
 
 CI is no surprise: ``ci.yml`` is in the checkout, and its ``lane`` job decides what a pull request
@@ -44,25 +44,27 @@ is most of the suite's time: there a file that runs a playbook runs only when it
 changed helper, or names a changed role or module itself.  Coverage runs only the parts whose
 tests or units the change touches.  The key-order rerun and the conformance
 suite are left to CI, so a ``--fast`` PASS does not promise CI's.  A changed path that is no role,
-module, test or document (a plugin, ``ansible.cfg``, ``homelabnext/``) leaves playbook tests out
+module, test or document (a plugin, ``ansible.cfg``, ``homelabnext/``) leaves test files out
 that may well exercise it: the verdict is then ``PASS-PARTIAL`` and its line says which paths.
 
-**No process is left behind.**  Every child starts in a session of its own; when it ends, and
-when the run is stopped (SIGTERM, SIGINT, SIGHUP, an error), everything in that session or below it
-is ended (TERM, a bounded wait, KILL) before the BASE checkout is removed.  A process that left its
-session and lost its parent is adopted (Linux) and ended when the jobs are done.
+**No process is left behind.**  Every child starts in a session of its own with a mark of its
+own in its environment (:data:`MARK`).  When it ends, and when the run is stopped (SIGTERM, SIGINT,
+SIGHUP, an error), every process carrying that mark is ended (TERM, a bounded wait, KILL) before the
+BASE checkout is removed; a detached one inherits the mark (without /proc only the child itself is
+ended).  A process without it is never signalled,
+so one started with a cleaned environment can be left behind.
 
 **A failure that is the host's.**  When ``test``, ``coverage`` or ``keyorder`` fails, the failed
 test files (the failed coverage parts, the over-budget suites) are run again at BASE, on this host,
-in a checkout and venv of its own.  A test that fails at both with the same first message line is
-``HOST``; one that passes at BASE, is new, or fails differently there is ``FAIL``.  A suite over its
-budget is ``HOST`` only when it is over at BASE too and HEAD took at most ``BUDGET_SLACK`` times as
-long; both times are printed.  A run whose only failures are ``HOST`` ends ``PASS-HOST`` (never
-``PASS``) and lists them; the hook lets it push (not with ``HNX_CI_LOCAL_STRICT=1``).  A message
-that says nothing (``assert 1 == 0``, ``DID NOT RAISE``, none) is ``HOST`` only when the traceback's
-files, lines and source are the same too and the change touches none of those files.  A coverage
-part whose tests failed was never held to its floor: ``INCOMPLETE``.  Anything that cannot be compared (a timeout, a
-failure that names no test, a BASE that cannot be run) stays ``FAIL``.
+in a checkout and venv of its own.  A test is ``HOST`` only when it fails at both with the same
+message through the same traceback frames (file, function, source line) and the change touches none
+of those files.  A test that passes at BASE or is new, a worker crash, and a failure with no
+traceback to compare are ``FAIL``.  A suite over its budget is ``HOST`` only when it is over at BASE
+too and HEAD took at most ``BUDGET_SLACK`` times as long; both times are printed.  A run whose only
+failures are ``HOST`` ends ``PASS-HOST`` (never ``PASS``) and lists them; the hook lets it push (not
+with ``HNX_CI_LOCAL_STRICT=1``).  A coverage part whose tests failed was never held to its floor:
+``INCOMPLETE``, and the hook refuses.  Anything that cannot be compared (a timeout, a failure that
+names no test, a BASE that cannot be run) stays ``FAIL``.
 
 A job this host cannot run is printed ``SKIPPED-<job>`` with the reason, and the verdict is then
 ``INCOMPLETE``, never ``PASS``.  A budget is wall-clock, so a slower or busier host than CI's can
@@ -77,10 +79,10 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import ctypes
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -115,7 +117,7 @@ PROBE = (
     "'home':homelabnext.__file__}))"
 )
 #: skips that are about the host, not about the change: the hook lets a push through on these only
-HOST_SKIPS = {"orchestration-conformance", "go-tests", "netns", "coverage-floor"}
+HOST_SKIPS = {"orchestration-conformance", "go-tests", "netns"}
 #: what --fast leaves to CI
 NOT_FAST = ("keyorder", "orchestration-conformance")
 #: the jobs whose failure is compared with BASE
@@ -133,6 +135,8 @@ DEFAULT_TIMEOUT = 3600
 EXIT = {"PASS": 0, "FAIL": 1, "INCOMPLETE": 3, "PASS-HOST": 4, "PASS-PARTIAL": 5}
 #: seconds a child's processes get between TERM and KILL
 STOP_GRACE = 10.0
+#: the variable whose words say which of this run's children a process comes from
+MARK = "HNX_CI_LOCAL_PROCESS"
 MARKERS = "not live and not experimental and not static and not perf"
 FLOOR_DESELECT = "tools/tests/test_coverage_floor.py::test_this_repo_meets_the_floor"
 #: the same wrapper CI puts around the suite: loopback only, an unprivileged user, no_new_privs
@@ -153,7 +157,7 @@ class Selection:
     coverage_parts: list[int] = field(default_factory=list)
     docs_only: bool = False
     note: str = ""
-    #: a --fast run's changed paths it cannot place, when it leaves playbook tests out, and how many
+    #: a --fast run's changed paths it cannot place, when it leaves test files out, and how many
     unplaced: list[str] = field(default_factory=list)
     unrun: int = 0
 
@@ -247,13 +251,13 @@ def verdict(results: list[Result], seconds: float, fast: bool = False, partial: 
 
 
 def partial_note(sel: Selection, shown: int = 4) -> str:
-    """The end of the verdict line of a fast run that left playbook tests out, or ""."""
+    """The end of the verdict line of a fast run that left test files out, or ""."""
     if not sel.unplaced:
         return ""
     names = ", ".join(sel.unplaced[:shown])
     more = len(sel.unplaced) - shown
     names += f" (+{more} more, listed above)" if more > 0 else ""
-    return f"{sel.unrun} playbook tests NOT run; not placed: {names}"
+    return f"{sel.unrun} test files NOT run; not placed: {names}"
 
 
 def venv_problem(probe: dict | None, root: Path) -> str | None:
@@ -341,7 +345,7 @@ def verify_stamp(path: Path, strict: bool) -> tuple[bool, str]:
     if passed or (not strict and stamp.get("hook_ok")):
         listed = [f"  HOST {item}" for item in stamp.get("host", [])]
         listed += [
-            f"  NOT PLACED {path} (playbook tests not run)" for path in stamp.get("unplaced", [])
+            f"  NOT PLACED {path} (test files left out)" for path in stamp.get("unplaced", [])
         ]
         return True, "\n".join([str(stamp.get("line", "")), *listed])
     return False, f"the last ci-local run was not a pass: {stamp.get('line', '')}"
@@ -374,79 +378,39 @@ def leak_scan_commands(py: str, base: str, head: str) -> list[str]:
     return cmds
 
 
+def exit_code(word: str, ok: bool, hook: bool, strict: bool) -> int:
+    """With ``hook``, 0 also for what lets a push go: PASS-PARTIAL, and unless ``strict`` a
+    PASS-HOST or an INCOMPLETE whose skips are all the host's (``ok``)."""
+    if hook and (
+        word == "PASS-PARTIAL" or (not strict and ok and word in ("PASS-HOST", "INCOMPLETE"))
+    ):
+        return 0
+    return EXIT[word]
+
+
 def hook_allows(results: list[Result]) -> bool:
     """The hook lets an INCOMPLETE push go only when every skip is about the host's abilities."""
     return all(r.job in HOST_SKIPS for r in results if r.status == "SKIPPED")
 
 
 _stop = {"held": False, "asked": 0}
-_adopting = False
-PR_SET_CHILD_SUBREAPER = 36
 
 
-def adopt_orphans() -> None:
-    """Have a descendant whose parent ends become this process's child (Linux), so one that also
-    left its session can still be found and ended (:func:`end_leftovers`)."""
-    global _adopting
-    if sys.platform.startswith("linux"):
-        _adopting = ctypes.CDLL(None).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0
-
-
-def processes() -> dict[int, tuple[int, int]]:
-    """``pid -> (parent, session)`` of the live processes; empty without /proc."""
-    table: dict[int, tuple[int, int]] = {}
-    for entry in Path("/proc").glob("[0-9]*/stat"):
-        try:
-            state, ppid, _, session = entry.read_text().rsplit(")", 1)[1].split()[:4]
-        except (OSError, ValueError, IndexError):
-            continue
-        if state != "Z":
-            table[int(entry.parent.name)] = (int(ppid), int(session))
-    return table
-
-
-def with_below(table: dict[int, tuple[int, int]], found: set[int]) -> set[int]:
-    while more := {p for p, (pp, _) in table.items() if pp in found} - found:
-        found |= more
-    return found
-
-
-def command_of(pid: int) -> str:
+def carries(pid: int, mark: str) -> bool:
+    """Whether a process's environment holds ``mark``; False when it cannot be read."""
     try:
-        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+        environ = Path(f"/proc/{pid}/environ").read_bytes()
     except OSError:
-        return "?"
-    return raw.replace(b"\0", b" ").decode("utf-8", "replace").strip()[:160]
+        return False
+    name = f"{MARK}=".encode()
+    return any(
+        entry.startswith(name) and mark.encode() in entry[len(name) :].split()
+        for entry in environ.split(b"\0")
+    )
 
 
-def end_leftovers(grace: float = STOP_GRACE) -> None:
-    """End what is still below this process once every child is done: what a test detached into
-    a session of its own and then left.  Only after :func:`adopt_orphans`."""
-    if not _adopting:
-        return
-    with deferred_stop():
-        for signum in (signal.SIGTERM, signal.SIGKILL):
-            table = processes()
-            left = with_below(table, {p for p, (pp, _) in table.items() if pp == os.getpid()})
-            if not left:
-                return
-            for pid in sorted(left):
-                print(f"ci-local: NOTE ending a process left running: {pid} {command_of(pid)}")
-                with contextlib.suppress(OSError):
-                    os.kill(pid, signum)
-            deadline = time.monotonic() + grace
-            while time.monotonic() < deadline and left & set(processes()):
-                time.sleep(0.05)
-
-
-def members(leader: int, running: bool, known: set[int]) -> set[int]:
-    """The live processes of ``leader``'s session, those below them, and ``known`` ones still
-    alive (a test may start a session of its own: found while its parent is there).  Empty
-    without /proc.  ``leader`` itself counts only while it is not reaped (``running``)."""
-    table = processes()
-    found = {p for p, (_, s) in table.items() if s == leader or p in known}
-    found |= {leader} & set(table) if running else set()
-    return with_below(table, found)
+def marked(mark: str) -> list[int]:
+    return [int(p.name) for p in Path("/proc").glob("[0-9]*") if carries(int(p.name), mark)]
 
 
 @contextlib.contextmanager
@@ -462,44 +426,41 @@ def deferred_stop():
             raise SystemExit(128 + signum)
 
 
-def end_tree(proc: subprocess.Popen, grace: float = STOP_GRACE) -> None:
-    """End everything a child started; a stop request waits until that is done."""
+def end_tree(proc: subprocess.Popen) -> None:
+    """End a child and every process that carries its mark: TERM, a bounded wait, KILL.  A stop
+    request waits until that is done."""
+    mark = proc.hnx_mark  # type: ignore[attr-defined]
     with deferred_stop():
-        _end_tree(proc, grace)
-
-
-def _end_tree(proc: subprocess.Popen, grace: float) -> None:
-    """End everything a child started: TERM, wait at most ``grace`` seconds, KILL."""
-    known: set[int] = set()
-    for signum in (signal.SIGTERM, signal.SIGKILL):
-        running = proc.poll() is None
-        known = members(proc.pid, running, known)
-        if not running and not known:
-            return
-        # a failure to signal: gone already, or a process of another user (sudo's) in the group
-        with contextlib.suppress(OSError):
-            os.killpg(proc.pid, signum)
-        for pid in known:
-            with contextlib.suppress(OSError):
-                os.kill(pid, signum)
-        deadline = time.monotonic() + grace
-        while time.monotonic() < deadline:
-            running = proc.poll() is None
-            known = members(proc.pid, running, known)
-            if not running and not known:
+        for signum in (signal.SIGTERM, signal.SIGKILL):
+            if proc.poll() is not None and not marked(mark):
                 return
-            time.sleep(0.05)
-    left = sorted(members(proc.pid, proc.poll() is None, known))
-    print(f"ci-local: NOTE processes still alive after KILL: {left or proc.pid}")
+            # the child itself is ours by its handle (sudo's environment cannot be read)
+            proc.send_signal(signum)
+            for pid in marked(mark):
+                if carries(pid, mark):  # read again: the number may be another process's by now
+                    with contextlib.suppress(OSError):
+                        os.kill(pid, signum)
+            deadline = time.monotonic() + STOP_GRACE
+            while time.monotonic() < deadline and (proc.poll() is None or marked(mark)):
+                time.sleep(0.05)
+        left = marked(mark)
+        if left or proc.poll() is None:
+            print(f"ci-local: NOTE processes still alive after KILL: {left or proc.pid}")
 
 
-def spawn(argv: list[str], **kwargs) -> subprocess.Popen:
-    """Popen in a session of its own.  A stop request that arrives meanwhile is honoured once the
-    child is known, so none is left running between its start and the caller's ``try``."""
+def spawn(argv: list[str], *, env: dict[str, str] | None = None, **kwargs) -> subprocess.Popen:
+    """Popen in a session and with a mark of its own.  A stop request that arrives meanwhile is
+    honoured once the child is known, so none is left between its start and the caller's ``try``."""
+    mark = secrets.token_hex(8)
+    env = dict(os.environ if env is None else env)
+    env[MARK] = f"{env.get(MARK, '')} {mark}".strip()  # an outer run's mark stays
+    if argv[:3] == ["sudo", "-n", "env"]:  # sudo drops the environment: env sets it again
+        argv = [*argv[:3], f"{MARK}={env[MARK]}", *argv[3:]]
     proc = None
     try:
         with deferred_stop():
-            proc = subprocess.Popen(argv, start_new_session=True, **kwargs)
+            proc = subprocess.Popen(argv, env=env, start_new_session=True, **kwargs)
+            proc.hnx_mark = mark  # type: ignore[attr-defined]
     except SystemExit:
         if proc is not None:
             end_tree(proc)
@@ -785,7 +746,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--hook",
         action="store_true",
-        help="pre-push mode: INCOMPLETE exits 0 unless HNX_CI_LOCAL_STRICT=1",
+        help="exit 0 also for what lets a push go (see the exit codes; HNX_CI_LOCAL_STRICT=1 narrows it)",
     )
     ap.add_argument(
         "--py",
@@ -805,6 +766,9 @@ def main(argv: list[str] | None = None) -> int:
             f"pre-push: {why}; run tools/ci-local --fast first (the push waits on nothing), then push"
         )
         return 1
+    stamp = ROOT / "build" / "ci-local" / "stamp.json"
+    if not args.check_venv and not args.dry_run:
+        stamp.unlink(missing_ok=True)  # a run that fails or is stopped leaves no older pass
     for note in host_notes():
         print(f"ci-local: NOTE {note}")
     py, problem = resolve_python(args.py)
@@ -842,14 +806,11 @@ def main(argv: list[str] | None = None) -> int:
         f"coverage parts {sel.coverage_parts or 'none'}"
     )
     if partial:
-        print(f"ci-local: {sel.unrun} playbook tests will NOT run; changed paths not placed:")
+        print(f"ci-local: {sel.unrun} test files will NOT run; changed paths not placed:")
         for path in sel.unplaced:
             print(f"  NOT PLACED {path}")
 
-    stamp = workdir / "stamp.json"
     whole = not args.only and not args.skip and not args.dry_run
-    if whole:
-        stamp.unlink(missing_ok=True)  # a run that does not finish leaves no older pass behind
     wanted = [j for j in (args.only.split(",") if args.only else JOBS) if j]
     bad = [j for j in wanted + args.skip.split(",") if j and j not in JOBS]
     if bad:
@@ -991,8 +952,8 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 )
     finally:
-        end_leftovers()
-        checkout.remove()
+        with deferred_stop():  # a stop request waits for the removal
+            checkout.remove()
     if dirty:
         results.append(
             skip("clean-tree", "uncommitted changes: what ran is not the commit that is pushed")
@@ -1013,7 +974,7 @@ def main(argv: list[str] | None = None) -> int:
         for item in hosts:
             print(f"  HOST {item}")
     if partial:
-        print(f"ci-local: {sel.unrun} playbook tests were NOT run; changed paths not placed:")
+        print(f"ci-local: {sel.unrun} test files were NOT run; changed paths not placed:")
         for path in sel.unplaced:
             print(f"  NOT PLACED {path}")
     line = verdict(results, time.monotonic() - started, args.fast, partial)
@@ -1031,11 +992,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "ci-local: INCOMPLETE is not PASS: say so in the report, and run the missing jobs on a Linux seat (docs/ci-local.md)"
         )
-        if args.hook and os.environ.get("HNX_CI_LOCAL_STRICT") != "1" and ok:
-            return 0
-    if word in ("PASS-HOST", "PASS-PARTIAL") and args.hook:
-        return 0
-    return EXIT[word]
+    return exit_code(word, ok, args.hook, os.environ.get("HNX_CI_LOCAL_STRICT") == "1")
 
 
 def against_base(
@@ -1186,7 +1143,7 @@ class Outcome:
     exits: list[int] = field(default_factory=list)
     #: why the run failed beyond any test (:data:`SESSION_FAILURES`), or was cut off
     session: list[str] = field(default_factory=list)
-    where: dict[str, list] = field(default_factory=dict)  # node id -> [file, line, source]
+    where: dict[str, list] = field(default_factory=dict)  # node id -> [file, function, source]
 
     @property
     def comparable(self) -> bool:
@@ -1202,6 +1159,9 @@ SESSION_FAILURES = (
     "the xdist workers collected different tests",  # tests/suite_policy.py
     KILLED,
 )
+#: what xdist says of a test whose worker died
+WORKER_CRASH = "crashed while running"
+EPHEMERAL = r"(?:3276[89]|327[7-9]\d|32[89]\d\d|3[3-9]\d{3}|[45]\d{4}|6[0-4]\d{3}|65[0-4]\d\d|655[0-2]\d|6553[0-5])"
 #: what differs between two runs of the same failure, and nothing else: a status code, a count or
 #: a version must still tell two failures apart
 NOISE = tuple(
@@ -1213,16 +1173,10 @@ NOISE = tuple(
         (r"\b\d\d:\d\d:\d\d(\.\d+)?\b", "<time>"),
         (r"\b\d+\.\d{6,}\b", "<float>"),  # a measured duration printed whole
         (r"\b\d+(\.\d+)?(?= ?(s|ms|seconds)\b)", "<secs>"),
-        (r"\b(pid|port)([ =:]+)\d+", r"\1\2<n>"),
-        (r"(127\.0\.0\.1|localhost):\d+", r"\1:<port>"),
+        (r"\b(pid)([ =:]+)\d+", r"\1\2<n>"),
+        # only a port the kernel hands out differs by itself (32768 up): 22 against 2222 is a fault
+        (rf"\b(port[ =:]+|127\.0\.0\.1:|localhost:){EPHEMERAL}\b", r"\1<port>"),
     )
-)
-_VALUE = r"""(?:True|False|None|-?\d+(?:\.\d+)?|''|""|\[\]|\{\}|\(\))"""
-#: a line of a failure message that does not say what failed
-SAYS_NOTHING = re.compile(
-    rf"(?:\w*(?:Error|Exception)|Failed)?:? *(?:assert (?:not )?{_VALUE}"
-    rf"(?: (?:==|!=|<=?|>=?|is not|is|not in|in) {_VALUE})?)?"
-    r"|(?:Failed: )?DID NOT (?:RAISE|WARN).*"
 )
 TIMES = re.compile(r"^\s*([\d.]+)s / +[\d.]+s  (\S+)", re.M)
 
@@ -1256,15 +1210,11 @@ def normalise(message: str, roots: list[Path]) -> str:
     return message
 
 
-def says_nothing(message: str) -> bool:
-    return all(SAYS_NOTHING.fullmatch(ln.strip()) for ln in message.splitlines() if ln.strip())
-
-
 def same_place(head: Outcome, base: Outcome, nodeid: str, changed: frozenset[str]) -> bool:
-    """Both failed through the same lines of files the change does not touch."""
-    places = head.where.get(nodeid)
+    """Both failed through the same frames, and the change touches none of their files."""
+    frames = head.where.get(nodeid)
     return (
-        bool(places) and places == base.where.get(nodeid) and not {p[0] for p in places} & changed
+        bool(frames) and frames == base.where.get(nodeid) and not {f[0] for f in frames} & changed
     )
 
 
@@ -1280,12 +1230,14 @@ def compare(
             real.append(f"{nodeid}: does not load, and the change touches it")
         elif nodeid not in base.failed:
             real.append(f"{nodeid}: fails at HEAD, not at BASE")
+        elif WORKER_CRASH in message:
+            real.append(f"{nodeid}: its worker crashed, which is never the host's")
         elif normalise(message, roots) != normalise(base.failed[nodeid], roots):
             real.append(f"{nodeid}: fails at BASE too, but differently")
-        elif says_nothing(message) and not same_place(head, base, nodeid, changed):
+        elif not same_place(head, base, nodeid, changed):
             real.append(
-                f"{nodeid}: fails at BASE too, but the message says nothing and it is not shown to "
-                "be the same line of an untouched file"
+                f"{nodeid}: fails at BASE too, but not shown to fail through the same lines of "
+                "files the change leaves alone"
             )
         else:
             host.append(f"{nodeid}: {(message.splitlines() or [''])[0][:200]}")
@@ -1460,7 +1412,7 @@ def fast_selection(sel: Selection, base: str, head: str, parts: int) -> Selectio
             return sel  # an empty diff: CI runs everything, so does this
         tree = test_selection.Tree.read(ROOT)
         ignore, hit = test_selection.fast_select(tree, paths, parts=parts)
-        unplaced, unrun = test_selection.not_placed(tree, paths, ignore)
+        unplaced, unrun = test_selection.not_placed(paths, ignore)
     except Exception as exc:
         print(f"ci-local: NOTE the fast selection failed ({exc!r}): CI's selection runs")
         return sel
@@ -1539,8 +1491,8 @@ def stop_on_signal(signum: int, _frame) -> None:
 def guarded() -> int:
     """main(), but an unexpected error still ends in a verdict line (and blocks the push)."""
     for signum in STOP_SIGNALS:
-        signal.signal(signum, stop_on_signal)
-    adopt_orphans()
+        if signal.getsignal(signum) != signal.SIG_IGN:  # nohup's choice stays
+            signal.signal(signum, stop_on_signal)
     try:
         return main()
     except Exception as exc:

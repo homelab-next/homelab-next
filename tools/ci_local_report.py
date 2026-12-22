@@ -20,6 +20,7 @@ the messages are written by the workers, and a short one can read the same for t
 
 from __future__ import annotations
 
+import ast
 import json
 import linecache
 import os
@@ -53,9 +54,25 @@ def message_of(report) -> str:
     return text[:half] + text[-half:]
 
 
+def function_of(path: str, lineno: int) -> str:
+    """The innermost function around a line."""
+    try:
+        tree = ast.parse("".join(linecache.getlines(path)))
+    except (SyntaxError, ValueError):
+        return "?"
+    around = [
+        node.name
+        for node in ast.walk(tree)  # outer before inner
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        and node.lineno <= lineno <= (node.end_lineno or 0)
+    ]
+    return around[-1] if around else "<module>"
+
+
 def places_of(report, root: str) -> list[list]:
-    """``[file, line, source line]`` of each frame of a failure's traceback that is in the
-    checkout (its venv left out): where it happened, for a message that does not say what."""
+    """``[file, function, source line]`` of each frame of a failure's traceback.  A file of the
+    checkout is named from its root; a library's from its ``lib`` directory, so that two venvs
+    agree.  Empty when there is no traceback to read."""
     longrepr = report.longrepr
     single = (getattr(longrepr, "reprtraceback", None), getattr(longrepr, "reprcrash", None), None)
     out: list[list] = []
@@ -66,9 +83,13 @@ def places_of(report, root: str) -> list[list]:
                 continue
             full = os.path.join(root, str(frame.path))
             name = os.path.relpath(full, root)
-            if name.split(os.sep)[0] == ".." or name.startswith(".venv"):
-                continue
-            item = [name, frame.lineno, linecache.getline(full, frame.lineno or 0).strip()]
+            if "site-packages" in name or name.split(os.sep)[0] == "..":
+                name = (
+                    "lib:"
+                    + full.rsplit("site-packages" + os.sep, 1)[-1].rsplit("lib" + os.sep, 1)[-1]
+                )
+            line = frame.lineno or 0
+            item = [name, function_of(full, line), linecache.getline(full, line).strip()]
             if item not in out:
                 out.append(item)
     return out

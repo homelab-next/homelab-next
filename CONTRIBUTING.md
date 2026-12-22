@@ -99,7 +99,7 @@ ends with `precheck: OK in Ns`, or `precheck: FAILED in Ns: <targets>` naming ea
 first); `BASE=<rev>` overrides it, and with no `origin/main` the ratchets are skipped and it says
 so. `tools/install-prepush-hook.sh` installs a git pre-push hook that asks for a `tools/ci-local --fast` verdict
 (`make precheck`, the commit leak scan, the repo-wide suites and your change's tests; `PASS`, `PASS-PARTIAL`
-when some playbook tests were not run, or `PASS-HOST`
+when some test files were not run, or `PASS-HOST`
 when what failed also fails at BASE on your host; see docs/ci-local.md) in the clone or worktree
 it runs in (`git push --no-verify` skips it, and must not be used). The precheck also reads every line your commits added
 (`leak_scan.py --history BASE..HEAD`, in the ratchets), so a private address committed and deleted
