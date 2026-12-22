@@ -21,6 +21,10 @@ argument_specs:
         type: str
         description: The pinned OS package version of the engine.
         default: 1:7.0.10-1+deb13u4
+      suricata_iface_check: &idck
+        type: bool
+        description: Look at each capture interface and refuse one that holds an IPv4 address.
+        default: true
       suricata_install_packages:
         type: bool
         description: Install the package (false where the host build already did).
@@ -294,6 +298,7 @@ argument_specs:
       suricata_logrotate_dir: *id018
       suricata_siem_agent_conf: *id019
       suricata_guests: *id023
+      suricata_iface_check: *idck
   upgrade:
     short_description: Validate a package bump (suricata_target_version) before converging.
     options:

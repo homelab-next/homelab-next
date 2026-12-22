@@ -5,6 +5,7 @@
 #   NIC and a second NIC or GRE tap carrying a hypervisor's guest mirror; none may hold an address
 # suricata_guests (required for main): the enrolled guests (see suricata_enroll) whose addresses are HOME_NET
 suricata_package_version: "1:7.0.10-1+deb13u4"
+suricata_iface_check: true
 suricata_install_packages: true
 suricata_service_manage: true
 suricata_config_dir: /etc/suricata
