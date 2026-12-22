@@ -1375,6 +1375,25 @@
     },
     {
       "exit": {
+        "0": "the file was written, with garage_scrub_read_ok 1 or 0"
+      },
+      "id": "garage-scrub-metrics",
+      "inputs": "two variables of the running server, asked with `garage worker get` in its container",
+      "installs_to": "/usr/local/libexec/homelabnext/garage-scrub-metrics",
+      "kind": "job",
+      "language": "python",
+      "outputs": "garage_scrub.prom in the textfile directory (atomic); a failed read writes garage_scrub_read_ok 0 and no other value",
+      "owner": "platform",
+      "path": "modules/garage/roles/garage/templates/scrub-metrics.py.j2",
+      "purpose": "Write Garage's data check (\"scrub\") as node-exporter textfile metrics.",
+      "status": "active",
+      "trigger": [
+        "timer:garage/hnx-garage-scrub-metrics",
+        "role:garage"
+      ]
+    },
+    {
+      "exit": {
         "0": "deps installed, or every check of the suite passed",
         "1": "a setting is missing or wrong, a process did not come up, or a check did not pass"
       },
@@ -3510,6 +3529,24 @@
       "owner": "platform",
       "path": "ansible/roles/trivy/files/trivy-intake-send.py",
       "purpose": "After the nightly Trivy scan, post the host's whole scan (the root filesystem and every container image) as one snapshot to the vulnerability-intake receiver; never fail the scan, and do nothing when no configuration file exists.",
+      "status": "active",
+      "trigger": [
+        "role:trivy"
+      ]
+    },
+    {
+      "exit": {
+        "0": "always (a problem here never fails the scan; the reason is on stderr)"
+      },
+      "id": "trivy-sbom-delta",
+      "inputs": "the scan's reports (rootfs.json, images/*.json, images/failed, images/unlisted) and the package list the last run kept (packages.json), all under the role's state directory",
+      "installs_to": "/usr/local/libexec/homelabnext/trivy-sbom-delta",
+      "kind": "job",
+      "language": "python",
+      "outputs": "journal lines \"sbom-delta {json}\" (one per compared target, one per changed package), sbom-delta.json and packages.json under the state directory",
+      "owner": "platform",
+      "path": "ansible/roles/trivy/files/trivy-sbom-delta.py",
+      "purpose": "After the nightly Trivy scan, say which packages are new, gone or at another version since the last scan, per host and container image; never fail the scan.",
       "status": "active",
       "trigger": [
         "role:trivy"

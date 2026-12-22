@@ -1,8 +1,17 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: Apache-2.0
 # {{ ansible_managed }}
+# hnx-script:
+#   id: garage-scrub-metrics
+#   kind: job
 #   purpose: Write Garage's data check ("scrub") as node-exporter textfile metrics.
-#   outputs: garage_scrub.prom in the textfile directory (atomic). A failed read writes garage_scrub_read_ok 0 and no other value.
+#   owner: platform
+#   trigger: [timer:garage/hnx-garage-scrub-metrics, role:garage]
+#   inputs: two variables of the running server, asked with `garage worker get` in its container
+#   outputs: garage_scrub.prom in the textfile directory (atomic); a failed read writes garage_scrub_read_ok 0 and no other value
+#   installs_to: /usr/local/libexec/homelabnext/garage-scrub-metrics
+#   exit:
+#     "0": the file was written, with garage_scrub_read_ok 1 or 0
 """Two variables of the running server, asked through its own command line: `garage worker get`, which reads them from
 memory. Never `garage stats` and never the admin API's /metrics: both count every row of every table of the metadata
 database, which can stall the object store."""

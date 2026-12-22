@@ -33,6 +33,9 @@ allow:
   - path: ansible/roles/hardware_metrics/files/hnx-hardware-metrics.py
     rule: state
     reason: a standalone stdlib script installed on hypervisors and guests, which have no homelabnext package to import; its only state is which cards this boot lost, in a runtime directory a reboot clears, so that nvidia-smi is not run again, not checker state
+  - path: ansible/roles/trivy/files/trivy-sbom-delta.py
+    rule: state
+    reason: the package comparison is a standalone stdlib script installed on every scanned guest, which has no homelabnext package to import; its package list is the next run's input, not checker state
   - path: hooks/claude_code_activity.py
     rule: state
     reason: the hook is a standalone stdlib script copied to workstations and cloud sessions, so it cannot import homelabnext.state; each spool file is one immutable record handed to the hub, not checker state

@@ -62,6 +62,7 @@ def role_vars(tmp_path: Path, **more) -> dict:
         "trivy_systemctl_cli": logging_fake(tmp_path, "systemctl"),
         "trivy_severity": "HIGH",
         "trivy_intake_script": str(tmp_path / "bin" / "intake-send"),
+        "trivy_delta_script": str(tmp_path / "bin" / "sbom-delta"),
         "trivy_intake_config": str(tmp_path / "etc" / "trivy-intake.conf"),
         **last_run_vars(tmp_path, "trivy"),
     }
@@ -78,7 +79,7 @@ def test_the_sender_is_off_by_default_no_script_no_file_no_unit_line(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert not (tmp_path / "bin" / "intake-send").exists()
     assert not (tmp_path / "etc" / "trivy-intake.conf").exists()
-    assert "ExecStartPost=-" not in (tmp_path / "units" / "hnx-trivy.service").read_text()
+    assert "intake-send" not in (tmp_path / "units" / "hnx-trivy.service").read_text()
 
 
 def test_set_it_installs_the_sender_a_root_only_file_and_the_unit_line_without_the_key_in_them(
@@ -114,7 +115,7 @@ def test_a_second_run_changes_nothing_and_turning_it_off_removes_the_sender(tmp_
     assert off.returncode == 0, off.stdout + off.stderr
     assert not (tmp_path / "bin" / "intake-send").exists()
     assert not (tmp_path / "etc" / "trivy-intake.conf").exists()
-    assert "ExecStartPost=-" not in (tmp_path / "units" / "hnx-trivy.service").read_text()
+    assert "intake-send" not in (tmp_path / "units" / "hnx-trivy.service").read_text()
 
 
 @pytest.mark.parametrize(
@@ -513,7 +514,7 @@ def test_a_failed_scan_fails_the_job_after_the_files_are_written_and_sent(
     installed = {"/usr/local/libexec/homelabnext/trivy-scan": str(tmp_path / "bin" / "scan")}
     ran, failed = run_unit(unit, dict(os.environ), installed)
     assert failed is unit_fails
-    assert ran == ["scan", "intake-send", "grep"]  # the sender gets a partial scan too
+    assert ran == ["scan", "sbom-delta", "intake-send", "grep"]  # both get a partial scan too
     assert (tmp_path / "state" / "last-run").read_text().strip() == str(scanner_exit)
     assert (tmp_path / "state" / "rootfs.json").exists()
 

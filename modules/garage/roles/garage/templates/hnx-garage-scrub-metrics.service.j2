@@ -6,5 +6,6 @@ After=docker.service
 
 [Service]
 Type=oneshot
-ExecStart={{ garage_scrub_metrics_libexec_dir }}/garage-scrub-metrics
+# the fixed installs_to path of the script header (the libexec directory is not a site setting)
+ExecStart=/usr/local/libexec/homelabnext/garage-scrub-metrics
 Nice=10

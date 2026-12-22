@@ -45,8 +45,12 @@
             # the image runs as an arbitrary uid in the root group (its files are group-writable)
             user: "{{ keycloak_uid | int }}:0"
             depends_on: [postgres]
+            log_driver: "{{ 'journald' if keycloak_event_log | bool else 'json-file' }}"
             environment: >-
-              {{ keycloak_fixed_env | combine({
+              {{ keycloak_fixed_env
+                 | combine({'KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__SUCCESS_LEVEL': 'info'}
+                           if keycloak_event_log | bool else {})
+                 | combine({
                    'KC_HOSTNAME': 'https://' ~ keycloak_hostname,
                    'KC_HOSTNAME_ADMIN': 'https://' ~ keycloak_tls_server_name ~ ':' ~ (keycloak_port | int),
                    'KC_PROXY_TRUSTED_ADDRESSES': keycloak_edge_addresses | join(','),
