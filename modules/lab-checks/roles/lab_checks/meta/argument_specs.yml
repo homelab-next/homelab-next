@@ -79,6 +79,10 @@ argument_specs:
         type: bool
         description: Enable and start the timer.
         default: true
+      lab_checks_run_on_install:
+        type: bool
+        description: Start one run, without waiting for it, after an install that changed the units or the register.
+        default: false
       lab_checks_unit_dir:
         type: path
         description: Where the units are written.

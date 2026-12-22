@@ -14,3 +14,8 @@
 
 - name: Write the scripts, the register, the pager's configuration and the units
   ansible.builtin.include_tasks: config.yml
+
+- name: One run right after a change (only with lab_checks_run_on_install)
+  ansible.builtin.include_tasks: run_on_install.yml
+  vars:
+    lab_checks_install_changed: "{{ lab_checks_units is changed or lab_checks_register_copy is changed }}"

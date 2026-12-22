@@ -50,6 +50,10 @@ that an unprivileged account owns), a read-only system, no new privileges and wr
 The runner exits 1 when a criterion is red and 100 when one could not be measured; the unit accepts both
 (`SuccessExitStatus=1 100`), because the page is the signal.
 
+**A first run at install (opt-in).** With `lab_checks_run_on_install: true` an install that changed the units or the
+register starts one run at once (`systemctl start --no-block`), so it neither waits for the run nor fails on a red
+check. That run pages each newly red criterion, as any run does. Off by default: the run then waits for the timer.
+
 ## Using it in a site
 
 1. Select it in `lab/modules.yml`: `hosts: {<guest>: ...}` and a placement of its `runner` role on a guest that

@@ -11,6 +11,7 @@ import grp
 import json
 import os
 import pwd
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -231,3 +232,47 @@ def test_the_ca_is_written_only_when_named_and_must_be_a_certificate(first):
         tmp_path, ROLE, "main", v, env={**SECRETS, "HNX_SECRET_LAB_CHECKS_CA": "not a cert"}
     )
     assert bad.returncode != 0 and "not a PEM certificate" in bad.stdout + bad.stderr
+
+
+def _one_run(switch: bool, changed: bool):
+    def case(tmp_path):
+        log = tmp_path / "systemctl.log"
+        (tmp_path / "bin").mkdir(exist_ok=True)
+        systemctl = fake(
+            tmp_path / "bin" / "systemctl-fake",
+            f"import sys\nopen({str(log)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n",
+        )
+        v = {**_env(tmp_path), P + "start": True, P + "systemctl_cli": systemctl}
+        v[P + "install_changed"] = changed
+        if switch:  # left unset otherwise: the role's own default is what is tested
+            v[P + "run_on_install"] = True
+        return {"role": ROLE, "tasks_from": "run_on_install", "extra_vars": v, "env": SECRETS}
+
+    return case
+
+
+def test_the_install_starts_a_run_only_with_the_switch_and_only_after_a_change(tmp_path):
+    calls = []
+    for n, (switch, changed) in enumerate([(False, True), (True, True), (True, False)]):
+        sub = tmp_path / str(n)
+        sub.mkdir()
+        case = _one_run(switch, changed)(sub)
+        r = run_role(sub, ROLE, "run_on_install", case["extra_vars"], env=case["env"])
+        assert r.returncode == 0, r.stdout + r.stderr
+        log = sub / "systemctl.log"
+        calls.append(log.read_text().splitlines() if log.exists() else [])
+    assert calls == [[], ["start --no-block hnx-checks.service"], []]
+
+
+def test_only_the_run_on_install_tasks_start_the_checks_service():
+    # the unit is named elsewhere only to write its file
+    users = {
+        path.name
+        for path in Path(ROLE, "tasks").glob("*.yml")
+        if re.search(r"lab_checks_unit\b", path.read_text(encoding="utf-8"))
+    }
+    assert users == {"config.yml", "run_on_install.yml"}
+    config = Path(ROLE, "tasks", "config.yml").read_text(encoding="utf-8")
+    assert re.findall(r".*lab_checks_unit\b.*", config) == [
+        '    - {src: lab-checks.service.j2, dest: "{{ lab_checks_unit }}"}'
+    ]
