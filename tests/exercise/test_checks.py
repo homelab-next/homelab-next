@@ -84,7 +84,7 @@ class Lab:
 
     def remote(self, dest, command, text):
         self.commands.append((dest, command, text))
-        if dest.endswith("siem.example.com"):
+        if dest == "ansible@siem.example.com":
             if not self.readable:
                 return 255, ""
             args = shlex.split(command)[4:]
