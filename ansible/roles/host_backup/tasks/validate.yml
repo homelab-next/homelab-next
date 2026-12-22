@@ -14,6 +14,8 @@
       - host_backup_pbs_host is match('^[A-Za-z0-9.-]+\Z')
       - host_backup_client_cli is match('^[A-Za-z0-9._-]+\Z') or host_backup_client_cli is match('^/[A-Za-z0-9._/-]+\Z')
       - host_backup_pbs_port | int > 0
+      - host_backup_nice | int >= 0 and host_backup_nice | int <= 19
+      - host_backup_cpu_weight | int >= 0 and host_backup_cpu_weight | int <= 10000
       - host_backup_datastore is match('^[a-z0-9][a-z0-9_-]*\Z')
       - host_backup_namespace is match('^[A-Za-z0-9_-]+\Z')
       - (host_backup_backup_id | default('', true)) is match('^[A-Za-z0-9_-]*\Z')
