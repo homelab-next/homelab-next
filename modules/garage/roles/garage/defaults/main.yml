@@ -41,5 +41,8 @@ garage_unit_dir: /etc/systemd/system
 garage_systemctl_cli: systemctl
 garage_docker_cli: docker
 garage_start: true
+# A changed garage.toml takes a new container (the file is mounted on its own, so the running one keeps
+# the old file). false: the run leaves the container alone and says so; recreate it in a planned stop.
+garage_recreate_on_config_change: true
 garage_validate_with_docker: true
 garage_health_timeout: 10

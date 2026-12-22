@@ -115,6 +115,10 @@ argument_specs:
         type: bool
         description: "Start the container after rendering (false renders only)."
         default: true
+      garage_recreate_on_config_change: &recreate
+        type: bool
+        description: "A changed garage.toml takes a new container (false: left alone, the run says so)."
+        default: true
       garage_validate_with_docker: &vdocker
         type: bool
         description: "Validate the rendered compose file with docker compose config."

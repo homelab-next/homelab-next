@@ -33,10 +33,14 @@
             digest: "{{ garage_digest }}"
             command: [/garage, server, --single-node, --default-bucket]
             user: "{{ garage_uid | int }}:{{ garage_gid | int }}"
-            environment:
-              GARAGE_CONFIG_FILE: "{{ garage_container_config }}"
-              GARAGE_DEFAULT_BUCKET: "{{ garage_bucket }}"
-              RUST_LOG: garage=info
+            # GARAGE_CONFIG_SHA is not read by the server: the one mounted file is renamed over, so a changed one
+            # must change the container's definition to get a new container. Left out when the site recreates by
+            # hand (garage_recreate_on_config_change: false), so that nothing here makes compose do it.
+            environment: >-
+              {{ {'GARAGE_CONFIG_FILE': garage_container_config, 'GARAGE_DEFAULT_BUCKET': garage_bucket,
+                  'RUST_LOG': 'garage=info'}
+                 | combine({'GARAGE_CONFIG_SHA': lookup('ansible.builtin.template', 'garage.toml.j2') | hash('sha256')}
+                           if garage_recreate_on_config_change | bool else {}) }}
             ports:
               - "{{ garage_bind }}:{{ garage_s3_port | int }}:{{ garage_container_s3_port }}"
             volumes:

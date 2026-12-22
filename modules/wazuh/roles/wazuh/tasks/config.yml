@@ -113,12 +113,13 @@
   no_log: true
   tags: [restore]
 
-# The indexer too when the accounts file was rewritten: it mounts that one file, the rewrite is a new
-# file (a rename), and a running container keeps the old one, so securityadmin would load the old accounts.
+# The indexer too when the accounts file was rewritten or its certificate reissued: it mounts each as one
+# file, the new one is another file, and a running container keeps the old one.
 - name: Name the services whose mounted configuration changed
   ansible.builtin.set_fact:
     wazuh_restart_services: >-
       {{ ((['indexer'] if wazuh_users_written is changed else [])
+          + (['indexer'] if wazuh_indexer_san_file is changed else [])
           + wazuh_cfg_files.results | selectattr('changed') | map(attribute='item.svc') | list
           + (['manager'] if wazuh_authd_file is changed else [])
           + (['manager'] if wazuh_enrollment_san_file is changed else [])) | unique | list }}
