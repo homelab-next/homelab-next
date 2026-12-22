@@ -59,6 +59,9 @@ A blocked item is **refused and logged**: `state/gate.jsonl` records the rule an
 that matched. The run exits 1 and pages once through the notify pair (`Publishing: an item was blocked by the
 gate` / `Publishing: the gate passes every item again`), state-diffed, never per run.
 
+A read from the object store (GET, HEAD) that the network or the server (429, 5xx) failed is asked again
+after 2, 5 and 10 s; a write is never repeated. Once a run has lost 180 s to failed reads it stops asking again.
+
 ## What the gate reads, and what it is
 
 The gate is a literal, **normalised** matcher: every rule runs over the text as written and as a reader

@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import tempfile
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -345,6 +346,18 @@ def test_a_notification_that_fails_never_stops_the_gate_run(tmp_path, capsys):
     assert rep.blocked == ["b1"] and rep.code == 1
     assert "notification not sent" in capsys.readouterr().err
     assert "notify_failed" in (base / "state" / "gate.jsonl").read_text()
+
+
+def test_a_refused_notification_prints_its_status_and_not_the_token(tmp_path, capsys):
+    _base, pub, cfg = notify_lab(tmp_path)
+    make_item(pub, "site", "b1", {"a.html": "secrethost"})
+
+    def refused(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)
+
+    rn.run(cfg, notifier=rn.build_notifier(cfg, opener=refused))
+    err = capsys.readouterr().err
+    assert "HTTP Error 403: Forbidden" in err and "n" * 12 not in err
 
 
 def test_main_survives_a_notifier_that_cannot_be_built(tmp_path, capsys, monkeypatch):
