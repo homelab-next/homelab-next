@@ -105,7 +105,7 @@ def test_bearer_challenge_is_followed_and_token_cached(tmp_path):
     assert all(h["Accept"] == ipl.ACCEPT for _, u, h in fake.calls if "/manifests/" in u)
     assert "application/vnd.oci.image.index.v1+json" in ipl.ACCEPT
     assert (
-        sum(u.startswith("https://auth.test") for _, u, _ in fake.calls) == 3
+        sum(u.startswith("https://auth.test/token?") for _, u, _ in fake.calls) == 3
     )  # one per repository scope
 
 
