@@ -335,7 +335,8 @@ def test_the_extended_sast_toolset_installs_all_four_additional_tools_at_a_pin()
     ):
         assert key in DEFAULTS, key
         assert re.fullmatch(VARS["raptor_pypi_version_pattern"], str(DEFAULTS[key])), (
-            key, DEFAULTS[key],
+            key,
+            DEFAULTS[key],
         )
         assert SPEC["main"]["options"][key]["default"] == DEFAULTS[key], key
     health = (ROLE / "tasks" / "health.yml").read_text()
