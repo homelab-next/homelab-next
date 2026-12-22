@@ -288,13 +288,14 @@ def test_hostile_text_in_a_reading_is_escaped(lab):
 # ---------------------------------------------------------------- names for ids
 def test_an_item_the_source_names_only_by_id_gets_the_labs_title(lab):
     lab.rec("invariants", d("some-module/one-check", "fail", "2 open"), d("X-02", "fail", "3 open"))
-    assert "check some-module/one-check" in text_of(view(page(lab), "modules"))
+    unnamed = "<b>Check failed: some-module/one-check</b></a>: 2 open"
+    assert unnamed in view(page(lab), "modules")
     said = lab.views["words"]["sources"].setdefault("invariants", {"title": "Checks"})
     said["items"] = {"some-module/one-check": "Every door is shut"}
     lab.site.names = Names(criteria=lambda: {"X-02": "From the register"})
     text = text_of(view(page(lab), "modules"))
     assert "Every door is shut (some-module/one-check)" in text
-    assert "check some-module/one-check" not in text and "From the register (X-02)" in text
+    assert "failed: some-module/one-check" not in text and "From the register (X-02)" in text
 
 
 def test_names_replace_only_what_they_know():
@@ -316,7 +317,7 @@ def test_names_replace_only_what_they_know():
     def broken():
         raise OSError("gone")
 
-    assert Names(criteria=broken).criteria() == {}
+    assert Names(criteria=broken).criteria() == {} == Names(broken=broken).broken()
 
 
 def test_serve_hands_the_page_the_names_of_the_registry_and_the_register(tmp_path):
@@ -377,7 +378,7 @@ def test_a_guest_a_host_and_a_criterion_are_named_on_the_page(lab):
     lab.rec("invariants", d("X-01", "fail", "fail at 2026-01-01T00:00:00Z: 30 h old"))
     lab.rec("metrics-alerts", d(f"DiskFull:{NET}.10:9100@0a1b2c3d", "fail", "critical: full"))
     part = view(page(lab), "modules")
-    assert "<b>Backups are fresh (X-01)</b></a>: 30 h old" in part
+    assert "<b>Check failed: Backups are fresh (X-01)</b></a>: 30 h old" in part
     assert NET not in text_of(part)  # a link keeps the item's id
 
 
@@ -413,6 +414,24 @@ def test_two_sources_that_report_the_same_thing_say_which_one(lab):
                   None, W.Limit(None), now=ctx.now)
         for s in ("metrics-alerts", "job-runs")
     ]  # fmt: skip
-    one, two = P._reasons(ctx, twin).split("</li>")[:2]
+    one, two = P._reasons(ctx, twin, True).split("</li>")[:2]
     assert "Alarms firing now</div>" in one + two and "Scheduled jobs</div>" in one + two
     assert "source=metrics-alerts&amp;" in one and "source=job-runs&amp;" in two
+    # the card of one source alone does not name it behind each line
+    assert "Alarms firing now" not in P._reasons(ctx, twin[:1], False)
+
+
+def test_a_check_that_does_not_hold_leads_with_what_is_wrong_on_every_page(lab):
+    lab.site.names = Names(
+        criteria=lambda: {"X-01": "Every disk has a spare"},
+        broken=lambda: {"X-01": "{n} disk(s) without a spare"},
+    )
+    lab.rec("invariants", d("X-01", "fail", "fail: [exit 1] count(bad) = 3 (want eq 0)"))
+    behind = "Check: Every disk has a spare (X-01)"
+    assert f"<b>3 disks without a spare</b></a>. {behind}" in view(page(lab), "modules")
+    for body in (lab.list("source=invariants"), lab.list("source=invariants&item=X-01")):
+        said = text_of(body)
+        assert said.index("3 disks without a spare") < said.index(behind)
+        assert "found, none expected" not in said
+    lab.rec("invariants", d("X-01", "ok", "pass: count(bad) = 0 (want eq 0)"))
+    assert "without a spare" not in lab.list("source=invariants")

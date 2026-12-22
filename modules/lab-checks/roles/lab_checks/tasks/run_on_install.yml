@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# A changed install starts the run once, so a unit that cannot run is seen now and not at the first timer tick.
+# --no-block: the install neither waits for the run nor fails on it (a red check is a result, not an install
+# error). A run that is already going is left alone.
+- name: Start one run of the checks
+  ansible.builtin.command:
+    argv: "{{ [lab_checks_systemctl_cli, 'start', '--no-block', lab_checks_unit] }}"
+  changed_when: true
+  when:
+    - lab_checks_run_on_install | bool
+    - lab_checks_start | bool
+    - lab_checks_install_changed | bool
+    - not ansible_check_mode

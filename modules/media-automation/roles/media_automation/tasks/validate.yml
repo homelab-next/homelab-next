@@ -5,6 +5,15 @@
       - media_automation_logical_id is match('^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z')
       # every image pinned by tag and digest
       - media_automation_images.values() | reject('match', '^[^@:]+(/[^@:]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}\\Z') | list | length == 0
+      # the -chromium tag is the lab's own image's and only its; an archive is named with its sha256
+      - media_automation_flaresolverr_build_repositories is sequence and media_automation_flaresolverr_build_repositories is not string
+      - >-
+        (media_automation_flaresolverr_repository in media_automation_flaresolverr_build_repositories)
+        == (media_automation_flaresolverr_image.split('@')[0].rsplit(':', 1)[1] | default('') is match(media_automation_derived_tag_pattern))
+      - >-
+        media_automation_flaresolverr_image_archive == '' and media_automation_flaresolverr_image_archive_sha256 == ''
+        or (media_automation_flaresolverr_image_archive is match(media_automation_path_pattern)
+        and media_automation_flaresolverr_image_archive_sha256 is match('^[0-9a-f]{64}\Z'))
       # an IPv4 address in dotted form (the guest's): a hostname and all interfaces are refused
       - media_automation_bind is match(media_automation_ipv4_pattern)
       - media_automation_bind != '0.0.0.0'
@@ -71,5 +80,6 @@
       directory, a downloads directory name, a timezone, a VPN provider, optional server hostnames,
       forwarded ports, one to eight outbound subnets as CIDRs in private, shared, link-local or loopback ranges (the
       kill-switch's only way out to the lab: a public range would be a hole around the tunnel), four distinct secret references, boolean switches, positive helper hours, http(s) URLs
-      or empty 
+      or empty, the lab's own flaresolverr image tagged <version>-chromium<version> (no other image is),
+      an image archive named together with its sha256
   tags: [health, backup, restore, export, upgrade, readiness]

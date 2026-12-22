@@ -130,7 +130,7 @@ def test_a_group_without_a_backup_policy_is_a_leftover_and_not_red():
 
 def test_an_expected_group_with_no_snapshot_is_red():
     got = _expected([_snap("vm", "133", H)], "vm/133", "vm/145")
-    assert got["vm/145"].state == "fail" and "no snapshot" in got["vm/145"].summary
+    assert got["vm/145"].state == "fail" and got["vm/145"].summary == "no backup copy exists yet"
     assert got["vm/145"].value is None
     # also when the namespace is empty
     assert _expected([], "vm/145")["vm/145"].state == "fail"

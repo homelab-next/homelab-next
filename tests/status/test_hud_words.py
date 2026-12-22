@@ -354,3 +354,64 @@ def test_an_ok_reading_past_its_warning_line_says_so_and_never_close_to():
     )
     assert "close to" not in said
     assert W.meaning("ok", 9000, limit).startswith("close to the 10000 items warning line")
+
+
+# ---------------------------------------------------------------- a check that does not hold
+TITLE = "Every disk has a spare"
+COUNTED = "fail at 2026-01-01T00:00:00Z: [exit 1] count(x == 0) = {} (want eq 0)"
+
+
+def _failed(summary, broken="{n} disk(s) without a spare", state="fail", item="X-01"):
+    s = spec("checks", kind="poll-http-json", mapping={"builtin": "invariants-results"})
+    row = _row(state, None, source="checks", item=item, summary=summary)
+    return W.reading(row, s, W.Limit(None), None, now=T0, label=TITLE, broken=broken)
+
+
+@pytest.mark.parametrize("n, words", [("3", "3 disks without"), ("1", "1 disk without")])
+def test_a_failed_check_leads_with_what_is_wrong_and_its_name_stands_behind(n, words):
+    r = _failed(COUNTED.format(n))
+    assert (r.name, r.sentence) == (f"{words} a spare", f"Check: {TITLE} (X-01)")
+    assert W.line_of(r) == f"{words} a spare. Check: {TITLE} (X-01)"
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        "fail: time() - max(exported) = 9000 (want max 7200)",  # its data is old: nothing counted
+        "fail: count(seen) = 0 (want min 1)",
+        "fail: rate(x) = 0.5 (want eq 0)",
+        "fail: count(x) = 3 (want eq 1)",
+        "fail: the disk list cannot be read",
+    ],
+)
+def test_the_number_of_another_part_of_the_check_never_fills_the_words(summary):
+    r = _failed(summary)
+    assert r.name == f"Check failed: {TITLE} (X-01)" and "spare (X-01): " in W.line_of(r)
+    assert "disks without" not in r.name + r.sentence
+
+
+def test_a_check_with_no_words_of_its_own_says_that_it_failed():
+    r = _failed(COUNTED.format(3), broken="")
+    assert W.line_of(r) == f"Check failed: {TITLE} (X-01): 3 found, none expected"
+
+
+def test_the_verdict_a_checks_own_tool_wrote_comes_first():
+    r = _failed("fail: [exit 1] FAIL  m/feeds  2 of 9 feeds are silent: a, b", "", item="m/feeds")
+    assert (r.name, r.sentence) == ("2 of 9 feeds are silent: a, b", f"Check: {TITLE} (m/feeds)")
+
+
+@pytest.mark.parametrize("state", ["ok", "unknown", "stale"])
+def test_only_a_failed_check_is_turned_round(state):
+    assert _failed(COUNTED.format(3), state=state).name == f"{TITLE} (X-01)"
+
+
+def test_a_missing_backup_says_where_it_is_missing():
+    s = spec("copies", kind="poll-http-json", mapping={"builtin": "backup-snapshot-age"})
+    row = _row("fail", None, source="copies", item="vm/101", summary=mapping.NO_COPY)
+    said = {"now": T0, "label": "web-01", "place": "on the second store"}
+    r = W.reading(row, s, W.Limit(None), None, **said)
+    assert W.line_of(r) == (
+        "newest backup of web-01 (vm/101): no backup copy exists yet on the second store"
+    )
+    old = W.reading({**row, "summary": "too old"}, s, W.Limit(None), None, **said)
+    assert "second store" not in old.sentence

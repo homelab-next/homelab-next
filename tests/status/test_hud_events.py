@@ -120,6 +120,21 @@ def test_facts_that_differ_are_all_named_and_a_count_of_nothing_adds_nothing():
     assert one.details["account"] == "a, b" and one.details["count"] == 4
 
 
+@pytest.mark.parametrize(
+    "delivered, shown",
+    [
+        ("EXAMPLE\\\\user", "EXAMPLE\\user"),  # escaped once too often
+        ("EXAMPLE\\user", "EXAMPLE\\user"),
+        ("C:\\\\dir\\\\a.exe", "C:\\dir\\a.exe"),
+        ("\\\\server\\share", "\\\\server\\share"),  # a share's own two stay
+        ("user", "user"),
+    ],
+)
+def test_a_name_shows_each_backslash_once(delivered, shown):
+    (one,) = drafts(entry(user=delivered))
+    assert one.details["account"] == shown
+
+
 def test_without_a_time_the_entry_the_product_lists_first_speaks():
     (one,) = drafts(entry(ident=2, text="listed first"), entry(ident=1, text="listed second"))
     assert (one.summary, one.details["id"], one.details["count"]) == ("listed first", "2", 2)
@@ -398,3 +413,22 @@ def test_a_check_says_what_it_found_and_what_was_expected(raw, said):
 def test_plain_text_only_in_the_lines(lab):
     _event(lab)
     assert not re.search(r"\{id\}|None", html.unescape(text_of(view(page(lab), "modules"))))
+
+
+def test_a_source_whose_readings_all_mean_one_thing_is_not_named_behind_each(lab):
+    said = lab.site.views["words"]["sources"].setdefault(SOURCE, {})
+    said["title"] = "Alerts nobody took"
+
+    def named(**extra):
+        _event(lab, **extra)
+        lab.rec("invariants", d("X-01", "fail", "too old"))
+        body = lab.list("group=no-such")  # everything that is not OK: several sources
+        return "Alerts nobody took" in text_of(body), "nobody has taken yet" in text_of(body)
+
+    assert named(text="Odd sign-in") == (True, False)
+    said["means"] = "new alert that nobody has taken yet"
+    assert named(text="Odd sign-in") == (False, True)
+    # a reading that says something else names its source: one with a text of its own, a silent one
+    assert named(text="a sign-in at night") == (True, False)
+    lab.clock.advance(90 * 86400)
+    assert "Alerts nobody took" in text_of(lab.list("group=no-such"))

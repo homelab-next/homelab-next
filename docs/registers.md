@@ -77,7 +77,11 @@ Invariants stay one file on purpose: they are short machine checks (statement, o
 expected, remediation) with no prose body, the runner reads them as one document, the `auto` ones
 run in CI and their ids are cited from the checklist, docs and code. Splitting them would buy
 nothing an editor needs and would move every citation. Their ids are the checklist's row ids
-(chosen to match a row, never allocated), so they keep them.
+(chosen to match a row, never allocated), so they keep them. A criterion's `title` says what is true
+when all is well. Its optional `broken` says what is wrong when it is not, with one `{n}` for the
+number the check found: `broken: "{n} disk(s) without a spare"`. The hub shows it only when the part
+of the check that fails is one that counts what is wrong and wants none, so give it to a criterion
+with a single such part, and write it without a verb: "is" and "are" do not follow the number.
 
 ## A record file
 

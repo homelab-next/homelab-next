@@ -55,6 +55,12 @@ ci_runner_pipx_packages: []
 # archives (https URL and sha256 together)
 ci_runner_toolcache_pythons: []
 
+# --- which jobs the job-started hook also accepts -------------------------------------------------
+# PRIVATE repositories only (a public one lets anyone open a pull request that writes its own workflow): a list of
+# {repository: owner/name, workflow: checks.yml, events: [...]}, the events any of push, pull_request, merge_group,
+# schedule, workflow_dispatch.  Empty: only a push to main or a same-repository pull request from ci.yml runs.
+ci_runner_private_jobs: []
+
 # --- the host's egress table (the job VMs' traffic leaves as ci_runner_user) -----------------------
 # TCP and UDP ports the VMs may reach on public addresses; everything private, link-local,
 # shared (CGNAT, tailnets), loopback, multicast and IPv6 is refused

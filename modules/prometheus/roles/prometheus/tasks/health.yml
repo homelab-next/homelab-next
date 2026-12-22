@@ -48,7 +48,7 @@
         that:
           - prometheus_runtime.reloadConfigSuccess | bool
           - prometheus_runtime.storageRetention | default('') is search('^' ~ prometheus_retention_time)
-          - prometheus_rule_names | difference(prometheus_loaded_rules) | length == 0
+          - (prometheus_rule_names + prometheus_extra_rule_names) | difference(prometheus_loaded_rules) | length == 0
           - prometheus_loaded_rule_health | length == 0
           - "'node' in prometheus_active_jobs"
           - not (prometheus_probes_enabled | bool) or 'probe' in prometheus_active_jobs
@@ -58,7 +58,7 @@
           prometheus: the running service does not match its configuration (last reload ok:
           {{ prometheus_runtime.reloadConfigSuccess }}; retention {{ prometheus_runtime.storageRetention | default('?') }},
           wanted {{ prometheus_retention_time }}; missing rules
-          {{ prometheus_rule_names | difference(prometheus_loaded_rules) }}; rules not ok {{ prometheus_loaded_rule_health }};
+          {{ (prometheus_rule_names + prometheus_extra_rule_names) | difference(prometheus_loaded_rules) }}; rules not ok {{ prometheus_loaded_rule_health }};
           jobs {{ prometheus_active_jobs }}); check the container's log for the reload error
     - name: Look for the alert forwarder's last send record
       ansible.builtin.slurp:

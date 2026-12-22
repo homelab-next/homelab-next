@@ -11,6 +11,11 @@
 - name: Refuse a malformed credential before the server sees it (it would not start)
   ansible.builtin.include_tasks: credentials.yml
 
+- name: Look for a stack that is already rendered (a first install has no container with an old file)
+  ansible.builtin.stat:
+    path: "{{ garage_dir }}/docker-compose.yml"
+  register: garage_compose_before
+
 - name: Render the server configuration (no secret in it)
   ansible.builtin.template:
     src: garage.toml.j2
@@ -18,6 +23,7 @@
     owner: "{{ garage_owner }}"
     group: "{{ garage_group }}"
     mode: "0644"
+  register: garage_config_written
 
 - name: Read the credentials the server is given in its environment
   ansible.builtin.set_fact:
@@ -45,6 +51,13 @@
     compose_app_spec: "{{ garage_app.compose_app_spec }}"
     compose_app_secret_env: "{{ garage_secret_env }}"
   no_log: true
+
+- name: Say that the running container still has the old configuration
+  ansible.builtin.debug:
+    msg: "garage.toml changed, the running container still has the old file; recreate in a planned stop"
+  when: >-
+    not garage_recreate_on_config_change | bool and garage_config_written is changed
+    and garage_compose_before.stat.exists and not ansible_check_mode
 
 - name: Export the data check as metrics
   ansible.builtin.include_tasks: scrub_metrics.yml

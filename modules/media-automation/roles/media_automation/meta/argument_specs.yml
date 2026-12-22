@@ -28,6 +28,19 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the flaresolverr image.
         default: ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767
+      media_automation_flaresolverr_build_repositories:
+        type: list
+        elements: str
+        description: Repositories of the lab's own flaresolverr image (tag <version>-chromium<version>).
+        default: [localhost/hnx-flaresolverr]
+      media_automation_flaresolverr_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      media_automation_flaresolverr_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       media_automation_sonarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the sonarr image.
@@ -289,6 +302,19 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the flaresolverr image.
         default: ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767
+      media_automation_flaresolverr_build_repositories:
+        type: list
+        elements: str
+        description: Repositories of the lab's own flaresolverr image (tag <version>-chromium<version>).
+        default: [localhost/hnx-flaresolverr]
+      media_automation_flaresolverr_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      media_automation_flaresolverr_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       media_automation_sonarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the sonarr image.
@@ -538,6 +564,19 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the flaresolverr image.
         default: ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767
+      media_automation_flaresolverr_build_repositories:
+        type: list
+        elements: str
+        description: Repositories of the lab's own flaresolverr image (tag <version>-chromium<version>).
+        default: [localhost/hnx-flaresolverr]
+      media_automation_flaresolverr_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      media_automation_flaresolverr_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       media_automation_sonarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the sonarr image.
@@ -787,6 +826,19 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the flaresolverr image.
         default: ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767
+      media_automation_flaresolverr_build_repositories:
+        type: list
+        elements: str
+        description: Repositories of the lab's own flaresolverr image (tag <version>-chromium<version>).
+        default: [localhost/hnx-flaresolverr]
+      media_automation_flaresolverr_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      media_automation_flaresolverr_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       media_automation_sonarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the sonarr image.
@@ -1036,6 +1088,19 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the flaresolverr image.
         default: ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767
+      media_automation_flaresolverr_build_repositories:
+        type: list
+        elements: str
+        description: Repositories of the lab's own flaresolverr image (tag <version>-chromium<version>).
+        default: [localhost/hnx-flaresolverr]
+      media_automation_flaresolverr_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      media_automation_flaresolverr_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       media_automation_sonarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the sonarr image.
@@ -1285,6 +1350,19 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the flaresolverr image.
         default: ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767
+      media_automation_flaresolverr_build_repositories:
+        type: list
+        elements: str
+        description: Repositories of the lab's own flaresolverr image (tag <version>-chromium<version>).
+        default: [localhost/hnx-flaresolverr]
+      media_automation_flaresolverr_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      media_automation_flaresolverr_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       media_automation_sonarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the sonarr image.
@@ -1538,6 +1616,19 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the flaresolverr image.
         default: ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767
+      media_automation_flaresolverr_build_repositories:
+        type: list
+        elements: str
+        description: Repositories of the lab's own flaresolverr image (tag <version>-chromium<version>).
+        default: [localhost/hnx-flaresolverr]
+      media_automation_flaresolverr_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      media_automation_flaresolverr_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       media_automation_sonarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the sonarr image.
@@ -1787,6 +1878,19 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the flaresolverr image.
         default: ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767
+      media_automation_flaresolverr_build_repositories:
+        type: list
+        elements: str
+        description: Repositories of the lab's own flaresolverr image (tag <version>-chromium<version>).
+        default: [localhost/hnx-flaresolverr]
+      media_automation_flaresolverr_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      media_automation_flaresolverr_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       media_automation_sonarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the sonarr image.

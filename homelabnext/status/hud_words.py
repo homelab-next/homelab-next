@@ -23,7 +23,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .mapping import DRILL_FAIL_AFTER_S, DRILL_WARN_AFTER_S, age_text
+from .mapping import DRILL_FAIL_AFTER_S, DRILL_WARN_AFTER_S, NO_COPY, age_text
 from .model import SEVERITY, STATES, SourceSpec, parse_iso
 
 #: hub state -> the word shown (W2)
@@ -434,14 +434,51 @@ _PLURAL = re.compile(r"\b(\d+)((?: \w+){0,1} \w+(?<![sy]))\(s\)")
 _NOTE = re.compile(r" \((?:warn|fail) at or (?:above|below) [^()]*\)$")
 
 
+def _plurals(text: str) -> str:
+    return _PLURAL.sub(lambda m: f"{m[1]}{m[2]}" + ("" if m[1] == "1" else "s"), text)
+
+
 def plain_reason(summary: str, item: str) -> str:
     """A mapper's summary without the machine words the state and the name already say: the
     verdict and its run time, the exit code, the check's own id and an alert's severity.  A bare
     query with its number becomes a sentence; the page of the reading keeps the raw text."""
     text = _SEVERITY.sub("", _EXIT.sub("", _VERDICT.sub("", summary)))
     text = re.sub(rf"^(?:pass|fail|error)\s+{re.escape(item)}\s+", "", text, flags=re.IGNORECASE)
-    text = _PLURAL.sub(lambda m: f"{m[1]}{m[2]}" + ("" if m[1] == "1" else "s"), text)
+    text = _plurals(text)
     return _plain_check(text.strip()) or summary
+
+
+def _raw_reason(summary: str) -> str:
+    return _EXIT.sub("", _VERDICT.sub("", summary)).strip()
+
+
+def broken_words(broken: str, reason: str) -> str:
+    """A criterion's ``broken`` text with the number its check found: ``{n} disk(s) without a
+    spare`` -> ``3 disks without a spare``.  Only for the part of a check that counts what is
+    wrong (it wants none): the number of any other part, an age say, would make the text a lie.
+    Empty then, and for a criterion with no such text."""
+    m = _PROBED.fullmatch(_raw_reason(reason))
+    if not broken or m is None or m[2].lower() != "eq" or not re.fullmatch(r"0+(?:\.0+)?", m[3]):
+        return ""
+    n = _found(m[1], 0.0)
+    return _plurals(broken.replace("{n}", n)) if re.fullmatch(r"[1-9][0-9]*", n) else ""
+
+
+#: what stands behind the finding of a check that does not hold: its name
+CHECK = "Check: "
+
+
+def wrong_first(name: str, item: str, raw: str, said: str, broken: str) -> tuple[str, str]:
+    """``(name, sentence)`` of a check that does not hold.  A check is named by what is true when
+    all is well, so a red line that starts with its name reads as good news: what is wrong comes
+    first, the name behind it.  What is wrong is the criterion's own ``broken`` text with the
+    number found, or the verdict the check's own tool wrote (``FAIL  <id>  <text>``).  With
+    neither, the name says that it failed and the reason follows it as before."""
+    if words := broken_words(broken, raw):
+        return words, CHECK + name
+    if said and re.match(rf"fail\s+{re.escape(item)}\s+\S", _raw_reason(raw), re.IGNORECASE):
+        return said[:1].upper() + said[1:], CHECK + name
+    return f"Check failed: {name.removeprefix('check ')}", said
 
 
 def since(row: Mapping[str, Any]) -> str:
@@ -505,11 +542,15 @@ def reading(
     label: str | None = None,
     means: str = "",
     title: str = "",
+    place: str = "",
+    broken: str = "",
     text: Callable[[str], str] = str,
 ) -> Reading:
     """The words for one observation row.  ``label``: a plain name for its item; ``means``: what a
     reading of this source says, for a source whose own text is only a title; ``title``: the
-    source's title in the lab's words; ``text`` puts host names in place of addresses."""
+    source's title in the lab's words; ``place``: where its things are, for one that is missing
+    there; ``broken``: the words of a criterion that does not hold; ``text`` puts host names in
+    place of addresses."""
     state = clean_state(row.get("state"))
     when = since(row)
     name = text(name_of(row, spec, label, title))
@@ -519,6 +560,8 @@ def reading(
     # after the comparison of item and summary, before anything is cut short: a cut address can
     # be another host's
     summary = means if _titled(row) else text(summary)
+    if place and summary == NO_COPY:
+        summary = f"{summary} {place}"
     silent = state in ("stale", "unknown")
     vt = "" if silent else value_text(row.get("value"), limit.unit)
     ratio = None
@@ -556,6 +599,9 @@ def reading(
             sentence = " ".join(x for x in (said, mean and state != "ok" and f"({mean})") if x)
             sentence = sentence or WORD[state]
         short = WORD[state]
+    if state == "fail" and spec is not None and spec.mapping.get("builtin") == "invariants-results":
+        raw = str(row.get("summary") or "")
+        name, sentence = wrong_first(name, str(row.get("item", "")), raw, sentence, broken)
     return Reading(
         key=f"{row.get('source')}/{row.get('module')}/{row.get('item')}",
         source=str(row.get("source", "")),
@@ -579,10 +625,17 @@ def adds(r: Reading) -> bool:
     return _bare(r.sentence) not in ("", _bare(r.name), _bare(WORD[r.state]))
 
 
+def after_name(r: Reading) -> str:
+    """What follows the reading's name in a line: ``: sentence``, ``. Check: its name`` behind a
+    finding, nothing when there is no more to say."""
+    if not adds(r):
+        return ""
+    return f"{'. ' if r.sentence.startswith(CHECK) else ': '}{r.sentence}"
+
+
 def line_of(r: Reading) -> str:
     """``name: sentence`` without a closing stop; the name alone when there is no more to say."""
-    name = r.name.rstrip(".")
-    return f"{name}: {r.sentence.rstrip('.')}" if adds(r) else name
+    return f"{r.name.rstrip('.')}{after_name(r).rstrip('.')}"
 
 
 def alone(r: Reading) -> str:

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Look for the files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ identity_roster_bin }}"
+        - "{{ identity_roster_config_dir }}/config.json"
+        - "{{ identity_roster_config_dir }}/known_hosts"
+        - "{{ identity_roster_config_dir }}/ssh-key"
+      register: identity_roster_files
+    - name: They are all there
+      ansible.builtin.assert:
+        that: identity_roster_files.results | rejectattr('stat.exists') | list | length == 0
+        fail_msg: "identity-roster: files are missing (run the install)"
+    - name: Ask systemd about the timer
+      ansible.builtin.command:
+        argv: ["{{ identity_roster_systemctl_cli }}", is-active, "{{ identity_roster_unit }}.timer"]
+      changed_when: false
+  tags: [health]

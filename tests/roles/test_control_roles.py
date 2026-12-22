@@ -3354,6 +3354,46 @@ def test_auditd_refuses_a_history_path_the_kernel_would_refuse(first):
     assert [bool(f) for f, _ in results] == [True, True, True], results
 
 
+def _first(tmp_path):
+    v = auditd_vars(tmp_path, auditd_rule_groups=["persistence"])
+    return {"role": "auditd", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_first)
+def test_auditd_persistence_group_is_file_watches_only(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    lines = [
+        line
+        for line in (tmp_path / "50-homelabnext.rules").read_text().splitlines()
+        if line.startswith("-")
+    ]
+    # no syscall rule, so nothing records a program start
+    assert all(re.fullmatch(r"-w /\S+ -p wa -k (cron|systemd_persistence)", x) for x in lines)
+    assert "-w /etc/cron.d -p wa -k cron" in lines
+    assert "-w /etc/systemd/system -p wa -k systemd_persistence" in lines
+
+
+def _first(tmp_path):
+    cron = "-w /etc/cron.d -p wa -k cron\n"
+    units = "-w /etc/systemd/system -p wa -k systemd_persistence\n"
+    cases = [
+        {"auditd_auditctl_cli": fake(tmp_path / f"auditctl-{i}",
+                                     f"import sys\nprint('enabled 1\\n' if sys.argv[1] == '-s' else {loaded!r}, end='')\n")}
+        for i, loaded in enumerate([cron + units, cron])
+    ]  # fmt: skip
+    v = auditd_vars(tmp_path, auditd_rule_groups=["persistence"])
+    return {"runner": run_cases, "role": "auditd", "tasks_from": "health", "base_vars": v,
+            "overrides": cases}  # fmt: skip
+
+
+@first_run(_first)
+def test_auditd_health_wants_both_keys_of_the_persistence_group(first):
+    results, _ = first
+    assert [not f for f, _ in results] == [True, False], results
+    assert "no rule is loaded for systemd_persistence" in results[1][1]
+
+
 AUDIT_STATES = [
     ("-w /etc/passwd -p wa -k hnx-identity\n-a always,exit -S adjtimex -F key=hnx-time\n", "enabled 1\n", True),
     ("-w /etc/passwd -p wa -k hnx-identity\n", "enabled 1\n", False),

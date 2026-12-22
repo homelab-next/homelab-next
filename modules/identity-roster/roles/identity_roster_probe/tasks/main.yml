@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Grant nothing without a public key (and take an earlier grant back)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ identity_roster_probe_sudoers_file }}"
+    - "{{ identity_roster_probe_home }}/.ssh/authorized_keys"
+  when: identity_roster_probe_public_key == ''
+
+- name: The account, the probe, the key and the sudo line
+  when: identity_roster_probe_public_key != ''
+  block:
+    - name: The account's group
+      ansible.builtin.group:
+        name: "{{ identity_roster_probe_user }}"
+        system: true
+
+    # a shell is needed for sshd to run the forced command; the password stays locked
+    - name: The account (locked password)
+      ansible.builtin.user:
+        name: "{{ identity_roster_probe_user }}"
+        group: "{{ identity_roster_probe_user }}"
+        groups: "{{ [identity_roster_probe_ssh_group] if identity_roster_probe_ssh_group != '' else omit }}"
+        append: true
+        system: true
+        shell: /bin/sh
+        home: "{{ identity_roster_probe_home }}"
+        create_home: false
+        password: "!"
+
+    - name: Its directories, and the probe's (all root's)
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /usr/local/libexec/homelabnext
+        - "{{ identity_roster_probe_home }}"
+        - "{{ identity_roster_probe_home }}/.ssh"
+
+    - name: The probe
+      ansible.builtin.copy:
+        src: hnx-identity-probe
+        dest: "{{ identity_roster_probe_bin }}"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: The one sudo line (checked by visudo before it is put in place)
+      ansible.builtin.copy:
+        content: |
+          # managed by homelab-next (modules/identity-roster)
+          {{ identity_roster_probe_sudo_line }}
+        dest: "{{ identity_roster_probe_sudoers_file }}"
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+    - name: The key (forced command, no pty, no forwarding)
+      ansible.builtin.copy:
+        content: |
+          # managed by homelab-next (modules/identity-roster)
+          {{ identity_roster_probe_key_options }} {{ identity_roster_probe_public_key }}
+        dest: "{{ identity_roster_probe_home }}/.ssh/authorized_keys"
+        owner: root
+        group: root
+        mode: "0644"

@@ -14,6 +14,7 @@ import pytest
 import yaml
 from reg_helpers import AUTHORIZED, ROOT, T0, VIEWS, front_door, request
 
+from homelabnext.registers.schema import RegisterError, validate_invariants
 from homelabnext.registry.model import load
 from homelabnext.status import build_status, load_views, views_problems
 from homelabnext.status import registers as reg
@@ -433,6 +434,16 @@ def test_a_card_gives_its_reason_in_words_and_keeps_the_query_under_how_it_is_ch
     html = _get(_site(regs), "/invariants")
     assert "<p>Why: 3 found, none expected</p>" in html
     assert html.index("Why: 3 found") < html.index("how it is checked") < html.index("count(up{")
+    register = yaml.safe_load((regs / "invariants.yml").read_text())
+    crit = {c["id"]: c for c in register["criteria"]}
+    crit["A-02"]["broken"] = "{n} host(s) <down>"
+    _dump(regs / "invariants.yml", register)
+    assert _site(regs).criterion_broken() == {"A-02": "{n} host(s) <down>"}
+    assert "<p>Why: 3 hosts &lt;down&gt;</p>" in _get(_site(regs), "/invariants")
+    path.write_text(
+        json.dumps({**doc, "results": {**doc["results"], "A-02": {**red, "status": "error"}}})
+    )
+    assert "hosts &lt;down&gt;" not in _get(_site(regs), "/invariants")  # not measured is not down
     red["evidence"] = "[exit 1] " + "word " * 100
     path.write_text(json.dumps(doc))
     why = re.search(r"<p>Why: (.*?)</p>", _get(_site(regs), "/invariants")).group(1)
@@ -485,7 +496,7 @@ def test_a_criterion_is_called_by_its_title_else_by_its_first_sentence(regs):
 def test_criterion_titles_of_an_unreadable_register_are_empty(tmp_path):
     root = tmp_path / "none"
     root.mkdir()
-    assert _site(root).criterion_titles() == {}
+    assert _site(root).criterion_titles() == {} == _site(root).criterion_broken()
     (root / "invariants.yml").write_text("{not yaml: [")
     assert _site(root).criterion_titles() == {}
 
@@ -1125,3 +1136,18 @@ def test_a_zero_failing_count_is_not_red(tmp_path):
     html = _get(_site(root), "/invariants")
     assert "0 failing, 12 never run, 0 not yet tested, 0 holding, of 12 live criteria" in html
     assert '<b class="s fail">0 failing' not in html
+
+
+@pytest.mark.parametrize("broken, ok", [("{n} host(s) down", True), ("hosts down", False),
+                                        ("{n} of {n} down", False), (["{n}"], False)])  # fmt: skip
+def test_the_words_of_a_broken_criterion_hold_one_number(regs, broken, ok):
+    doc = yaml.safe_load((regs / "invariants.yml").read_text())
+    for c in doc["criteria"]:
+        c.setdefault("remediation", "restart the thing by hand")
+    doc["criteria"][0]["broken"] = broken
+    try:
+        validate_invariants(doc)
+        said = ""
+    except RegisterError as exc:
+        said = str(exc)
+    assert ("`broken` is a text with one {n}" in said) is not ok

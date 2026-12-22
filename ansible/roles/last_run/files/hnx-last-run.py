@@ -26,6 +26,7 @@
 #     - timer:honeypot/lake
 #     - timer:honeypot/report
 #     - timer:host_backup/backup
+#     - timer:identity_roster/identity-roster
 #     - timer:intel_ingest/intel-ingest
 #     - timer:kernel_module_options/hnx-module-options-check
 #     - timer:lab_checks/lab-checks

@@ -81,6 +81,15 @@ write_files:
     permissions: '0755'
     content: |
 {{ lookup('ansible.builtin.file', 'hnx_ci_job_started.sh') | indent(6, true) }}
+  # what the hook also accepts for private repositories (ci_runner_private_jobs); empty: nothing
+  - path: /usr/local/libexec/hnx-ci/private-jobs
+    owner: root:root
+    permissions: '0644'
+    content: |
+      # OWNER/NAME WORKFLOW EVENT,EVENT
+{% for job in ci_runner_private_jobs %}
+      {{ job.repository }} {{ job.workflow }} {{ job.events | join(',') }}
+{% endfor %}
   - path: /usr/local/libexec/hnx-ci-job
     permissions: '0755'
     content: |

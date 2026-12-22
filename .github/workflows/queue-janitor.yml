@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: Apache-2.0
+name: queue-janitor
+
+# Cancels the workflow runs of merge groups the queue has replaced (LL-816): they keep running and hold runner
+# slots, and Actions has no event for a destroyed group (merge_group fires for checks_requested only; the
+# `destroyed` webhook goes to GitHub Apps only). So each new group looks at the other merge-group runs.
+# A run is cancelled only when all three hold: its gh-readonly-queue branch is gone (not listed, and asked for by
+# name it answers 404), and its commit is not on the base branch (a merged group's runs are left to finish). Runs of
+# any other event are never looked at. Whatever cannot be read is kept.
+# Not a required check: nothing waits for it, and its failure has no effect on merging.
+on:
+  merge_group:
+    types: [checks_requested]
+
+permissions: {}
+
+jobs:
+  cancel-replaced:
+    name: cancel runs of replaced merge groups
+    runs-on: ubuntu-latest
+    continue-on-error: true  # housekeeping: never turns the group's commit red
+    permissions:
+      actions: write  # cancel a run
+      contents: read  # list the queue's branches, compare a commit with its base
+    timeout-minutes: 5
+    steps:
+      - name: cancel the runs whose merge group is gone
+        shell: python3 -I {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          import json
+          import os
+          import subprocess
+          import sys
+          import urllib.parse
+
+          PREFIX = "refs/heads/gh-readonly-queue/"
+          LIVE_STATES = ("queued", "in_progress", "waiting", "pending", "requested")
+
+
+          def gh(*args):
+              p = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
+              return p.returncode, p.stdout, p.stderr
+
+
+          def read(path, jq):
+              code, out, err = gh(path, "--paginate", "--jq", jq)
+              if code:
+                  raise RuntimeError(f"gh api {path}: {err.strip()[:200]}")
+              return [json.loads(line) for line in out.splitlines() if line]
+
+
+          def gone(repo, branch):
+              code, _, err = gh(f"repos/{repo}/git/ref/heads/{urllib.parse.quote(branch)}")
+              return code != 0 and "(HTTP 404)" in err
+
+
+          def merged(repo, sha, base):
+              # one request: the status is on every page, and paging would fetch each commit the base has and sha lacks
+              path = f"repos/{repo}/compare/{sha}...{urllib.parse.quote(base)}?per_page=1"
+              code, out, err = gh(path, "--jq", ".status")
+              if code:
+                  raise RuntimeError(f"gh api {path}: {err.strip()[:200]}")
+              return out.strip() not in ("behind", "diverged")
+
+
+          def main():
+              repo, own = os.environ["REPO"], os.environ["RUN_ID"]
+              # the runs first: a group listed here had its branch before the branches are listed
+              runs = {}
+              for state in LIVE_STATES:
+                  for run in read(f"repos/{repo}/actions/runs?event=merge_group&status={state}&per_page=100",
+                                  ".workflow_runs[] | {id, name, event, head_branch, head_sha}"):
+                      runs[run["id"]] = run
+              live = {ref[len("refs/heads/"):] for ref in
+                      read(f"repos/{repo}/git/matching-refs/heads/gh-readonly-queue/", ".[].ref | @json")}
+              failed = 0
+              for run in runs.values():
+                  branch = run["head_branch"] or ""
+                  if (str(run["id"]) == own or run["event"] != "merge_group"
+                          or not ("refs/heads/" + branch).startswith(PREFIX) or branch in live):
+                      continue
+                  what = f"run {run['id']} ({run['name']}, {branch})"
+                  try:
+                      base = branch[len("gh-readonly-queue/"):].rsplit("/", 1)[0]
+                      if not gone(repo, branch):
+                          print(f"kept {what}: its branch was not confirmed gone")
+                          continue
+                      if merged(repo, run["head_sha"], base):
+                          print(f"kept {what}: its commit is on {base}")
+                          continue
+                  except (RuntimeError, subprocess.SubprocessError) as exc:
+                      print(f"kept {what}: {exc}")
+                      continue
+                  code, _, err = gh("-X", "POST", f"repos/{repo}/actions/runs/{int(run['id'])}/cancel")
+                  if code and "(HTTP 409)" not in err:  # 409: it ended by itself meanwhile
+                      failed += 1
+                      print(f"::warning::could not cancel {what}: {err.strip()[:200]}")
+                  else:
+                      print(f"cancelled {what}")
+              print(f"{len(runs)} merge-group runs not finished, {len(live)} queue branches")
+              return 1 if failed else 0
+
+
+          try:
+              sys.exit(main())
+          except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
+              print(f"::warning::nothing cancelled: {exc}")
+              sys.exit(1)

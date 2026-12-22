@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# The collector first (timer, key, script), then every grant on the counted hosts.
+- name: Remove the identity roster collector
+  hosts: mod_identity_roster_collector
+  become: true
+  tasks:
+    - name: Stop and disable the timer (a no-op when it is not there)
+      ansible.builtin.systemd_service:
+        name: hnx-identity-roster.timer
+        state: stopped
+        enabled: false
+      failed_when: false
+    - name: Remove the units, the settings with the key, the script and the gauges
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/hnx-identity-roster.timer
+        - /etc/systemd/system/hnx-identity-roster.service
+        - "{{ identity_roster_config_dir | default('/etc/hnx/identity-roster') }}"
+        - /usr/local/libexec/homelabnext/hnx-identity-roster
+        - "{{ identity_roster_textfile_dir | default('/var/lib/homelabnext-textfile') }}/hnx_identity_roster.prom"
+    - name: Reload systemd
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      changed_when: true
+
+- name: Take the grant back on the counted hosts
+  hosts: mod_identity_roster_target
+  become: true
+  tasks:
+    - name: Remove the sudo line, the key and the probe
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ identity_roster_probe_sudoers_file | default('/etc/sudoers.d/hnx-identity-probe') }}"
+        - "{{ identity_roster_probe_home | default('/var/lib/hnx-identity-probe') }}"
+        - /usr/local/libexec/homelabnext/hnx-identity-probe
+    - name: Remove the account
+      ansible.builtin.user:
+        name: "{{ identity_roster_probe_user | default('hnx-identity-probe') }}"
+        state: absent

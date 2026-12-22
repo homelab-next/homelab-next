@@ -584,7 +584,7 @@ def test_a_rewritten_accounts_file_takes_a_new_indexer_container(tmp_path, rewri
     play = [{
         "hosts": "localhost", "connection": "local", "gather_facts": False,
         "vars": {P + "users_written": {"changed": rewritten}, P + "cfg_files": {"results": []},
-                 P + "authd_file": same, P + "enrollment_san_file": same},
+                 P + "authd_file": same, P + "enrollment_san_file": same, P + "indexer_san_file": same},
         "tasks": [pick, {"ansible.builtin.debug": {"msg": "got={{ " + P + "restart_services | join(',') }};"}}],
     }]  # fmt: skip
     (tmp_path / "p.yml").write_text(yaml.safe_dump(play))

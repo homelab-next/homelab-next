@@ -214,7 +214,17 @@ DETAIL_TIMES = ("first", "last")
 DETAIL_FACTS = ("host", "address", "account", "process", "domain", "rule", "level", "ref", "id")
 #: facts that differ between the entries of one reading are all named; the rest are the newest's
 _JOINED = ("title", "host", "address", "account", "process", "domain", "rule")
+#: facts that are a Windows name or path; some products deliver these escaped once too often
+_ESCAPED = ("account", "process")
 _WORSE = {"ok": 0, "unknown": 1, "warn": 2, "fail": 3}
+
+
+def _unescaped(value: str) -> str:
+    r"""``EXAMPLE\\\\user`` -> ``EXAMPLE\\user``: a name in which every backslash stands twice was
+    escaped once too often.  One with a single backslash anywhere is left as it is."""
+    runs = re.findall(r"\\+", value)
+    twice = bool(runs) and all(len(run) % 2 == 0 for run in runs)
+    return value.replace("\\\\", "\\") if twice else value
 
 
 def _details(entry: Any, wanted: Mapping[str, Any], key: str) -> dict[str, Any]:
@@ -241,7 +251,7 @@ def _details(entry: Any, wanted: Mapping[str, Any], key: str) -> dict[str, Any]:
                     continue
                 out[name] = int(raw)
             else:
-                out[name] = clean_summary(raw)
+                out[name] = clean_summary(_unescaped(str(raw)) if name in _ESCAPED else raw)
             break
     return out
 
@@ -365,6 +375,18 @@ def named_parts(evidence: str, room: int) -> str:
     return said
 
 
+#: what a check's own tool found, at the end of its line: "= 3 (want eq 0)"
+_RESULT = re.compile(r" = \S+ \(want [^()]*\)$")
+
+
+def _fitted(said: str) -> str:
+    """``said`` in the length of a summary.  A long query is cut before its result, not with it:
+    the number found is what the line is read for."""
+    if len(said) > MAX_SUMMARY and (m := _RESULT.search(said)):
+        return said[: MAX_SUMMARY - 3 - len(m[0])] + "..." + m[0]
+    return said
+
+
 def invariants_results(payload: Any, mapping: Mapping[str, Any], now: float) -> list[Draft]:
     if not isinstance(payload, Mapping) or not str(payload.get("schema", "")).startswith(
         "homelabnext.invariants.results/"
@@ -389,7 +411,7 @@ def invariants_results(payload: Any, mapping: Mapping[str, Any], now: float) -> 
         evidence = str(r.get("evidence") or status)
         said = f"{status}{f' at {ran}' if ran else ''}: {deciding_line(evidence, status)}"
         if status == "fail":
-            said += named_parts(evidence, MAX_SUMMARY - len(said))
+            said = _fitted(said) + named_parts(evidence, MAX_SUMMARY - len(said))
         out.append(
             Draft(
                 item=clean_item(cid, "criterion"),
@@ -747,6 +769,10 @@ def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[
     return out
 
 
+#: a declared backup group with no snapshot; the pages add where (``words.sources.*.place``)
+NO_COPY = "no backup copy exists yet"
+
+
 def backup_snapshot_age(payload: Any, mapping: Mapping[str, Any], now: float) -> list[Draft]:
     """``GET /api2/json/admin/datastore/<store>/snapshots`` of a Proxmox Backup Server
     (``{"data": [{"backup-type", "backup-id", "backup-time", "verification"?}]}``): one item per
@@ -774,7 +800,7 @@ def backup_snapshot_age(payload: Any, mapping: Mapping[str, Any], now: float) ->
     if not newest and not expected:
         return [Draft("snapshots", "fail", "the datastore lists no snapshot at all")]
     out: list[Draft] = [
-        Draft(clean_item(key, "group"), "fail", "a backup is declared and there is no snapshot")
+        Draft(clean_item(key, "group"), "fail", NO_COPY)
         for key in sorted(set(expected or ()) - set(newest))
     ]
     for key in sorted(newest):

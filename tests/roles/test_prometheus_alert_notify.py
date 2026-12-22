@@ -139,6 +139,7 @@ def env(tmp_path):
             "prometheus_alert_routes": [],
             "prometheus_alert_hold": [],
             "prometheus_alert_hold_textfile_dir": "",
+            "prometheus_alert_seat_only": [],
             "prometheus_route_auth_dir": str(tmp_path / "routes"),
             # the role's defaults: no alert events
             "prometheus_event_intake_url": "",
@@ -1735,3 +1736,86 @@ def test_one_refused_target_refuses_the_whole_call(tmp_path, env, servers, bad):
     r = run(script, "--mute", "host-a", bad, "--minutes", "5", "--reason", "r", "--who", "w")
     assert r.returncode == 1 and "refused" in r.stderr
     assert not (tmp_path / "state" / "mutes.json").exists()
+
+
+SEAT = [{"alertname": "AgentJobFailed", "agent": "nightly-.*"}]
+
+
+def test_a_seat_only_alert_is_not_posted_and_the_others_are(tmp_path, env, servers):
+    seat = labelled("AgentJobFailed", agent="nightly-report")
+    other = labelled("AgentJobFailed", agent="weekly-report")
+    metrics, notify = servers(alerts=[seat, other]), servers()
+    script = env(metrics, notify, prometheus_alert_seat_only=SEAT)
+    assert run(script).returncode == 0
+    (post,) = loud(notify)
+    assert post[2]["Title"].startswith("1 alert(s) firing")
+    assert "weekly-report" not in post[3] or "nightly-report" not in post[3]
+    metrics.alerts = []
+    assert run(script).returncode == 0
+    assert loud(notify)[1][3].count("RESOLVED") == 1
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"category": "security"},
+        {"role": "siem"},
+        {"unit": "auditd.service"},
+        {"agent": "nightly-wazuh"},
+    ],
+)
+def test_a_security_alert_is_posted_whatever_seat_only_lists(tmp_path, env, servers, extra):
+    alert_ = labelled("AgentJobFailed", **{"agent": "nightly-report", **extra})
+    metrics, notify = servers(alerts=[alert_]), servers()
+    script = env(metrics, notify, prometheus_alert_seat_only=SEAT)
+    assert run(script).returncode == 0
+    assert len(loud(notify)) == 1
+
+
+def test_a_broken_seat_only_regex_posts_everything_and_fails_the_run(tmp_path, env, servers):
+    metrics, notify = (
+        servers(alerts=[labelled("AgentJobFailed", agent="nightly-report")]),
+        servers(),
+    )
+    script = env(
+        metrics, notify, prometheus_alert_seat_only=[{"alertname": "AgentJobFailed", "agent": "("}]
+    )
+    assert run(script).returncode == 2
+    assert len(loud(notify)) == 1
+
+
+def test_a_seat_only_alert_still_waits_for_a_route_hold(tmp_path, env, servers):
+    metrics, notify = (
+        servers(alerts=[labelled("AgentJobFailed", agent="nightly-report")]),
+        servers(),
+    )
+    route = {
+        "name": "jobs",
+        "match": {"alertname_in": ["AgentJobFailed"]},
+        "topic": "jobs",
+        "priority": 3,
+        "hold": True,
+    }
+    script = routed(
+        tmp_path,
+        metrics,
+        notify,
+        env,
+        [route],
+        prometheus_alert_seat_only=SEAT,
+        prometheus_alert_hold=[
+            {"match": {"alertname_in": ["AgentJobFailed"]}, "for_seconds": 86400}
+        ],
+    )
+    metrics.alerts[0]["activeAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    assert run(script).returncode == 0
+    assert on(notify, "jobs") == [] and on(notify, "alerts") == []
+
+
+def test_a_muted_seat_only_alert_says_nothing_on_the_alert_topic(tmp_path, env, servers):
+    metrics, notify = servers(alerts=[on_host("AgentJobFailed")]), servers()
+    metrics.alerts[0]["labels"]["agent"] = "nightly-report"
+    script = env(metrics, notify, prometheus_alert_seat_only=SEAT)
+    write_mutes(tmp_path, entry(metrics.alerts[0]["labels"]["host"]))
+    assert run(script).returncode == 0
+    assert on(notify, "alerts") == []

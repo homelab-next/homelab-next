@@ -38,7 +38,9 @@ def test_mutant_is_caught_by_the_named_check(cap, name):
     failed = [r.check for r in run.failed_must]
     assert m.fails in failed, f"{cap}/{name}: expected {m.fails!r} to fail, failed {failed}"
     if cap in ONLY_ITS_OWN:
-        assert failed == [m.fails], f"{cap}/{name}: caught by other checks too: {failed}"
+        # with the reason of each: a check that fails here now and then is read from one CI log
+        others = {r.check: r.evidence for r in run.failed_must if r.check != m.fails}
+        assert not others, f"{cap}/{name}: caught by other checks too: {others}"
     assert not run.ok
     # the check it names exists and is a MUST (a SHOULD miss would not fail the capability)
     spec = next(s for s in load_module(cap).SUITE.specs if s.id == m.fails)

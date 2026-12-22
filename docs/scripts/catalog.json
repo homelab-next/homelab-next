@@ -740,18 +740,18 @@
     },
     {
       "exit": {
-        "0": "the job is a push to main or a same-repository pull request, from ci.yml; it may run",
+        "0": "the job is a push to main or a same-repository pull request from ci.yml, or one the private-jobs list names; it may run",
         "1": "any other job; the runner fails it before its first step"
       },
       "id": "ci-runner-job-started",
-      "inputs": "the job's GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_WORKFLOW_REF and the event payload at GITHUB_EVENT_PATH",
+      "inputs": "the job's GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_WORKFLOW_REF, the event payload at GITHUB_EVENT_PATH and the file private-jobs beside the hook",
       "installs_to": "/usr/local/libexec/hnx-ci/job-started.sh",
       "kind": "tool",
       "language": "shell",
       "outputs": "one line on stderr naming why a job was refused, or one line on stdout naming the accepted workflow",
       "owner": "platform",
       "path": "modules/ci-runner/roles/ci_runner/files/hnx_ci_job_started.sh",
-      "purpose": "Refuse every job on a pool runner except a push to main, or a pull request from a branch of the same repository, run from the one CI workflow file.",
+      "purpose": "Refuse every job on a pool runner except a push to main or a same-repository pull request from ci.yml, and the jobs of a private repository that the image's private-jobs list names.",
       "status": "active",
       "trigger": [
         "role:ci_runner"
@@ -1740,6 +1740,45 @@
     },
     {
       "exit": {
+        "0": "the line was printed",
+        "1": "the accounts could not be listed (nothing is printed)"
+      },
+      "id": "identity-probe",
+      "inputs": "the passwd and group databases, /etc/sudoers and /etc/sudoers.d, /var/log/lastlog, /proc (all read-only)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-identity-probe",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one JSON line on stdout; a count that could not be measured is null",
+      "owner": "platform",
+      "path": "modules/identity-roster/roles/identity_roster_probe/files/hnx-identity-probe",
+      "purpose": "Print this host's local account counts (accounts, never logged in, standing sudo grants) as one JSON line, never a name, path or key.",
+      "status": "active",
+      "trigger": [
+        "role:identity_roster_probe"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the documents were written, whether or not every host answered",
+        "2": "the config could not be read or a document could not be written"
+      },
+      "id": "identity-roster",
+      "inputs": "the config file (hosts, account, key and known_hosts paths); each host's probe line",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-identity-roster",
+      "kind": "job",
+      "language": "python",
+      "outputs": "the JSON document and the .prom file named on the command line, written atomically",
+      "owner": "platform",
+      "path": "modules/identity-roster/roles/identity_roster/files/hnx-identity-roster",
+      "purpose": "Ask each configured host for its account counts over SSH and write the fleet's counts as one JSON document and textfile gauges; a host not reached leaves every fleet total null.",
+      "status": "active",
+      "trigger": [
+        "timer:identity_roster/identity-roster",
+        "role:identity_roster"
+      ]
+    },
+    {
+      "exit": {
         "0": "every pinned digest is live",
         "1": "at least one pinned digest no longer exists upstream",
         "100": "a registry could not be asked (network, auth), so liveness is unknown",
@@ -2207,6 +2246,7 @@
         "timer:honeypot/lake",
         "timer:honeypot/report",
         "timer:host_backup/backup",
+        "timer:identity_roster/identity-roster",
         "timer:intel_ingest/intel-ingest",
         "timer:kernel_module_options/hnx-module-options-check",
         "timer:lab_checks/lab-checks",

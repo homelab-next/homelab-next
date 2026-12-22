@@ -1,0 +1,5 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+{{ {'hosts': identity_roster_hosts, 'user': identity_roster_ssh_user,
+    'identity_file': identity_roster_config_dir ~ '/ssh-key',
+    'known_hosts': identity_roster_config_dir ~ '/known_hosts',
+    'timeout': identity_roster_timeout | int} | to_nice_json }}

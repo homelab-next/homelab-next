@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# The counted hosts' side (modules/identity-roster). With no public key nothing is granted.
+# identity_roster_probe_logical_id (required): the instance id, e.g. identity-roster
+# the collector's public key (type, base64); empty: no account, and an earlier key and sudo line are removed
+identity_roster_probe_public_key: ''
+# addresses the key is accepted from (sshd from=); empty: any the host firewall admits
+identity_roster_probe_from: []
+# the account limited to the probe
+identity_roster_probe_user: hnx-identity-probe
+# its home, holding authorized_keys (root's, so the account cannot change it)
+identity_roster_probe_home: /var/lib/hnx-identity-probe
+# the group sshd allows (ssh_hardening AllowGroups) the account joins; empty: none
+identity_roster_probe_ssh_group: hnx-ssh
+# the one sudoers line
+identity_roster_probe_sudoers_file: /etc/sudoers.d/hnx-identity-probe
+# unused: nothing is restored
+identity_roster_probe_restore_source: ''

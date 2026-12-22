@@ -67,7 +67,7 @@ import yaml
 from homelabnext._yaml import UniqueKeyStrDateLoader
 
 from . import rfi_feed
-from .hud_words import plain_reason
+from .hud_words import broken_words, plain_reason
 from .mapping import deciding_line
 from .render import _e, nav_html, shell_html, style_hash
 
@@ -728,11 +728,18 @@ class RegistersSite:
     def criterion_titles(self) -> dict[str, str]:
         """Criterion id to its title in words (its statement when it has none); empty when the
         register cannot be read (the Invariants page is where that is said)."""
+        return {k: _criterion_title(d) for k, d in self._criteria().items()}
+
+    def criterion_broken(self) -> dict[str, str]:
+        """Criterion id to its ``broken`` text (:func:`.hud_words.broken_words`), where it has one."""
+        return {k: _t(d["broken"], 200) for k, d in self._criteria().items() if d.get("broken")}
+
+    def _criteria(self) -> dict[str, Mapping[str, Any]]:
         try:
             rows = self._load("/invariants").rows
         except RegisterError:
             return {}
-        return {_t(r.d.get("id"), 40): _criterion_title(r.d) for r in rows if r.d.get("id")}
+        return {_t(r.d.get("id"), 40): r.d for r in rows if r.d.get("id")}
 
     def _meta(self) -> tuple[dict[str, str], str | None]:
         """The snapshot's ``commit`` and ``fetched_at`` and a problem text, if any."""
@@ -1894,7 +1901,9 @@ def _evidence_line(m: Mapping[str, Any]) -> str:
     """The line of the evidence that explains the verdict, in words, 160 characters at most; the
     query and its raw answer stand under "how it is checked"."""
     line = deciding_line(_t(m.get("evidence_text"), 4000), _t(m.get("status"), 20))
-    said = plain_reason(line, _t(m.get("id"), 80))
+    failed = m.get("status") == "fail"
+    said = broken_words(_t(m.get("broken"), 200), line) if failed else ""
+    said = said or plain_reason(line, _t(m.get("id"), 80))
     return said if len(said) <= 160 else said[:157] + "..."
 
 

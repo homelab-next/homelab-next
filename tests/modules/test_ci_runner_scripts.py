@@ -629,7 +629,7 @@ PULL = {
 }
 
 
-def _hook(tmp_path, env, head=POOL_REPO, payload=None):
+def _hook(tmp_path, env, head=POOL_REPO, payload=None, script=HOOK):
     import os
 
     from tests.suite_policy import require_tool
@@ -643,7 +643,7 @@ def _hook(tmp_path, env, head=POOL_REPO, payload=None):
         else json.dumps({"pull_request": {"head": {"repo": {"full_name": head}}}})
     )
     return subprocess.run(
-        [bash, str(HOOK)], capture_output=True, text=True,
+        [bash, str(script)], capture_output=True, text=True,
         env={"PATH": os.environ["PATH"], "GITHUB_EVENT_PATH": str(event), **env},
     )  # fmt: skip
 
@@ -680,3 +680,117 @@ def test_the_hook_refuses_every_other_job(tmp_path, env, kwargs, why):
     r = _hook(tmp_path, env, **kwargs)
     assert r.returncode == 1 and r.stdout == "", r.stdout
     assert "refusing this job" in r.stderr and why in r.stderr, r.stderr
+
+
+# The same pool serves a public repository (never listed) and a private one (listed in the
+# root-owned file beside the hook).  One table: who may run what.
+PUBLIC, PRIVATE = "example/public", "example/private.repo"
+LIST = (
+    "# OWNER/NAME WORKFLOW EVENT,EVENT\n"
+    f"{PRIVATE} checks.yml push,pull_request,merge_group,schedule,workflow_dispatch\n"
+    f"{PRIVATE} nightly.yml schedule\n"
+)
+SHA = "0123456789abcdef0123456789abcdef01234567"
+MAIN, BRANCH, MERGE = "refs/heads/main", "refs/heads/topic", "refs/pull/7/merge"
+QUEUE = f"refs/heads/gh-readonly-queue/main/pr-7-{SHA}"
+OTHER_QUEUE = f"refs/heads/gh-readonly-queue/topic/pr-7-{SHA}"
+ACC, REF = "accepted", "refused"
+
+# case: (event, ref, public repository, private repository, other settings)
+TABLE = {
+    "push main": ("push", MAIN, ACC, ACC, {}),
+    "push branch": ("push", BRANCH, REF, REF, {}),
+    "pull_request same repo": ("pull_request", MERGE, ACC, ACC, {}),
+    "pull_request from a fork": ("pull_request", MERGE, REF, REF, {"head": "example/fork"}),
+    "pull_request with a deleted fork": ("pull_request", MERGE, REF, REF, {"payload": "{}"}),
+    "merge_group queue ref": ("merge_group", QUEUE, REF, ACC, {}),
+    "merge_group other ref": ("merge_group", MAIN, REF, REF, {}),
+    "merge_group queue of another branch": ("merge_group", OTHER_QUEUE, REF, REF, {}),
+    "schedule main": ("schedule", MAIN, REF, ACC, {}),
+    "schedule branch": ("schedule", BRANCH, REF, REF, {}),
+    "workflow_dispatch main": ("workflow_dispatch", MAIN, REF, ACC, {}),
+    "workflow_dispatch branch": ("workflow_dispatch", BRANCH, REF, REF, {}),
+    "pull_request_target": ("pull_request_target", MAIN, REF, REF, {}),
+    "issue_comment": ("issue_comment", MAIN, REF, REF, {}),
+    "workflow_run": ("workflow_run", MAIN, REF, REF, {}),
+    "unlisted workflow file": ("push", MAIN, REF, REF, {"file": "deploy.yml"}),
+    "listed file, event not listed for it": ("push", MAIN, REF, REF, {"file": "nightly.yml"}),
+    "a second line of the list": ("schedule", MAIN, REF, ACC, {"file": "nightly.yml"}),
+    "no list file, merge_group": ("merge_group", QUEUE, REF, REF, {"list": None}),
+    "no list file, push main from ci.yml": (
+        "push",
+        MAIN,
+        ACC,
+        ACC,
+        {"list": None, "file": "ci.yml"},
+    ),
+}
+
+
+def _listed_hook(tmp_path, listing=LIST):
+    script = tmp_path / "job-started.sh"
+    script.write_text(HOOK.read_text())
+    if listing is not None:
+        (tmp_path / "private-jobs").write_text(listing)
+    return script
+
+
+def _job(tmp_path, repo, event, ref, file, script, extra=None, **kwargs):
+    env = {
+        "GITHUB_REPOSITORY": repo,
+        "GITHUB_EVENT_NAME": event,
+        "GITHUB_REF": ref,
+        "GITHUB_WORKFLOW_REF": f"{repo}/.github/workflows/{file}@{ref}",
+        **(extra or {}),
+    }
+    return _hook(tmp_path, env, head=kwargs.pop("head", repo), script=script, **kwargs)
+
+
+def _verdict(r):
+    if r.returncode == 0:
+        assert "accepted" in r.stdout, r.stdout
+        return ACC
+    assert r.returncode == 1 and r.stdout == "", r.stdout
+    assert r.stderr.startswith("hnx-ci runner: refusing this job: "), r.stderr
+    assert r.stderr.count("\n") == 1, r.stderr
+    return REF
+
+
+@pytest.mark.parametrize("case", TABLE)
+def test_the_hook_table_of_who_may_run_what(tmp_path, case):
+    event, ref, public, private, other = TABLE[case]
+    other = dict(other)
+    script = _listed_hook(tmp_path, other.pop("list", LIST))
+    file = other.pop("file", None)
+    for repo, own, want in ((PUBLIC, "ci.yml", public), (PRIVATE, "checks.yml", private)):
+        r = _job(tmp_path, repo, event, ref, file or own, script, **other)
+        assert _verdict(r) == want, (repo, r.stdout, r.stderr)
+
+
+def test_the_hook_compares_repository_names_as_strings_not_patterns(tmp_path):
+    script = _listed_hook(tmp_path)
+    r = _job(tmp_path, "example/privateXrepo", "merge_group", QUEUE, "checks.yml", script)
+    assert _verdict(r) == REF, r.stderr
+
+
+def test_the_hook_reads_its_list_only_from_its_own_directory(tmp_path):
+    script = _listed_hook(tmp_path, None)
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    (other / "private-jobs").write_text(f"{PUBLIC} checks.yml merge_group\n")
+    extra = dict.fromkeys(("list", "HNX_CI_PRIVATE_JOBS"), str(other / "private-jobs"))
+    extra |= {"self": str(other / "job-started.sh"), "BASH_SOURCE": str(other / "job-started.sh")}
+    r = _job(tmp_path, PUBLIC, "merge_group", QUEUE, "checks.yml", script, extra=extra)
+    assert _verdict(r) == REF, r.stderr
+
+
+@pytest.mark.parametrize("file", ["checks.yml", "ci.yml"])
+def test_a_listed_merge_group_needs_the_workflow_at_the_queue_ref(tmp_path, file):
+    script = _listed_hook(tmp_path)
+    env = {
+        "GITHUB_REPOSITORY": PRIVATE,
+        "GITHUB_EVENT_NAME": "merge_group",
+        "GITHUB_REF": QUEUE,
+        "GITHUB_WORKFLOW_REF": f"{PRIVATE}/.github/workflows/{file}@{BRANCH}",
+    }
+    assert _verdict(_hook(tmp_path, env, script=script)) == REF

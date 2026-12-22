@@ -132,8 +132,8 @@ updates:
   # - modules/strata: both bases are pinned by digest and the CUDA minor is part of the pin.
   # - the lab's orchestrator image and modules/gateway are built FROM the Go toolchain image: the module's go.mod names the
   #   toolchain (GOTOOLCHAIN=local), and a minor bump moves both.
-  # - modules/{research,intelowl} (rebuilt with a fixed Brotli) and modules/freshrss (a newer PHP): FROM is the role's own
-  #   pin, and a test fails a bump of one without the other, so finish it by hand.
+  # - modules/{research,intelowl} (rebuilt with a fixed Brotli), modules/freshrss (a newer PHP) and modules/media-automation
+  #   (a newer Chromium): FROM is the role's own pin, and a test fails a bump of one without the other, so finish it by hand.
   - package-ecosystem: docker
     directories:
       - "/compose/lab-in-a-box/orchestrator"
@@ -141,6 +141,7 @@ updates:
       - "/modules/freshrss/image"
       - "/modules/gateway/image"
       - "/modules/intelowl/image"
+      - "/modules/media-automation/image"
       - "/modules/research/image"
       - "/modules/strata/image"
       - "/modules/tts/image"

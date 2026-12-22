@@ -330,3 +330,84 @@ def test_the_golden_image_installs_the_job_started_hook_root_owned_and_names_it_
     ):
         assert m.endswith((".sh", ".ps1", ".js")), m
     assert "chown runner:runner /home/runner/actions-runner/.env" not in build
+
+
+def _seed(private_jobs):
+    """The build seed as Ansible renders it (trim_blocks on), parsed."""
+    import jinja2
+
+    env = jinja2.Environment(
+        undefined=jinja2.ChainableUndefined,
+        trim_blocks=True,
+        autoescape=jinja2.select_autoescape(default=False, default_for_string=False),
+    )
+    env.globals["lookup"] = lambda kind, name: (ROLE / "files" / name).read_text()
+    ctx = {"ci_runner_extra_packages": [], "ci_runner_go_url": "", "ci_runner_pipx_packages": [],
+           "ci_runner_toolcache_pythons": [], "ci_runner_base_image_sha256": "0" * 64,
+           "ci_runner_private_jobs": private_jobs}  # fmt: skip
+    text = (ROLE / "templates" / "build-user-data.j2").read_text()
+    doc = yaml.safe_load(env.from_string(text).render(**ctx))
+    return {f["path"]: f for f in doc["write_files"]}
+
+
+@pytest.mark.static
+def test_the_build_seed_carries_the_private_jobs_list_root_owned():
+    jobs = [
+        {"repository": "example/private.repo", "workflow": "checks.yml",
+         "events": ["push", "merge_group"]},
+        {"repository": "example/other", "workflow": "nightly.yaml", "events": ["schedule"]},
+    ]  # fmt: skip
+    path = "/usr/local/libexec/hnx-ci/private-jobs"
+    listed = _seed(jobs)[path]
+    assert listed["owner"] == "root:root" and listed["permissions"] == "0644"
+    assert listed["content"].splitlines()[1:] == [
+        "example/private.repo checks.yml push,merge_group",
+        "example/other nightly.yaml schedule",
+    ]
+    empty = _seed([])[path]["content"].splitlines()
+    assert len(empty) == 1 and empty[0].startswith("#")
+    # the golden image is named by the rendered seed, so a changed list builds a new image
+    assert "lookup('ansible.builtin.template', 'build-user-data.j2')" in VARS["ci_runner_build_id"]
+
+
+@pytest.mark.parametrize(
+    ("item", "good"),
+    [
+        ({}, True),
+        ({"repository": "noslash"}, False),
+        ({"repository": "a/b c"}, False),
+        ({"repository": "a/b\n"}, False),
+        ({"workflow": ".hidden.yml"}, False),
+        ({"workflow": "dir/checks.yml"}, False),
+        ({"workflow": "checks.txt"}, False),
+        ({"events": []}, False),
+        ({"events": "push"}, False),
+        ({"events": ["push", "pull_request_target"]}, False),
+    ],
+)
+def test_validate_refuses_a_bad_private_jobs_item(tmp_path, item, good):
+    from tests.suite_policy import require_tool
+
+    playbook = require_tool("ansible-playbook")
+    tasks = yaml.safe_load((ROLE / "tasks" / "validate.yml").read_text())
+    that = [x for x in tasks[0]["ansible.builtin.assert"]["that"] if "ci_runner_private_jobs" in x]
+    job = {"repository": "example/private.repo", "workflow": "checks.yml",
+           "events": ["push", "workflow_dispatch"], **item}  # fmt: skip
+    play = tmp_path / "play.yml"
+    play.write_text(
+        _dump(
+            [
+                {
+                    "hosts": "localhost",
+                    "connection": "local",
+                    "gather_facts": False,
+                    "vars": {"ci_runner_private_jobs": [job]},
+                    "tasks": [{"ansible.builtin.assert": {"that": that}}],
+                }
+            ]
+        )
+    )
+    r = subprocess.run(
+        [playbook, "-i", "localhost,", str(play)], capture_output=True, text=True, cwd=tmp_path
+    )
+    assert (r.returncode == 0) is good, r.stdout + r.stderr

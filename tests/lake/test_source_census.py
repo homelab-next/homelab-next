@@ -159,7 +159,8 @@ def test_an_on_event_source_is_never_flagged_and_others_still_are():
     rep = run_census(lake, cfg)
     r = by_name(rep, "web.err / errorlog")
     assert r.status == "ON-EVENT" and not r.failing
-    assert "0/1 sources" in rep.evidence() and "1 on events only" in rep.evidence()
+    assert rep.evidence().startswith("1 of 1 log sources is silent\n")
+    assert "1 on events only" in rep.evidence().splitlines()[-1]
     assert [x.name for x in rep.flagged] == ["web.log / app"]
 
 
@@ -175,6 +176,10 @@ def test_every_flagged_source_is_in_the_evidence_and_learning_ones_are_a_number(
     text = rep.evidence()
     assert all(f"s{i:02d}.log / app" in text for i in range(20))
     assert "20 still learning" in text and "y00.log" not in text
+    # what is wrong comes first and alone; the other counts stand behind the names
+    assert text.splitlines()[0] == "20 of 40 log sources are silent"
+    fine = run_census(lake_with(("a.log", "app", EVERY_HOUR_8D), *young)).evidence()
+    assert fine.startswith("21/21 sources within their own cadence, 20 still learning")
 
 
 def test_the_floor_is_overlay_settable():

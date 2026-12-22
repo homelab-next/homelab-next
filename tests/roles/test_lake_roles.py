@@ -131,6 +131,28 @@ def test_garage_main_renders_the_bucket_and_key_with_the_secrets_only_in_the_env
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
 
 
+@pytest.mark.parametrize("recreate", [True, False])
+def test_garage_takes_a_new_container_for_a_changed_config_unless_the_site_plans_it(
+    tmp_path, recreate
+):
+    """The digest in the environment is what makes compose recreate: switched off it must not be rendered."""
+    told = "the running container still has the old file; recreate in a planned stop"
+    compose = tmp_path / "app" / "docker-compose.yml"
+
+    def converge(**kw):
+        v = garage_vars(tmp_path, garage_recreate_on_config_change=recreate, **kw)
+        r = run_role(tmp_path, GARAGE, "main", v, env=GARAGE_SECRETS)
+        assert r.returncode == 0, r.stdout + r.stderr
+        return r.stdout, compose.read_text()
+
+    out, before = converge()
+    assert told not in out  # a first install: nothing runs with an old file
+    out, after = converge(garage_region="elsewhere")
+    assert ("GARAGE_CONFIG_SHA" in before) is recreate
+    assert (after != before) is recreate
+    assert (told in out) is not recreate
+
+
 def _first_garage_main_refuses_bad_inputs_and_credentials(tmp_path, over, env):
     return {
         "role": GARAGE,

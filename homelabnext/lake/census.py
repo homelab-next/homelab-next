@@ -248,31 +248,39 @@ class Report:
         return "warn" if self.learning else "pass"
 
     def evidence(self) -> str:
-        """The counts, then every flagged source, then the acknowledged ones.  Sources still
-        learning are a number only.  Past ``EVIDENCE_DETAIL_MAX`` characters the flagged ones are
+        """The verdict, then every flagged source, then the acknowledged ones.  A failed census
+        leads with what is wrong and gives the other counts last.  Sources still learning are a
+        number only.  Past ``EVIDENCE_DETAIL_MAX`` characters the flagged ones are
         names only and the acknowledged ones a number, so that no flagged name is pushed out."""
         if not self.results:
             return f"no source arrived in the last {self.window_days} days"
         on_event = sum(1 for r in self.results if r.status == "ON-EVENT")
         judged = len(self.results) - on_event
-        head = f"{judged - len(self.flagged)}/{judged} sources within their own cadence"
-        if self.flagged:
-            head += f", {len(self.flagged)} flagged"
+        rest = []
         if self.learning:
-            head += f", {len(self.learning)} still learning (history shorter than {self.window_days} days)"
+            rest.append(
+                f"{len(self.learning)} still learning (history shorter than {self.window_days} days)"
+            )
         if on_event:
-            head += f", {on_event} on events only (not judged)"
+            rest.append(f"{on_event} on events only (not judged)")
+        n = len(self.flagged)
+        if n:
+            head = f"{n} of {judged} log sources {'is' if n == 1 else 'are'} silent"
+        else:
+            head = ", ".join([f"{judged}/{judged} sources within their own cadence", *rest])
+        last = [f"  {', '.join(rest)}"] if n and rest else []
         acked = [r for r in self.results if r.status == "ACKNOWLEDGED"]
         lines = [head]
         lines += [f"  [{r.status}] {r.name}: {r.detail}" for r in self.flagged]
         lines += [f"  [ACKNOWLEDGED] {r.name}: {r.detail}" for r in acked]
+        lines += last
         text = "\n".join(lines)
         if len(text) <= EVIDENCE_DETAIL_MAX:
             return text
         lines = [head, *(f"  [{r.status}] {r.name}" for r in self.flagged)]
         if acked:
             lines.append(f"  and {len(acked)} acknowledged")
-        return "\n".join(lines)
+        return "\n".join(lines + last)
 
 
 # ----------------------------------------------------------------------------- the query
