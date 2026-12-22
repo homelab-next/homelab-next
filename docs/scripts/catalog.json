@@ -3977,7 +3977,7 @@
     },
     {
       "exit": {
-        "0": "the check was judged and, when allowed, run; the status field says ok, problem, not-measured, usage-error, error or refused",
+        "0": "the check was judged and, when allowed, run; the status field says ok, problem, not-measured, usage-error, error (also when there is no interpreter or package) or refused",
         "1": "the handler cannot work (no allowlist, an action it does not serve)"
       },
       "id": "workflow-broker-checks-run",

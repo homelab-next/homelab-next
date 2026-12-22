@@ -3,7 +3,7 @@
   "audit": true,
   "description": "Run one allowlisted read-only check of the site's bin/checks (pr-state, ci-failed-log, unit-state, gpu-state, register-grep, docker-state, host-health, pve-vm, http-health, deploy-lock-status, dns-lookup, storage-state, agent-state, hostkey-check, client-table, switch-port) with typed arguments and return its JSON, at most 64 KiB; exit 3 (could not measure) is status not-measured. Values naming hosts, URLs, repositories or resolvers must also be in the site's allowlist. Changes nothing.",
   "handler": "handlers/checks-run.sh",
-  "handler_digest": "sha256:388bc5587dc945ecea8e8dd3b77c11f30d00e566a43f03fa84250b29b2372dca",
+  "handler_digest": "sha256:624c20c0eff923ac4cf602b2f342f2d16e7c41efefce160184eb58a665f19433",
   "idempotent": true,
   "max_output_bytes": 65536,
   "params_schema": {

@@ -9,7 +9,7 @@
 #   inputs: the validated params as JSON on stdin (check, args); HNX_BROKER_ACTION; the site's allowlist file
 #   outputs: one JSON document on stdout (check, status, exit, result, stderr, truncated)
 #   exit:
-#     "0": the check was judged and, when allowed, run; the status field says ok, problem, not-measured, usage-error, error (also: no interpreter or package) or refused
+#     "0": the check was judged and, when allowed, run; the status field says ok, problem, not-measured, usage-error, error (also when there is no interpreter or package) or refused
 #     "1": the handler cannot work (no allowlist, an action it does not serve)
 #
 # The workflow broker's handler for checks.run and checks.probe (workflows/broker.manifest.json).  All
