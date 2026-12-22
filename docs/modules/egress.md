@@ -189,11 +189,12 @@ shape passes.
 <args>` is the guard in front of a cloud command-line client (door A of ADR-0061). It reads the
 whole prompt on stdin, runs the check, writes one record line (to `--record-file`, else stderr) and
 only then starts the client with the same bytes on its stdin; the client's output and exit code
-pass through. A refused prompt exits 3 and the client is never started. It also refuses, in both
-modes, a call whose arguments are not the allowed shape: for `claude`, print mode (`-p`) with only
+pass through. A refused prompt exits 3 and the client is never started. In `enforce` it also
+refuses a call whose arguments are not the allowed shape: for `claude`, print mode (`-p`) with only
 `--model`, `--output-format` and `--max-turns`, each with one short plain value and no positional
-word, so a prompt can never travel as an argument the check did not see (class `call-shape`). An
-unreadable settings file, a client with no allowed shape and a fault in the check refuse too. The
+word, so a prompt can never travel as an argument the check did not see (class `call-shape`). A
+client with no allowed shape and a fault in the check refuse there too; an unreadable settings file
+refuses in either mode. The
 cti-pipeline module installs it ([the prompt
 guard](../../modules/cti-pipeline/README.md#the-prompt-guard)).
 

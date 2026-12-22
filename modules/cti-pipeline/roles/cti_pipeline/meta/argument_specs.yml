@@ -258,7 +258,7 @@ argument_specs:
         default: true
       cti_pipeline_prompt_guard_mode:
         type: str
-        description: "enforce (a refused prompt is not sent) or observe (the would-be refusal is recorded, the call goes through). A call whose argument shape is not the allowed one is refused in both."
+        description: "enforce (a refused prompt is not sent) or observe (the would-be refusal is recorded, the call goes through). A call whose argument shape is not the allowed one is refused in enforce and recorded in observe."
         default: enforce
         choices: [enforce, observe]
       cti_pipeline_prompt_guard_settings:
