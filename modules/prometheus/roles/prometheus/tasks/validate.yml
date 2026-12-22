@@ -204,6 +204,7 @@
       - item.topic | default('') is string and item.topic | default('') is match('^[A-Za-z0-9_-]{1,64}\Z')
       - item.topic != prometheus_heartbeat_topic
       - item.priority | default(0) | string is match('^[1-5]\Z')
+      - item.hold | default(false) is boolean
       - item.webhook_url | default('') is string
       - item.webhook_url | default('') == '' or item.webhook_url is match('^https?://[^\s/?#]+(/[^\s]*)?\Z')
       - item.webhook_url | default('') == '' or (item.webhook_auth_ref | default('') is string and item.webhook_auth_ref | default('') is match(prometheus_ref_pattern))
@@ -211,7 +212,7 @@
     fail_msg: >-
       prometheus: alert route {{ item.name | default('?') }}: only the keys {{ prometheus_route_keys | join(', ') }};
       a lowercase slug name; a match of alertname_in (alert names) and/or label_regex ({label: regex}), not empty;
-      a non-empty topic that is not the heartbeat topic; a priority 1-5; and a webhook_url, when set, of http(s)
+      a non-empty topic that is not the heartbeat topic; a priority 1-5; hold, when set, true or false; and a webhook_url, when set, of http(s)
       with a secret:<name> webhook_auth_ref and webhook_every_minutes of 1-9999
   loop: "{{ prometheus_alert_routes }}"
   loop_control:
