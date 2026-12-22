@@ -47,10 +47,12 @@ import hashlib
 import ipaddress
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
+
+from .mask import redact_command_line, safe_mask
 
 OCSF_VERSION = "1.3.0"
 PRODUCT = "hnx-vector"
@@ -67,35 +69,6 @@ CLASSES: dict[str, tuple[int, int]] = {
     "process_activity": (1007, 1),
     "vulnerability_finding": (2002, 2),
 }
-
-
-def redact_command_line(value: str | None) -> str | None:
-    """Replace likely secret values while keeping the surrounding command line readable."""
-    if not value:
-        return value
-    value = re.sub(
-        r"(?i)(\b(?:[A-Za-z_][A-Za-z0-9_]*)?(?:PASS(?:WORD)?|SECRET|TOKEN|APIKEY|API_KEY|ACCESS_KEY|PRIVATE_KEY)[A-Za-z0-9_]*\s*=\s*)(?:\"[^\"]*\"|'[^']*'|[^\s;&]+)",
-        r"\1[REDACTED]",
-        value,
-    )
-    value = re.sub(
-        r"(?i)(?<!\S)(--(?:password|passwd|pass|token|secret|api-key|apikey|key))(=\s*|\s+)(?:\"[^\"]*\"|'[^']*'|[^\s;&]+)",
-        r"\1\2[REDACTED]",
-        value,
-    )
-    # only the attached form (a database client's -psecret): `-p 22`, `-p8080` and `mkdir -p /x` are not secrets
-    value = re.sub(
-        r"(?<!\S)(-p)(?![0-9]+(?:\s|$))(?:\"[^\"]*\"|'[^']*'|[^\s;&=]+)", r"\1[REDACTED]", value
-    )
-    value = re.sub(r"(?i)(https?://[^:/\s@]+:)[^@/\s]+(@)", r"\1[REDACTED]\2", value)
-    value = re.sub(
-        r"(?i)(\bAuthorization\s*:\s*(?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]+",
-        r"\1[REDACTED]",
-        value,
-    )
-    value = re.sub(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b", "[REDACTED]", value)
-    value = re.sub(r"\bAKIA[0-9A-Z]{16}\b", "[REDACTED]", value)
-    return value
 
 
 #: the staging layout, one definition: ``<prefix><table>/dt=%Y-%m-%d/hour=%H/`` (strftime of the write
@@ -633,6 +606,48 @@ def _siem_monitor_record(event: Mapping[str, Any]) -> Mapping[str, Any] | None:
     return rec if isinstance(rec, Mapping) and _monitor_ids(rec)[0] is not None else None
 
 
+#: Sysmon's file events: created, stream created, deleted -> file_activity's create (1) / delete (4)
+_SYSMON_FILE = {"11": 1, "15": 1, "23": 4}
+_SHA256 = re.compile(r"(?:^|,)SHA256=([0-9A-Fa-f]{64})(?=,|$)")
+
+
+def _sysmon_file_activity(data: Mapping[str, Any]) -> int | None:
+    """The activity id of a Sysmon file event, or None for any other event."""
+    if "sysmon" not in str(_get(data, "win", "system", "providerName") or "").lower():
+        return None
+    return _SYSMON_FILE.get(str(_get(data, "win", "system", "eventID")))
+
+
+def _win_path(value: Any, limit: int) -> str | None:
+    """A path of a Windows event as the file system spells it: the manager doubles each backslash."""
+    text = _s(value, 2 * limit)
+    return None if text is None else text.replace("\\\\", "\\")[:limit]
+
+
+#: execve and execveat by the audit record's arch (x86_64, the default; aarch64; i386; arm)
+_EXEC_SYSCALLS = {
+    "c000003e": ("59", "322"),
+    "c00000b7": ("221", "281"),
+    "40000003": ("11", "358"),
+    "40000028": ("11", "387"),
+}
+
+
+def _starts_program(audit: Mapping[str, Any], full_log: Any) -> bool:
+    """Whether an audit record is a program start: an EXECVE part, a SYSCALL record of execve or
+    execveat, or sudo's USER_CMD.  Logins, credentials, services and the rest start none."""
+    text = str(full_log or "")
+    kind = str(audit.get("type") or "").upper()
+    if audit.get("execve") or kind in ("EXECVE", "USER_CMD"):
+        return True
+    if "type=EXECVE " in text or "type=USER_CMD " in text:
+        return True
+    if kind not in ("", "SYSCALL"):
+        return False
+    calls = _EXEC_SYSCALLS.get(str(audit.get("arch") or "").lower(), _EXEC_SYSCALLS["c000003e"])
+    return str(audit.get("syscall") or "") in calls
+
+
 def siem(
     event: Mapping[str, Any], seed: str, now: datetime, ids: Mapping[str, str]
 ) -> list[tuple[str, dict[str, Any]]]:
@@ -782,17 +797,40 @@ def siem(
         )  # fmt: skip
         out.append(("file_activity", _drop_none(row)))
 
-    audit = data.get("audit") if isinstance(data.get("audit"), Mapping) else None
     win = _get(data, "win", "eventdata")
+    file_act = _sysmon_file_activity(data)
+    if (
+        file_act
+        and isinstance(win, Mapping)
+        and (path := _win_path(win.get("targetFilename"), 1024))
+    ):
+        hashed = _SHA256.search(str(_first(win.get("hashes"), win.get("hash")) or ""))
+        user = _s(win.get("user"))
+        row = _row(
+            "file_activity", event, seed, now, file_act, sev if rule else 1, 1,
+            _first(rule.get("description")), log_source, "siem",
+        )  # fmt: skip
+        row.update(
+            file_path=path, file_name=_base_name(path),
+            file_hash_sha256=hashed[1] if hashed else None,
+            actor_process=_win_path(win.get("image"), 1024), actor_user=user, user_name=user,
+            host_name=_s(agent_name),
+        )  # fmt: skip
+        out.append(("file_activity", _drop_none(row)))
+
+    audit = data.get("audit") if isinstance(data.get("audit"), Mapping) else None
     cmd = _first(
         _get(audit, "execve", "a0") and " ".join(_execve_args(audit["execve"])),
         _get(win, "commandLine"),
     )
-    exe = _first(_get(audit, "exe"), _get(win, "image"))
+    # some records keep the closing quote of exe="..." on the value
+    exe = (_s(_first(_get(audit, "exe"), _get(win, "image")), 4096) or "").strip("\"'") or None
     # the lake requires process_name: the executable's base name, else the command line's argv[0]
     # (an auditd EXECVE record without its SYSCALL half carries a0..aN and no exe)
     name = _base_name(exe) or _base_name(_first(_get(audit, "execve", "a0"), _argv0(_s(cmd, 4096))))
-    if name:
+    # a file event names the program that acted, and most audit records name one: neither starts it
+    started = not file_act and (audit is None or _starts_program(audit, event.get("full_log")))
+    if name and started:
         row = _row(
             "process_activity",
             event,
@@ -807,7 +845,9 @@ def siem(
         )
         row.update(
             process_name=name,
-            process_path=_s(exe, 1024), process_cmd_line=redact_command_line(_s(cmd, 4096)),
+            process_path=_s(exe, 1024),
+            # masked whole, then cut: a cut could open a quote the masking reads
+            process_cmd_line=_s(redact_command_line(None if cmd is None else str(cmd)), 4096),
             process_pid=_int(_first(_get(audit, "pid"), _get(win, "processId"))),
             # auditd carries only the parent's pid; Sysmon (parentImage) and Security 4688 also its path
             parent_process_name=_base_name(
@@ -1040,12 +1080,21 @@ def map_event(
     now: datetime,
     ids: Mapping[str, str] | None = None,
     names: Mapping[str, str] | None = None,
+    identity: Mapping[str, Any] | None = None,
+    on_mask_error: Callable[[], None] | None = None,
 ) -> list[tuple[str, dict[str, Any]]]:
     """The rows (table, row) for one enriched event of ``kind``.  The raw archive row comes
-    first; a mapper that fails on an odd record never costs the raw row (the caller counts it)."""
+    first; a mapper that fails on an odd record never costs the raw row (the caller counts it).
+
+    Every row is made from the event with its command lines masked (:mod:`.mask`); the row ids
+    alone are made from the event as it came (``identity``, else ``event``), so a replay of an
+    event stored before the masking adds no second row."""
+    source = event if identity is None else identity
+    seed = seed_of(route, {k: v for k, v in source.items() if k != "labels"})
+    when = event_time(event, kind, now)
+    event = safe_mask(event, on_mask_error)
     ev = dict(event)
-    ev["_time"] = event_time(event, kind, now)
-    seed = seed_of(route, {k: v for k, v in event.items() if k != "labels"})
+    ev["_time"] = when
     loc = event.get("location")
     raw = _drop_none({
         "uid": uid_for(seed, RAW_TABLE),

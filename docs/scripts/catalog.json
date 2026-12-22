@@ -3651,6 +3651,23 @@
       "exit": {
         "0": "imported"
       },
+      "id": "vector-mask",
+      "inputs": "one event, or one command line",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the same with each recognised secret replaced by [REDACTED]",
+      "owner": "platform",
+      "path": "modules/vector/roles/vector/files/hnx_modules/vector/mask.py",
+      "purpose": "Mask secrets in the command lines an event carries, before any row is made from it.",
+      "status": "active",
+      "trigger": [
+        "role:vector"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported"
+      },
       "id": "vector-ocsf",
       "inputs": "a labelled event, its kind and a seed",
       "kind": "tool",
