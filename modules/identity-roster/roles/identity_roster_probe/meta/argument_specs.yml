@@ -16,7 +16,7 @@ argument_specs:
         type: list
         description: 'addresses the key is accepted from (sshd from=); empty: any the host firewall admits'
         default: []
-        elements: dict
+        elements: str
       identity_roster_probe_user:
         type: str
         description: the account limited to the probe

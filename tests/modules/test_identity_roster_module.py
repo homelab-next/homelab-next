@@ -257,3 +257,10 @@ def test_the_probe_role_checks_the_public_key(tmp_path, key, ok):
     }
     result = run_role(tmp_path, str(PROBE), "readiness", extra)
     assert (result.returncode == 0) is ok, result.stdout + result.stderr
+
+
+def test_spaced_runas_and_user_lists_are_grants(tmp_path, monkeypatch):
+    _sudoers(
+        tmp_path, monkeypatch, "alice-x ALL=(ALL : ALL) ALL\nbob-x, carol-x,dan-x ALL=(ALL) ALL\n"
+    )
+    assert probe.grantees() == {"alice-x", "bob-x", "carol-x", "dan-x"}

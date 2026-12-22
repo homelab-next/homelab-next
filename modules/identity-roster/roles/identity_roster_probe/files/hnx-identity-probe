@@ -34,7 +34,7 @@ SUDOERS_DIR = "/etc/sudoers.d"
 LASTLOG = "/var/log/lastlog"
 PROC = "/proc"
 GRANT = re.compile(
-    r"^[ \t]*([^#\s]+)[ \t]+ALL[ \t]*=[ \t]*\(ALL(?::ALL)?\)[ \t]*(?:NOPASSWD:[ \t]*)?ALL\b", re.M
+    r"^[ \t]*([^#\s,]+(?:[ \t]*,[ \t]*[^#\s,]+)*)[ \t]+ALL[ \t]*=[ \t]*\(ALL(?:[ \t]*:[ \t]*ALL)?\)[ \t]*(?:NOPASSWD:[ \t]*)?ALL\b", re.M
 )
 
 
@@ -60,7 +60,7 @@ def grantees():
                     continue  # a host without sudo
                 return None
             for who in GRANT.findall(text.replace("\\\n", " ")):
-                found.update(who.split(","))
+                found.update(name.strip() for name in who.split(","))
         return found
     except OSError:
         return None
