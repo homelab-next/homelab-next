@@ -421,8 +421,19 @@ jobs:
           --deselect tools/tests/test_coverage_floor.py::test_this_repo_meets_the_floor
           -n auto --dist loadfile
           --shard "$SHARD/$SHARDS" --shard-report "$RUNNER_TEMP/shard.json"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      # one lost upload (ECONNRESET) would cost the whole shard again: a second try, only for the upload
+      - id: report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always() && matrix.shard <= fromJSON(needs.lane.outputs.shards)  # a failed shard's report says why to test-ok too
+        continue-on-error: true
+        with:
+          name: shard-${{ matrix.python.version }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard.json
+          if-no-files-found: error
+          overwrite: true  # re-running a failed shard replaces its report
+          retention-days: 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always() && steps.report.outcome == 'failure'  # red when this one fails too
         with:
           name: shard-${{ matrix.python.version }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/shard.json
