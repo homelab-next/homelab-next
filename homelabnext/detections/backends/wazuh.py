@@ -182,21 +182,27 @@ def _pcre2_error(pattern: str) -> str | None:
     return f"{message.value.decode()} at offset {offset.value}"
 
 
-#: one character class, an opening that holds ``<`` or ``>``, one escape, or one character
+#: one character class, an opening that holds ``<`` or ``>``, a numbered character, one escape, or
+#: one character
 _WRITTEN_TOKEN = re.compile(
-    r"\[\^?\]?(?:\[:\w+:\]|\\.|[^\]\\])*\]|\(\?P?<|\(\?>|\\x(?:3c|3e|26)|\\.|.",
-    re.DOTALL | re.IGNORECASE,
+    r"\[\^?\]?(?:\[:\w+:\]|\\.|[^\]\\])*\]|\(\?P?<|\(\?>|\\x3[cCeE]|\\x26"
+    r"|\\[xo]\{[0-9a-fA-F]+\}|\\[0-7]{3}|\\.|.",
+    re.DOTALL,
 )
-_IN_CLASS = re.compile(r"\\x(?:3c|3e|26)|\\.|.", re.DOTALL | re.IGNORECASE)
+_IN_CLASS = re.compile(r"\\x3[cCeE]|\\x26|\\[xo]\{[0-9a-fA-F]+\}|\\[0-7]{3}|\\.|.", re.DOTALL)
+#: ``<``, ``>`` and ``&`` by number: a spelling the rewrite does not take, so it is refused
+_NUMBERED = re.compile(r"\\x\{0*(?:3[cCeE]|26)\}|\\o\{0*(?:74|76|46)\}|\\(?:074|076|046)\Z")
 #: a literal that a Windows event holds as an entity and every other source as itself
 _BOTH_FORMS = {
     spelling: form
     for spellings, form in (
         (("<", r"\<", r"\x3c"), r"(?:\x3c|\x26lt;)"),
         ((">", r"\>", r"\x3e"), r"(?:\x3e|\x26gt;)"),
-        (("&", r"\&", r"\x26"), r"(?:\x26(?:amp;)?)"),
+        # atomic, and never the start of ``&lt;`` or ``&gt;``: what follows ``&`` in a pattern must
+        # not be read out of an entity
+        (("&", r"\&", r"\x26"), r"(?>\x26(?:amp;|(?!lt;|gt;)))"),
     )
-    for spelling in spellings
+    for spelling in (*spellings, *(s.replace("c", "C").replace("e", "E") for s in spellings))
 }
 
 
@@ -209,13 +215,17 @@ def _written(pattern: str) -> str:
                 f"a lookbehind or a <name> group needs '<', which the engine's XML reader cannot "
                 f"hold: {pattern!r}"
             )
+        if _NUMBERED.match(token):
+            raise UnsupportedConstruct(
+                f"write '<', '>' and '&' as themselves, not by another number: {pattern!r}"
+            )
         inside = token[1:-1] if len(token) > 1 and token.startswith("[") else ""
-        if any(t.lower() in _BOTH_FORMS for t in _IN_CLASS.findall(inside)):
+        if any(t in _BOTH_FORMS or _NUMBERED.match(t) for t in _IN_CLASS.findall(inside)):
             raise UnsupportedConstruct(
                 f"a character class cannot hold '<', '>' or '&' (a Windows event stores them as "
                 f"entities); write an alternation: {pattern!r}"
             )
-        out.append(_BOTH_FORMS.get(token.lower(), token))
+        out.append(_BOTH_FORMS.get(token, token))
     text = "".join(out)
     error = _pcre2_error(text)
     if error:

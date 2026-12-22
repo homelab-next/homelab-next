@@ -89,7 +89,7 @@ def test_what_needs_a_written_lt_is_refused_by_name(tmp_path, value):
         compiled(tmp_path, detection)
 
 
-@pytest.mark.parametrize("value", [r"[<>&]", r"[^>]*x", r"[a\&]", r"[\x3c]"])
+@pytest.mark.parametrize("value", [r"[<>&]", r"[^>]*x", r"[a\&]", r"[\x3c]", r"[\074]"])
 def test_a_class_that_holds_one_is_refused_by_name(tmp_path, value):
     detection = selection("sel", "re", value) + "  condition: sel\n"
     with pytest.raises(UnsupportedConstruct, match=r"det:planted.*character class"):
@@ -111,10 +111,33 @@ def test_the_entity_form_of_an_atomic_group_is_what_pcre2_refuses():
     assert BACKEND._pcre2_error(r"(?>\\{1,2})a") is None
 
 
+def test_an_ampersand_is_not_read_out_of_an_entity(tmp_path):
+    for n, (value, held, hit) in enumerate(
+        [
+            (r"a&(?!b)", "a&amp;b", False),
+            (r"a&[a-z]", "a&amp; z", False),
+            (r"a&[a-z]", "a&amp;z", True),
+            (r"a&", "a&lt;b", False),
+            (r"a&lt", "a<", False),
+        ]
+    ):
+        (tmp_path / str(n)).mkdir()
+        art = compiled(tmp_path / str(n), selection("sel", "re", value) + "  condition: sel\n")
+        event = {"win": {"eventdata": {"commandLine": held}}}
+        assert get_backend(STUB).evaluate(art, event) is hit, (value, held)
+
+
+@pytest.mark.parametrize("value", [r"a\074b", r"a\076b", r"a\046b"])
+def test_another_number_for_one_is_refused_by_name(tmp_path, value):
+    detection = selection("sel", "re", value) + "  condition: sel\n"
+    with pytest.raises(UnsupportedConstruct, match=r"det:planted.*as themselves"):
+        compiled(tmp_path, detection)
+
+
 def test_a_raw_line_value_is_written_the_same_way():
     matcher = type("M", (), {"match_all": False, "values": ["a<b&c"], "op": "contains"})()
     out = BACKEND._raw_elem(matcher, '"q":"{}"', False)
     assert (
         out
-        == r'<regex type="pcre2">"q":"(?i:[^"]*a(?:\x3c|\x26lt;)b(?:\x26(?:amp;)?)c[^"]*)"</regex>'
+        == r'<regex type="pcre2">"q":"(?i:[^"]*a(?:\x3c|\x26lt;)b(?>\x26(?:amp;|(?!lt;|gt;)))c[^"]*)"</regex>'
     )
