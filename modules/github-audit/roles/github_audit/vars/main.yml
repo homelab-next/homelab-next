@@ -10,6 +10,8 @@ github_audit_auth_dir: "{{ github_audit_config_dir }}/credentials"
 github_audit_logins_env_file: "{{ github_audit_auth_dir }}/logins.env"
 github_audit_login_file: "{{ github_audit_auth_dir }}/github-token"
 github_audit_state_dir: "{{ github_audit_data_root }}/state"
+github_audit_metrics_file: "{{ github_audit_state_dir }}/metrics.prom"
+github_audit_textfile: "{{ github_audit_textfile_dir }}/hnx_github_audit.prom"
 github_audit_service_unit: "hnx-{{ github_audit_logical_id }}.service"
 github_audit_timer_unit: "hnx-{{ github_audit_logical_id }}.timer"
 github_audit_tlp_labels: [clear, green, amber, "amber+strict", red]

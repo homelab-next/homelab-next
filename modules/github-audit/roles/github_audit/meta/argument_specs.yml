@@ -26,7 +26,7 @@ argument_specs:
         default: /etc/hnx/{{ github_audit_logical_id }}
       github_audit_data_root:
         type: str
-        description: 'the module''s data root: state/ (the position), spool/ (rows not yet staged), export/'
+        description: 'The module''s data root on the host: state/ (the position).'
         default: /var/lib/hnx-modules/{{ github_audit_logical_id }}
       github_audit_owner:
         type: str
