@@ -495,7 +495,7 @@ def test_a_dry_run_asks_for_the_health_once_and_ends(tmp_path, answer):
     fake.mkdir()
     (fake / "docker").write_text(f"#!/bin/sh\necho ran >> {tmp_path / 'asked'}\n{answer}\n")
     (fake / "docker").chmod(0o755)
-    tasks = yaml.safe_load(_text("roles/update_relay/tasks/main.yml"))
+    tasks = yaml.safe_load(_text("tasks/main.yml"))
     wait = next(t for t in tasks if t["name"] == "Wait for the container to be healthy")
     play = [{"hosts": "localhost", "connection": "local", "gather_facts": False, "tasks": [wait]}]
     (tmp_path / "play.yml").write_text(yaml.safe_dump(play))

@@ -49,6 +49,7 @@ tests/modules/test_review_tier.py
 tests/modules/test_siem_scripts.py
 tests/modules/test_source_census_module.py
 tests/modules/test_staging_proof.py
+tests/modules/test_until_check_mode.py
 tests/novelty/test_engine.py
 tests/overlay/test_private_overlay_example.py
 tests/packaging/test_artifacts.py
