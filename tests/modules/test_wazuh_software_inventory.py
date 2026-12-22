@@ -21,7 +21,8 @@ NOW = 1_800_000_000.0
 DATA = {
     "desk-01": {
         "seen": NOW - 60,
-        "software": [["Example Browser", "12.0.1"], ['Odd "name"\n\\', "1"]],
+        "programs": [["Example Browser", "12.0.1"], ['Odd "name"\n\\', "1"]],
+        "os": [["Example OS", "10"]],
         "extensions": [
             ["chrome", "aaaabbbb", "Example Ext", "1.2", 0],
             ["ie", " ", "Helper", "3", 1],
@@ -32,7 +33,7 @@ DATA = {
 
 def test_render_writes_names_versions_and_ids() -> None:
     text, missing, counts = sw.render(["desk-01"], DATA, NOW)
-    assert missing == [] and counts == {"software": 2, "extensions": 2}
+    assert missing == [] and counts == {"software": 3, "extensions": 2}
     assert (
         'siem_software_info{agent="desk-01",product="Example Browser",version="12.0.1"} 1' in text
     )
@@ -70,7 +71,8 @@ def test_the_reader_selects_no_user_or_path_column(tmp_path: Path) -> None:
     assert got == {
         "desk-01": {
             "seen": 100,
-            "software": [["Tool", "2.0"], ["Example OS", "10"]],
+            "programs": [["Tool", "2.0"]],
+            "os": [["Example OS", "10"]],
             "extensions": [],
         }
     }
@@ -94,3 +96,26 @@ def test_a_manager_that_cannot_be_read_keeps_the_old_file(tmp_path: Path, monkey
     assert sw.main(args) == 0
     assert "siem_browser_extension_info{" in out.read_text()
     assert sw.main([*args, "--agent", "gone"]) == 1
+
+
+def test_an_agent_with_only_an_operating_system_was_not_measured() -> None:
+    text, missing, _ = sw.render(["desk-01"], {"desk-01": {"os": [["Example OS", "10"]]}}, NOW)
+    assert missing == ["desk-01"] and "Example OS" not in text
+
+
+def test_one_unreadable_database_leaves_the_others(tmp_path: Path) -> None:
+    g = sqlite3.connect(tmp_path / "global.db")
+    g.execute("create table agent (id integer, name text, last_keepalive integer)")
+    g.executemany("insert into agent values (?, ?, 1)", [(1, "broken"), (2, "fine")])
+    g.commit()
+    a = sqlite3.connect(tmp_path / "002.db")
+    a.execute("create table sys_programs (name text, version text)")
+    a.execute("insert into sys_programs values (cast(x'41ff' as text), '1')")
+    a.commit()
+    out = subprocess.run(
+        [sys.executable, "-I", "-", "broken", "fine"],
+        input=sw.READER.replace("/var/ossec/queue/db", str(tmp_path)),
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    got = json.loads(out.stdout)
+    assert list(got) == ["fine"] and got["fine"]["programs"] == [["A\ufffd", "1"]]

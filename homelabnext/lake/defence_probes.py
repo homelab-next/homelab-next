@@ -17,6 +17,7 @@ product, version, key}``, where ``url`` answers a Prometheus instant query and `
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import ssl
@@ -142,11 +143,11 @@ def check_inventory(specs: Any, exposure: Any) -> list[str]:
         return []
     if not isinstance(specs, Sequence) or isinstance(specs, str):
         return ["software_inventory is a list"]
-    declared = {
+    declared = [
         (str(e.get("asset_id")), str(e.get("item") or e.get("product")))
         for e in exposure or []
         if isinstance(e, Mapping)
-    }
+    ]
     bad: list[str] = []
     for i, p in enumerate(specs):
         who = f"software_inventory[{i}]"
@@ -154,13 +155,17 @@ def check_inventory(specs: Any, exposure: Any) -> list[str]:
         if not isinstance(p, Mapping) or not all(p.get(k) for k in need):
             bad.append(f"{who}: {', '.join(need)} are required")
             continue
-        if not str(p["url"]).startswith(("http://", "https://")):
-            bad.append(f"{who}: url is http(s)")
+        url = str(p["url"])
+        if not url.startswith(("http://", "https://")) or any(c <= " " for c in url):
+            bad.append(f"{who}: url is http(s), percent-encoded")
         key = p.get("key", [])
         if not isinstance(key, Sequence) or isinstance(key, str):
             bad.append(f"{who}: key is a list of label names")
-        if (str(p["asset_id"]), str(p["item"])) not in declared:
-            bad.append(f"{who}: no exposure row for item {p['item']} on {p['asset_id']}")
+        rows = declared.count((str(p["asset_id"]), str(p["item"])))
+        if rows != 1:  # the inventory takes reach and login from that one row
+            bad.append(
+                f"{who}: item {p['item']} on {p['asset_id']} has {rows} exposure rows, not 1"
+            )
     return bad
 
 
@@ -172,7 +177,9 @@ def inventory_rows(spec: Mapping[str, Any], body: str) -> list[dict[str, str]]:
     """``{name, product, version}`` per series of a Prometheus instant query reply; ``ValueError``
     when the reply is not one.  A version that does not look like a version is left empty."""
     doc = json.loads(body)
-    data = doc.get("data") if isinstance(doc, Mapping) else None
+    if not isinstance(doc, Mapping):
+        raise ValueError("not a query reply")
+    data = doc.get("data")
     result = data.get("result") if isinstance(data, Mapping) else None
     if doc.get("status") != "success" or not isinstance(result, list):
         raise ValueError("not a query reply")
@@ -217,7 +224,7 @@ def run_inventory(
         try:
             body, _headers = fetch(str(p["url"]), timeout, ca_file)
             rows = inventory_rows(p, body)
-        except (OSError, ValueError, urllib.error.URLError) as exc:
+        except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException) as exc:
             failed.append(f"{who}: {type(exc).__name__}")
             continue
         if not rows:

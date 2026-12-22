@@ -693,7 +693,7 @@ def test_inventory_rows_stand_where_the_versionless_row_stood() -> None:
 def test_an_inventory_that_does_not_answer_leaves_the_item_unknown() -> None:
     inputs = {"exposure": [{"asset_id": "desk-01", "item": "browsers", "service": "browsers"}]}
     spec = _spec_row(asset_id="desk-01", item="browsers")
-    for body in (_reply(), "<html>", '{"status": "error"}'):
+    for body in (_reply(), "<html>", '{"status": "error"}', "[]", "null"):
         installed, failed = run_inventory([spec], now=NOW, fetch=lambda *a, b=body: (b, {}))
         assert installed == [] and len(failed) == 1
         rows, _ = dg.exposure_rows(inputs, {}, installed)
@@ -704,4 +704,7 @@ def test_an_inventory_entry_needs_a_declared_row_and_an_http_url() -> None:
     exposure = [{"asset_id": "desk-01", "item": "browsers", "service": "browsers"}]
     bad = check_inventory([_spec_row(url="file:///x"), {"asset_id": "desk-01"}], exposure)
     assert len(bad) == 3
+    spec = _spec_row(asset_id="desk-01", item="browsers")
+    assert len(check_inventory([{**spec, "url": "http://x.test/?q=a b"}], exposure)) == 1
+    assert len(check_inventory([spec], exposure * 2)) == 1
     assert check_inventory({"a": 1}, exposure) == ["software_inventory is a list"]

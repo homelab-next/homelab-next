@@ -55,19 +55,26 @@ def rows(db, sql):
 
 known = {n: (i, seen) for i, n, seen in ro("/var/ossec/queue/db/global.db").execute(
     "select id, name, last_keepalive from agent")}
+def read(num):
+    db = ro("/var/ossec/queue/db/%03d.db" % int(num))
+    # the strings are the endpoint's: one bad byte must not lose its whole inventory
+    db.text_factory = lambda raw: raw.decode("utf-8", "replace")
+    return {
+        "programs": rows(db, "select distinct name, version from sys_programs"),
+        "os": rows(db, "select os_name, os_version from sys_osinfo"),
+        "extensions": rows(db, "select distinct browser_name, package_id, package_name,"
+                               " package_version, package_enabled from sys_browser_extensions"),
+    }
+
 out = {}
 for name in sys.argv[1:]:
     if name not in known:
         continue
     num, seen = known[name]
-    db = ro("/var/ossec/queue/db/%03d.db" % int(num))
-    out[name] = {
-        "seen": seen,
-        "software": rows(db, "select distinct name, version from sys_programs")
-        + rows(db, "select os_name, os_version from sys_osinfo"),
-        "extensions": rows(db, "select distinct browser_name, package_id, package_name,"
-                               " package_version, package_enabled from sys_browser_extensions"),
-    }
+    try:  # one agent's unreadable database leaves that agent out, not all of them
+        out[name] = {"seen": seen, **read(num)}
+    except sqlite3.Error as exc:
+        print("an agent database cannot be read: %s" % type(exc).__name__, file=sys.stderr)
 print(json.dumps(out))
 """
 
@@ -93,11 +100,11 @@ def render(agents: list[str], data: dict, now: float) -> tuple[str, list[str], d
     read, seen, missing = [], [], []
     for agent in agents:
         got = data.get(agent) or {}
-        programs = [(n, v) for n, v in got.get("software") or [] if clean(n)][:MAX_ROWS]
-        if not programs:  # an endpoint always has software: none means it was not measured
+        programs = [(n, v) for n, v in got.get("programs") or [] if clean(n)][:MAX_ROWS]
+        if not programs:  # an endpoint always has programs: none means they were not measured
             missing.append(agent)
             continue
-        for name, version in programs:
+        for name, version in [*programs, *((got.get("os") or [])[:1])]:
             software.add(
                 series(
                     "siem_software_info",
@@ -194,7 +201,9 @@ def main(argv: list[str] | None = None) -> int:
         data = read_manager(args.compose_file, args.agent)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         # the old file stays: its read timestamp tells a reader how old it is
-        print(f"cannot read the manager's inventory: {type(exc).__name__}", file=sys.stderr)
+        said = str(getattr(exc, "stderr", "") or "").strip().splitlines()
+        why = f"{type(exc).__name__} {clean(said[-1]) if said else ''}".strip()
+        print(f"cannot read the manager's inventory: {why}", file=sys.stderr)
         return 1
     text, missing, counts = render(args.agent, data, time.time())
     try:

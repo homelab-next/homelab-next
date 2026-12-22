@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The software inventory metrics (README, "Software inventory"): a timer writes the named agents' software
-# and browser extensions as textfile metrics once an hour.  With no agent named (the default) or no
-# textfile directory the timer, the script and the metrics file are removed.
+# and browser extensions as textfile metrics once an hour.  With no agent named (the default) the timer,
+# the script, the metrics file and the last-run record are removed.  Empty the agent list before the
+# textfile directory is emptied or moved: the old directory's file is not known afterwards.
 - name: The software inventory timer is wanted
   ansible.builtin.set_fact:
     wazuh_software_wanted: "{{ wazuh_software_inventory_agents | length > 0 and wazuh_textfile_dir | length > 0 }}"
@@ -67,5 +68,6 @@
         state: absent
       loop: >-
         {{ [wazuh_unit_dir ~ '/hnx-wazuh-software.service', wazuh_unit_dir ~ '/hnx-wazuh-software.timer',
-            '/usr/local/libexec/homelabnext/hnx-wazuh-software']
+            '/usr/local/libexec/homelabnext/hnx-wazuh-software',
+            wazuh_last_run_dir ~ '/timer%3Awazuh%2Fhnx-wazuh-software.json']
            + ([wazuh_textfile_dir ~ '/siem_software.prom'] if wazuh_textfile_dir | length > 0 else []) }}

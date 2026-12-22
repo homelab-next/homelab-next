@@ -172,7 +172,7 @@ def _inventory_rows(
 ) -> list[dict[str, Any]]:
     """``installed`` (``{asset_id, item, name, product, version, checked_at}``) as exposure rows:
     each takes reach, login and the rest from the declared row of its item on its asset, and that
-    row goes when it had no version of its own to keep."""
+    row (one per item and asset, ``check_inventory``) goes when it had no version of its own."""
     base = {(r["asset_id"], r["item"]): r for r in rows}
     grouped: dict[tuple[str, str], set[str]] = {}
     for x in installed:
@@ -210,11 +210,7 @@ def _inventory_rows(
             }
         )
     kept = [
-        dict(r)
-        for r in rows
-        if not (
-            (r["asset_id"], r["item"]) in covered and r["service"] == r["item"] and not r["version"]
-        )
+        dict(r) for r in rows if not ((r["asset_id"], r["item"]) in covered and not r["version"])
     ]
     return kept + out
 
