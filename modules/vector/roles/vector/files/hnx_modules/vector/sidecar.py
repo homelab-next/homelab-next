@@ -36,7 +36,7 @@ itself for the sensors: the client the router or sensor recorded).  Anything els
 about itself is never consulted.
 
 Before anything is made of an event, ``become_env.clean`` takes the values of a rollout task's
-environment out of every string of it; an event it fails on keeps only what says where it came
+environment out of every string of it (counted under ``hidden``); an event it fails on keeps only what says where it came
 from (counted under ``hide_failed``).
 
 A line that does not parse is archived whole (decoder ``unparsed``), never dropped; an event the
@@ -237,7 +237,7 @@ def _withheld(event: Any) -> dict[str, Any]:
     ):
         if isinstance(part := event.get(key), Mapping):
             out[key] = {n: part[n] for n in names if isinstance(part.get(n), (str, int))}
-    for key in ("timestamp", "location"):
+    for key in ("id", "timestamp", "location"):
         if isinstance(event.get(key), str):
             out[key] = event[key][:128]
     return out
@@ -266,7 +266,12 @@ def process_envelope(
         counters.bump(route, "unparsed")
     try:  # first: everything below, the row ids too, is made of the cleaned event
         marked = marked if marked is not None else become_env.Marked()
-        event = become_env.clean(event, marked, now.timestamp())
+        cleaned = become_env.clean(event, marked, now.timestamp())
+        if cleaned is not event and become_env.hidden_marks(cleaned) > become_env.hidden_marks(
+            event
+        ):
+            counters.bump(route, "hidden")  # should fall to about zero once the cause is fixed
+        event = cleaned
     except Exception as exc:
         counters.bump(route, "hide_failed")
         print(

@@ -49,12 +49,19 @@ live only in the private overlay.
      port of it.
    - First of all, the sidecar takes the values of a rollout task's `environment:` out of every
      string of the event (`become_env.py`), because sudo's log line and the audit watch hold them:
-     `NAME=[hidden]` after the `BECOME-SUCCESS-` marker, a hex run with the marker whole, and the
-     `(command continued)` lines of such a sudo process (known for 10 minutes; a restart forgets
-     it). Other continued lines lose only the values of secret-looking names. An event that cannot
-     be cleaned is withheld: a row with no text of it, counted as `hide_failed`. Row ids are made
-     from the cleaned event. The raw syslog relayed to the manager and Vector's own buffers are
-     not cleaned.
+     `NAME=[hidden]` after the `BECOME-SUCCESS-` marker; a hex run with the marker is written as its
+     decoded text, marked `[from hex]` and cleaned the same way (replaced whole only when it does
+     not decode); an argument auditd split into `a2[0]`, `a2[1]`, ... is judged joined; and the
+     `(command continued)` lines of such a sudo process lose their text. Other continued lines lose
+     only the values of secret-looking names. An event that cannot be cleaned is withheld: a row with
+     no text of it. The status file counts `hidden` (events something was hidden in; with the
+     built-in become plugin no longer putting values on the command line it should fall to about
+     zero) and `hide_failed`. Row ids are made from the cleaned event.
+   - What this does **not** cover: a continued line that arrives before its marked line, or after a
+     restart of the sidecar or 10 minutes, keeps its values that have no secret-looking name, and a
+     replay can then add a second row. Without a process id in the line, all continued lines of that
+     user on that host are hidden for 10 minutes. Chunks of one argument spread over several
+     events, the raw syslog relayed to the manager and Vector's own buffers are not cleaned.
    - The labelled event is archived whole (`raw_archive`) and remapped to its OCSF classes.
 4. **Stage** (Vector). Each row goes to `s3://<bucket>/<prefix><table>/dt=YYYY-MM-DD/hour=HH/<id>.ndjson.gz`
    (gzipped newline-delimited JSON), batched at 32 MiB or 60 s, through a disk buffer that blocks its
