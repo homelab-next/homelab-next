@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/663650d1-f627-4f1e-969d-1e6ad955568b
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `context`: retrieval of the lab's own knowledge, by meaning, at each reader's TLP ceiling
 
