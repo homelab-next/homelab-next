@@ -73,7 +73,7 @@ lanes:
 
 * **Floor answers.** `modifies_access`, `deletes_existing` and `affects_other_systems` (each `yes`,
   `no` or `unsure`) go into the verdict's front matter, and `write_proposal` takes the same three for
-  the filer. They are optional for the tool and mandatory for the auto-decide evaluator: a missing one
+  the filer. `write_proposal` refuses a call without them; on `write_verdict` they are optional. They are mandatory for the auto-decide evaluator: a missing one
   is read as `unsure`, which sets the severity floor to HIGH and leaves the proposal to a person
   (`docs/vault-auto-decide.md`, step 8). Verdicts written before them are therefore HIGH.
 * **Name.** The note is `<findings_prefix><proposal>`. `proposal` is a plain file name (no `/`,

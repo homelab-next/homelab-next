@@ -26,7 +26,7 @@ and lane (a write tool is not even listed to a lane that may not use it):
   proposal itself, ``<findings_prefix><proposal>``, with a ``verdict:`` front-matter line, the
   contract the approvals console and the adjudication readers key on. The one write that may
   replace its own earlier note (:meth:`Vault.write_verdict`; docs/mcp-vault.md).
-* ``write_proposal(type, status, title, body, severity?, related?, floor answers?)``: a new note under
+* ``write_proposal(type, status, title, body, severity?, related?, floor answers)``: a new note under
   ``proposed/``, only for a lane that may write there.
 * ``append_state_file(path, body, expected_revision, stamp_fields?)``: the same lanes; adds
   ``body`` at the end of a file too large to resend and sets front-matter keys to now.
@@ -155,8 +155,9 @@ HITS_MAX = 100
 TITLE_MAX = 200
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 #: The three severity-floor questions the filer and the validator answer (autodecide/floor.py
-#: holds the rule; a test keeps this tuple equal to its FLOOR_FIELDS).  Optional here: a note
-#: without them is read as ``unsure`` downstream, which holds it for a person.
+#: holds the rule; a test keeps this tuple equal to its FLOOR_FIELDS).  Required of a new proposal,
+#: optional on a verdict: a note without them is read as ``unsure`` downstream, which holds it for
+#: a person.
 FLOOR_FIELDS = ("modifies_access", "deletes_existing", "affects_other_systems")
 FLOOR_ANSWERS = ("yes", "no", "unsure")
 #: the labels of a verdict note: the validator's closed set (the approvals console reads the label
@@ -1140,8 +1141,13 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
                 "access: grants, ACLs, firewall, accounts, keys, tokens, permissions), "
                 "deletes_existing (deletes existing files or data; your own temporary files "
                 "excluded), affects_other_systems (could cause an outage, lost capability, broken "
-                "consumer or removed monitoring elsewhere in the lab). A yes or unsure, or an "
-                "answer left out, holds the proposal for the operator."
+                "consumer or removed monitoring elsewhere in the lab). The three are required; "
+                "A yes or unsure holds the proposal for the operator. Answer for the most dangerous "
+                "thing the proposal could do; if you cannot tell, unsure is an honest answer. "
+                "modifies_access: yes = open a port on a firewall; no = add a panel that counts "
+                "failed sign-ins. deletes_existing: yes = purge log files older than 30 days; "
+                "no = remove the temporary file this change makes itself. affects_other_systems: "
+                "yes = restart a service that others call; no = add a report nothing depends on."
             ),
             "annotations": write,
             "inputSchema": {
@@ -1155,7 +1161,7 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
                     "related": {"type": "array", "items": {"type": "string"}, "maxItems": 50},
                     **_floor_props(),
                 },
-                "required": ["type", "status", "title", "body"],
+                "required": ["type", "status", "title", "body", *FLOOR_FIELDS],
             },
         }
     if lane.state_files:
@@ -1966,6 +1972,12 @@ class Vault(CallerAuth):
     def write_proposal(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
         if not matches(scope.lane_scope.writable, "proposed/x.md"):
             raise ToolError("this lane cannot write proposals")
+        missing = [k for k in FLOOR_FIELDS if args.get(k) is None]
+        if missing:
+            raise ToolError(
+                f"nothing was written: add {', '.join(missing)} to this call, each yes, no or "
+                "unsure (unsure is an honest answer)"
+            )
         kind, status = _line(args.get("type"), "type"), _line(args.get("status"), "status")
         title = _line(args.get("title"), "title", TITLE_MAX)
         body, severity = _body(args.get("body")), _severity(args)

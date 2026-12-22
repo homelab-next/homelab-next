@@ -8,6 +8,7 @@ import dataclasses
 import ipaddress
 import json
 import os
+import re
 import socket
 import threading
 import urllib.error
@@ -664,16 +665,20 @@ def test_write_finding_bounds_and_types(served):
     assert tool(srv, "write_finding", {**good, "path": "x"})[0]  # no extra argument
 
 
+FLOOR3 = ("modifies_access", "deletes_existing", "affects_other_systems")
+UNSURE = dict.fromkeys(FLOOR3, "unsure")
+
+
 def test_write_proposal_names_and_frontmatter(vault, served):
     srv = served()
     args = {"type": "config-change", "status": "pending", "title": "  Raise the Disk Alert -- now!! ",
-            "body": "why", "severity": "medium",
+            "body": "why", "severity": "medium", **UNSURE,
             "related": ["human/approved/a.md", "/agents/findings/example/old.md"]}  # fmt: skip
     err, out = tool(srv, "write_proposal", args)
     assert not err and out == {"path": "proposed/2027-01-10-example-raise-the-disk-alert-now.md"}
     meta, body = front(vault, out["path"])
     assert list(meta) == ["type", "producer_tier", "status", "agent", "date", "time", "severity",
-                          "title", "related"]  # fmt: skip
+                          "title", *FLOOR3, "related"]  # fmt: skip
     assert (
         meta["producer_tier"] == "local" and meta["time"] == "0930Z" and meta["agent"] == "example"
     )
@@ -694,7 +699,8 @@ def test_write_proposal_names_and_frontmatter(vault, served):
 
 def test_write_proposal_bounds(served):
     srv = served()
-    good = {"type": "t", "status": "s", "title": "t", "body": "b"}
+    good = {"type": "t", "status": "s", "title": "t", "body": "b", **UNSURE}
+    assert not tool(srv, "write_proposal", good)[0]
     bad = [
         {"type": "x" * 65}, {"type": "a\nb"}, {"status": ""}, {"title": "x" * 201},
         {"related": ["../x"]}, {"related": ["a" * 201]}, {"related": ["x"] * 51},
@@ -716,16 +722,17 @@ def test_writes_are_create_only_and_never_follow_links(tmp_path, vault, served):
     assert path.endswith("-2.md") and out.read_text() == "keep\n"
     # a linked directory component is refused and nothing is created through it
     (vault / "outbox" / "proposed").symlink_to(tmp_path)
-    err, text = tool(srv, "write_proposal", {"type": "t", "status": "s", "title": "t", "body": "b"})
+    err, text = tool(
+        srv, "write_proposal", {"type": "t", "status": "s", "title": "t", "body": "b", **UNSURE}
+    )
     assert err and "refused" in text
     assert not list(tmp_path.glob("2027-*"))
     # a hard link in the way is not overwritten either
     (vault / "outbox" / "proposed").unlink()
     (vault / "outbox" / "proposed").mkdir()
     os.link(out, vault / "outbox" / "proposed" / "2027-01-10-example-t.md")
-    p2 = tool(srv, "write_proposal", {"type": "t", "status": "s", "title": "t", "body": "b"})[1][
-        "path"
-    ]
+    again = {"type": "t", "status": "s", "title": "t", "body": "b", **UNSURE}
+    p2 = tool(srv, "write_proposal", again)[1]["path"]
     assert p2.endswith("-t-2.md") and out.read_text() == "keep\n"
 
 
@@ -1938,7 +1945,6 @@ def test_write_finding_items_use_the_shape_the_acceptance_verifier_reads(vault, 
 
 
 # ------------------------------------------------ the severity-floor answers (question set v4)
-FLOOR3 = ("modifies_access", "deletes_existing", "affects_other_systems")
 
 
 def test_the_floor_fields_match_the_evaluator_and_the_tool_schemas_list_them(tmp_path, judge):
@@ -1949,13 +1955,17 @@ def test_the_floor_fields_match_the_evaluator_and_the_tool_schemas_list_them(tmp
     verdict_tool = notevault_mcp.tools_for(s.callers[0].lanes["real"])["write_verdict"]
     plain = settings_for(tmp_path, judge)
     proposal_tool = notevault_mcp.tools_for(plain.callers[0].lanes["real"])["write_proposal"]
+    assert set(FLOOR3) <= set(proposal_tool["inputSchema"]["required"])
+    # every filer reads this one text: what the three mean, a yes and a no for each, and unsure
+    described = proposal_tool["description"]
+    assert "unsure is an honest answer" in described
+    for k in FLOOR3:
+        assert re.search(rf"{k}: yes = [^;]+; no = ", described), k
+    assert not set(FLOOR3) & set(verdict_tool["inputSchema"]["required"])
     for t in (verdict_tool, proposal_tool):
         for k in FLOOR3:
             assert t["inputSchema"]["properties"][k]["enum"] == ["yes", "no", "unsure"]
             assert k in t["description"]
-        assert "required" in t["inputSchema"] and not set(FLOOR3) & set(
-            t["inputSchema"]["required"]
-        )
 
 
 def test_the_filer_template_carries_the_three_answers(vault, served):
@@ -1967,10 +1977,12 @@ def test_the_filer_template_carries_the_three_answers(vault, served):
     assert (meta["modifies_access"], meta["deletes_existing"], meta["affects_other_systems"]) == (
         "no", "yes", "unsure",
     )  # fmt: skip
-    bare = tool(srv, "write_proposal", args)[1]["path"]  # left out: the evaluator reads unsure
-    assert not set(FLOOR3) & set(front(vault, bare)[0])
-    for bad in ("maybe", True, "", 0):
-        assert tool(srv, "write_proposal", {**args, "modifies_access": bad})[0], bad
+    before = sorted((vault / "outbox" / "proposed").iterdir())
+    err, text = tool(srv, "write_proposal", {**args, "modifies_access": "no"})
+    assert err and "add deletes_existing, affects_other_systems to this call" in text
+    assert sorted((vault / "outbox" / "proposed").iterdir()) == before  # nothing was written
+    for bad in ("maybe", True, "", 0, None):
+        assert tool(srv, "write_proposal", {**args, **UNSURE, "modifies_access": bad})[0], bad
 
 
 def test_the_verdict_carries_the_three_answers_and_refuses_a_bad_one(tmp_path, judge):
@@ -2030,8 +2042,8 @@ def test_notes_written_by_the_tools_are_read_correctly_by_the_evaluator(tmp_path
     assert (ok.decision, ok.rule, ok.floor_detail["missing"]) == ("approve", "approve-low", [])
     held = judged(no3, {**no3, "affects_other_systems": "unsure"})
     assert (held.decision, held.code) == ("person", "floor-high")
-    omitted = judged({}, {})
-    assert (omitted.code, len(omitted.floor_detail["missing"])) == ("floor-high", 6)
+    omitted = judged(no3, {})
+    assert (omitted.code, len(omitted.floor_detail["missing"])) == ("floor-high", 3)
 
 
 # ---------------------------------------------------------------- append and listed fields
