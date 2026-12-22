@@ -33,7 +33,7 @@ trivy_skip_db_update: false
 # (a vulnerability scanner's, say) exceeds: "semaphore acquire: context deadline exceeded".
 trivy_timeout: 30m
 trivy_db_repository: ""
-trivy_skip_dirs: [/proc, /sys, /dev, /run, /var/lib/docker, /var/lib/containers]
+trivy_skip_dirs: [/proc, /sys, /dev, /run, /var/lib/docker, /var/lib/containers, /var/lib/containerd]
 trivy_cli: trivy
 trivy_schedule: "*-*-* 03:10:00 UTC"
 trivy_max_age_hours: 48
