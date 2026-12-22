@@ -5,14 +5,11 @@
 - block:
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
-    - name: The deployed files are present and root-owned
+    - name: The deployed entrypoint is present and root-owned
       ansible.builtin.stat:
-        path: "{{ artex_cc_src_dir }}/{{ item }}"
+        path: "{{ artex_cc_src_dir }}/hnx_artex_cc.py"
       register: artex_cc_health_file
       failed_when: not artex_cc_health_file.stat.exists or artex_cc_health_file.stat.pw_name != 'root'
-      loop: [__init__.py, scope.py, mcp_tools.py, cli.py]
-      loop_control:
-        label: "{{ item }}"
     - name: The venv imports fastmcp and yaml at the pin
       ansible.builtin.command:
         argv:
@@ -29,7 +26,7 @@
       ansible.builtin.command:
         argv:
           - "{{ artex_cc_venv }}/bin/python"
-          - "{{ artex_cc_src_dir }}/cli.py"
+          - "{{ artex_cc_src_dir }}/hnx_artex_cc.py"
           - mcp
           - --scope-file
           - "{{ artex_cc_scope_file }}"

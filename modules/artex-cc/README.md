@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Module `artex_cc`: assessment-engine MCP surface, scope tools (first ship)
+# Module `artex-cc`: assessment-engine MCP surface, scope tools (first ship)
 
 A feature module ([module manifest](../../docs/modules.md)) that installs the ARTEX-CC
 scope-classification MCP server under a dedicated system user, in a pinned Python venv, on an
@@ -13,8 +13,8 @@ Each lands in the SAME module in a later pull request with its engine wiring.
 
 Replacement is by a sibling module: when ARTEX-CC is succeeded, add
 `modules/<successor>/` alongside this, flip the overlay's `modules.yml` to the new name,
-redeploy. No Python-package surgery is ever needed — all runtime code lives under
-`modules/artex_cc/roles/artex_cc/files/`.
+redeploy. No Python-package surgery is ever needed — all runtime code lives in the single
+file `modules/artex-cc/roles/artex_cc/files/hnx_artex_cc.py`.
 
 | | |
 |---|---|
@@ -33,9 +33,9 @@ redeploy. No Python-package surgery is ever needed — all runtime code lives un
   user can read + execute them but cannot modify them, so a running service cannot change its
   own code.
 - **Environment.** A virtualenv at `<data root>/venv` with pinned `fastmcp` and `PyYAML`.
-- **Role-internal files.** `scope.py`, `mcp_tools.py`, `cli.py` and `__init__.py` deployed to
-  `<data root>/src/`. These are self-contained (no `homelabnext` imports) so the role ships
-  without the full `homelabnext` wheel on the target.
+- **Role-internal entrypoint.** One file — `hnx_artex_cc.py` — deployed to `<data root>/src/`.
+  Self-contained: the ``ScopeClassifier``, the MCP SDK plumbing and the CLI are in this one
+  file, so the role ships without the full `homelabnext` wheel on the target.
 - **systemd unit.** `artex-cc.service` installed (not enabled). The overlay enables and starts
   it once the overlay-managed `scope.yml` is in place at `{{ artex_cc_scope_file }}`.
 

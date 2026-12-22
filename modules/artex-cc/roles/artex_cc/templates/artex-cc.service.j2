@@ -1,4 +1,5 @@
 # {{ ansible_managed }}
+# SPDX-License-Identifier: Apache-2.0
 # ARTEX-CC: the scope-tools MCP server over stdio. Overlay enables + starts when its
 # scope.yml is in place. Not started by the role.
 [Unit]
@@ -10,7 +11,7 @@ Wants=network-online.target
 Type=simple
 User={{ artex_cc_user }}
 Group={{ artex_cc_group }}
-ExecStart={{ artex_cc_venv }}/bin/python {{ artex_cc_src_dir }}/cli.py mcp --scope-file {{ artex_cc_scope_file }}
+ExecStart={{ artex_cc_venv }}/bin/python {{ artex_cc_src_dir }}/hnx_artex_cc.py mcp --scope-file {{ artex_cc_scope_file }}
 Restart=on-failure
 RestartSec=5
 

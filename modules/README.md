@@ -71,6 +71,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [raptor](raptor/README.md) | self-assessment framework |
 | [prowler](prowler/README.md) | weekly read-only cloud-posture audit |
 | [atomic-red-team](atomic-red-team/README.md) | scheduled self-audit with a reviewed set of scenario tests |
+| [artex-cc](artex-cc/README.md) | assessment-engine MCP surface: scope_show and scope_classify (first ship) |
 | [vulnerability-scanner](vulnerability-scanner/README.md) | exposure management (Greenbone) |
 
 ## Models and agents

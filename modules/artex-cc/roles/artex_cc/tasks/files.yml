@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Deploy the role-internal entrypoint to {{ artex_cc_src_dir }}. Root-owned, readable to the
+# service group (so the service user can read but not modify).
+- name: Deploy the role-internal entrypoint
+  ansible.builtin.copy:
+    src: hnx_artex_cc.py
+    dest: "{{ artex_cc_src_dir }}/hnx_artex_cc.py"
+    owner: root
+    group: "{{ artex_cc_group }}"
+    mode: "0640"
+  notify: restart artex_cc

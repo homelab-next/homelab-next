@@ -1,21 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for :mod:`modules.artex_cc` -- the first-ship scope-classification module.
+"""Tests for the ``artex-cc`` module (first-ship scope-classification surface).
 
 Covers:
 
-* The manifest is a feature on one isolated role with bounded install egress, no slot,
-  no registry row, no provider credential.
-* The defaults hold no lab value: no address, no hostname, the scope file path is overlay-owned.
-* The role files/ tree deploys as a self-contained Python package (no homelabnext imports),
-  so the role can land on a target without the full homelabnext wheel.
-* The two tools `scope_show` and `scope_classify` behave correctly (ported from the earlier
-  branch's `tests/artex_cc/test_scope.py`):
-  - three classes, in order; aws_account_ids exposed on target; range_slice treated as target
+* Manifest shape: a feature on one isolated role with bounded install egress, no slot, no
+  registry row, no provider credential.
+* Defaults hold no lab value (no address, no hostname, overlay-owned scope file path).
+* The role ships one self-contained Python file (no homelabnext imports), so the role can
+  land on a target without the full homelabnext wheel.
+* The two tools ``scope_show`` and ``scope_classify`` behave correctly (ported from the
+  earlier branch's ``tests/artex_cc/test_scope.py``):
+  - three classes in order; aws_account_ids exposed on target; range_slice treated as target
   - classify IP into target / trusted / excluded / unscoped
   - trusted precedes target (overlay scope.yml shape)
   - cross-class CIDR is refused; partial-overlap CIDR is refused
   - rejects unknown classes, missing classes, malformed CIDR, non-mapping root
   - from_path / missing file / bad YAML
+* ``TOOLS`` catalog is pinned and ``sdk_missing`` reports without raising.
 """
 
 from __future__ import annotations
@@ -29,9 +30,10 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-MODULE = ROOT / "modules" / "artex_cc"
+MODULE = ROOT / "modules" / "artex-cc"
 ROLE = MODULE / "roles" / "artex_cc"
 FILES = ROLE / "files"
+ENTRYPOINT = FILES / "hnx_artex_cc.py"
 MANIFEST = yaml.safe_load((MODULE / "module.yml").read_text())
 DEFAULTS = yaml.safe_load((ROLE / "defaults" / "main.yml").read_text())
 VARS = yaml.safe_load((ROLE / "vars" / "main.yml").read_text())
@@ -42,32 +44,22 @@ PROVIDER_KEY = re.compile(
 )
 
 
-def _load(name: str):
-    """Load a role-internal file as a module (no homelabnext import path involved)."""
-    # files/ ships three modules that cross-import by bare name; put files/ on sys.path.
-    if str(FILES) not in sys.path:
-        sys.path.insert(0, str(FILES))
+def _load():
+    """Load the role-internal entrypoint as a module (no homelabnext import path involved)."""
+    name = "hnx_artex_cc"
     if name in sys.modules:
         return sys.modules[name]
-    spec = importlib.util.spec_from_file_location(name, FILES / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(name, ENTRYPOINT)
     assert spec and spec.loader
     m = importlib.util.module_from_spec(spec)
-    # Register in sys.modules BEFORE exec_module so @dataclass can find the module's
-    # namespace during its type-resolution pass (dataclasses.py reads
-    # sys.modules[cls.__module__].__dict__).
     sys.modules[name] = m
     spec.loader.exec_module(m)
     return m
 
 
-# ---------------------------------------------------------------------------
-# manifest + layout
-# ---------------------------------------------------------------------------
-
-
 def test_the_manifest_is_a_feature_on_one_isolated_role_with_bounded_install_egress():
     m = MANIFEST
-    assert m["kind"] == "feature" and m["id"] == "artex_cc"
+    assert m["kind"] == "feature" and m["id"] == "artex-cc"
     assert not {"product", "licence", "credentials", "provides", "bundle"} & set(m)
     hosts = m["requires"]["hosts"]
     assert [h["role"] for h in hosts] == ["server"]
@@ -92,22 +84,19 @@ def test_no_timer_no_unit_other_than_the_service_unit():
 
 def test_defaults_hold_no_lab_value():
     d = DEFAULTS
-    assert "artex_cc_logical_id" not in d  # overlay-required; not defaulted here
+    assert "artex_cc_logical_id" not in d
     assert d["artex_cc_fastmcp_version"] == "2.13.1"
     assert d["artex_cc_pyyaml_version"] == "6.0.2"
     assert d["artex_cc_user"] == "hnx-artex-cc" and d["artex_cc_user"] != "root"
     assert d["artex_cc_scope_file"] == "/etc/hnx-artex-cc/scope.yml"
 
 
-def test_files_are_self_contained_no_homelabnext_import():
-    """The role ships without the homelabnext wheel. Deployed files must not import homelabnext."""
+def test_role_ships_exactly_one_self_contained_python_file():
+    pys = sorted(p.name for p in FILES.glob("*.py"))
+    assert pys == ["hnx_artex_cc.py"], pys
     import_re = re.compile(r"^\s*(?:from\s+homelabnext(?:\.|\s+import)|import\s+homelabnext)", re.M)
-    for name in ("scope.py", "mcp_tools.py", "cli.py", "__init__.py"):
-        text = (FILES / name).read_text()
-        hit = import_re.search(text)
-        assert not hit, (
-            f"{name} imports homelabnext (role must be self-contained); line: {hit.group(0)!r}"
-        )
+    hit = import_re.search(ENTRYPOINT.read_text())
+    assert not hit, f"entrypoint imports homelabnext: {hit and hit.group(0)!r}"
 
 
 def test_no_provider_credential_anywhere_in_the_module():
@@ -154,11 +143,6 @@ def test_pin_freshness_registers_both_pypi_pins():
     assert "artex_cc_pyyaml_version" in freshness, "PyYAML pin not registered in pin_freshness"
 
 
-# ---------------------------------------------------------------------------
-# scope classifier (ported from the earlier branch's tests/artex_cc/test_scope.py)
-# ---------------------------------------------------------------------------
-
-
 SYNTHETIC_SCOPE = {
     "classes": {
         "target": {
@@ -172,18 +156,17 @@ SYNTHETIC_SCOPE = {
 }
 
 
-def _scope():
-    scope = _load("scope")
-    return scope
+def _mod():
+    return _load()
 
 
 def _classifier():
-    s = _scope()
+    s = _mod()
     return s.ScopeClassifier.from_mapping(SYNTHETIC_SCOPE)
 
 
 def test_show_returns_three_classes_in_order():
-    s = _scope()
+    s = _mod()
     c = _classifier()
     out = c.show()
     assert list(out.keys()) == list(s.SCOPE_CLASSES)
@@ -221,7 +204,7 @@ def test_classify_accepts_cidr_input():
 
 
 def test_classify_refuses_cidr_that_spans_classes():
-    s = _scope()
+    s = _mod()
     spanning = {
         "classes": {
             "target": {"cidrs": ["192.0.2.0/25"]},
@@ -235,7 +218,7 @@ def test_classify_refuses_cidr_that_spans_classes():
 
 
 def test_classify_refuses_cidr_that_partially_overlaps_one_class():
-    s = _scope()
+    s = _mod()
     partial = {
         "classes": {
             "target": {"cidrs": ["192.0.2.0/25"]},
@@ -249,7 +232,7 @@ def test_classify_refuses_cidr_that_partially_overlaps_one_class():
 
 
 def test_classify_trusted_wins_over_overlapping_target():
-    s = _scope()
+    s = _mod()
     overlap = {
         "classes": {
             "target": {"cidrs": ["192.0.2.0/24"]},
@@ -263,7 +246,7 @@ def test_classify_trusted_wins_over_overlapping_target():
 
 
 def test_classify_with_excluded_catchall_matches_everything_unlisted():
-    s = _scope()
+    s = _mod()
     catchall = {
         "classes": {
             "target": {"cidrs": ["192.0.2.0/24"]},
@@ -279,7 +262,7 @@ def test_classify_with_excluded_catchall_matches_everything_unlisted():
 
 
 def test_classify_refuses_garbage_input():
-    s = _scope()
+    s = _mod()
     with pytest.raises(s.ScopeError, match="not a valid CIDR"):
         _classifier().classify("not-an-ip")
 
@@ -289,7 +272,7 @@ def test_aws_account_ids_exposed_on_target():
 
 
 def test_from_mapping_rejects_unknown_class():
-    s = _scope()
+    s = _mod()
     with pytest.raises(s.ScopeError, match="unknown scope classes"):
         s.ScopeClassifier.from_mapping(
             {
@@ -304,13 +287,13 @@ def test_from_mapping_rejects_unknown_class():
 
 
 def test_from_mapping_requires_all_three_classes():
-    s = _scope()
+    s = _mod()
     with pytest.raises(s.ScopeError, match="missing required classes"):
         s.ScopeClassifier.from_mapping({"classes": {"target": {"cidrs": []}}})
 
 
 def test_from_mapping_rejects_malformed_cidr():
-    s = _scope()
+    s = _mod()
     with pytest.raises(s.ScopeError, match="not a valid CIDR"):
         s.ScopeClassifier.from_mapping(
             {
@@ -324,13 +307,13 @@ def test_from_mapping_rejects_malformed_cidr():
 
 
 def test_from_mapping_rejects_non_mapping():
-    s = _scope()
+    s = _mod()
     with pytest.raises(s.ScopeError, match="must be a mapping"):
         s.ScopeClassifier.from_mapping(["not a mapping"])  # type: ignore[arg-type]
 
 
 def test_from_mapping_treats_null_class_block_as_empty():
-    s = _scope()
+    s = _mod()
     cl = s.ScopeClassifier.from_mapping(
         {
             "classes": {
@@ -345,7 +328,7 @@ def test_from_mapping_treats_null_class_block_as_empty():
 
 
 def test_from_path_reads_yaml(tmp_path: Path):
-    s = _scope()
+    s = _mod()
     p = tmp_path / "scope.yml"
     p.write_text(
         "classes:\n"
@@ -361,13 +344,13 @@ def test_from_path_reads_yaml(tmp_path: Path):
 
 
 def test_from_path_rejects_missing_file(tmp_path: Path):
-    s = _scope()
+    s = _mod()
     with pytest.raises(s.ScopeError, match="cannot read scope file"):
         s.ScopeClassifier.from_path(tmp_path / "nope.yml")
 
 
 def test_from_path_rejects_bad_yaml(tmp_path: Path):
-    s = _scope()
+    s = _mod()
     p = tmp_path / "scope.yml"
     p.write_text("classes: {not: valid: yaml\n", encoding="utf-8")
     with pytest.raises(s.ScopeError, match="not valid YAML"):
@@ -375,7 +358,7 @@ def test_from_path_rejects_bad_yaml(tmp_path: Path):
 
 
 def test_iter_cidrs_covers_all_classes():
-    s = _scope()
+    s = _mod()
     cl = _classifier()
     collected = {(name, str(cidr)) for name, cidr in s.iter_cidrs(cl)}
     assert ("target", "192.0.2.0/24") in collected
@@ -387,29 +370,20 @@ def test_iter_cidrs_covers_all_classes():
 def test_scope_class_dataclass_is_frozen():
     import dataclasses
 
-    s = _scope()
+    s = _mod()
     cl = s.ScopeClass(name="target")
     with pytest.raises(dataclasses.FrozenInstanceError):
         cl.name = "other"  # type: ignore[misc]
 
 
-# ---------------------------------------------------------------------------
-# mcp_tools: the TOOLS catalog is pinned
-# ---------------------------------------------------------------------------
-
-
 def test_mcp_tools_catalog_is_pinned_and_describes_each():
-    t = _load("mcp_tools")
+    t = _mod()
     assert set(t.TOOLS) == {"scope_show", "scope_classify"}
     assert t.SERVER_NAME == "artex-cc"
-    assert all(t.TOOLS[name] for name in t.TOOLS)  # non-empty description
+    assert all(t.TOOLS[name] for name in t.TOOLS)
 
 
-def test_mcp_tools_sdk_missing_when_fastmcp_absent():
-    """The role's venv installs fastmcp at pin; this test is the explicit check that the
-    file reports missing-SDK cleanly (the host test env may not have mcp installed)."""
-    t = _load("mcp_tools")
-    # if fastmcp is absent in the host env, sdk_missing is True; if present (because
-    # the test runner's venv installs it), it is False. Either outcome is acceptable;
-    # the point is the function does not raise.
+def test_sdk_missing_runs_without_raising():
+    """Does not raise whether or not the host venv has fastmcp installed."""
+    t = _mod()
     assert t.sdk_missing() in (True, False)

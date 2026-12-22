@@ -6,10 +6,10 @@
   "min_lines": 5
  },
  "summary": {
-  "clones": 52,
-  "duplicated_lines": 821,
-  "total_lines": 298535,
-  "duplicated_percent": 0.28
+  "clones": 54,
+  "duplicated_lines": 929,
+  "total_lines": 310504,
+  "duplicated_percent": 0.3
  },
  "increases": [
   {
@@ -36,6 +36,11 @@
    "reason": "two standalone root-run textfile writers of the SIEM role install as single files; the atomic owner-only write is repeated, not imported",
    "from": 789,
    "to": 821
+  },
+  {
+   "reason": "artex-cc module ships role-internal MCP SDK plumbing (self-contained files; the module replaces entire products, so it must not depend on homelabnext.mcp.server)",
+   "from": 821,
+   "to": 929
   }
  ],
  "clones": {
@@ -91,6 +96,22 @@
    ],
    "fingerprints": [
     "04ab1ec395"
+   ]
+  },
+  "102272343fb0931a": {
+   "tokens": 80,
+   "lines": 9,
+   "count": 1,
+   "files": [
+    "modules/wazuh/roles/wazuh/files/hnx_wazuh_liveness.py",
+    "modules/wazuh/roles/wazuh/files/hnx_wazuh_software.py"
+   ],
+   "fingerprints": [
+    "08cf292791",
+    "0a7472734a",
+    "1118f3360a",
+    "1203852237",
+    "20220fcfb2"
    ]
   },
   "1091543d6631e00d": {
@@ -164,6 +185,19 @@
     "04366cdc47",
     "0558b7c71a",
     "0767b514b8"
+   ]
+  },
+  "3c6073edb699df25": {
+   "tokens": 72,
+   "lines": 9,
+   "count": 1,
+   "files": [
+    "modules/wazuh/roles/wazuh/files/hnx_wazuh_liveness.py",
+    "modules/wazuh/roles/wazuh/files/hnx_wazuh_software.py"
+   ],
+   "fingerprints": [
+    "002b716ef2",
+    "08055af13f"
    ]
   },
   "3fbfee55f7e6e4c9": {
@@ -553,22 +587,33 @@
     "0693c73579"
    ]
   },
-  "eb540ac98c749e1b": {
-   "tokens": 111,
-   "lines": 13,
+  "f1ac80d35ea3e9ae": {
+   "tokens": 290,
+   "lines": 54,
    "count": 1,
    "files": [
-    "modules/wazuh/roles/wazuh/files/hnx_wazuh_liveness.py",
-    "modules/wazuh/roles/wazuh/files/hnx_wazuh_software.py"
+    "homelabnext/mcp/server.py",
+    "modules/artex-cc/roles/artex_cc/files/mcp_tools.py"
    ],
    "fingerprints": [
-    "002b716ef2",
-    "08055af13f",
-    "08cf292791",
-    "0a7472734a",
-    "1118f3360a",
-    "1203852237",
-    "20220fcfb2"
+    "01e698c826",
+    "03266389eb",
+    "03cee7adc6",
+    "05175a88a6",
+    "068b6ea2b6",
+    "07645a63c7",
+    "08299af458",
+    "0b0438c4a7",
+    "0b7decb961",
+    "0d1a7771f0",
+    "0d3532ca68",
+    "0e50bb239c",
+    "0f0484f279",
+    "11eb81295a",
+    "14406fe62e",
+    "167108e6a6",
+    "1699a97d12",
+    "17e115666a"
    ]
   },
   "f9006a1460db2aee": {

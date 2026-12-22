@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-# ARTEX-CC: the assessment-engine MCP surface for pm204 Phase B (hnx-assess-01). Read-only
-# scope tools in this ship -- scope_show + scope_classify -- served over stdio under a
-# dedicated system user. The design (overlay lab/agent-docs/artex-cc.md) names the broader
-# tool set (range_build, caldera_operation_run, atomic_run, stratus_detonate, range_teardown,
-# rule_audit); later pull requests add each one to the SAME module. A replacement product
-# (ARTEX-CC's successor in a future year) is a new modules/<name>/ beside this, flipped in
-# the overlay's modules.yml, redeploy; no Python-package surgery.
+# ARTEX-CC (modules/artex-cc): the assessment-engine MCP surface for pm204 Phase B
+# (hnx-assess-01). Read-only scope tools in this ship -- scope_show + scope_classify --
+# served over stdio under a dedicated system user. The design (overlay
+# lab/agent-docs/artex-cc.md) names the broader tool set (range_build,
+# caldera_operation_run, atomic_run, stratus_detonate, range_teardown, rule_audit); later
+# pull requests add each one to the SAME module. A replacement product (ARTEX-CC's
+# successor in a future year) is a new modules/<name>/ beside this, flipped in the
+# overlay's modules.yml, redeploy; no Python-package surgery.
 manifest_version: "1.0"
-id: artex_cc
+id: artex-cc
 kind: feature
 title: Assessment-engine MCP surface, scope tools (first ship)
 description: Installs the ARTEX-CC scope-classification MCP server under a dedicated system user
