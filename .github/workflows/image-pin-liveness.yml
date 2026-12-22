@@ -56,6 +56,7 @@ jobs:
           set -euo pipefail
           # our issues from the repository's own list, judged here: gh's `--author app/...` filter
           # answered "none" for issues that exist. The oldest is kept, the other copies are closed
+          # shellcheck disable=SC2016
           numbers=$(gh api graphql --paginate -f owner="${REPO%/*}" -f name="${REPO#*/}" -f query='
             query($owner: String!, $name: String!, $endCursor: String) {
               repository(owner: $owner, name: $name) {
