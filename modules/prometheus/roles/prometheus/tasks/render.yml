@@ -34,6 +34,59 @@
     hnx_registry_file: "{{ prometheus_registry }}"
   when: prometheus_llm_probes_on | bool
 
+# The site's own rule files, BEFORE prometheus.yml names them. EVERY file is checked on every run, before any is installed: a
+# refused one leaves all of them as they were (no half-installed set waiting for a reload), and a new image is asked again
+# about files that did not change.
+- name: Check every rule file of the site with the pinned promtool (stdin)
+  ansible.builtin.command:
+    argv: [docker, run, --rm, -i, --network, none, --entrypoint, promtool, "{{ prometheus_image }}", check, rules]
+    stdin: "{{ lookup('ansible.builtin.file', item) }}"
+  loop: "{{ prometheus_extra_rule_files }}"
+  changed_when: false
+  when: prometheus_validate_with_docker | bool
+
+- name: Create the directory of the site's rule files
+  ansible.builtin.file:
+    path: "{{ prometheus_data_root }}/config/{{ prometheus_extra_rules_dir }}"
+    state: directory
+    owner: "{{ prometheus_owner }}"
+    group: "{{ prometheus_gid | int }}"
+    mode: "0750"
+  when: prometheus_extra_rule_files | length > 0
+
+- name: Install the site's rule files
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ prometheus_data_root }}/config/{{ prometheus_extra_rules_dir }}/{{ item | basename }}"
+    owner: "{{ prometheus_owner }}"
+    group: "{{ prometheus_gid | int }}"
+    mode: "0640"
+  loop: "{{ prometheus_extra_rule_files }}"
+  register: prometheus_extra_rules_written
+
+- name: Look for the directory of the site's rule files
+  ansible.builtin.stat:
+    path: "{{ prometheus_data_root }}/config/{{ prometheus_extra_rules_dir }}"
+  register: prometheus_extra_rules_at
+
+- name: List the site's rule files on the host
+  ansible.builtin.find:
+    paths: "{{ prometheus_data_root }}/config/{{ prometheus_extra_rules_dir }}"
+    file_type: file
+    hidden: true
+  register: prometheus_extra_rules_found
+  when: prometheus_extra_rules_at.stat.isdir | default(false)
+
+- name: Remove a rule file the site no longer lists
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ prometheus_extra_rules_found.files | default([]) | map(attribute='path') | sort
+       | difference(prometheus_extra_rule_files | map('basename')
+                    | map('regex_replace', '^', prometheus_data_root ~ '/config/' ~ prometheus_extra_rules_dir ~ '/') | list) }}
+  register: prometheus_extra_rules_removed
+
 - name: Render the configuration and the default alert rules
   ansible.builtin.template:
     src: "{{ item.src }}"

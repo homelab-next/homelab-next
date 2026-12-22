@@ -274,6 +274,19 @@
     label: "{{ ansible_loop.index }}"
   tags: [health, backup, restore, export, upgrade, readiness]
 
+- name: Validate the site's rule files
+  ansible.builtin.assert:
+    that:
+      - prometheus_extra_rule_files is sequence and prometheus_extra_rule_files is not string
+      - prometheus_extra_rule_files | reject('string') | list | length == 0
+      - prometheus_extra_rule_files | reject('match', '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)*/[A-Za-z0-9][A-Za-z0-9_.-]*\.yml\Z') | list | length == 0
+      - prometheus_extra_rule_files | map('basename') | unique | length == prometheus_extra_rule_files | length
+      - prometheus_extra_rule_files | reject('file') | list | length == 0
+    fail_msg: >-
+      prometheus: prometheus_extra_rule_files is a list of rule files on the controller: absolute paths that exist, each
+      ending .yml, no two with the same file name
+  tags: [health, backup, restore, export, upgrade, readiness]
+
 # The pinned compose network is judged in ONE place, compose_app's network_subnet.yml (RFC 1918,
 # /16 to /29, host bits zero, not overlapping the guest's own network or address); a second copy of
 # those rules here would drift from it. Empty is refused: the subnet is required (no default).

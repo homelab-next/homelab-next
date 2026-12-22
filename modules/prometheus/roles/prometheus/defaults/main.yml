@@ -299,3 +299,7 @@ prometheus_alert_fill_ignore_fstypes: 'tmpfs|overlay|squashfs|ramfs|devtmpfs|fus
 # CertExpiringSoon / CertExpiryCritical (with probes): days left on a certificate a probe sees
 prometheus_alert_cert_warning_days: 14
 prometheus_alert_cert_critical_days: 3
+# Alert rule files of the site's own (README "Rule files of the site"), none by default: absolute paths on the CONTROLLER,
+# each ending .yml with a file name no other entry has. Each is checked with promtool before it is put beside rules.yml
+# and named under rule_files; one taken out of the list is removed from the host.
+prometheus_extra_rule_files: []

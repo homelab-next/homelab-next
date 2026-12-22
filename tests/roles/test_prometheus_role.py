@@ -502,6 +502,90 @@ def test_a_second_run_changes_nothing(tmp_path):
     assert "changed=0" in again.stdout, again.stdout
 
 
+# ----------------------------------------------------------------------------- the site's own rule files
+
+
+def _site_rules(tmp_path: Path, name="nightly.rules.yml", text=None) -> Path:
+    f = tmp_path / "site" / name
+    f.parent.mkdir(exist_ok=True)
+    f.write_text(
+        text
+        or "groups:\n  - name: nightly\n    rules:\n      - alert: NightlyJobStale\n        expr: time() > 0\n"
+    )
+    return f
+
+
+def test_no_site_rule_files_by_default(tmp_path):
+    assert render(tmp_path).returncode == 0
+    cfg = yaml.safe_load((tmp_path / "data/config/prometheus.yml").read_text())
+    assert cfg["rule_files"] == ["/etc/prometheus/rules.yml"]
+    assert not (tmp_path / "data/config/extra-rules").exists()
+
+
+def test_a_site_rule_file_is_installed_named_and_removed_again(tmp_path):
+    rules = _site_rules(tmp_path)
+    r = render(tmp_path, prometheus_extra_rule_files=[str(rules)])
+    assert r.returncode == 0, r.stdout + r.stderr
+    installed = tmp_path / "data/config/extra-rules/nightly.rules.yml"
+    assert installed.read_text() == rules.read_text()
+    cfg = yaml.safe_load((tmp_path / "data/config/prometheus.yml").read_text())
+    assert cfg["rule_files"] == [
+        "/etc/prometheus/rules.yml",
+        "/etc/prometheus/extra-rules/nightly.rules.yml",
+    ]
+    again = render(tmp_path, prometheus_extra_rule_files=[str(rules)])
+    assert "changed=0" in again.stdout, again.stdout
+    r = render(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not installed.exists()
+    assert yaml.safe_load((tmp_path / "data/config/prometheus.yml").read_text())["rule_files"] == [
+        "/etc/prometheus/rules.yml"
+    ]
+
+
+def test_a_rule_file_promtool_refuses_is_not_installed_or_named(tmp_path):
+    fake_docker = tmp_path / "bin" / "docker"
+    fake_docker.parent.mkdir()
+    # stands for `docker run -i ... promtool check rules`: refuses a rule file on stdin that holds BROKEN
+    fake_docker.write_text(
+        '#!/bin/sh\ncase " $* " in *" check rules "*) ! grep -q BROKEN; exit;; esac\nexit 2\n'
+    )
+    fake_docker.chmod(0o755)
+    env = {**SECRETS, "PATH": f"{fake_docker.parent}:{os.environ['PATH']}"}
+    good = _site_rules(tmp_path)
+    bad = _site_rules(tmp_path, "broken.rules.yml", "BROKEN\n")
+    over = {
+        "prometheus_validate_with_docker": True,
+        "prometheus_extra_rule_files": [str(good), str(bad)],
+    }
+    r = run_steps(tmp_path, RENDER, pvars(tmp_path, **over), env)
+    assert r.returncode != 0, r.stdout
+    assert not (tmp_path / "data/config/extra-rules").exists()  # not even the good one
+    assert not (tmp_path / "data/config/prometheus.yml").exists()
+    over["prometheus_extra_rule_files"] = [str(good)]
+    r = run_steps(tmp_path, RENDER, pvars(tmp_path, **over), env)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(
+    "bad", ["relative.rules.yml", "/srv/no/such/file.yml", "not-a-list", "twice", "wrong-suffix"]
+)
+def test_a_site_rule_file_setting_that_is_not_a_list_of_distinct_yml_paths_is_refused(
+    tmp_path, bad
+):
+    rules = _site_rules(tmp_path)
+    value = {
+        "not-a-list": str(rules),
+        "twice": [str(rules), str(rules)],
+        "wrong-suffix": [str(_site_rules(tmp_path, "r.txt"))],
+    }.get(bad, [bad])
+    r = run_steps(
+        tmp_path, ["validate"], pvars(tmp_path, prometheus_extra_rule_files=value), SECRETS
+    )
+    assert r.returncode != 0, r.stdout
+    assert "prometheus_extra_rule_files" in r.stdout, r.stdout
+
+
 # ----------------------------------------------------------------------------- the product's own checks
 
 
@@ -695,6 +779,35 @@ tests:
           - exp_labels: {severity: warning, instance: a, guest: core-host}
             exp_annotations: {summary: "core-host has had a reboot pending for over 24h: nothing has acted on it"}
 """
+
+
+def test_the_real_promtool_reads_a_site_rule_file_from_stdin(tmp_path):
+    docker = require_tool("docker")
+    argv = [
+        docker,
+        "run",
+        "--rm",
+        "-i",
+        "--network",
+        "none",
+        "--entrypoint",
+        "promtool",
+        IMAGE,
+        "check",
+        "rules",
+    ]
+    good = subprocess.run(
+        argv, input=_site_rules(tmp_path).read_text(), capture_output=True, text=True, timeout=300
+    )
+    assert good.returncode == 0 and "1 rules found" in good.stdout, good.stdout + good.stderr
+    bad = subprocess.run(
+        argv,
+        input="groups:\n  - name: x\n    rules:\n      - alert: X\n        expr: up ==\n",
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert bad.returncode != 0, bad.stdout
 
 
 def test_the_default_rules_fire_on_what_they_should_and_not_on_what_they_should_not(tmp_path):

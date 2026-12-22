@@ -237,6 +237,21 @@ firing in the metrics service, and alert routes, webhooks and events treat it as
 alerts (the list that no mute touches) and the Watchdog are posted whatever is listed. An `agent`
 regex that does not compile leaves nothing out and the run exits 2.
 
+## Rule files of the site
+
+The module ships its own `rules.yml`. A site's further alerts (a job of its own that exports metrics) go in files of its own:
+
+```yaml
+prometheus_extra_rule_files:
+  - /srv/site/monitoring/nightly-jobs.rules.yml   # absolute path on the controller
+```
+
+Each file is a plain Prometheus rule file (`groups:`), ends in `.yml`, and no two have the same name. The role checks each with `promtool check
+rules` before it replaces anything, puts it in `config/extra-rules/` beside `rules.yml`, names it under `rule_files:` and reloads. A file taken
+out of the list is removed from the host and from `rule_files:`. A file promtool refuses stops the run with the old configuration still named.
+`health` expects every alert these files name to be loaded and ok. Their alerts are forwarded like any other: severity, routes, hold and mutes
+apply.
+
 ## Muted alerts (planned work)
 
 A planned stop should not page. A **mute** names one host, instance or service, a reason, who asked, and an end at most

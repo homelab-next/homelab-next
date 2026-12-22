@@ -34,6 +34,12 @@ prometheus_gateway_drain_dir: drain
 # "loading" on /v1/models; llama.cpp answers 503 instead): the probe fails, and the rule waits longer
 prometheus_gateway_backend_loading_regexps: ['"loading"\s*:\s*true', '"value"\s*:\s*"loading"']
 prometheus_gateway_deployment_pattern: '^[a-z0-9][a-z0-9-]{0,62}\Z'
+# the site's own rule files (prometheus_extra_rule_files): where they go under config/, and the alerts they name
+prometheus_extra_rules_dir: extra-rules
+prometheus_extra_rule_names: >-
+  {{ (query('ansible.builtin.file', *prometheus_extra_rule_files) | map('from_yaml') | map(attribute='groups') | flatten(levels=1)
+      | map(attribute='rules') | flatten | selectattr('alert', 'defined') | map(attribute='alert') | list)
+     if prometheus_extra_rule_files | length > 0 else [] }}
 prometheus_rule_names: >-
   {{ prometheus_base_rule_names + prometheus_hardware_rule_names + prometheus_gateway_rule_names
      + (prometheus_llm_throughput_rule_names if prometheus_inference_metric_prefix | length > 0 else [])

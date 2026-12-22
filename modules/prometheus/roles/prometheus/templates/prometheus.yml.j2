@@ -15,6 +15,9 @@ storage:
 
 rule_files:
   - {{ prometheus_container_config_dir }}/rules.yml
+{% for f in prometheus_extra_rule_files %}
+  - {{ prometheus_container_config_dir }}/{{ prometheus_extra_rules_dir }}/{{ f | basename }}
+{% endfor %}
 
 # one job per service row with a metrics block, rendered from the registry by the role (it overwrites the file)
 scrape_config_files:

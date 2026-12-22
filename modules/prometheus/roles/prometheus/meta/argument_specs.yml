@@ -537,6 +537,11 @@ argument_specs:
           webhook_every_minutes:
             type: int
             description: "Minutes between webhook calls while the set is not empty (default 30)."
+      prometheus_extra_rule_files: &extra_rule_files
+        type: list
+        elements: str
+        description: "Alert rule files of the site, absolute paths on the controller ending .yml, file names unique; checked with promtool, installed beside rules.yml and named under rule_files. Empty: none."
+        default: []
       prometheus_alert_hold: &alert_hold
         type: list
         elements: dict
@@ -753,6 +758,7 @@ argument_specs:
       prometheus_heartbeat_topic: *heartbeat_topic
       prometheus_heartbeat_every_minutes: *heartbeat_every_minutes
       prometheus_alert_routes: *alert_routes
+      prometheus_extra_rule_files: *extra_rule_files
       prometheus_alert_hold: *alert_hold
       prometheus_alert_seat_only: *alert_seat_only
       prometheus_alert_hold_textfile_dir: *alert_hold_textfile_dir
@@ -893,6 +899,7 @@ argument_specs:
       prometheus_heartbeat_topic: *heartbeat_topic
       prometheus_heartbeat_every_minutes: *heartbeat_every_minutes
       prometheus_alert_routes: *alert_routes
+      prometheus_extra_rule_files: *extra_rule_files
       prometheus_alert_hold: *alert_hold
       prometheus_alert_seat_only: *alert_seat_only
       prometheus_alert_hold_textfile_dir: *alert_hold_textfile_dir
@@ -1031,6 +1038,7 @@ argument_specs:
       prometheus_heartbeat_topic: *heartbeat_topic
       prometheus_heartbeat_every_minutes: *heartbeat_every_minutes
       prometheus_alert_routes: *alert_routes
+      prometheus_extra_rule_files: *extra_rule_files
       prometheus_alert_hold: *alert_hold
       prometheus_alert_seat_only: *alert_seat_only
       prometheus_alert_hold_textfile_dir: *alert_hold_textfile_dir
@@ -1174,6 +1182,7 @@ argument_specs:
       prometheus_heartbeat_topic: *heartbeat_topic
       prometheus_heartbeat_every_minutes: *heartbeat_every_minutes
       prometheus_alert_routes: *alert_routes
+      prometheus_extra_rule_files: *extra_rule_files
       prometheus_alert_hold: *alert_hold
       prometheus_alert_seat_only: *alert_seat_only
       prometheus_alert_hold_textfile_dir: *alert_hold_textfile_dir
