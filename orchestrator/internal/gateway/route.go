@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 )
 
@@ -61,19 +62,36 @@ func (cl *call) markServed(w http.ResponseWriter) {
 }
 
 // tryRole tries the role's tiers lowest first, and within a tier its deployments balanced (tier.go); true once one answered the caller.
-// A resting deployment (stream.go) is tried after every other one of the role, so it takes no
-// traffic while another can answer and is still asked before a fallback role.
+// The attempts go in this order, all before any fallback role:
+//  1. the deployments the request fits and that are not resting (stream.go);
+//  2. those it fits that are resting, so a resting one takes no traffic while another can answer;
+//  3. those whose window looks too small (fit.go) but that it fits at the usage estimate's bytes a
+//     token, the ones not resting first: the estimate that passed them over must not turn a request
+//     they could serve into an error;
+//  4. the rest, largest window first, and only while nothing of the role was sent the request, so
+//     that the refusal the caller gets is that one's.
+//
 // credsRefused is set when an upstream answered 401 or 403 (ADR-0038 d4).
 func (s *Server) tryRole(w http.ResponseWriter, r *http.Request, cl *call, role *Role, credsRefused *bool) bool {
 	now := s.now()
-	var resting []*Deployment
+	need := cl.contextNeed(fitBytesPerToken)
+	floor := contextFloor(role, need)
+	var resting, small []*Deployment
+	// cl.called is narrowed to this role while it is tried
+	before := cl.called
+	cl.called = false
+	defer func() { cl.called = cl.called || before }()
 	try := func(d *Deployment) (stop bool) {
 		return s.tryDeployment(w, r, cl, role, d, credsRefused) || r.Context().Err() != nil
 	}
 	answered := func() bool { return cl.servedRole != "" }
 	for _, t := range role.tierList() {
 		for _, d := range t.order() {
-			if d.resting(now) {
+			if d.tooSmall(floor) {
+				s.log.Info("deployment passed over: the request may not fit its context", "request_id", cl.id,
+					"deployment", d.ID, "need_tokens", need, "context_tokens", d.MaxContextTokens)
+				small = append(small, d)
+			} else if d.resting(now) {
 				resting = append(resting, d)
 			} else if try(d) {
 				return answered()
@@ -82,6 +100,32 @@ func (s *Server) tryRole(w http.ResponseWriter, r *http.Request, cl *call, role 
 	}
 	for _, d := range resting {
 		if try(d) {
+			return answered()
+		}
+	}
+	// classes 3 and 4 of the order above
+	slices.SortStableFunc(small, func(a, b *Deployment) int {
+		ar, br := a.resting(now), b.resting(now)
+		switch {
+		case ar == br:
+			return 0
+		case ar:
+			return 1
+		}
+		return -1
+	})
+	likely := cl.contextNeed(usageBytesPerToken)
+	var hopeless []*Deployment
+	for _, d := range small {
+		if likely > d.MaxContextTokens {
+			hopeless = append(hopeless, d)
+		} else if try(d) {
+			return answered()
+		}
+	}
+	slices.SortStableFunc(hopeless, func(a, b *Deployment) int { return b.MaxContextTokens - a.MaxContextTokens })
+	for _, d := range hopeless {
+		if !cl.called && try(d) {
 			return answered()
 		}
 	}

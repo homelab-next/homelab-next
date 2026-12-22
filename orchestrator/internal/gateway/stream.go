@@ -35,7 +35,7 @@ const (
 	codeStreamBroken = "upstream_stream_broken"
 
 	// emptyStreamRest is how long a deployment rests after a stream with no answer: it is then
-	// tried only after every other deployment of its role (tryRole), never dropped. One is
+	// tried only after the role's other deployments that the request fits (the order is tryRole's). One is
 	// enough: the next request would otherwise pay for the same failed try.
 	emptyStreamRest = 2 * time.Minute
 )

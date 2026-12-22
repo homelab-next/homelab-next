@@ -221,6 +221,11 @@
           "type": "integer",
           "minimum": 1
         },
+        "max_context_tokens": {
+          "description": "optional: the context window this backend serves. A request whose estimated input plus max_tokens is larger goes to another deployment of the role first. Rendered only for a backend whose spec declares context_tokens",
+          "type": "integer",
+          "minimum": 1
+        },
         "api_key_env": {
           "description": "the environment variable holding the upstream key, or null (no auth header)",
           "oneOf": [
