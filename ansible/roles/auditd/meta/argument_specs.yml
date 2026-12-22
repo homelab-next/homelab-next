@@ -6,7 +6,7 @@ argument_specs:
       auditd_rule_groups: &groups
         type: list
         elements: str
-        description: "The rule groups to load: identity, privilege, sshd, modules, time (all five is the documented set), and on request commands (root's commands in a non-root account's login session, with their arguments) and log_tamper (logs and shell history deleted, renamed or cut short)."
+        description: "The rule groups to load: identity, privilege, sshd, modules, time (all five is the documented set), and on request commands (root's commands in a non-root account's login session, with their arguments) and log_tamper (logs and shell history deleted or renamed)."
         required: true
       auditd_log_tamper_writers: &writers
         type: list
@@ -50,6 +50,8 @@ argument_specs:
     short_description: Write the rules and log rotation, load the rules when augenrules says they changed.
     options:
       auditd_rule_groups: *groups
+      auditd_log_tamper_writers: *writers
+      auditd_log_tamper_history_files: *histories
       auditd_max_log_file: *max
       auditd_num_logs: *num
       auditd_rules_file: *rules

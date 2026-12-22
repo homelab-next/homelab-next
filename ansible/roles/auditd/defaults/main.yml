@@ -12,10 +12,11 @@
 #              escalated shell among them: the audit log and every copy of it keep them as typed.
 #              Do not combine with another rules file that already holds the same rule (augenrules
 #              refuses to load a duplicate).
-#   log_tamper NOT in the default: writes to wtmp, btmp and lastlog, and unlink, rename or truncate
-#              under /var/log (by others than auditd_log_tamper_writers) or of the files in
-#              auditd_log_tamper_history_files, key log_tamper (MITRE T1070). A log zeroed in place
-#              by a shell redirect is not seen. Each history file's folder must exist.
+#   log_tamper NOT in the default: writes to wtmp, btmp and lastlog, and unlink or rename (and the
+#              truncate system call) under /var/log (by others than auditd_log_tamper_writers) or of
+#              the files in auditd_log_tamper_history_files, key log_tamper (MITRE T1070). A log
+#              emptied in place (a shell redirect, truncate(1)) is not seen. Each history file's
+#              folder must exist.
 # Every rule but those of `commands` and `log_tamper` carries the key hnx-<group>, so a search (ausearch -k) or a SIEM rule can find it; the
 # SIEM agent reads /var/log/audit/audit.log as an audit log source. The audit log rotates at
 # auditd_max_log_file MB, keeping auditd_num_logs files.

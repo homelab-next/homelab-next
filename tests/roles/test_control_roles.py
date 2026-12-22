@@ -3200,6 +3200,19 @@ def test_auditd_log_tamper_group_leaves_the_log_writers_out_before_it_records(fi
     assert "-F path=/root/.bash_history -F exe!=/usr/bin/bash" in lines[-1]
 
 
+def _first(tmp_path):
+    bad = ["/no/such/folder/.bash_history", "relative/.bash_history", "~/.bash_history"]
+    v = auditd_vars(tmp_path, auditd_rule_groups=["log_tamper"])
+    return {"runner": run_cases, "role": "auditd", "tasks_from": "validate", "base_vars": v,
+            "overrides": [{"auditd_log_tamper_history_files": [b]} for b in bad]}  # fmt: skip
+
+
+@first_run(_first)
+def test_auditd_refuses_a_history_path_the_kernel_would_refuse(first):
+    results, _ = first
+    assert [bool(f) for f, _ in results] == [True, True, True], results
+
+
 AUDIT_STATES = [
     ("-w /etc/passwd -p wa -k hnx-identity\n-a always,exit -S adjtimex -F key=hnx-time\n", "enabled 1\n", True),
     ("-w /etc/passwd -p wa -k hnx-identity\n", "enabled 1\n", False),
