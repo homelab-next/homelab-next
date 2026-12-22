@@ -600,6 +600,7 @@ change until its ADR is accepted):
 | `status/agent_activity` | 1.0 | `schemas/status/agent_activity.schema.json` | stable |
 | `status/agent_activity_detail` | 1.0 | `schemas/status/agent_activity_detail.schema.json` | stable |
 | `status/agents` | 1.4 | `schemas/status/agents.schema.json` | stable |
+| `status/brief` | 1.0 | `schemas/status/brief.schema.json` | draft |
 | `status/last_run` | 1.0 | `schemas/status/last_run.schema.json` | stable |
 | `status/observation` | 1.0 | `schemas/status/observation.schema.json` | stable |
 | `status/orchestration_export` | 1.2 | `schemas/status/orchestration_export.schema.json` | stable |
