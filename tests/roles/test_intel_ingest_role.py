@@ -85,7 +85,7 @@ def test_main_installs_the_job_with_no_secret_in_any_world_readable_file(first):
     env = (tmp_path / "etc" / "intel-ingest.env").read_text()
     assert "INGEST_SOURCE_URL=https://threat-intel.example.internal" in env
     assert "INGEST_GRAPH_URL=https://graph.example.internal" in env
-    assert f"INGEST_STATE_FILE={tmp_path}/data/state/state.json" in env
+    assert f"INGEST_STATE_DIR={tmp_path}/data/state\n" in env
     assert f"INGEST_CA_FILE={tmp_path}/etc/ca-bundle.pem" in env
     assert "INGEST_TLS_PINS" not in env
     for secret in (KEY, LOGIN):
@@ -105,6 +105,9 @@ def test_main_installs_the_job_with_no_secret_in_any_world_readable_file(first):
     assert oct(script.stat().st_mode & 0o777) == "0o755"
     service = (tmp_path / "units" / "hnx-ingest.service").read_text()
     assert "SuccessExitStatus=2" in service and "KillSignal=SIGTERM" in service
+    # a run limit of many hours must not be cut by systemd
+    assert "TimeoutStartSec" not in service and "RuntimeMaxSec" not in service
+    assert "MemoryMax=2G\n" in service
     assert "NoNewPrivileges=yes" in service and "CapabilityBoundingSet=\n" in service
     assert f"ReadWritePaths={tmp_path}/data/state" in service
     assert "INGEST_REREAD_SECONDS=600" in env
@@ -302,8 +305,8 @@ def test_restore_replaces_the_state_and_refuses_a_bad_source(tmp_path):
 
 
 EVENTS = {
-    "version": 1, "floors": {"md5": 41}, "events": {}, "pending": {}, "failed": [],
-    "first_pass_done": False, "last_finished": None,
+    "version": 1, "events": {"41": {"sig": [1, 1, True], "max": {}, "read": 1}}, "pending": {}, "failed": [],
+    "first_pass_done": False, "last_finished": None, "last_recorded": 1,
 }  # fmt: skip
 
 
@@ -317,7 +320,7 @@ def test_the_event_records_are_exported_and_restored_and_an_old_export_removes_t
     assert json.loads((out / "events.json").read_text()) == EVENTS
     src = tmp_path / "src" / "x"
     src.mkdir(parents=True)
-    newer = {**EVENTS, "floors": {"md5": 99}}
+    newer = {**EVENTS, "failed": ["41"]}
     (src / "events.json").write_text(json.dumps(newer))  # a new install has no state.json
     r = run_role(tmp_path, ROLE, "restore", {**v, P + "restore_source": str(src)}, env=SECRETS)
     assert r.returncode == 0, r.stdout + r.stderr

@@ -36,14 +36,13 @@
       vars:
         intel_ingest_state_text: "{{ intel_ingest_live_state.content | b64decode }}"
       when: intel_ingest_live_state.content is defined
-    - name: Read the event records
-      ansible.builtin.slurp:
-        src: "{{ intel_ingest_events_file }}"
+    - name: Look for the event records
+      ansible.builtin.stat:
+        path: "{{ intel_ingest_events_file }}"
       register: intel_ingest_live_events
-      failed_when: false
     - name: The event records, when there are some, are this module's form
       ansible.builtin.include_tasks: events_check.yml
       vars:
-        intel_ingest_events_text: "{{ intel_ingest_live_events.content | b64decode }}"
-      when: intel_ingest_live_events.content is defined
+        intel_ingest_events_path: "{{ intel_ingest_events_file }}"
+      when: intel_ingest_live_events.stat.exists
   tags: [health]

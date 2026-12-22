@@ -1719,8 +1719,8 @@
     },
     {
       "exit": {
-        "0": "nothing is left to read (single failed events are counted in the metrics and retried)",
-        "1": "the run failed (event list, state not understood, or 5 events in a row)",
+        "0": "nothing is left to read (single failed events are counted in the metrics and retried), or another run holds the lock",
+        "1": "the run failed (event list, state not understood, or 5 events failing in a row for the first time)",
         "2": "paused at the wall-clock cap or on a signal (progress, not failure)"
       },
       "id": "intel-ingest",
@@ -1728,7 +1728,7 @@
       "installs_to": "/usr/local/libexec/homelabnext/hnx-intel-ingest",
       "kind": "job",
       "language": "python",
-      "outputs": "graph nodes, events.json, backlog metrics (textfile), and journal lines",
+      "outputs": "graph nodes, events.json and in_hand, backlog metrics (textfile), and journal lines",
       "owner": "operator",
       "path": "modules/intel-ingest/roles/intel_ingest/files/hnx_intel_ingest.py",
       "purpose": "Read the threat-intel platform's new and changed events and write their actionable indicators as graph nodes, keeping one record per event.",

@@ -54,4 +54,5 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6
 ReadWritePaths={{ intel_ingest_state_dir }}
-MemoryMax=1G
+# the largest event seen live (465,386 rows of one type) took 755 MB to fetch
+MemoryMax={{ intel_ingest_memory_max }}

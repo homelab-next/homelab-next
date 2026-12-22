@@ -77,6 +77,10 @@ argument_specs:
         description: Per-run wall-clock cap in seconds; a run that cannot finish pauses between events and
           the next run carries on.
         default: 7200
+      intel_ingest_memory_max:
+        type: str
+        description: The job unit's memory limit (systemd MemoryMax, a number with K, M or G).
+        default: 2G
       intel_ingest_reread_s:
         type: int
         description: Seconds an idle run spends reading again the events read longest ago (0 means never).
@@ -87,7 +91,7 @@ argument_specs:
         default: /var/lib/homelabnext-textfile
       intel_ingest_state_seed_file:
         type: str
-        description: 'The earlier job''s state.json, installed ONLY when the state directory holds none (create-only); empty:
+        description: 'The earlier job''s state.json (for a rollback; the job does not read it), installed ONLY when the state directory holds none (create-only); empty:
           none.'
         default: ''
       intel_ingest_restore_source:

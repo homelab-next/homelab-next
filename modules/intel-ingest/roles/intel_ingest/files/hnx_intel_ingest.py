@@ -7,11 +7,11 @@
 #   owner: operator
 #   trigger: [timer:intel_ingest/intel-ingest, role:intel_ingest]
 #   inputs: the platform's event index and attribute search and the graph store's query API over HTTPS (credentials and URLs from the environment), the state files
-#   outputs: graph nodes, events.json, backlog metrics (textfile), and journal lines
+#   outputs: graph nodes, events.json and in_hand, backlog metrics (textfile), and journal lines
 #   installs_to: /usr/local/libexec/homelabnext/hnx-intel-ingest
 #   exit:
-#     "0": nothing is left to read (single failed events are counted in the metrics and retried)
-#     "1": the run failed (event list, state not understood, or 5 events in a row)
+#     "0": nothing is left to read (single failed events are counted in the metrics and retried), or another run holds the lock
+#     "1": the run failed (event list, state not understood, or 5 events failing in a row for the first time)
 #     "2": paused at the wall-clock cap or on a signal (progress, not failure)
 """Pulls actionable MISP indicators (attributes with to_ids=1) and writes them into Synapse Cortex
 (the graph store of the module's site) as Storm graph nodes tagged #rep.misp.
@@ -24,14 +24,15 @@ counts every row of the type first (50 to 200 s a page, measured 2026-12), which
 type-wide search here; nor are there offsets, so a deletion cannot move an unread row out of sight.
 
 Which rows of an event are written:
-  * never read: id above the type's floor (what the earlier, page-walking job had already written);
+  * never read: all of them;
   * read before: id above the highest id of the type seen in that event, or attribute timestamp at or
     past the event's recorded timestamp (a row flagged later gets a new one).  An unchanged event
     read again writes only timestamps past it.
 Writing a node twice is a no-op in the graph, so repeating work is safe.
 
-State: ``events.json`` beside the old ``state.json``.  The old file is read once, for the floors, and
-never written, so a rollback to the earlier script finds it as it left it.
+State: ``events.json`` (one record per event) and ``in_hand`` (the event being read).  The earlier,
+page-walking job's ``state.json`` beside them is neither read nor written: its offset walk could skip
+rows for good, so it says nothing about what was written, and a rollback finds it as it left it.
 
 Stdlib only (urllib), like this repository's other scheduled scripts.
 """
@@ -39,6 +40,7 @@ Stdlib only (urllib), like this repository's other scheduled scripts.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import signal
@@ -69,9 +71,7 @@ TYPE_MAP = {
     "sha256": "hash:sha256",
 }
 
-STATE_FILE = Path(
-    os.environ.get("INGEST_STATE_FILE", "/var/lib/hnx-modules/intel-ingest/state/state.json")
-)
+STATE_DIR = Path(os.environ.get("INGEST_STATE_DIR", "/var/lib/hnx-modules/intel-ingest/state"))
 EVENTS_VERSION = 1
 LIST_PAGE = 5000  # events per index page
 SAVE_EVERY_S = 5  # events.json is rewritten after an event, but not more often than this
@@ -199,10 +199,10 @@ def shutdown_requested() -> bool:
 
 
 # ---------------------------------------------------------------------------
-# State.  events.json: {"version": 1, "floors": {type: id}, "events": {event id: {"sig": [timestamp,
-# attribute_count, published], "max": {type: id}, "read": epoch}}, "pending": {event id: {"since":
-# epoch, "runs": n}}, "failed": [event id], "first_pass_done": bool, "last_finished": epoch or null}.
-# A file this script does not understand is refused and left alone, never replaced by a cold start.
+# State.  events.json: {"version": 1, "events": {event id: {"sig": [timestamp, attribute_count,
+# published], "max": {type: id}, "read": epoch}}, "pending": {event id: {"since": epoch, "runs": n}},
+# "failed": [event id], "first_pass_done": bool, "last_finished": epoch or null, "last_recorded":
+# epoch}.  A file this script does not understand is refused and left alone, never replaced.
 # ---------------------------------------------------------------------------
 class StateError(RuntimeError):
     pass
@@ -212,85 +212,65 @@ def _whole(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def floors_from_old(doc) -> dict[str, int]:
-    """Per type, the id up to which the page-walking job had written everything, from its
-    ``{type: watermark}`` or ``{type: {watermark_id, in_progress: null | {page, newest_id}}}``.
-    A first walk stopped part way (watermark 0) read in ascending id order, so everything up to the
-    highest id it had seen is written."""
-    refusal = "state.json is not the earlier job's state; refusing to start over"
-    if not isinstance(doc, dict) or not doc or set(doc) - set(TYPE_MAP):
-        raise StateError(refusal)
-    floors = {}
-    for misp_type, entry in doc.items():
-        if _whole(entry):
-            floors[misp_type] = entry
-            continue
-        if not isinstance(entry, dict) or set(entry) - {"watermark_id", "in_progress"}:
-            raise StateError(refusal)
-        mark, walk = entry.get("watermark_id"), entry.get("in_progress")
-        if not _whole(mark) or not (
-            walk is None
-            or (isinstance(walk, dict) and _whole(walk.get("page")) and _whole(walk.get("newest_id")))
-        ):
-            raise StateError(refusal)
-        floors[misp_type] = mark or (walk["newest_id"] if walk and walk["page"] > 1 else 0)
-    return floors
-
-
-def _fresh(floors: dict) -> dict:
+def _fresh() -> dict:
     return {
         "version": EVENTS_VERSION,
-        "floors": floors,
         "events": {},
         "pending": {},
         "failed": [],
         "first_pass_done": False,
         "last_finished": None,
+        "last_recorded": int(time.time()),  # until a first event is: when the job began
     }
 
 
 def _understood(doc) -> bool:
-    if not isinstance(doc, dict) or set(doc) != set(_fresh({})):
+    try:
+        return (
+            set(doc) == set(_fresh())
+            and doc["version"] == EVENTS_VERSION
+            and isinstance(doc["failed"], list)
+            and all(isinstance(e, str) for e in doc["failed"])
+            and isinstance(doc["first_pass_done"], bool)
+            and (doc["last_finished"] is None or _whole(doc["last_finished"]))
+            and _whole(doc["last_recorded"])
+            and all(_whole(p["since"]) and _whole(p["runs"]) for p in doc["pending"].values())
+            and all(
+                len(r["sig"]) == 3
+                and _whole(r["sig"][0])
+                and _whole(r["read"])
+                and all(_whole(v) for v in r["max"].values())
+                for r in doc["events"].values()
+            )
+        )
+    except (AttributeError, KeyError, TypeError):
         return False
-    if doc["version"] != EVENTS_VERSION or not isinstance(doc["failed"], list):
-        return False
-    if not all(isinstance(doc[k], dict) for k in ("floors", "events", "pending")):
-        return False
-    return all(_whole(v) for v in doc["floors"].values()) and all(
-        isinstance(r, dict)
-        and isinstance(r.get("sig"), list)
-        and len(r["sig"]) == 3
-        and isinstance(r.get("max"), dict)
-        and "read" in r
-        for r in doc["events"].values()
-    )
 
 
-def events_file() -> Path:
-    return STATE_FILE.with_name("events.json")
+def read_events(path: Path) -> dict:
+    """The records in ``path``, or StateError.  The role's hooks check a file with this too."""
+    try:
+        doc = json.loads(path.read_text())
+    except ValueError:
+        raise StateError(f"{path} is not JSON; refusing to start over") from None
+    if not _understood(doc):
+        raise StateError(f"{path} is not a form this script understands; refusing to start over")
+    return doc
 
 
 def write_atomic(path: Path, text: str) -> None:
+    """Replace ``path`` so that it holds the old or the new text, also after a power loss."""
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text)
+    with tmp.open("w") as out:
+        out.write(text)
+        out.flush()
+        os.fsync(out.fileno())
     tmp.replace(path)
-
-
-def load_events(full_resync: bool = False) -> dict:
-    if full_resync:
-        return _fresh({})
-    path = events_file()
+    folder = os.open(path.parent, os.O_RDONLY)
     try:
-        if path.exists():
-            doc = json.loads(path.read_text())
-            if not _understood(doc):
-                raise StateError("events.json is not a form this script understands")
-            return doc
-        if STATE_FILE.exists():
-            return _fresh(floors_from_old(json.loads(STATE_FILE.read_text())))
-    except ValueError:
-        raise StateError(f"a state file under {path.parent} is not JSON; refusing to start over") from None
-    return _fresh({})
+        os.fsync(folder)
+    finally:
+        os.close(folder)
 
 
 class Saver:
@@ -299,7 +279,7 @@ class Saver:
 
     def save(self, *, force: bool = False) -> None:
         if force or self.at is None or time.monotonic() - self.at >= SAVE_EVERY_S:
-            write_atomic(events_file(), json.dumps(self.doc, separators=(",", ":")))
+            write_atomic(STATE_DIR / "events.json", json.dumps(self.doc, separators=(",", ":")))
             self.at = time.monotonic()
 
 
@@ -366,7 +346,11 @@ def http_json(url: str, headers: dict, body: dict, object_hook=None):
 # Fetch + Cortex ingest.
 # ---------------------------------------------------------------------------
 def _headers(authkey: str) -> dict:
-    return {"Authorization": authkey, "Accept": "application/json", "Content-Type": "application/json"}
+    return {
+        "Authorization": authkey,
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
 
 
 def list_events(misp_url: str, authkey: str) -> dict[str, list]:
@@ -398,9 +382,10 @@ def list_events(misp_url: str, authkey: str) -> dict[str, list]:
 
 
 def _slim(obj: dict):
-    """Keep four fields of an attribute as it is parsed: an event can hold 200,000 of them."""
+    """Keep four fields of an attribute as it is parsed: an event can hold half a million."""
     if "value" in obj and "event_id" in obj and "id" in obj:
-        return (int(obj["id"]), int(obj["timestamp"]), str(obj["event_id"]), obj["value"])
+        event_id = sys.intern(str(obj["event_id"]))  # one string, not one per row
+        return (int(obj["id"]), int(obj["timestamp"]), event_id, obj["value"])
     return obj
 
 
@@ -572,7 +557,7 @@ def write_values(misp_type: str, values: list, graph: tuple, label: str) -> int:
 
 
 def read_event(
-    platform: tuple, graph: tuple, event_id: str, sig: list, record: dict | None, floors: dict
+    platform: tuple, graph: tuple, event_id: str, sig: list, record: dict | None
 ) -> tuple[dict, int]:
     """Read every type of one event and write what is due.  Returns the event's new record and
     the number of rows written.  ``sig`` was listed before the rows are read, so a change made
@@ -589,11 +574,12 @@ def read_event(
         rows = fetch_event(*platform, event_id, misp_type)
         if not rows:
             continue
-        mark = seen.get(misp_type, 0) if record else floors.get(misp_type, 0)
+        mark = seen.get(misp_type, 0)  # 0 in an event never read: every row
         due = [v for i, ts, _e, v in rows if v and (i > mark or (record and ts >= since))]
-        written += write_values(misp_type, due, graph, f"event {event_id} {misp_type}")
         seen[misp_type] = max(seen.get(misp_type, 0), max(r[0] for r in rows))
-        del rows, due
+        del rows  # only the values to write are held while they are written
+        written += write_values(misp_type, due, graph, f"event {event_id} {misp_type}")
+        del due
     return {"sig": sig, "max": seen, "read": int(time.time())}, written
 
 
@@ -610,14 +596,32 @@ class Run:
         self.platform, self.graph, self.doc, self.events = platform, graph, doc, events
         self.saver = Saver(doc)
         self.failed = set(doc["failed"]) & set(events)
-        self.failed_now = 0
+        self.failed_now: set[str] = set()
+        self.error = ""
         self.in_a_row = 0
         self.written = 0
         self.reread_found = 0
         self.done: set[str] = set()  # read in this run
+        # an id still in hand: the process was killed while it read that event
+        in_hand = STATE_DIR / "in_hand"
+        left = in_hand.read_text().strip() if in_hand.exists() else ""
+        if left in events:
+            print(f"[!] event {left}: the last run was killed while reading it", file=sys.stderr)
+            self.failed.add(left)
+            self.failed_now.add(left)
+        self.failed_before = frozenset(self.failed)
+        doc["failed"] = sorted(self.failed)
+        now = int(time.time())
+        for event_id, sig in events.items():
+            if needs_read(doc, event_id, sig, self.failed):
+                doc["pending"].setdefault(event_id, {"since": now, "runs": 0})
+        self.saver.save(force=True)
+        in_hand.unlink(missing_ok=True)
 
     def one(self, event_id: str) -> int:
         """Read one event; a failure is counted and leaves its record as it was."""
+        in_hand = STATE_DIR / "in_hand"
+        in_hand.write_text(event_id)  # it outlives a killed process, which is all it is for
         try:
             record, n = read_event(
                 self.platform,
@@ -625,44 +629,56 @@ class Run:
                 event_id,
                 self.events[event_id],
                 self.doc["events"].get(event_id),
-                self.doc["floors"],
             )
         except Stopped:
             raise
         except Exception as e:
-            print(f"[!] event {event_id}: {e}", file=sys.stderr)
             self.failed.add(event_id)
-            self.failed_now += 1
-            self.in_a_row += 1
+            self.failed_now.add(event_id)
+            self.error = str(e)
+            # an event known to fail says nothing about the platform: not counted in a row
+            if event_id not in self.failed_before:
+                print(f"[!] event {event_id}: {e}", file=sys.stderr)
+                self.in_a_row += 1
             return 0
+        else:
+            self.failed.discard(event_id)
+            self.done.add(event_id)
+            self.doc["events"][event_id] = record
+            self.doc["pending"].pop(event_id, None)
+            self.doc["last_recorded"] = record["read"]
+            self.in_a_row = 0
+            self.written += n
+            return n
         finally:
             self.doc["failed"] = sorted(self.failed)
-        self.failed.discard(event_id)
-        self.done.add(event_id)
-        self.doc["failed"] = sorted(self.failed)
-        self.doc["events"][event_id] = record
-        self.in_a_row = 0
-        self.written += n
-        self.saver.save()
-        return n
+            self.saver.save()
+            in_hand.unlink(missing_ok=True)
 
     def stop(self) -> bool:
         return shutdown_requested() or self.in_a_row >= FAILED_IN_A_ROW
 
     def backlog(self) -> None:
-        """Changed events and never-read ones, each newest first (events that failed last time at
-        the back).  Whichever of the two has had less of this run's time goes next, so a big event
-        that changes every day cannot starve the events still waiting for their first read."""
+        """Never-read events newest first, changed ones longest pending first.  Whichever of the
+        two has had less of this run's time goes next, so a big event that changes every day cannot
+        starve the events waiting for their first read.  Events that failed before are tried last."""
         todo = [e for e, sig in self.events.items() if needs_read(self.doc, e, sig, self.failed)]
-        todo.sort(key=lambda e: (e in self.failed, -self.events[e][0], -int(e)))
+        todo.sort(key=lambda e: (-self.events[e][0], -int(e)))
+        retry = deque(e for e in todo if e in self.failed_before)
+        fresh = [e for e in todo if e not in self.failed_before]
+        since = self.doc["pending"]
         queues = {
-            "changed": deque(e for e in todo if e in self.doc["events"]),
-            "new": deque(e for e in todo if e not in self.doc["events"]),
+            "changed": deque(
+                sorted(
+                    (e for e in fresh if e in self.doc["events"]), key=lambda e: since[e]["since"]
+                )
+            ),
+            "new": deque(e for e in fresh if e not in self.doc["events"]),
         }
         spent = dict.fromkeys(queues, 0.0)
         print(
             f"[+] {len(self.events)} events: {len(queues['new'])} never read, "
-            f"{len(queues['changed'])} changed",
+            f"{len(queues['changed'])} changed, {len(retry)} failed before",
             file=sys.stderr,
         )
         while any(queues.values()) and not self.stop():
@@ -670,6 +686,15 @@ class Run:
             start = time.monotonic()
             self.one(queues[name].popleft())
             spent[name] += time.monotonic() - start
+        while retry and not self.stop():
+            self.one(retry.popleft())
+        again = sorted(self.failed & self.failed_now & self.failed_before, key=int)
+        if again:
+            print(
+                f"[!] {len(again)} event(s) failed again: {', '.join(again[:20])} "
+                f"(last error: {self.error})",
+                file=sys.stderr,
+            )
 
     def reread(self, seconds: int) -> None:
         """The safety net: with nothing left, read again the events read longest ago, in case rows
@@ -689,9 +714,14 @@ class Run:
     def finish(self) -> list:
         """Book what is still pending.  Returns the pending event ids."""
         now = int(time.time())
-        finished = not (_exit_requested or self.in_a_row >= FAILED_IN_A_ROW)
         doc = self.doc
         pending = [e for e, sig in self.events.items() if needs_read(doc, e, sig, self.failed)]
+        # nothing read while something waits is no finished run, unless all that waits is known to
+        # fail and was tried again
+        read_nothing = (
+            pending and not self.done and not set(pending) <= self.failed_before & self.failed_now
+        )
+        finished = not (_exit_requested or self.in_a_row >= FAILED_IN_A_ROW or read_nothing)
         old, doc["pending"] = doc["pending"], {}
         for event_id in pending:
             entry = old.get(event_id) or {"since": now, "runs": 0}
@@ -704,7 +734,7 @@ class Run:
         if finished:
             doc["last_finished"] = now
         self.saver.save(force=True)
-        write_atomic(STATE_FILE.with_name("metrics.prom"), metrics_text(self, now))
+        write_atomic(STATE_DIR / "metrics.prom", metrics_text(self, now))
         return pending
 
 
@@ -723,14 +753,23 @@ def metrics_text(run: Run, now: int) -> str:
             sum(p["runs"] > 2 for p in waiting),
             "Events pending at the end of more than two finished runs after the first pass.",
         ),
-        ("events_failed", run.failed_now, "Events that failed in the last run."),
+        ("events_failed", len(run.failed_now), "Events that failed in the last run."),
         ("rows_written_last_run", run.written, "Rows written by the last run."),
         ("reread_rows_last_run", run.reread_found, "Rows the safety-net re-read found."),
         ("first_pass_done", int(doc["first_pass_done"]), "1: every event has been tried."),
+        (
+            "last_recorded_timestamp_seconds",
+            doc["last_recorded"],
+            "When an event was last read and recorded (before the first one: when the job began).",
+        ),
     ]
     if doc["last_finished"]:
         gauges.append(
-            ("last_finished_timestamp_seconds", doc["last_finished"], "End of the last finished run.")
+            (
+                "last_finished_timestamp_seconds",
+                doc["last_finished"],
+                "End of the last finished run.",
+            )
         )
     lines = []
     for name, value, text in gauges:
@@ -745,7 +784,7 @@ def publish_metrics(destination: Path) -> int:
     account can replace, is opened without following a link or waiting for a FIFO's writer, and
     must be a plain file."""
     try:
-        fd = os.open(STATE_FILE.with_name("metrics.prom"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(STATE_DIR / "metrics.prom", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return 0  # no run has finished yet
     with os.fdopen(fd, "rb") as source:
@@ -764,21 +803,40 @@ def publish_metrics(destination: Path) -> int:
 # Entrypoint.
 # ---------------------------------------------------------------------------
 def main(argv: list | None = None) -> int:
-    global _deadline_t
     parser = argparse.ArgumentParser(description="MISP -> Synapse Cortex indicator ingest")
     parser.add_argument(
         "--full-resync",
         action="store_true",
-        help="Forget every event and floor and write all of them again. Default is incremental.",
+        help="Forget every event and write all of them again. Default is incremental.",
     )
     parser.add_argument(
         "--publish-metrics",
         metavar="FILE",
         help="Only copy the last run's metrics to FILE (the exporter's textfile) and exit.",
     )
+    parser.add_argument(
+        "--check-events",
+        metavar="FILE",
+        help="Only say whether FILE is an events.json this script understands, and exit.",
+    )
     args = parser.parse_args(argv)
     if args.publish_metrics:
         return publish_metrics(Path(args.publish_metrics))
+    if args.check_events:
+        read_events(Path(args.check_events))
+        return 0
+    # the timer's run and one started by hand must not both write the records
+    with (STATE_DIR / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("[!] another run of the ingest holds the lock; nothing done", file=sys.stderr)
+            return 0
+        return ingest(args.full_resync)
+
+
+def ingest(full_resync: bool) -> int:
+    global _deadline_t
 
     platform = (os.environ["INGEST_SOURCE_URL"], os.environ["INGEST_SOURCE_KEY"])
     graph = (
@@ -793,12 +851,13 @@ def main(argv: list | None = None) -> int:
     signal.signal(signal.SIGTERM, _request_graceful_exit)
     signal.signal(signal.SIGINT, _request_graceful_exit)
 
-    doc = load_events(args.full_resync)  # before anything else: a state not understood stops here
+    # before anything else: a state not understood stops here
+    path = STATE_DIR / "events.json"
+    doc = _fresh() if full_resync or not path.exists() else read_events(path)
     events = list_events(*platform)
-    if not events and any(doc["floors"].values()):
+    if not events and doc["events"]:
         raise RuntimeError("the platform listed no event, yet events were ingested before")
     run = Run(platform, graph, doc, events)
-    run.saver.save(force=True)  # the floors are fixed from the old state once
     try:
         run.backlog()
         if not run.stop() and reread_s > 0:
@@ -809,7 +868,7 @@ def main(argv: list | None = None) -> int:
         pending = run.finish()
 
     print(
-        f"[+] wrote {run.written} row(s); {len(pending)} event(s) pending, {run.failed_now} failed"
+        f"[+] wrote {run.written} row(s); {len(pending)} event(s) pending, {len(run.failed_now)} failed"
     )
     if run.in_a_row >= FAILED_IN_A_ROW:
         raise RuntimeError(f"{run.in_a_row} events failed in a row; ending the run")
@@ -823,5 +882,5 @@ if __name__ == "__main__":
         rc = main()
         sys.exit(rc)
     except Exception as e:
-        print(f"misp-cortex-ingest failed: {e}", file=sys.stderr)
+        print(f"intel-ingest: failed: {e}", file=sys.stderr)
         sys.exit(1)

@@ -37,12 +37,15 @@ intel_ingest_graph_ca_ref: secret:intel-ingest/graph-ca
 # carries on
 intel_ingest_oncalendar: "*-*-* 13:00:00 UTC"
 intel_ingest_max_runtime_s: 7200
+# the unit's memory limit (systemd MemoryMax): an event's rows of one type are held at once, and the
+# largest seen live took 755 MB
+intel_ingest_memory_max: 2G
 # when nothing is left, up to this long is spent reading again the events read longest ago (0: never)
 intel_ingest_reread_s: 600
 # the host exporter's textfile directory for the backlog gauges (empty: none); the guest's
 # exporter reads it when the site sets node_exporter_textfile_dir to the same directory
 intel_ingest_textfile_dir: /var/lib/homelabnext-textfile
-# the earlier page-walking job's state.json (its watermarks become the floors), installed ONLY when the state
+# the earlier page-walking job's state.json (kept for a rollback; the job does not read it), installed ONLY when the state
 # directory holds none: create-only, never replaces a live state. It must be this module's form.
 intel_ingest_state_seed_file: ""
 # restore: the directory a prior export wrote (state.json)

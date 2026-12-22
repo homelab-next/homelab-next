@@ -37,15 +37,10 @@
       vars:
         intel_ingest_state_text: "{{ intel_ingest_restore_state.content | b64decode }}"
       when: "'state.json' in intel_ingest_restore_names"
-    - name: Read the exported event records
-      ansible.builtin.slurp:
-        src: "{{ intel_ingest_restore_source }}/events.json"
-      register: intel_ingest_restore_events
-      when: "'events.json' in intel_ingest_restore_names"
     - name: The exported event records are this module's form
       ansible.builtin.include_tasks: events_check.yml
       vars:
-        intel_ingest_events_text: "{{ intel_ingest_restore_events.content | b64decode }}"
+        intel_ingest_events_path: "{{ intel_ingest_restore_source }}/events.json"
       when: "'events.json' in intel_ingest_restore_names"
     - name: Stop the timer while the state is replaced
       ansible.builtin.systemd_service:
@@ -73,14 +68,14 @@
       no_log: true
     - name: Install the event records
       ansible.builtin.copy:
-        content: "{{ (intel_ingest_restore_events.content | b64decode | trim) ~ '\n' }}"
+        src: "{{ intel_ingest_restore_source }}/events.json"
+        remote_src: true
         dest: "{{ intel_ingest_events_file }}"
         owner: "{{ intel_ingest_user }}"
         group: "{{ intel_ingest_group }}"
         mode: "0600"
       when: "'events.json' in intel_ingest_restore_names"
-      no_log: true
-    # an export of the earlier job has no records: the live ones would win over the restored state
+    # an export with no records (the earlier job's): the job then reads and writes every event again
     - name: Remove the live event records an earlier job's export replaces
       ansible.builtin.file:
         path: "{{ intel_ingest_events_file }}"

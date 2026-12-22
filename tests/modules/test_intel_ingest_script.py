@@ -10,6 +10,7 @@ search narrowed to one event and one type, in ascending id order.  The graph sto
 
 from __future__ import annotations
 
+import fcntl
 import importlib.util
 import io
 import json
@@ -146,7 +147,7 @@ class Job:
     def __init__(self, tmp_path, monkeypatch):
         self.dir, self.patch = tmp_path, monkeypatch
         self.platform, self.cortex = Platform(), FakeCortex()
-        monkeypatch.setattr(mod, "STATE_FILE", tmp_path / "state.json")
+        monkeypatch.setattr(mod, "STATE_DIR", tmp_path)
         monkeypatch.setattr(mod, "RETRY_BACKOFF_BASE_S", 0)
         monkeypatch.setattr(mod, "_exit_requested", False)
         monkeypatch.setattr(mod, "_deadline_t", None)
@@ -182,68 +183,101 @@ def job(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 # The state.
 # ---------------------------------------------------------------------------
-#: the shape of the earlier job's state on a running site, stopped inside its first sha256 walk
-OLD = {
-    "ip-src": {"watermark_id": 100, "in_progress": None},
-    "ip-dst": {"watermark_id": 200, "in_progress": {"page": 1, "newest_id": 200}},
-    "domain": 300,
-    "sha256": {"watermark_id": 0, "in_progress": {"page": 3713, "newest_id": 26389243}},
+def test_the_earlier_jobs_state_is_neither_read_nor_written(job):
+    """Its offset walk could pass a row by, so nothing below its watermark is taken as written."""
+    text = '{"domain": {"watermark_id": 12, "in_progress": null}, "sha256": "anything"}'
+    (job.dir / "state.json").write_text(text)
+    job.platform.event(1, 1000, domain=[7, 12, 13])
+    assert job.run() == 0
+    assert job.cortex.take() == [7, 12, 13]
+    assert (job.dir / "state.json").read_text() == text
+
+
+GOOD = {
+    "version": 1,
+    "events": {"1": {"sig": [1000, 1, True], "max": {"domain": 1}, "read": 5}},
+    "pending": {"2": {"since": 5, "runs": 0}},
+    "failed": ["2"],
+    "first_pass_done": True,
+    "last_finished": 5,
+    "last_recorded": 5,
 }
 
-
-def test_the_old_state_gives_the_floors_and_is_left_as_it_was(job):
-    text = json.dumps(OLD, indent=2, sort_keys=True)
-    (job.dir / "state.json").write_text(text)
-    job.platform.event(
-        1, 1000, ip_src=[99, 101], ip_dst=[199, 201], domain=[300, 301],
-        sha256=[26389242, 26389243, 26389244], md5=[5],
-    )  # fmt: skip
-    assert job.run() == 0
-    assert job.cortex.take() == [5, 101, 201, 301, 26389244]
-    assert job.state()["floors"] == {
-        "ip-src": 100, "ip-dst": 200, "domain": 300, "sha256": 26389243,
-    }  # fmt: skip
-    assert (job.dir / "state.json").read_text() == text
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "{",
-        "{}",
-        "[]",
-        '{"not-a-type": 1}',
-        '{"domain": "7"}',
-        '{"domain": {"in_progress": null}}',
-        '{"domain": {"watermark_id": 1, "in_progress": {"page": 2}}}',
-        '{"domain": {"watermark_id": 1, "in_progress": null, "more": 1}}',
-    ],
-)
-def test_an_old_state_not_understood_stops_the_run_before_the_platform_is_asked(job, text):
-    (job.dir / "state.json").write_text(text)
-    job.platform.event(1, 1000, domain=[1])
-    with pytest.raises(mod.StateError):
-        job.run()
-    assert job.platform.pages == [] and not (job.dir / "events.json").exists()
-    assert (job.dir / "state.json").read_text() == text
+REFUSED = [
+    "{",
+    "{}",
+    "[]",
+    '{"version": 2}',
+    *(
+        json.dumps({**GOOD, key: value})
+        for key, value in (
+            ("version", 2),
+            ("floors", {}),
+            ("events", {"1": {"sig": [1000], "max": {}, "read": 5}}),
+            ("events", {"1": {"sig": [1000, 1, True], "max": {"domain": "1"}, "read": 5}}),
+            ("pending", {"2": {"runs": 0}}),
+            ("failed", [2]),
+            ("last_recorded", None),
+        )
+    ),
+]
 
 
-@pytest.mark.parametrize("text", ["{", "{}", '{"version": 2}', '{"domain": 4}'])
+@pytest.mark.parametrize("text", REFUSED)
 def test_event_records_not_understood_are_refused_and_left_alone(job, text):
     (job.dir / "events.json").write_text(text)
     with pytest.raises(mod.StateError):
         job.run()
+    with pytest.raises(mod.StateError):
+        mod.main(["--check-events", str(job.dir / "events.json")])
     assert (job.dir / "events.json").read_text() == text and job.platform.pages == []
 
 
-def test_full_resync_writes_everything_again_and_leaves_the_old_state(job):
-    (job.dir / "state.json").write_text('{"domain": 5}')
+def test_the_check_accepts_a_good_file_and_asks_nobody(job):
+    (job.dir / "copy.json").write_text(json.dumps(GOOD))
+    assert mod.main(["--check-events", str(job.dir / "copy.json")]) == 0
+    assert job.platform.pages == [] and not (job.dir / "lock").exists()
+
+
+def test_full_resync_writes_everything_again(job):
     job.platform.event(1, 1000, domain=[4, 6])
     job.run()
-    assert job.cortex.take() == [6]
+    assert job.cortex.take() == [4, 6]
     job.run("--full-resync")
     assert job.cortex.take() == [4, 6]
-    assert (job.dir / "state.json").read_text() == '{"domain": 5}'
+
+
+def test_a_second_run_does_nothing_while_the_first_holds_the_lock(job, capsys):
+    job.platform.event(1, 1000, domain=[1])
+    with (job.dir / "lock").open("a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert job.run() == 0
+    assert job.platform.pages == [] and "holds the lock" in capsys.readouterr().err
+    assert job.run() == 0 and job.cortex.take() == [1]
+
+
+def test_the_event_in_hand_of_a_killed_run_goes_to_the_end(job, capsys):
+    job.platform.event(2, 2000, domain=[2])
+    job.platform.event(1, 1000, domain=[1])
+    seen = []
+    job.platform.on_search = lambda e, t: seen.append((e, (job.dir / "in_hand").read_text()))
+    (job.dir / "in_hand").write_text("2")  # what a killed process leaves
+    assert job.run() == 0
+    assert list(dict.fromkeys(e for e, _ in seen)) == [1, 2]
+    assert all(str(e) == held for e, held in seen) and not (job.dir / "in_hand").exists()
+    assert job.metrics()["events_failed"] == 1 and "was killed" in capsys.readouterr().err
+
+
+def test_a_kill_leaves_the_event_in_hand_and_the_failure_is_kept(job):
+    job.platform.event(1, 1000, domain=[1])
+
+    def kill(event_id, misp_type):
+        raise KeyboardInterrupt  # not an Exception: nothing in the job handles it
+
+    job.platform.on_search = kill
+    with pytest.raises(KeyboardInterrupt):
+        job.run()
+    assert job.state()["events"] == {}
 
 
 # ---------------------------------------------------------------------------
@@ -365,16 +399,66 @@ def test_a_failing_event_is_counted_and_retried_and_stops_no_other(job, how, cap
     assert job.cortex.take() == [2] and job.metrics()["events_pending"] == 0
 
 
-def test_five_failures_in_a_row_end_the_run_and_go_to_the_back_of_the_next(job):
+def test_events_that_failed_before_are_tried_last_and_do_not_end_the_run(job, capsys):
     for i in range(1, 9):
         job.platform.event(i, 1000 + i, domain=[i])
     job.platform.broken = dict.fromkeys((4, 5, 6, 7, 8), "json")  # the newest five
     with pytest.raises(RuntimeError, match="5 events failed in a row"):
         job.run()
     assert job.cortex.take() == [] and job.metrics()["events_failed"] == 5
-    with pytest.raises(RuntimeError, match="in a row"):
-        job.run()
+    assert "last_finished_timestamp_seconds" not in job.metrics()
+    capsys.readouterr()
+    job.platform.searches.clear()
+    assert job.run() == 0
     assert job.cortex.take() == [1, 2, 3]
+    assert [e for e, t in job.platform.searches if t == "ip-src"][:3] == [3, 2, 1]
+    assert job.metrics()["events_failed"] == 5
+    assert job.metrics()["last_finished_timestamp_seconds"] > 0
+    err = capsys.readouterr().err
+    assert err.count("failed again") == 1 and "event 8:" not in err
+
+
+def test_a_run_that_reads_nothing_while_something_waits_is_not_finished(job, monkeypatch):
+    monkeypatch.setenv("INGEST_REREAD_SECONDS", "0")
+    job.platform.event(1, 1000, domain=[1])
+    job.platform.broken[1] = "json"
+    assert job.run() == 0  # a first failure, and nothing read
+    assert "last_finished_timestamp_seconds" not in job.metrics()
+    assert job.run() == 0  # all that waits is known to fail, and was tried
+    assert job.metrics()["last_finished_timestamp_seconds"] > 0
+
+
+def test_the_first_pass_shows_when_no_event_is_recorded(job, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(mod.time, "time", lambda: now[0])
+    job.platform.event(1, 900, domain=[1])
+    job.platform.broken[1] = "json"
+    job.run()
+    now[0] = 500_000.0
+    job.run()
+    assert job.metrics()["last_recorded_timestamp_seconds"] == 1000
+    job.platform.broken.clear()
+    job.run()
+    assert job.metrics()["last_recorded_timestamp_seconds"] == 500_000
+
+
+def test_changed_events_are_read_longest_pending_first(job, monkeypatch):
+    monkeypatch.setenv("INGEST_REREAD_SECONDS", "0")
+    now = [1000.0]
+    monkeypatch.setattr(mod.time, "time", lambda: now[0])
+    for i in (1, 2):
+        job.platform.event(i, 100 + i, domain=[i])
+    job.run()
+    now[0] = 2000.0
+    job.platform.add(1, "domain", 11, 1500)
+    monkeypatch.setenv("INGEST_MAX_RUNTIME_SECONDS", "0")
+    assert job.run() == 2  # no time at all: event 1 is booked as waiting
+    now[0] = 3000.0
+    job.platform.add(2, "domain", 12, 2500)  # newer than event 1, waiting for less
+    monkeypatch.delenv("INGEST_MAX_RUNTIME_SECONDS")
+    job.platform.searches.clear()
+    job.run()
+    assert list(dict.fromkeys(e for e, _ in job.platform.searches)) == [1, 2]
 
 
 @pytest.mark.parametrize("answer", ["wrong event", "no list"])
@@ -419,7 +503,9 @@ def test_an_index_that_repeats_a_page_fails_the_run(job, monkeypatch):
 
 
 def test_an_empty_index_after_events_were_ingested_fails_the_run(job):
-    (job.dir / "state.json").write_text('{"domain": 5}')
+    job.platform.event(1, 1000, domain=[1])
+    job.run()
+    job.platform.events.clear()
     with pytest.raises(RuntimeError, match="listed no event"):
         job.run()
 
@@ -468,7 +554,7 @@ def test_events_still_pending_after_two_finished_runs_past_the_first_pass_are_st
 
 
 def test_publishing_copies_the_metrics_and_refuses_a_link_or_a_fifo(tmp_path, monkeypatch):
-    monkeypatch.setattr(mod, "STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr(mod, "STATE_DIR", tmp_path)
     out = tmp_path / "textfile" / "hnx_intel_ingest.prom"
     out.parent.mkdir()
     source = tmp_path / "metrics.prom"

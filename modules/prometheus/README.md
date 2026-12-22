@@ -216,7 +216,8 @@ metrics"). A host without the job never fires them, unless the site says it expe
 | Alert | Fires when | For | Severity |
 |---|---|---|---|
 | `IntelIngestBehind` | an event is still unread after more than two finished runs past the first full pass | 0 | warning |
-| `IntelIngestStale` | no finished run in two days; with `prometheus_alert_intel_ingest_expected: true`, also no series at all | 1h | warning |
+| `IntelIngestFirstPassStuck` | the first full pass is not over and no event was recorded in two days | 1h | warning |
+| `IntelIngestStale` | no run finished in a day, held for another; with `prometheus_alert_intel_ingest_expected: true`, also no series at all (held a day, so that a long first run does not fire it) | 1d | warning |
 
 ## Hardware alerts
 

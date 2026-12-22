@@ -271,9 +271,19 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} indicator ingest: {{ $value }} event(s) still unread after more than two finished runs"
 {% endraw %}
-      - alert: IntelIngestStale
-        expr: time() - hnx_intel_ingest_last_finished_timestamp_seconds > 2 * 86400{{ ' or absent(hnx_intel_ingest_last_finished_timestamp_seconds)' if prometheus_alert_intel_ingest_expected | bool else '' }}
+      - alert: IntelIngestFirstPassStuck
+        expr: hnx_intel_ingest_first_pass_done == 0 and time() - hnx_intel_ingest_last_recorded_timestamp_seconds > 2 * 86400
         for: 1h
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} indicator ingest: the first pass over all events has read none in two days (the unit's journal)"
+{% endraw %}
+      # a day without a finished run, held a day: a first run of up to 20 h has published nothing yet
+      - alert: IntelIngestStale
+        expr: time() - hnx_intel_ingest_last_finished_timestamp_seconds > 86400{{ ' or absent(hnx_intel_ingest_last_finished_timestamp_seconds)' if prometheus_alert_intel_ingest_expected | bool else '' }}
+        for: 1d
         labels:
           severity: warning
         annotations:
