@@ -11,7 +11,8 @@
     name: "{{ lake_mcp_user }}"
     group: "{{ lake_mcp_group }}"
     groups: "{{ [lake_mcp_ssh_group] if lake_mcp_ssh_group != '' else omit }}"
-    append: true
+    # append without groups fails the task, so both follow the same condition
+    append: "{{ lake_mcp_ssh_group != '' }}"
     system: true
     shell: /bin/sh
     home: "{{ lake_mcp_home }}"

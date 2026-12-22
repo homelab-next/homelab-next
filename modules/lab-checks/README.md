@@ -18,7 +18,7 @@ A page says what broke in words: for each newly red criterion its id, status and
 first plain lines of its evidence (up to four; lines of a serialized object are skipped), within 3000 bytes
 so the notify service's message limit never refuses it; when many break at once the later ones keep their
 statement, then only their id. A check that covers several things should therefore print what failed first,
-one line each, before any status object: evidence over 700 characters keeps its start and its end.
+one line each, before any status object: evidence over 4000 characters keeps its start and its end.
 
 
 The register is the **site's** (the overlay's `lab/registers/invariants.yml`: real names, owners, thresholds). The

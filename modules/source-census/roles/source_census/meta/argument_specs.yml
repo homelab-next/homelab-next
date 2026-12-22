@@ -150,7 +150,7 @@ argument_specs:
       source_census_event_driven:
         type: list
         elements: dict
-        description: Sources that arrive only when something happens (an error log), each {match, reason}; listed, never judged for silence.
+        description: Sources that arrive only when something happens (an error log), each {match, reason}; counted, never judged for silence.
         default: []
       source_census_dark_tables:
         type: list

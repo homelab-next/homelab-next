@@ -380,6 +380,7 @@ def _plain(cfg: CensusConfig) -> CensusConfig:
         floor_hours=cfg.floor_hours,
         learning_min_arrivals=cfg.learning_min_arrivals,
         max_groups=cfg.max_groups,
+        event_driven=cfg.event_driven,
     )
 
 

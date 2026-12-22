@@ -12,6 +12,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
+from homelabnext.invariants.runner import clip_evidence
 from homelabnext.lake import FakeLake
 from homelabnext.lake.census import (
     Ack,
@@ -120,14 +121,34 @@ def test_one_burst_of_many_lines_is_no_rhythm():
     assert not rep.flagged
 
 
-def test_a_learning_source_with_long_gaps_is_judged_by_its_longest_gap():
-    # hourly bursts 40 h apart, silent 50 h: inside its own rhythm; the busy one beside it stopped
+def test_a_learning_source_with_long_gaps_is_judged_by_its_cadence():
+    # arrivals 40 h apart, silent 50 h: inside its own rhythm; the busy one beside it stopped
     rep = run_census(
         lake_with(("rare.log", "app", [130, 90, 89, 50]), ("busy.log", "app", range(40, 100)))
     )
     assert by_name(rep, "rare.log / app").status == "LEARNING"
     assert by_name(rep, "busy.log / app").status == "LEARNING-STALE"
     assert [r.name for r in rep.flagged] == ["busy.log / app"]
+
+
+def test_one_early_gap_does_not_hide_a_busy_source_that_stops():
+    # one row before the cutover, then hourly, silent 30 h
+    rep = run_census(lake_with(("busy.log", "app", [150, *range(30, 80)])))
+    assert by_name(rep, "busy.log / app").status == "LEARNING-STALE"
+
+
+def test_forty_long_names_all_survive_the_runners_cap():
+    names = [f"/var/log/some-application/with-a-long-name/{i:02d}/events.log" for i in range(40)]
+    quiet = [f"old{i}.log" for i in range(6)]
+    cfg = CensusConfig(
+        acknowledged=tuple(
+            Ack("platform-team", "switched off on purpose", NOW.date(), match={"location": q})
+            for q in quiet
+        )
+    )
+    rep = run_census(lake_with(*[(n, "app", range(30, 8 * 24)) for n in [*names, *quiet]]), cfg)
+    text = clip_evidence("[exit 1] FAIL  source-census/sources-flowing  " + rep.evidence())
+    assert all(n in text for n in names) and "6 acknowledged" in text
 
 
 def test_an_on_event_source_is_never_flagged_and_others_still_are():
@@ -138,6 +159,7 @@ def test_an_on_event_source_is_never_flagged_and_others_still_are():
     rep = run_census(lake, cfg)
     r = by_name(rep, "web.err / errorlog")
     assert r.status == "ON-EVENT" and not r.failing
+    assert "0/1 sources" in rep.evidence() and "1 on events only" in rep.evidence()
     assert [x.name for x in rep.flagged] == ["web.log / app"]
 
 

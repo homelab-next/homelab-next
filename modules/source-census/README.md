@@ -11,7 +11,7 @@ product, and holds no copy of any event (it reads counts and hours only).
 
 | Criterion | Question | Fails when |
 |---|---|---|
-| `source-census/sources-flowing` | Is every source of the raw-archive table arriving within a multiple of its own learned cadence? | a source is silent past `multiple` x its cadence (`STALE`), a declared source never arrived (`MISSING`), or a learning source seen in 3 separate hours is silent past the floor and past `multiple` x its longest gap so far (`LEARNING-STALE`), and no unexpired acknowledgement covers it. Nothing at all arriving also fails. |
+| `source-census/sources-flowing` | Is every source of the raw-archive table arriving within a multiple of its own learned cadence? | a source is silent past `multiple` x its cadence (`STALE`), a declared source never arrived (`MISSING`), or a learning source seen in 3 separate hours is silent past the floor and past `multiple` x its cadence (`LEARNING-STALE`), and no unexpired acknowledgement covers it. Nothing at all arriving also fails. |
 | `source-census/all-classes-dark` | Did any event of any class arrive in the window? | none of the configured tables has one row in the last 24 hours. It never learns: an empty young lake is dark. |
 
 `hnx lake source-census` runs both. The daily unit (`source-census-run`, 07:15 UTC) runs it with
@@ -42,10 +42,10 @@ number of learning sources in the evidence, so a young lake is visible, not sile
 learning, a source **fails** (`LEARNING-STALE`) when all of this holds, so the cutover period is not
 blind:
 
-* it arrived in at least 3 separate hours (`learning_min_arrivals`). One burst, such as a weekly
-  report written in one go, is no rhythm, however many lines it has;
+* it arrived in at least 3 separate hours (`learning_min_arrivals`). A burst inside one or two
+  clock hours, such as a report written in one go, is no rhythm, however many lines it has;
 * it is silent past an absolute floor (`floor_hours`, 24 by default, overlay-settable);
-* it is silent past `multiple` x the longest gap it has shown so far.
+* it is silent past `multiple` x the cadence it has shown so far.
 
 A source that stops after one or two hours of life is therefore not flagged while learning. Declare
 the ones that matter under `expected`. `all-classes-dark` never learns.
@@ -54,10 +54,11 @@ the ones that matter under `expected`. `all-classes-dark` never learns.
 
 `event_driven` (role variable `source_census_event_driven`) is a list of `{match, reason}` for
 sources that arrive only when something happens, such as an error log or a "key deleted" finding.
-They read `ON-EVENT` and are never flagged for silence, so name a source here only when another
+They read `ON-EVENT`, are counted in the evidence and are never flagged for silence, so name a source here only when another
 source shows that its producer is alive.
 
-The evidence lists every flagged source first, then the acknowledged ones.
+The evidence lists every flagged source first, then the acknowledged ones; when that grows past
+3000 characters, the flagged ones are names only and the acknowledged ones a number.
 
 ### Acknowledged-quiet
 

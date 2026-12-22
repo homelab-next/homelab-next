@@ -18,10 +18,10 @@ Statuses of one source:
                        evidence counts it, so a young lake is visible rather than silently green.
 ``LEARNING-STALE``     still learning, but it had arrived in ``learning_min_arrivals`` separate hours
                        and is now silent past the absolute floor (``floor_hours``) and past
-                       ``multiple`` times the longest gap it has shown so far: fails, so the
-                       cutover period is not blind.  One burst, however large, is no rhythm.
+                       ``multiple`` times its learned cadence: fails, so the cutover period is
+                       not blind.  A burst inside one or two clock hours is no rhythm.
 ``ON-EVENT``           declared as arriving only when something happens (``event_driven``: a match
-                       and a reason): listed, never judged for silence.
+                       and a reason): counted, never judged for silence.
 ``ACKNOWLEDGED``       would fail, and an acknowledgement (owner, reason, expiry) covers it; an
                        expired one covers nothing and the evidence says so.
 
@@ -67,6 +67,8 @@ __all__ = [
 ]
 
 HOUR = timedelta(hours=1)
+# under the invariants runner's EVIDENCE_HEAD, with room for the verdict it puts in front
+EVIDENCE_DETAIL_MAX = 3000
 FAILING = ("STALE", "MISSING", "LEARNING-STALE")
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 _OPS = ("equals", "prefix", "suffix", "contains")
@@ -246,21 +248,30 @@ class Report:
         return "warn" if self.learning else "pass"
 
     def evidence(self) -> str:
-        """The counts, then every flagged source (none left out), then the acknowledged ones.
-        Sources still learning are a number only, so that they never push a flagged name out."""
+        """The counts, then every flagged source, then the acknowledged ones.  Sources still
+        learning are a number only.  Past ``EVIDENCE_DETAIL_MAX`` characters the flagged ones are
+        names only and the acknowledged ones a number, so that no flagged name is pushed out."""
         if not self.results:
             return f"no source arrived in the last {self.window_days} days"
-        ok = sum(1 for r in self.results if not r.failing)
-        head = f"{ok}/{len(self.results)} sources within their own cadence"
+        on_event = sum(1 for r in self.results if r.status == "ON-EVENT")
+        judged = len(self.results) - on_event
+        head = f"{judged - len(self.flagged)}/{judged} sources within their own cadence"
         if self.flagged:
             head += f", {len(self.flagged)} flagged"
         if self.learning:
             head += f", {len(self.learning)} still learning (history shorter than {self.window_days} days)"
+        if on_event:
+            head += f", {on_event} on events only (not judged)"
+        acked = [r for r in self.results if r.status == "ACKNOWLEDGED"]
         lines = [head]
         lines += [f"  [{r.status}] {r.name}: {r.detail}" for r in self.flagged]
-        for r in self.results:
-            if r.status == "ACKNOWLEDGED":
-                lines.append(f"  [ACKNOWLEDGED] {r.name}: {r.detail}")
+        lines += [f"  [ACKNOWLEDGED] {r.name}: {r.detail}" for r in acked]
+        text = "\n".join(lines)
+        if len(text) <= EVIDENCE_DETAIL_MAX:
+            return text
+        lines = [head, *(f"  [{r.status}] {r.name}" for r in self.flagged)]
+        if acked:
+            lines.append(f"  and {len(acked)} acknowledged")
         return "\n".join(lines)
 
 
@@ -462,11 +473,10 @@ def classify(rows: Sequence[Mapping[str, Any]], cfg: CensusConfig, *, now: datet
         slack = max(HOUR, timedelta(hours=cadence or 1.0))
         learning = first > window_start + slack
         if learning:
-            # its own rhythm so far: the separate hours it arrived in, and its longest gap
-            hours = sorted(sources[key])
-            longest = max(((b - a) / HOUR for a, b in itertools.pairwise(hours)), default=0.0)
-            threshold = max(cfg.floor_hours, cfg.multiple * longest)
-            if len(hours) >= cfg.learning_min_arrivals and silence > threshold:
+            # its own rhythm so far: enough separate hours, and the cadence they show
+            hours = len(sources[key])
+            threshold = max(cfg.floor_hours, cfg.multiple * (cadence or 0.0))
+            if hours >= cfg.learning_min_arrivals and silence > threshold:
                 finish(
                     name,
                     "LEARNING-STALE",
