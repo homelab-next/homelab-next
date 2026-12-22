@@ -174,6 +174,18 @@ lanes:
 * **Serialised.** Writers are serialised in the server and a record number is taken with
   `O_EXCL`, so of several writers with one revision exactly one wins.
 
+* **Append.** `append_state_file(path, body, expected_revision, stamp_fields?)` is for a file too
+  large to resend: the same lanes, fence and compare-and-swap, but `body` is only the new text. The
+  server adds it after the current content (one blank line between) and can set up to 5
+  front-matter keys named in `stamp_fields` to the current UTC time. Only an empty value, a date or a
+  time is replaced; anything else, or a file without front matter, is refused. The result is at most
+  512 KiB, and whatever applies state records must accept a record of that size (4 MiB covers the
+  JSON escaping).
+  `state_files: append` instead of `true` gives a lane `append_state_file` alone, so it can never
+  replace a file with a shorter one.
+* **Choosing among many files.** `list_vault_files` takes `fields` (up to 5 front-matter keys) and
+  returns them per `.md` file of the page.
+
 ### The outbox record, and what the sync must do
 
 A state update is a **new outbox entry**, never a change to an existing file, and never at the

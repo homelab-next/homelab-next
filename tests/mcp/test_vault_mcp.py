@@ -1066,6 +1066,7 @@ def test_state_files_are_off_by_default_and_gated_by_the_lane(tmp_path, vault, s
     ("lane", "needle"),
     [
         ({"state_files": "yes"}, "state_files is true or false"),
+        ({"state_files": "appendix"}, "state_files is true or false"),
         ({"state_files": 1}, "state_files is true or false"),
         ({"writable": [], "findings_prefix": None}, "state_files needs a writable entry"),
     ],
@@ -2031,3 +2032,132 @@ def test_notes_written_by_the_tools_are_read_correctly_by_the_evaluator(tmp_path
     assert (held.decision, held.code) == ("person", "floor-high")
     omitted = judged({}, {})
     assert (omitted.code, len(omitted.floor_detail["missing"])) == ("floor-high", 6)
+
+
+# ---------------------------------------------------------------- append and listed fields
+
+DOSSIER = "agents/state/keeper/actor.md"
+
+
+def append(srv, body, expected, path=DOSSIER, **extra):
+    return tool(
+        srv,
+        "append_state_file",
+        {"path": path, "body": body, "expected_revision": expected, **extra},
+    )
+
+
+def whole(srv, path=DOSSIER):
+    return tool(srv, "read_vault_file", {"path": path})[1]
+
+
+def test_append_state_file_grows_a_file_too_large_to_resend(vault, served):
+    old = (
+        '---\nactor: example\nlast_review: "2026-01-01T00:00:00Z"\ntags:\n  - a\n---\n# A\n'
+        + "x" * 80_000
+        + "\n"
+    )
+    (vault / "snapshot" / "agents" / "state" / "keeper").mkdir(parents=True, exist_ok=True)
+    (vault / "snapshot" / DOSSIER).write_text(old)
+    srv = state_served(served)
+    got = append(srv, "## Update\nnew", sha(old), stamp_fields=["last_review", "seen"])
+    assert got[0] is False, got
+    record = json.loads(records(vault, DOSSIER)[0].read_text())
+    content = record["content"]
+    assert content.endswith("x\n\n## Update\nnew\n")
+    assert 'last_review: "2026-01-01' not in content
+    assert '\nseen: "' in content.split("\n---\n")[0]
+    assert record["base_revision"] == sha(old) and record["revision"] == sha(content)
+    assert got[1]["revision"] == sha(content)
+    assert (vault / "snapshot" / DOSSIER).read_text() == old  # the snapshot is never written
+
+
+def test_append_state_file_refuses_a_stale_revision_and_bad_stamps(vault, served):
+    srv = state_served(served)
+    first = append(srv, "one", "", path=DOSSIER)
+    assert first[0] is False
+    assert whole(srv)["content"] == "one\n"
+    for extra, needle in (
+        ({"stamp_fields": ["last_review"]}, "front matter"),
+        ({"stamp_fields": ["Not A Key"]}, "front-matter key names"),
+    ):
+        err = append(srv, "two", first[1]["revision"], **extra)
+        assert err[0] is True and needle in str(err[1]), err
+    stale = append(srv, "two", "")
+    assert stale[0] is True and "revision mismatch" in str(stale[1])
+    assert len(records(vault, DOSSIER)) == 1
+    listed = put_state(srv, "---\ntags:\n  - a\n---\n", first[1]["revision"], path=DOSSIER)
+    err = append(srv, "two", listed[1]["revision"], stamp_fields=["tags"])
+    assert err[0] is True and "left as it is" in str(err[1])
+
+
+def test_append_state_file_has_the_write_fence_and_a_total_cap(vault, served, monkeypatch):
+    srv = state_served(served)
+    for path in ("human/priorities.md", "proposed/x.md", "agents/findings/keeper/x.md"):
+        assert append(srv, "x", "", path=path)[0] is True
+    monkeypatch.setattr(notevault_mcp, "APPEND_TOTAL_MAX", 10)
+    err = append(srv, "x" * 20, "")
+    assert err[0] is True and "over 10 bytes" in str(err[1])
+    assert records(vault, DOSSIER) == []
+    plain = {t["name"] for t in rpc(srv, "tools/list", path="/plain")["result"]["tools"]}
+    assert "append_state_file" not in plain
+
+
+def test_list_vault_files_returns_asked_front_matter_keys(vault, served):
+    d = vault / "snapshot" / "agents" / "state" / "keeper"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "a.md").write_text('---\nlast_review: "2026-01-02"\nother: no\n---\nbody\n')
+    (d / "b.md").write_text("no front matter\n")
+    (d / "c.json").write_text("{}")
+    srv = state_served(served)
+    ask = {"prefix": "agents/state/keeper/", "fields": ["last_review"]}
+    got = tool(srv, "list_vault_files", ask)[1]
+    assert got["fields"] == {"a.md": {"last_review": "2026-01-02"}, "b.md": {}}
+    assert "fields" not in tool(srv, "list_vault_files", {"prefix": ask["prefix"]})[1]
+    assert tool(srv, "list_vault_files", {**ask, "fields": ["x"] * 6})[0] is True
+
+
+def test_an_append_lane_cannot_replace_a_file(vault, served):
+    srv = state_served(served, state_files="append")
+    names = {t["name"] for t in rpc(srv, "tools/list")["result"]["tools"]}
+    assert "append_state_file" in names and "write_state_file" not in names
+    first = append(srv, "one", "")
+    assert first[0] is False
+    body = rpc(
+        srv, "tools/call",
+        {"name": "write_state_file",
+         "arguments": {"path": DOSSIER, "body": "x", "expected_revision": first[1]["revision"]}},
+    )  # fmt: skip
+    assert body["error"]["message"] == "unknown tool"
+    assert whole(srv)["content"] == "one\n"
+
+
+@pytest.mark.parametrize(
+    "front",
+    [
+        'k: [APT1, "Comment Crew"]',
+        "k: {a: 1}",
+        "k: a long analysis",
+        "k:\n\n# note\n- a",
+        'k: "first\n  second"',
+        "k:\n  - a",
+        "k: 2026-01-01\nk: 2026-01-02",
+    ],
+)
+def test_a_stamp_never_removes_what_was_written(vault, served, front):
+    srv = state_served(served)
+    old = f"---\n{front}\n---\nbody\n"
+    first = put_state(srv, old, "", path=DOSSIER)
+    err = append(srv, "two", first[1]["revision"], stamp_fields=["k"])
+    assert err[0] is True and "left as it is" in str(err[1]), err
+    assert whole(srv)["content"] == old
+
+
+@pytest.mark.parametrize(
+    "front", ["k:", "k: 2026-01-01", "k: '2026-01-01T00:00:00+00:00'", "k: null"]
+)
+def test_a_stamp_replaces_an_empty_or_dated_value(vault, served, front):
+    srv = state_served(served)
+    first = put_state(srv, f"---\n{front}\n---\nbody\n", "", path=DOSSIER)
+    assert append(srv, "two", first[1]["revision"], stamp_fields=["k"])[0] is False
+    assert front + "\n" not in whole(srv)["content"]
