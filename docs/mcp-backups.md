@@ -38,9 +38,12 @@ result. So:
 
 * The points come from the **backup servers**. Each `backup_servers` entry may carry
   `namespaces`, a map of Proxmox VE node name to namespace (`{node-a: ns-a}`); the server lists the
-  snapshots of every datastore it discovers in every mapped namespace. A snapshot of type `vm` or
-  `ct` with a numeric `backup-id` is a recovery point of that guest on that node; the newest per
-  guest wins and each guest row's `copies` lists the newest per datastore.
+  backup groups of every datastore it discovers in every mapped namespace. A group of type `vm` or
+  `ct` with a numeric `backup-id` stands for that guest on that node, and its `last-backup` (the
+  newest *finished* snapshot; a backup still running is not yet one) is the recovery point; the
+  newest per guest wins and each guest row's `copies` lists the newest per datastore. Groups, not
+  snapshots: a snapshot listing opens every snapshot of the namespace, which on a slow datastore
+  that is being written to takes longer than a caller waits.
 * A Proxmox VE storage is a second source. A storage of type `pbs` is skipped (its points are the
   backup server's); for any other the server reads `GET /access/permissions` once per run and
   lists the storage only if the token holds what PVE asks for. Otherwise it goes into
@@ -84,7 +87,7 @@ per node; anything else is a settings error (exit 2).
 A job names a guest through `vmid`, `all` less `exclude`, or a `pool`, and only on its `node` if it
 has one. Per hypervisor the server reads the guest list, the jobs, the backup storages' contents and
 the `vzdump` tasks; per backup server the datastore usage, the tasks and the mapped namespaces'
-snapshots.
+groups (`list_recovery_points` lists one guest's snapshots).
 
 The settings (YAML) hold `pve_nodes` and `backup_servers` (each `{name, url, token_file, ca_file?,
 server_name?, allow_plain_http?}`, a hypervisor also `unmeasured_storages?`, a backup server also `namespaces?`; for a hypervisor `name` is its Proxmox VE node name and the

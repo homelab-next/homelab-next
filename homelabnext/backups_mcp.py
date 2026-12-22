@@ -857,6 +857,22 @@ class BackupOutcomes:
                 out.append((r["backup-type"], guest, float(when)))
         return out
 
+    def _groups(self, e: Endpoint, store: str, ns: str) -> list[tuple[int, float | None, int]]:
+        """One namespace's guest groups as ``(vmid, newest finished snapshot, snapshot count)``.
+        A group listing opens one snapshot per guest, a snapshot listing opens every one of them,
+        which on a busy datastore outlasts the request. A failure is a ToolError."""
+        base = f"/admin/datastore/{urllib.parse.quote(store, safe='')}/groups"
+        out = []
+        for r in self._list(e, base, {"ns": ns}):
+            if not isinstance(r, dict) or r.get("backup-type") not in ("vm", "ct"):
+                continue
+            guest, when = _vmid(r.get("backup-id")), _num(r.get("last-backup"))
+            if guest:
+                # 0 is the API's "no finished snapshot": a group with only a running backup
+                newest = float(when) if when and _iso(when) else None
+                out.append((guest, newest, int(_num(r.get("backup-count")) or 0)))
+        return out
+
     def _read_namespaces(
         self, e: Endpoint, stores: list[str]
     ) -> tuple[list[dict[str, Any]], dict[str, dict[int, dict[str, float]]], dict[str, list[str]]]:
@@ -873,13 +889,15 @@ class BackupOutcomes:
             for store in stores:
                 item: dict[str, Any] = {"datastore": store[:64], "namespace": ns, "node": node}
                 try:
-                    snaps = self._snapshots(e, store, ns)
+                    groups = self._groups(e, store, ns)
                 except ToolError as exc:
                     item |= {"ok": False, "reason": str(exc)}
                     node_gaps.setdefault(node, []).append(str(exc))
                 else:
-                    item |= {"ok": True, "snapshots": len(snaps)}
-                    for _kind, guest, when in snaps:
+                    item |= {"ok": True, "snapshots": sum(n for _, _, n in groups)}
+                    for guest, when, _count in groups:
+                        if when is None:
+                            continue
                         slot = copies.setdefault(node, {}).setdefault(guest, {})
                         where = f"{e.name}/{store}"
                         slot[where] = max(when, slot.get(where, 0.0))

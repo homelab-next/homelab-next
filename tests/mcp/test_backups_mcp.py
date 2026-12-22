@@ -9,6 +9,7 @@ import socket
 import ssl
 import subprocess
 import threading
+import time
 import urllib.request
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -182,6 +183,7 @@ class Api(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        time.sleep(type(self).slow.get(u.path, 0))
         if type(self).status != 200:
             return self._reply(type(self).status)
         if self.headers.get("Authorization") != type(self).auth:
@@ -202,7 +204,9 @@ class Api(BaseHTTPRequestHandler):
 
 def start(routes, auth):
     cls = type(
-        "Fake", (Api,), {"routes": routes, "seen": [], "status": 200, "pad": 0, "auth": auth}
+        "Fake",
+        (Api,),
+        {"routes": routes, "seen": [], "status": 200, "pad": 0, "auth": auth, "slow": {}},
     )
     srv = HTTPServer((LOOP, 0), cls)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -691,6 +695,7 @@ def snap(kind, vmid, ago_h):
 
 
 PBS_SNAPS = "/api2/json/admin/datastore/main/snapshots"
+PBS_GROUPS = "/api2/json/admin/datastore/main/groups"
 AUDIT_ONLY = {"/": {"Sys.Audit": 1, "Datastore.Audit": 1}}
 
 
@@ -711,10 +716,25 @@ def hidden_pve(storages, perms=None, jobs=None, **over):
     return routes
 
 
+def group(kind, vmid, ago_h, count=1):
+    return {
+        "backup-type": kind,
+        "backup-id": str(vmid),
+        "last-backup": 0 if ago_h is None else NOW_S - ago_h * H,
+        "backup-count": count,
+    }
+
+
 def pbs_routes(**over):
     return {
         "/api2/json/status/datastore-usage": [{"store": "main", "total": 1000, "used": 10}],
         "/api2/json/nodes/localhost/tasks": [],
+        PBS_GROUPS: [
+            group("vm", 100, 5, count=2),
+            group("vm", 101, 100),
+            group("host", 102, 1),  # not a guest
+            group("vm", "abc", 0),
+        ],
         PBS_SNAPS: [
             snap("vm", 100, 5),
             snap("vm", 100, 30),
@@ -761,7 +781,7 @@ def test_empty_pve_listing_under_an_audit_token_is_not_never(tmp_path):
         # a pbs-type storage is never listed on PVE
         assert not any(p.endswith("/content") for _, p, *_ in pc.seen)
         assert {m for m, *_ in pc.seen + bc.seen} == {"GET"}
-        assert any(q.get("ns") == ["ns-a"] for _, p, q, _a in bc.seen if p == PBS_SNAPS)
+        assert any(q.get("ns") == ["ns-a"] for _, p, q, _a in bc.seen if p == PBS_GROUPS)
     finally:
         stop(*servers)
 
@@ -774,7 +794,7 @@ def test_newest_snapshot_wins_across_datastores_and_copies_are_per_datastore(tmp
                 {"store": "main", "total": 1000, "used": 10},
                 {"store": "spare", "total": 1000, "used": 10},
             ],
-            "/api2/json/admin/datastore/spare/snapshots": [snap("vm", 100, 2), snap("ct", 101, 3)],
+            "/api2/json/admin/datastore/spare/groups": [group("vm", 100, 2), group("ct", 101, 3)],
         }
     )
     b, _, _, servers = both(tmp_path, pve_r, pbs_r)
@@ -865,7 +885,7 @@ def test_permissions_that_cannot_be_read_distrust_every_empty_listing(tmp_path):
 def test_a_namespace_that_cannot_be_read_makes_guests_unknown_not_never(tmp_path):
     pve_r = hidden_pve([{"storage": "pbs", "type": "pbs"}])
     pbs_r = pbs_routes()
-    del pbs_r[PBS_SNAPS]  # 404
+    del pbs_r[PBS_GROUPS]  # 404
     b, _, _, servers = both(tmp_path, pve_r, pbs_r)
     try:
         out = call(b, "backup_outcomes")[1]
@@ -908,7 +928,7 @@ def test_a_pbs_storage_without_a_namespace_mapping_is_could_not_measure_never_em
         )
         assert gap["what"] == "storage pbs" and "namespaces" in gap["reason"]
         assert out["backup_servers"][0]["namespaces"] == []
-        assert not any("snapshots" in p for _, p, *_ in _bc.seen)
+        assert not any(p.endswith(("/groups", "/snapshots")) for _, p, *_ in _bc.seen)
         assert not any(p.endswith("/content") for _, p, *_ in pc.seen)
     finally:
         stop(*servers)
@@ -969,7 +989,7 @@ def test_check_prints_one_line_per_namespace_and_exits_100_when_one_fails(
         out = capsys.readouterr().out
         assert "hnx backups mcp: vault main/ns-a ok (3 snapshots)" in out
         servers[1].RequestHandlerClass.routes = pbs_routes() | {}
-        del servers[1].RequestHandlerClass.routes[PBS_SNAPS]
+        del servers[1].RequestHandlerClass.routes[PBS_GROUPS]
         assert backups_mcp.check(s, b) == 100
         cap = capsys.readouterr()
         assert "main/ns-a ok" not in cap.out and "vault could not be measured" in cap.err
@@ -1154,3 +1174,43 @@ def test_unmeasured_storages_settings_are_optional_and_validated(tmp_path):
     }
     with pytest.raises(SettingsError, match="a backup server is"):
         load_settings(write(tmp_path, backup_servers=[entry]))
+
+
+def test_a_slow_snapshot_listing_does_not_slow_the_outcomes(tmp_path):
+    """A busy datastore opens every snapshot far slower than one per group."""
+    pve_r = hidden_pve([{"storage": "pbs", "type": "pbs"}])
+    b, _, (_pc, bc), servers = both(tmp_path, pve_r, pbs_routes(), timeout_s=1)
+    bc.slow[PBS_SNAPS] = 3
+    try:
+        out = call(b, "backup_outcomes")[1]
+        assert out["measurement"]["complete"] is True
+        assert verdicts(out)[100] == "protected"
+        assert PBS_SNAPS not in [p for _, p, *_ in bc.seen]
+    finally:
+        stop(*servers)
+
+
+def test_a_group_listing_over_the_timeout_is_could_not_measure_never_empty(tmp_path):
+    pve_r = hidden_pve([{"storage": "pbs", "type": "pbs"}])
+    b, _, (_pc, bc), servers = both(tmp_path, pve_r, pbs_routes(), timeout_s=1)
+    bc.slow[PBS_GROUPS] = 3
+    try:
+        out = call(b, "backup_outcomes")[1]
+        assert set(verdicts(out).values()) == {"unknown"}
+        assert out["measurement"]["complete"] is False
+        assert out["collected_at"] == "2027-01-10T12:00:00Z"
+    finally:
+        stop(*servers)
+
+
+def test_a_group_with_no_finished_snapshot_is_no_recovery_point(tmp_path):
+    pve_r = hidden_pve([{"storage": "pbs", "type": "pbs"}])
+    b, _, _, servers = both(
+        tmp_path, pve_r, pbs_routes(**{PBS_GROUPS: [group("vm", 100, None, count=1)]})
+    )
+    try:
+        out = call(b, "backup_outcomes")[1]
+        assert verdicts(out)[100] == "never"
+        assert out["backup_servers"][0]["namespaces"][0]["snapshots"] == 1
+    finally:
+        stop(*servers)
