@@ -5,8 +5,22 @@
 # Under --check nothing is fetched (get_url writes no staging file, tempfile makes no scratch
 # home), so the listing that reads them cannot run: the whole fetch, check and install waits for a
 # real run, which is the only one that can say whether the served key is the pinned one.
+# With the pinned package already installed, nothing needs the vendor: a run that only changes
+# settings must work on a guest with no way out, so a good installed key is kept (installed_key.yml
+# says when it is good). Anything else, or a package still to be installed (where a renewed vendor
+# key matters), takes the fetch below.
+- name: Name the key file and its pins
+  ansible.builtin.set_fact:
+    siem_agent_key_ring: "{{ wazuh_agent_keyring }}"
+    siem_agent_key_pins: "{{ wazuh_agent_key_fingerprints }}"
+    signing_key_installed_good: false  # never one left by an earlier run of these tasks in this play
+
+- name: Look whether the installed key can stay
+  ansible.builtin.include_tasks: installed_key.yml
+  when: not ansible_check_mode and siem_agent_pinned_installed | default(false) | bool
+
 - name: Fetch, check and install the vendor signing key
-  when: not ansible_check_mode
+  when: not ansible_check_mode and not (signing_key_installed_good | default(false))
   block:
     - name: Ensure the apt keyring directory exists
       ansible.builtin.file:
@@ -80,8 +94,8 @@
         remote_src: true
         mode: "0644"
   vars:
-    signing_key_ring: "{{ wazuh_agent_keyring }}"
-    signing_key_pins: "{{ wazuh_agent_key_fingerprints }}"
+    signing_key_ring: "{{ siem_agent_key_ring }}"
+    signing_key_pins: "{{ siem_agent_key_pins }}"
   always:
     - name: Remove the staging files and the scratch GnuPG home
       ansible.builtin.file:

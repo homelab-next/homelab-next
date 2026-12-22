@@ -23,7 +23,8 @@ _ADDRESS = re.compile(
 class Names:
     """``guests``: guest number to name; ``hosts``: address to host name; ``criteria``: called per
     page, criterion id to title (the register changes under a running hub); ``broken``: the same
-    for the words of a criterion that does not hold (its ``broken`` field)."""
+    for the words of a criterion that does not hold (its ``broken`` field); ``seats``: the same for
+    who takes one that does not hold."""
 
     def __init__(
         self,
@@ -32,9 +33,10 @@ class Names:
         hosts: Mapping[str, str] | None = None,
         criteria: Callable[[], Mapping[str, str]] | None = None,
         broken: Callable[[], Mapping[str, str]] | None = None,
+        seats: Callable[[], Mapping[str, str]] | None = None,
     ) -> None:
         self.guests, self.hosts = dict(guests or {}), dict(hosts or {})
-        self._criteria, self._broken = criteria, broken
+        self._criteria, self._broken, self._seats = criteria, broken, seats
 
     @staticmethod
     def _read(register: Callable[[], Mapping[str, str]] | None) -> Mapping[str, str]:
@@ -50,6 +52,9 @@ class Names:
 
     def broken(self) -> Mapping[str, str]:
         return self._read(self._broken)
+
+    def seats(self) -> Mapping[str, str]:
+        return self._read(self._seats)
 
     def text(self, value: str) -> str:
         """``value`` with every known host address replaced by the host's name.  The port of the

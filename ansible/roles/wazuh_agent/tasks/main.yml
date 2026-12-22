@@ -16,6 +16,28 @@
     name: gpg
     state: present
 
+# With the pinned version already installed, neither the key nor the package lists are fetched: a run
+# that only changes settings works on a guest with no way out.
+- name: Name the agent unit
+  ansible.builtin.set_fact:
+    siem_agent_unit: wazuh-agent
+
+- name: Name the pinned package version
+  ansible.builtin.set_fact:
+    siem_agent_pinned_version: "{{ wazuh_agent_version }}-{{ wazuh_agent_package_revision }}"
+
+- name: Read the installed agent's version
+  ansible.builtin.command:
+    argv: [dpkg-query, --show, "--showformat=${db:Status-Status} ${Version}", "{{ siem_agent_unit }}"]  # the package is named as the unit
+  register: siem_agent_installed_out
+  changed_when: false
+  failed_when: false  # not installed yet
+  check_mode: false
+
+- name: Note whether the pinned version is installed
+  ansible.builtin.set_fact:
+    siem_agent_pinned_installed: "{{ siem_agent_installed_out.stdout == 'installed ' ~ siem_agent_pinned_version }}"
+
 - name: Fetch the vendor signing key and check it against the pinned fingerprints
   ansible.builtin.include_tasks: signing_key.yml
 
@@ -41,9 +63,9 @@
 # allowed to change that one held package; the hold is set again right after.
 - name: Install the pinned agent (the first install enrolls it with the manager)
   ansible.builtin.apt:
-    name: "wazuh-agent={{ wazuh_agent_version }}-{{ wazuh_agent_package_revision }}"
+    name: "wazuh-agent={{ siem_agent_pinned_version }}"
     allow_change_held_packages: true
-    update_cache: true
+    update_cache: "{{ not siem_agent_pinned_installed }}"
   environment: >-
     {{ {'WAZUH_MANAGER': lookup('hnx_registry', wazuh_agent_manager_id, field='host'),
         'WAZUH_MANAGER_PORT': lookup('hnx_registry', wazuh_agent_manager_id, field='port') | string,
@@ -80,10 +102,6 @@
 # so the agent joins as soon as the manager is reachable.
 # Two tasks, not one: a set_fact resolves all its values before defining any, so a value naming another
 # fact of the same task fails ("'siem_agent_unit' is undefined", 2026-11-28 on every guest).
-- name: Name the agent unit
-  ansible.builtin.set_fact:
-    siem_agent_unit: wazuh-agent
-
 - name: Name the agent unit's drop-in directory
   ansible.builtin.set_fact:
     siem_agent_unit_dropin_dir: "/etc/systemd/system/{{ siem_agent_unit }}.service.d"

@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# Sets signing_key_installed_good: true only when the installed key file is byte for byte the export
+# of the pinned key(s) out of itself (nothing added or changed), holds every pinned fingerprint and
+# no primary key that gpg reports expired or revoked. Reads the file only, fetches nothing.
+- name: Check the installed key in a scratch GnuPG home
+  when: not ansible_check_mode
+  block:
+    - name: Make a scratch GnuPG home for the installed key
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: .hnx-gnupg-installed
+      register: signing_key_installed_home
+      changed_when: false
+    - name: Read the installed key into the scratch GnuPG home
+      ansible.builtin.command:
+        argv: [gpg, --batch, --homedir, "{{ signing_key_installed_home.path }}", --import, "{{ siem_agent_key_ring }}"]
+      changed_when: false
+      failed_when: false  # missing or unreadable as a key: the comparison below then fails
+    - name: Export the pinned primary key(s) from the installed key
+      ansible.builtin.command:
+        argv: "{{ ['gpg', '--batch', '--yes', '--homedir', signing_key_installed_home.path,
+          '--output', signing_key_installed_home.path ~ '/pinned', '--armor', '--export'] + siem_agent_key_pins }}"
+      changed_when: false
+      failed_when: false  # no pinned key in it: no export, and the comparison below then fails
+    - name: Compare the installed key with that export
+      ansible.builtin.command:
+        argv: [cmp, -s, "{{ siem_agent_key_ring }}", "{{ signing_key_installed_home.path }}/pinned"]
+      register: signing_key_installed_cmp
+      changed_when: false
+      failed_when: false
+    - name: List the primary keys of the installed key
+      ansible.builtin.command:
+        argv: [gpg, --batch, --homedir, "{{ signing_key_installed_home.path }}", --with-colons, --show-keys, "{{ siem_agent_key_ring }}"]
+      register: signing_key_installed_listing
+      changed_when: false
+      failed_when: false  # no key to list: every pin is then missing
+    - name: Judge the installed key
+      vars:
+        signing_key_found: "{{ signing_key_installed_listing.stdout | regex_findall('(?m)^pub:.*\\n^fpr:+([0-9A-F]{40}):') }}"
+      ansible.builtin.set_fact:
+        signing_key_installed_good: >-
+          {{ signing_key_installed_cmp.rc == 0
+             and siem_agent_key_pins | difference(signing_key_found) | length == 0
+             and signing_key_installed_listing.stdout is not search('(?m)^pub:[er]:') }}
+    - name: Keep the installed key readable for apt
+      ansible.builtin.file:
+        path: "{{ siem_agent_key_ring }}"
+        mode: "0644"
+      when: signing_key_installed_good
+  always:
+    - name: Remove the scratch GnuPG home of the installed key
+      ansible.builtin.file:
+        path: "{{ signing_key_installed_home.path }}"
+        state: absent
+      when: signing_key_installed_home.path is defined
+      changed_when: false

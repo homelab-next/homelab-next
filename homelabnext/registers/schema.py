@@ -93,6 +93,8 @@ RECORD_TYPE = {"lessons": "lesson", "runbooks": "runbook"}
 CRIT_ID = re.compile(r"^[A-Z]-\d{2,}$")
 #: the module form of a criterion id (registers/invariant 1.1, ADR-0049 decision 7): ``<module>/<slug>``
 MODULE_CRIT_ID = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*/[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
+#: a name of the views file's ``words.seats``
+_SEAT = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 CRIT_REF = re.compile(r"^[A-Z]-\d{2,}$")
 # retired_by: an invariant id, a repository path (a test, a lint) or a make target (a gate)
 MECHANISM_REF = re.compile(r"^(?:[A-Z]-\d{2,}|make:[A-Za-z0-9_.-]+|[\w.-]+(?:/[\w.-]+)+)$")
@@ -850,6 +852,8 @@ def validate_invariants(data) -> dict:
                     )
         if "route" in e and e["route"] not in ("phone", "seat"):
             problems.append(f"{who}: `route` must be phone|seat")
+        if "seat" in e and not (e.get("route") == "seat" and _SEAT.match(str(e["seat"]))):
+            problems.append(f"{who}: `seat` names the seat of a check with `route: seat`")
         if "broken" in e and not (isinstance(e["broken"], str) and e["broken"].count("{n}") == 1):
             problems.append(f"{who}: `broken` is a text with one {{n}}, the number the check found")
         if "expect_regex" in e:

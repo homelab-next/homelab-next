@@ -77,7 +77,9 @@ Invariants stay one file on purpose: they are short machine checks (statement, o
 expected, remediation) with no prose body, the runner reads them as one document, the `auto` ones
 run in CI and their ids are cited from the checklist, docs and code. Splitting them would buy
 nothing an editor needs and would move every citation. Their ids are the checklist's row ids
-(chosen to match a row, never allocated), so they keep them. A criterion's `title` says what is true
+(chosen to match a row, never allocated), so they keep them. `route: seat` says that a check that does
+not hold goes to a seat of the lab, not to the person; its optional `seat` names which one, by a name
+of the hub's `words.seats` ([status hub](status.md)). A criterion's `title` says what is true
 when all is well. Its optional `broken` says what is wrong when it is not, with one `{n}` for the
 number the check found: `broken: "{n} disk(s) without a spare"`. The hub shows it only when the part
 of the check that fails is one that counts what is wrong and wants none, so give it to a criterion

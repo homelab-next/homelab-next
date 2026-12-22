@@ -101,6 +101,8 @@ PAGE_PANELS = {
     "lessons": "/lessons",
     "runbooks": "/runbooks",
     "invariants": "/invariants",
+    # the daily brief and its archive (homelabnext.status.brief), served with ``--briefs DIR``
+    "brief": "/brief",
 }
 STRATEGY_PANELS = frozenset({"strategy", "requirements", "objectives", "rfis"})
 MAP_PANELS = frozenset({"topology", "dataflow", "architecture", "roadmap"})
@@ -108,6 +110,7 @@ DIRECTORY_PANELS = frozenset({"links", "schedule", "roster", "mcp-servers"})
 #: the pages :class:`homelabnext.status.maps.MapSite` serves and ``hnx status render`` writes
 GENERATED_PANELS = MAP_PANELS | DIRECTORY_PANELS
 REGISTER_PANELS = frozenset({"kanban", "lessons", "runbooks", "invariants"})
+BRIEF_PANELS = frozenset({"brief"})
 PRIVATE_PANELS = frozenset({"agent-detail", "agent-access-log", "approvals"})
 PRIVATE_GROUP = "private"
 #: the TLP ceiling of each tier (ADR-0033 decision 8): anonymous readers of the public view and
@@ -129,6 +132,7 @@ WITHHELD_PANELS = (
     )
     | GENERATED_PANELS
     | REGISTER_PANELS
+    | BRIEF_PANELS
 )
 #: the eight sections of the HUD's top row, in display order (``hud.sections`` keys)
 HUD_SECTIONS = (
@@ -335,24 +339,34 @@ def words_problems(
     doc: Mapping[str, Any], specs: Sequence[SourceSpec] | None, registry: Registry | None = None
 ) -> list[str]:
     """The cross-checks of the optional ``words`` block: a module or source it names is
-    registered, so that a renamed one does not quietly lose its words.  A module or source
-    without words is no problem: it is named from its id."""
+    registered, so that a renamed one does not quietly lose its words, and a source's seat is one
+    of the block's seats.  A module or source without words is no problem: it is named from its
+    id."""
     words = doc.get("words") or {}
+    seats = [
+        f"words sources {name}: seat {said['seat']!r} has no words in words.seats"
+        for name, said in sorted((words.get("sources") or {}).items())
+        if "seat" in said and said["seat"] not in (words.get("seats") or {})
+    ]
     if specs is None:
-        return []
+        return seats
     known = {"modules": {s.module for s in specs}, "sources": {s.id for s in specs}}
     noun = {"modules": "no source reports module", "sources": "unknown status source"}
-    return [
-        f"words {kind}: {noun[kind]} {name!r}"
-        for kind in ("modules", "sources")
-        for name in sorted(words.get(kind) or {})
-        if name not in known[kind]
-    ] + [
-        p
-        for name, said in sorted((words.get("sources") or {}).items())
-        if said.get("open")
-        for p in _no_web_page(f"words sources {name} open", said["open"], registry)
-    ]
+    return (
+        [
+            f"words {kind}: {noun[kind]} {name!r}"
+            for kind in ("modules", "sources")
+            for name in sorted(words.get(kind) or {})
+            if name not in known[kind]
+        ]
+        + seats
+        + [
+            p
+            for name, said in sorted((words.get("sources") or {}).items())
+            if said.get("open")
+            for p in _no_web_page(f"words sources {name} open", said["open"], registry)
+        ]
+    )
 
 
 def source_label_problems(
@@ -627,7 +641,10 @@ def _page_available(
     projects: bool = False,
     orchestration: bool = False,
     registers: bool = False,
+    brief: bool = False,
 ) -> bool:
+    if panel in BRIEF_PANELS:
+        return brief
     if panel in REGISTER_PANELS:
         return registers
     if panel in GENERATED_PANELS:
@@ -660,6 +677,7 @@ def build_status(
     projects: bool = False,
     orchestration: bool = False,
     registers: bool = False,
+    brief: bool = False,
 ) -> dict[str, Any]:
     """The ``status.json`` document (see the module docstring).  ``agents``: the summary tier's
     sessions (``{"sessions", "counts"}``) when an activity store is configured, else None.
@@ -698,6 +716,7 @@ def build_status(
                     projects=projects,
                     orchestration=orchestration,
                     registers=registers,
+                    brief=brief,
                 ),
             }
             if v.get("group"):
