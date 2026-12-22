@@ -61,6 +61,7 @@ contributes:
     - file: lake/detection_finding.table.yml
     - file: lake/dns_activity.table.yml
     - file: lake/file_activity.table.yml
+    - file: lake/github_audit.table.yml
     - file: lake/http_activity.table.yml
     - file: lake/network_activity.table.yml
     - file: lake/process_activity.table.yml

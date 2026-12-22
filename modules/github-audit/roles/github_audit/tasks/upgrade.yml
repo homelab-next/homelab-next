@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# No pinned artefact and no data: before the re-converge, the inputs and the secrets are checked and the runtime
+# release must still run what the script imports.
+- block:
+    - name: Preflight
+      ansible.builtin.include_tasks: readiness.yml
+  tags: [upgrade]

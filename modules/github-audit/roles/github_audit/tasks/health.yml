@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy means: the files are in place and root-only where they hold a secret, and, when the module is switched
+# on, the timer is active and the last run had no failure. GitHub is not called: the run's own verdict is.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Look for the files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      register: github_audit_files
+      loop: "{{ [github_audit_script, github_audit_env_file, github_audit_logins_env_file, github_audit_login_file] }}"
+    - name: They are all there
+      ansible.builtin.assert:
+        that: github_audit_files.results | rejectattr('stat.exists') | list | length == 0
+        fail_msg: "github-audit: missing {{ github_audit_files.results | rejectattr('stat.exists') | map(attribute='item') | list }} (run the install)"
+    - name: The secret files are root-only
+      ansible.builtin.assert:
+        that: item.stat.mode == '0600'
+        fail_msg: "github-audit: {{ item.item }} is not 0600"
+      loop: "{{ github_audit_files.results[2:] }}"
+      loop_control:
+        label: "{{ item.item }}"
+    - name: Ask systemd about the timer
+      ansible.builtin.command:
+        argv: "{{ [github_audit_systemctl_cli, 'is-active', github_audit_timer_unit] }}"
+      register: github_audit_active
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: github_audit_enabled | bool
+    - name: The timer is active
+      ansible.builtin.assert:
+        that: github_audit_active.rc == 0
+        fail_msg: "github-audit: {{ github_audit_timer_unit }} is not active ({{ github_audit_active.stdout }})"
+      when: github_audit_enabled | bool
+    - name: Read the last run's metrics
+      ansible.builtin.slurp:
+        src: "{{ github_audit_metrics_file }}"
+      register: github_audit_metrics
+      when: github_audit_enabled | bool
+    - name: The last run had no failure
+      ansible.builtin.assert:
+        that: "'\nhnx_github_audit_last_run_ok 1\n' in (github_audit_metrics.content | b64decode)"
+        fail_msg: "github-audit: the last run failed (journalctl -u {{ github_audit_service_unit }} says why)"
+      when: github_audit_enabled | bool
+    # a run that died before its metrics leaves the older verdict in place: the verdict must be recent too
+    - name: Stat the metrics
+      ansible.builtin.stat:
+        path: "{{ github_audit_metrics_file }}"
+      register: github_audit_metrics_stat
+      when: github_audit_enabled | bool
+    - name: The last run is recent
+      ansible.builtin.assert:
+        that: (now(utc=true).timestamp() - github_audit_metrics_stat.stat.mtime) < github_audit_health_max_age_s | int
+        fail_msg: "github-audit: no run has written its metrics for over {{ github_audit_health_max_age_s }} s"
+      when: github_audit_enabled | bool
+  tags: [health]

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# Refuse a bad input before anything is read or written: the names that end up in unit names, paths, the
+# environment file and the request's address are checked here.
+- name: Validate the inputs
+  ansible.builtin.assert:
+    that:
+      - github_audit_logical_id is match('^[a-z][a-z0-9-]{0,30}\Z')
+      - github_audit_org is match('^[A-Za-z0-9][A-Za-z0-9-]{0,38}\Z')
+      - github_audit_enabled is boolean
+      - github_audit_include in ['web', 'git', 'all']
+      - github_audit_overlap_s | int >= 60 and github_audit_overlap_s | int <= 86400
+      - github_audit_lookback_days | int >= 1 and github_audit_lookback_days | int <= 180
+      - github_audit_max_pages | int >= 1 and github_audit_max_pages | int <= 1500
+      - github_audit_oncalendar is match('^[A-Za-z0-9 *:/,.-]{3,80}\Z')
+      - github_audit_s3_region is match('^[a-z0-9][a-z0-9-]{0,30}\Z')
+      - github_audit_staging_bucket is match('^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\Z')
+      - github_audit_staging_prefix is match('^([a-z0-9][a-z0-9._-]*/)+\Z')
+      - github_audit_tlp in github_audit_tlp_labels
+      - github_audit_login_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - github_audit_s3_id_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - github_audit_s3_key_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - github_audit_object_store_id != '' or github_audit_object_store_url != ''
+      - github_audit_textfile_dir == '' or github_audit_textfile_dir is match('^(/[A-Za-z0-9._-]+){2,}\Z')
+      - >-
+        [github_audit_config_dir, github_audit_data_root]
+        | reject('match', '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z') | list | length == 0
+    fail_msg: >-
+      github-audit: an input is invalid (the instance id, the organization, the switch, web/git/all, the overlap,
+      lookback and page bounds, the schedule, the object store's row or url, region, bucket and prefix, the TLP
+      label, secret references and absolute paths of at least two components are all checked)
+  tags: [readiness, health, upgrade]

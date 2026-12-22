@@ -1417,6 +1417,27 @@
     },
     {
       "exit": {
+        "0": "caught up, or stopped by the rate limit or the page budget with its position kept",
+        "1": "failed (token missing or refused, GitHub or the object store unreachable, no progress, unreadable position); the reason on stderr",
+        "2": "refused to start (a setting is missing or malformed)"
+      },
+      "id": "github-audit",
+      "inputs": "no argument for a pull, or publish <metrics file> <textfile>; environment HNX_GHA_* and HNX_ENDPOINT_OBJECT_STORE; the read-only GitHub token in the systemd credential github-token (a file under CREDENTIALS_DIRECTORY, never an argument or a variable); the object store key pair in the root-only credentials file; runs under the hnx runtime release python",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-github-audit",
+      "kind": "job",
+      "language": "python",
+      "outputs": "gzip NDJSON objects under <prefix>github_audit/dt=YYYY-MM-DD/hour=HH/ in the staging bucket, the position in <state dir>/state.json, a metrics file in node-exporter's text form (last run, last success, lag, token and rate-limit verdicts) and journal lines",
+      "owner": "operator",
+      "path": "modules/github-audit/roles/github_audit/files/hnx_github_audit.py",
+      "purpose": "Pull an organization's GitHub audit log over HTTPS from a kept position, keep a closed list of fields per event (never an IP address, user agent or token), and stage the rows as gzip NDJSON batches in the object store for the lake writer's github_audit table.",
+      "status": "active",
+      "trigger": [
+        "timer:github_audit/github-audit",
+        "role:github_audit"
+      ]
+    },
+    {
+      "exit": {
         "0": "the modules are listed",
         "1": "Go outside every module or inside a linters' module, a go.work, a go.mod that is not a regular file, or a linters' module without its go.mod",
         "2": "the tracked files could not be read"
@@ -2138,6 +2159,7 @@
         "timer:context/reindex",
         "timer:drift_check/hnx-drift-check",
         "timer:ghidra/hnx-ghidra-analyze",
+        "timer:github_audit/github-audit",
         "timer:gpu_watchdog/hnx-gpu-watchdog",
         "timer:hardware_metrics/hnx-hardware-metrics",
         "timer:honeypot/lake",

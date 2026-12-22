@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# The module holds no data: the rows are in the object store and the lake, the token in the secret store, and the
+# position is rebuilt by reading the lookback again (the lake drops what it has). An explicit no-op
+# (docs/role-interface.md, section 2).
+- name: Nothing to restore (the module holds no data of its own)
+  ansible.builtin.debug:
+    msg: "github-audit keeps no data of its own; re-running main writes the settings and the credentials again"
+  tags: [restore]

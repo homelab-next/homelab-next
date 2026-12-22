@@ -35,6 +35,7 @@ DEFAULTS = ld.load_yaml(ROLE / "defaults" / "main.yml")
 VARS = ld.load_yaml(ROLE / "vars" / "main.yml")
 TABLES = {
     "agent_audit",
+    "github_audit",
     "authentication",
     "compliance_finding",
     "detection_finding",
@@ -97,7 +98,9 @@ def test_every_table_is_one_record_in_soc_owned_by_the_module_and_declared_once(
         assert rec["owner"] == "lake-writer" and rec["id"].startswith("table:soc.")
         assert rec["retention_days"] >= 1 and rec["freshness"]["stale_after_s"] >= 60
     assert sorted(ids) == sorted(f"table:soc.{t}" for t in TABLES) and len(set(ids)) == len(ids)
-    assert set(DEFAULTS["lake_writer_tables"]) == TABLES == set(VARS["lake_writer_known_tables"])
+    # github_audit is opt-in: a site that runs module github-audit adds it
+    assert set(DEFAULTS["lake_writer_tables"]) == TABLES - {"github_audit"}
+    assert set(VARS["lake_writer_known_tables"]) == TABLES
 
 
 @pytest.mark.static

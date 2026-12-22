@@ -18,6 +18,7 @@
 #     - timer:context/reindex
 #     - timer:drift_check/hnx-drift-check
 #     - timer:ghidra/hnx-ghidra-analyze
+#     - timer:github_audit/github-audit
 #     - timer:gpu_watchdog/hnx-gpu-watchdog
 #     - timer:hardware_metrics/hnx-hardware-metrics
 #     - timer:honeypot/lake
