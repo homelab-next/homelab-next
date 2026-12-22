@@ -9,7 +9,8 @@ Bearer-authenticated (``Authorization: Bearer <token>``; each caller is the sha2
 and a set of scopes; the admin caller's token comes from the environment):
 
 * ``POST /v1/query`` (scope ``query``): ``{text, allowed, seeds?, kinds?, budget?,
-  include_inactive?, ceiling?}`` -> ``{hits: [...], ceiling, judged}``.  Read at the caller's TLP
+  include_inactive?, ceiling?}`` -> ``{hits: [...], ceiling, judged}`` (plus ``judge_refused``
+  with the reason when the judge is off because its fitted threshold was refused).  Read at the caller's TLP
   ceiling; ``ceiling`` may only lower it.  Each hit carries its ``tlp``.
 * ``POST /v1/get`` (scope ``query``): ``{id, allowed, ceiling?}`` -> one hit, or 404 exactly as for
   an id that does not exist.
@@ -190,6 +191,7 @@ class Routes:
             "hits": [self._hit(h, lb) for h, lb in zip(hits, labels, strict=True)],
             "ceiling": str(ceiling),
             "judged": self.service.judged_at(ceiling),
+            **self.service.refused_field("judge_refused"),
         }
 
 

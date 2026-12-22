@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -45,13 +46,14 @@ from homelabnext import tlp as _tlp
 from homelabnext.context import Hit, NotFound, Query
 from homelabnext.context.judge import GatewayJudge, Judge, JudgedStore, JudgeError
 from homelabnext.context.model import Document
+from homelabnext.fitted import refusal
 from homelabnext.state import atomic_write_text
 
 from .config import Caller, Config
 from .docsource import collect_documents
 from .sources import Collected, SourceError, collect, sync
 
-__all__ = ["ContextService", "ReindexBusy", "make_judge", "make_store"]
+__all__ = ["ContextService", "ReindexBusy", "judge_refusal", "make_judge", "make_store"]
 
 StoreFactory = Callable[[Callable[[Document], _tlp.Label]], Any]
 
@@ -78,10 +80,26 @@ def make_store(cfg: Config) -> StoreFactory:
     return build
 
 
-def make_judge(cfg: Config, env: Mapping[str, str]) -> Judge | None:
-    """The gateway judge the configuration names, or ``None`` (the gate is off)."""
+_REFIT = (
+    "The judge is off (the index's own ranking). Re-fit: run `python -m homelabnext.context.evalrun` "
+    "with --judge-url and --judge-threshold against the served model, then set judge.threshold "
+    "together with judge.fitted_on {model, quantisation}, and judge.served to what is served "
+    "(role variables context_judge_threshold, context_judge_fitted_on, context_judge_served)."
+)
+
+
+def judge_refusal(cfg: Config) -> str | None:
+    """Why the configured judge's fitted threshold may not be used, or ``None`` (it may, or no
+    judge is configured)."""
     j = cfg.judge
-    if j is None:
+    return None if j is None else refusal(j.fitted_on, j.served, refit=_REFIT)
+
+
+def make_judge(cfg: Config, env: Mapping[str, str]) -> Judge | None:
+    """The gateway judge the configuration names, or ``None``: none is configured, or its
+    threshold is refused (:func:`judge_refusal`).  Either way the gate is off."""
+    j = cfg.judge
+    if j is None or judge_refusal(cfg) is not None:
         return None
     from homelabnext.conform.adapters.openai_compat import OpenAICompat
 
@@ -143,7 +161,14 @@ class ContextService:
         self._reindexing = threading.Lock()
         self._store = (store_factory or make_store(cfg))(lambda d: self._labels[d.id])
         self._locked = _Locked(self._store, self._lock)
-        self._judge = judge if judge is not None else make_judge(cfg, self._env)
+        #: why the configured judge is off (its fitted threshold was refused), else ``None``
+        self.judge_refused = judge_refusal(cfg)
+        if self.judge_refused is not None:
+            print(f"context: {self.judge_refused}", file=sys.stderr, flush=True)
+            judge = None
+        elif judge is None:
+            judge = make_judge(cfg, self._env)
+        self._judge = judge
         self._runner = runner
         #: test seam: ``{"opener": ...}`` stands in for the network of a documents source
         self._doc_kw: dict[str, Any] = {}
@@ -160,6 +185,9 @@ class ContextService:
     @property
     def judge_on(self) -> bool:
         return self._judge is not None
+
+    def refused_field(self, key: str) -> dict[str, str]:
+        return {} if self.judge_refused is None else {key: self.judge_refused}
 
     @property
     def documents(self) -> int:
@@ -335,7 +363,7 @@ class ContextService:
         h = self.cfg.health
         out: dict[str, Any] = {
             "ok": False,
-            "judge": {"on": self.judge_on},
+            "judge": {"on": self.judge_on, **self.refused_field("refused")},
             "documents": self.documents,
             "last_reindex_ok": bool((self.last or {}).get("ok")),
         }
@@ -376,6 +404,7 @@ class ContextService:
             "ready": self.indexed_once and self.documents > 0,
             "documents": self.documents,
             "judge": self.judge_on,
+            **self.refused_field("judge_refused"),
             "last_reindex": {
                 k: last.get(k) for k in ("ok", "started_at", "finished_at", "documents", "fetched")
             },

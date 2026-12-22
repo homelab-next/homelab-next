@@ -57,6 +57,10 @@ context_gateway_key_ref: secret:context/gateway-key
 context_judge_role: fast-classifier
 # the eval's numbers (README.md, "Why this design"): abstain when no top passage reaches 0.10
 context_judge_threshold: 0.10
+# {model, quantisation} the threshold was fitted on, and the pair the decision role serves now. The service refuses the
+# threshold, and runs with the judge off (says why in /ready, /v1/query and the self-check), unless both are set and equal.
+context_judge_fitted_on: {}
+context_judge_served: {}
 context_judge_workers: 2
 context_judge_top_k: 5
 # the most restrictive label a passage sent to the gateway may carry; above it the judge is not asked

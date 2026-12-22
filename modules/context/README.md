@@ -21,6 +21,13 @@ semantic adapter (`homelabnext/context_semantic.py`, the `semantic` feature) run
   `context_judge_ceiling` is never sent: `context_judge_on_error` decides (`fallback`, the default:
   the index's own ranking, answered with `judged: false`; `abstain`: nothing). A caller that wants the
   gate lowers `ceiling` on its request, declaring its question to be at that tier.
+* the judge's **threshold holds only for the model it was fitted on**: `context_judge_fitted_on` and
+  `context_judge_served` are each `{model, quantisation}`. When either is missing or incomplete, or they
+  differ, the threshold is refused and the judge is **off** (the index's own ranking), with the reason in
+  the service's log, `/ready` (`judge_refused`), every `/v1/query` answer and the self-check. The served
+  side is a declaration from the site's model table: a decision reply names no model, so a swap that does
+  not update it is not seen. After a model or quantisation change, re-fit with
+  `python -m homelabnext.context.evalrun --judge-url ... --judge-threshold ...` and record the new pair.
 
 The row's `public_hostname` is an example (no route without the site's grant); no data of its own: the index, the checkouts and the last reindex's record are all
 derived from the sources and rebuilt by a reindex (at every start, and on the timer).
@@ -83,7 +90,7 @@ timer / automation --> POST /v1/reindex --> git fetch each source (sibling dir, 
 |---|---|---|
 | `GET /health` | none | the process answers (no content) |
 | `GET /ready` | none | 200 once an index succeeded and holds documents, `{ready}` alone; with any caller's token also the document count, the judge flag and the last reindex's outcome (never content) |
-| `POST /v1/query` | scope `query` | `{text, allowed, seeds?, kinds?, budget?, include_inactive?, ceiling?}` -> `{hits: [{id, kind, title, path, score, snippet, content, digest, tlp}], ceiling, judged}` |
+| `POST /v1/query` | scope `query` | `{text, allowed, seeds?, kinds?, budget?, include_inactive?, ceiling?}` -> `{hits: [{id, kind, title, path, score, snippet, content, digest, tlp}], ceiling, judged}` (and `judge_refused`) |
 | `POST /v1/get` | scope `query` | `{id, allowed, ceiling?}` -> `{hit}`; 404 exactly as for an id that does not exist |
 | `POST /v1/reindex` | scope `reindex` | fetch and index now: 200 with the run's report; 500 when it failed (the index unchanged, except that documents whose label changed in that run stay dropped until the next good run: fail closed, counted as `relabel_dropped`); 409 while one runs; 429 within `reindex_min_interval_s` (60 s) of the last run's end (not for the admin, the timer's caller) |
 | `POST /v1/check` | admin | the canned query finds its item; the judge, when on, clears it |
