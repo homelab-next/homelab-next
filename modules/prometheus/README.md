@@ -160,6 +160,11 @@ prometheus_alert_routes:
 - **`topic`** (required, not the heartbeat topic) and **`priority`** (1-5): where and how loud. The
   forwarder's publish token posts it, so the token must be allowed on that topic; the deploy's
   `--test` (`prometheus_notify_test_on_change`) sends one test message to every route topic too.
+- **`hold`** (default `false`): with `true` the route's post waits too for what `prometheus_alert_hold`
+  holds back ("Held alerts" below), so a loud topic does not ring before the alert topic does. The
+  webhook does not wait: it starts an agent, which should look first. The body's last line then ends
+  `held back: N`, and a "cleared" message says first when a held alert still fires. An alert the
+  route has already posted is never taken back.
 - **State-diffed per route**: a message goes to the route's topic only when the SET the route
   matches changes, with a **stable title** (`<name> alerts firing on <lab>`; LL-208: no count in a
   title, the body ends `firing now: N, new: N, resolved: N`) at the route's priority, and once
@@ -208,9 +213,10 @@ prometheus_alert_hold_textfile_dir: /var/lib/homelabnext-textfile  # optional, f
   is held anew, so one that flaps with such gaps, faster than its hold, is never posted.
 - **Any doubt posts at once:** an entry that does not compile (nothing is held and the run exits 2),
   a hold state that cannot be read or written, a clock that stepped back, a start in the future.
-- Only the post to the alert topic is held. **Alert routes and alert events see the alert at once**,
-  and the heartbeat is never held. Whoever should see a held alert early reads the metrics
-  service's `/api/v1/alerts`, a route, or the events.
+- Only the post to the alert topic is held, and the post of an alert route with `hold: true`. **Every
+  other route, every webhook and the alert events see the alert at once**, and the heartbeat is never
+  held. Whoever should see a held alert early reads the metrics service's `/api/v1/alerts`, a route
+  without `hold`, or the events.
 - With `prometheus_alert_hold_textfile_dir` set to the host exporter's textfile directory on this
   guest, the gauge `hnx_alerts_held` says how many are held right now.
 

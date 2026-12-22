@@ -82,8 +82,9 @@ prometheus_heartbeat_every_minutes: 5
 prometheus_heartbeat_allow_unresolved: false
 # Alert routes, additive to the forwarder above (README, "Alert routes"): the role-level equivalent
 # of an Alertmanager receiver. Each route is {name: <slug>, match: {alertname_in: [..],
-# label_regex: {<label>: <regex>}}, topic: <ntfy topic>, priority: 1-5, webhook_url: <http(s) url,
-# optional>, webhook_auth_ref: <secret ref, with a webhook>, webhook_every_minutes: <default 30>}.
+# label_regex: {<label>: <regex>}}, topic: <ntfy topic>, priority: 1-5, hold: <default false: post
+# held alerts at once>, webhook_url: <http(s) url, optional>, webhook_auth_ref: <secret ref, with a
+# webhook>, webhook_every_minutes: <default 30>}.
 # An alert matches when its alertname is in alertname_in OR every label_regex matches (label_regex
 # alone matches any alertname). Each route posts its own state-diffed set to its topic (stable
 # title, counts in the body) and, while that set is not empty, POSTs the webhook a fixed body
@@ -92,7 +93,8 @@ prometheus_alert_routes: []
 # Held alerts (README "Held alerts"): kept out of the post to prometheus_notify_topic until they have
 # fired for for_seconds (1-86400); one that ends before that posts nothing. Each entry is {match:
 # {alertname_in: [..]} or {label_regex: {label: regex}}, for_seconds: <n>}; every label_regex of an
-# entry must match; the first entry that matches wins. Routes and alert events are not held.
+# entry must match; the first entry that matches wins. A route with hold: true keeps them out of its
+# post too; other routes, webhooks and alert events are not held.
 prometheus_alert_hold: []
 # The host exporter's textfile directory on this guest: with it the forwarder writes the gauge
 # hnx_alerts_held there. Empty (default): no gauge.

@@ -525,6 +525,9 @@ argument_specs:
             type: int
             required: true
             description: "Priority (1-5) of the route's message while its set is not empty."
+          hold:
+            type: bool
+            description: "Keep the alerts that prometheus_alert_hold holds back out of this route's post as well, until their time is up (default false: the route posts them at once). The webhook is never held."
           webhook_url:
             type: str
             description: "An http(s) URL POSTed a fixed body {\"event\":\"<name>\"} while the route's set is not empty. Empty or absent: no webhook."
@@ -537,7 +540,7 @@ argument_specs:
       prometheus_alert_hold: &alert_hold
         type: list
         elements: dict
-        description: "Alerts kept out of the post to prometheus_notify_topic until they have fired for for_seconds (one that ends before posts nothing). The first entry that matches wins; routes and alert events are not held. Empty: nothing is held."
+        description: "Alerts kept out of the post to prometheus_notify_topic until they have fired for for_seconds (one that ends before posts nothing). The first entry that matches wins; a route is held only with its own hold: true, webhooks and alert events never. Empty: nothing is held."
         default: []
         options:
           match:
