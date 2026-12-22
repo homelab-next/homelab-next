@@ -351,7 +351,7 @@ def words_problems(
         p
         for name, said in sorted((words.get("sources") or {}).items())
         if said.get("open")
-        for p in _unregistered(f"words sources {name} open", said["open"], registry)
+        for p in _no_web_page(f"words sources {name} open", said["open"], registry)
     ]
 
 
@@ -469,6 +469,16 @@ def _unregistered(where: str, ref: Mapping[str, Any], registry: Registry | None)
     if registry is None or ref["service"] in registry.services or ref.get("optional"):
         return []
     return [f"{where} service {ref['service']!r} is not registered"]
+
+
+def _no_web_page(where: str, ref: Mapping[str, Any], registry: Registry | None) -> list[str]:
+    """Why ``ref`` cannot be a link a browser opens: not registered, or not a web service."""
+    if out := _unregistered(where, ref, registry):
+        return out
+    svc = registry.services.get(ref["service"]) if registry is not None else None
+    if svc is None or svc.public_hostname or svc.scheme in ("http", "https"):
+        return []
+    return [f"{where} service {ref['service']!r} speaks {svc.scheme}, not http or https"]
 
 
 def load_views(

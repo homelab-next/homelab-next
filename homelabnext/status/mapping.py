@@ -65,6 +65,7 @@ source's error, exactly like a timeout, so one malformed source never touches an
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
@@ -186,6 +187,7 @@ def map_state(raw: Any, states: Mapping[str, str] | None) -> str:
 
 def clean_summary(text: Any) -> str:
     s = _CONTROL.sub(" ", "" if text is None else str(text)).strip()
+    s = s.encode("utf-8", "replace").decode()  # half a surrogate pair cannot go into a page or link
     return s if len(s) <= MAX_SUMMARY else s[: MAX_SUMMARY - 3] + "..."
 
 
@@ -211,6 +213,8 @@ def age_text(seconds: float) -> str:
 #: ``mapping.details``: the moments, the count, and the facts shown as text, in reading order
 DETAIL_TIMES = ("first", "last")
 DETAIL_FACTS = ("host", "address", "account", "process", "domain", "rule", "level", "ref", "id")
+#: facts that differ between the entries of one reading are all named; the rest are the newest's
+_JOINED = ("host", "address", "account", "process", "domain", "rule")
 _WORSE = {"ok": 0, "unknown": 1, "warn": 2, "fail": 3}
 
 
@@ -226,9 +230,12 @@ def _details(entry: Any, wanted: Mapping[str, Any], key: str) -> dict[str, Any]:
         for raw in (v for v in found if isinstance(v, str | int | float) and str(v).strip()):
             if name in DETAIL_TIMES:
                 try:
-                    out[name] = iso(parse_iso(str(raw)))
+                    at = parse_iso(str(raw))
                 except (ValueError, OverflowError):
                     continue
+                if at <= 0:  # the year 1 or the epoch: a product's way to say "no time"
+                    continue
+                out[name] = iso(at)
             elif name == "count":
                 if isinstance(raw, bool) or not re.fullmatch(r"[0-9]{1,9}", str(raw)):
                     continue
@@ -245,22 +252,40 @@ def _named(name: Any, details: dict[str, Any]) -> dict[str, Any]:
     return {"title": title, **details} if title else details
 
 
+def _told_apart(drafts: list[Draft]) -> list[Draft]:
+    """Two titles that make the same id are two readings: each gets its title's digest."""
+    titles: dict[str, set[str]] = {}
+    for d in drafts:
+        titles.setdefault(d.item, set()).add(str((d.details or {}).get("title") or ""))
+    out = []
+    for d in drafts:
+        if len(titles[d.item]) > 1:
+            title = str((d.details or {}).get("title") or "")
+            digest = hashlib.sha256(title.encode()).hexdigest()[:8]
+            d = replace(d, item=f"{d.item[:119]}-{digest}")
+        out.append(d)
+    return out
+
+
 def _merged(drafts: list[Draft]) -> Draft:
-    """Several entries of one item as one reading: the worst state, the newest entry's words and
-    facts, the first and last time, and how often it happened."""
+    """Several entries of one item as one reading: the worst state and, of the entries in that
+    state only, the newest one's words, the first and last time, and how often it happened (a red
+    line never carries the words or the link of an entry that is fine).  Without times the entry
+    the product lists first stands for the newest."""
+    worst = max(_WORSE[d.state] for d in drafts)
+    drafts = [d for d in drafts if _WORSE[d.state] == worst]
     every = [d.details or {} for d in drafts]
-    when = [(str(e.get("last") or e.get("first") or ""), i) for i, e in enumerate(every)]
-    newest = drafts[max(when)[1]]
+    when = [str(e.get("last") or e.get("first") or "") for e in every]
+    newest = drafts[when.index(max(when))]
     times = [t for e in every for t in (e.get("first"), e.get("last")) if t]
-    count = sum(int(e.get("count") or 1) for e in every)
+    count = sum(int(e.get("count", 1)) for e in every)
     details = {**(newest.details or {}), "count": count}
     if times:
         details.update(first=min(times), last=max(times))
-    hosts = sorted({str(e["host"]) for e in every if e.get("host")})
-    if len(hosts) > 1:  # one machine's name must not stand for several
-        details["host"] = clean_summary(", ".join(hosts))
-    worst = max(drafts, key=lambda d: _WORSE[d.state])
-    return replace(newest, state=worst.state, details=details)
+    for fact in _JOINED:
+        if values := sorted({str(e[fact]) for e in every if e.get(fact)}):
+            details[fact] = clean_summary(", ".join(values))
+    return replace(newest, details=details)
 
 
 def apply_declarative(payload: Any, mapping: Mapping[str, Any], fallback_item: str) -> list[Draft]:
@@ -281,7 +306,7 @@ def apply_declarative(payload: Any, mapping: Mapping[str, Any], fallback_item: s
     if not wanted:
         return out
     same: dict[str, list[Draft]] = {}
-    for d in out:
+    for d in _told_apart(out):
         same.setdefault(d.item, []).append(d)
     return [_merged(ds) if len(ds) > 1 else ds[0] for ds in same.values()]
 
