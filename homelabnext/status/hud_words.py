@@ -265,10 +265,15 @@ def _bare(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", text.lower())
 
 
+def heading(title: str) -> str:
+    """A title without its full stop: a colon and a sentence follow it in the lines."""
+    return re.sub(r"(?<=\w)\.$", "", title.strip())
+
+
 def _titled(row: Mapping[str, Any]) -> str:
     """The summary, when the item is only that text made into an id (a queue keyed by title)."""
     item, summary = _bare(str(row.get("item", ""))), str(row.get("summary") or "")
-    return summary if len(item) > 8 and _bare(summary).startswith(item) else ""
+    return heading(summary) if len(item) > 8 and _bare(summary).startswith(item) else ""
 
 
 def alert_name(item: str) -> str:
