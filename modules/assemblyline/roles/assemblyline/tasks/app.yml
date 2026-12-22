@@ -42,6 +42,8 @@
         services:
           elasticsearch:
             image: "{{ assemblyline_elasticsearch_repository }}"
+            # 10 s can kill Elasticsearch while it flushes and closes its shards: translog replay and recovery
+            stop_grace_period: 120s
             tag: "{{ assemblyline_elasticsearch_tag }}"
             digest: "{{ assemblyline_elasticsearch_digest }}"
             user: "{{ assemblyline_es_uid | int }}:{{ assemblyline_es_uid | int }}"
@@ -76,6 +78,9 @@
               start_period: 20s
           redis:
             image: "{{ assemblyline_redis_repository }}"
+            # the shutdown writes a snapshot of everything in memory; killed at 10 s, what changed since the last
+            # snapshot is gone
+            stop_grace_period: 60s
             tag: "{{ assemblyline_redis_tag }}"
             digest: "{{ assemblyline_redis_digest }}"
             user: "{{ assemblyline_redis_uid | int }}:{{ assemblyline_redis_uid | int }}"

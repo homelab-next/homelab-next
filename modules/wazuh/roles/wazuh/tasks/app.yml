@@ -23,6 +23,8 @@
         services:
           indexer:
             image: "{{ wazuh_indexer_repository }}"
+            # 10 s can kill OpenSearch while it flushes and closes its shards: translog replay and shard recovery
+            stop_grace_period: 120s
             tag: "{{ wazuh_indexer_tag }}"
             digest: "{{ wazuh_indexer_digest }}"
             user: "{{ wazuh_indexer_uid | int }}:{{ wazuh_indexer_gid | int }}"

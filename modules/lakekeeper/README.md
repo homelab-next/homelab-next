@@ -151,3 +151,10 @@ difference.
   window.
 - Soft-deleted tables are purged by the catalog after the retention window; protect (`register` does)
   and never let a real table sit in the deleted list.
+
+## Time to stop
+
+`postgres` has 120 s to stop (`stop_grace_period`); the runtime's own 10 s can kill a service that is still writing
+out. A platform installed before this has containers that are still killed after 10 s, and the converge that
+recreates them (once) stops them with that old value. Before that one converge, on the guest, in `lakekeeper_dir`:
+`sudo docker compose stop --timeout 120`. The converge starts the services again.

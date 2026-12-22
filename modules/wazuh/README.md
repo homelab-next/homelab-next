@@ -307,3 +307,10 @@ dashboard; and group variables (`wazuh_logical_id`, `wazuh_syslog_allowed_ips`, 
 records it; the playbook exports first, then converges. The three images are one release: set all
 three in the overlay. `remove` exports first, stops and removes the containers and deletes the
 env_files; the data root and the export stay for the operator.
+
+## Time to stop
+
+`indexer` has 120 s to stop (`stop_grace_period`); the runtime's own 10 s can kill a service that is still writing
+out. A platform installed before this has containers that are still killed after 10 s, and the converge that
+recreates them (once) stops them with that old value. Before that one converge, on the guest, in `wazuh_dir`: `sudo
+docker compose stop --timeout 120`. The converge starts the services again.

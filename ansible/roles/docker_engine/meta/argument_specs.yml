@@ -41,6 +41,14 @@ argument_specs:
         elements: dict
         description: "The engine's default-address-pools, a list of {base: an IPv4 network, size: the prefix length of each network made from it}; empty leaves the engine's own pools."
         default: []
+      docker_engine_stop_timeout_s:
+        type: int
+        description: "Seconds systemd waits for the engine and each container's scope at a guest shutdown (90 to 3600)."
+        default: 150
+      docker_engine_systemd_dir:
+        type: path
+        description: Where the systemd drop-ins are written.
+        default: /etc/systemd/system
       docker_engine_config_file:
         type: path
         description: The daemon configuration file.

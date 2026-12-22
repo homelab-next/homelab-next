@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+# At a guest shutdown systemd stops the engine and, beside it, each container's scope, and kills
+# both after its default 90 s, whatever stop_grace_period the container has. Two drop-ins raise
+# that: one for the engine's unit, one for every scope named docker-<id>.scope (a prefix drop-in,
+# systemd reads it for the transient scopes the engine makes). A daemon-reload applies them; the
+# engine is not restarted and no container is touched. A marker keeps the reload owed until it
+# succeeds.
+- name: Ensure the drop-in and state directories exist
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ docker_engine_state_dir }}", mode: "0750"}
+    - {path: "{{ docker_engine_systemd_dir }}/{{ docker_engine_service }}.service.d", mode: "0755"}
+    - {path: "{{ docker_engine_systemd_dir }}/docker-.scope.d", mode: "0755"}
+
+- name: Write the stop timeout of the engine's unit and of the container scopes
+  ansible.builtin.copy:
+    dest: "{{ docker_engine_systemd_dir }}/{{ item.dir }}/50-homelabnext-stop.conf"
+    content: |
+      # Managed by Ansible (role docker_engine). Do not edit.
+      [{{ item.section }}]
+      TimeoutStopSec={{ docker_engine_stop_timeout_s | int }}
+    mode: "0644"
+  loop:
+    - {dir: "{{ docker_engine_service }}.service.d", section: Service}
+    - {dir: docker-.scope.d, section: Scope}
+  register: docker_engine_stop_dropins
+
+- name: Mark a systemd reload as owed
+  ansible.builtin.copy:
+    dest: "{{ docker_engine_state_dir }}/reload-pending"
+    content: "stop timeout drop-ins changed; systemd has not reloaded since\n"
+    mode: "0640"
+  when: docker_engine_stop_dropins is changed
+
+- name: Look for a reload still owed
+  ansible.builtin.stat:
+    path: "{{ docker_engine_state_dir }}/reload-pending"
+  register: docker_engine_reload_pending
+
+- name: Reload systemd while a reload is owed
+  when: docker_engine_reload_pending.stat.exists
+  block:
+    - name: Reload systemd
+      ansible.builtin.command:
+        argv: ["{{ docker_engine_systemctl_cli }}", daemon-reload]
+      changed_when: true
+    - name: Clear the owed reload
+      ansible.builtin.file:
+        path: "{{ docker_engine_state_dir }}/reload-pending"
+        state: absent

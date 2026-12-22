@@ -21,6 +21,9 @@
         services:
           broker:
             image: "{{ documents_broker_repository }}"
+            # the shutdown writes a snapshot of everything in memory; killed at 10 s, what changed since the last
+            # snapshot is gone
+            stop_grace_period: 60s
             tag: "{{ documents_broker_tag }}"
             digest: "{{ documents_broker_digest }}"
             user: "{{ documents_broker_uid | int }}:{{ documents_broker_gid | int }}"
@@ -35,6 +38,8 @@
               start_period: 5s
           app:
             image: "{{ documents_repository }}"
+            # the SQLite database, the search index and a document being consumed are in data/: not killed at 10 s
+            stop_grace_period: 60s
             tag: "{{ documents_tag }}"
             digest: "{{ documents_digest }}"
             user: "{{ documents_app_uid | int }}:{{ documents_app_gid | int }}"
