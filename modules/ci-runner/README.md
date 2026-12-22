@@ -139,14 +139,18 @@ Follow-up, not built:
 ## pr-guard: the required workflow
 
 `.github/workflows/pr-guard.yml` is meant to be an organization-required workflow (ADR-0046 decision 2), so GitHub runs
-main's copy and a pull request cannot edit it. It runs main's `tools/pr_guard.py`, which holds a pull request to the full
-suite: unless the whole diff is documentation (main's `tools/docs_lane.py`, when main has it) and touches no workflow,
-composite action, `tools/docs_lane.py`, `tests/docs_readers.txt`, `tools/pr_guard.py` or `tools/test_selection.py`, the
-`test (3.13, n/N)` check runs (N is the repository variable `HNX_TEST_SHARDS`, 48 unless set) on the head commit must have completed with success. Skipped is a failure. A shard that
-passed ran what ci selected for it: on a pull request that changes only roles, modules, test files or docs-lane files,
-`tools/test_selection.py` (main's copy) leaves out the role and module tests that name other roles, and the guard cannot
-tell that from a full run. The job starts together with `ci`,
-so it polls the checks API every minute for at most two hours (`WAIT_TIMEOUT_SECONDS`) and then fails, naming the shard.
+main's copy and a pull request cannot edit it. It runs main's `tools/pr_guard.py`. The required checks of the "Main"
+ruleset (`test-ok` and the rest) already hold a pull request to its tests, so the guard repeats nothing: **a pull request
+that could not have switched the tests off passes in seconds, whether `ci` passes or fails.**
+
+A pull request that could is one whose own changes (from the merge base) touch a workflow, a composite action,
+`tools/docs_lane.py`, `tests/docs_readers.txt`, `tools/pr_guard.py`, `tools/test_selection.py`, what the `lane` job
+imports from the checkout (`homelabnext/__init__*`, `homelabnext/gitbase*`, `homelabnext/_version*`) or a top-level name that shadows a
+standard library module. For it, the `test (3.13, n/N)` check runs (N is the repository variable `HNX_TEST_SHARDS`, 48
+unless set) on the head commit must have completed with success; skipped is a failure. A shard that passed ran what ci
+selected for it (`tools/test_selection.py`), and the guard cannot tell that from a full run. For these pull requests only,
+the job still polls the checks API every minute for at most two hours (`WAIT_TIMEOUT_SECONDS`) and is red when a shard is:
+only the check runs show that the tests ran, and reading the pull request's files cannot.
 It is not required until the operator applies the organization ruleset.
 
 Canaries, to run once that ruleset is applied (each pull request is closed unmerged afterwards):

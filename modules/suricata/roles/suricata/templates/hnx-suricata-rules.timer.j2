@@ -1,0 +1,13 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role suricata, instance {{ suricata_logical_id }}); local changes are overwritten.
+# On the calendar, never an interval (LL-041). The random delay spreads the load on the rule publisher.
+[Unit]
+Description=suricata {{ suricata_logical_id }}: daily ruleset update
+
+[Timer]
+OnCalendar={{ suricata_rules_oncalendar }}
+RandomizedDelaySec=1800
+Persistent=true
+
+[Install]
+WantedBy=timers.target

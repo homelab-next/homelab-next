@@ -12,6 +12,7 @@ import grp
 import ipaddress
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -92,6 +93,8 @@ def sv(tmp: Path, **kw) -> dict:
         "install_packages": False,
         "service_manage": False,
         "textfile_dir": "",  # the metrics timer is off unless a test turns it on
+        "rules_update": False,  # so is the rule update timer
+        "rules_script": str(tmp / "libexec" / f"hnx-{MID}-rules"),
         "systemd_dir": str(tmp / "units"),
         "metrics_script": str(tmp / "libexec" / f"hnx-{MID}-metrics"),
         "last_run_dir": str(tmp / "last-run"),
@@ -330,3 +333,31 @@ def test_the_metrics_timer_installs_its_units_and_a_second_run_changes_nothing(t
     assert "systemctl" not in (tmp_path / "calls.log").read_text()  # service_manage is false
     again = run_role(tmp_path, ROLE, "main", kw["extra_vars"], env=kw["env"])
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+
+
+def test_the_rule_update_timer_installs_its_units_and_a_second_run_changes_nothing(tmp_path):
+    kw = case(tmp_path, rules_update=True)
+    r = run_role(tmp_path, ROLE, "main", kw["extra_vars"], env=kw["env"])
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "libexec" / f"hnx-{MID}-rules").stat().st_mode & 0o111
+    unit = (tmp_path / "units" / f"hnx-{MID}-rules.service").read_text()
+    assert f"--data-dir {tmp_path}/lib " in unit
+    assert (tmp_path / "units" / f"hnx-{MID}-rules.timer").exists()
+    assert "systemctl" not in (tmp_path / "calls.log").read_text()  # service_manage is false
+    again = run_role(tmp_path, ROLE, "main", kw["extra_vars"], env=kw["env"])
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+    off = run_role(tmp_path, ROLE, "main", sv(tmp_path), env=kw["env"])
+    assert off.returncode == 0, off.stdout + off.stderr
+
+
+@pytest.mark.parametrize(("age_hours", "healthy"), [(1, True), (100, False)])
+def test_health_judges_the_age_of_the_ruleset(tmp_path, age_hours, healthy):
+    prepare(tmp_path)
+    now = time.time()  # hermetic: allow the role reads a real mtime
+    then = now - age_hours * 3600
+    for path in (tmp_path / "lib" / "rules" / f"{MID}.rules", tmp_path / "log" / "eve.json"):
+        path.write_text("x\n")
+    os.utime(tmp_path / "lib" / "rules" / f"{MID}.rules", (then, then))
+    extra = sv(tmp_path, rules_update=True)
+    r = run_role(tmp_path, ROLE, "health", extra, env=setup_fakes(tmp_path))
+    assert (r.returncode == 0) is healthy, r.stdout + r.stderr

@@ -14,3 +14,15 @@
         {{ suricata_suricatasc_cli }} -c reopen-log-files >/dev/null 2>&1 || true
     endscript
 }
+# The engine's other logs (the eve logs are above). This file replaces the package's /etc/logrotate.d/suricata, which also
+# claimed *.json: two files naming one log make logrotate skip the second one and exit 1 every run.
+{{ suricata_log_dir }}/*.log {
+    daily
+    maxsize {{ suricata_logrotate_max_size }}
+    rotate {{ suricata_logrotate_keep }}
+    compress
+    delaycompress
+    copytruncate
+    missingok
+    notifempty
+}

@@ -1,4 +1,4 @@
 ---
 group: Added
 ---
-`.github/workflows/pr-guard.yml`, meant to be an organization-required workflow: it waits for the twelve test shards and fails a pull request whose shards were skipped, unless its whole diff is documentation and touches no workflow (`tools/pr_guard.py`). Not required yet.
+`.github/workflows/pr-guard.yml`, meant to be an organization-required workflow: it fails a pull request that changes the workflows or the lane tools and whose test shards did not run and pass (`tools/pr_guard.py`). Not required yet.

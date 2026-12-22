@@ -34,6 +34,14 @@
     path: "{{ stackstorm_release_dir }}/.complete"
   register: stackstorm_release_done
 
+# Check mode creates no directory and copies no file, so a release that is not there yet has nothing to
+# set or read back. A directory that is there is left to the tasks below: check mode still copies
+# nothing, so an unfinished one can fail here until a real run completes it.
+- name: Look for the release directory (check mode creates none)
+  ansible.builtin.stat:
+    path: "{{ stackstorm_release_dir }}"
+  register: stackstorm_release_dir_before
+
 - name: Stage the release beside its siblings (the pack, then each rule's enabled flag)
   when: not stackstorm_release_done.stat.exists
   block:
@@ -52,23 +60,32 @@
         group: "{{ stackstorm_gid | int }}"
         directory_mode: "0750"
         mode: "0640"
-    - name: Set each rule's enabled flag (everything is off unless the site named it)
-      ansible.builtin.replace:
-        path: "{{ stackstorm_release_dir }}/{{ stackstorm_pack_ref }}/rules/{{ item.path | basename }}"
-        regexp: '^enabled: (true|false)$'
-        replace: "enabled: {{ 'true' if (item.path | basename | regex_replace('\\.yaml\\Z', '')) in stackstorm_enabled_rules else 'false' }}"
-      loop: "{{ stackstorm_rule_files.files }}"
-      loop_control:
-        label: "{{ item.path | basename }}"
-    - name: Read the rules back (each says what it was set to)
-      ansible.builtin.command:
-        argv: [grep, -c, '^enabled: ', "{{ stackstorm_release_dir }}/{{ stackstorm_pack_ref }}/rules/{{ item.path | basename }}"]
-      loop: "{{ stackstorm_rule_files.files }}"
-      loop_control:
-        label: "{{ item.path | basename }}"
-      register: stackstorm_enabled_lines
-      changed_when: false
-      failed_when: stackstorm_enabled_lines.stdout | trim != '1'
+    - name: Say what check mode cannot judge
+      ansible.builtin.debug:
+        msg: >-
+          stackstorm: a new pack release {{ stackstorm_release }} would be staged in {{ stackstorm_release_dir }};
+          its rules' enabled flags are set and read back only by a real run
+      when: ansible_check_mode and not stackstorm_release_dir_before.stat.exists
+    - name: Set and read back the enabled flags (the files are there to edit)
+      when: not (ansible_check_mode and not stackstorm_release_dir_before.stat.exists)
+      block:
+        - name: Set each rule's enabled flag (everything is off unless the site named it)
+          ansible.builtin.replace:
+            path: "{{ stackstorm_release_dir }}/{{ stackstorm_pack_ref }}/rules/{{ item.path | basename }}"
+            regexp: '^enabled: (true|false)$'
+            replace: "enabled: {{ 'true' if (item.path | basename | regex_replace('\\.yaml\\Z', '')) in stackstorm_enabled_rules else 'false' }}"
+          loop: "{{ stackstorm_rule_files.files }}"
+          loop_control:
+            label: "{{ item.path | basename }}"
+        - name: Read the rules back (each says what it was set to)
+          ansible.builtin.command:
+            argv: [grep, -c, '^enabled: ', "{{ stackstorm_release_dir }}/{{ stackstorm_pack_ref }}/rules/{{ item.path | basename }}"]
+          loop: "{{ stackstorm_rule_files.files }}"
+          loop_control:
+            label: "{{ item.path | basename }}"
+          register: stackstorm_enabled_lines
+          changed_when: false
+          failed_when: stackstorm_enabled_lines.stdout | trim != '1'
     - name: Mark the release complete
       ansible.builtin.copy:
         dest: "{{ stackstorm_release_dir }}/.complete"

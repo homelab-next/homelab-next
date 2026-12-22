@@ -51,6 +51,7 @@
 #     - timer:status_hub/hnx-hub-login-token
 #     - timer:status_hub/hnx-hub-pull
 #     - timer:suricata/hnx-suricata-metrics
+#     - timer:suricata/hnx-suricata-rules
 #     - timer:thermal_guard/hnx-thermal-guard
 #     - timer:trino/lake-maintenance
 #     - timer:trivy/scan

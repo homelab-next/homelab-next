@@ -1186,7 +1186,6 @@
       "trigger": [
         "ci:ci/lane",
         "ci:codeql/lane",
-        "ci:pr-guard/guard",
         "script:pr-guard",
         "script:test-selection",
         "script:ci-local"
@@ -2191,6 +2190,7 @@
         "timer:status_hub/hnx-hub-login-token",
         "timer:status_hub/hnx-hub-pull",
         "timer:suricata/hnx-suricata-metrics",
+        "timer:suricata/hnx-suricata-rules",
         "timer:thermal_guard/hnx-thermal-guard",
         "timer:trino/lake-maintenance",
         "timer:trivy/scan",
@@ -2876,18 +2876,18 @@
     },
     {
       "exit": {
-        "0": "the pull request is documentation only (and no guarded path changed), or every shard ran and passed",
-        "1": "a shard was skipped, cancelled or failed, or the wait ran out",
+        "0": "no guarded path changed, or every shard ran and passed",
+        "1": "a guarded path changed and a shard was skipped, cancelled or failed, or the wait ran out",
         "2": "usage error"
       },
       "id": "pr-guard",
-      "inputs": "the git diff between a base and a head commit, the labels on the pull request, the checks API for the head commit (read with the job's GITHUB_TOKEN through gh), main's tools/docs_lane.py",
+      "inputs": "the git diff between a base and a head commit, the checks API for the head commit (read with the job's GITHUB_TOKEN through gh), only when a guarded path changed",
       "kind": "tool",
       "language": "python",
       "outputs": "one line per reason and a final verdict line on stdout",
       "owner": "maintainers",
       "path": "tools/pr_guard.py",
-      "purpose": "Hold a pull request to the full suite unless its whole diff is documentation: wait for the test shards on the head commit and require that they really ran and passed.",
+      "purpose": "Require that the test shards really ran and passed on a pull request that could switch them off; every other pull request passes at once, without waiting for ci.",
       "status": "active",
       "trigger": [
         "ci:pr-guard/guard"
@@ -3334,6 +3334,27 @@
       "status": "active",
       "trigger": [
         "timer:suricata/hnx-suricata-metrics",
+        "role:suricata"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the rules were fetched and tested, and the running engine (if any) re-read them",
+        "1": "the fetch or the engine's test failed; the previous rules are still in place",
+        "2": "the new rules are on disk but the running engine did not re-read them"
+      },
+      "id": "suricata-rules",
+      "inputs": "the enabled rule sources (fetched from their publishers) and the live suricata.yaml",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-suricata-rules",
+      "kind": "job",
+      "language": "python",
+      "outputs": "rules/suricata.rules under the engine's data directory, rewritten on every successful run, so its modification time says when the rules were last fetched",
+      "owner": "platform",
+      "path": "modules/suricata/roles/suricata/files/hnx-suricata-rules.py",
+      "purpose": "Fetch the sensor's upstream ruleset with suricata-update, which loads it with suricata -T before it keeps it, and have a running engine re-read it without a restart.",
+      "status": "active",
+      "trigger": [
+        "timer:suricata/hnx-suricata-rules",
         "role:suricata"
       ]
     },
