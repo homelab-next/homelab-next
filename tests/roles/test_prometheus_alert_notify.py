@@ -19,6 +19,10 @@ loopback stand-ins for the metrics service and the notify service.
 * Alert routes match by alertname OR every label regex, keep their own state-diffed set, post a
   stable title at their own priority ("cleared" at 3), and call their webhook, paced, with a
   fixed body that never carries alert text; a failed post or call stays owed.
+* Muted alerts (planned work): a mute names one host or instance and ends within an hour; a muted
+  alert is recorded and announced quietly, posted by nothing else, and posted as new if it still
+  fires after the end.  The Watchdog and security alerts cannot be muted; a broken mute file mutes
+  nothing and fails the run.
 """
 
 from __future__ import annotations
@@ -1323,3 +1327,329 @@ def test_without_holds_no_hold_state_and_no_gauge_are_written(tmp_path, env, ser
     metrics, notify = servers(alerts=[started("JobFailed")]), servers()
     assert run(env(metrics, notify)).returncode == 0
     assert not hold_state(tmp_path).exists()
+
+
+# --- muted alerts (planned work) -------------------------------------------------------------
+
+
+def stamp(offset):
+    now = time.time()  # hermetic: allow a mute is judged against the clock of the script under test
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + offset))
+
+
+def entry(target="host-a.example", since=-60, until=1200, **over):
+    out = {
+        "target": target,
+        "reason": "planned stop",
+        "who": "worker",
+        "since": stamp(since),
+        "until": stamp(until),
+    }
+    out.update(over)
+    return out
+
+
+def write_mutes(tmp_path, *entries, raw=None):
+    path = tmp_path / "state" / "mutes.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({"mutes": list(entries)}) if raw is None else raw)
+    return path
+
+
+def on_host(name, host="host-a.example", **labels):
+    return labelled(name, instance=f"{host}:9100", host=host, **labels)
+
+
+def named(alert_, name):
+    """With a `name` label, as a unit rule has one."""
+    alert_["labels"]["name"] = name
+    return alert_
+
+
+def loud(notify, topic="alerts"):
+    """The posts to `topic` above minimum priority: what would ring."""
+    return [p for p in on(notify, topic) if p[2]["Priority"] != "1"]
+
+
+def quiet(notify):
+    return [p for p in on(notify, "alerts") if p[2]["Priority"] == "1"]
+
+
+@pytest.mark.parametrize("target", ["host-a.example", "host-a.example:9100"])
+def test_a_muted_alert_is_recorded_announced_once_and_rings_nothing(tmp_path, env, servers, target):
+    metrics, notify = servers(alerts=[on_host("TargetDown"), watchdog()]), servers()
+    script = env(metrics, notify, prometheus_heartbeat_topic="beat")
+    write_mutes(tmp_path, entry(target))
+    r = run(script)
+    assert r.returncode == 0, r.stderr
+    run(script)
+    assert loud(notify) == []
+    (announcement,) = quiet(notify)
+    assert announcement[2]["Title"].startswith("planned work on ")
+    assert "PLANNED WORK TargetDown on host-a.example:9100" in announcement[3]
+    assert "by worker: planned stop" in announcement[3]
+    recorded = json.loads((tmp_path / "state" / "planned-state.json").read_text())["muted"]
+    assert [r["who"] for r in recorded.values()] == ["worker"]
+    assert len(beats(notify)) == 1  # the heartbeat is untouched
+
+
+def test_a_mute_leaves_another_hosts_alert_and_says_what_is_muted(tmp_path, env, servers):
+    metrics = servers(alerts=[on_host("TargetDown"), on_host("TargetDown", "host-b.example")])
+    notify = servers()
+    script = env(metrics, notify)
+    write_mutes(tmp_path, entry())
+    assert run(script).returncode == 0
+    (post,) = loud(notify)
+    assert "host-b.example" in post[3] and "host-a.example" not in post[3]
+    assert "Planned work: 1 alert(s) muted" in post[3]
+
+
+@pytest.mark.parametrize("posted_before", [False, True])
+def test_an_alert_still_firing_after_the_mute_is_posted_again(
+    tmp_path, env, servers, posted_before
+):
+    metrics, notify = servers(alerts=[on_host("TargetDown")]), servers()
+    script = env(metrics, notify)
+    if posted_before:
+        assert run(script).returncode == 0
+    write_mutes(tmp_path, entry())
+    assert run(script).returncode == 0
+    before = len(loud(notify))
+    assert before == int(posted_before)  # the mute posts no "resolved" and no "cleared"
+    write_mutes(tmp_path, entry(since=-1800, until=-1))
+    assert run(script).returncode == 0
+    assert len(loud(notify)) == before + 1
+    assert loud(notify)[-1][3].startswith("FIRING TargetDown")
+
+
+def test_a_posted_alert_that_ends_while_muted_is_posted_as_resolved(tmp_path, env, servers):
+    metrics, notify = servers(alerts=[on_host("TargetDown")]), servers()
+    script = env(metrics, notify)
+    run(script)
+    write_mutes(tmp_path, entry())
+    run(script)
+    metrics.alerts = []
+    assert run(script).returncode == 0
+    assert loud(notify)[-1][3].startswith("RESOLVED TargetDown")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        entry("*"),
+        entry(""),
+        entry(".*"),
+        entry("host-.*"),
+        entry("host-a.example|host-b.example"),
+        entry(until=3600 * 24),  # too far ahead
+        entry(since=1800, until=3000),  # starts in the future
+        entry(since=100, until=3700),  # ends over an hour from now
+        {k: v for k, v in entry().items() if k != "until"},
+        {**entry(), "until": "never"},
+        entry(reason=""),
+        entry(who=" "),
+    ],
+)
+def test_a_refused_entry_mutes_nothing_not_even_beside_a_good_one(tmp_path, env, servers, bad):
+    metrics, notify = servers(alerts=[on_host("TargetDown"), watchdog()]), servers()
+    script = env(metrics, notify, prometheus_heartbeat_topic="beat")
+    write_mutes(tmp_path, entry(), bad)
+    r = run(script)
+    assert r.returncode == 2 and "NOTHING is muted" in r.stderr
+    (post,) = loud(notify)
+    assert "FIRING TargetDown" in post[3] and "mute file is broken" in post[3]
+    assert len(beats(notify)) == 1
+
+
+@pytest.mark.parametrize("raw", ["{", "[]", '{"mutes": {}}', "", "directory"])
+def test_a_broken_or_unreadable_mute_file_mutes_nothing_and_is_visible(tmp_path, env, servers, raw):
+    textfiles = tmp_path / "textfile"
+    textfiles.mkdir()
+    metrics, notify = servers(alerts=[on_host("TargetDown")]), servers()
+    script = env(metrics, notify, prometheus_alert_hold_textfile_dir=str(textfiles))
+    if raw == "directory":
+        (tmp_path / "state" / "mutes.json").mkdir(parents=True)
+    else:
+        write_mutes(tmp_path, raw=raw)
+    assert run(script).returncode == 2
+    assert len(loud(notify)) == 1
+    assert "\nhnx_alert_mute_file_ok 0\n" in (textfiles / "hnx_alert_mute.prom").read_text()
+
+
+@pytest.mark.parametrize(
+    "alert_",
+    [
+        on_host("SiemAlertStreamStale"),
+        on_host("LogPipelineContainerDown"),
+        on_host("NetworkSensorMetricsBlind"),
+        on_host("TargetDown", "siem-a.example"),
+        on_host("ContainerNotRunning", container="wazuh-manager"),
+        named(on_host("SystemdUnitFailed"), "auditd.service"),
+        on_host("AnySiteRule", category="security"),
+        on_host("TargetDown", role="siem"),
+        on_host("TargetDown", role="sensor"),
+        on_host("SliceMemoryThrottled", slice="hnx-wazuh-manager"),
+        named(on_host("CriticalUnitFailed"), "hnx-alert-intake.service"),
+        on_host("ProbeDown", service="alert-webhook"),
+        on_host("ProbeDown", service="network-sensor"),
+        on_host("DiskAlmostFull", mountpoint="/var/lib/hnx-modules/wazuh"),
+    ],
+)
+def test_a_security_alert_cannot_be_muted(tmp_path, env, servers, alert_):
+    metrics, notify = servers(alerts=[alert_]), servers()
+    script = env(metrics, notify)
+    write_mutes(tmp_path, entry(alert_["labels"]["host"]))
+    assert run(script).returncode == 0
+    assert len(loud(notify)) == 1 and quiet(notify) == []
+
+
+def test_routes_webhooks_and_events_respect_a_mute(tmp_path, env, servers):
+    metrics = servers(alerts=[{**on_host("GpuLost"), "activeAt": ago(0)}])
+    notify = servers()
+    hook, intake = servers(), servers()
+    script = evented(
+        tmp_path,
+        env,
+        metrics,
+        notify,
+        intake,
+        prometheus_alert_routes=[gpu_route(hook)],
+    )
+    token = tmp_path / "routes" / "prometheus-route-gpu.auth"
+    token.parent.mkdir()
+    token.write_text(TOKEN + "\n")
+    write_mutes(tmp_path, entry())
+    r = run(script)
+    assert r.returncode == 0, r.stderr
+    assert loud(notify) == [] and on(notify, "gpu-critical") == []
+    assert hook.posts == [] and intake.posts == []
+    write_mutes(tmp_path)
+    assert run(script).returncode == 0
+    assert len(on(notify, "gpu-critical")) == 1 and len(hook.posts) == 1 and len(intake.posts) == 1
+
+
+def test_a_muted_alert_on_a_route_is_posted_again_and_never_called_cleared(tmp_path, env, servers):
+    metrics, notify = servers(alerts=[on_host("GpuLost")]), servers()
+    script = routed(tmp_path, metrics, notify, env, [gpu_route()])
+    run(script)
+    write_mutes(tmp_path, entry())
+    run(script)
+    assert len(on(notify, "gpu-critical")) == 1
+    write_mutes(tmp_path)
+    assert run(script).returncode == 0
+    assert len(on(notify, "gpu-critical")) == 2
+    assert on(notify, "gpu-critical")[-1][3].startswith("FIRING GpuLost")
+
+
+@pytest.mark.parametrize("age,posts", [(7200, 1), (60, 0)])
+def test_a_hold_still_counts_from_the_start_after_a_mute(tmp_path, env, servers, age, posts):
+    alerts = [started("TargetDown", age=age)]
+    _, notify, script = held_env(tmp_path, env, servers, alerts, [hold(3600, "TargetDown")])
+    write_mutes(tmp_path, entry("a"))
+    assert run(script).returncode == 0
+    assert loud(notify) == []
+    write_mutes(tmp_path)
+    assert run(script).returncode == 0
+    assert len(loud(notify)) == posts
+
+
+def test_an_announcement_that_fails_is_owed_and_does_not_stop_the_heartbeat(tmp_path, env, servers):
+    metrics, notify = servers(alerts=[on_host("TargetDown"), watchdog()]), servers()
+    script = env(metrics, notify, prometheus_heartbeat_topic="beat")
+    write_mutes(tmp_path, entry())
+    notify.post = 500
+    assert run(script).returncode == 2
+    assert len(beats(notify)) == 1  # tried: the announcement did not skip it
+    notify.post = 200
+    assert run(script).returncode == 0
+    assert len(quiet(notify)) == 2  # the failed announcement and the one that arrived
+
+
+def test_the_command_mutes_lists_and_unmutes(tmp_path, env, servers):
+    metrics, notify = servers(alerts=[on_host("TargetDown")]), servers()
+    script = env(metrics, notify)
+    r = run(
+        script,
+        "--mute",
+        "host-a.example",
+        "--minutes",
+        "30",
+        "--reason",
+        "card pull",
+        "--who",
+        "worker",
+    )
+    assert r.returncode == 0, r.stderr
+    (written,) = json.loads((tmp_path / "state" / "mutes.json").read_text())["mutes"]
+    assert written["target"] == "host-a.example" and written["until"] > stamp(1700)
+    assert (tmp_path / "state" / "mutes.json").stat().st_mode & 0o777 == 0o600
+    assert notify.seen == [] and metrics.seen == []
+    assert "host-a.example until" in run(script, "--mutes").stdout
+    run(script)
+    assert loud(notify) == []
+    assert "muted now: TargetDown" in run(script, "--mutes").stdout
+    assert run(script, "--unmute", "host-a.example").returncode == 0
+    run(script)
+    assert len(loud(notify)) == 1
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--mute", "*", "--minutes", "5", "--reason", "r", "--who", "w"],
+        ["--mute", "", "--minutes", "5", "--reason", "r", "--who", "w"],
+        ["--mute", ".+", "--minutes", "5", "--reason", "r", "--who", "w"],
+        ["--mute", "host-a", "--reason", "r", "--who", "w"],
+        ["--mute", "host-a", "--minutes", "61", "--reason", "r", "--who", "w"],
+        ["--mute", "host-a", "--minutes", "0", "--reason", "r", "--who", "w"],
+        ["--mute", "host-a", "--minutes", "5", "--reason", "", "--who", "w"],
+        ["--mute", "host-a", "--minutes", "5", "--reason", "r"],
+    ],
+)
+def test_the_command_refuses_and_writes_nothing(tmp_path, env, servers, args):
+    script = env(servers(alerts=[]), servers())
+    r = run(script, *args)
+    assert r.returncode == 1 and "refused" in r.stderr
+    assert not (tmp_path / "state" / "mutes.json").exists()
+
+
+def test_the_command_keeps_a_broken_file_aside(tmp_path, env, servers):
+    script = env(servers(alerts=[]), servers())
+    path = write_mutes(tmp_path, raw="{")
+    r = run(script, "--mute", "host-a", "--minutes", "5", "--reason", "r", "--who", "w")
+    assert r.returncode == 0, r.stderr
+    assert (path.parent / "mutes.json.broken").read_text() == "{"
+    assert len(json.loads(path.read_text())["mutes"]) == 1
+
+
+@pytest.mark.parametrize("routed_topic", [False, True])
+@pytest.mark.parametrize("fails", ["resolved", "re-post"])
+def test_a_failed_post_around_a_mute_loses_no_page_and_no_resolved(
+    tmp_path, env, servers, routed_topic, fails
+):
+    metrics, notify = servers(alerts=[on_host("GpuLost")]), servers()
+    routes = [gpu_route()] if routed_topic else []
+    script = routed(tmp_path, metrics, notify, env, routes)
+    topic = "gpu-critical" if routed_topic else "alerts"
+
+    def rings():
+        return [p[3] for p in loud(notify, topic)]
+
+    run(script)
+    write_mutes(tmp_path, entry())
+    run(script)
+    if fails == "resolved":  # it ends while muted, and that post fails
+        metrics.alerts, notify.post = [], 500
+        run(script)
+        write_mutes(tmp_path)
+        metrics.alerts, notify.post = [on_host("GpuLost")], 200
+        tried = len(rings())
+        run(script)
+        assert len(rings()) == tried + 1 and rings()[-1].startswith("FIRING GpuLost")
+    else:  # the post after the mute fails, and the alert ends before the next run
+        write_mutes(tmp_path)
+        notify.post = 500
+        run(script)
+        metrics.alerts, notify.post = [], 200
+        run(script)
+        assert rings()[-1].startswith("RESOLVED GpuLost")
