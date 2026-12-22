@@ -346,3 +346,17 @@ def test_a_starting_id_from_an_answer_in_the_wrong_order_is_refused():
     intel.ignore_order = True
     with pytest.raises(IntelError, match="id 1 followed by id 2"):
         intel.highest_id("domain")
+
+
+def test_only_the_watermark_search_waits_long():
+    intel, waits = FakeIntel(), []
+    answer = intel._open
+
+    def open_(req, timeout=None):
+        waits.append(timeout)
+        return answer(req, timeout)
+
+    intel._open = open_
+    intel.highest_id("domain")
+    intel.page("domain", 1)
+    assert waits == [900, 120]
