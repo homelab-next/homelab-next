@@ -36,3 +36,8 @@ regexes = ['''^limit=MAX_LIMIT$''']
 description = "agent-activity screener tests: the fake quoted password that proves a double-quoted keyed value is redacted"
 regexTarget = "secret"
 regexes = ['''^plainquoted1$''']
+
+[[allowlists]]
+description = "github-audit job: the NAME of the environment variable that carries the object-store secret key (secret_key_env=...), not a value"
+regexTarget = "secret"
+regexes = ['''^HNX_GHA_S3_SECRET_KEY$''']
