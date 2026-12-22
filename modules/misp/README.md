@@ -255,7 +255,7 @@ takes and has not been timed here. `up` gives the application four hours to beco
 version) the playbook takes **no** export (a half-migrated database must not replace the way back),
 names the newest pre-upgrade copy, or says that there is none, and converges; an application that is
 still migrating is left running. It stops instead when the container is older than the compose file
-(written with `misp_start=false` and never started). Watch it with
+(written and never started) and there is no pre-upgrade copy of the container's version. Watch it with
 `docker compose -f <misp_dir>/docker-compose.yml logs -f misp-core`.
 
 **Disk, and who deletes.** The pre-upgrade copy shares its blocks with `export/latest` until the next

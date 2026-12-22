@@ -727,6 +727,17 @@ def test_a_compose_file_that_was_never_started_stops_the_upgrade(tmp_path):
     r = run_role(tmp_path, ROLE, "export", v, env=env)
     assert r.returncode != 0 and "written and never started" in r.stdout, r.stdout
     assert not [c for c in _calls(tmp_path) if " stop " in c or " up " in c or "mariadb" in c]
+    # a copy of another version is no copy of what that container has
+    export = tmp_path / "data" / "export"
+    (export / f"pre-upgrade-{VERSION}-20260301T000000Z").mkdir(parents=True)
+    r = run_role(tmp_path, ROLE, "export", v, env=env)
+    assert r.returncode != 0 and "written and never started" in r.stdout, r.stdout
+    # an upgrade that took its copy and ended before `up`: the re-run goes on and names it
+    (export / "pre-upgrade-2.5.44-20260201T000000Z").mkdir()
+    r = run_role(tmp_path, ROLE, "export", v, env=env)
+    assert r.returncode == 0 and "misp: no export" in r.stdout, r.stdout + r.stderr
+    assert "pre-upgrade-2.5.44-20260201T000000Z" in r.stdout and "NO COPY" not in r.stdout
+    assert not [c for c in _calls(tmp_path) if " stop " in c or " up " in c or "mariadb" in c]
     _st(tmp_path, "container_image", CORE_IMAGE)  # the usual re-run: the container is the new one
     r = run_role(tmp_path, ROLE, "export", v, env=env)
     assert r.returncode == 0, r.stdout + r.stderr

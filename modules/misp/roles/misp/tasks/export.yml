@@ -44,40 +44,50 @@
       changed_when: false
       check_mode: false
       when: misp_export_container.stdout_lines | length > 0
-    # a compose file written and never started: the database is still the old version's and undumped
-    - name: Refuse a compose file that is ahead of the container
-      ansible.builtin.assert:
-        that: running | length == 0 or running is not version(misp_disk_version, '<')
-        fail_msg: >-
-          misp: {{ misp_dir }}/docker-compose.yml names v{{ misp_disk_version }} but the application's container is
-          still v{{ running }}: the file was written and never started (misp_start=false), so the database has
-          not been migrated and no copy of it was taken for this upgrade. Nothing was changed. Write the old
-          compose file back (with the release of this repository that wrote it) and run the upgrade again,
-          or take a copy of the database yourself before converging.
-      vars:
-        running: >-
-          {{ (misp_export_container_image.stdout | default('') | regex_findall(':v([0-9]+[.][0-9]+[.][0-9]+)')
-             + ['']) | first }}
     - name: Look for the copies earlier upgrades kept
       ansible.builtin.find:
         paths: "{{ misp_data_root }}/export"
         patterns: "pre-upgrade-*"
         file_type: directory
       register: misp_export_kept
+    - name: Note the container's version and the copies taken of it
+      ansible.builtin.set_fact:
+        misp_export_behind: "{{ running | length > 0 and running is version(misp_disk_version, '<') }}"
+        misp_export_copies: >-
+          {{ misp_export_kept.files | map(attribute='path')
+             | select('search', '/pre-upgrade-' ~ (running | regex_escape if running is version(misp_disk_version, '<') else '[^/]+')
+                      ~ '-[0-9]{8}T[0-9]{6}Z$') | list
+             if running | length > 0 else misp_export_kept.files | map(attribute='path') | list }}
+      vars:
+        running: >-
+          {{ (misp_export_container_image.stdout | default('') | regex_findall(':v([0-9]+[.][0-9]+[.][0-9]+)')
+             + ['']) | first }}
+    # a compose file written and never started, and no copy of what the container has: the database
+    # is still that version's and undumped. With its copy (an upgrade that ended between writing the
+    # file and `up`) the re-run goes on
+    - name: Refuse a compose file that is ahead of the container without a copy of its version
+      ansible.builtin.assert:
+        that: not (misp_export_behind | bool) or misp_export_copies | length > 0
+        fail_msg: >-
+          misp: {{ misp_dir }}/docker-compose.yml names v{{ misp_disk_version }} but the application's container is
+          older: the file was written and never started, so the database has not been migrated, and there is no
+          {{ misp_data_root }}/export/pre-upgrade-* copy of the container's version. Nothing was changed. Write the
+          old compose file back (with the release of this repository that wrote it) and run the upgrade again, or
+          take a copy of the database yourself before converging.
     - name: Say that no export is taken, and where the copy of the version before is
       ansible.builtin.debug:
         msg: >-
           misp: no export: {{ misp_dir }}/docker-compose.yml already names v{{ misp_disk_version }}, the target of this
           upgrade or newer.
           {% if newest | length > 0 %}The newest copy taken before an upgrade is
-          {{ misp_export_kept.files | map(attribute='path') | select('search', newest ~ '$') | first }}.
+          {{ misp_export_copies | select('search', newest ~ '$') | first }}.
           {% else %}WARNING: NO COPY of the version before exists under {{ misp_data_root }}/export
           (the pins were moved and converged without the upgrade playbook, or the copy was removed): there is
           NO WAY BACK from this export.{% endif %}
       vars:
         # by the time in the name, not the version before it
         newest: >-
-          {{ misp_export_kept.files | map(attribute='path') | map('regex_search', '[0-9]{8}T[0-9]{6}Z$')
+          {{ misp_export_copies | map('regex_search', '[0-9]{8}T[0-9]{6}Z$')
              | select | sort | last | default('') }}
 
 - block:
