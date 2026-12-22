@@ -222,6 +222,21 @@ prometheus_alert_hold_textfile_dir: /var/lib/homelabnext-textfile  # optional, f
 - With `prometheus_alert_hold_textfile_dir` set to the host exporter's textfile directory on this
   guest, the gauge `hnx_alerts_held` says how many are held right now.
 
+## Seat-only alerts
+
+A machine failure that someone else follows up (an operator seat or agent that reads the metrics
+service's `/api/v1/alerts`) need not ring a phone:
+
+```yaml
+prometheus_alert_seat_only:
+  - {alertname: AgentJobFailed, agent: "nightly-.*"}   # agent is optional: a regex over that label
+```
+
+A matching alert is never posted to `prometheus_notify_topic`, neither firing nor resolved. It stays
+firing in the metrics service, and alert routes, webhooks and events treat it as before. Security
+alerts (the list that no mute touches) and the Watchdog are posted whatever is listed. An `agent`
+regex that does not compile leaves nothing out and the run exits 2.
+
 ## Muted alerts (planned work)
 
 A planned stop should not page. A **mute** names one host, instance or service, a reason, who asked, and an end at most

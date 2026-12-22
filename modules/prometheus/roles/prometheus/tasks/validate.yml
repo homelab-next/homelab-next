@@ -256,6 +256,24 @@
     label: "{{ ansible_loop.index }}"
   tags: [health, backup, restore, export, upgrade, readiness]
 
+- name: Validate each seat-only alerts entry
+  ansible.builtin.assert:
+    that:
+      - prometheus_alert_seat_only is sequence and prometheus_alert_seat_only is not string
+      - item is mapping
+      - item.keys() | difference(prometheus_seat_only_keys) | length == 0
+      - item.alertname | default('') is match('^[A-Za-z_:][A-Za-z0-9_:]{0,127}\Z')
+      - item.alertname != 'Watchdog'
+      - item.agent | default('x') is string and item.agent | default('x') is match('^[^\x00-\x1f]{1,400}\Z')
+    fail_msg: >-
+      prometheus: seat-only alerts entry {{ ansible_loop.index }}: only the keys {{ prometheus_seat_only_keys | join(', ') }};
+      alertname is one alert name (not the Watchdog), agent a non-empty regular expression
+  loop: "{{ prometheus_alert_seat_only }}"
+  loop_control:
+    extended: true
+    label: "{{ ansible_loop.index }}"
+  tags: [health, backup, restore, export, upgrade, readiness]
+
 # The pinned compose network is judged in ONE place, compose_app's network_subnet.yml (RFC 1918,
 # /16 to /29, host bits zero, not overlapping the guest's own network or address); a second copy of
 # those rules here would drift from it. Empty is refused: the subnet is required (no default).

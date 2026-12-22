@@ -109,6 +109,12 @@ HOLDS = [
 {% endfor %}
 ]
 HOLD_TEXTFILE_DIR = {{ prometheus_alert_hold_textfile_dir | to_json }}
+# seat-only alerts: never posted to TOPIC; `agent` is a regex over that label ("" = any)
+SEAT_ONLY = [
+{% for s in prometheus_alert_seat_only %}
+    {"alertname": {{ s.alertname | to_json }}, "agent": {{ (s.agent | default('')) | to_json }}},
+{% endfor %}
+]
 CLOCK_SLACK = 120  # seconds a time may lie ahead of now before the clock is taken to have stepped
 # seconds a held alert may be missing before its first sight is forgotten: a restarted metrics service has rules pending
 # again (the Watchdog fires at once, a rule with a "for" does not), and that must not start the hold over
@@ -484,6 +490,22 @@ def muted_alerts(labelled, now):
     except Exception as exc:
         print(f"mute file {MUTES} is broken, NOTHING is muted ({type(exc).__name__}: {clean(exc)})", file=sys.stderr)
         return {}, False
+
+
+def seat_only_alerts(labelled):
+    """(keys never posted to TOPIC, 0 or 2).  Security alerts are never among them (`is_security`,
+    as for a mute), and an `agent` regex that does not compile leaves nothing out."""
+    try:
+        matchers = [(s["alertname"], re.compile(s["agent"]) if s["agent"] else None) for s in SEAT_ONLY]
+    except re.error as exc:
+        print(f"seat-only alerts: an agent regex does not compile ({exc}); every alert is posted", file=sys.stderr)
+        return set(), 2
+    return {
+        key
+        for key, labels in labelled.items()
+        if not is_security(labels)
+        and any(labels.get("alertname") == name and (rx is None or rx.fullmatch(labels.get("agent", ""))) for name, rx in matchers)
+    }, 0
 
 
 def park(alerted, muted, parked, firing):
@@ -990,14 +1012,19 @@ def main():
         print(f"alert hold failed ({type(exc).__name__}); nothing is held", file=sys.stderr)
         held, since, hold_rc = set(), {}, 2
     posted = park(alerted, muted, parked, firing)
-    held -= set(muted)
-    mute_rc = record_planned(firing, muted, planned)
-    write_held_gauge(len(held))
+    seat, seat_rc = seat_only_alerts(labelled)
+    # one already posted is dropped without a RESOLVED line: it still fires
+    alerted = {k: v for k, v in alerted.items() if k not in seat}
+    held -= set(muted)  # a seat-only alert stays held: a route with `hold` still waits for it
+    waiting = len(held - seat)  # what TOPIC is still going to hear about
+    said = {k: e for k, e in muted.items() if k not in seat}  # planned work TOPIC is told about
+    mute_rc = record_planned(firing, said, planned)
+    write_held_gauge(waiting)
     write_mute_gauge(len(muted), mute_ok)
-    shown = {k: v for k, v in firing.items() if k not in held and k not in muted}
+    shown = {k: v for k, v in firing.items() if k not in held and k not in muted and k not in seat}
     summaries = {k: v[1] for k, v in shown.items()}
     if set(shown) != set(alerted) or recovered:
-        title, body, priority = message(shown, alerted, recovered, since, len(held), len(muted), mute_ok)
+        title, body, priority = message(shown, alerted, recovered, since, waiting, len(said), mute_ok)
         try:
             send(title, body, priority)
             alerted, unreachable_posted = summaries, False
@@ -1019,7 +1046,7 @@ def main():
         print(f"alert events failed: {type(exc).__name__}", file=sys.stderr)
         events_rc = 2
     # a broken mute file, or planned work not announced, fails the run but never stops the heartbeat
-    return rc or heartbeat_rc or routes_rc or events_rc or hold_rc or mute_rc or (0 if mute_ok else 2)
+    return rc or heartbeat_rc or routes_rc or events_rc or hold_rc or seat_rc or mute_rc or (0 if mute_ok else 2)
 
 
 if __name__ == "__main__":

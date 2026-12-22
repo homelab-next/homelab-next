@@ -99,6 +99,10 @@ prometheus_alert_hold: []
 # The host exporter's textfile directory on this guest: with it the forwarder writes the gauge
 # hnx_alerts_held there. Empty (default): no gauge.
 prometheus_alert_hold_textfile_dir: ""
+# Seat-only alerts (README "Seat-only alerts"), none by default: a list of {alertname, agent}; a
+# matching alert is never posted to prometheus_notify_topic. `agent` (optional) is a regex that must
+# match the whole `agent` label. Security alerts and the Watchdog are posted whatever is listed.
+prometheus_alert_seat_only: []
 # Alert events (README "Alert events"), off by default. With prometheus_event_intake_url set (the
 # events intake's POST URL, path /v1/events) the forwarder publishes one homelabnext.ops.alert.firing
 # event per firing episode of an alert, so that a StackStorm rule (pack alert-diagnose) can start a
