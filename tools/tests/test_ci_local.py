@@ -341,14 +341,14 @@ def test_the_mask_hides_the_folders_from_a_command_and_leaves_the_host_alone(tmp
     (seat / "config").write_text("lab")
     (shims / "podman").write_text("")
     if subprocess.run(["unshare", "-rm", "true"], capture_output=True).returncode:
-        pytest.skip("no unprivileged mount namespace here")
+        pytest.skip("unprivileged mount namespace not available")
     mask = ci_local.mask_script([str(seat)], [str(libexec)], shims, str(bindir))
     look = f"ls -A {seat} {libexec} {bindir}"
     done = subprocess.run(
         ["unshare", "-rm", "sh", "-c", mask + look], capture_output=True, text=True
     )
     if "overlay" in done.stderr:  # an older kernel mounts no overlay in a user namespace
-        pytest.skip("no overlay in a user namespace here")
+        pytest.skip("overlay in a user namespace not available")
     assert (
         "config" not in done.stdout and "homelabnext" not in done.stdout and "podman" in done.stdout
     )
