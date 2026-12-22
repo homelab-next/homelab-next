@@ -351,3 +351,9 @@ def test_exec_runs_the_command_as_a_test_job_and_never_without_the_wrapper(monke
     monkeypatch.setenv("PATH", "/usr/bin")
     assert ci_local.main(["--base", "x", "--exec", "--", "pytest", "-q"]) == 3
     assert "not run" in capsys.readouterr().out and not [a for a in ran if "pytest" in a[0]]
+
+
+def test_a_bare_interpreter_name_is_resolved_to_a_folder_for_the_jobs_path(monkeypatch):
+    monkeypatch.setattr(ci_local, "probe_python", lambda py: None)
+    py, _ = ci_local.resolve_python("sh")
+    assert Path(py).is_absolute()

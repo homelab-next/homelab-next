@@ -235,7 +235,9 @@ def probe_python(py: str) -> dict | None:
 def resolve_python(requested: str, root: Path = ROOT) -> tuple[str, str | None]:
     """The interpreter to use: PY / --py, else the checkout's own ``.venv-ci``; and why it fails."""
     py = requested or str(root / VENV_DIR / "bin" / "python")
-    if not Path(py).is_file() and not shutil.which(py):
+    if os.sep not in py:  # a bare name: the jobs' PATH is rebuilt from its folder, so it needs one
+        py = shutil.which(py) or py
+    if not Path(py).is_file():
         return py, f"{py} does not exist"
     return py, venv_problem(probe_python(py), root)
 
@@ -438,7 +440,8 @@ def mask_script(dirs: list[str], parents: list[str], shims: Path | None, bindir:
     lines = [f"mount -t tmpfs -o mode=000 none {shlex.quote(d)} && " for d in dirs]
     lines += [f"mount -t tmpfs -o mode=755 none {shlex.quote(d)} && " for d in parents]
     if shims is not None:
-        layers = shlex.quote(f"lowerdir={shims}:{bindir}")
+        # bindir on top: the merged folder keeps its owner and mode (the stand-ins are only names it lacks)
+        layers = shlex.quote(f"lowerdir={bindir}:{shims}")
         lines.append(f"mount -t overlay -o {layers} overlay {shlex.quote(bindir)} && ")
     return "".join(lines)
 
@@ -639,6 +642,9 @@ def main(argv: list[str] | None = None) -> int:
         print(problem or f"ok: {py}")
         return 1 if problem else 0
     if args.run_one:
+        if not Path(py).is_file():
+            print(f"{NO_VENV} ({problem})")
+            return EXIT["FAIL"]
         # not held to the editable install: PYTHONPATH names this checkout, so a shared venv serves a worktree
         workdir = ROOT / "build" / "ci-local"
         workdir.mkdir(parents=True, exist_ok=True)
