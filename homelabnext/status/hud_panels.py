@@ -76,8 +76,10 @@ def missing(ctx: Ctx, s: Mapping[str, Any]) -> str:
 def source_fact(ctx: Ctx, s: Mapping[str, Any], readings: int) -> tuple[str, str]:
     """``(tag, sentence)``: how one source stands, as a fact."""
     last, error = str(s.get("last_ok") or ""), str(s.get("error") or "").strip()
-    if not last:
+    if H.never_read(s):
         return not_connected_html(), f"Not connected yet: {missing(ctx, s)}."
+    if not last:
+        return state_html("fail"), f"No answer yet, every try has failed: {_error_text(error)}."
     if s["state"] == "stale":
         why = f" The last try said: {_error_text(error)}." if error else ""
         return (
@@ -111,7 +113,7 @@ def gaps(site: HudSite, ctx: Ctx, doc: Mapping[str, Any]) -> list[Gap]:
             f"{H.LIST}?source={H._q(s['id'])}",
         )
         for s in ctx.sources
-        if not s.get("last_ok")
+        if H.never_read(s)
     ]  # fmt: skip
     menu = site._menu(doc)
 
@@ -146,7 +148,12 @@ def _reasons(ctx: Ctx, bad: Sequence[Reading]) -> str:
         if names.count(r.name) > 1:
             name += f" [{esc(ctx.source_title(r.source))}]"
         more = f": {esc(r.sentence)}" if W.adds(r) else ""
-        return f"<li>{state_html(r.state)} {name}{more}</li>"
+        when = (
+            f'<div class="meta">since {esc(W.stamp_text(ctx.now, r.since))}</div>'
+            if r.since
+            else ""
+        )
+        return f"<li>{state_html(r.state)} {name}{more}{when}</li>"
 
     rest = bad[SHOWN:]
     more = (
@@ -173,7 +180,7 @@ def _lead(ctx: Ctx, g: Group, sources: Sequence[Mapping[str, Any]], bad: int) ->
         parts.append(W.line_of(g.readings[0]))
     elif not parts:
         parts.append(g.sentence.rstrip("."))
-    failing = [s for s in sources if s["state"] == "warn" and s.get("error")]
+    failing = [s for s in sources if s["state"] in ("warn", "fail") and s.get("error")]
     parts += [
         f"The last try to read {ctx.source_title(s['id'])} failed: {_error_text(str(s['error']))}"
         for s in failing
@@ -323,12 +330,16 @@ def drawers(site: HudSite, ctx: Ctx, doc: Mapping[str, Any]) -> dict[str, Drawer
         count: dict[str, int] = {}
         for r in ctx.obs:
             count[r["source"]] = count.get(r["source"], 0) + 1
+        shown = {s["id"] for s in p["sources"]}
         rows = sorted(
-            p["sources"], key=lambda s: (_ORDER[s["state"]], ctx.source_title(s["id"]).lower())
+            (s for s in ctx.sources if s["id"] in shown),
+            key=lambda s: (_ORDER[s["state"]], ctx.source_title(s["id"]).lower()),
         )
-        never = sum(1 for s in rows if not s.get("last_ok"))
+        never = sum(1 for s in rows if H.never_read(s))
         quiet = sum(1 for s in rows if s["state"] == "stale")
-        lead = f"The hub reads {len(rows)} sources: {len(rows) - never - quiet} answer"
+        down = sum(1 for s in rows if s["state"] == "fail")
+        lead = f"The hub reads {len(rows)} sources: {len(rows) - never - quiet - down} answer"
+        lead += f", {down} do not answer" if down else ""
         lead += f", {quiet} went quiet" if quiet else ""
         lead += f", {never} not connected yet" if never else ""
         return f'<p class="lead">{esc(lead)}.</p>' + "".join(

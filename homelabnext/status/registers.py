@@ -1819,7 +1819,7 @@ def _criterion_title(d: Mapping[str, Any]) -> str:
         return title
     text = " ".join(html.unescape(_ALLOWED_TAG.sub("", _t(d.get("statement"), 400))).split())
     text = text.replace("`", "")
-    first = re.split(r"(?<=[a-z0-9)])[.:] ", text, maxsplit=1)[0].rstrip(".")
+    first = re.split(r"(?<!e\.g)(?<!i\.e)(?<=[a-z0-9)])[.:] ", text, maxsplit=1)[0].rstrip(".")
     return first if len(first) <= 120 else first[:117].rsplit(" ", 1)[0] + "..."
 
 

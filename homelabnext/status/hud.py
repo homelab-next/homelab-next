@@ -35,7 +35,7 @@ import hashlib
 import re
 import urllib.parse
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import hud_words as W
@@ -109,13 +109,9 @@ class Group:
     href: str  # never empty
     readings: tuple[Reading, ...] = ()
     feed: str = ""  # what would feed it, said on its list page when it is not mapped
-    silent: tuple[tuple[str, str], ...] = ()  # (source id, last read) of each unreadable source
-    answered: bool = False  # a source it selects was read at least once
-
-    @property
-    def connected(self) -> bool:
-        """Whether anything feeds it: it is mapped, and not only to sources never read."""
-        return self.mapped and (self.answered or bool(self.readings))
+    #: (source id, last read) of each unreadable source; "" and None as in W.silence_words
+    silent: tuple[tuple[str, str | None], ...] = ()
+    connected: bool = False  # a selected source was tried and is not :func:`never_read`
 
     @property
     def tag(self) -> str:
@@ -145,6 +141,17 @@ def item_id(kind: str, key: str) -> str:
     return hashlib.sha256(f"{kind}\n{key}".encode()).hexdigest()[:16]
 
 
+def never_read(s: Mapping[str, Any]) -> bool:
+    """Whether a source is not connected: no try ever succeeded.  A liveness probe (``on_error:
+    fail``) whose tries fail IS connected: that it cannot be reached is its reading."""
+    return not s.get("last_ok") and not (s.get("on_error") == "fail" and s.get("error"))
+
+
+def last_read(s: Mapping[str, Any]) -> str | None:
+    """When a source was last read, ``""`` when never, None for a probe that never answered."""
+    return str(s.get("last_ok") or "") or ("" if never_read(s) else None)
+
+
 @dataclass
 class Ctx:
     """Everything a build reads, made once per request."""
@@ -164,6 +171,11 @@ class Ctx:
     _normals: dict[str, tuple[float, float]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # the hub calls a source without one good read "unknown"; a probe that only ever failed is
+        # a failure, not a thing to connect
+        self.sources = [
+            s if s.get("last_ok") or never_read(s) else {**s, "state": "fail"} for s in self.sources
+        ]
         by_src = {s["id"]: s for s in self.sources}
         limits = self.limits
         criteria = self.names.criteria()
@@ -172,15 +184,19 @@ class Ctx:
             if sid not in limits:
                 limits[sid] = W.limit_of(self.specs.get(sid), self.units)
             r = W.reading(
-                {**row, "summary": self.names.text(str(row.get("summary") or ""))},
+                row,
                 self.specs.get(sid),
                 limits[sid],
                 by_src.get(sid),
                 now=self.now,
                 label=self.names.label(str(row.get("item", "")), criteria),
                 means=str(self.source_words(sid).get("means") or ""),
+                title=str(self.source_words(sid).get("title") or ""),
             )
-            self.readings[r.key] = r
+            text = self.names.text  # after the words are chosen: they compare item and summary
+            self.readings[r.key] = replace(
+                r, name=text(r.name), sentence=text(r.sentence), short=text(r.short)
+            )
 
     def source_words(self, sid: str) -> Mapping[str, Any]:
         return (self.words.get("sources") or {}).get(sid) or {}
@@ -270,10 +286,13 @@ def make_group(
         return Group(gid, title, False, "unknown", sentence, short, href, feed=needs or feed)
     rows, silent, srcs = pick(select, ctx.obs, ctx.sources)
     readings = tuple(ctx.of(r) for r in rows)
-    quiet = tuple((s["id"], str(s.get("last_ok") or "")) for s in silent)
-    # an answer with nothing in it is good news only where the lab's words say what it means
+    quiet = tuple((s["id"], last_read(s)) for s in silent)
+    # an answer with nothing in it is good news only where the lab's words say what it means, and
+    # only when the answer itself is empty: a filter that matches none of its readings says nothing
     empties = [str(ctx.source_words(s["id"]).get("empty") or "") for s in srcs]
-    empty = " ".join(dict.fromkeys(empties)) if empties and all(empties) else ""
+    ids = {s["id"] for s in srcs}
+    listed = any(r.get("source") in ids for r in ctx.obs)
+    empty = " ".join(dict.fromkeys(empties)) if all(empties) and srcs and not listed else ""
     sentence, short = W.group_words(
         readings,
         [(ctx.source_title(sid), last) for sid, last in quiet],
@@ -286,8 +305,8 @@ def make_group(
     state = W.worst_state([r.state for r in readings] + [s["state"] for s in silent])
     if empty and not rows and not silent and all(s["state"] == "ok" for s in srcs):
         state = "ok"
-    read = any(s.get("last_ok") for s in srcs)
-    return Group(gid, title, True, state, sentence, short, href, readings, feed, quiet, read)
+    connected = bool(readings) or any(not never_read(s) for s in srcs)
+    return Group(gid, title, True, state, sentence, short, href, readings, feed, quiet, connected)
 
 
 def module_words(ctx: Ctx, module: str) -> tuple[str, str]:
@@ -319,6 +338,8 @@ def _one_source(ctx: Ctx, sid: str, s: Mapping[str, Any], n: int) -> Item:
     name = ctx.source_title(sid)
     if last:
         head = f"No fresh data from {name} since {W.stamp_text(ctx.now, last)}"
+    elif not never_read(s):
+        head = f"No answer yet from {name}, every try has failed"
     else:
         head = f"{name} is not connected yet"
         why = str(ctx.source_words(sid).get("needs") or why).rstrip(".")
@@ -388,8 +409,8 @@ def items(ctx: Ctx) -> list[Item]:
     for row in ctx.obs:
         if row.get("source") in silent:
             folded[row["source"]] += 1
-    never = {sid: s for sid, s in silent.items() if not s.get("last_ok")}
-    went = {sid: s for sid, s in silent.items() if s.get("last_ok")}
+    never = {sid: s for sid, s in silent.items() if never_read(s)}
+    went = {sid: s for sid, s in silent.items() if not never_read(s)}
     for kind, pool in (("never", never), ("went", went)):
         if len(pool) > 1:
             out.append(_folded_sources(ctx, kind, pool, folded))
@@ -977,6 +998,8 @@ class HudSite:
             said = (
                 f"no fresh data since {W.stamp_text(ctx.now, last)}"
                 if last
+                else "no answer yet, every try has failed"
+                if last is None
                 else "not connected yet" + (f": {needs}" if needs else "")
             )
             out.append(

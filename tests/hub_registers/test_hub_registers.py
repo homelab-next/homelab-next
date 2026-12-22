@@ -453,14 +453,14 @@ def test_a_criterion_is_called_by_its_title_else_by_its_first_sentence(regs):
     crit = {c["id"]: c for c in doc["criteria"]}
     crit["A-01"]["title"] = "Backups are <fresh>"
     crit["A-02"]["statement"] = (
-        "Every <code>copy</code> of node-a.example is under 2.5 h old. Because it matters."
+        "Every <code>copy</code> (e.g. of node-a.example) is under 2.5 h old. Because it matters."
     )
     crit["A-03"]["statement"] = "word " * 60
     _dump(regs / "invariants.yml", doc)
     site = _site(regs)
     titles = site.criterion_titles()
     assert titles["A-01"] == "Backups are <fresh>"
-    assert titles["A-02"] == "Every copy of node-a.example is under 2.5 h old"
+    assert titles["A-02"] == "Every copy (e.g. of node-a.example) is under 2.5 h old"
     assert titles["A-03"].endswith("...") and len(titles["A-03"]) <= 120
     html = _get(site, "/invariants")
     assert "Backups are &lt;fresh&gt;</b>" in html and "<fresh>" not in html

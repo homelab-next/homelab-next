@@ -247,6 +247,8 @@ _DIGEST = re.compile(r"@[0-9a-f]{8}$")
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _VERDICT = re.compile(r"^(?:pass|fail|error)(?: at \S+)?: ")
 _EXIT = re.compile(r"^\[exit \d+\] ")
+#: the alert mapper's own "(since <time>)": the time the alert began, better than the hub's
+_BEGAN = re.compile(r" \(since (\d{4}-\d\d-\d\dT[0-9:.]+Z)\)$")
 _SEVERITY = re.compile(r"^(?:info|none|no severity|warning|critical|error|page): ")
 
 
@@ -275,8 +277,11 @@ def alert_name(item: str) -> str:
     return f"{words} ({where})" if where else words
 
 
-def name_of(row: Mapping[str, Any], spec: SourceSpec | None, label: str | None = None) -> str:
-    """What the reading is, in plain words (W5).  ``label``: a plain name for the item."""
+def name_of(
+    row: Mapping[str, Any], spec: SourceSpec | None, label: str | None = None, title: str = ""
+) -> str:
+    """What the reading is, in plain words (W5).  ``label``: a plain name for the item;
+    ``title``: the source's title in the lab's words, for a kind with no phrase of its own."""
     builtin = spec.mapping.get("builtin") if spec is not None else None
     item = str(row.get("item", ""))
     if label and builtin in _LABELLED:
@@ -287,7 +292,7 @@ def name_of(row: Mapping[str, Any], spec: SourceSpec | None, label: str | None =
         return alert_name(label or item)
     if titled := _titled(row):
         return titled
-    return f"{row.get('module', '')} / {label or item}"
+    return f"{title}: {label or item}" if title else f"{row.get('module', '')} / {label or item}"
 
 
 def plain_reason(summary: str, item: str) -> str:
@@ -360,13 +365,17 @@ def reading(
     now: float,
     label: str | None = None,
     means: str = "",
+    title: str = "",
 ) -> Reading:
     """The words for one observation row.  ``label``: a plain name for its item; ``means``: what a
-    reading of this source says, for a source whose own text is only a title."""
+    reading of this source says, for a source whose own text is only a title; ``title``: the
+    source's title in the lab's words."""
     state = clean_state(row.get("state"))
     when = since(row)
-    name = name_of(row, spec, label)
+    name = name_of(row, spec, label, title)
     summary = plain_reason(str(row.get("summary") or ""), str(row.get("item", "")))
+    if m := _BEGAN.search(summary):
+        when, summary = m.group(1), summary[: m.start()]
     if _titled(row):
         summary = means
     silent = state in ("stale", "unknown")
@@ -435,12 +444,17 @@ def names_text(names: Sequence[str], cap: int = 4) -> str:
     return shown + (f" and {len(names) - cap} more" if len(names) > cap else "")
 
 
-def silence_words(silent: Sequence[tuple[str, str]], now: float) -> list[str]:
-    """What the hub cannot read, as facts: which sources stopped and since when, and which were
-    never connected.  ``silent``: ``(name, last_ok or "")``."""
+def silence_words(silent: Sequence[tuple[str, str | None]], now: float) -> list[str]:
+    """What the hub cannot read, as facts: which sources have never answered, which stopped and
+    since when, and which were never connected.  ``silent``: ``(name, last read)``, where the last
+    read is ``""`` for a source never connected and None for a probe that has failed since the
+    first try (:func:`homelabnext.status.hud.never_read`)."""
     went = sorted((last, name) for name, last in silent if last)
-    never = [name for name, last in silent if not last]
+    never = [name for name, last in silent if last == ""]
+    mute = [name for name, last in silent if last is None]
     out = []
+    if mute:
+        out.append(f"No answer yet from {names_text(mute)}: every try has failed")
     if len(went) == 1:
         out.append(f"No fresh data from {went[0][1]} since {stamp_text(now, went[0][0])}")
     elif went:
@@ -455,7 +469,7 @@ def silence_words(silent: Sequence[tuple[str, str]], now: float) -> list[str]:
 
 def group_words(
     readings: Sequence[Reading],
-    silent: Sequence[tuple[str, str]],
+    silent: Sequence[tuple[str, str | None]],
     *,
     n_sources: int,
     noun: str,
@@ -464,7 +478,8 @@ def group_words(
     empty: str = "",
 ) -> tuple[str, str]:
     """``(sentence, short)`` for a mapped group.  ``readings``: those of sources the hub can read;
-    ``silent``: ``(source's name, last_ok or "")`` of every selected source it cannot read.
+    ``silent``: ``(source's name, last read)`` of every selected source it cannot read, as in
+    :func:`silence_words`.
     ``empty``: what an answer with no readings means, when the lab's words say it."""
     tail = "".join(f"; {m}: {NO_SOURCE}" for m in missing)
     bad = [r for r in readings if r.state != "ok"]
@@ -475,7 +490,7 @@ def group_words(
             parts.append(f"{len(bad)} of {n} {noun} need attention")
         elif n:
             parts.append(f"The other {n} {noun} are OK" if n > 1 else "The other reading is OK")
-        never = sum(1 for _, last in silent if not last)
+        never = sum(1 for _, last in silent if last == "")
         if never == n_sources:
             short = NO_SOURCE
         elif never == len(silent):

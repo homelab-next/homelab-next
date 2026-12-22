@@ -199,6 +199,50 @@ def test_a_source_that_fails_now_says_what_the_last_try_said(lab):
     assert "no answer in 5 s" in said and "Last good reading" in said
 
 
+def test_a_probe_that_never_answered_is_a_failure_and_not_a_thing_to_connect(lab):
+    """``on_error: fail``: that it cannot be reached is the reading, also on the very first try."""
+    lab.rec("orchestrator-queues", error="ConnectionError: refused")
+    ctx = lab.ctx()
+    group = H.make_group(ctx, "q", "Q", {"sources": ["orchestrator-queues"]}, "/x")
+    assert (group.state, group.connected) == ("fail", True)
+    assert "■ ACT" in group.tag and "No answer yet from orchestrator-queues" in group.sentence
+    assert _fact(lab, "orchestrator-queues") == (
+        "■ ACT", "No answer yet, every try has failed: refused."
+    )  # fmt: skip
+    body = page(lab)
+    live, gone = view(body, "modules").split('<h3 id="not-connected">')
+    assert "refused" in live and "1 need you now" in live and "rchestrator queues" not in gone
+    assert "Needs attention (1)" in view(body, "overview")
+    assert "1 do not answer" in view(body, "sources")
+    one = next(i for i in H.items(ctx) if i.key == "orchestrator-queues/_source")
+    assert (one.lane, one.state) == ("now", "fail") and "not connected" not in one.sentence
+    # without on_error: fail the hub cannot tell a dead source from one nobody ever delivered
+    lab.rec("dataflow-status", error="ConnectionError: refused")
+    assert _fact(lab, "dataflow-status")[0] == "○ NOT CONNECTED"
+
+
+def test_a_filter_that_matches_nothing_never_borrows_the_good_news_of_an_empty_answer(lab):
+    lab.rec("metrics-alerts", d("DiskFull:db1", "fail", "full"))
+    select = {"sources": ["metrics-alerts"], "item_prefix": ["NodeDown"]}
+    group = H.make_group(lab.ctx(), "a", "A", select, "/x")
+    assert group.state == "unknown" and "No alarm" not in group.sentence
+    lab.rec("metrics-alerts")  # now the answer itself is empty
+    group = H.make_group(lab.ctx(), "a", "A", select, "/x")
+    assert (group.state, group.sentence) == ("ok", "No alarm is firing.")
+
+
+def test_a_red_line_says_since_when_and_prefers_the_alerts_own_time(lab):
+    lab.rec("invariants", d("X-01", "fail", "too old"))
+    began = lab.clock()
+    lab.rec(
+        "metrics-alerts", d("DiskFull:db1", "fail", "critical: full (since 2026-01-01T02:03:04Z)")
+    )
+    lab.clock.advance(120)
+    part = view(page(lab), "modules")
+    assert f"since {W.stamp_text(lab.clock(), iso(began))}" in part and "(2m ago)" in part
+    assert "since 2026-01-01 02:03Z (" in part and "2026-01-01T02:03:04Z" not in part
+
+
 def test_the_sources_panel_is_a_worded_list_with_no_table(lab):
     part = view(page(_filled(lab)), "sources")
     assert "<table" not in part and "Alarms firing now" in part
@@ -260,6 +304,22 @@ def test_names_replace_only_what_they_know():
     assert Names(criteria=broken).criteria() == {}
 
 
+def test_serve_hands_the_page_the_names_of_the_registry_and_the_register(tmp_path):
+    from homelabnext.status import cli
+    from homelabnext.status.registers import RegistersSite
+
+    registry = load(REGISTRY)
+    host = next(iter(registry.hosts.values()))
+    (tmp_path / "invariants.yml").write_text(
+        "criteria:\n- {id: X-01, title: Backups are fresh, statement: s, evidence: manual}\n"
+    )
+    names = cli._names(registry, None, RegistersSite(tmp_path, clock=lambda: 0.0))
+    crit = names.criteria()
+    assert names.label("X-01", crit) == "Backups are fresh"
+    assert names.label(f"{host.address}:9100", crit) == host.name
+    assert cli._names(registry, None, None).criteria() == {}
+
+
 def test_guest_names_leave_out_a_number_two_guests_share(tmp_path, monkeypatch):
     class G:
         def __init__(self, name, vmid):
@@ -273,6 +333,16 @@ def test_guest_names_leave_out_a_number_two_guests_share(tmp_path, monkeypatch):
     assert guest_names(None) == {}
     monkeypatch.undo()
     assert guest_names(tmp_path / "missing") == {}
+
+
+def test_an_item_that_is_its_own_text_as_an_id_is_shown_as_the_text(lab):
+    lab.site.names = Names(hosts={f"{NET}.10": "node-a"})
+    text = f"Two devices use the address {NET}.10, check both."
+    item = re.sub(r"[^A-Za-z0-9._:/@-]+", "-", text)
+    lab.rec("metrics-targets", d(item, "fail", text))
+    part = view(page(lab), "modules")
+    assert "<b>Two devices use the address node-a, check both.</b>" in part
+    assert "Two-devices-use" not in part
 
 
 def test_a_guest_a_host_and_a_criterion_are_named_on_the_page(lab):
