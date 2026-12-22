@@ -1088,3 +1088,56 @@ def test_the_arg_specs_cover_every_default():
         for name, opt in spec[hook]["options"].items():
             if name in DEFAULTS and not isinstance(DEFAULTS[name], dict):
                 assert opt.get("default") == copy.deepcopy(DEFAULTS[name]), (hook, name)
+
+
+# compose_app's dump timer knows PostgreSQL and MariaDB only: the module's own file job runs mongodump first (LL-722)
+def _nightly_dump(tmp_path: Path, mongodump: str) -> tuple[subprocess.CompletedProcess, Path]:
+    """The job's pre_exec script as the dump timer runs it, against a fake mongodump in a folder standing for /export."""
+    spec = yaml.safe_load((ROLE_DIR / "tasks" / "app.yml").read_text())
+    facts = next(
+        t["ansible.builtin.set_fact"]
+        for t in spec
+        if f"{ID}_app" in t.get("ansible.builtin.set_fact", {})
+    )
+    (job,) = facts[f"{ID}_app"]["compose_app_export_files"]
+    assert job["kind"] == "tree" and job["path"].endswith("/export/nightly")
+    assert job["pre_exec"]["service"] == "mongo" and job["pre_exec"]["argv"][:2] == ["sh", "-c"]
+    out = tmp_path / "export" / "nightly"
+    out.mkdir(parents=True, exist_ok=True)
+    script = job["pre_exec"]["argv"][2].replace(
+        f"{{{{ {ID}_c_export }}}}", str(tmp_path / "export")
+    )
+    script = script.replace("/tmp/nightly.cfg", str(tmp_path / "nightly.cfg"))
+    assert "{{" not in script
+    tool = tmp_path / "bin" / "mongodump"  # a shell script: rolerun's fake() writes Python
+    tool.parent.mkdir(exist_ok=True)
+    tool.write_text(
+        '#!/bin/sh\nfor a in "$@"; do case $a in --archive=*) f=${a#--archive=};; esac; done\n'
+        + mongodump
+    )
+    tool.chmod(0o755)
+    env = {
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "MONGO_INITDB_ROOT_PASSWORD": "example-value",
+    }
+    return subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True), out
+
+
+def test_the_nightly_dump_replaces_the_archive_only_with_a_complete_one(tmp_path):
+    result, out = _nightly_dump(tmp_path, 'head -c 2048 /dev/zero > "$f"\n')
+    assert result.returncode == 0, result.stderr
+    assert (out / ARCHIVE).stat().st_size == 2048
+    for broken in ('head -c 4096 /dev/zero > "$f"; exit 1\n', 'echo short > "$f"\n'):
+        result, out = _nightly_dump(tmp_path, broken)
+        assert result.returncode != 0
+        assert (out / ARCHIVE).stat().st_size == 2048  # the last good one is untouched
+        assert sorted(p.name for p in out.iterdir()) == [ARCHIVE]
+    assert not (tmp_path / "nightly.cfg").exists()  # the password file never outlives the run
+
+
+def test_the_export_folder_lets_the_database_user_reach_its_own_folders():
+    """The dumps are written by mongo's container user, without capabilities: a root-only export/ hides its folders from it."""
+    tasks = yaml.safe_load((ROLE_DIR / "tasks" / "dirs.yml").read_text())
+    rows = {r["path"]: r for r in tasks[0]["loop"]}
+    top = rows[f"{{{{ {ID}_data_root }}}}/export"]
+    assert (top["group"], top["mode"]) == (f"{{{{ {ID}_mongo_gid | int }}}}", "0710")

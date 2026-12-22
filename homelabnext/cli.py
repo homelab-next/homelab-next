@@ -270,7 +270,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.events.cli").main(a),
     ),
     "status": (
-        "the read-only status hub: sources (the menu)|catalog|views|collect|render|serve|ingest|probe-tls",
+        "the read-only status hub: sources (the menu)|catalog|views|collect|render|serve|ingest|probe-tls|"
+        "rfi-feed",
         lambda a: importlib.import_module("homelabnext.status.cli").main(a),
     ),
     "publishing": (
@@ -421,7 +422,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "scan: check a prompt on stdin before it leaves for a cloud model; JSON record out; "
         "exit 0 allowed, 3 refused (secrets, deny-list terms, private addresses, raw logs); "
         "exec -- <client> <args>: the guard in front of a cloud client (checks stdin, then "
-        "starts the client with the same bytes)",
+        "starts the client with the same bytes); observe: record-only door for a caller that "
+        "starts its own client (always exit 0, never refuses)",
         lambda a: importlib.import_module("homelabnext.prompt_egress_cli").main(a),
     ),
     "retro": (

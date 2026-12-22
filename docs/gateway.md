@@ -184,9 +184,12 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   `ceil(body bytes / 3)` (more tokens than the usage estimate counts, on purpose) plus the request's
   `max_completion_tokens` or `max_tokens`. When no deployment of the role is large enough, the ones
   with the largest window are still tried, so the caller gets the upstream's own refusal. A
-  deployment that declares nothing is never passed over. A passed-over deployment is tried after all
-  the others of its role when none of them could be sent the request, or when the request fits it at
-  4 bytes a token. Embedding requests are never judged: a window bounds each input, not the batch.
+  deployment that declares nothing is never passed over. Embedding requests are never judged: a
+  window bounds each input, not the batch. A role's deployments are tried in this order, before any
+  fallback role: (1) those the request fits that are not resting; (2) those it fits that are resting
+  (below); (3) passed-over ones it fits at 4 bytes a token, the resting ones after the others;
+  (4) the other passed-over ones, largest window first, only while nothing of the role was sent the
+  request. A deployment that is both resting and passed over counts as passed over.
 - **Decision roles (`kind: decision`).** A decision model (llama.cpp serving a decision model, the
   lab's fast classifier) refuses `/v1/chat/completions` (501) and answers
   `POST /v1/systemone {"model", "state", "questions": {"<id>": {"type": "noul", "instructions": "..."}}}`
@@ -253,8 +256,9 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   event) and no `[DONE]`. The usage record has `status` 502, `error_code` `upstream_stream_broken`
   and the reason in `upstream_error`, although the caller's HTTP status was already 200.
 - **A deployment that gives an empty stream (failed before content) rests for 2 minutes**: it is
-  tried only after the role's other deployments (still before any fallback role), so the next
-  requests do not pay for the same failed try, and it is still asked when nothing else answers.
+  tried only after the role's other deployments that the request fits (still before any fallback role), so the next
+  requests do not pay for the same failed try, and it is still asked when nothing else answers, unless the request is far too large for it (the
+  order above).
   The rest ends by time; the first empty stream after it rests it again.
   `hnx_gateway_upstream_empty_streams_total`, `hnx_gateway_upstream_broken_streams_total` and
   `hnx_gateway_deployment_resting` (all by role and deployment) show it, and the log has
@@ -320,6 +324,11 @@ usage record apply, and the usage record is a `chat` call under the caller's key
   server-side tools and other block types are refused with 400 `unsupported_parameter`. `metadata`,
   `top_k`, `thinking`, `cache_control` and `service_tier` are ignored. A tool's `input_schema` is exempt
   from the URL-part scan as a chat tool's `parameters` are.
+  A message of role `system` in the middle of the conversation (some clients send one for a model
+  they do not know) is passed on as a `system` message at the same place, text blocks only. The
+  backend's chat template must allow that; one that takes a system message only at the start answers
+  4xx, and such a client has to be told not to send it. On an `anthropic` deployment its text joins
+  the top-level `system`.
 - **Reply.** A `message` with `content` blocks (`text`, `tool_use`), `stop_reason` (`stop` is
   `end_turn`, `length` `max_tokens`, `tool_calls` `tool_use`, `content_filter` `refusal`) and `usage`
   (`input_tokens`, `output_tokens`, `cache_read_input_tokens` when reported; estimated from the request's

@@ -849,6 +849,7 @@ def test_the_helper_scripts_are_carried_and_run_by_hardened_timers():
         "cleanup-downloads.py",
         "qbittorrent-ban-reset.py",
         "qbittorrent-excluded-file-names.txt",
+        "qbittorrent-settings.py",
         "rename_cleanup.py",
         "stalled-torrent-repair.py",
     ]
@@ -932,6 +933,10 @@ def test_the_helper_env_file_holds_the_client_password_0600_and_nothing_else_sec
     ban_timer = (units / "hnx-media-automation-qbittorrent-ban-reset.timer").read_text()
     assert "OnCalendar=*-*-* 12:00:00 UTC" in ban_timer and "RandomizedDelaySec=300" in ban_timer
     assert str(lib) not in stalled.split("ReadWritePaths=")[1].split("\n")[0]
+    assert f"COMPLETED_ROOT={lib}/downloads/qbittorrent/completed\n" in stalled
+    assert f"LIDARR_URL=http://{GUEST}:8686\n" in stalled
+    assert "STALLED_QUEUE_MAX_REMOVALS=10\n" in stalled
+    assert "STALLED_TORRENT_DRY_RUN=0\n" in stalled
     for u in (svc, rename, stalled):
         for d in (
             "CapabilityBoundingSet=\n", "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX",
@@ -942,3 +947,115 @@ def test_the_helper_env_file_holds_the_client_password_0600_and_nothing_else_sec
             assert d in u, d
     log = calls.read_text()
     assert "daemon-reload" in log and log.count("enable --now") == 4
+
+
+# ----------------------------------------------------------------------------- torrent client settings
+
+# the client's own file: a password line that must never be shown or changed, a key of the same
+# name in another section, and the hand-set total cap the declared values replace
+WEB_LINE = "WebUI" + chr(92) + "Password_" + "PBKDF2"
+CONF = """[AutoRun]
+enabled=false
+
+[BitTorrent]
+ExcludedFileNamesEnabled=true
+Session\\GlobalDLSpeedLimit=512
+Session\\Port=51000
+
+[Preferences]
+Session\\GlobalDLSpeedLimit=7
+@WEB@=HASHLINE
+""".replace("@WEB@", WEB_LINE)
+LIMITS = {"download_limit_kib": 0, "upload_limit_kib": 50, "queueing_enabled": False,
+          "max_active_downloads": -1}  # fmt: skip
+
+
+def _conf(tmp_path: Path, text: str = CONF) -> Path:
+    conf = tmp_path / "data" / "config" / "qbittorrent" / "qBittorrent" / "qBittorrent.conf"
+    conf.parent.mkdir(parents=True, exist_ok=True)
+    conf.write_text(text)
+    conf.chmod(0o640)
+    return conf
+
+
+def _settings(tmp_path, **kw):
+    v = mv(tmp_path, media_automation_qbittorrent_settings=kw.pop("settings", LIMITS), **kw)
+    v["media_automation_app"] = {"compose_app_name": "media-automation"}
+    env = _env(tmp_path)
+    return run_role(tmp_path, ROLE, "qbittorrent-settings", v, env=env, verbose=True)
+
+
+def _docker_calls(tmp_path: Path) -> list[str]:
+    log = tmp_path / "docker.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def test_the_declared_torrent_settings_are_applied_with_the_client_stopped_then_left_alone(
+    tmp_path,
+):
+    conf = _conf(tmp_path)
+    r = _settings(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "HASHLINE" not in r.stdout + r.stderr
+    new, old = conf.read_text().split("\n"), CONF.split("\n")
+    added = {
+        "Session\\GlobalDLSpeedLimit=0",  # replaces the 512 of [BitTorrent]
+        "Session\\GlobalUPSpeedLimit=50",
+        "Session\\QueueingSystemEnabled=false",
+        "Session\\MaxActiveDownloads=-1",
+    }
+    assert sorted(new) == sorted(
+        [x for x in old if x != "Session\\GlobalDLSpeedLimit=512"] + list(added)
+    )
+    bittorrent = new[new.index("[BitTorrent]") : new.index("[Preferences]")]
+    assert added <= set(bittorrent)  # never the other section
+    assert oct(conf.stat().st_mode & 0o777) == "0o640" and conf.stat().st_uid == os.getuid()
+    calls = _docker_calls(tmp_path)
+    assert [c.split()[0] for c in calls] == ["stop", "start"], calls
+    assert all("media-automation-qbittorrent-1" in c for c in calls)
+    again = _settings(tmp_path)
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+    assert _docker_calls(tmp_path) == calls  # no second restart
+
+
+def test_a_key_that_is_not_declared_is_not_touched(tmp_path):
+    conf = _conf(tmp_path)
+    r = _settings(tmp_path, settings={"upload_limit_kib": 50})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Session\\GlobalDLSpeedLimit=512\n" in conf.read_text()
+
+
+def test_no_settings_file_yet_stops_nothing(tmp_path):
+    r = _settings(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "no settings file yet" in r.stdout and not _docker_calls(tmp_path)
+
+
+def test_a_settings_file_that_is_a_link_is_refused(tmp_path):
+    conf = _conf(tmp_path)
+    other = tmp_path / "other"
+    other.write_text(CONF)
+    conf.unlink()
+    conf.symlink_to(other)
+    r = _settings(tmp_path)
+    assert r.returncode != 0 and other.read_text() == CONF and not _docker_calls(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "bad", [{"nonsense": 1}, {"upload_limit_kib": -1}, {"queueing_enabled": "0 --apply"}]
+)
+def test_a_bad_torrent_setting_is_refused_before_the_client_is_stopped(tmp_path, bad):
+    conf = _conf(tmp_path)
+    r = _settings(tmp_path, settings=bad)
+    assert r.returncode != 0 and conf.read_text() == CONF and not _docker_calls(tmp_path)
+
+
+def test_an_unknown_torrent_setting_is_refused_by_validation(tmp_path):
+    r = run_role(
+        tmp_path,
+        ROLE,
+        "validate",
+        mv(tmp_path, media_automation_qbittorrent_settings={"download_limit": 1}),
+        env=SECRETS,
+    )
+    assert r.returncode != 0

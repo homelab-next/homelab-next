@@ -98,6 +98,12 @@ lost checkpoint, the same events under another batch name).
 * A run in which every row was refused exits 1 (a pipeline shipping unlabelled events is not a green
   unit over an empty table).
 * A store that cannot read one object fails that object only.
+* A LIST that times out, loses the connection or is answered 5xx is retried after 2, 5, 10, 20, 30 and 30 s,
+  for as long as the run's lost time stays under 180 s (with the client's 15 s timeout: six attempts, about
+  two and a half minutes). The object store can stall for that long in its daily pass at 00:00 UTC, or
+  while something scans its tables (`garage stats` on a running server, LL-769). A permission
+  or missing-bucket answer is not retried, and neither is anything that writes. Each retry is one
+  journal line; the run record carries `list_retries` and `list_lost_s`.
 * Timers are on the calendar (`*-*-* *:0/10:00 UTC`), never an interval (LL-041).
 
 ## Throughput and per-run safety (ADR-0053)
@@ -194,6 +200,8 @@ per file. The unit runs as root with an EMPTY capability set (no DAC override: i
 | `hnx_lake_writer_oldest_pending_age_seconds{table}` | age of the oldest staged batch, from the write hour in its key (at most an hour over, never under); absent when nothing waits |
 | `hnx_lake_writer_oldest_pending_limit_seconds{table}` | that table's bound: `lake_writer_max_oldest_age_s` (default 21600, 6 h) or its entry in `lake_writer_max_oldest_age_overrides` |
 | `hnx_lake_writer_pending_objects{table}`, `..._unparsed_objects{table}` | staged objects, and those whose key carries no write hour (their age cannot be judged: a finding when a bound is set) |
+| `hnx_lake_writer_list_retries_total{table}`, `..._list_lost_seconds_total{table}` | counters like the row ones: the writer's LIST retries and the seconds they cost; a rising rate is a store that stalls more |
+| `hnx_lake_writer_export_list_retries` | LIST retries the last export itself needed |
 | `hnx_lake_table_metadata_ok{table}` | 1: the catalog's current metadata file and the current snapshot's manifest list exist in the object store; 0: one is missing; absent: could not be checked |
 | `hnx_lake_writer_measured{check="lag"|"metadata"}` | 0 when the object store or the catalog did not answer: **could not measure is its own state**, the command exits 1 and the metrics service alerts `LakeHealthExportBlind` |
 | `hnx_lake_writer_rows_committed_total{table}`, `..._rows_rejected_total{table}`, `..._rows_staged_total{table}` | counters, kept in the table's last-run record (`totals`) and carried from run to run: rows committed (written plus already stored), rows dead-lettered, and rows that arrived in staging. Arrivals are counted when the writer sees them as objects (the objects deleted this run plus those pending now, less those pending after the previous run) times the mean rows of the objects it read, so the staged figure is an estimate, and the first run counts no backlog it finds. `LakeWriterCommitSlowerThanStaging` fires when committed plus rejected rows per second stay under 90 % of staged rows per second for 30 minutes (LL-661); it only says so, it changes no batch or dedupe setting and suppresses nothing. A record from before the counters exports none |

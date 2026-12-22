@@ -25,6 +25,7 @@
                          --server-name NAME [--client-cert FILE --client-key FILE]
     hnx status ingest --agents FILE [--registry FILE] [--bind HOST] [--port N] [--publish-to URL]
                       [--allow-remote --allowed-host NAME ...] [--secrets-dir DIR]
+    hnx status rfi-feed --snapshot DIR --out FILE [--prom FILE] [--stale-after SECONDS]
 
 ``--agents`` (``examples/status/agents.yml``) turns on agent activity (stage 1b): ``collect``
 drains the agent-activity sources into the activity store, ``render``/``serve`` add the agent
@@ -147,7 +148,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     sub = ap.add_subparsers(
         dest="cmd",
         required=True,
-        metavar="{sources,catalog,views,collect,render,serve,ingest,probe-tls}",
+        metavar="{sources,catalog,views,collect,render,serve,ingest,probe-tls,rfi-feed}",
     )
 
     def agents_opt(p, *, required=False):
@@ -354,6 +355,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     )
     map_opts(p)
     agents_opt(p)
+    sub.add_parser(
+        "rfi-feed",
+        help="export a vault snapshot's open tasks and approved items as the RFI feed file the "
+        "Kanban page reads (`hnx status rfi-feed --help`)",
+        add_help=False,
+    )
     p = sub.add_parser(
         "probe-tls",
         help="check the hub's TLS listener: refused without a client certificate (the role's "
@@ -423,6 +430,16 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         default=24.0,
         help="keep sent ids this long for de-duplication (at least the bus's duplicate window)",
     )
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if (
+        argv and argv[0] == "rfi-feed"
+    ):  # its own options, no registry: see homelabnext.status.rfi_feed
+        from . import rfi_feed
+
+        try:
+            return rfi_feed.main(argv[1:], clock=clock)
+        except SystemExit as exc:
+            return 2 if exc.code else 0
     try:
         args = ap.parse_args(argv)
     except SystemExit as exc:

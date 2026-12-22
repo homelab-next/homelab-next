@@ -3,8 +3,12 @@
 package gateway
 
 import (
+	"fmt"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // windows declares chat-a's two deployments' context windows (0: none declared).
@@ -104,6 +108,121 @@ func TestPassedOverDeploymentsAreAskedLargestFirst(t *testing.T) {
 	if r.status != 200 || len(f.up1.calls()) != 0 || len(f.up2.calls()) != 1 {
 		t.Fatalf("%d calls %d %d %s", r.status, len(f.up1.calls()), len(f.up2.calls()), r.body)
 	}
+}
+
+// restingFixture is chat-a with one deployment per window, all on the first upstream under their
+// own model names, those named in resting already resting, and no fallback role.
+func restingFixture(t *testing.T, names []string, windows []int, resting []string, edit ...func(d map[string]any)) *fixture {
+	t.Helper()
+	var cfg *Config
+	f := newFixtureOpts(t, func(o *Options) { cfg = o.Config }, func(c map[string]any) {
+		var ds []any
+		first := roleOf(c, "chat-a")["deployments"].([]any)[0].(map[string]any)
+		for i, name := range names {
+			d := map[string]any{}
+			for k, v := range first {
+				d[k] = v
+			}
+			d["id"], d["model"], d["max_context_tokens"] = fmt.Sprintf("chat-a-%d", i+1), name, windows[i]
+			for _, e := range edit {
+				e(d)
+			}
+			ds = append(ds, d)
+		}
+		roleOf(c, "chat-a")["deployments"], roleOf(c, "chat-a")["fallbacks"] = ds, []any{}
+	})
+	for _, d := range cfg.Roles["chat-a"].Deployments {
+		if slices.Contains(resting, d.Model) {
+			d.restUntil.Store(f.clock.Now().Add(time.Hour).UnixNano())
+		}
+	}
+	return f
+}
+
+func modelsAsked(u *upstream) (got []string) {
+	for _, c := range u.calls() {
+		m, _ := c.body["model"].(string)
+		got = append(got, m)
+	}
+	return got
+}
+
+// about 3000 bytes: 1000 tokens at 3 bytes each, 750 at 4
+func between() []any {
+	return []any{"messages", []any{map[string]any{"role": "user", "content": strings.Repeat("word ", 580)}}}
+}
+
+// Fits, then fits but resting, then likely to fit, then likely but resting; the hopeless ones are
+// not asked once the role was sent the request. The list order is the reverse on purpose.
+func TestTheOrderOfRestingAndPassedOverDeployments(t *testing.T) {
+	f := restingFixture(t,
+		[]string{"hopeless", "hopeless-resting", "likely-resting", "likely", "fits-resting", "fits"},
+		[]int{100, 200, 900, 900, 100000, 100000},
+		[]string{"hopeless-resting", "likely-resting", "fits-resting"})
+	f.up1.set(status(503))
+	if r := f.do("POST", "/v1/chat/completions", agentKey, chatBody("chat-a", between()...)); r.status != 502 {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	want := []string{"fits", "fits-resting", "likely", "likely-resting"}
+	if got := modelsAsked(f.up1); !slices.Equal(got, want) {
+		t.Fatalf("asked %v, want %v", got, want)
+	}
+}
+
+// Nothing that fits can take the request (n > 1 has no Anthropic form), so nothing is sent before
+// the hopeless ones: the largest window is asked, resting or not, and only it.
+func TestAHopelessDeploymentThatRestsIsStillAskedByItsWindow(t *testing.T) {
+	f := restingFixture(t, []string{"small", "bigger-resting", "no-form"}, []int{100, 200, 100000},
+		[]string{"bigger-resting"}, func(d map[string]any) {
+			if d["model"] == "no-form" {
+				d["protocol"] = "anthropic"
+			}
+		})
+	f.up1.set(status(503))
+	f.do("POST", "/v1/chat/completions", agentKey, chatBody("chat-a", append(between(), "n", 2)...))
+	if got := modelsAsked(f.up1); !slices.Equal(got, []string{"bigger-resting"}) {
+		t.Fatalf("asked %v", got)
+	}
+}
+
+func TestAnEmptyStreamMovesOnToADeploymentThatWasPassedOver(t *testing.T) {
+	stream := func(f *fixture) reply {
+		return f.do("POST", "/v1/chat/completions", agentKey,
+			chatBody("chat-a", append(between(), "stream", true)...))
+	}
+	answer := openAIBackend("hello")
+	emptyFromFits := func(w http.ResponseWriter, r *http.Request, body map[string]any) {
+		if body["model"] == "fits" {
+			events(roleChunk)(w, r, body)
+			return
+		}
+		answer(w, r, body)
+	}
+	t.Run("one it likely fits serves", func(t *testing.T) {
+		f := restingFixture(t, []string{"likely", "fits"}, []int{900, 100000}, nil)
+		f.up1.set(emptyFromFits)
+		if r := stream(f); r.status != 200 || !strings.Contains(string(r.body), "hello") {
+			t.Fatalf("%d %s", r.status, r.body)
+		}
+		if got := modelsAsked(f.up1); !slices.Equal(got, []string{"fits", "likely"}) {
+			t.Fatalf("asked %v", got)
+		}
+	})
+	t.Run("a hopeless one is not asked", func(t *testing.T) {
+		f := restingFixture(t, []string{"hopeless", "fits"}, []int{100, 100000}, nil)
+		f.up1.set(emptyFromFits)
+		r := stream(f)
+		if r.status != 502 {
+			t.Fatalf("%d %s", r.status, r.body)
+		}
+		rec := f.records()[0]
+		if why, _ := rec["upstream_error"].(string); !strings.Contains(why, "deployment chat-a-2: ") {
+			t.Fatalf("record %v", rec)
+		}
+		if got := modelsAsked(f.up1); !slices.Equal(got, []string{"fits"}) {
+			t.Fatalf("asked %v", got)
+		}
+	})
 }
 
 func TestANegativeContextWindowIsRefused(t *testing.T) {

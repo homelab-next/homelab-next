@@ -284,7 +284,7 @@ CLI ([egress](../../docs/modules/egress.md), "Prompt check"):
   carries the other settings (`max_bytes`, `raw_log_max_lines`, `raw_log_max_share`,
   `raw_log_share_min_lines`, `denylist_file`, `allow`; never `mode`), written to
   `<config>/prompt-check.json`. A call whose arguments are not the allowed shape (print mode, `--model`,
-  `--output-format`, `--max-turns`) is refused in both modes.
+  `--output-format`, `--max-turns`) is refused in `enforce`; in `observe` it is recorded and the call goes, with the content classes recorded too. In `observe` a prompt the check could not read or finish is recorded with `checked: false`, never as clean.
 - Each call adds one JSON line to `<lane root>/hnx-prompt-check/records.jsonl` (lane user's, 0600):
   time, caller (`<id>:<job>`), provider and model name, the prompt's SHA-256 and size, the verdict,
   the classes with counts and line numbers, the rule version. Never the prompt or a matched value.

@@ -104,6 +104,14 @@ media_automation_helper_rename_enabled: true
 media_automation_helper_account_manage: true
 # Hours without progress before a torrent counts as stalled.
 media_automation_helper_stall_hours: 24
+# The stalled-torrent repair only logs what it would remove.
+media_automation_helper_stalled_dry_run: false
+# At most this many stuck library-manager queue items are removed per run (0: none).
+media_automation_helper_queue_max_removals: 10
+# Torrent client settings the role keeps in qBittorrent.conf; only the keys named here are touched ({}: none). Keys: download_limit_kib and
+# upload_limit_kib (KiB/s, 0: no limit), queueing_enabled, max_active_downloads, max_active_torrents and max_active_uploads (-1: no limit),
+# alternative_speed_limit_enabled. A difference stops the client, edits the file and starts it.
+media_automation_qbittorrent_settings: {}
 # Minimum age of a directory/partfile before the cleanup removes it.
 media_automation_helper_min_age_hours: 6
 # Where the helper scripts are installed (root-owned; the units run them at this path, fixed in the unit templates).

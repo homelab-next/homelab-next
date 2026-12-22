@@ -14,7 +14,13 @@ bound), ``call-shape`` (the guarded client was called with an argument shape the
 allow, see :func:`parse_client_call`) and ``error`` (a fault inside the check, a settings file that cannot be read).
 
 It fails closed: any error is a refusal. ``mode: observe`` reports what would be refused and
-lets the call through (verdict ``observed``); it exists for the first days on real prompts.
+lets the call through (verdict ``observed``); it exists for the first days on real prompts. In
+observe mode a prompt the check could not read (``unscannable``) or a fault inside it (``error``)
+is recorded the same way, with ``checked: false``: "could not check" is never "clean", and never
+a block while observing. Every record carries ``checked``.
+
+:func:`observe` is the report-only door for a caller that starts its cloud client itself (its
+arguments are not the guard's allowed shape): it records and never refuses, whatever the settings.
 """
 
 from __future__ import annotations
@@ -26,7 +32,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -152,6 +158,8 @@ class Verdict:
     size: int
     mode: str = "enforce"
     rule_version: str = RULE_VERSION
+    #: False when the check could not read or finish the prompt (``unscannable``, ``error``)
+    checked: bool = True
 
     @property
     def refused(self) -> bool:
@@ -177,6 +185,7 @@ class Verdict:
             "verdict": self.verdict,
             "mode": self.mode,
             "classes": self.classes,
+            "checked": self.checked,
             "rule_version": self.rule_version,
             "release_id": release_id,
         }
@@ -287,19 +296,27 @@ def _verdict(hits: Hits, sha: str, size: int, settings: Settings) -> Verdict:
     return Verdict(verdict, classes, sha, size, settings.mode)
 
 
+def _unchecked(cls: str, sha: str, size: int, mode: str) -> Verdict:
+    """The check could not read or finish the prompt: refused when enforcing, ``observed`` (and
+    ``checked: false``) when observing. Never ``allowed``."""
+    verdict = OBSERVED if mode == "observe" else REFUSED
+    return Verdict(verdict, _summarise({cls: [0]}), sha, size, mode, checked=False)
+
+
 def check(prompt: str | bytes, settings: Settings | None = None) -> Verdict:
-    """Check one whole prompt (system text plus user text). Never raises: a fault refuses."""
+    """Check one whole prompt (system text plus user text). Never raises: a fault refuses
+    (``observed``, with ``checked: false``, in observe mode)."""
     sha, size = "", 0
     try:
         settings = settings if settings is not None else Settings()
         raw = prompt.encode("utf-8", "surrogatepass") if isinstance(prompt, str) else bytes(prompt)
         sha, size = hashlib.sha256(raw).hexdigest(), len(raw)
         if size > settings.max_bytes:
-            return Verdict(REFUSED, _summarise({"unscannable": [0]}), sha, size, settings.mode)
+            return _unchecked("unscannable", sha, size, settings.mode)
         try:
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
-            return Verdict(REFUSED, _summarise({"unscannable": [0]}), sha, size, settings.mode)
+            return _unchecked("unscannable", sha, size, settings.mode)
         starts = _line_starts(text)
         hits: Hits = {}
         for detector in DETECTORS:
@@ -308,14 +325,14 @@ def check(prompt: str | bytes, settings: Settings | None = None) -> Verdict:
         return _verdict(hits, sha, size, settings)
     except Exception:  # fail closed: the cause is not echoed, it could carry the prompt
         mode = settings.mode if isinstance(settings, Settings) else "enforce"
-        return Verdict(REFUSED, _summarise({"error": [0]}), sha, size, mode)
+        return _unchecked("error", sha, size, mode)
 
 
 def failed(reason_class: str = "error") -> Verdict:
     """The verdict for a refusal before any prompt was read (for instance, unreadable settings)."""
     if reason_class not in CLASSES:
         reason_class = "error"
-    return Verdict(REFUSED, _summarise({reason_class: [0]}), "", 0, "enforce")
+    return Verdict(REFUSED, _summarise({reason_class: [0]}), "", 0, "enforce", checked=False)
 
 
 # ------------------------------------------------------------------ the CLI guard (door A)
@@ -459,10 +476,26 @@ def guard(
         verdict = failed("error")
     elif not shape_ok:
         sha = hashlib.sha256(prompt).hexdigest()
-        shape_verdict = OBSERVED if settings.mode == "observe" else REFUSED
-        verdict = Verdict(
-            shape_verdict, _summarise({"call-shape": [0]}), sha, len(prompt), settings.mode
-        )
+        if settings.mode == "observe":
+            # the shape is outside the table, but the prompt is still on stdin: record what the
+            # content check finds too, so the first days measure both
+            seen = check(prompt, settings)
+            classes = _summarise({"call-shape": [0]})
+            classes.update(seen.classes)
+            verdict = Verdict(
+                # checked is False: the prompt may also have travelled as an argument the
+                # check never saw, so "stdin was clean" is not "the call was checked"
+                OBSERVED,
+                classes,
+                sha,
+                len(prompt),
+                settings.mode,
+                checked=False,
+            )
+        else:
+            verdict = Verdict(
+                REFUSED, _summarise({"call-shape": [0]}), sha, len(prompt), settings.mode
+            )
     else:
         verdict = check(prompt, settings)
     record = verdict.record(
@@ -479,3 +512,49 @@ def guard(
         return GuardResult(verdict, record, EXIT_NO_CLIENT, False)
     code = done.returncode
     return GuardResult(verdict, record, code if code >= 0 else 128 - code, True)
+
+
+# ------------------------------------------------------------------ report-only door (observe)
+def observe(
+    prompt: bytes,
+    settings: Settings | None,
+    *,
+    caller: str = "",
+    provider: str = "",
+    model: str = "",
+    release_id: str | None = None,
+    record_file: str | None = None,
+    now: datetime | None = None,
+    emit: Callable[[str], None] = _stderr_line,
+) -> tuple[Verdict, bool]:
+    """Check ``prompt`` in observe mode whatever the settings say, and write one record line.
+
+    For a caller that starts its own cloud client and cannot go through :func:`guard`. It never
+    refuses: ``settings`` of ``None`` (unreadable) and a fault are recorded as ``observed`` with
+    ``checked: false``. Returns the verdict and whether the line reached ``record_file`` (with no
+    ``record_file`` the line goes to standard error, and that counts as written).
+    """
+    model_name = model
+    if settings is None:
+        raw = bytes(prompt)
+        verdict = Verdict(
+            OBSERVED,
+            _summarise({"error": [0]}),
+            hashlib.sha256(raw).hexdigest(),
+            len(raw),
+            "observe",
+            checked=False,
+        )
+    else:
+        verdict = check(prompt, replace(settings, mode="observe"))
+    record = verdict.record(
+        caller=caller, provider=provider, model=model_name, release_id=release_id, now=now
+    )
+    line = json.dumps(record, sort_keys=True)
+    if record_file:
+        if append_record(record_file, line):
+            return verdict, True
+        emit(line)
+        return verdict, False
+    emit(line)
+    return verdict, True

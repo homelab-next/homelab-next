@@ -3,10 +3,10 @@
 # hnx-script:
 #   id: media-stalled-repair
 #   kind: job
-#   purpose: Remove and re-search a torrent whose progress has not moved for the stall window, and clear already-imported or unimportable queue items.
+#   purpose: Remove and re-search a torrent whose progress has not moved for the stall window, and clear already-imported torrents and queue items that can never be imported.
 #   owner: operator
 #   trigger: [timer:media_automation/stalled-repair, role:media_automation]
-#   inputs: the torrent client and the two library managers over their web interfaces (their API keys read from each config.xml), the state file
+#   inputs: the torrent client and the three library managers over their web interfaces (their API keys read from each config.xml), the completed-downloads folder, the state file
 #   outputs: removals and re-searches through those interfaces, the state file, and journal lines
 #   installs_to: /usr/local/libexec/homelabnext/hnx-media-stalled-repair
 #   exit:
@@ -48,6 +48,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import stat
 import sys
 import time
 import urllib.error
@@ -74,6 +76,8 @@ STALL_HOURS = float(os.environ.get("STALLED_TORRENT_HOURS", "24"))
 EXEMPT_STATES = {
     "pausedDL",
     "pausedUP",
+    "stoppedDL",  # the 5.x names of the paused states
+    "stoppedUP",
     "queuedDL",
     "queuedUP",
     "checkingDL",
@@ -84,7 +88,7 @@ EXEMPT_STATES = {
     "metaDL",
 }
 # Completed/seeding states -- "is this download progressing" doesn't apply once it's done.
-DONE_STATES = {"uploading", "stalledUP", "queuedUP", "pausedUP", "forcedUP"}
+DONE_STATES = {"uploading", "stalledUP", "queuedUP", "pausedUP", "stoppedUP", "forcedUP"}
 
 CATEGORY_APP = {"tv-sonarr": "sonarr", "radarr": "radarr"}
 
@@ -139,71 +143,333 @@ def fetch_imported_hashes(base: str, key: str, page_size: int = 200) -> set[str]
     }
 
 
-# --- Structurally-unimportable *arr queue items (2026-09-07) ------------------------------
-# A DIFFERENT failure shape from the progress-stall repair above, and the one this file's own
-# DONE_STATES exemption cannot see: a fake/poisoned release whose real payload is a *.exe (or
-# any other extension on qBittorrent's ExcludedFileNamesEnabled list, LL-200) downloads to
-# 0 excluded bytes almost instantly -- qBittorrent correctly reports it COMPLETE and moves it
-# to a seeding state (uploading/stalledUP/queuedUP), which is exactly what DONE_STATES exists
-# to exempt from stall-tracking, because a genuinely finished download SHOULD stop
-# accumulating stall age. But Sonarr/Radarr then can never import it ("No files found are
-# eligible for import") and the item sits in the *arr app's own queue in importPending/warning
-# forever -- a torrent-level "done" and an app-level "stuck" at the same time. Found live
-# 2026-09-07: 4 such releases (Lioness/Star Trek/South Park) had sat unremoved for 3+ days
-# despite media-monitor correctly detecting and reporting them on 3 separate scheduled runs
-# (2026-09-04, -05, -07) -- its own finding notes claimed a removal task was filed each time,
-# but media-monitor is READ-ONLY by charter (agents/media-monitor.md) and no such task was
-# ever actually created via tasking_queue_tool.py (confirmed: grepped tasking/queue.md and
-# archive.md for the exact referenced ID and for the release titles -- neither exists). The
-# recommendation was correct and the escalation text was accurate; nothing ever executed it.
+# --- Stuck *arr queue items (completed, waiting to import) -------------------------------------
+# A download the torrent client calls finished that the library manager can never import sits in
+# the manager's queue for good. Removing one deletes data, so a removal needs all of: the item is
+# completed and import-pending, its path is inside the completed-downloads folder, and what is on
+# disk (and what the client says the torrent holds) proves the case. Everything else is only
+# reported. LL-200: a removal never searches again at once (skipRedownload=true), because an
+# immediate search returns the same fake.
 #
-# This check is deliberately NARROW, matching only the one unambiguous, structurally-safe
-# signal: the *arr app's own message that no file in the download could ever be imported. It
-# does NOT touch a generically slow/stuck item for any other reason (wrong file structure,
-# missing codec, corrupt archive, etc.) -- those still need a human or the broader stall-repair
-# pass above, because "will never import" for THOSE reasons is a judgment call this script
-# should not make unattended. A real, unambiguous case is worth automating; a fuzzy one is not.
-UNIMPORTABLE_MESSAGE_MARKERS = ("No files found are eligible for import",)
+#   only a sample/readme video  -> remove and blocklist (a fake)
+#   nothing but junk (exe, nfo) -> remove and blocklist (a fake)
+#   the folder does not exist   -> remove, NO blocklist (the release was not bad)
+#   the client skipped wanted files (its excluded-file-names list) -> report: removing it would
+#       only fetch the same files to be skipped again
 
-# Prowlarr is an indexer manager with no import queue of its own (mirrors the media MCP
-# server's own arr_health.py skip list). Lidarr deliberately NOT included: tried it live
-# 2026-09-07 (it shares the identical queue/import shape on paper) and both
-# /api/v3/queue and /api/v3/system/status 404 against this deployment even with its own
-# correct API key -- something about this Lidarr instance's API surface or URL base differs
-# from Sonarr/Radarr's, not investigated further since no live case has ever needed it. Add it
-# back once that's actually understood, not by guessing at a second endpoint shape blind.
-UNIMPORTABLE_QUEUE_APPS = {
-    "sonarr": ("SONARR_URL", "", "sonarr"),
-    "radarr": ("RADARR_URL", "", "radarr"),
+QUEUE_APPS = {
+    "sonarr": ("SONARR_URL", "v3"),
+    "radarr": ("RADARR_URL", "v3"),
+    "lidarr": ("LIDARR_URL", "v1"),
 }
+NO_FILES_MARKER = "No files found are eligible for import"
+SAMPLE_MESSAGE = "Sample"
+VIDEO_SUFFIXES = frozenset([".mkv", ".mp4", ".avi", ".mov", ".wmv", ".m4v", ".webm", ".ts"])
+# files that are never the content of a release; anything not listed here (and not a decoy video)
+# counts as possibly wanted, archives and disc images included
+JUNK_SUFFIXES = frozenset(
+    [
+        ".exe",
+        ".scr",
+        ".lnk",
+        ".bat",
+        ".cmd",
+        ".com",
+        ".msi",
+        ".vbs",
+        ".js",
+        ".jse",
+        ".ps1",
+        ".jar",
+        ".apk",
+        ".pif",
+        ".zipx",
+        ".nfo",
+        ".txt",
+        ".url",
+        ".htm",
+        ".html",
+        ".sfv",
+        ".md5",
+        ".jpg",
+        ".jpeg",
+        ".png",
+        ".gif",
+    ]
+)
+SAMPLE_MAX_BYTES = 300 * 1024 * 1024
+MAX_REMOVALS = int(os.environ.get("STALLED_QUEUE_MAX_REMOVALS", "10"))
+# the "many downloads, low total cap" report
+BUSY_DOWNLOADS = 5
+LOW_CAP_BYTES = 2 * 1024 * 1024
 
 
-def find_unimportable_queue_items(records: list[dict]) -> list[dict]:
-    """Pure function -- the actual decision logic for this check. A record matches only if one
-    of its statusMessages (or its top-level errorMessage) contains one of
-    UNIMPORTABLE_MESSAGE_MARKERS verbatim. Returns the matching records unchanged (caller reads
-    `id`/`title` off them)."""
-    matched = []
-    for r in records:
-        texts = [r.get("errorMessage") or ""]
-        for sm in r.get("statusMessages", []) or []:
-            texts.extend(str(m) for m in (sm.get("messages") or []))
-        if any(marker in t for t in texts for marker in UNIMPORTABLE_MESSAGE_MARKERS):
-            matched.append(r)
-    return matched
+def file_kind(name: str, size: int) -> str:
+    """ "decoy" (a sample/readme video), "junk", or "other" (possibly wanted: keeps the item)."""
+    stem, suffix = os.path.splitext(os.path.basename(name).lower())
+    if suffix in VIDEO_SUFFIXES:
+        if stem in ("sample", "readme"):
+            return "decoy"
+        if size < SAMPLE_MAX_BYTES and re.search(r"[.\-_ \[(]sample[\])]?$", stem):
+            return "decoy"
+        return "other"
+    return "junk" if suffix in JUNK_SUFFIXES else "other"
 
 
-def remove_unimportable(base: str, key: str, item_id) -> None:
-    """DELETE .../queue/<id> with removeFromClient+blocklist+skipRedownload=true -- the exact
-    procedure LL-200 proved necessary: skipRedownload=false re-grabs the SAME poisoned release
-    (or another fake for the same episode) within seconds, because the *arr app's own
-    immediate re-search hits the same flooded indexer listing that produced the stuck item."""
+def is_inside(path: str, root: str) -> bool:
+    return os.path.isabs(path) and os.path.normpath(path) == path and path.startswith(root + os.sep)
+
+
+def completed_root_problem(media_root: str, marker: str, completed_root: str) -> str:
+    """ "" when the library is mounted (or marked) and the completed folder can be listed. A
+    folder that "does not exist" proves nothing on a library that is not there."""
+    if not (os.path.ismount(media_root) or os.path.isfile(os.path.join(media_root, marker))):
+        return f"the library {media_root} is not mounted"
+    if os.path.realpath(completed_root) != completed_root:
+        return f"{completed_root} is or lies behind a link"
+    try:
+        os.listdir(completed_root)
+    except OSError as exc:
+        return f"{completed_root} cannot be read ({exc.strerror})"
+    return ""
+
+
+def _raise(exc: OSError) -> None:
+    raise exc
+
+
+def read_folder(path: str) -> list[tuple[str, int]] | None:
+    """The (name, size) of every file at `path`; None when `path` does not exist and its parent
+    can be listed. Raises OSError for anything that leaves the answer unsure (a link, a special
+    file, a permission or input/output error)."""
+    parent = os.path.dirname(path)
+    if os.path.realpath(parent) != parent:
+        raise OSError(f"{parent} is or lies behind a link")
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        os.listdir(parent)
+        return None
+    if stat.S_ISREG(st.st_mode):
+        return [(os.path.basename(path), st.st_size)]
+    if not stat.S_ISDIR(st.st_mode):
+        raise OSError(f"{path} is a link or a special file")
+    files = []
+    for dirpath, dirnames, filenames in os.walk(path, onerror=_raise, followlinks=False):
+        for name in dirnames + filenames:
+            entry = os.lstat(os.path.join(dirpath, name))
+            if stat.S_ISREG(entry.st_mode):
+                files.append((name, entry.st_size))
+            elif not stat.S_ISDIR(entry.st_mode):
+                raise OSError(f"{name} is a link or a special file")
+    return files
+
+
+def messages_of(record: dict) -> list[str]:
+    texts = [record.get("errorMessage") or ""]
+    for sm in record.get("statusMessages") or []:
+        texts.extend(str(m) for m in (sm.get("messages") or []))
+    return [t for t in texts if t]
+
+
+def is_stuck(record: dict) -> bool:
+    return (
+        record.get("status") == "completed"
+        and record.get("trackedDownloadState") == "importPending"
+    )
+
+
+def judge(
+    records: list[dict],
+    completed_root: str,
+    root_problem: str,
+    torrent: dict | None,
+    torrent_files: list[dict] | None,
+) -> tuple[str, str]:
+    """What to do with one download's queue records (a season pack has several): ("blocklist" |
+    "remove" | "keep", reason). `torrent` is the client's entry (None: it has none),
+    `torrent_files` its file list (None: not read)."""
+    if not all(is_stuck(r) for r in records):
+        return "keep", "not every record of it is completed and waiting to import"
+    texts = [t for r in records for t in messages_of(r)]
+    sample = any(t.strip() == SAMPLE_MESSAGE for t in texts)
+    no_files = any(NO_FILES_MARKER in t for t in texts)
+    if not (sample or no_files):
+        return "keep", "; ".join(dict.fromkeys(texts)) or "no message"
+    if "torrent" not in str(records[0].get("protocol", "")).lower():
+        return "keep", "not a torrent download"
+    paths = {r.get("outputPath") or "" for r in records}
+    path = paths.pop() if len(paths) == 1 else ""
+    if not is_inside(path, completed_root):
+        return "keep", f"its path {path!r} is not inside {completed_root}"
+    if root_problem:
+        return "keep", root_problem
+
+    skipped_wanted = False
+    release_kinds: list[str] = []
+    if torrent is not None:
+        content = torrent.get("content_path") or ""
+        if not is_inside(content, completed_root) or not (
+            content == path or is_inside(content, path)
+        ):
+            return "keep", "the torrent client holds it at another path"
+        if not torrent_files:
+            return "keep", "the torrent's file list could not be read"
+        # with every file skipped the client has nothing to fetch and says progress 0 (seen live)
+        all_skipped = all(f.get("priority") == 0 for f in torrent_files)
+        if str(torrent.get("state")).startswith(("moving", "checking")) or (
+            torrent.get("progress") != 1 and not all_skipped
+        ):
+            return "keep", "the torrent client has not finished with it"
+        for f in torrent_files:
+            kind = file_kind(f.get("name", ""), f.get("size", 0))
+            release_kinds.append(kind)
+            skipped_wanted = skipped_wanted or (f.get("priority") == 0 and kind == "other")
+    if skipped_wanted:
+        return "keep", (
+            "the torrent client skipped files of it (check its excluded file names): "
+            "a new grab would be skipped the same way"
+        )
+
+    try:
+        files = read_folder(path)
+    except OSError as exc:
+        return "keep", f"the folder could not be checked: {exc}"
+    if files is None:
+        if not no_files:
+            return "keep", "the folder is gone, but the manager did not report missing files"
+        if release_kinds and "other" not in release_kinds:
+            return "blocklist", "the release holds only junk or samples"
+        return "remove", "the folder does not exist"
+    kinds = [file_kind(name, size) for name, size in files]
+    if not kinds:
+        return "keep", "the folder is empty"
+    if "other" in kinds or "other" in release_kinds:
+        return "keep", "the folder or the torrent holds other files"
+    if sample and "decoy" in kinds:
+        return "blocklist", "only a sample/readme video"
+    if no_files and "decoy" not in kinds:
+        return "blocklist", "no video or audio file in the folder"
+    return "keep", "the manager's message and the files do not agree"
+
+
+def fetch_queue(base: str, key: str, api: str) -> list[dict]:
+    records: list[dict] = []
+    for page in range(1, 51):
+        got = arr_get(base, key, f"/api/{api}/queue?page={page}&pageSize=200")
+        batch = got["records"]
+        records += batch
+        if not batch or len(records) >= got.get("totalRecords", 0):
+            break
+    return records
+
+
+def remove_queue_item(base: str, key: str, api: str, item_id, blocklist: bool) -> None:
+    """skipRedownload=true always (LL-200)."""
     req = urllib.request.Request(
-        base + f"/api/v3/queue/{item_id}?removeFromClient=true&blocklist=true&skipRedownload=true",
+        base
+        + f"/api/{api}/queue/{item_id}?removeFromClient=true"
+        + f"&blocklist={'true' if blocklist else 'false'}&skipRedownload=true",
         method="DELETE",
         headers={"X-Api-Key": key},
     )
     urllib.request.urlopen(req, timeout=20)
+
+
+def qbit_get(cookie: str, path: str):
+    req = urllib.request.Request(QBIT_URL + path, headers={"Cookie": cookie})
+    return json.loads(urllib.request.urlopen(req, timeout=20).read())
+
+
+def queue_pass(cookie: str, dry_run: bool, cap: int = MAX_REMOVALS) -> None:
+    """Judge every completed-but-not-imported download of each manager; remove at most `cap`."""
+    media_root = os.environ.get("MEDIA_ROOT", "/srv/media")
+    completed_root = os.environ.get(
+        "COMPLETED_ROOT", os.path.join(media_root, "downloads", "qbittorrent", "completed")
+    )
+    root_problem = completed_root_problem(
+        media_root, os.environ.get("LIBRARY_MARKER", ".hnx-media-library"), completed_root
+    )
+    try:
+        by_hash = {str(t.get("hash", "")).lower(): t for t in qbit_torrents(cookie)}
+    except Exception as exc:
+        logger.warning("queue check: skipped, the torrent client's list was not read: %s", exc)
+        return
+    checked: list[str] = []
+    removed = kept = tried = 0
+    for app, (env_var, api) in QUEUE_APPS.items():
+        base = os.environ.get(env_var, "")
+        key = _api_key_from_container(app) if base else ""
+        if not key:
+            logger.warning("queue check: %s skipped (%s or its API key is missing)", app, env_var)
+            continue
+        try:
+            records = fetch_queue(base, key, api)
+        except Exception as exc:
+            logger.warning("queue check: could not read the queue of %s: %s", app, exc)
+            continue
+        checked.append(app)
+        downloads: dict[str, list[dict]] = {}
+        for r in records:
+            downloads.setdefault(str(r.get("downloadId") or r.get("id")).lower(), []).append(r)
+        for download_id, group in downloads.items():
+            if not any(is_stuck(r) for r in group):
+                continue
+            title = group[0].get("title", "?")
+            torrent = by_hash.get(download_id)
+            files = None
+            if torrent is not None:
+                try:
+                    files = qbit_get(cookie, f"/api/v2/torrents/files?hash={download_id}")
+                except Exception as exc:
+                    logger.warning("queue check: no file list for %s: %s", title, exc)
+            action, reason = judge(group, completed_root, root_problem, torrent, files)
+            if action != "keep" and tried >= cap:
+                action, reason = "keep", f"the limit of {cap} removals per run is reached"
+            if action == "keep":
+                kept += 1
+                logger.info("QUEUE KEPT (%s): %s: %s", app, title, reason)
+                continue
+            how = "and blocklist" if action == "blocklist" else "without blocklist"
+            tried += 1
+            if dry_run:
+                removed += 1
+                logger.info("DRY RUN would remove %s (%s): %s: %s", how, app, title, reason)
+                continue
+            try:
+                remove_queue_item(base, key, api, group[0]["id"], action == "blocklist")
+                removed += 1
+                logger.info("QUEUE REMOVED %s (%s): %s: %s", how, app, title, reason)
+            except Exception as exc:
+                kept += 1
+                logger.warning("queue check: failed to remove %s item %s: %s", app, title, exc)
+    logger.info(
+        "queue check: %d %s, %d left in place; read the queues of %s",
+        removed,
+        "would be removed (dry run)" if dry_run else "removed",
+        kept,
+        ", ".join(checked) or "no manager",
+    )
+
+
+def report_low_cap(cookie: str, torrents: list[dict]) -> None:
+    """One log line, no page: a low total download cap behind many active downloads."""
+    active = sum(
+        t.get("state") in ("downloading", "stalledDL", "forcedDL", "metaDL") for t in torrents
+    )
+    if active < BUSY_DOWNLOADS:
+        return
+    try:
+        limit = int(qbit_get(cookie, "/api/v2/transfer/info").get("dl_rate_limit") or 0)
+    except Exception as exc:
+        logger.warning("could not read the torrent client's speed limit: %s", exc)
+        return
+    if 0 < limit < LOW_CAP_BYTES:
+        logger.warning(
+            "LOW DOWNLOAD CAP: %d downloads active under a total limit of %d KiB/s",
+            active,
+            limit // 1024,
+        )
 
 
 def _api_key_from_container(app: str) -> str:
@@ -211,8 +477,6 @@ def _api_key_from_container(app: str) -> str:
     (APP_CONFIG_ROOT/<app>/config.xml, read-only to this unit): deliberately not duplicated in the
     secret store, it is an internal self-generated key, and reading it live is correct even if it
     is ever regenerated. The name is kept (the callers pass the app's name)."""
-    import re
-
     root = os.environ.get("APP_CONFIG_ROOT", "/var/lib/hnx-modules/media-automation/config")
     try:
         text = (Path(root) / app / "config.xml").read_text(encoding="utf-8")
@@ -294,6 +558,8 @@ def find_stalled(
         if not h or state in EXEMPT_STATES or state in DONE_STATES:
             continue  # not tracked -- no stale clock accumulates while paused/queued/done
         progress = t.get("progress")
+        if progress == 1 and state not in ("missingFiles", "error"):
+            continue  # finished: this pass deletes data, the queue pass judges these
         prev = prior_state.get(h)
         if prev is None or prev.get("progress") != progress:
             next_state[h] = {"name": t.get("name"), "progress": progress, "since": now}
@@ -377,6 +643,7 @@ def main() -> int:
     ap.add_argument(
         "--dry-run",
         action="store_true",
+        default=os.environ.get("STALLED_TORRENT_DRY_RUN") == "1",
         help="Log what would be removed/researched; touch no state, delete nothing.",
     )
     args = ap.parse_args()
@@ -387,6 +654,7 @@ def main() -> int:
     except Exception as exc:
         logger.error("could not reach qBittorrent: %s", exc)
         return 2
+    report_low_cap(cookie, torrents)
 
     # --- First pass: already-imported torrents stuck in missingFiles ----------------------
     # Runs before find_stalled() so a torrent this removes never also reaches the
@@ -480,51 +748,9 @@ def main() -> int:
             if problems:
                 logger.warning("%d/%d had a problem (see log above)", len(problems), len(stalled))
 
-    # --- Second, independent pass: structurally-unimportable *arr queue items -------------
-    # ALWAYS runs, regardless of the progress-stall pass's own outcome above (see the NOTE in
-    # the `if not stalled` branch for why that matters). Deliberately separate from the
-    # progress-stall pass (own try/except per app, same fail-open-per-item shape as
-    # repair_one) -- a bug in one pass must never block the other.
-    removed_unimportable = []
-    for app, (env_var, default_url, container) in UNIMPORTABLE_QUEUE_APPS.items():
-        base = os.environ.get(env_var, default_url)
-        if not base:
-            logger.warning("unimportable-check: %s is not set, skipping %s", env_var, app)
-            continue
-        try:
-            key = _api_key_from_container(container)
-            if not key:
-                logger.warning("unimportable-check: no API key for %s, skipping", app)
-                continue
-            queue = arr_get(base, key, "/api/v3/queue?pageSize=100")
-            records = (queue or {}).get("records", []) if isinstance(queue, dict) else []
-        except Exception as exc:
-            logger.warning("unimportable-check: could not reach %s: %s", app, exc)
-            continue
-        for item in find_unimportable_queue_items(records):
-            title = item.get("title", "?")
-            if args.dry_run:
-                logger.info("DRY RUN would remove unimportable %s item: %s", app, title)
-                continue
-            try:
-                remove_unimportable(base, key, item["id"])
-                removed_unimportable.append(f"{app}: {title}")
-                logger.info("UNIMPORTABLE REMOVED (%s): %s", app, title)
-            except Exception as exc:
-                logger.warning(
-                    "unimportable-check: failed to remove %s item %s: %s", app, title, exc
-                )
-
-    if removed_unimportable and not args.dry_run:
-        notify(
-            "stalled-torrent-repair: unimportable release(s) removed",
-            f"{len(removed_unimportable)} structurally-unimportable release(s) blocklisted "
-            f"and removed (LL-200):\n\n" + "\n".join(f"- {r}" for r in removed_unimportable),
-        )
-    elif not removed_unimportable:
-        # Symmetric with the progress-stall pass's own "no stalled torrents" line -- a clean
-        # pass should say so explicitly, not just be silence indistinguishable from "never ran".
-        logger.info("no unimportable queue items (checked %d app(s))", len(UNIMPORTABLE_QUEUE_APPS))
+    # --- Second, independent pass: stuck *arr queue items. ALWAYS runs, whatever the stall pass
+    # did; its own errors never undo it.
+    queue_pass(cookie, args.dry_run)
 
     return 0
 

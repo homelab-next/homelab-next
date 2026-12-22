@@ -63,10 +63,16 @@ Data lives under `garage_data_root` (`/var/lib/hnx-modules/garage`, `root:<gid>`
 ## The scheduled copy
 
 With `compose_app_export_timer` on (the lab's group variable), a nightly timer (`hnx-export-garage`, 07:30 UTC) runs `/garage meta
-snapshot` inside the container (the server's own consistent copy of the LMDB metadata, written to `meta/snapshots/<ts>`), then writes
-a gzip tar of the whole `meta/` directory into `export/db/object-store-meta/object-store-meta.tar.gz` with a sha256 listing and a
-manifest that names what the dump does not carry. The data blocks are immutable files and are not in the scheduled copy: they travel
-in the guest's image backup. The previous copy is kept once (`.prev`). The service is not stopped.
+snapshot` inside the container (the server's own consistent copy of the metadata database, written to `meta/snapshots/<ts>`; the
+server keeps the last two), then writes a gzip tar of **that newest snapshot only** into
+`export/db/object-store-meta/object-store-meta.tar.gz` with a sha256 listing and a manifest that names what the dump does not carry.
+The live database is not read by the job. The data blocks (immutable files), the node's key and the cluster layout are not in the
+scheduled copy: they travel in the guest's image backup. The previous copy is kept once (`.prev`). The service is not stopped.
+
+The snapshot is SQLite's `VACUUM INTO`, run by the server: it reads in a transaction of its own, and in WAL mode writers carry on
+beside it, but it reads and writes the whole database (disk load, and the write-ahead log grows while it runs). To restore the
+metadata from this copy, stop the server and put the archive's `db.sqlite` in place of `meta/db.sqlite` (with no `-wal` or `-shm`
+beside it).
 
 ## Network exposure
 

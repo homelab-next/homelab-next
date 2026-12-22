@@ -17,6 +17,7 @@ import pytest
 import yaml
 
 from conformance.fakes.object_store import FakeObjectStore
+from conformance.protocols.object_store import ObjectStoreError
 
 ROOT = Path(__file__).resolve().parents[2]
 FILES = ROOT / "modules" / "lake-writer" / "roles" / "lake_writer" / "files"
@@ -744,3 +745,46 @@ def test_the_row_counters_of_the_last_run_are_exported_per_table_as_counters(
     ]
     assert "# TYPE hnx_lake_writer_rows_staged_total counter" in text
     assert "# TYPE hnx_lake_writer_rows_committed_total counter" in text
+
+
+def test_a_stalled_list_is_retried_by_the_export_and_shows_in_the_metrics(
+    tmp_path, store, schemas, monkeypatch
+):
+    class Stalls(FakeObjectStore):
+        left = 1
+
+        def list(self, *args, **kw):
+            if self.left:
+                self.left -= 1
+                raise ObjectStoreError("transport error talking to the object store: TimeoutError")
+            return super().list(*args, **kw)
+
+    stalled = Stalls()
+    stalled.create_bucket(BUCKET)
+    monkeypatch.setattr(lw, "LIST_RETRY_DELAYS_S", (0,))
+    cfg = lw.Config(env(tmp_path))
+    out = tmp_path / "out.prom"
+    lw.cmd_export_metrics(cfg, schemas, str(out), store=stalled, catalog=FakeCatalog({}))
+    text = out.read_text()
+    assert 'hnx_lake_writer_measured{check="lag"} 1\n' in text
+    assert "\nhnx_lake_writer_export_list_retries 1\n" in text
+
+
+def test_the_writers_cumulative_list_retries_are_exported(tmp_path, schemas):
+    lag = {
+        "dns_activity": {
+            "pending": 0,
+            "rejected_objects": 0,
+            "oldest_pending_age_s": None,
+            "oldest_pending_unparsed": 0,
+            "oldest_pending_limit_s": 0,
+            "last": {
+                "ok": True,
+                "at": "2026-11-22T11:00:00Z",
+                "totals": {"list_retries": 3, "list_lost_s": 36.5},
+            },
+        }
+    }
+    text = lw.render_metrics(["dns_activity"], lag, None, datetime(2026, 11, 22, 12, tzinfo=UTC))
+    assert 'hnx_lake_writer_list_retries_total{table="dns_activity"} 3\n' in text
+    assert 'hnx_lake_writer_list_lost_seconds_total{table="dns_activity"} 36.5\n' in text

@@ -62,11 +62,15 @@ func (cl *call) markServed(w http.ResponseWriter) {
 }
 
 // tryRole tries the role's tiers lowest first, and within a tier its deployments balanced (tier.go); true once one answered the caller.
-// A resting deployment (stream.go) is tried after every other one of the role, so it takes no
-// traffic while another can answer and is still asked before a fallback role. A deployment whose
-// window looks too small (fit.go) is tried last of all, and only if nothing of the role was sent
-// the request or it fits at the usage estimate's bytes a token: the estimate that passed it over
-// must not turn a request it could serve into an error.
+// The attempts go in this order, all before any fallback role:
+//  1. the deployments the request fits and that are not resting (stream.go);
+//  2. those it fits that are resting, so a resting one takes no traffic while another can answer;
+//  3. those whose window looks too small (fit.go) but that it fits at the usage estimate's bytes a
+//     token, the ones not resting first: the estimate that passed them over must not turn a request
+//     they could serve into an error;
+//  4. the rest, largest window first, and only while nothing of the role was sent the request, so
+//     that the refusal the caller gets is that one's.
+//
 // credsRefused is set when an upstream answered 401 or 403 (ADR-0038 d4).
 func (s *Server) tryRole(w http.ResponseWriter, r *http.Request, cl *call, role *Role, credsRefused *bool) bool {
 	now := s.now()
@@ -99,8 +103,17 @@ func (s *Server) tryRole(w http.ResponseWriter, r *http.Request, cl *call, role 
 			return answered()
 		}
 	}
-	// those it likely fits first; the rest only while nothing of the role was sent it, the largest
-	// window first, so that the refusal the caller gets is that one's
+	// classes 3 and 4 of the order above
+	slices.SortStableFunc(small, func(a, b *Deployment) int {
+		ar, br := a.resting(now), b.resting(now)
+		switch {
+		case ar == br:
+			return 0
+		case ar:
+			return 1
+		}
+		return -1
+	})
 	likely := cl.contextNeed(usageBytesPerToken)
 	var hopeless []*Deployment
 	for _, d := range small {

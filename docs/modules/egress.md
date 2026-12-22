@@ -195,7 +195,18 @@ modes, a call whose arguments are not the allowed shape: for `claude`, print mod
 word, so a prompt can never travel as an argument the check did not see (class `call-shape`). An
 unreadable settings file, a client with no allowed shape and a fault in the check refuse too. The
 cti-pipeline module installs it ([the prompt
-guard](../../modules/cti-pipeline/README.md#the-prompt-guard)). Hold, release and notification
+guard](../../modules/cti-pipeline/README.md#the-prompt-guard)).
+
+In `mode: observe` the check never blocks: a would-be refusal, a call shape the table does not
+know (its content classes are recorded too) and a prompt it could not read (`unscannable`) or a
+fault inside it (`error`) are all `observed` and the call goes through. Every record carries
+`checked`: `false` means the check could not read or finish the prompt, which is never the same as
+clean. `hnx prompt-check observe [--settings FILE] [--caller C] [--provider P] [--model M]
+[--record-file F]` is the record-only door for a caller that starts its own cloud client with
+arguments the guard's shape does not allow (an agentic build run, for instance): it reads the
+prompt on stdin, always checks in observe mode whatever the settings' `mode` says, writes one
+record line and exits 0 (4 when the line could not be written to `--record-file`; it then went to
+stderr). It cannot refuse and cannot turn enforcement on. Hold, release and notification
 come in a later slice; the gateway door (Go) waits for the first cloud binding.
 
 ### Developer follow-ups

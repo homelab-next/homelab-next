@@ -316,11 +316,11 @@ def test_kanban_empty_declared_column_is_drawn(tmp_path):
     root = tmp_path / "r"
     _write(root)
     _cards(root, [{"title": "x", "column": "todo", "date": _ago(1)}],
-           columns=[{"id": "rfi", "title": "Open RFIs", "subtitle": "generated elsewhere"},
+           columns=[{"id": "progress", "title": "In Progress", "subtitle": "generated elsewhere"},
                     {"id": "blocked", "title": "Blocked"}, {"id": "todo", "title": "To Do"},
                     {"id": "done"}])  # fmt: skip
     html = _get(_site(root), "/kanban")
-    assert '<section class="kcol c-rfi">' in html and "generated elsewhere" in html
+    assert '<section class="kcol c-progress">' in html and "generated elsewhere" in html
     assert '<section class="kcol c-blocked">' in html
     assert 'class="muted">none</p>' in _section(html, "blocked")
 
@@ -983,7 +983,7 @@ def _live_shaped(root, n: int = 12) -> None:
     crit.append({"id": "N-x", "statement": "odd", "observable": "o", "expected": "e",
                  "evidence": "manual", "status": "deferred"})  # fmt: skip
     _dump(root / "invariants.yml", {
-        "pillars": [{"letter": "N", "title": "New lab (pm205)"}], "criteria": crit})  # fmt: skip
+        "pillars": [{"letter": "N", "title": "New lab (node-a)"}], "criteria": crit})  # fmt: skip
     res = {"N-27": "fail", "N-28": "fail", "N-58": "pass", "N-37": "pass", "N-02": "pass"}
     (root / "invariants.results.json").write_text(json.dumps({
         "schema_version": 1, "last_run": "2026-11-22",
@@ -999,7 +999,7 @@ def test_letter_title_pillars_and_prefix_derivation_give_one_card(tmp_path):
     _live_shaped(root)
     html = _get(_site(root), "/invariants")
     assert html.count('<div class="prow ') == 1
-    assert "<b>N</b> &mdash; New lab (pm205)" in html and "<b>?</b>" not in html
+    assert "<b>N</b> &mdash; New lab (node-a)" in html and "<b>?</b>" not in html
     assert "0/0 hold" not in html and "3/12 hold" in html
     assert "Worst pillar" in html and "pillar=?" not in html
     assert "pillar=N" in html
@@ -1040,7 +1040,7 @@ def test_headline_states_the_parts_not_one_contradictory_total(tmp_path):
     assert (
         '<b class="s fail">2 failing</b>, 7 not yet tested, 3 holding, of 12 live criteria' in html
     )
-    assert "N &mdash; New lab (pm205)</a>: 2 failing, 7 not yet tested, 3 holding." in html
+    assert "N &mdash; New lab (node-a)</a>: 2 failing, 7 not yet tested, 3 holding." in html
     assert "3 pass, 2 fail, 0 error, 7 untested, 1 deferred" in html
 
 

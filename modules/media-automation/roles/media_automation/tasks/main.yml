@@ -48,6 +48,10 @@
     compose_app_allow_net_admin: true
   no_log: true
 
+- name: Keep the declared torrent client settings
+  ansible.builtin.include_tasks: qbittorrent-settings.yml
+  when: media_automation_start | bool and media_automation_qbittorrent_settings | length > 0
+
 - name: Install the helper scripts and their timers
   ansible.builtin.include_tasks: helpers.yml
   when: media_automation_helpers_enabled | bool
