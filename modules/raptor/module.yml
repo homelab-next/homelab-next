@@ -11,9 +11,10 @@ id: raptor
 kind: feature
 title: Self-assessment of the lab's own code and systems, isolated
 description: Installs the RAPTOR self-assessment framework from a pinned upstream commit with its own
-  Python environment, under a dedicated user. An operator-started wrapper (hnx-raptor) runs it only against
-  an allowlist of lab-owned repositories and hosts and writes each report with a JSON summary record.
-  Models are reached only through the site's gateway on a per-principal key; results are exported before a removal.
+  Python environment, under a dedicated user, with Bandit and gosec (CodeQL and Snyk only where switched
+  on). An operator-started wrapper (hnx-raptor) runs the framework only against an allowlist of lab-owned
+  repositories and hosts. Its models are reached only through the site's gateway; results are exported
+  before a removal.
 owner: operator
 author: agent:claude
 status: draft
@@ -41,7 +42,7 @@ requires:
 egress:
   - host: server
     to: [internet]
-    purpose: install and upgrade only (the pinned clone and the pip installs); at run time only the gateway and the allowlisted targets are reached, by the site's own rules for the guest
+    purpose: install and upgrade only (the pinned clone, pip, the pinned tool releases from github.com and static.snyk.io); at run time the gateway and the allowlisted targets, by the site's own rules
     optional: true
 contributes:
   roles:
@@ -73,8 +74,33 @@ config:
     description: the site's gateway base URL (raptor_gateway_base_url); no default is shipped
     default: ""
     overlay: required
+  raptor_gosec_version:
+    type: string
+    description: pinned gosec release (moves with raptor_gosec_sha256)
+    default: "2.22.5"
+    overlay: optional
+  raptor_codeql_enabled:
+    type: boolean
+    description: install the CodeQL bundle; its terms allow only some uses (README)
+    default: false
+    overlay: optional
+  raptor_codeql_version:
+    type: string
+    description: pinned CodeQL bundle release (moves with raptor_codeql_sha256)
+    default: "2.19.4"
+    overlay: optional
+  raptor_snyk_enabled:
+    type: boolean
+    description: install the Snyk CLI; it sends what it tests to Snyk's cloud (README)
+    default: false
+    overlay: optional
+  raptor_snyk_version:
+    type: string
+    description: pinned Snyk CLI release (moves with raptor_snyk_sha256)
+    default: "1.1298.1"
+    overlay: optional
 lifecycle:
-  install: {playbook: playbooks/install.yml, note: "clones the pinned source and installs its pinned requirements and Semgrep (the egress needed is install-time only); starts no run"}
+  install: {playbook: playbooks/install.yml, note: "clones the pinned source and installs its requirements, Semgrep, Bandit and gosec (CodeQL and Snyk where switched on); the egress needed is install-time only; no provider credential; starts no run"}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned release bump (tag and commit): the role's upgrade hook validates and records it, the results are exported, then it converges and reinstalls"}
   remove:
     playbook: playbooks/remove.yml

@@ -144,6 +144,14 @@ _STAMPABLE = re.compile(
 )
 #: the ``format`` of a state-update record in ``outbox/.state/`` (see :func:`Vault.write_state_file`)
 STATE_FORMAT = "hnx-vault-state/1"
+#: a text that says nothing happened: refused in a review append that left rows unread
+_NO_ACTIVITY = re.compile(r"\bno(?:[ -]\w+){0,3}[ -]activity\b", re.I)
+#: a line of a review append that repeats an older statement: it names when that was checked
+_CARRIED = re.compile(
+    r"\b(?:unchanged|carried(?! out\b)|no exposure(?! data\b)|(?:in|on) our (?:inventory|estate))\b",
+    re.I,
+)
+_LAST_CHECKED = re.compile(r"\blast checked:? (?:on )?(\d{4}-\d{2}-\d{2})", re.I)
 STATE_DIR = ".state"
 _STATE_BACKLOG = 200
 _STATE_NAME_MAX = 200
@@ -179,6 +187,8 @@ PROPOSALS_SCAN = 200
 PROPOSAL_HEAD = 4096
 ADJUDICATION = "agents/findings/adjudication/"
 _PROPOSAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.md")
+#: where a person's decision moves a proposal; only the snapshot has these
+DECIDED = ("human/approved/", "human/completed/", "human/denied/")
 _VERDICT_LINE = re.compile(
     r"^[ \t]*verdict[ \t]*:[ \t]*\"?([A-Za-z][A-Za-z-]{1,40})\"?[ \t]*$", re.I | re.M
 )
@@ -539,6 +549,20 @@ def _scan(base: int, prefix: str) -> list[str]:
     finally:
         os.close(fd)
     return out
+
+
+def _decided_copies(snap: int, out: int, names: set[str]) -> set[str]:
+    """The names of ``names`` (files directly in ``proposed/``) that are only the outbox copy of a
+    proposal already decided: the outbox keeps its copy after the vault moved the note on."""
+    try:
+        current = set(_scan(snap, "proposed/"))
+    except (FileNotFoundError, NotADirectoryError):
+        current = set()
+    decided: set[str] = set()
+    for folder in DECIDED:
+        with contextlib.suppress(FileNotFoundError, NotADirectoryError, _Refused):
+            decided.update(_scan(snap, folder))
+    return (names - current) & decided
 
 
 @contextlib.contextmanager
@@ -964,6 +988,51 @@ def _stamped(data: bytes, keys: Sequence[str], value: str) -> bytes:
     return b"\n".join(lines)
 
 
+def _review(args: Mapping[str, Any], body: str, now: datetime) -> tuple[str, int]:
+    """``(stamp, rows_left)`` of an append that stamps a review time, checked. The stamp is the
+    time up to which the caller says it read, never the time of the call: whatever a reader takes
+    after that time next is what is still unread."""
+    given, left = args.get("read_until"), args.get("rows_left")
+    if not isinstance(given, str) or type(left) is not int or left < 0:
+        raise ToolError(
+            "stamp_fields needs read_until (the UTC time up to which you read every row, such as "
+            "2026-01-31T12:00:00Z) and rows_left (how many matching rows after it you did NOT "
+            "read; 0 only if you read them all). Nothing was written"
+        )
+    try:
+        parsed = datetime.fromisoformat(given)
+        until = parsed.astimezone(UTC) if parsed.tzinfo and "T" in given else None
+    except (ValueError, OverflowError):
+        until = None
+    if until is None:
+        raise ToolError("read_until is a date and time with Z or an offset: nothing was written")
+    if until > now:
+        raise ToolError("read_until is in the future: nothing was written")
+    if left and _NO_ACTIVITY.search(body):
+        raise ToolError(
+            f"rows_left is {left}, so the text may not say there was no activity: write what you "
+            "read and up to when, or read the rest first. Nothing was written"
+        )
+    today = f"{now:%Y-%m-%d}"
+    undated = []
+    for line in body.splitlines():
+        # a line that cites a scope_check reports a check, not an older statement
+        if not _CARRIED.search(line) or "scope_check" in line:
+            continue
+        found = _LAST_CHECKED.search(line)
+        if not found or found.group(1) >= today:
+            undated.append(repr(line.strip()[:80]))
+    if undated:
+        more = f" and {len(undated) - 10} more" if len(undated) > 10 else ""
+        raise ToolError(
+            f"carried-over statements need the date they were last checked: "
+            f"{'; '.join(undated[:10])}{more}. End each with 'last checked YYYY-MM-DD', the date of "
+            "the older text it comes from (before today), or remove it; for what you read now, say "
+            "what the rows showed. Nothing was written"
+        )
+    return f"{until:%Y-%m-%dT%H:%M:%S}Z", left
+
+
 def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
     """The tool set of one lane: write tools only where the lane's scope allows them."""
     obj = {"type": "object", "additionalProperties": False}
@@ -1171,8 +1240,12 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
                 "without resending the file: for a file too large to write whole. body is only "
                 "the new text. expected_revision is the revision you last read (any "
                 "read_vault_file of the file returns it; '' for a new file); a different one is "
-                "an error and writes nothing. stamp_fields names front-matter keys the server "
-                "sets to the current UTC time (for example last_analysis_review)."
+                "an error and writes nothing. stamp_fields names front-matter keys of a review "
+                "time (for example last_analysis_review): the server sets them to read_until, "
+                "the time up to which you read every row, never to now, and adds a line that "
+                "says so with rows_left. With rows_left above 0 the text may not say there was "
+                "no activity; a line that says unchanged, carried, no exposure or on our "
+                "inventory needs 'last checked YYYY-MM-DD' with a date before today."
             ),
             "annotations": write,
             "inputSchema": {
@@ -1186,6 +1259,8 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
                         "items": {"type": "string"},
                         "maxItems": FIELDS_MAX,
                     },
+                    "read_until": {"type": "string"},
+                    "rows_left": {"type": "integer", "minimum": 0},
                 },
                 "required": ["path", "body", "expected_revision"],
             },
@@ -1476,6 +1551,9 @@ class Vault(CallerAuth):
                     continue
                 except _Refused:
                     raise ToolError("prefix is refused (a link)") from None
+            if prefix == "proposed/" and out in trees:
+                with contextlib.suppress(_Refused):
+                    names -= _decided_copies(snap, out, names)
             if scope.lane_scope.state_files and matches(scope.lane_scope.writable, prefix):
                 names.update(self._state_entries(out, prefix))
                 seen = seen or bool(names)
@@ -1573,8 +1651,8 @@ class Vault(CallerAuth):
 
     def list_proposals_waiting(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
         """The notes directly in ``proposed/`` (of ``outbox/`` and ``snapshot/``), newest first,
-        each with its front-matter facts and its adjudication label. Reads only ``proposed/`` and
-        :data:`ADJUDICATION`: at most :data:`PROPOSALS_SCAN` front matters of at most
+        each with its front-matter facts and its adjudication label. Reads ``proposed/``,
+        :data:`ADJUDICATION` and the file names (no content) under :data:`DECIDED`: at most :data:`PROPOSALS_SCAN` front matters of at most
         :data:`PROPOSAL_HEAD` bytes; returns at most :data:`PROPOSALS_MAX`."""
         if not scope.lane_scope.proposals:
             raise ToolError("this lane cannot list proposals")
@@ -1587,6 +1665,8 @@ class Vault(CallerAuth):
                     names.update(n for n in _scan(base, "proposed/") if _PROPOSAL.fullmatch(n))
                 except (FileNotFoundError, NotADirectoryError, _Refused):
                     continue
+            with contextlib.suppress(_Refused):
+                names -= _decided_copies(snap, out, names)
             for name in sorted(names, reverse=True)[:PROPOSALS_SCAN]:
                 got = self._head(out, "proposed/" + name) or self._head(snap, "proposed/" + name)
                 if got is None:
@@ -1624,6 +1704,9 @@ class Vault(CallerAuth):
                 except FileNotFoundError:
                     pass
                 except (NotADirectoryError, _Refused):
+                    continue
+                # a decided proposal of this name would hide the new note from the listings
+                if directory == "proposed/" and _decided_copies(snap, out, {name}):
                     continue
                 try:
                     parent = _open_dir(out, [s for s in directory.split("/") if s], create=True)
@@ -1754,12 +1837,18 @@ class Vault(CallerAuth):
 
     def append_state_file(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
         """:meth:`write_state_file` with the new content made here: the current file with the
-        ``stamp_fields`` set to now, then ``body``. The record holds the whole file, so whatever
+        ``stamp_fields`` set to ``read_until`` (:func:`_review`), then ``body``. The record holds the whole file, so whatever
         applies state records needs no new case, but it must accept a record of a file of
         :data:`APPEND_TOTAL_MAX` bytes (JSON escaping can make one several times that)."""
         path, body, expected = self._state_target(scope, args)
         stamps = _field_names(args.get("stamp_fields", []), "stamp_fields")
-        stamp = f"{self._now().astimezone(UTC):%Y-%m-%dT%H:%M:%S}Z"
+        stamp = ""
+        if stamps:
+            stamp, left = _review(args, body, self._now().astimezone(UTC))
+            unread = f"{left} matching rows after that NOT read" if left else "no rows left unread"
+            body = f"{body.rstrip()}\n\nRead up to {stamp}: {unread}."
+        elif "read_until" in args or "rows_left" in args:
+            raise ToolError("read_until and rows_left go with stamp_fields: nothing was written")
 
         def grown(current: bytes | None) -> bytes:
             data = _stamped(current or b"", stamps, stamp)

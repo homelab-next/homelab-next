@@ -91,6 +91,7 @@ type Server struct {
 	replies       *replyBudget
 	bodies        *replyBudget
 	counters      *counters
+	open          openCalls // calls whose record is not yet queued (watermark.go)
 }
 
 // New builds a Server.
@@ -197,14 +198,17 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 
 // healthz is always ok while the process serves; it also carries the counters an operator
 // should watch: usage records lost, usage lines /v1/usage reads skipped, and replies refused
-// because the in-flight reply budget was spent.
+// because the in-flight reply budget was spent. With a usage log it says how far that log is
+// complete (usage_written_through, watermark.go).
 func (s *Server) healthz(w http.ResponseWriter) {
-	var dropped, skipped uint64
+	body := map[string]any{"status": "ok", "usage_records_dropped": uint64(0),
+		"usage_lines_skipped": uint64(0), "replies_overloaded": s.replies.refused.Load()}
 	if s.usage != nil {
-		dropped, skipped = s.usage.Dropped(), s.usage.Skipped()
+		// the watermark first: a record lost while it is read is then already counted as dropped
+		body["usage_written_through"] = s.writtenThrough().UTC().Format(time.RFC3339Nano)
+		body["usage_records_dropped"], body["usage_lines_skipped"] = s.usage.Dropped(), s.usage.Skipped()
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "usage_records_dropped": dropped,
-		"usage_lines_skipped": skipped, "replies_overloaded": s.replies.refused.Load()})
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (s *Server) models(w http.ResponseWriter, c *caller) {

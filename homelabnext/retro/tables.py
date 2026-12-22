@@ -441,6 +441,19 @@ class Store:
             )
         self._insert("indicator", [r.as_row() for r in rows])
 
+    def stored_indicators(
+        self, type_: str, above: int, *, lo: datetime, hi: datetime
+    ) -> list[tuple[int, str, str]]:
+        """``(attribute_id, kind, value)`` of the rows of one platform type with an id above
+        ``above``, seen from ``lo`` to ``hi``."""
+        rows = self._run(
+            f'SELECT "attribute_id", "kind", "value" FROM {self.table("indicator")} '
+            'WHERE "intel_type" = :type AND "attribute_id" > :above '
+            'AND "seen_at" >= :lo AND "seen_at" < :hi',
+            {"type": type_, "above": above, "lo": lo, "hi": hi},
+        )
+        return [(int(r["attribute_id"]), r["kind"], r["value"]) for r in rows]
+
     def write_sightings(
         self, batch: str, rows: Sequence[SightingRow], *, since: datetime, until: datetime
     ) -> None:

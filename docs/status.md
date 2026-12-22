@@ -1436,7 +1436,18 @@ overrule it. The proposal text is the body only: a hash or file name the validat
 bridge's header block shows as not in the proposal. A technique id outside the pinned ATT&CK
 table shows as `unknown technique id`, even when the proposal has it. Above 20,000 characters of
 response and proposal together the badge is `grounding not measured`. A card with no validator
-response has no badge.
+response has no badge. A response the bridge cut short is never shown as fully grounded, and a
+cut proposal never shows a value as missing: both read `grounding not measured`.
+
+**The score and its record.** Above the board one line counts the answers on the waiting cards by
+outcome and, under it, everything recorded so far: how many answers cite only what is in the
+proposal, how many cite something that is not (or a technique id outside the pinned table), how many cite nothing checkable or were not measured,
+and how many cited values checked out. An answer filed again (a new request id after an expired
+approval) is counted again. `GET /approvals/grounding.json` gives the same as
+JSON (schema `homelabnext.grounding-record/1`) behind the same front door. The record is
+`grounding.jsonl` beside the access log: request id, digest and counts, never a value or any text.
+A card is recorded only if it was waiting when the page or the JSON was read. It names no model:
+the hub is given none with a validator response, so card and record say `not recorded`.
 
 Bulk approve is not offered (the
 broker has no edit-then-approve and decides one digest at a time). Its menu

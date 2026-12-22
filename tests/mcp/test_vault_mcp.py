@@ -2059,6 +2059,9 @@ def append(srv, body, expected, path=DOSSIER, **extra):
     )
 
 
+READ_ALL = {"read_until": "2026-01-02T03:04:05Z", "rows_left": 0}
+
+
 def whole(srv, path=DOSSIER):
     return tool(srv, "read_vault_file", {"path": path})[1]
 
@@ -2072,11 +2075,13 @@ def test_append_state_file_grows_a_file_too_large_to_resend(vault, served):
     (vault / "snapshot" / "agents" / "state" / "keeper").mkdir(parents=True, exist_ok=True)
     (vault / "snapshot" / DOSSIER).write_text(old)
     srv = state_served(served)
-    got = append(srv, "## Update\nnew", sha(old), stamp_fields=["last_review", "seen"])
+    got = append(srv, "## Update\nnew", sha(old), stamp_fields=["last_review", "seen"], **READ_ALL)
     assert got[0] is False, got
     record = json.loads(records(vault, DOSSIER)[0].read_text())
     content = record["content"]
-    assert content.endswith("x\n\n## Update\nnew\n")
+    assert content.endswith(
+        "x\n\n## Update\nnew\n\nRead up to 2026-01-02T03:04:05Z: no rows left unread.\n"
+    )
     assert 'last_review: "2026-01-01' not in content
     assert '\nseen: "' in content.split("\n---\n")[0]
     assert record["base_revision"] == sha(old) and record["revision"] == sha(content)
@@ -2090,7 +2095,7 @@ def test_append_state_file_refuses_a_stale_revision_and_bad_stamps(vault, served
     assert first[0] is False
     assert whole(srv)["content"] == "one\n"
     for extra, needle in (
-        ({"stamp_fields": ["last_review"]}, "front matter"),
+        ({"stamp_fields": ["last_review"], **READ_ALL}, "front matter"),
         ({"stamp_fields": ["Not A Key"]}, "front-matter key names"),
     ):
         err = append(srv, "two", first[1]["revision"], **extra)
@@ -2099,7 +2104,7 @@ def test_append_state_file_refuses_a_stale_revision_and_bad_stamps(vault, served
     assert stale[0] is True and "revision mismatch" in str(stale[1])
     assert len(records(vault, DOSSIER)) == 1
     listed = put_state(srv, "---\ntags:\n  - a\n---\n", first[1]["revision"], path=DOSSIER)
-    err = append(srv, "two", listed[1]["revision"], stamp_fields=["tags"])
+    err = append(srv, "two", listed[1]["revision"], stamp_fields=["tags"], **READ_ALL)
     assert err[0] is True and "left as it is" in str(err[1])
 
 
@@ -2160,7 +2165,7 @@ def test_a_stamp_never_removes_what_was_written(vault, served, front):
     srv = state_served(served)
     old = f"---\n{front}\n---\nbody\n"
     first = put_state(srv, old, "", path=DOSSIER)
-    err = append(srv, "two", first[1]["revision"], stamp_fields=["k"])
+    err = append(srv, "two", first[1]["revision"], stamp_fields=["k"], **READ_ALL)
     assert err[0] is True and "left as it is" in str(err[1]), err
     assert whole(srv)["content"] == old
 
@@ -2171,7 +2176,7 @@ def test_a_stamp_never_removes_what_was_written(vault, served, front):
 def test_a_stamp_replaces_an_empty_or_dated_value(vault, served, front):
     srv = state_served(served)
     first = put_state(srv, f"---\n{front}\n---\nbody\n", "", path=DOSSIER)
-    assert append(srv, "two", first[1]["revision"], stamp_fields=["k"])[0] is False
+    assert append(srv, "two", first[1]["revision"], stamp_fields=["k"], **READ_ALL)[0] is False
     assert front + "\n" not in whole(srv)["content"]
 
 
@@ -2183,3 +2188,135 @@ def test_a_configured_folder_nobody_wrote_yet_lists_as_empty(vault, served):
     assert not err and out["entries"] == [] and out["total"] == 0
     err, text = tool(srv, "list_vault_files", {"prefix": "agents/findings/example/typo/"})
     assert err and text == "not found"
+
+
+def test_a_decided_proposal_is_not_waiting_although_the_outbox_keeps_its_copy(tmp_path, vault):
+    lane = {"writable": ["proposed/"], "proposals": True}
+    caller = {"user": USERS[ME], "agent": "example", "lanes": {"real": lane}}
+    srv = Srv(*make_vault(tmp_path, vault, callers=[caller]))
+    try:
+        for folder in ("approved", "completed", "denied"):
+            put(vault, f"proposed/2027-01-02-{folder}.md", "x\n", tree="outbox")
+            put(vault, f"human/{folder}/2027-01-02-{folder}.md", "x\n")
+        put(vault, "proposed/2027-01-03-new.md", "x\n", tree="outbox")
+        # still in the vault's proposed/: it waits, whatever a decided folder holds under its name
+        for tree in ("outbox", "snapshot"):
+            put(vault, "proposed/2027-01-04-refiled.md", "x\n", tree=tree)
+        put(vault, "human/denied/2027-01-04-refiled.md", "x\n")
+        waiting = ["2027-01-04-refiled.md", "2027-01-03-new.md"]
+        err, out = tool(srv, "list_vault_files", {"prefix": "proposed/"})
+        assert not err and out["entries"] == waiting and out["total"] == 2
+        err, out = tool(srv, "list_proposals_waiting")
+        assert not err and [r["name"] for r in out["proposals"]] == waiting and out["total"] == 2
+        # the same title again today, after a decision: a new name, so it is not hidden
+        args = {"type": "t", "status": "s", "title": "again", "body": "b", **UNSURE}
+        first = tool(srv, "write_proposal", args)[1]["path"]
+        (vault / "outbox" / first).rename(
+            vault / "snapshot" / "human" / "denied" / Path(first).name
+        )
+        second = tool(srv, "write_proposal", args)[1]["path"]
+        assert second != first
+        assert (
+            Path(second).name
+            in tool(srv, "list_vault_files", {"prefix": "proposed/"})[1]["entries"]
+        )
+    finally:
+        srv.close()
+
+
+REVIEWED = '---\nlast_review: "2026-01-01T00:00:00Z"\n---\n'
+
+
+def test_a_review_stamp_is_the_time_read_up_to_and_says_what_is_left(vault, served):
+    srv = state_served(served)
+    first = put_state(srv, REVIEWED, "", path=DOSSIER)
+    got = append(
+        srv,
+        "## Update\nread 40 rows",
+        first[1]["revision"],
+        stamp_fields=["last_review"],
+        read_until="2026-01-03T12:30:00.5+02:00",
+        rows_left=173,
+    )
+    assert got[0] is False, got
+    content = whole(srv)["content"]
+    assert 'last_review: "2026-01-03T10:30:00Z"' in content
+    assert content.endswith(
+        "Read up to 2026-01-03T10:30:00Z: 173 matching rows after that NOT read.\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("extra", "needle"),
+    [
+        ({}, "needs read_until"),
+        ({"read_until": "2026-01-03T00:00:00Z"}, "needs read_until"),
+        ({"read_until": "2026-01-03T00:00:00Z", "rows_left": -1}, "needs read_until"),
+        ({"read_until": "2026-01-03", "rows_left": 0}, "Z or an offset"),
+        ({"read_until": "2026-01-03T00:00:00", "rows_left": 0}, "Z or an offset"),
+        ({"read_until": "yesterday", "rows_left": 0}, "Z or an offset"),
+        ({"read_until": "0001-01-01T00:00:00+14:00", "rows_left": 0}, "Z or an offset"),
+        ({"read_until": "2999-01-01T00:00:00Z", "rows_left": 0}, "in the future"),
+    ],
+)
+def test_a_review_stamp_needs_a_true_read_up_to(vault, served, extra, needle):
+    srv = state_served(served)
+    first = put_state(srv, REVIEWED, "", path=DOSSIER)
+    err = append(srv, "two", first[1]["revision"], stamp_fields=["last_review"], **extra)
+    assert err[0] is True and needle in str(err[1]), err
+    assert whole(srv)["content"] == REVIEWED
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "NO NEW ACTIVITY OBSERVED THIS CYCLE",
+        "no new attributable activity.",
+        "Status: NO-ACTIVITY",
+    ],
+)
+def test_no_activity_is_only_said_after_a_complete_read(vault, served, body):
+    srv = state_served(served)
+    first = put_state(srv, REVIEWED, "", path=DOSSIER)
+    ask = {"stamp_fields": ["last_review"], "read_until": "2026-01-03T00:00:00Z"}
+    err = append(srv, body, first[1]["revision"], rows_left=1, **ask)
+    assert err[0] is True and "may not say there was no activity" in str(err[1]), err
+    assert whole(srv)["content"] == REVIEWED
+    assert append(srv, body, first[1]["revision"], rows_left=0, **ask)[0] is False
+
+
+def test_a_carried_statement_names_when_it_was_last_checked(vault, served):
+    srv = state_served(served)
+    first = put_state(srv, REVIEWED, "", path=DOSSIER)
+    today = f"{NOW:%Y-%m-%d}"
+    ask = {"stamp_fields": ["last_review"], **READ_ALL}
+    for line in (
+        "- M7: no exposure on our inventory",
+        "- M5 tools: unchanged.",
+        f"- the set is carried (last checked {today})",
+    ):
+        err = append(srv, f"## Update\n{line}", first[1]["revision"], **ask)
+        assert err[0] is True and "last checked" in str(err[1]), (line, err)
+    assert whole(srv)["content"] == REVIEWED
+    both = append(srv, "- a unchanged\n- b is carried", first[1]["revision"], **ask)
+    assert "a unchanged" in str(both[1]) and "b is carried" in str(both[1]), both
+    body = "\n".join(
+        (
+            "- M7: no exposure on our inventory (last checked 2026-01-01)",
+            "- M5: unchanged, last checked on 2026-01-01T10:00Z",
+            "- the group carried out phishing",
+            "- M7: named gap, no exposure data",
+            "- the indicator: not on our inventory (scope_check, confirmed today)",
+        )
+    )
+    assert append(srv, body, first[1]["revision"], **ask)[0] is False
+
+
+def test_a_long_run_of_hyphens_does_not_stall_the_activity_check():
+    assert notevault_mcp._NO_ACTIVITY.search("no " + "-" * 60_000) is None
+
+
+def test_read_until_without_a_stamp_is_refused(vault, served):
+    srv = state_served(served)
+    err = append(srv, "one", "", **READ_ALL)
+    assert err[0] is True and "go with stamp_fields" in str(err[1])

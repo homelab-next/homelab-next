@@ -33,6 +33,38 @@ argument_specs:
         type: str
         description: Semgrep, pinned (x.y.z); upstream needs it for source scans.
         default: 1.189.0
+      raptor_gosec_version: &id019
+        type: str
+        description: gosec (Go SAST), pinned (x.y.z); release tarball into raptor_bin.
+        default: 2.22.5
+      raptor_codeql_version: &id020
+        type: str
+        description: CodeQL CLI bundle, pinned (x.y.z); ~800 MiB extracted into raptor_codeql_dir.
+        default: 2.19.4
+      raptor_snyk_version: &id021
+        type: str
+        description: Snyk CLI standalone binary, pinned (x.y.z); `snyk auth` is an operator step.
+        default: 1.1298.1
+      raptor_gosec_sha256: &gosec_sha256
+        type: str
+        description: "sha256 of gosec's linux_amd64 tarball at raptor_gosec_version."
+        default: '4b2c79d71054d44d4b96408823dbe80c1a5aac154ca0b3bc5e76dce93c96a791'
+      raptor_codeql_enabled: &codeql_enabled
+        type: bool
+        description: "Install the CodeQL bundle (its terms allow only some uses; see the README)."
+        default: false
+      raptor_codeql_sha256: &codeql_sha256
+        type: str
+        description: "sha256 of codeql-bundle-linux64.tar.gz at raptor_codeql_version."
+        default: 'f2a7356a1826b844827d03b5cf00e75aa57d7d02f64e83132eafe28a4a878638'
+      raptor_snyk_enabled: &snyk_enabled
+        type: bool
+        description: "Install the Snyk CLI (it sends what it tests to Snyk's cloud; see the README)."
+        default: false
+      raptor_snyk_sha256: &snyk_sha256
+        type: str
+        description: "sha256 of snyk-linux at raptor_snyk_version."
+        default: '9fef71f4c12094b5682996f1970f1184d4b048b1faa20f67094ab1407b3d8afc'
       raptor_user: &id008
         type: str
         description: The dedicated system user the runs execute as (never root).
@@ -87,6 +119,14 @@ argument_specs:
       raptor_source_repository: *id005
       raptor_python_min: *id006
       raptor_semgrep_version: *id007
+      raptor_gosec_version: *id019
+      raptor_codeql_version: *id020
+      raptor_snyk_version: *id021
+      raptor_gosec_sha256: *gosec_sha256
+      raptor_codeql_enabled: *codeql_enabled
+      raptor_codeql_sha256: *codeql_sha256
+      raptor_snyk_enabled: *snyk_enabled
+      raptor_snyk_sha256: *snyk_sha256
       raptor_user: *id008
       raptor_group: *id009
       raptor_data_root: *id010
@@ -107,6 +147,14 @@ argument_specs:
       raptor_source_repository: *id005
       raptor_python_min: *id006
       raptor_semgrep_version: *id007
+      raptor_gosec_version: *id019
+      raptor_codeql_version: *id020
+      raptor_snyk_version: *id021
+      raptor_gosec_sha256: *gosec_sha256
+      raptor_codeql_enabled: *codeql_enabled
+      raptor_codeql_sha256: *codeql_sha256
+      raptor_snyk_enabled: *snyk_enabled
+      raptor_snyk_sha256: *snyk_sha256
       raptor_user: *id008
       raptor_group: *id009
       raptor_data_root: *id010
@@ -127,6 +175,14 @@ argument_specs:
       raptor_source_repository: *id005
       raptor_python_min: *id006
       raptor_semgrep_version: *id007
+      raptor_gosec_version: *id019
+      raptor_codeql_version: *id020
+      raptor_snyk_version: *id021
+      raptor_gosec_sha256: *gosec_sha256
+      raptor_codeql_enabled: *codeql_enabled
+      raptor_codeql_sha256: *codeql_sha256
+      raptor_snyk_enabled: *snyk_enabled
+      raptor_snyk_sha256: *snyk_sha256
       raptor_user: *id008
       raptor_group: *id009
       raptor_data_root: *id010
@@ -147,6 +203,14 @@ argument_specs:
       raptor_source_repository: *id005
       raptor_python_min: *id006
       raptor_semgrep_version: *id007
+      raptor_gosec_version: *id019
+      raptor_codeql_version: *id020
+      raptor_snyk_version: *id021
+      raptor_gosec_sha256: *gosec_sha256
+      raptor_codeql_enabled: *codeql_enabled
+      raptor_codeql_sha256: *codeql_sha256
+      raptor_snyk_enabled: *snyk_enabled
+      raptor_snyk_sha256: *snyk_sha256
       raptor_user: *id008
       raptor_group: *id009
       raptor_data_root: *id010
@@ -197,6 +261,38 @@ argument_specs:
         type: str
         description: Semgrep, pinned (x.y.z); upstream needs it for source scans.
         default: 1.189.0
+      raptor_gosec_version:
+        type: str
+        description: gosec (Go SAST), pinned (x.y.z); release tarball into raptor_bin.
+        default: 2.22.5
+      raptor_codeql_version:
+        type: str
+        description: CodeQL CLI bundle, pinned (x.y.z); ~800 MiB extracted into raptor_codeql_dir.
+        default: 2.19.4
+      raptor_snyk_version:
+        type: str
+        description: Snyk CLI standalone binary, pinned (x.y.z); `snyk auth` is an operator step.
+        default: 1.1298.1
+      raptor_gosec_sha256:
+        type: str
+        description: "sha256 of gosec's linux_amd64 tarball at raptor_gosec_version."
+        default: '4b2c79d71054d44d4b96408823dbe80c1a5aac154ca0b3bc5e76dce93c96a791'
+      raptor_codeql_enabled:
+        type: bool
+        description: "Install the CodeQL bundle (its terms allow only some uses; see the README)."
+        default: false
+      raptor_codeql_sha256:
+        type: str
+        description: "sha256 of codeql-bundle-linux64.tar.gz at raptor_codeql_version."
+        default: 'f2a7356a1826b844827d03b5cf00e75aa57d7d02f64e83132eafe28a4a878638'
+      raptor_snyk_enabled:
+        type: bool
+        description: "Install the Snyk CLI (it sends what it tests to Snyk's cloud; see the README)."
+        default: false
+      raptor_snyk_sha256:
+        type: str
+        description: "sha256 of snyk-linux at raptor_snyk_version."
+        default: '9fef71f4c12094b5682996f1970f1184d4b048b1faa20f67094ab1407b3d8afc'
       raptor_user:
         type: str
         description: The dedicated system user the runs execute as (never root).
@@ -273,6 +369,38 @@ argument_specs:
         type: str
         description: Semgrep, pinned (x.y.z); upstream needs it for source scans.
         default: 1.189.0
+      raptor_gosec_version:
+        type: str
+        description: gosec (Go SAST), pinned (x.y.z); release tarball into raptor_bin.
+        default: 2.22.5
+      raptor_codeql_version:
+        type: str
+        description: CodeQL CLI bundle, pinned (x.y.z); ~800 MiB extracted into raptor_codeql_dir.
+        default: 2.19.4
+      raptor_snyk_version:
+        type: str
+        description: Snyk CLI standalone binary, pinned (x.y.z); `snyk auth` is an operator step.
+        default: 1.1298.1
+      raptor_gosec_sha256:
+        type: str
+        description: "sha256 of gosec's linux_amd64 tarball at raptor_gosec_version."
+        default: '4b2c79d71054d44d4b96408823dbe80c1a5aac154ca0b3bc5e76dce93c96a791'
+      raptor_codeql_enabled:
+        type: bool
+        description: "Install the CodeQL bundle (its terms allow only some uses; see the README)."
+        default: false
+      raptor_codeql_sha256:
+        type: str
+        description: "sha256 of codeql-bundle-linux64.tar.gz at raptor_codeql_version."
+        default: 'f2a7356a1826b844827d03b5cf00e75aa57d7d02f64e83132eafe28a4a878638'
+      raptor_snyk_enabled:
+        type: bool
+        description: "Install the Snyk CLI (it sends what it tests to Snyk's cloud; see the README)."
+        default: false
+      raptor_snyk_sha256:
+        type: str
+        description: "sha256 of snyk-linux at raptor_snyk_version."
+        default: '9fef71f4c12094b5682996f1970f1184d4b048b1faa20f67094ab1407b3d8afc'
       raptor_user:
         type: str
         description: The dedicated system user the runs execute as (never root).

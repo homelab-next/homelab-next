@@ -70,7 +70,11 @@ def check_params(sql: str, params: Mapping[str, Any] | None) -> dict[str, Any]:
     need = named_params(sql)
     missing = [p for p in need if p not in params]
     if missing:
-        raise LakeError(f"query needs parameter(s) {missing} that were not supplied")
+        example = ", ".join(f'"{p}": <value>' for p in missing)
+        raise LakeError(
+            f"query needs parameter(s) {missing} that were not supplied: give them in params, "
+            f"{{{example}}}"
+        )
     extra = [p for p in params if p not in need]
     if extra:
         raise LakeError(f"parameter(s) {extra} are not used by the query")

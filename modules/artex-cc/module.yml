@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+# The assessment engine's scope tools (README.md beside this file): scope_show and scope_classify,
+# read-only, served over stdio under a dedicated system user. There is no service, port or timer: the
+# caller starts the server as its child. A replacement product is a new modules/<name>/ beside this.
+manifest_version: "1.0"
+id: artex-cc
+kind: feature
+title: Assessment scope tools (read-only MCP over stdio)
+description: Installs a scope classification MCP server (scope_show, scope_classify) under a dedicated
+  system user in a hash-locked Python venv. It reads the site's scope file and has no service, port,
+  timer or provider credential.
+owner: operator
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+requires:
+  hosts:
+    - role: server
+      kind: vm
+      exposure: isolated
+      footprint: {cpu: 2, memory_mb: 2048, disk_gb: 10}
+      guest:
+        baselines: [base]
+      roles: [role:artex_cc]
+      purpose: holds the venv, the deployed file and the site's scope file; lands only on a host the site marks isolated
+egress:
+  - host: server
+    to: [internet]
+    purpose: install and upgrade only (pip, hash-locked); the server itself only reads and writes its caller's pipe
+    optional: true
+contributes:
+  roles:
+    - file: roles/artex_cc
+  preflight:
+    - {role: role:artex_cc, hook: readiness}
+  docs:
+    - file: README.md
+config:
+  artex_cc_scope_file:
+    type: string
+    description: absolute path of the site's scope file, placed by the site (root and the service group, 0640)
+    default: "/etc/hnx-artex-cc/scope.yml"
+    overlay: optional
+lifecycle:
+  install: {playbook: playbooks/install.yml, note: "creates the user and directories and builds the hash-locked venv (the egress needed is install-time only); starts nothing"}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "after files/requirements.txt moved: validate, then converge"}
+  remove:
+    playbook: playbooks/remove.yml
+    audit: [inventory, playbooks, live-refs, monitoring, contributions]

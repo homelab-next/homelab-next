@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -23,6 +24,8 @@ type deadlineWriter struct {
 	http.ResponseWriter
 	rc *http.ResponseController
 	d  time.Duration
+	// mark is the model call's answerMark (watermark.go); nil for every other request
+	mark *answerMark
 }
 
 func newDeadlineWriter(w http.ResponseWriter, d time.Duration) *deadlineWriter {
@@ -37,6 +40,11 @@ func (w *deadlineWriter) extend() { _ = w.rc.SetWriteDeadline(time.Now().Add(w.d
 
 func (w *deadlineWriter) WriteHeader(code int) {
 	w.extend()
+	// a reply that is not a stream is complete with what follows its header; a stream's end is
+	// marked where it is relayed (stream.go)
+	if !strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") {
+		w.mark.stamp()
+	}
 	w.ResponseWriter.WriteHeader(code)
 }
 

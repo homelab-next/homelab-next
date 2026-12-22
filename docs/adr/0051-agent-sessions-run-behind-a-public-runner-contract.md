@@ -198,8 +198,8 @@ inputs must not thereby choose what runs as an agent's uid.
        the refusal was the context window, because the gateway does not tell those apart.
      - *Amended 2026-12-22: a 400 with `error_code` `context_length_exceeded` (the gateway's code
        for a request over the model's window, decision 16's follow-up) corroborates the claim too,
-       and it alone does so against a gateway that reports no `usage_written_through`, as this
-       repository's gateway does not yet. Narrowing corroboration to that code, as decision 16
+       and it alone does so against a gateway that reports no `usage_written_through`; this
+       repository's gateway reports it. Narrowing corroboration to that code, as decision 16
        says, changes checks of contract `agent-runner` 1.0 and is not done.*
      - An uncorroborated `ContextExceeded` is `Internal`, which moves nothing. That covers a claim
        with no matching record, records that lag, and a window in which the gateway reported

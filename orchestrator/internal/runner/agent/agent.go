@@ -581,26 +581,31 @@ func (r *Runner) progress(ctx context.Context, h *run, liveness, usage string, b
 	if g == nil {
 		return "", false
 	}
-	dropped, err := g.Dropped(ctx)
-	if err != nil || dropped > h.dropsBefore {
-		return "", false
-	}
+	// the watermark before the drop count: a record lost in between is then counted
 	wm, err := g.Watermark(ctx)
 	if err != nil || wm.Before(time.Now().Add(-r.cfg.GatewayWait)) {
 		return "", false
 	}
-	raw, _ := readBounded(usage, r.cfg.MaxUsageBytes)
-	recs, err := g.Records(ctx, h.tag, h.started.Add(-time.Second))
-	if err != nil {
+	dropped, err := g.Dropped(ctx)
+	if err != nil || dropped > h.dropsBefore {
 		return "", false
 	}
-	answered := 0
-	for _, x := range recs {
-		if x.Status == 200 {
-			answered++
+	raw, _ := readBounded(usage, r.cfg.MaxUsageBytes)
+	// the records are read only when the stream claims a new call: the gateway reads its whole
+	// usage file for each read, and this runs at every poll
+	if calls := countCalls(raw); calls > *best {
+		recs, err := g.Records(ctx, h.tag, h.started.Add(-time.Second))
+		if err != nil {
+			return "", false
 		}
+		answered := 0
+		for _, x := range recs {
+			if x.Status == 200 {
+				answered++
+			}
+		}
+		*best = max(*best, min(calls, answered))
 	}
-	*best = max(*best, min(countCalls(raw), answered))
 	return fmt.Sprintf("progress:%d", *best), true
 }
 
@@ -698,10 +703,12 @@ func (r *Runner) awaitRecords(ctx context.Context, h *run, end time.Time) ([]Gat
 	}
 	deadline := time.Now().Add(r.cfg.GatewayWait)
 	for {
+		// the watermark before the drop count: a record lost in between is then counted
+		wm, werr := g.Watermark(ctx)
 		if d, err := g.Dropped(ctx); err != nil || d > h.dropsBefore {
 			return nil, false
 		}
-		if wm, err := g.Watermark(ctx); err == nil && !wm.Before(end) {
+		if werr == nil && !wm.Before(end) {
 			recs, err := g.Records(ctx, h.tag, h.started.Add(-time.Second))
 			return recs, err == nil
 		}

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Bandit in a venv of its own, so that its hash lock cannot move upstream's pinned packages. The venv
+# is root's; --require-hashes: a download that differs from the lock stops the install.
+- name: Copy Bandit's hash-locked requirements
+  ansible.builtin.copy:
+    src: bandit-requirements.txt
+    dest: "{{ raptor_data_root }}/bandit-requirements.txt"
+    owner: root
+    group: "{{ raptor_group }}"
+    mode: "0640"
+
+- name: Install Bandit from the lock
+  ansible.builtin.pip:
+    requirements: "{{ raptor_data_root }}/bandit-requirements.txt"
+    virtualenv: "{{ raptor_bandit_venv }}"
+    virtualenv_command: python3 -m venv
+    extra_args: "--require-hashes --only-binary=:all:"
+    umask: "0022"

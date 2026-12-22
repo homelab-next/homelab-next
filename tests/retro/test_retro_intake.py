@@ -56,40 +56,57 @@ def test_only_ids_above_the_watermark_are_taken(tmp_path):
     assert again.intake["read"] == 0 and len(eng.rows("indicator")) == 2
 
 
-def test_the_watermark_moves_only_when_the_walk_reached_the_old_one(tmp_path, monkeypatch):
-    monkeypatch.setattr(intake_mod, "PAGE_SIZE", 2)
-    s, eng, intel = _setup(tmp_path, max_pages_per_run=1)
-    intel.page_size = 2
+def _one_type(tmp_path, monkeypatch):
+    """Pages of four, one page a run, one type."""
+    monkeypatch.setattr(intake_mod, "PAGE_SIZE", 4)
+    cfg = write_settings(
+        tmp_path,
+        retro={"max_pages_per_run": 1},
+        intel={
+            "url": "https://intel.example.com",
+            "key_file": "k",
+            "ca_file": "c",
+            "types": ["domain"],
+        },
+    )
+    s, eng, intel = load_settings(cfg), FakeEngine(), FakeIntel()
     intel.add("domain", 1, "old.example.com")
     _go(s, eng, intel)
-    for i in range(2, 7):
+    return s, eng, intel
+
+
+def test_the_watermark_moves_only_when_the_walk_reached_the_old_one(tmp_path, monkeypatch):
+    s, eng, intel = _one_type(tmp_path, monkeypatch)
+    for i in range(2, 11):
         intel.add("domain", i, f"n{i}.example.com")
     out = _go(s, eng, intel)
     doc = State(s.state_dir).doc["types"]["domain"]
-    assert doc["watermark_id"] == 1 and doc["in_progress"] == {"page": 2, "newest_id": 6}
+    assert doc["watermark_id"] == 1
+    assert doc["in_progress"] == {"newest_id": 10, "low_id": 7, "rank": 4}
     assert out.intake["types_unfinished"] == ["domain"]
     for _ in range(4):
         _go(s, eng, intel)
     doc = State(s.state_dir).doc["types"]["domain"]
-    assert doc["watermark_id"] == 6 and doc["in_progress"] is None
-    assert set(_rows(eng)) == {f"n{i}.example.com" for i in range(2, 7)}
+    assert doc["watermark_id"] == 10 and doc["in_progress"] is None
+    assert set(_rows(eng)) == {f"n{i}.example.com" for i in range(2, 11)}
 
 
-def test_a_walk_cut_by_the_page_cap_resumes_at_the_saved_page(tmp_path, monkeypatch):
-    monkeypatch.setattr(intake_mod, "PAGE_SIZE", 2)
-    s, eng, intel = _setup(tmp_path, max_pages_per_run=1)
-    intel.page_size = 2
-    intel.add("domain", 1, "old.example.com")
-    _go(s, eng, intel)
-    for i in range(2, 6):
+def test_a_walk_cut_by_the_page_cap_resumes_a_little_above_where_it_stopped(tmp_path, monkeypatch):
+    s, eng, intel = _one_type(tmp_path, monkeypatch)
+    for i in range(2, 11):
         intel.add("domain", i, f"n{i}.example.com")
-    intel.calls.clear()
+    asked = []
+    real = intel.page
+
+    def page(type_, number, limit):
+        got = real(type_, number, limit)
+        asked.append([a.id for a in got])
+        return got
+
+    intel.page = page
     _go(s, eng, intel)
     _go(s, eng, intel)
-    assert [c for c in intel.calls if c[0] == "page"] == [
-        ("page", "domain", 1),
-        ("page", "domain", 2),
-    ]
+    assert asked == [[10, 9, 8, 7], [7, 6, 5]]  # the second page starts on the last id covered
 
 
 @pytest.mark.parametrize(
@@ -333,7 +350,8 @@ def test_watermarks_from_before_the_order_are_replaced_once_by_the_highest_id(tm
     assert out.intake["started_at_id"]["domain"] == 7 and out.intake["read"] == 0
     assert "watermark 1 is from before the search was ordered" in capsys.readouterr().err
     doc = State(s.state_dir).doc
-    assert doc["types"]["domain"] == {"watermark_id": 7, "in_progress": None} and doc["marks"] == 2
+    assert doc["types"]["domain"]["watermark_id"] == 7 and doc["marks"] == 2
+    assert doc["types"]["domain"]["in_progress"] is None
     intel.add("domain", 9, "new.example.com")
     assert _go(s, eng, intel).intake["read"] == 1
     assert "replaced once" not in capsys.readouterr().err

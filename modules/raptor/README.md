@@ -25,7 +25,7 @@ is secure; the same holds here.
 |---|---|
 | Kind | feature, no slot, no registry row, no public route, no SSO, no reverse proxy, **no timer** |
 | Product release | upstream tag `v3.1.0` (`raptor_version`), its commit pinned too (`raptor_source_commit`) |
-| Licence | MIT (upstream `LICENSE`); Semgrep, CodeQL and other tools it can use keep their own terms (upstream `THIRD_PARTY_NOTICES.md`); this module installs Semgrep only |
+| Licence | MIT (upstream `LICENSE`); each tool keeps its own terms: Semgrep LGPL-2.1, Bandit, gosec and Snyk CLI Apache-2.0, CodeQL the [GitHub CodeQL Terms](https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md), not open source (below); upstream's `THIRD_PARTY_NOTICES.md` also applies |
 | Host role | `server`: kind `vm`, **exposure `isolated`**, baseline `base`, footprint 8 vCPU, 32 GB, 100 GB |
 | Role | `raptor` (role interface v1), a plain role (no container) |
 | Requires | `cap:secrets` (the gateway key, by name) and `cap:inference` (the gateway) |
@@ -59,6 +59,40 @@ module. The module declares what it needs (below); it does not open it.
 - **Configuration.** `/etc/hnx-raptor/config.json` (root:group 0640, no secret: the allowlist and the
   paths) and `/etc/hnx-raptor/gateway.env` (the service user's, **0600**, written in a `no_log` task).
 - **The wrapper** `/usr/local/bin/hnx-raptor` (`files/hnx_raptor.py`, standard library only).
+
+## Tools installed
+
+| Tool | Version setting | Where (under the data root) | Comes from, and how it is checked |
+|---|---|---|---|
+| Semgrep | `raptor_semgrep_version` | `venv/bin/semgrep` | pip, version pin |
+| Bandit | fixed (`files/bandit-requirements.txt`) | `bandit/bin/bandit` | pip, every wheel by hash |
+| gosec (with Debian's `golang-go`) | `raptor_gosec_version` + `raptor_gosec_sha256` | `bin/gosec` | github.com release tarball, sha256 |
+| CodeQL bundle, **off** | `raptor_codeql_version` + `raptor_codeql_sha256` | `codeql/codeql/codeql` | github.com `codeql-bundle` release, sha256 |
+| Snyk CLI, **off** | `raptor_snyk_version` + `raptor_snyk_sha256` | `bin/snyk` | static.snyk.io, sha256 |
+
+A download that does not match its sum stops the install. The health hook runs each installed tool
+as the service user and requires the pinned version.
+
+**The wrapper runs none of gosec, Bandit, CodeQL or Snyk** (this release of RAPTOR calls CodeQL only
+with `--codeql`, which the wrapper does not pass, and never calls the other three). They are there for
+a person to run by hand, for example
+`sudo -H -u hnx-raptor /var/lib/hnx-modules/raptor/bin/gosec ./...`. **A hand run is not held to the
+allowlist**: whoever runs it chooses the target. On an isolated guest gosec needs the Go modules of
+the code vendored (`GOFLAGS=-mod=vendor`, `GOTOOLCHAIN=local`); check that it reports files scanned,
+since a package it cannot load is not a clean result.
+
+### CodeQL and Snyk are off by default
+
+- **CodeQL** (`raptor_codeql_enabled: true`). The CodeQL terms permit it for academic research, for
+  demonstration and for open source code under an OSI-approved licence. Analysing private code, and
+  automated use, need a GitHub Code Security (Advanced Security) licence. Switch it on only where your
+  use is covered. The bundle is about 1 GB downloaded and several GB unpacked.
+- **Snyk** (`raptor_snyk_enabled: true`). Snyk is a hosted service: `snyk test` and `monitor` send
+  dependency data, and `snyk code test` uploads **source code**, to Snyk's cloud. It does nothing
+  without an account. The role never runs `snyk auth`, installs no token and reads none; an operator
+  may run `sudo -H -u hnx-raptor /var/lib/hnx-modules/raptor/bin/snyk auth`. The guest then also needs
+  a network rule to Snyk, which this module does not declare. Removing the module deletes the token
+  file; revoke the token at Snyk as well. Switching Snyk off removes the binary, not a token.
 
 ## Models: only through the site's gateway
 
@@ -156,9 +190,10 @@ Rotating it is changing the secret and converging: the env file is rewritten.
 
 ## Egress
 
-Install and upgrade need the internet: the pinned clone from github.com and `pip` (the release's
-requirements, Semgrep). That is declared as one **optional** entry (`to: [internet]`); a site that
-lists `internet` under `grants.egress.raptor.server` opts in, and removes the grant after the install.
+Install and upgrade need the internet: the pinned clone from github.com, `pip`, the gosec (and, where
+on, CodeQL) releases on github.com and, where on, the Snyk binary on static.snyk.io. That is declared
+as one **optional** entry (`to: [internet]`); a site that lists `internet` under
+`grants.egress.raptor.server` opts in, and removes the grant after the install.
 
 At run time the role reaches **only** the gateway (declared by requiring `cap:inference`) and the
 allowlisted targets: an allowlisted `repo:` URL's git host, an allowlisted `host:` name. A manifest

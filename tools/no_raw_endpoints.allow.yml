@@ -9,6 +9,8 @@ allow:
     reason: the Code Mode golden suites' fixtures, fictional broker results a correlation joins (documentation addresses only, RFC 5737)
   - path: "tests/**/fixtures/**"
     reason: negative fixtures that deliberately contain literals
+  - path: "tests/modules/test_artex_cc_module.py"
+    reason: the classifier is defined on IP and CIDR inputs; the test uses RFC 5737 documentation address ranges as the scope under test
   - path: "detections/fixtures/cloud-metadata-probe/**"
     reason: the link-local cloud metadata address the rule matches, beside documentation and link-local neighbours it must not
   - path: "schemas/**/examples/**"

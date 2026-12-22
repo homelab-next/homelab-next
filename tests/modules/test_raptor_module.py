@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.parse
 from pathlib import Path
 
 import jinja2
@@ -309,6 +310,69 @@ def test_a_grant_of_the_internet_to_the_role_is_listed_not_implied(tmp_path, cap
     assert code == 0, out
 
 
+def _tasks(name):
+    return yaml.safe_load((ROLE / "tasks" / name).read_text())
+
+
+def _flat(tasks):
+    for t in tasks:
+        yield t
+        for key in ("block", "always"):
+            yield from _flat(t.get(key, []))
+
+
+def test_every_tool_download_is_checked_against_a_pinned_sha256():
+    for tool in ("gosec", "codeql", "snyk"):
+        tasks = list(_flat(_tasks(f"sast_{tool}.yml")))
+        fetches = [t["ansible.builtin.get_url"] for t in tasks if "ansible.builtin.get_url" in t]
+        assert [f["checksum"] for f in fetches] == [f"sha256:{{{{ raptor_{tool}_sha256 }}}}"]
+        assert re.fullmatch(VARS["raptor_sha256_pattern"], DEFAULTS[f"raptor_{tool}_sha256"])
+        # nothing is unpacked straight from a URL, which would skip the check
+        for t in tasks:
+            if "ansible.builtin.unarchive" in t:
+                assert "url" not in t["ansible.builtin.unarchive"]["src"]
+    lock = (ROLE / "files" / "bandit-requirements.txt").read_text()
+    blocks = re.split(r"^(?=[A-Za-z])", lock, flags=re.M)[1:]
+    assert f"bandit=={VARS['raptor_bandit_version']}" in lock
+    assert all("--hash=sha256:" in b for b in blocks)
+    assert "--require-hashes" in (ROLE / "tasks" / "sast_bandit.yml").read_text()
+
+
+def test_the_download_sources_are_the_releases_own_hosts():
+    for tool, host in (
+        ("gosec", "github.com"),
+        ("codeql", "github.com"),
+        ("snyk", "static.snyk.io"),
+    ):
+        url = urllib.parse.urlsplit(VARS[f"raptor_{tool}_download_url"])
+        assert (url.scheme, url.hostname) == ("https", host), tool
+
+
+def test_codeql_and_snyk_are_off_unless_the_site_switches_them_on():
+    assert DEFAULTS["raptor_codeql_enabled"] is False
+    assert DEFAULTS["raptor_snyk_enabled"] is False
+    for tool in ("codeql", "snyk"):
+        for t in _tasks(f"sast_{tool}.yml"):
+            when = " ".join(map(str, [t.get("when", "")]))
+            assert f"raptor_{tool}_enabled" in when, t["name"]
+        health = [
+            t for t in _flat(_tasks("health.yml")) if t.get("name", "").lower().startswith(tool)
+        ]
+        assert [t["when"] for t in health] == [f"raptor_{tool}_enabled | bool"]
+    text = (MODULE / "README.md").read_text()
+    assert "uploads **source code**" in text and "OSI-approved" in text
+
+
+def test_no_task_runs_a_downloaded_tool_as_root_or_signs_snyk_in():
+    for name in ("health.yml", "sast_gosec.yml", "sast_codeql.yml", "sast_snyk.yml"):
+        for t in _flat(_tasks(name)):
+            argv = (t.get("ansible.builtin.command") or {}).get("argv") or []
+            if any(str(a).endswith(("/gosec", "/codeql", "/snyk", "/bandit")) for a in argv):
+                assert argv[:4] == ["sudo", "-n", "-u", "{{ raptor_user }}"], t["name"]
+            assert "auth" not in argv
+    assert "SNYK_TOKEN" not in "".join(p.read_text() for p in (ROLE / "tasks").glob("*.yml"))
+
+
 # ----------------------------------------------------------------------------- lint
 
 
@@ -322,3 +386,9 @@ def test_role_lint_passes_the_role_and_the_lifecycle_playbooks():
         [*lint, "--playbook", *books, "--inventory", inv], capture_output=True, text=True
     )
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_every_yaml_file_of_the_module_parses():
+    """The linter and ansible's syntax check do not read an included task file."""
+    for path in MODULE.rglob("*.yml"):
+        list(yaml.safe_load_all(path.read_text(encoding="utf-8")))

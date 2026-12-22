@@ -127,6 +127,9 @@ SOURCES: dict[str, tuple[str, str]] = {
     ),
     "role:raptor/raptor_version": ("github", "gadievron/raptor"),
     "role:raptor/raptor_semgrep_version": ("pypi", "semgrep"),
+    "role:raptor/raptor_gosec_version": ("github", "securego/gosec"),
+    "role:raptor/raptor_codeql_version": ("github", "github/codeql-cli-binaries"),
+    "role:raptor/raptor_snyk_version": ("github", "snyk/cli"),
     "role:caddy/caddy_image": ("github", "caddyserver/caddy"),
     "role:caddy/caddy_lego_version": ("github", "go-acme/lego"),
     "role:caddy_auth_proxy/caddy_auth_proxy_image": ("github", "oauth2-proxy/oauth2-proxy"),
@@ -439,6 +442,9 @@ NOTES: dict[str, str] = {
         "an image (modules/caddy): bump the tag and its digest together, with product.version in "
         "modules/caddy/module.yml, the lab registry's version and the CI CADDY_VERSION/CADDY_SHA512"
     ),
+    "role:raptor/raptor_gosec_version": "moves with raptor_gosec_sha256, from the release's checksums file",
+    "role:raptor/raptor_codeql_version": "moves with raptor_codeql_sha256, the codeql-bundle release's checksum file",
+    "role:raptor/raptor_snyk_version": "moves with raptor_snyk_sha256, from static.snyk.io's snyk-linux.sha256",
     "role:trivy/trivy_version": (
         "moves with trivy_checksums_release and trivy_checksums (x86_64 and aarch64), taken from the "
         "release's trivy_<version>_checksums.txt"

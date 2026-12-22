@@ -114,7 +114,8 @@ lanes:
 
 For a reader that only has to say what is waiting on a person (PARLEY, the voice agent). A lane
 opts in with `proposals: true`; the tool takes no argument, so there is nothing to word a request
-with, and it reads only `proposed/` and `agents/findings/adjudication/`: the lane needs no `readable`
+with, and it reads only `proposed/`, `agents/findings/adjudication/` and the file names (no content)
+in the three decided folders under `human/`: the lane needs no `readable`
 entry (and gets no other read from the flag). The lane below can do nothing else but this:
 
 ```yaml
@@ -126,6 +127,10 @@ lanes:
   (a link, a sub-folder or another extension is skipped), newest first, at most 50; `total` counts
   all of them and `truncated` says more exist. Only the 200 newest names are read, and only the
   first 4096 bytes of each (its front matter), so a large note costs the same as a small one.
+* **Decided notes are not waiting.** The outbox keeps a proposal after a person decided it. A name
+  that is only in `outbox/proposed/` and also lies in `snapshot/human/approved/`, `completed/` or
+  `denied/` is left out, here and in `list_vault_files("proposed/")`. A new proposal never takes such
+  a name (it gets `-2`).
 * **Each row.** `name` (the file name), `title` (the front matter's, else the name), `type`,
   `severity`, `status`, `created` (UTC: the front matter's `date` and `time`, else the file's
   modification time), `age_s` (seconds from `created` to now) and `verdict`: the label of the
@@ -174,15 +179,22 @@ lanes:
 * **Serialised.** Writers are serialised in the server and a record number is taken with
   `O_EXCL`, so of several writers with one revision exactly one wins.
 
-* **Append.** `append_state_file(path, body, expected_revision, stamp_fields?)` is for a file too
-  large to resend: the same lanes, fence and compare-and-swap, but `body` is only the new text. The
-  server adds it after the current content (one blank line between) and can set up to 5
-  front-matter keys named in `stamp_fields` to the current UTC time. Only an empty value, a date or a
-  time is replaced; anything else, or a file without front matter, is refused. The result is at most
-  512 KiB, and whatever applies state records must accept a record of that size (4 MiB covers the
-  JSON escaping).
+* **Append.** `append_state_file(path, body, expected_revision, stamp_fields?, read_until?,
+  rows_left?)` is for a file too large to resend: the same lanes, fence and compare-and-swap, but
+  `body` is only the new text. The server adds it after the current content (one blank line
+  between). Only an empty value, a date or a time is replaced by a stamp; anything else, or a file
+  without front matter, is refused. The result is at most 512 KiB, and whatever applies state
+  records must accept a record of that size (4 MiB covers the JSON escaping).
   `state_files: append` instead of `true` gives a lane `append_state_file` alone, so it can never
   replace a file with a shorter one.
+* **Review stamps.** `stamp_fields` (up to 5 front-matter keys) says "read up to here", so whoever
+  reads newer rows next time starts there. The server therefore never stamps the time of the call:
+  it needs `read_until` (a time with `Z` or an offset, not in the future) and `rows_left` (matching
+  rows after it that were not read), sets the keys to `read_until` and ends the appended text with a
+  line that says both. It refuses, writing nothing: "no activity" in the text while `rows_left` is
+  above 0, and a line that says unchanged, carried, no exposure or "on our inventory" without
+  "last checked YYYY-MM-DD" of a day before today (a line that cites `scope_check` is exempt). It cannot tell whether `rows_left` is true: the
+  lake server's `cut_off` answer (docs/mcp-lake.md) is where the caller learns it.
 * **Choosing among many files.** `list_vault_files` takes `fields` (up to 5 front-matter keys) and
   returns them per `.md` file of the page.
 

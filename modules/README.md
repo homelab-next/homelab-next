@@ -40,7 +40,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [identity-roster](identity-roster/README.md) | daily counts of local accounts and standing sudo grants across listed hosts; off until a site sets the hosts and key |
 | [risk-score](risk-score/README.md) | scores each visible host from its findings; a host it cannot see has no score |
 | [daily-brief](daily-brief/README.md) | writes one dated brief a day from the lake, for the status hub to show |
-| [retro-hunt](retro-hunt/README.md) | searches the lake's history once a day for newly known indicators; a hit is found later, not caught at the time |
+| [retro-hunt](retro-hunt/README.md) | searches the lake's history once a day for newly known indicators; a hit is found later, never an alert |
 | [honeypot](honeypot/README.md) | ingests honeypot events and writes a daily intel report |
 | [velociraptor](velociraptor/README.md) | endpoint forensics |
 | [dfir-iris](dfir-iris/README.md) | case management |
@@ -71,6 +71,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [raptor](raptor/README.md) | self-assessment framework |
 | [prowler](prowler/README.md) | weekly read-only cloud-posture audit |
 | [atomic-red-team](atomic-red-team/README.md) | scheduled self-audit with a reviewed set of scenario tests |
+| [artex-cc](artex-cc/README.md) | assessment-engine MCP surface: scope_show and scope_classify (first ship) |
 | [vulnerability-scanner](vulnerability-scanner/README.md) | exposure management (Greenbone) |
 
 ## Models and agents

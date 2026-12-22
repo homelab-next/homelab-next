@@ -6,9 +6,11 @@ score and never a pass.  Synthetic data only."""
 
 from __future__ import annotations
 
+import json
+
 import pytest
-from test_approvals import broker, served  # noqa: F401
-from test_approvals_board import _card, _vget, _vrow, board  # noqa: F401
+from test_approvals import APPROVER, broker, request, served  # noqa: F401
+from test_approvals_board import _card, _get, _vget, _vrow, board  # noqa: F401
 
 from homelabnext import grounding
 from homelabnext.status import approvals
@@ -104,7 +106,7 @@ def test_a_card_without_a_validator_response_has_no_grounding_badge(served, boar
         "approve = x\n" + "-" * 60 + "\n\n" + body
     )
     c = _card(_vget(served, board, [_vrow(1, plain)]), 1)
-    assert "grounding" not in c
+    assert "grounding" not in c.split("<script>")[0]
 
 
 def test_hostile_indicator_values_and_kinds_are_escaped(monkeypatch):
@@ -132,3 +134,124 @@ def test_a_large_text_is_not_measured_and_not_checked(monkeypatch):
     monkeypatch.setattr(approvals.grounding, "check", never)
     html = grounding_note("CVE-2026-0001 ", "x" * approvals.GROUNDING_MAX_CHARS)
     assert "grounding not measured" in html and "too large" in html and "gr-ok" not in html
+
+
+# ---------------------------------------------------------------- the record
+
+
+def _rows():
+    plain = (
+        "Hermes vault proposal (filed by the bridge)\nfile:   2026-12-01-j7-lead-x.md\n"
+        f"sha256: {'ab' * 32}\nbytes:  {len(PROPOSAL)}\nvalidator verdict: unvalidated\n"
+        "approve = x\n" + "-" * 60 + "\n\n" + PROPOSAL
+    )
+    return [
+        _vrow(1, _content("Seen on CVE-2026-0001.")),
+        _vrow(2, _content("Seen on CVE-2026-9999 and secret-host.example.com.")),
+        _vrow(3, _content("Looks fine to me.")),
+        _vrow(4, plain),
+    ]
+
+
+def _json(base, headers=APPROVER):
+    status, _, body = request(base, "/approvals/grounding.json", headers=headers)
+    return status, body.decode()
+
+
+def test_the_record_counts_every_waiting_card_and_holds_no_value_or_text(served, board, tmp_path):  # noqa: F811
+    board.rows = _rows()
+    base, site = served()
+    status, body = _json(base)
+    doc = json.loads(body)
+    w = doc["waiting"]
+    assert status == 200 and doc["schema"] == "homelabnext.grounding-record/1"
+    assert (w["answers"], w["grounded"], w["review"], w["no-claims"], w["error"]) == (3, 1, 1, 1, 0)
+    # the score is over measured answers only: 1 of 1 plus 0 of 2
+    assert (w["grounded_indicators"], w["cited"], w["without_answer"]) == (1, 3, 1)
+    assert {c["model"] for c in w["cards"]} == {"not recorded"}
+    assert doc["recorded"]["answers"] == 3 and doc["recorded"]["review"] == 1
+    for text in (body, site.ledger.path.read_text()):
+        assert "2026-9999" not in text and "secret-host" not in text and "Looks fine" not in text
+    assert site.ledger.path.stat().st_mode & 0o777 == 0o600
+
+
+def test_the_record_outlives_the_card_and_is_not_written_twice(served, board):  # noqa: F811
+    board.rows = _rows()
+    base, site = served()
+    _json(base)
+    _get(base)
+    assert len(site.ledger.path.read_text().splitlines()) == 3
+    board.rows = []
+    doc = json.loads(_json(base)[1])
+    assert doc["waiting"]["answers"] == 0 and doc["recorded"]["answers"] == 3
+    # a restart reads the record back, and a half-written line does not eat the next one
+    with site.ledger.path.open("a") as f:
+        f.write('{"request_id": "half')
+    base2, site2 = served()
+    board.rows = [_vrow(5, _content("Seen on CVE-2026-0001."))]
+    doc = json.loads(_json(base2)[1])
+    assert doc["recorded"]["answers"] == 4 and doc["recorded"]["grounded"] == 2
+    assert len(site2.ledger.path.read_text().splitlines()) == 5
+
+
+def test_the_page_shows_the_score_and_says_no_score_when_nothing_was_measured(served, board):  # noqa: F811
+    html = _vget(served, board, _rows())
+    assert "Grounding check (watching only, it changes nothing)" in html
+    assert "1 of 3 cited values checked out" in html
+    assert "Cards without a validator answer: 1." in html and "model: not recorded" in html
+    board.rows = [_vrow(9, _content("Looks fine to me."))]
+    base, site = served()
+    site.ledger.path.unlink()
+    html = _get(base)[0]
+    assert "(no score)" in html and "cited values checked out" not in html
+
+
+def test_an_unwritable_record_says_so_and_never_shows_zero_totals(served, board, tmp_path):  # noqa: F811
+    board.rows = _rows()
+    base, site = served()
+    site.ledger.path.mkdir(parents=True)
+    html = _get(base)[0]
+    assert "there are no totals" in html and "Recorded since" not in html
+    assert json.loads(_json(base)[1])["recorded"] is None
+
+
+def test_the_record_is_behind_the_front_door(served, board):  # noqa: F811
+    board.rows = _rows()
+    base, site = served()
+    status, body = _json(base, headers={})
+    assert status == 403 and "answers" not in body and not site.ledger.path.exists()
+
+
+@pytest.mark.parametrize(
+    ("review", "body"),
+    [
+        ("Seen on CVE-2026-0001.\n\n[TRUNCATED at 9 bytes: 99 in the file]", PROPOSAL),
+        ("Looks fine.\n\n[TRUNCATED at 9 bytes: 99 in the file]", PROPOSAL),
+        ("Seen on CVE-2026-9999.", PROPOSAL + "\n[TRUNCATED at 9 bytes: 99 in the vault file]\n"),
+    ],
+)
+def test_a_cut_text_is_not_measured_where_the_cut_could_change_the_answer(review, body):
+    html = grounding_note(review, body)
+    assert "grounding not measured" in html and "cut short" in html
+    assert "gr-ok" not in html and "gr-bad" not in html
+
+
+def test_a_value_missing_from_a_cut_response_is_still_reported():
+    html = grounding_note("CVE-2026-9999\n[TRUNCATED at 9 bytes: 99]", PROPOSAL)
+    assert "gr-bad" in html
+
+
+def test_an_unknown_technique_is_never_worded_as_missing_from_the_proposal(served, board):  # noqa: F811
+    board.rows = [_vrow(1, _content("See T9999 and CVE-2026-0001.", PROPOSAL + "T9999\n"))]
+    base, _ = served()
+    html = _get(base)[0]
+    assert "1 cite something that is not (or an unknown technique id)" in html
+    assert "1 of 2 cited values checked out" in html
+
+
+def test_the_score_follows_a_poll_and_a_filter(served, board):  # noqa: F811
+    html = _vget(served, board, _rows())
+    page, _, script = html.partition("<script>")
+    assert '<p class="muted" id="grounding">' in page
+    # both ways the script swaps the board also swap the score
+    assert script.count('"#grounding"') == 2

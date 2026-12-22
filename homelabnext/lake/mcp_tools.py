@@ -50,8 +50,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .errors import LakeError
-from .readonly import QueryRefused, select_only
-from .sqlparams import check_params, to_qmark
+from .readonly import QueryRefused, _skeleton, select_only
+from .sqlparams import check_params, named_params, to_qmark
 from .tablerefs import referenced_tables
 
 __all__ = [
@@ -78,6 +78,13 @@ MAX_ROWS = 5000
 MAX_TIMEOUT_S = 300
 _IDENT = re.compile(r"[a-z_][a-z0-9_]{0,127}")
 _USER = re.compile(r"[A-Za-z0-9._-]{1,64}(?::[A-Za-z0-9._-]{1,64})?")
+#: the statement's own row limit: only one at the very end limits the whole result (one inside a
+#: subquery is followed by ``)``)
+_OWN_LIMIT = re.compile(
+    r"\b(?:LIMIT\s+(\d+|:\w+)|FETCH\s+(?:FIRST|NEXT)\s+(\d+)\s+ROWS?\s+ONLY)\s*$", re.I
+)
+#: the longest the count behind a cut-off answer may take (seconds)
+COUNT_TIMEOUT_S = 20
 
 INSTRUCTIONS = (
     "Read-only SQL over the lab's data lake. list_tables and describe_table show what exists; "
@@ -101,8 +108,10 @@ TOOLS: dict[str, str] = {
         "Run ONE read-only SELECT (or WITH ... SELECT) and return its rows as JSON. Name tables "
         "schema.table; pass values as :name placeholders with params {name: value} (strings, "
         "numbers, booleans, null, lists; a time as an ISO string with from_iso8601_timestamp(:t)). "
-        "max_rows caps the rows returned (truncated is true when there were more). Writes, DDL, "
-        "CALL and table procedures are refused."
+        "max_rows caps the rows returned. truncated is true when there were more, or when your "
+        "own LIMIT was reached; cut_off then says in words how many match (counted only for a "
+        "query with ORDER BY) and how to read the rest. Writes, DDL, CALL and table procedures "
+        "are refused."
     ),
 }
 
@@ -387,6 +396,53 @@ def _jsonable(v: Any) -> Any:
 _PARAM_TYPES = (str, int, float, bool, type(None), list)
 
 
+def _own_limit(text: str, params: Mapping[str, Any]) -> tuple[int | None, str]:
+    """``(limit, statement without it)`` for a statement that ends in its own row limit."""
+    found = _OWN_LIMIT.search(_skeleton(text).rstrip())
+    if not found:
+        return None, text
+    raw = found.group(1) or found.group(2)
+    value = params.get(raw[1:]) if raw.startswith(":") else int(raw)
+    if type(value) is not int:
+        return None, text
+    return value, text[: found.start()].rstrip()
+
+
+def _outer_has(text: str, clause: str) -> bool:
+    """True when ``clause`` (``ORDER``, ``GROUP``) is applied to the whole result: ``<clause> BY``
+    outside parentheses."""
+    depth, outer = 0, []
+    for ch in _skeleton(text):
+        depth += ch == "("
+        if depth == 0:
+            outer.append(ch)
+        depth -= ch == ")"
+    return re.search(rf"\b{clause}\s+BY\b", "".join(outer), re.I) is not None
+
+
+def _cut_off_note(returned: int, total: int | None, ordered: bool, grouped: bool) -> str:
+    if grouped:
+        return (
+            f"CUT OFF after {returned} rows: there may be more groups than these. Do not say "
+            "something is absent because it is not among them; narrow the WHERE or raise the "
+            "limit to see the rest."
+        )
+    if total is None:
+        head = f"CUT OFF after {returned} rows: there may be more, the total is unknown."
+    else:
+        head = (
+            f"CUT OFF: {returned} rows returned of {total} that match; "
+            f"{total - returned} were NOT read."
+        )
+    order = "" if ordered else " This query has no ORDER BY, so these are arbitrary rows of them."
+    return (
+        f"{head}{order} Do not say something is absent, or that all was read. To read the rest, "
+        "page by time, not by OFFSET: ORDER BY the time column ascending, then ask again with "
+        "time >= the last value returned (drop the repeats) until fewer rows than the limit come "
+        "back. To know the total first, run SELECT count(*) with the same WHERE."
+    )
+
+
 class LakeReader:
     """The three reads over one engine client (``engine.execute(sql, args, max_rows=,
     deadline=)``, the lake-query engine client of :func:`engine_for`)."""
@@ -399,6 +455,23 @@ class LakeReader:
         return self.engine.execute(
             sql, args, max_rows=max_rows, deadline=float(self.settings.timeout_s)
         )
+
+    def _count(self, base: str, params: Mapping[str, Any]) -> int | None:
+        """How many rows ``base`` (the statement without its own limit) returns, None when the
+        engine could not say in time."""
+        bound, args = to_qmark(
+            f"SELECT count(*) AS total_rows FROM (\n{base}\n) AS hnx_count", params
+        )
+        try:
+            res = self.engine.execute(
+                bound,
+                args,
+                max_rows=1,
+                deadline=float(min(self.settings.timeout_s, COUNT_TIMEOUT_S)),
+            )
+            return int(res.rows[0]["total_rows"])
+        except Exception:  # whatever went wrong, the rows already read are still the answer
+            return None
 
     def _visible(self, allow: Allow | None) -> tuple[str, ...]:
         """The schemas this caller looks at: the settings' own, or those that hold a table the
@@ -515,16 +588,39 @@ class LakeReader:
                 raise QueryRefused(
                     f"parameter {str(k)[:64]!r}: a string, number, boolean, null or list"
                 )
-        bound, args = to_qmark(text, check_params(text, params))
+        values = check_params(text, params)
+        bound, args = to_qmark(text, values)
         res = self._rows(bound, args, cap)
         names = [c.get("name") for c in res.columns]
-        return {
+        answer = {
             "columns": names,
             "rows": [[_jsonable(r.get(n)) for n in names] for r in res.rows],
             "row_count": len(res.rows),
             "truncated": bool(res.truncated),
             "query_id": res.query_id,
         }
+        # a statement's own LIMIT cuts in the engine, which then reports nothing; LIMIT 1 is
+        # the usual "is there one" probe and is left alone
+        limit, base = _own_limit(text, values)
+        returned = len(res.rows)
+        if not (res.truncated or (limit is not None and limit > 1 and returned >= limit)):
+            return answer
+        ordered, grouped = _outer_has(text, "ORDER"), _outer_has(text, "GROUP")
+        # counted only for a sorted statement: the engine has read every match already, so the
+        # count is no new kind of work (an unsorted LIMIT may stop after a few files)
+        total = None
+        # a grouped top-N is deliberate, and counting it would run the whole aggregate again
+        if ordered and not grouped:
+            total = self._count(base, {k: v for k, v in values.items() if k in named_params(base)})
+        if total is not None and total <= returned and not res.truncated:
+            answer["truncated"] = False
+            return answer
+        answer["truncated"] = True
+        answer["cut_off"] = {
+            "total_rows": total,
+            "note": _cut_off_note(returned, total, ordered, grouped),
+        }
+        return answer
 
 
 def _answer(fn: Callable[[], Any], error: Callable[[str], Exception]) -> str:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -157,11 +158,31 @@ class FakeIntel(IntelReader):
         self.calls: list[tuple] = []
         self.page_size = page_size
         self.ignore_order = False
+        #: called with the number of the search before it is answered; may change what is held
+        self.before: Callable[[int], None] | None = None
+        #: (number of a search, the platform's whole reply) to answer it with instead
+        self.broken: tuple[int, object] | None = None
+        self.searches = 0
 
     def add(self, type_: str, id_: int, value: str, warning: str | None = None) -> None:
         self.attrs.setdefault(type_, []).append(Attribute(id_, type_, value, warning))
 
+    def remove(self, type_: str, *ids: int) -> None:
+        self.attrs[type_] = [a for a in self.attrs[type_] if a.id not in ids]
+
+    def edit(self, type_: str, id_: int, value: str) -> None:
+        self.attrs[type_] = [
+            a._replace(value=value) if a.id == id_ else a for a in self.attrs[type_]
+        ]
+
     def _platform(self, req, timeout=None):
+        self.searches += 1
+        if self.before:
+            self.before(self.searches)
+        if self.broken and self.broken[0] == self.searches:
+            if isinstance(self.broken[1], Exception):
+                raise self.broken[1]
+            return _Reply(self.broken[1])
         body = json.loads(req.data)
         type_, limit, page = body["type"], body["limit"], body["page"]
         self.calls.append(("highest", type_) if limit == 2 else ("page", type_, page))

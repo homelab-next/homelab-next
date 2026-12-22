@@ -2814,13 +2814,16 @@ def _first(tmp_path):
             [{"path": "etc"}],
         ]
     ]
-    v = scanner_vars(tmp_path, "aide", aide_paths=[])
+    v = scanner_vars(tmp_path, "aide", aide_paths=[], aide_config_file=str(tmp_path / "aide.conf"),
+                     aide_dropin=str(tmp_path / "90_homelabnext"), aide_cli=checker(tmp_path, "aide"))  # fmt: skip
     return {
         "runner": run_cases,
         "role": "aide",
         "tasks_from": "config",
         "base_vars": v,
-        "overrides": cases,
+        # a refusal that stops working must not touch the machine: the drop-in, the check command and, per case because
+        # the role's vars/ paths outrank the play's variables (as for trivy), the scripts are in tmp_path
+        "overrides": [{**v, **case} for case in cases],
     }
 
 

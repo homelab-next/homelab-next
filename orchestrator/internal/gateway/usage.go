@@ -123,8 +123,9 @@ type UsageLog struct {
 	mu       sync.Mutex
 	cond     *sync.Cond
 	closed   bool
-	enqueued [2]uint64 // records accepted into each lane's queue
-	handled  [2]uint64 // of those, written or lost to a write error
+	owed     [2][]time.Time // when each queued record's reply was complete, in queue order
+	enqueued [2]uint64      // records accepted into each lane's queue
+	handled  [2]uint64      // of those, written or lost to a write error
 
 	dropped     atomic.Uint64
 	skipped     atomic.Uint64 // lines /v1/usage reads skipped, counted on every read
@@ -141,7 +142,8 @@ type UsageLog struct {
 type heldRefusal struct {
 	rec      UsageRecord
 	since    time.Time
-	seq      uint64 // arrival order: held records are written in it
+	answered time.Time // the first refusal's reply
+	seq      uint64    // arrival order: held records are written in it
 	overflow bool
 }
 
@@ -180,9 +182,44 @@ func OpenUsageLogWith(path string, o UsageOptions) (*UsageLog, error) {
 
 // Append queues one record; it never waits on the disk. It returns an error only when the log is
 // closed; a full queue drops the record (counted and logged).
-func (u *UsageLog) Append(r UsageRecord) error { return u.enqueue(0, r) }
+func (u *UsageLog) Append(r UsageRecord) error { return u.append(r, answeredAt(r)) }
 
-func (u *UsageLog) enqueue(lane int, r UsageRecord) error {
+// append is Append for a call whose reply was complete at answered (watermark.go).
+func (u *UsageLog) append(r UsageRecord, answered time.Time) error { return u.enqueue(0, r, answered) }
+
+// answeredAt is when a record's call ended, from its own fields: the start and the duration.
+func answeredAt(r UsageRecord) time.Time {
+	ts, err := time.Parse(time.RFC3339Nano, r.TS)
+	if err != nil {
+		return time.Time{} // unknown: the oldest there is, so nothing is claimed while it waits
+	}
+	return ts.Add(time.Duration(r.DurationMS) * time.Millisecond)
+}
+
+// earliestOwed is the time of the oldest record taken and not yet readable (queued, or a held
+// refusal), or t when none is earlier. Every queued record counts, not only those a stalled
+// writer holds: the reply of /v1/usage waits for the writer only so long (Range).
+func (u *UsageLog) earliestOwed(t time.Time) time.Time {
+	u.aggMu.Lock() // held across both, so a refusal being released is seen in one of them
+	defer u.aggMu.Unlock()
+	for _, h := range u.agg {
+		if h.answered.Before(t) {
+			t = h.answered
+		}
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for _, lane := range u.owed {
+		for _, at := range lane {
+			if at.Before(t) {
+				t = at
+			}
+		}
+	}
+	return t
+}
+
+func (u *UsageLog) enqueue(lane int, r UsageRecord, answered time.Time) error {
 	if r.Count == 0 {
 		r.Count = 1
 	}
@@ -198,10 +235,19 @@ func (u *UsageLog) enqueue(lane int, r UsageRecord) error {
 	select {
 	case q <- r:
 		u.enqueued[lane]++
+		u.owed[lane] = append(u.owed[lane], answered)
 	default:
 		u.drop(1, why)
 	}
 	return nil
+}
+
+// merge counts one more refusal into a held record, which is owed from the earliest of them.
+func (h *heldRefusal) merge(answered time.Time) {
+	h.rec.Count++
+	if answered.Before(h.answered) {
+		h.answered = answered
+	}
 }
 
 // refusalKey is what refusals must share to be merged into one record: every field but ts,
@@ -219,12 +265,14 @@ func refusalKey(r UsageRecord) string {
 // A key holds at most MaxHeldRefusalsPerKey distinct records at once; a further distinct refusal
 // of that key is counted into one overflow record per (key, error_code) instead, with
 // gateway_tag null and aggregated_overflow true.
-func (u *UsageLog) AppendRefusal(r UsageRecord) {
+func (u *UsageLog) AppendRefusal(r UsageRecord) { u.appendRefusal(r, answeredAt(r)) }
+
+func (u *UsageLog) appendRefusal(r UsageRecord, answered time.Time) {
 	k := refusalKey(r)
 	u.aggMu.Lock()
 	defer u.aggMu.Unlock()
 	if h := u.agg[k]; h != nil {
-		h.rec.Count++
+		h.merge(answered)
 		return
 	}
 	overflow := u.aggPerKy[r.Key] >= MaxHeldRefusalsPerKey
@@ -235,7 +283,7 @@ func (u *UsageLog) AppendRefusal(r UsageRecord) {
 		}
 		k = "overflow\x00" + r.Key + "\x00" + code
 		if h := u.agg[k]; h != nil {
-			h.rec.Count++
+			h.merge(answered)
 			return
 		}
 		r.GatewayTag, r.AggregatedOverflow = nil, true
@@ -244,12 +292,15 @@ func (u *UsageLog) AppendRefusal(r UsageRecord) {
 	}
 	r.Count = 1
 	u.aggSeq++
-	u.agg[k] = &heldRefusal{rec: r, since: time.Now(), seq: u.aggSeq, overflow: overflow}
+	u.agg[k] = &heldRefusal{rec: r, since: time.Now(), answered: answered, seq: u.aggSeq, overflow: overflow}
 }
 
 // releaseRefusals queues the held refusal records older than refusalHold (all of them when all).
 func (u *UsageLog) releaseRefusals(all bool) {
+	// aggMu is held until the released records are queued, so that none is ever in neither place
+	// (earliestOwed, and Flush's target)
 	u.aggMu.Lock()
+	defer u.aggMu.Unlock()
 	var out []*heldRefusal
 	now := time.Now()
 	for k, h := range u.agg {
@@ -263,10 +314,9 @@ func (u *UsageLog) releaseRefusals(all bool) {
 			}
 		}
 	}
-	u.aggMu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].seq < out[j].seq })
 	for _, h := range out {
-		_ = u.enqueue(1, h.rec)
+		_ = u.enqueue(1, h.rec, h.answered)
 	}
 }
 
@@ -358,6 +408,8 @@ func (u *UsageLog) writer() {
 		u.mu.Lock()
 		u.handled[0] += n[0]
 		u.handled[1] += n[1]
+		// written, or lost and counted as dropped above: either way no longer owed
+		u.owed[0], u.owed[1] = u.owed[0][n[0]:], u.owed[1][n[1]:]
 		u.cond.Broadcast()
 		u.mu.Unlock()
 	}

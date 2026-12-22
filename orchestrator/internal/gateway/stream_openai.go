@@ -102,6 +102,7 @@ func (s *Server) relayOpenAIStream(w http.ResponseWriter, resp *http.Response, c
 			continue
 		}
 		data, keep, ok := st.chunk(ev.data)
+		r.whole = r.whole || ok && st.whole()
 		switch {
 		case ev.event == "error" || (ok && st.failed):
 			why = streamError(ev.data, secret)

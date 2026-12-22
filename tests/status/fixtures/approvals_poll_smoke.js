@@ -89,6 +89,7 @@ async function main() {
   out.cards_after = d.querySelectorAll(".pane").length;
   out.cnt_after = d.querySelector(".cnt").textContent;
   out.order = [...d.querySelectorAll(".pane")].map((p) => parseInt(p.id.slice(4), 16));
+  out.grounding = d.querySelector("#grounding").textContent;
   console.log(JSON.stringify(out));
   w.close();
   process.exit(0);

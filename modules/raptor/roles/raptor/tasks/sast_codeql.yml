@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# The CodeQL bundle (the CLI with its query packs; the CLI alone can analyse nothing), only where the
+# site switched it on: its terms allow only some uses (README, "CodeQL and Snyk are off by default").
+- name: Remove CodeQL where it is switched off
+  ansible.builtin.file:
+    path: "{{ raptor_codeql_dir }}/codeql"
+    state: absent
+  when: not raptor_codeql_enabled | bool
+
+- name: Read the installed CodeQL version
+  ansible.builtin.command:
+    argv: [sudo, -n, -u, "{{ raptor_user }}", "{{ raptor_codeql_dir }}/codeql/codeql", version, --format=terse]
+  register: raptor_codeql_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: raptor_codeql_enabled | bool
+
+- name: Fetch and unpack CodeQL
+  when:
+    - raptor_codeql_enabled | bool
+    - not ansible_check_mode
+    - raptor_codeql_check.rc != 0 or raptor_codeql_version not in raptor_codeql_check.stdout.split()
+  block:
+    - name: Make the download directory
+      ansible.builtin.file:
+        path: "{{ raptor_download_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+    - name: Fetch the CodeQL bundle (a wrong checksum stops here)
+      ansible.builtin.get_url:
+        url: "{{ raptor_codeql_download_url }}"
+        dest: "{{ raptor_download_dir }}/codeql.tar.gz"
+        checksum: "sha256:{{ raptor_codeql_sha256 }}"
+        mode: "0600"
+        timeout: 60
+    - name: Remove the older tree (files of two releases do not mix)
+      ansible.builtin.file:
+        path: "{{ raptor_codeql_dir }}/codeql"
+        state: absent
+    - name: Unpack the CodeQL bundle
+      ansible.builtin.unarchive:
+        src: "{{ raptor_download_dir }}/codeql.tar.gz"
+        dest: "{{ raptor_codeql_dir }}"
+        remote_src: true
+        owner: root
+        group: root
+  always:
+    - name: Remove the download directory
+      ansible.builtin.file:
+        path: "{{ raptor_download_dir }}"
+        state: absent

@@ -47,6 +47,7 @@ tests/modules/test_module_role_containment.py
 tests/modules/test_orchestration_mcp_module.py
 tests/modules/test_orchestration_module.py
 tests/modules/test_parley_module.py
+tests/modules/test_raptor_module.py
 tests/modules/test_retro_hunt_module.py
 tests/modules/test_review_tier.py
 tests/modules/test_siem_alert_delivery.py
