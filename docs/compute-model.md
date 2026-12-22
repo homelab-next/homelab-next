@@ -645,6 +645,11 @@ Default-deny egress stops a compromised guest from reaching anything it was not 
 cost of listing what it needs (resolvers, package mirrors, time, the services it calls). Start with
 the accept default and switch a guest to `DROP` once its outbound needs are known.
 
+A guest tagged `ip-filter` (one that runs software you do not trust) is also held to its own
+addresses: its file sets `ipfilter: 1` and lists `network.ip` and `extra_addresses` in
+`[IPSET ipfilter-net0]`, so it cannot borrow another guest's address to use that guest's openings.
+With default-deny egress, its refused outbound packets are logged (`log_level_out: info`).
+
 Guest rules only take effect while the datacenter firewall is on (`enable: 1` under `[OPTIONS]` in
 `cluster.fw`). Install a guest's `<vmid>.fw` **after** Terraform has created the guest, and again
 after any replacement: Proxmox deletes `/etc/pve/firewall/<vmid>.fw` when it destroys the guest (a
