@@ -99,6 +99,7 @@ class StatusHub:
             value=draft.value,
             work=draft.work,
             flags=draft.flags,
+            details=draft.details,
         )
         self._put(obs, now)
         return obs
@@ -112,6 +113,8 @@ class StatusHub:
         new = {"latest": obs.to_dict(), "history": hist[-self.history :]}
         if obs.flags is not None:
             new["flags"] = list(obs.flags)
+        if obs.details:
+            new["details"] = dict(obs.details)
         self.store.put(k, new)
 
     def record(self, result: SourceResult) -> list[Observation]:
@@ -241,6 +244,20 @@ class StatusHub:
             if rec.get("flags") is not None:
                 row["flags"] = [str(f) for f in rec["flags"]]
             out.append(row)
+        return out
+
+    def details(self) -> dict[str, dict[str, Any]]:
+        """``source/module/item`` to its details (when, where, how often).  They can name people
+        and machines, so they are no part of :meth:`observations`, hence of no document: only the
+        signed-in pages ask for them."""
+        out = {}
+        for k in sorted(self.store.keys()):
+            if k.startswith(f"{PREFIX}/obs/"):
+                rec = self.store.get(k) or {}
+                latest = rec.get("latest") or {}
+                if rec.get("details") and latest.get("source") in self.specs:
+                    key = "/".join(str(latest.get(f)) for f in ("source", "module", "item"))
+                    out[key] = dict(rec["details"])
         return out
 
     def sources(self, now: float | None = None) -> list[dict[str, Any]]:

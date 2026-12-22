@@ -34,13 +34,20 @@ from __future__ import annotations
 import hashlib
 import re
 import urllib.parse
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import hud_words as W
 from .hud_history import HudHistory
-from .hud_words import Limit, Reading, esc, not_connected_html, state_html
+from .hud_words import (
+    Limit,
+    Reading,
+    esc,
+    not_connected_html,
+    partly_connected_html,
+    state_html,
+)
 from .model import SEVERITY, SourceSpec, parse_iso
 from .names import Names
 from .render import render_html, shell_html
@@ -112,11 +119,22 @@ class Group:
     #: (source id, last read) of each unreadable source; "" and None as in W.silence_words
     silent: tuple[tuple[str, str | None], ...] = ()
     connected: bool = False  # a selected source was tried and is not :func:`never_read`
+    partly: bool = False  # the views file declares a part of it that nothing reads yet
 
     @property
     def tag(self) -> str:
-        """The state word with its shape, or NOT CONNECTED."""
-        return state_html(self.state) if self.connected else not_connected_html()
+        """The state word with its shape, or NOT CONNECTED; PARTLY CONNECTED instead of an OK
+        that would speak for a part nothing reads."""
+        if not self.connected:
+            return not_connected_html()
+        if self.partly and self.state == "ok":
+            return partly_connected_html()
+        return state_html(self.state)
+
+    @property
+    def colour(self) -> str:
+        """The class of its card: the state's, grey where an OK would say too much."""
+        return "unknown" if self.partly and self.state == "ok" else W.clean_state(self.state)
 
 
 @dataclass(frozen=True)
@@ -166,6 +184,11 @@ class Ctx:
     history: HudHistory | None = None  # the value history, when the lab keeps one
     words: Mapping[str, Any] = field(default_factory=dict)  # views.yml ``words:``
     names: Names = field(default_factory=Names)
+    #: ``source/module/item`` to when, where and how often (:meth:`.hub.StatusHub.details`)
+    details: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    criteria: Mapping[str, str] = field(default_factory=dict)  # criterion id to its title
+    #: :func:`.hud_words.waiting_words` of the Approvals page; None when this hub serves none
+    waiting: tuple[str, str, str] | None = None
     limits: dict[str, Limit] = field(default_factory=dict)
     _series: dict[str, list[tuple[int, float]]] = field(default_factory=dict)
     _normals: dict[str, tuple[float, float]] = field(default_factory=dict)
@@ -178,7 +201,7 @@ class Ctx:
         ]
         by_src = {s["id"]: s for s in self.sources}
         limits = self.limits
-        criteria = self.names.criteria()
+        self.criteria = self.names.criteria()
         for row in self.obs:
             sid = row.get("source", "")
             if sid not in limits:
@@ -189,15 +212,22 @@ class Ctx:
                 limits[sid],
                 by_src.get(sid),
                 now=self.now,
-                label=self.names.label(str(row.get("item", "")), criteria),
+                label=self.item_title(sid, str(row.get("item", ""))),
                 means=str(self.source_words(sid).get("means") or ""),
                 title=str(self.source_words(sid).get("title") or ""),
                 text=self.names.text,
             )
+            if title := (self.details.get(r.key) or {}).get("title"):
+                r = replace(r, name=W.heading(self.names.text(str(title))))  # the item is an id
             self.readings[r.key] = r
 
     def source_words(self, sid: str) -> Mapping[str, Any]:
         return (self.words.get("sources") or {}).get(sid) or {}
+
+    def item_title(self, sid: str, item: str) -> str | None:
+        """An item's plain name: the lab's words for it, else what the hub's files know it as."""
+        said = (self.source_words(sid).get("items") or {}).get(item)
+        return str(said) if said else self.names.label(item, self.criteria)
 
     def source_title(self, sid: str) -> str:
         """The source's title in the lab's words, else its id."""
@@ -205,6 +235,53 @@ class Ctx:
 
     def of(self, row: Mapping[str, Any]) -> Reading:
         return self.readings[f"{row.get('source')}/{row.get('module')}/{row.get('item')}"]
+
+    def happened(self, r: Reading) -> str:
+        """The time of the reading's latest event; without one, since when it is in its state."""
+        d = self.details.get(r.key) or {}
+        return str(d.get("last") or d.get("first") or r.since)
+
+    def newest_first(self, rows: Sequence[Reading]) -> list[Reading]:
+        """Worst state first, and in one state the newest event first."""
+        out = sorted(rows, key=lambda r: r.name)
+        out.sort(key=self.happened, reverse=True)  # RFC 3339 in UTC sorts as text
+        out.sort(key=lambda r: -SEVERITY[r.state])
+        return out
+
+    def when(self, r: Reading) -> str:
+        """``last 14:02Z (3h ago), first 2026-01-01 02:03Z (4d ago), 13 times``: the event's own
+        times.  ``since ...`` for a reading that has only a state."""
+        d = self.details.get(r.key) or {}
+        last, first = str(d.get("last") or ""), str(d.get("first") or "")
+        count = int(d.get("count") or 1)
+        if not (last or first):
+            said = f"since {W.stamp_text(self.now, r.since)}" if r.since else ""
+        elif last and first and last != first:
+            said = f"last {W.stamp_text(self.now, last)}, first {W.stamp_text(self.now, first)}"
+        else:
+            said = W.stamp_text(self.now, last or first)
+        return ", ".join(x for x in (said, f"{count} times" if count > 1 else "") if x)
+
+    def expects_details(self, r: Reading) -> bool:
+        spec = self.specs.get(r.source)
+        return bool(
+            spec is not None and spec.mapping.get("details") and not spec.mapping.get("builtin")
+        )
+
+    def facts(self, r: Reading) -> list[tuple[str, str]]:
+        """``(word, value)`` of every fact the event brought with it, in reading order."""
+        d = self.details.get(r.key) or {}
+        return [(w, self.names.text(str(d[k]))) for k, w in FACT_WORDS.items() if d.get(k)]
+
+    def where(self, r: Reading) -> str:
+        """The machine and account the event names, and the source that reports it."""
+        d = self.details.get(r.key) or {}
+        parts = [self.names.text(str(d[k])) for k in ("host", "address") if d.get(k)][:1]
+        parts += [f"account {d['account']}"] if d.get("account") else []
+        if self.expects_details(r) and not self.facts(r):
+            parts.append("no details delivered")
+        parts.append(self.source_title(r.source))
+        return " \u00b7 ".join(parts)
 
     def load_history(self, keys: Sequence[str]) -> None:
         """Read the series and normal ranges of ``keys`` (once per page, one open of the file)."""
@@ -242,6 +319,24 @@ class Ctx:
         return f"Normal: {words}" if words else ""
 
 
+#: the facts of ``mapping.details`` a reader sees, with their words, in reading order
+FACT_WORDS = {
+    "host": "Machine",
+    "address": "Address",
+    "account": "Account",
+    "process": "Program",
+    "domain": "Domain",
+    "rule": "Rule",
+    "level": "Level",
+    "ref": "Reference",
+}
+
+
+def reading_href(r: Reading) -> str:
+    """The page of one reading: what, when, where, what to do."""
+    return f"{LIST}?source={_q(r.source)}&item={_q(r.item)}"
+
+
 def pick(
     select: Mapping[str, Any],
     observations: Sequence[Mapping[str, Any]],
@@ -277,8 +372,16 @@ def make_group(
     missing: Sequence[str] = (),
     feed: str = "",
     needs: str = "",
+    waiting: tuple[str, str, str] | None = None,
 ) -> Group:
-    """W6: one sentence for a section, a card or a station."""
+    """W6: one sentence for a section, a card or a station.  ``waiting``: the count behind the
+    Approvals page, for one that opens it and selects no source."""
+    if select is None and waiting is not None:
+        state, sentence, short = waiting
+        sentence = sentence.rstrip(".") + W.missing_tail(missing) + "."
+        return Group(
+            gid, title, True, state, sentence, short, href, connected=True, partly=bool(missing)
+        )
     if select is None:
         sentence, short = W.unmapped_words(needs)
         return Group(gid, title, False, "unknown", sentence, short, href, feed=needs or feed)
@@ -304,7 +407,20 @@ def make_group(
     if empty and not rows and not silent and all(s["state"] == "ok" for s in srcs):
         state = "ok"
     connected = bool(readings) or any(not never_read(s) for s in srcs)
-    return Group(gid, title, True, state, sentence, short, href, readings, feed, quiet, connected)
+    return Group(
+        gid,
+        title,
+        True,
+        state,
+        sentence,
+        short,
+        href,
+        readings,
+        feed,
+        quiet,
+        connected,
+        bool(missing),
+    )
 
 
 def module_words(ctx: Ctx, module: str) -> tuple[str, str]:
@@ -522,7 +638,18 @@ class HudSite:
         clock: Any,
         history: HudHistory | None = None,
         names: Names | None = None,
+        details: Callable[[], Mapping[str, Mapping[str, Any]]] | None = None,
+        opens: Mapping[str, tuple[str, str]] | None = None,
+        waiting: Callable[[], int | None] | None = None,
     ):
+        """``details``: when, where and how often per reading, asked for on every page;
+        ``opens``: source id to the address (``{id}``: the event's own id) and the words of the
+        link to the product that holds the event; ``waiting``: how many requests wait on the
+        Approvals page, None when it could not be counted
+        (:meth:`.approvals.ApprovalsSite.waiting`)."""
+        self.waiting = waiting
+        self.details = details
+        self.opens = opens or {}
         self.history = history
         self.names = names or Names()
         self.views = views
@@ -555,6 +682,12 @@ class HudSite:
             or default
         )
 
+    @staticmethod
+    def _waiting(ctx: Ctx, menu, mid: str | None) -> tuple[str, str, str] | None:
+        """The count of the Approvals page for a card that opens it, else None."""
+        m = menu.get(mid or "") or {}
+        return ctx.waiting if m.get("panel") == "approvals" and m.get("available") else None
+
     # -- the groups -------------------------------------------------------
     def sections(self, ctx: Ctx, menu) -> list[Group]:
         """Always eight, in display order; one nobody feeds is ``not connected yet``."""
@@ -575,6 +708,7 @@ class HudSite:
                     missing=cfg.get("missing") or (),
                     feed=FEED_WORDS[sid],
                     needs=cfg.get("needs") or "",
+                    waiting=self._waiting(ctx, menu, cfg.get("page")),
                 )
             )
         return out
@@ -599,6 +733,7 @@ class HudSite:
                         (named[m["id"]] or {}).get("select"),
                         href,
                         feed="a registered source this page's card would read",
+                        waiting=self._waiting(ctx, menu, m["id"]),
                     )
                 )
         return out
@@ -626,6 +761,7 @@ class HudSite:
                         missing=st.get("missing") or (),
                         feed="a registered source this station would read",
                         needs=st.get("needs") or "",
+                        waiting=self._waiting(ctx, menu, st.get("page")),
                     )
                 )
             out.append((line["title"], line.get("note") or "", stations))
@@ -650,6 +786,8 @@ class HudSite:
             history=self.history,
             words=self.views.get("words") or {},
             names=self.names,
+            details=self.details() if self.details is not None else {},
+            waiting=W.waiting_words(self.waiting()) if self.waiting is not None else None,
         )
 
     # -- the home page ----------------------------------------------------
@@ -715,9 +853,12 @@ class HudSite:
         control = "".join(self._cpc(g) for g in cards) or (
             '<p class="calm">No page of this hub is a card yet.</p>'
         )
+        calm = "Nothing needs you right now."
+        if ctx.waiting is not None and ctx.waiting[0] != "ok":  # said above: no "nothing" beside it
+            calm = f"No reading needs you right now. Decisions: {ctx.waiting[1]}"
         centre = (
             f"<h3>Needs you now ({len(now_items)})</h3>"
-            + self._lane(ctx, now_items, NOW_CAP, "now", "Nothing needs you right now.")
+            + self._lane(ctx, now_items, NOW_CAP, "now", calm)
             + "<h3>What is running now</h3>"
             + self._running(ctx, lines)
         )
@@ -757,7 +898,12 @@ class HudSite:
         if r is None or r.state in ("stale", "unknown"):
             spec = ctx.specs.get(sid)
             name = (
-                W.name_of({"module": spec.module, "item": item}, spec)
+                W.name_of(
+                    {"module": spec.module, "item": item},
+                    spec,
+                    ctx.item_title(sid, item),
+                    str(ctx.source_words(sid).get("title") or ""),
+                )
                 if spec is not None
                 else f"{sid} / {item}"
             )
@@ -786,7 +932,7 @@ class HudSite:
     def _chip(self, g: Group) -> str:
         watches = SECTION_WORDS[g.id][1]
         return (
-            f'<a class="hchip {W.clean_state(g.state)}" href="{esc(g.href)}" '
+            f'<a class="hchip {g.colour}" href="{esc(g.href)}" '
             f'title="Open the list behind this reading"><h4><span>{esc(g.title)}</span>'
             f'{g.tag}</h4><div class="v">{esc(g.sentence)}</div>'
             f'<div class="l">Watches: {esc(watches)}.</div></a>'
@@ -794,7 +940,7 @@ class HudSite:
 
     def _cpc(self, g: Group) -> str:
         return (
-            f'<a class="cpc {W.clean_state(g.state)}" href="{esc(g.href)}" title="{esc(g.sentence)}">'
+            f'<a class="cpc {g.colour}" href="{esc(g.href)}" title="{esc(g.sentence)}">'
             f'<div class="h"><i>{esc(g.title)}</i>{g.tag}</div><p>{esc(g.sentence)}</p></a>'
         )
 
@@ -813,6 +959,9 @@ class HudSite:
         more = f'<p><a href="{esc(i.href)}">see the sources list</a></p>' if i.href else ""
         r = ctx.readings.get(i.key) if i.kind == "status" else None
         trend = ctx.trend(r) if r is not None else ""
+        if r is not None:
+            when = f"{ctx.when(r)} \u00b7 {ctx.where(r)}"
+            more += f'<p><a href="{esc(reading_href(r))}">details</a></p>'
         return (
             f'<div class="hcard {W.clean_state(i.state)}"><div class="k">{_KIND_WORD.get(i.kind, "Reading")} '
             f'{state_html(i.state)}</div><b class="t">{esc(i.title)}</b><p>{esc(i.sentence)}</p>'
@@ -838,11 +987,14 @@ class HudSite:
         return f'<div class="hcard">{body}</div>'
 
     def _station(self, g: Group) -> str:
-        s = W.clean_state(g.state)
+        s = g.colour
         mark = "!" if s == "fail" else ("?" if s in ("unknown", "stale") else "")
+        short = g.short
+        if g.partly and g.state == "ok":  # no tag here, and a phone shows no hover text
+            mark, short = "", f"{g.short}, partly connected"
         return (
             f'<a class="stn" href="{esc(g.href)}" title="{esc(g.sentence)}">'
-            f'<span class="dot {s}">{mark}</span><b>{esc(g.title)}</b><span>{esc(g.short)}</span></a>'
+            f'<span class="dot {s}">{mark}</span><b>{esc(g.title)}</b><span>{esc(short)}</span></a>'
         )
 
     # -- the named view ---------------------------------------------------
@@ -911,6 +1063,7 @@ class HudSite:
                         missing=st.get("missing") or (),
                         feed="a registered source this station would read",
                         needs=st.get("needs") or "",
+                        waiting=self._waiting(ctx, menu, st.get("page")),
                     )
                     return f"{ln['title']}: {st['title']}", g, None, ""
         source = q.get("source", "")
@@ -939,7 +1092,10 @@ class HudSite:
     def _list(self, query: str, doc: Mapping[str, Any]) -> str:
         ctx = self._context(doc)
         menu = self._menu(doc)
-        title, g, its, tile = self._resolve(_params(query), ctx, doc, menu)
+        q = _params(query)
+        if q.get("item") and q.get("source") in self.specs:
+            return self._one(ctx, menu, q["source"], q["item"])
+        title, g, its, tile = self._resolve(q, ctx, doc, menu)
         head = f'<div class="hlist"><h2>{esc(title)}</h2>'
         if its is not None:
             body = (
@@ -973,9 +1129,7 @@ class HudSite:
             )
         else:
             out.append("<p>Nothing changed state in the last 24 h.</p>")
-        bad = sorted(
-            (r for r in g.readings if r.state != "ok"), key=lambda r: (-SEVERITY[r.state], r.name)
-        )
+        bad = ctx.newest_first([r for r in g.readings if r.state != "ok"])
         good = sorted((r for r in g.readings if r.state == "ok"), key=lambda r: r.name)
         ctx.load_history([r.key for r in (bad + good)[:LIST_CAP]])
         shown = 0
@@ -1007,6 +1161,65 @@ class HudSite:
         out.append("</div>")
         return "".join(out)
 
+    def _one(self, ctx: Ctx, menu, sid: str, item: str) -> str:
+        """The page of one reading: what it is, when, where, what to do, and the raw text last."""
+        title = ctx.source_title(sid)
+        back = f'<p><a href="{LIST}?source={_q(sid)}">everything from {esc(title)}</a></p>'
+        rows = [o for o in ctx.obs if o.get("source") == sid and o.get("item") == item]
+        if not rows:
+            return (
+                f'<div class="hlist"><h2>{esc(title)}</h2><p class="calm">This is no longer '
+                f"reported: it was dealt with, or it has another name now.</p>{back}</div>"
+            )
+        said = ctx.source_words(sid)
+        out = []
+        ctx.load_history([ctx.of(o).key for o in rows])
+        for o in rows:
+            r = ctx.of(o)
+            facts: list[tuple[str, str]] = [("When", esc(ctx.when(r)))]
+            facts += [(w, esc(v)) for w, v in ctx.facts(r)]
+            if ctx.expects_details(r) and not ctx.facts(r):
+                facts.append(("Where", "No details delivered: the sender gave only a title."))
+            facts.append(("Reported by", esc(title)))
+            facts.append(("Last read", f"{esc(W.ago(ctx.now, r.observed_at))} ago"))
+            facts.append(("Limit", esc(r.limit_text)))
+            facts.append(("What to do", esc(said.get("do"))))
+            facts += self._ways_on(ctx, menu, r, said)
+            table = "".join(f"<dt>{esc(k)}</dt><dd>{v}</dd>" for k, v in facts if v)
+            lead = f'<p class="lead">{esc(r.sentence)}</p>' if W.adds(r) else ""
+            what = f'<p class="what">{esc(r.what)}</p>' if r.what else ""
+            out.append(
+                f'<h2>{state_html(r.state)} {esc(r.name)}</h2>{lead}<dl class="facts">{table}</dl>'
+                f"{ctx.trend(r)}{what}<details><summary>Technical text</summary>"
+                f"<p><code>{esc(o.get('summary'))}</code></p>"
+                f"<p>id <code>{esc(r.key)}</code></p></details>"
+            )
+        return f'<div class="hlist">{"".join(out)}{back}</div>'
+
+    def _ways_on(
+        self, ctx: Ctx, menu, r: Reading, said: Mapping[str, Any]
+    ) -> list[tuple[str, str]]:
+        """The links that lead on from one reading; each only when its target exists."""
+
+        def entry(page: str, ident: str) -> str:
+            href = f"{page}?id={_q(ident)}#{_q(ident)}"
+            return f'<a href="{esc(href)}">{esc(ident)}</a>'
+
+        out = []
+        by_panel = {m.get("panel"): mid for mid, m in menu.items() if m.get("kind") == "page"}
+        checks = self._page_href(menu, by_panel.get("invariants"))
+        books = self._page_href(menu, by_panel.get("runbooks"))
+        if checks and r.item in ctx.criteria:
+            out.append(("The check", entry(checks, r.item)))
+        if books and said.get("runbook"):
+            out.append(("Runbook", entry(books, str(said["runbook"]))))
+        there = self.opens.get(r.source)
+        ident = str((ctx.details.get(r.key) or {}).get("id") or "")
+        if there and (ident or "{id}" not in there[0]):
+            href = there[0].replace("{id}", _q(ident))
+            out.append(("Open it there", f'<a href="{esc(href)}">{esc(there[1])}</a>'))
+        return out
+
     def _row(self, r: Reading, ctx: Ctx) -> str:
         now = ctx.now
         trend = ctx.trend(r, always=True)
@@ -1017,7 +1230,8 @@ class HudSite:
         return (
             f'<details class="row"><summary><span class="rt">{esc(r.name)}</span> '
             f'{state_html(r.state)} <span class="rs">{esc(r.sentence)}</span></summary>'
-            f'<div class="body">{limit}{normal}{trend}<div>{esc(W.since_text(now, r.since))}</div>'
+            f'<div class="body">{limit}{normal}{trend}<div>{esc(ctx.when(r))}</div>'
+            f'<div>{esc(ctx.where(r))}</div><div><a href="{esc(reading_href(r))}">details</a></div>'
             f"<div>Last read {esc(W.ago(now, r.observed_at))} ago</div>{about}"
             f"<div>Source <code>{esc(r.source)}</code></div></div></details>"
         )

@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+# The daily brief (docs/brief.md; README.md beside this file): once a day it reads the lake's findings
+# and raw-archive sender names and writes one dated document the status hub can show. It is code in
+# the runtime release (`hnx brief`); this module places the settings, the credential and one timer. It
+# reads the lake only: it sends nothing, publishes no event and pages nobody, and nothing in it deletes
+# a brief. Off until a site selects it. Every real value is the site's.
+manifest_version: "1.0"
+id: daily-brief
+kind: feature
+title: Daily brief
+description: Writes one dated brief a day from the lake (what fired in the last 24 hours against the seven days before, who stopped reporting, and which sections have no source yet) for the status hub to show; plain code, no model.
+owner: platform-team
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+bundle: {id: soc, group: detect-respond}
+requires:
+  capabilities:
+    - cap: cap:lake-query
+      version: "1.0"
+      purpose: the job groups the detection-finding table by host and rule, and the raw-archive table by agent name (counts, names, times and finding titles; no event body)
+    - cap: cap:lake-catalog
+      version: "1.0"
+      purpose: its endpoint is resolved by the shared lake client the job reads through; nothing is sent to it
+    - cap: cap:secrets
+      version: "1.0"
+      purpose: the reader's engine password is read by name at deploy time
+  hosts:
+    - role: writer
+      kind: any
+      footprint: {cpu: 0.5, memory_mb: 256, disk_gb: 1}
+      roles: [role:daily_brief]
+      purpose: writes the brief once a day as its own unprivileged user and keeps the dated documents (the runtime release, role hnx_runtime, is applied first)
+egress: none
+contributes:
+  roles:
+    - file: roles/daily_brief
+  scheduler_jobs:
+    - timer: timer:daily_brief/daily-brief-run
+  preflight:
+    - {role: role:daily_brief, hook: readiness}
+  docs:
+    - file: README.md
+data:
+  - id: briefs
+    kind: state
+    description: "The dated briefs (one JSON file a day). Nothing deletes them; a lost one can be written again only while the lake still holds that day (hnx brief write --date)."
+    export: {formats: [object-tree], via: role:daily_brief}
+    import: {formats: [object-tree], via: role:daily_brief}
+    retention: {keep: forever}
+    staging_proof:
+      date: "2026-12-22"
+      evidence: "modules/daily-brief/staging-proof.md (export, wipe, import on a staging guest with invented briefs; sha256 equal)"
+config:
+  lake_domain:
+    type: string
+    description: the registry domain the lake-query endpoint resolves under
+    overlay: required
+  lake_warehouse:
+    type: string
+    description: the lake catalog's warehouse name (needed to build the shared lake client)
+    overlay: required
+  lake_catalog:
+    type: string
+    description: the query engine's catalog name the soc namespace lives in
+    overlay: required
+  reader_password:
+    type: secret
+    description: the lake-query login's password of the reader daily-brief (SELECT on the soc detection-finding and raw-archive tables only)
+    default: secret:daily-brief/reader-password
+    overlay: required
+lifecycle:
+  install: {playbook: playbooks/install.yml}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "the job is code in the runtime release (hnx brief): the role's upgrade hook proves the installed release answers it; the settings converge on the next install"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: true
+    audit: [inventory, playbooks, live-refs, secret-names, contributions]

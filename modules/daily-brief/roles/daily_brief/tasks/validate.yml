@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+- block:
+    - name: Validate the settings
+      ansible.builtin.assert:
+        that:
+          - daily_brief_logical_id is match('^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z')
+          - daily_brief_lake_domain is match('^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\Z')
+          - daily_brief_lake_namespace is match(daily_brief_ident_pattern)
+          - daily_brief_lake_warehouse is match(daily_brief_ident_pattern)
+          - daily_brief_lake_catalog is match(daily_brief_ident_pattern)
+          - daily_brief_lake_user is match('^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\Z')
+          - daily_brief_lake_ca_file == '' or daily_brief_lake_ca_file is match(daily_brief_path_pattern)
+          - daily_brief_reader_cred is match(daily_brief_ref_pattern)
+          - daily_brief_user is match(daily_brief_name_pattern)
+          - daily_brief_group is match(daily_brief_name_pattern)
+          - daily_brief_reader_group == '' or daily_brief_reader_group is match(daily_brief_name_pattern)
+          - daily_brief_window_end_hour | int >= 0 and daily_brief_window_end_hour | int <= 23
+          - daily_brief_not_covered is sequence and daily_brief_not_covered is not string
+          - daily_brief_oncalendar is match('^[A-Za-z0-9*:/,. -]{3,80} UTC\Z')
+          - >-
+            [daily_brief_root, daily_brief_config_dir, daily_brief_hnx_bin, daily_brief_export_dir]
+            | reject('match', daily_brief_path_pattern) | list | length == 0
+        fail_msg: >-
+          daily-brief: a registry-style id, a lake domain, warehouse and catalog, a secret reference
+          (never a value), a window hour from 0 to 23, a calendar ending in UTC and absolute canonical
+          paths are required (the command checks the rest of the settings)
+  tags: [health, backup, restore, export, upgrade, readiness]

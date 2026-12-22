@@ -187,6 +187,12 @@ def test_a_name_is_a_fixed_phrase_per_mapper_kind(kind, name):
     assert W.name_of(_row(), spec("lake-a", mapping={"builtin": kind})) == name
 
 
+@pytest.mark.parametrize("kind", [*W._NAMES, "something-else", "metrics-alerts"])
+def test_a_plain_name_for_the_item_is_never_dropped(kind):
+    said = W.name_of(_row(), spec("lake-a", mapping={"builtin": kind}), "The first one")
+    assert "The first one" in said
+
+
 def test_group_sentences_follow_the_table():
     def r(name, state, value="", ratio=None, sentence=""):
         return W.Reading("k", "s", "i", state, name, value, "", sentence or name, "short", ratio,
@@ -219,7 +225,7 @@ def test_group_sentences_follow_the_table():
         "Not connected yet: a, b.", "not connected yet"
     )  # fmt: skip
     kw["missing"] = ("open cases",)
-    assert W.group_words([ok, ok], [], **kw)[0].endswith("; open cases: not connected yet.")
+    assert W.group_words([ok, ok], [], **kw)[0].endswith(". Not counted here yet: open cases.")
     assert W.unmapped_words() == ("Not connected yet.", "not connected yet")
     assert W.unmapped_words("a feed.")[0] == "Not connected yet: a feed."
 

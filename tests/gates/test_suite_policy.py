@@ -670,10 +670,12 @@ def test_the_budgets_absorb_runner_noise_and_still_catch_a_runaway_suite():
         # tests/roles 2026-12-15: main e169f46a summed 29526.5 s, every test green, i.e. 16872.3 s;
         # tests/modules 2026-12-18: main b1ebac69 summed 1381.4 s, every test green, i.e. 789.4 s;
         # tests/conform_sweeps and tests/conform 2026-12-20: the first 48-shard run, #1112 run 50696729836,
-        # summed 505.0 s and 310.8 s, every test green, i.e. 288.6 s and 177.6 s)
-        "tests/roles": 16872.3, "tests/modules": 789.4, "tests/conform_sweeps": 288.6,
-        "tests/conform": 177.6, "tests/graph": 138.7, "tests/schemas": 108.3, "tests/agent": 60.8,
-        "tools/tests": 301.9, "tests/mcp": 116.3, "tests/gates": 66.9, "tests/compute": 62.6,
+        # summed 505.0 s and 310.8 s, every test green, i.e. 288.6 s and 177.6 s;
+        # tests/conform 2026-12-22: #1232's hosted run summed 444.9 s, i.e. 254.2 s;
+        # roles, modules, conform_sweeps, mcp 2026-12-22: run 51008685156 summed 32610, 1679, 607 and 262 s)
+        "tests/roles": 18634.3, "tests/modules": 959.2, "tests/conform_sweeps": 347.0,
+        "tests/conform": 254.2, "tests/graph": 138.7, "tests/schemas": 108.3, "tests/agent": 60.8,
+        "tools/tests": 301.9, "tests/mcp": 149.9, "tests/gates": 66.9, "tests/compute": 62.6,
     }  # fmt: skip
     for suite, worst in seen.items():
         assert worst * 1.35 <= budgets[suite], (suite, "too tight for a slow runner")

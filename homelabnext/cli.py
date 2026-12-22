@@ -338,7 +338,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "backfill (history, a snapshot for every hour with a full window) | top (blind hosts first, then hosts by "
         "score) | explain (the tree behind one score) | coverage (exit 1 when a host is blind) | check (the settings "
         "and the expected list) | export (a consistent copy of the ledger) | restore (into an empty ledger); top, "
-        "explain and coverage read the ledger only",
+        "explain and coverage read the ledger only; pairs (the baseline of which program starts which, per host)",
         lambda a: importlib.import_module("homelabnext.risk.cli").main(a),
     ),
     "metrics": (

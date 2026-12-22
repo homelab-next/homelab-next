@@ -25,6 +25,7 @@
         owner: root
         group: root
         mode: "0755"
+      register: wazuh_software_writer
 
     - name: Write the software inventory service and timer units
       ansible.builtin.template:
@@ -48,11 +49,20 @@
       when: wazuh_start | bool and not ansible_check_mode
       changed_when: wazuh_software_units is changed
 
-    # a new install or changed agent list has its figures now, not on the next hour
+    # a failed read keeps the old file, which may name what a narrowed list now leaves out: remove it first
+    - name: Remove the metrics written by the previous settings
+      ansible.builtin.file:
+        path: "{{ wazuh_textfile_dir }}/siem_software.prom"
+        state: absent
+      when: wazuh_software_units is changed or wazuh_software_writer is changed
+
+    # a new install or changed settings have their figures now, not on the next hour
     - name: Write the inventory once after a change
       ansible.builtin.command:
         argv: [systemctl, start, --no-block, hnx-wazuh-software.service]
-      when: wazuh_software_units is changed and wazuh_start | bool and not ansible_check_mode
+      when: >-
+        (wazuh_software_units is changed or wazuh_software_writer is changed)
+        and wazuh_start | bool and not ansible_check_mode
       changed_when: true
 
 - name: Remove the software inventory when it is not wanted

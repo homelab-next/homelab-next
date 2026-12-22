@@ -57,6 +57,7 @@ prometheus_event_source_pattern: '^svc:[a-z][a-z0-9]*(-[a-z0-9]+)*\Z'
 # the keys an alert route may carry, and the keys of its match (validate.yml refuses any other)
 prometheus_route_keys: [name, match, topic, priority, webhook_url, webhook_auth_ref, webhook_every_minutes]
 prometheus_route_match_keys: [alertname_in, label_regex]
+prometheus_hold_keys: [match, for_seconds]
 # the webhook token references of the routes that have a webhook (credentials.yml checks each)
 prometheus_route_auth_refs: >-
   {{ prometheus_alert_routes | selectattr('webhook_url', 'defined') | rejectattr('webhook_url', 'equalto', '')

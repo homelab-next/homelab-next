@@ -34,7 +34,7 @@ body one `homelabnext.alert.created` 1.4 event (CloudEvents structured JSON, `sc
 ## What it does with an event
 
 1. **Idempotent by event id** (the shared state store, newest 5000; a corrupt file stops the service rather than starting empty): a redelivery is answered from the state and runs nothing.
-2. **Dedup key** = `detection` plus the sorted `entities` (ADR-0049); `create_alert(..., dedup_key=)` collapses a
+2. **Dedup key** = `detection`, the sorted `entities` (ADR-0049) and `data.origin.rule` when present; `create_alert(..., dedup_key=)` collapses a
    repeat into the open alert's `count` (the contract's rule, done by the case store). A repeat never pages.
 3. **Promotion** only if `alert_intake_promote_min` names a severity (default empty: alerts, not cases).
 4. **Paging**: a NEW alert (count 1) at or above `alert_intake_page_min` (default `high`; the old lab paged only

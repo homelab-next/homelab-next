@@ -67,7 +67,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .model import parse_iso
@@ -96,6 +96,8 @@ class Draft:
     work: bool = False
     #: the raw flags of a reading that has them (a NUT ``ups.status``); None: not that kind
     flags: tuple[str, ...] | None = None
+    #: when, where and how often (``mapping.details``); for signed-in pages, never the document
+    details: Mapping[str, Any] | None = None
 
 
 # ---------------------------------------------------------------- selectors
@@ -184,6 +186,7 @@ def map_state(raw: Any, states: Mapping[str, str] | None) -> str:
 
 def clean_summary(text: Any) -> str:
     s = _CONTROL.sub(" ", "" if text is None else str(text)).strip()
+    s = s.encode("utf-8", "replace").decode()  # half a surrogate pair cannot go into a page or link
     return s if len(s) <= MAX_SUMMARY else s[: MAX_SUMMARY - 3] + "..."
 
 
@@ -206,8 +209,75 @@ def age_text(seconds: float) -> str:
 
 
 # ---------------------------------------------------------------- declarative
+#: ``mapping.details``: the moments, the count, and the facts shown as text, in reading order
+DETAIL_TIMES = ("first", "last")
+DETAIL_FACTS = ("host", "address", "account", "process", "domain", "rule", "level", "ref", "id")
+#: facts that differ between the entries of one reading are all named; the rest are the newest's
+_JOINED = ("title", "host", "address", "account", "process", "domain", "rule")
+_WORSE = {"ok": 0, "unknown": 1, "warn": 2, "fail": 3}
+
+
+def _details(entry: Any, wanted: Mapping[str, Any], key: str) -> dict[str, Any]:
+    """The details one entry really has.  Each is a selector or a list of them (the first that
+    finds something counts).  A time that cannot be read is left out, never guessed."""
+    from .model import iso
+
+    out: dict[str, Any] = {}
+    for name, selectors in wanted.items():
+        tries = [selectors] if isinstance(selectors, str) else selectors
+        found = (select_one(entry, s, key=key) for s in tries)
+        for raw in (v for v in found if isinstance(v, str | int | float) and str(v).strip()):
+            if name in DETAIL_TIMES:
+                try:
+                    at = parse_iso(str(raw))
+                    said = iso(at)
+                except (ValueError, OverflowError):
+                    continue
+                if at <= 0:  # the year 1 or the epoch: a product's way to say "no time"
+                    continue
+                out[name] = said
+            elif name == "count":
+                if isinstance(raw, bool) or not re.fullmatch(r"[0-9]{1,9}", str(raw)):
+                    continue
+                out[name] = int(raw)
+            else:
+                out[name] = clean_summary(raw)
+            break
+    return out
+
+
+def _named(name: Any, details: dict[str, Any]) -> dict[str, Any]:
+    """The details with the item's name as the product writes it (the item itself is an id)."""
+    title = clean_summary(name)
+    return {"title": title, **details} if title else details
+
+
+def _merged(drafts: list[Draft]) -> Draft:
+    """Several entries of one item as one reading: the worst state and, of the entries in that
+    state only, the newest one's words, the first and last time, and how often it happened (a red
+    line never carries the words or the link of an entry that is fine).  Without times the entry
+    the product lists first stands for the newest.  Titles that differ and still make the same id
+    are both named: the id must not depend on what else is listed, or a reading would seem to
+    recover and come back."""
+    worst = max(_WORSE[d.state] for d in drafts)
+    drafts = [d for d in drafts if _WORSE[d.state] == worst]
+    every = [d.details or {} for d in drafts]
+    when = [str(e.get("last") or e.get("first") or "") for e in every]
+    newest = drafts[when.index(max(when))]
+    times = [t for e in every for t in (e.get("first"), e.get("last")) if t]
+    count = sum(int(e.get("count", 1)) for e in every)
+    details = {**(newest.details or {}), "count": count}
+    if times:
+        details.update(first=min(times), last=max(times))
+    for fact in _JOINED:
+        if values := sorted({str(e[fact]) for e in every if e.get(fact)}):
+            details[fact] = clean_summary((" / " if fact == "title" else ", ").join(values))
+    return replace(newest, details=details)
+
+
 def apply_declarative(payload: Any, mapping: Mapping[str, Any], fallback_item: str) -> list[Draft]:
     out: list[Draft] = []
+    wanted = mapping.get("details")
     for key, entry in _items(payload, mapping.get("items")):
         raw = select_one(entry, mapping.get("state"), key=key)
         name = select_one(entry, mapping.get("item"), key=key)
@@ -217,13 +287,61 @@ def apply_declarative(payload: Any, mapping: Mapping[str, Any], fallback_item: s
                 item=clean_item(name if name is not None else key, fallback_item),
                 state=map_state(raw, mapping.get("states")),
                 summary=clean_summary(summary if summary is not None else raw_text(raw)),
+                details=_named(name, _details(entry, wanted, key)) if wanted else None,
             )
         )
-    return out
+    if not wanted:
+        return out
+    same: dict[str, list[Draft]] = {}
+    for d in out:
+        same.setdefault(d.item, []).append(d)
+    return [_merged(ds) if len(ds) > 1 else ds[0] for ds in same.values()]
 
 
 # ---------------------------------------------------------------- built-ins
 _INV_STATES = {"pass": "ok", "fail": "fail", "error": "unknown", "skip": "unknown"}
+
+
+#: what the lab probe (``hnx-lab-probe``) prints for a measurement, and every way it says that a
+#: part is fine (a test reads them from the probe)
+_MEASURED = re.compile(
+    r" = (-?[0-9.]+(?:e[+-]?[0-9]+)?) \(want (eq|min|max) (-?[0-9.]+(?:e[+-]?[0-9]+)?)\)$", re.I
+)
+_FINE = re.compile(
+    r"(?:: connected|https?://\S+: HTTP [0-9]{3}|: \S+ [A-Z]+ -> \S+"
+    r"|: in progress, started -?[0-9]+ s ago|: succeeded -?[0-9]+ s ago"
+    r"|last post succeeded -?[0-9]+ s ago|: last write -?[0-9]+ s ago"
+    r"|canary \S+ published to \S+ and read back|: no current snapshot \(nothing to collect\)"
+    r"|: \.stats present for snapshot \S+)$"
+)
+
+
+def _holds(line: str) -> bool:
+    """Whether a line of evidence says by itself that its part of the check is fine."""
+    if _FINE.search(line):
+        return True
+    m = _MEASURED.search(line)
+    if m is None:
+        return False
+    try:
+        value, limit = float(m.group(1)), float(m.group(3))
+    except ValueError:
+        return False
+    return {"eq": value == limit, "min": value >= limit, "max": value <= limit}[m.group(2).lower()]
+
+
+def deciding_line(evidence: str, status: str) -> str:
+    """The line of a result's evidence that explains its verdict: the first one, but for a failed
+    check the first that does not hold.  A check of several parts prints one line each and stops
+    at the part that fails; the parts before it are fine and would explain nothing.  When every
+    line reads as fine, the last is the nearest to the failure."""
+    lines = [x.strip() for x in evidence.splitlines() if x.strip()]
+    if status == "fail":
+        for line in lines:
+            if not _holds(line):
+                return line
+        return lines[-1] if lines else ""
+    return lines[0] if lines else ""
 
 
 def invariants_results(payload: Any, mapping: Mapping[str, Any], now: float) -> list[Draft]:
@@ -247,7 +365,7 @@ def invariants_results(payload: Any, mapping: Mapping[str, Any], now: float) -> 
     for cid in sorted(results):
         r = results[cid] if isinstance(results[cid], Mapping) else {}
         status = raw_text(r.get("status"))
-        evidence = str(r.get("evidence") or status).strip().splitlines()
+        why = deciding_line(str(r.get("evidence") or status), status)
         out.append(
             Draft(
                 item=clean_item(cid, "criterion"),
@@ -255,7 +373,7 @@ def invariants_results(payload: Any, mapping: Mapping[str, Any], now: float) -> 
                 summary=clean_summary(
                     f"not measured: the last run was {ran or 'at an unknown time'} ({status})"
                     if expired
-                    else f"{status}{f' at {ran}' if ran else ''}: {evidence[0] if evidence else ''}"
+                    else f"{status}{f' at {ran}' if ran else ''}: {why}"
                 ),
                 link=f"inv:{cid}",
             )

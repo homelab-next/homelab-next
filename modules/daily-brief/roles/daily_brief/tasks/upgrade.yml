@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# The job is code in the runtime release, so this hook proves the installed release answers it.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The release answers the brief command
+      ansible.builtin.command:
+        argv: ["{{ daily_brief_hnx_bin }}", brief, --help]
+      changed_when: false
+      check_mode: false
+  tags: [upgrade]

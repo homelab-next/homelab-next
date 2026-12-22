@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# The open-format exit copy: the dated JSON files as they are (each is written whole, so a copy cannot
+# be torn). The export folders are root's, and only regular files with a dated name are taken: the
+# service user owns the source folder, so a link planted there is never followed.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The export directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ daily_brief_root_owner }}"
+        group: "{{ daily_brief_group }}"
+        mode: "0750"
+      loop:
+        - "{{ daily_brief_export_dir }}"
+        - "{{ daily_brief_export_dir }}/briefs"
+    - name: The written briefs (regular files only)
+      ansible.builtin.find:
+        paths: "{{ daily_brief_briefs_dir }}"
+        patterns: "????-??-??.json"
+      register: daily_brief_written
+    - name: Copy the briefs
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ daily_brief_export_dir }}/briefs/{{ item | basename }}"
+        remote_src: true
+        owner: "{{ daily_brief_user }}"
+        group: "{{ daily_brief_group }}"
+        mode: "0640"
+      loop: "{{ daily_brief_written.files | map(attribute='path') | sort }}"
+  tags: [export]

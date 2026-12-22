@@ -1,0 +1,153 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: 'The daily brief: settings, credential, service user, folder and daily timer.'
+    options: &id001
+      daily_brief_logical_id:
+        type: str
+        description: The instance's id (the module's selection instance).
+        required: true
+      daily_brief_lake_domain:
+        type: str
+        description: The registry domain the lake-query endpoint resolves under.
+        required: true
+      daily_brief_lake_warehouse:
+        type: str
+        description: The lake catalog's warehouse name.
+        required: true
+      daily_brief_lake_catalog:
+        type: str
+        description: The query engine's catalog name the soc namespace lives in.
+        required: true
+      daily_brief_user:
+        type: str
+        description: The system user the run uses.
+        default: hnx-daily-brief
+      daily_brief_group:
+        type: str
+        description: The system group the run uses.
+        default: hnx-daily-brief
+      daily_brief_hnx_bin:
+        type: str
+        description: The hnx command of the runtime release (role hnx_runtime).
+        default: /opt/hnx/bin/hnx
+      daily_brief_lake_namespace:
+        type: str
+        description: The lake namespace of the SOC tables.
+        default: soc
+      daily_brief_lake_user:
+        type: str
+        description: The reader id the job signs in as.
+        default: daily-brief
+      daily_brief_lake_ca_file:
+        type: str
+        description: A private CA file that verifies the query endpoint (empty means the system roots).
+        default: ''
+      daily_brief_reader_cred:
+        type: str
+        description: The secret reference of the reader's engine password (a name, never a value).
+        default: secret:daily-brief/reader-password
+      daily_brief_window_end_hour:
+        type: int
+        description: The UTC hour the 24 hour window ends at.
+        default: 12
+      daily_brief_bar:
+        type: int
+        description: The lowest OCSF severity shown (3 is Medium).
+        default: 3
+      daily_brief_max_rows:
+        type: int
+        description: The most groups one statement may return; more is an error.
+        default: 20000
+      daily_brief_stale_hours:
+        type: int
+        description: A newest finding older than this at the window end is named as stale.
+        default: 6
+      daily_brief_sender_stale_hours:
+        type: int
+        description: No event from any sender for this long before the window ends is stale.
+        default: 2
+      daily_brief_private_hosts:
+        type: list
+        description: Hosts whose findings are counted but whose titles are never copied.
+        default: []
+      daily_brief_max_names:
+        type: int
+        description: The most sender names one statement may return.
+        default: 2000
+      daily_brief_not_covered:
+        type: list
+        description: The operator's own lines on what is not covered.
+        default: []
+        elements: str
+      daily_brief_reader_group:
+        type: str
+        description: 'A group that may read the briefs (empty: the service user alone).'
+        default: ''
+      daily_brief_export_dir:
+        type: str
+        description: Where the export copies the briefs.
+        default: /var/lib/hnx-modules/daily-brief/export
+      daily_brief_restore_source:
+        type: str
+        description: An export directory to restore from, the one that holds the briefs folder (restore hook).
+        default: ''
+      daily_brief_oncalendar:
+        type: str
+        description: The timer's calendar (ending in UTC).
+        default: '*-*-* 12:30:00 UTC'
+      daily_brief_lake_query_id:
+        type: str
+        description: The registry row of the lake query service.
+        default: lake-query
+      daily_brief_lake_catalog_id:
+        type: str
+        description: The registry row of the lake catalog.
+        default: lake-catalog
+      daily_brief_unit_dir:
+        type: path
+        description: Where the units are written.
+        default: /etc/systemd/system
+      daily_brief_systemctl_cli:
+        type: str
+        description: systemctl.
+        default: systemctl
+      daily_brief_last_run_dir:
+        type: path
+        description: The shared last-run record directory.
+        default: /var/lib/homelabnext/last-run
+      daily_brief_last_run_group:
+        type: str
+        description: The group that reads the last-run records.
+        default: root
+      daily_brief_last_run_writer:
+        type: path
+        description: The shared last-run writer.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
+      daily_brief_as_service_user:
+        type: list
+        description: The command prefix that runs the check as the service user.
+        default:
+        - runuser
+        - -u
+        - hnx-daily-brief
+        - --
+        elements: str
+  health:
+    short_description: Fail unless the settings, the credential file and the command are in place.
+    options: *id001
+  readiness:
+    short_description: Fail unless the host has the runtime release with the brief and the credential is set.
+    options: *id001
+  backup:
+    short_description: Declare what a backup captures (the briefs).
+    options: *id001
+  restore:
+    short_description: Restore briefs from a directory, never over a written date.
+    options: *id001
+  upgrade:
+    short_description: Prove the installed release answers the brief command.
+    options: *id001
+  export:
+    short_description: Copy the briefs to the export directory.
+    options: *id001

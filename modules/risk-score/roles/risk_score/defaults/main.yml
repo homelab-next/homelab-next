@@ -46,6 +46,14 @@ risk_score_expected_change_never_paths:
   - /etc/sudoers.d
   - /etc/ssh
   - /etc/pam.d
+# which parent starts which child per host, a day at a time (homelabnext.risk.pairs); off by default. A Linux
+# host is measured only for what the site's execve rules with these audit keys record (not a watch on one program).
+risk_score_process_pairs_enabled: false
+risk_score_process_pairs_keys: [user_exec, privileged_exec]
+risk_score_process_pairs_learn_days: 7
+risk_score_process_pairs_max_per_host: 5000
+risk_score_process_pairs_backfill_days: 14
+risk_score_process_pairs_max_rows: 100000  # of one day; a larger day fails the run until this is raised
 # the score's own numbers (homelabnext.risk.settings): confidence, rule_confidence, rule_weight, weights,
 # half_life_hours, technique_cap, tactic_cap, ...; left out, the defaults of homelabnext.risk.score.Settings
 risk_score_score: {}

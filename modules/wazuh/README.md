@@ -73,7 +73,7 @@ one else to this port.
 ### The alert webhook
 
 Since schema 1.4 the event also carries `data.origin`: the rule number, its level and, for a Windows event, the account, so that a
-person can find the record again. It never holds a command line or log text, and routing and dedup never read it.
+person can find the record again. It never holds a command line or log text, and routing never reads it. The intake's dedup key holds the rule, so two rules under one detection stay two alerts.
 
 **Target: the alert-intake module** (`POST /v1/alerts` on its port, 8480 by default; its README is the
 other half of this contract). Set `wazuh_alert_forward_url` to the intake's **edge URL**,
@@ -84,7 +84,7 @@ token>`: this module's `secret:wazuh/alert-forwarder-auth` must hold exactly `Be
 value of the intake's webhook-token secret (the overlay seeds both from one value). The intake pins the
 `source` per sender: `wazuh_alert_source` (default `svc:<instance id>`, `svc:siem`) must equal the
 intake's `alert_intake_allowed_source`, or every post is answered 403 (held and retried until the
-configuration is fixed; the integration logs it). Answers: 202 handled (the intake dedups on detection plus entities and is idempotent
+configuration is fixed; the integration logs it). Answers: 202 handled (the intake dedups on detection, entities and source rule and is idempotent
 per event id); 400/409 permanent; 401, 403 or 5xx (502: the case store or notifier failed) are held in the
 outbox and the same event id is retried.
 
@@ -288,11 +288,16 @@ fails and is held.
 `wazuh_software_inventory_agents` (default none: off) names SIEM agents whose inventory is made usable outside
 the SIEM. A timer (`hnx-wazuh-software.timer`, hourly, role task `software.yml`) runs `hnx_wazuh_software.py`,
 which reads the manager's per-agent syscollector database read-only and writes `siem_software.prom` into
-`wazuh_textfile_dir`: `siem_software_info{agent,product,version}` (the operating system is one of the products),
+`wazuh_textfile_dir`: `siem_software_info{agent,product,version}` (the operating system is one of the products; a program is one only
+if its name matches a pattern in `wazuh_software_inventory_products`, shell-style and case-sensitive, default
+empty: none),
 `siem_browser_extension_info{agent,browser,extension_id,name,version,enabled}` (the manager and the agent
-have to be 4.14 or newer for extensions), `siem_software_inventory_read_timestamp_seconds{agent}` and
+have to be 4.14 or newer for extensions; an extension is written only if its browser's program name (`Google
+Chrome`, `Microsoft Edge`, `Mozilla Firefox`, `Brave`, `Chromium`, `Opera`, `Vivaldi`) matches such a pattern,
+so Internet Explorer's helper objects never are), `siem_software_left_out{agent}` (the programs and extensions
+not written, as one count), `siem_software_inventory_read_timestamp_seconds{agent}` and
 `siem_software_inventory_agent_seen_timestamp_seconds{agent}`. No user, profile or path column is read. Name
-only agents whose software list may be seen by everyone who can query the metrics. A failed read leaves the
+only agents and programs whose names may be seen by everyone who can query the metrics. A failed read leaves the
 previous file in place, so a reader that needs current figures filters on the two timestamps.
 The defence graph can read these series ([lake](../../homelabnext/lake/README.md), `software_inventory`).
 

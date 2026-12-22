@@ -218,6 +218,43 @@
     label: "{{ item.name | default('?') }}"
   tags: [health, backup, restore, export, upgrade, readiness]
 
+# Held alerts (README "Held alerts"): a hold keeps an alert off the phone, so its shape is strict: one
+# matcher, never empty (alertname_in OR label_regex: with both, either would hold), and at most a day.
+- name: Validate the held alerts list
+  ansible.builtin.assert:
+    that:
+      - prometheus_alert_hold is sequence and prometheus_alert_hold is not string
+      - prometheus_alert_hold | reject('mapping') | list | length == 0
+      - prometheus_alert_hold_textfile_dir == '' or prometheus_alert_hold_textfile_dir is match(prometheus_path_pattern)
+    fail_msg: "prometheus: prometheus_alert_hold is a list of mappings and prometheus_alert_hold_textfile_dir an absolute directory or empty"
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+- name: Validate each held alerts entry
+  ansible.builtin.assert:
+    that:
+      - item.keys() | difference(prometheus_hold_keys) | length == 0
+      - item.match | default(none) is mapping
+      - item.match.keys() | difference(prometheus_route_match_keys) | length == 0
+      - (item.match.alertname_in | default([]) | length > 0) != (item.match.label_regex | default({}) | length > 0)
+      - item.match.alertname_in | default([]) is sequence and item.match.alertname_in | default([]) is not string
+      - item.match.alertname_in | default([]) | reject('string') | list | length == 0
+      - item.match.alertname_in | default([]) | reject('match', '^[A-Za-z_:][A-Za-z0-9_:]{0,127}\Z') | list | length == 0
+      - item.match.label_regex | default({}) is mapping
+      - item.match.label_regex | default({}) | list | reject('match', '^[A-Za-z_][A-Za-z0-9_]{0,127}\Z') | list | length == 0
+      - item.match.label_regex | default({}) | dict2items | map(attribute='value') | reject('string') | list | length == 0
+      - item.match.label_regex | default({}) | dict2items | map(attribute='value') | reject('match', '^[^\x00-\x1f]{1,400}\Z') | list | length == 0
+      - item.for_seconds | default(0) | string is match('^[1-9][0-9]{0,4}\Z')
+      - item.for_seconds | default(0) | int <= 86400
+    fail_msg: >-
+      prometheus: held alerts entry {{ ansible_loop.index }}: only the keys {{ prometheus_hold_keys | join(', ') }};
+      a match of exactly one of alertname_in (alert names) or label_regex ({label: regex}), not empty;
+      for_seconds 1-86400
+  loop: "{{ prometheus_alert_hold }}"
+  loop_control:
+    extended: true
+    label: "{{ ansible_loop.index }}"
+  tags: [health, backup, restore, export, upgrade, readiness]
+
 # The pinned compose network is judged in ONE place, compose_app's network_subnet.yml (RFC 1918,
 # /16 to /29, host bits zero, not overlapping the guest's own network or address); a second copy of
 # those rules here would drift from it. Empty is refused: the subnet is required (no default).

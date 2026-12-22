@@ -96,6 +96,7 @@ its export declares an open format.
 | cape | results | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
 | cti-pipeline | store | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
 | cti-research | records | state | state tree copied as files (tar or SQLite online backup); no neutral dump built |
+| daily-brief | briefs | state | the dated JSON documents copied as they are (schema status/brief); that is their open format |
 | dfir-iris | files | files | plain files copied as a tree, already an open layout |
 | documents | library | files | plain files copied as a tree, already an open layout |
 | garage | store | state | object-store metadata snapshot plus the data tree; the store is the portable layer itself (S3 API), a product dump adds nothing |

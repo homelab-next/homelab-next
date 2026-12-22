@@ -534,6 +534,27 @@ argument_specs:
           webhook_every_minutes:
             type: int
             description: "Minutes between webhook calls while the set is not empty (default 30)."
+      prometheus_alert_hold: &alert_hold
+        type: list
+        elements: dict
+        description: "Alerts kept out of the post to prometheus_notify_topic until they have fired for for_seconds (one that ends before posts nothing). The first entry that matches wins; routes and alert events are not held. Empty: nothing is held."
+        default: []
+        options:
+          match:
+            type: dict
+            required: true
+            description: "Exactly one of alertname_in (alert names) or label_regex ({label: regex}; every one must match from the start)."
+            options:
+              alertname_in: {type: list, elements: str, description: "Alert names."}
+              label_regex: {type: dict, description: "Label name to regular expression."}
+          for_seconds:
+            type: int
+            required: true
+            description: "How long the alert must have fired before it is posted (1-86400)."
+      prometheus_alert_hold_textfile_dir: &alert_hold_textfile_dir
+        type: str
+        description: "The host exporter's textfile directory on this guest: the forwarder writes the gauge hnx_alerts_held there. Empty: no gauge."
+        default: ""
       prometheus_event_intake_url: &event_intake_url
         type: str
         description: "Alert events, off by default: the events intake's POST URL (hnx events intake, path /v1/events). Set, the forwarder publishes one homelabnext.ops.alert.firing event per firing episode (names and start time only, never alert text) so a StackStorm rule can start a diagnosis agent. Empty: no events, and the forwarder behaves as before."
@@ -721,6 +742,8 @@ argument_specs:
       prometheus_heartbeat_topic: *heartbeat_topic
       prometheus_heartbeat_every_minutes: *heartbeat_every_minutes
       prometheus_alert_routes: *alert_routes
+      prometheus_alert_hold: *alert_hold
+      prometheus_alert_hold_textfile_dir: *alert_hold_textfile_dir
       prometheus_event_intake_url: *event_intake_url
       prometheus_event_intake_auth_ref: *event_intake_auth_ref
       prometheus_event_intake_allow_plain_http: *event_intake_allow_plain_http
@@ -858,6 +881,8 @@ argument_specs:
       prometheus_heartbeat_topic: *heartbeat_topic
       prometheus_heartbeat_every_minutes: *heartbeat_every_minutes
       prometheus_alert_routes: *alert_routes
+      prometheus_alert_hold: *alert_hold
+      prometheus_alert_hold_textfile_dir: *alert_hold_textfile_dir
       prometheus_event_intake_url: *event_intake_url
       prometheus_event_intake_auth_ref: *event_intake_auth_ref
       prometheus_event_intake_allow_plain_http: *event_intake_allow_plain_http
@@ -993,6 +1018,8 @@ argument_specs:
       prometheus_heartbeat_topic: *heartbeat_topic
       prometheus_heartbeat_every_minutes: *heartbeat_every_minutes
       prometheus_alert_routes: *alert_routes
+      prometheus_alert_hold: *alert_hold
+      prometheus_alert_hold_textfile_dir: *alert_hold_textfile_dir
       prometheus_event_intake_url: *event_intake_url
       prometheus_event_intake_auth_ref: *event_intake_auth_ref
       prometheus_event_intake_allow_plain_http: *event_intake_allow_plain_http
@@ -1133,6 +1160,8 @@ argument_specs:
       prometheus_heartbeat_topic: *heartbeat_topic
       prometheus_heartbeat_every_minutes: *heartbeat_every_minutes
       prometheus_alert_routes: *alert_routes
+      prometheus_alert_hold: *alert_hold
+      prometheus_alert_hold_textfile_dir: *alert_hold_textfile_dir
       prometheus_event_intake_url: *event_intake_url
       prometheus_event_intake_auth_ref: *event_intake_auth_ref
       prometheus_event_intake_allow_plain_http: *event_intake_allow_plain_http

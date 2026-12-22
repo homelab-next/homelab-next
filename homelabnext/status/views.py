@@ -259,7 +259,7 @@ def views_problems(
     if doc["shell"].get("act_via"):
         out += _unregistered("shell.act_via", doc["shell"]["act_via"], registry)
     out += hud_problems(doc, specs)
-    out += words_problems(doc, specs)
+    out += words_problems(doc, specs, registry)
     problems = ceiling_problems(doc, releases)
     if specs is not None:
         problems += source_label_problems(doc, specs, releases)
@@ -331,7 +331,9 @@ def hud_problems(doc: Mapping[str, Any], specs: Sequence[SourceSpec] | None) -> 
     return out
 
 
-def words_problems(doc: Mapping[str, Any], specs: Sequence[SourceSpec] | None) -> list[str]:
+def words_problems(
+    doc: Mapping[str, Any], specs: Sequence[SourceSpec] | None, registry: Registry | None = None
+) -> list[str]:
     """The cross-checks of the optional ``words`` block: a module or source it names is
     registered, so that a renamed one does not quietly lose its words.  A module or source
     without words is no problem: it is named from its id."""
@@ -345,6 +347,11 @@ def words_problems(doc: Mapping[str, Any], specs: Sequence[SourceSpec] | None) -
         for kind in ("modules", "sources")
         for name in sorted(words.get(kind) or {})
         if name not in known[kind]
+    ] + [
+        p
+        for name, said in sorted((words.get("sources") or {}).items())
+        if said.get("open")
+        for p in _no_web_page(f"words sources {name} open", said["open"], registry)
     ]
 
 
@@ -462,6 +469,16 @@ def _unregistered(where: str, ref: Mapping[str, Any], registry: Registry | None)
     if registry is None or ref["service"] in registry.services or ref.get("optional"):
         return []
     return [f"{where} service {ref['service']!r} is not registered"]
+
+
+def _no_web_page(where: str, ref: Mapping[str, Any], registry: Registry | None) -> list[str]:
+    """Why ``ref`` cannot be a link a browser opens: not registered, or not a web service."""
+    if out := _unregistered(where, ref, registry):
+        return out
+    svc = registry.services.get(ref["service"]) if registry is not None else None
+    if svc is None or svc.public_hostname or svc.scheme in ("http", "https"):
+        return []
+    return [f"{where} service {ref['service']!r} speaks {svc.scheme}, not http or https"]
 
 
 def load_views(

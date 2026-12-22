@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fail unless the host can write the brief, before anything is written.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The runtime release's hnx command
+      ansible.builtin.stat:
+        path: "{{ daily_brief_hnx_bin }}"
+      register: daily_brief_hnx_stat
+    - name: It is installed
+      ansible.builtin.assert:
+        that: daily_brief_hnx_stat.stat.exists and daily_brief_hnx_stat.stat.executable | default(false)
+        fail_msg: >-
+          daily-brief: {{ daily_brief_hnx_bin }} is missing. The job is `hnx brief`, from the homelab-next
+          runtime release: apply the hnx_runtime role (ansible/roles/hnx_runtime) to this guest first; no
+          module installs it
+    - name: The runtime has the brief command
+      ansible.builtin.command:
+        argv: ["{{ daily_brief_hnx_bin }}", brief, --help]
+      register: daily_brief_hnx_help
+      changed_when: false
+      check_mode: false
+      failed_when: false
+    - name: It answers
+      ansible.builtin.assert:
+        that: daily_brief_hnx_help.rc == 0
+        fail_msg: >-
+          daily-brief: `{{ daily_brief_hnx_bin }} brief --help` failed (exit {{ daily_brief_hnx_help.rc }}): the
+          installed runtime release does not carry the brief; bump the hnx_runtime pin to a release that does
+    - name: Start the credential verdicts empty (this file runs again from every hook)
+      ansible.builtin.set_fact:
+        daily_brief_cred_state: {}
+    - name: Is each credential set (only the verdict is kept, never a value)
+      ansible.builtin.set_fact:
+        daily_brief_cred_state: >-
+          {{ daily_brief_cred_state | combine({item.ref: ((lookup('hnx_secret', item.ref, errors='ignore') or '') | string | length > 0)}) }}
+      loop: "{{ daily_brief_credentials }}"
+      loop_control:
+        label: "{{ item.name }}"
+      no_log: true
+    - name: Every credential is set
+      ansible.builtin.assert:
+        that: daily_brief_cred_state.values() | select | list | length == daily_brief_cred_state | length
+        fail_msg: >-
+          daily-brief: not set in the secret store: {{ daily_brief_cred_state | dict2items | rejectattr('value') | map(attribute='key') | sort | join(', ') }}
+  tags: [readiness]

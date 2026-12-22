@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# What a backup captures: the briefs folder. The credential is not listed (written again from the
+# secret store).
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Write the backup manifest
+      ansible.builtin.copy:
+        dest: "{{ daily_brief_root }}/backup-manifest.json"
+        content: "{{ {'service': daily_brief_logical_id,
+                      'paths': [daily_brief_briefs_dir],
+                      'note': 'the dated briefs, one JSON file a day; credentials are not listed'} | to_nice_json }}\n"
+        owner: "{{ daily_brief_user }}"
+        group: "{{ daily_brief_group }}"
+        mode: "0640"
+  tags: [backup]

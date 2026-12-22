@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# the owner of what only root may write (a role test runs unprivileged and sets its own)
+daily_brief_root_owner: root
+daily_brief_root: /var/lib/hnx-modules/daily-brief
+daily_brief_briefs_dir: "{{ daily_brief_root }}/briefs"
+daily_brief_config_dir: /etc/hnx-modules/daily-brief
+daily_brief_cred_dir: "{{ daily_brief_config_dir }}/credentials"
+daily_brief_config_file: "{{ daily_brief_config_dir }}/brief.yml"
+daily_brief_env_file: "{{ daily_brief_config_dir }}/brief.env"
+daily_brief_name_pattern: '^[a-z_][a-z0-9_-]{0,31}\Z'
+daily_brief_ident_pattern: '^[A-Za-z_][A-Za-z0-9_]*\Z'
+daily_brief_path_pattern: '^(/(?!\.{1,2}(/|\Z))[A-Za-z0-9._-]+)+\Z'
+daily_brief_ref_pattern: '^secret:[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)+\Z'
+daily_brief_credentials:
+  - {name: reader-password, ref: "{{ daily_brief_reader_cred }}"}
+daily_brief_settings:
+  lake:
+    domain: "{{ daily_brief_lake_domain }}"
+    warehouse: "{{ daily_brief_lake_warehouse }}"
+    catalog: "{{ daily_brief_lake_catalog }}"
+    namespace: "{{ daily_brief_lake_namespace }}"
+    user: "{{ daily_brief_lake_user }}"
+    credential_file: "{{ daily_brief_cred_dir }}/reader-password"
+  state_dir: "{{ daily_brief_root }}"
+  window_end_hour: "{{ daily_brief_window_end_hour | int }}"
+  fired:
+    bar: "{{ daily_brief_bar | int }}"
+    max_rows: "{{ daily_brief_max_rows | int }}"
+    stale_hours: "{{ daily_brief_stale_hours | int }}"
+    private_hosts: "{{ daily_brief_private_hosts }}"
+  blind_spots:
+    max_names: "{{ daily_brief_max_names | int }}"
+    stale_hours: "{{ daily_brief_sender_stale_hours | int }}"
+    not_covered: "{{ daily_brief_not_covered }}"
