@@ -292,13 +292,13 @@ def test_the_report_tells_a_producer_that_never_answered_from_one_that_stopped(t
         ({}, "invariants/results.json", True),
         ({}, "invariants/other.json", False),
         (
-            {"bundle": {"dir": "invariants", "modules": ["suricata"]}},
-            "invariants/suricata.hourly.json",
+            {"bundle": {"dir": "invariants", "modules": ["sensor-a"]}},
+            "invariants/sensor-a.hourly.json",
             True,
         ),
         (
-            {"bundle": {"dir": "invariants", "modules": ["suricata"]}},
-            "invariants/zeek.hourly.json",
+            {"bundle": {"dir": "invariants", "modules": ["sensor-a"]}},
+            "invariants/sensor-b.hourly.json",
             False,
         ),
     ],
@@ -381,8 +381,8 @@ def test_the_play_stops_only_for_a_producer_that_worked_before(tmp_path, case):
             "not hooked up yet: the pull p",
         ),
         (
-            "invariants/zeek.hourly.json",
-            {"bundle": {"dir": "invariants", "modules": ["zeek"]}},
+            "invariants/sensor-b.hourly.json",
+            {"bundle": {"dir": "invariants", "modules": ["sensor-b"]}},
             False,
             "not hooked up yet",
         ),
