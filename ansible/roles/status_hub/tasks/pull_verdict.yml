@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# What a pull run means for the play (LL-811). The helper's report says per producer whether this
+# run succeeded and whether any run ever did. A producer that never has is "not hooked up yet": the
+# play goes on and says so at its end (the unit stays failed, and the hub says the same). A producer
+# that worked before still fails the play, and so does a failed run that left no report of its own.
+# In: status_hub_pull_failed, status_hub_pull_before (the slurp of the report taken before the run).
+- name: Read the pull report
+  ansible.builtin.slurp:
+    src: "{{ status_hub_root_dir }}/.pulls.json"
+  register: status_hub_pull_after
+  failed_when: false
+
+- name: Work out which producers failed
+  vars:
+    before: "{{ status_hub_pull_before.content | default('e30=') | b64decode | from_json }}"
+    after: "{{ status_hub_pull_after.content | default('e30=') | b64decode | from_json }}"
+    entries: "{{ after.entries | default({}) | dict2items }}"
+    bad: "{{ entries | rejectattr('value.ok') | list }}"
+  ansible.builtin.set_fact:
+    status_hub_pull_new_report: "{{ (after.run | default('')) not in ['', before.run | default('')] }}"
+    status_hub_pulls_broken: "{{ bad | selectattr('value.ok_once') | map(attribute='key') | list }}"
+    status_hub_pulls_not_hooked: "{{ bad | rejectattr('value.ok_once') | map(attribute='key') | list }}"
+
+- name: A failed pull run fails the play unless only producers that never answered failed
+  ansible.builtin.assert:
+    that:
+      - status_hub_pull_new_report | bool
+      - status_hub_pulls_broken | length == 0
+      - status_hub_pulls_not_hooked | length > 0
+    fail_msg: >-
+      hnx-hub-pull.service failed:
+      {{ ('producers that worked before now fail: ' ~ status_hub_pulls_broken | join(', '))
+         if status_hub_pulls_broken | length > 0 else 'and left no report that says which producer' }}
+      (journalctl -u hnx-hub-pull.service){{ ': ' ~ status_hub_pull_error if status_hub_pull_error | default('') else '' }}
+  when: status_hub_pull_failed | bool
+
+# changed on purpose: it is what runs the handler that says this at the end of the play
+- name: Note the producers not hooked up yet
+  ansible.builtin.debug:
+    msg: "not hooked up yet: {{ status_hub_pulls_not_hooked | join(', ') }}"
+  changed_when: true
+  notify: Report the producers not hooked up yet
+  when: status_hub_pulls_not_hooked | length > 0

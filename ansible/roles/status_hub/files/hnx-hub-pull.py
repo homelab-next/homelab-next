@@ -7,7 +7,7 @@
 #   owner: platform
 #   trigger: [role:status_hub, timer:status_hub/hnx-hub-pull]
 #   inputs: "--config FILE: JSON {key_file, known_hosts, root, group, ssh?: PATH, entries: [{name, address, user, dest} or {name, address, user, bundle: {dir, modules}}]}"
-#   outputs: one line per entry on stdout (name, ok and the size, or the error class); each document is written to <root>/<dest> (0640, group the collector's) by rename; nothing is written for a document that is not a JSON object; a bundle entry files each member <module>.<cadence>.json of a listed module under <root>/<dir>/ and no other name
+#   outputs: <root>/.pulls.json, per entry whether this run and any run before it succeeded (the role and the hub read it); one line per entry on stdout (name, ok and the size, or the error class); each document is written to <root>/<dest> (0640, group the collector's) by rename; nothing is written for a document that is not a JSON object; a bundle entry files each member <module>.<cadence>.json of a listed module under <root>/<dir>/ and no other name
 #   installs_to: /usr/local/libexec/hnx-hub/hnx-hub-pull
 #   exit:
 #     "0": every entry pulled
@@ -38,6 +38,8 @@ USER_RE = re.compile(r"\A[a-z_][a-z0-9_-]{0,31}\Z")
 ADDRESS_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9.:-]{0,252}\Z")
 DEST_RE = re.compile(r"\A[a-z0-9][a-z0-9_.-]{0,62}(/[a-z0-9][a-z0-9_.-]{0,62}){0,3}\.json\Z")
 MAX_BYTES = 4 * 1024 * 1024
+#: the run's report, under the status root; no dest can name it (DEST_RE starts alphanumeric)
+REPORT = ".pulls.json"
 DIR_RE = re.compile(r"\A[a-z0-9][a-z0-9_.-]{0,62}(/[a-z0-9][a-z0-9_.-]{0,62}){0,2}\Z")
 MODULE_RE = re.compile(r"\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 #: a verdict file of one module and cadence: <module>.<cadence>.json
@@ -142,6 +144,38 @@ def write_atomic(path: str, data: bytes, group: str | None) -> None:
         raise
 
 
+def filed(root: str, entry: dict) -> bool:
+    """Whether a document of this entry is on disk: nothing is written for a failed pull, so it
+    is the proof that the producer answered before there was a report to say so."""
+    if "dest" in entry:
+        return os.path.isfile(dest_path(root, entry["dest"]))
+    try:
+        names = os.listdir(os.path.join(root, entry["bundle"]["dir"]))
+    except OSError:
+        return False
+    found = (MEMBER_RE.match(n) for n in names)
+    return any(m and m.group(1) in entry["bundle"]["modules"] for m in found)
+
+
+def previous_report(root: str) -> dict:
+    try:
+        with open(os.path.join(root, REPORT), encoding="utf-8") as fh:
+            entries = json.load(fh)["entries"]
+        return entries if isinstance(entries, dict) else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def report_entry(root: str, entry: dict, error: str | None, before: object) -> dict:
+    """One entry of the report: ``ok_once`` stays true from the first success on."""
+    once = isinstance(before, dict) and before.get("ok_once") is True
+    out = {"ok": error is None, "ok_once": error is None or once or filed(root, entry)}
+    if error:
+        out["error"] = error
+    out.update({k: entry[k] for k in ("dest", "bundle") if k in entry})
+    return out
+
+
 def load_config(path: str) -> dict:
     with open(path, encoding="utf-8") as fh:
         cfg = json.load(fh)
@@ -178,7 +212,10 @@ def main(argv: list[str]) -> int:
         print("hnx-hub-pull: unreadable configuration", file=sys.stderr)
         return 2
     failed = 0
+    before = previous_report(cfg["root"])
+    report = {}
     for e in cfg["entries"]:
+        error = None
         try:
             data = fetch(cfg, e)
             if "bundle" in e:
@@ -187,12 +224,21 @@ def main(argv: list[str]) -> int:
                     path = dest_path(cfg["root"], f"{e['bundle']['dir']}/{fname}")
                     write_atomic(path, body, cfg.get("group"))
                 print(f"{e['name']}: ok ({len(members)} file(s), {len(data)} bytes)")
-                continue
-            write_atomic(dest_path(cfg["root"], e["dest"]), data, cfg.get("group"))
-            print(f"{e['name']}: ok ({len(data)} bytes)")
+            else:
+                write_atomic(dest_path(cfg["root"], e["dest"]), data, cfg.get("group"))
+                print(f"{e['name']}: ok ({len(data)} bytes)")
         except Exception as exc:  # one entry never blocks the others; the class, never the content
             failed += 1
-            print(f"{e['name']}: failed ({type(exc).__name__}: {str(exc)[:80]})")
+            error = f"{type(exc).__name__}: {str(exc)[:80]}"
+            print(f"{e['name']}: failed ({error})")
+        report[e["name"]] = report_entry(cfg["root"], e, error, before.get(e["name"]))
+    try:
+        # "run" tells this run's report from the last one's
+        body = json.dumps({"run": secrets.token_hex(8), "entries": report}, sort_keys=True)
+        write_atomic(os.path.join(cfg["root"], REPORT), body.encode(), cfg.get("group"))
+    except (OSError, KeyError) as exc:
+        print(f"hnx-hub-pull: report not written ({type(exc).__name__})", file=sys.stderr)
+        return 1
     return 1 if failed else 0
 
 

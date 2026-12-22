@@ -6,6 +6,7 @@ file as it was when the stream fails, is not a JSON object, is too large or the 
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import os
@@ -14,6 +15,10 @@ from pathlib import Path
 
 import pytest
 import yaml
+from rolerun import run_role
+
+from homelabnext.status.collectors import COLLECTORS, CollectContext, CollectError
+from homelabnext.status.model import SourceSpec
 
 ROOT = Path(__file__).resolve().parents[2]
 ROLE = ROOT / "ansible/roles/status_hub"
@@ -205,8 +210,8 @@ def test_a_bundle_files_each_listed_modules_verdict_files_under_the_hub_chosen_d
 def test_a_bundle_member_the_hub_did_not_ask_for_is_dropped_never_filed(tmp_path, name):
     cfg = _bundle_cfg(tmp_path, _fake_ssh(tmp_path, _stream(**{name: json.loads(DOC)})))
     helper.main(["hnx-hub-pull", "--config", str(cfg)])
-    filed = [p for p in (tmp_path / "files").rglob("*") if p.is_file()]
-    assert filed == []
+    filed = [p.name for p in (tmp_path / "files").rglob("*") if p.is_file()]
+    assert filed == [".pulls.json"]  # the helper's own report, no member
     assert not (tmp_path / "escape.json").exists()
 
 
@@ -247,3 +252,149 @@ def test_a_bad_bundle_configuration_is_refused(tmp_path, bundle):
     e["bundle"] = bundle
     (tmp_path / "pulls.json").write_text(json.dumps(cfg))
     assert helper.main(["hnx-hub-pull", "--config", str(tmp_path / "pulls.json")]) == 2
+
+
+# ---- a producer that is not ready yet (LL-811) ----
+
+
+def _report(tmp_path: Path) -> dict:
+    return json.loads((tmp_path / "files/.pulls.json").read_text())
+
+
+def test_the_report_tells_a_producer_that_never_answered_from_one_that_stopped(tmp_path):
+    cfg = str(_cfg(tmp_path, _fake_ssh(tmp_path, "", rc=255)))
+    assert helper.main(["hnx-hub-pull", "--config", cfg]) == 1
+    first = _report(tmp_path)
+    entry = first["entries"]["lab-checks"]
+    assert (entry["ok"], entry["ok_once"], entry["dest"]) == (
+        False,
+        False,
+        "invariants/results.json",
+    )
+    assert entry["error"] == "ConnectionError: ssh exited 255"
+
+    _fake_ssh(tmp_path, DOC)
+    assert helper.main(["hnx-hub-pull", "--config", cfg]) == 0
+    (tmp_path / "files/invariants/results.json").unlink()  # the report alone remembers
+    _fake_ssh(tmp_path, "", rc=255)
+    assert helper.main(["hnx-hub-pull", "--config", cfg]) == 1
+    later = _report(tmp_path)
+    assert (later["entries"]["lab-checks"]["ok"], later["entries"]["lab-checks"]["ok_once"]) == (
+        False,
+        True,
+    )
+    assert later["run"] != first["run"]
+
+
+@pytest.mark.parametrize(
+    "entry,left,once",
+    [
+        ({}, "invariants/results.json", True),
+        ({}, "invariants/other.json", False),
+        (
+            {"bundle": {"dir": "invariants", "modules": ["suricata"]}},
+            "invariants/suricata.hourly.json",
+            True,
+        ),
+        (
+            {"bundle": {"dir": "invariants", "modules": ["suricata"]}},
+            "invariants/zeek.hourly.json",
+            False,
+        ),
+    ],
+)
+def test_a_document_on_disk_proves_an_earlier_success_before_there_was_a_report(
+    tmp_path, entry, left, once
+):
+    path = Path(_cfg(tmp_path, _fake_ssh(tmp_path, "", rc=255)))
+    cfg = json.loads(path.read_text())
+    if entry:
+        cfg["entries"][0].pop("dest")
+        cfg["entries"][0].update(entry)
+    path.write_text(json.dumps(cfg))
+    (tmp_path / "files" / left).parent.mkdir(parents=True)
+    (tmp_path / "files" / left).write_text("{}")
+    helper.main(["hnx-hub-pull", "--config", str(path)])
+    assert _report(tmp_path)["entries"]["lab-checks"]["ok_once"] is once
+
+
+def _slurped(run: str, **entries) -> dict:
+    doc = {
+        "run": run,
+        "entries": {k: {"ok": ok, "ok_once": once} for k, (ok, once) in entries.items()},
+    }
+    return {"content": base64.b64encode(json.dumps(doc).encode()).decode()}
+
+
+#: (what the report holds after the run, did the unit fail, does the play go on, what it says)
+VERDICTS = {
+    "only-a-new-producer": (
+        ("b", {"new": (False, False), "old": (True, True)}),
+        True,
+        True,
+        "NOT HOOKED UP YET: new.",
+    ),
+    "an-old-one-too": (
+        ("b", {"new": (False, False), "old": (False, True)}),
+        True,
+        False,
+        "worked before now fail: old",
+    ),
+    "no-new-report": (("a", {"new": (False, False)}), True, False, "left no report"),
+    "no-report": (None, True, False, "left no report"),
+    "no-pull-this-play": (("a", {"new": (False, False)}), False, True, "NOT HOOKED UP YET: new."),
+    "all-fine": (("b", {"old": (True, True)}), False, True, ""),
+}
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize("case", sorted(VERDICTS))
+def test_the_play_stops_only_for_a_producer_that_worked_before(tmp_path, case):
+    after, failed, goes_on, says = VERDICTS[case]
+    root = tmp_path / "files"
+    root.mkdir()
+    if after:
+        content = base64.b64decode(_slurped(after[0], **after[1])["content"])
+        (root / ".pulls.json").write_bytes(content)
+    r = run_role(
+        tmp_path,
+        "status_hub",
+        "pull_verdict",
+        {
+            "status_hub_root_dir": str(root),
+            "status_hub_pull_failed": failed,
+            "status_hub_pull_before": _slurped("a"),
+        },
+    )
+    assert (r.returncode == 0) is goes_on, r.stdout + r.stderr
+    assert says in r.stdout
+    assert ("NOT HOOKED UP YET" in r.stdout) is (goes_on and bool(says))
+
+
+@pytest.mark.parametrize(
+    "file,pull,once,says",
+    [
+        (
+            "invariants/results.json",
+            {"dest": "invariants/results.json"},
+            False,
+            "not hooked up yet: the pull p",
+        ),
+        (
+            "invariants/zeek.hourly.json",
+            {"bundle": {"dir": "invariants", "modules": ["zeek"]}},
+            False,
+            "not hooked up yet",
+        ),
+        ("invariants/results.json", {"dest": "invariants/results.json"}, True, "No such file"),
+        ("invariants/results.json", {"dest": "other.json"}, False, "No such file"),
+    ],
+)
+def test_the_hubs_reading_says_not_hooked_up_yet(tmp_path, file, pull, once, says):
+    (tmp_path / ".pulls.json").write_text(
+        json.dumps({"run": "a", "entries": {"p": {"ok": False, "ok_once": once, **pull}}})
+    )
+    spec = SourceSpec(id="s", kind="poll-file", service="hub", capability="status-hub", interval_s=300,
+                      what="w", file=file, mapping={"builtin": "invariants-results"})  # fmt: skip
+    with pytest.raises(CollectError, match=says):
+        COLLECTORS["poll-file"].collect(spec, CollectContext(root=tmp_path))
