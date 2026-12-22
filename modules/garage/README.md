@@ -74,6 +74,20 @@ beside it, but it reads and writes the whole database (disk load, and the write-
 metadata from this copy, stop the server and put the archive's `db.sqlite` in place of `meta/db.sqlite` (with no `-wal` or `-shm`
 beside it).
 
+## The data check
+
+Garage re-reads its blocks by itself ("scrub", every 25 to 35 days) and counts the ones that no longer match
+their name. With `garage_scrub_metrics_dir` set to the host exporter's textfile directory, a timer writes
+`garage_scrub_corruptions_detected` (kept by the server across restarts),
+`garage_scrub_last_completed_timestamp_seconds` (0: never), `garage_scrub_read_ok` and
+`garage_scrub_export_timestamp_seconds`. Alert on a rise of the first, not on its value, on an old second, and on
+an old or absent last one (a textfile keeps its values when the timer stops). A failed read writes
+`garage_scrub_read_ok 0` and no other value.
+
+The values come from `garage worker get`, which reads them from memory. Do not scrape the admin API's `/metrics`
+for this and do not run `garage stats` on a serving node: in v2.5.0 both count every row of every metadata table
+(`SELECT COUNT(*)`), which can stall the object store, and `/metrics` does not carry these values at all.
+
 ## Network exposure
 
 The S3 API is signed, but the lake key it admits can read and delete the whole lake. Limit inbound

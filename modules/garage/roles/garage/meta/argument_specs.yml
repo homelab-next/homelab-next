@@ -19,6 +19,30 @@ argument_specs:
         type: int
         description: "Host port of the S3 API (the registry row's port)."
         default: 3900
+      garage_scrub_metrics_dir:
+        type: str
+        description: "The host exporter's textfile directory: the data check's counts are written there (empty: off)."
+        default: ""
+      garage_scrub_metrics_schedule:
+        type: str
+        description: "OnCalendar of the data check's metrics."
+        default: "*-*-* *:00/15:00 UTC"
+      garage_scrub_metrics_libexec_dir:
+        type: path
+        description: Where the metrics script is installed.
+        default: /usr/local/libexec/homelabnext
+      garage_unit_dir:
+        type: path
+        description: Where the metrics units are written.
+        default: /etc/systemd/system
+      garage_systemctl_cli:
+        type: str
+        description: The systemctl command.
+        default: systemctl
+      garage_docker_cli:
+        type: str
+        description: The docker command the metrics script runs.
+        default: docker
       garage_dir: &dir
         type: path
         description: "The compose project directory."

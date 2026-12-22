@@ -28,6 +28,14 @@ garage_admin_ref: secret:garage/admin-token
 garage_access_key_ref: secret:garage/access-key
 garage_signing_ref: secret:garage/secret-key
 garage_mem_limit: 2g
+# the data check ("scrub") as textfile metrics of the guest's host exporter: the exporter's textfile
+# directory turns it on (empty: off)
+garage_scrub_metrics_dir: ""
+garage_scrub_metrics_schedule: "*-*-* *:00/15:00 UTC"
+garage_scrub_metrics_libexec_dir: /usr/local/libexec/homelabnext
+garage_unit_dir: /etc/systemd/system
+garage_systemctl_cli: systemctl
+garage_docker_cli: docker
 garage_start: true
 garage_validate_with_docker: true
 garage_health_timeout: 10
