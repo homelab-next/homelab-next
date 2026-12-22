@@ -278,6 +278,21 @@ def test_a_dead_source_pages_once_and_its_items_do_not_flood_or_falsely_recover(
     assert sender.titles[-3:] == ["Status item recovered"] * 3
 
 
+def test_an_item_that_is_no_longer_measured_is_not_reported_recovered(make_hub, clock):
+    hub = make_hub([spec("p", interval_s=60)])
+    sender = FakeSender()
+    notifier = Notifier(sender, hub.store, clock=clock)
+    hub.record(_ok("p", "a", state="fail"))
+    hub.notify(notifier)
+    hub.record(_ok("p", "a", state="unknown"))
+    assert hub.notify(notifier) == []
+    hub.record(_ok("p", "a", state="fail"))
+    assert hub.notify(notifier) == []
+    hub.record(_ok("p", "a"))
+    assert hub.notify(notifier) == ["status/p/svc-a/a"]
+    assert sender.titles == ["Status item needs attention", "Status item recovered"]
+
+
 def test_observations_publish_as_valid_idempotent_events(make_hub):
     hub = make_hub([spec("p")])
     obs = hub.record(_ok("p", "x", "y"))

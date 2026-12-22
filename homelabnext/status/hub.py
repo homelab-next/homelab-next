@@ -313,6 +313,8 @@ class StatusHub:
         for row in rows:
             key = f"{PREFIX}/{row['source']}/{row['module']}/{row['item']}"
             seen.add(key)
+            if row["state"] == "unknown" and notifier.state_of(key) != "ok":
+                continue  # not measured is not a recovery: the paged state is held
             paging = row["state"] if row["state"] in self.notify_on else "ok"
             msg = Message(
                 key=key,
