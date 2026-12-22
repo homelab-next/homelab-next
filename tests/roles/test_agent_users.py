@@ -542,3 +542,37 @@ def test_the_mount_is_remounted_not_stopped_when_its_unit_changes():
         .count("state: stopped")
         == 0
     )
+
+
+# ---------------------------------------------------------------- --check and a user to be
+def _profile_vars(tmp_path, slug) -> dict:
+    return {
+        "agent_users_slug": slug,
+        "agent_users_output_root": str(tmp_path / "out"),
+        "agent_users_systemd_dir": str(tmp_path / "systemd"),
+        "agent_users_at_deny": str(tmp_path / "at.deny"),
+        "agent_users_cron_deny": str(tmp_path / "cron.deny"),
+        "agent_users_linger_dir": str(tmp_path / "linger"),
+        "agent_users_output_filesystem": "tmpfs",
+    }
+
+
+def test_check_mode_passes_for_an_agent_user_that_does_not_exist_yet(tmp_path):
+    """--check creates no user, so its group has no id to write into the mount unit: the unit is
+    skipped with one line saying so, and nothing is written."""
+    v = _profile_vars(tmp_path, "zz-not-there")
+    r = run_role(tmp_path, "agent_users", "profile", v, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "--check skips the mount unit of hnx-agent-zz-not-there" in r.stdout, r.stdout
+    assert not (tmp_path / "systemd").exists() and not (tmp_path / "at.deny").exists()
+
+
+def test_a_real_run_still_needs_the_group(tmp_path):
+    v = {
+        "agent_users_name": "hnx-agent-zz-not-there",
+        "agent_users_unit": "x.mount",
+        "agent_users_systemd_dir": str(tmp_path),
+    }
+    r = run_role(tmp_path, "agent_users", "mount", v)
+    assert r.returncode != 0 and "Read the group's id" in r.stdout, r.stdout + r.stderr
+    assert not (tmp_path / "x.mount").exists()
