@@ -18,7 +18,8 @@
 The manager keeps each agent's syscollector inventory in one SQLite database per agent.  This reads
 the named agents' programs, operating system and browser extensions there (read-only) and writes them
 as ``siem_software_info`` and ``siem_browser_extension_info``.  A program is written only if its name
-matches a ``--product`` pattern (none given: no program); the others are counted, never named.  Only names, versions, extension ids
+matches a ``--product`` pattern, and an extension only if its browser's program name does (none given:
+neither); the others are counted, never named.  Only names, versions, extension ids
 and the browser's name are selected: no user, profile or path column is read.  The strings come from
 the endpoint, so they are data: control characters are dropped, each is cut to a bound and escaped.
 """
@@ -39,6 +40,17 @@ from pathlib import Path
 PYTHON = "/var/ossec/framework/python/bin/python3"
 MAX_VALUE = 160
 MAX_ROWS = 5000  # per agent and kind
+#: the manager's browser_name -> the browser's program name, which the patterns are matched against.
+#: A value not listed (the Internet Explorer helper objects, among others) is never written.
+BROWSERS = {
+    "brave": "Brave",
+    "chrome": "Google Chrome",
+    "chromium": "Chromium",
+    "edge": "Microsoft Edge",
+    "firefox": "Mozilla Firefox",
+    "opera": "Opera",
+    "vivaldi": "Vivaldi",
+}
 
 #: runs inside the manager container; the agent names are its arguments, one JSON document out
 READER = r"""
@@ -95,6 +107,10 @@ def series(name: str, labels: list[tuple[str, object]], value: object = 1) -> st
     return f"{name}{{{body}}} {value}"
 
 
+def matches(name: str, patterns: list[str]) -> bool:
+    return any(fnmatch.fnmatchcase(name, p) for p in patterns)
+
+
 def render(
     agents: list[str], data: dict, now: float, products: list[str]
 ) -> tuple[str, list[str], dict[str, int]]:
@@ -109,17 +125,12 @@ def render(
         if not programs:  # an endpoint always has programs: none means they were not measured
             missing.append(agent)
             continue
-        wanted = [
-            (n, v) for n, v in programs if any(fnmatch.fnmatchcase(clean(n), p) for p in products)
-        ]
-        left_out.append(
-            series(
-                "siem_software_products_left_out",
-                [("agent", agent)],
-                len(programs) - len(wanted),
-            )
-        )
-        dropped += len(programs) - len(wanted)
+        wanted = [(n, v) for n, v in programs if matches(clean(n), products)]
+        found = got.get("extensions") or []
+        kept = [e for e in found if (b := BROWSERS.get(clean(e[0]))) and matches(b, products)]
+        unnamed = len(programs) - len(wanted) + len(found) - len(kept)
+        left_out.append(series("siem_software_left_out", [("agent", agent)], unnamed))
+        dropped += unnamed
         for name, version in [*wanted[:MAX_ROWS], *((got.get("os") or [])[:1])]:
             software.add(
                 series(
@@ -127,7 +138,7 @@ def render(
                     [("agent", agent), ("product", name), ("version", version)],
                 )
             )
-        for browser, ext_id, name, version, enabled in (got.get("extensions") or [])[:MAX_ROWS]:
+        for browser, ext_id, name, version, enabled in kept[:MAX_ROWS]:
             # some engines' entries carry no id (a browser helper object): the name stands in
             extensions.add(
                 series(
@@ -162,8 +173,8 @@ def render(
             sorted(extensions),
         ),
         (
-            "siem_software_products_left_out",
-            "Installed programs that no product pattern matches (not written).",
+            "siem_software_left_out",
+            "Programs and extensions that no product pattern allows (not written).",
             left_out,
         ),
         (
@@ -221,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
         "--product",
         action="append",
         default=[],
-        help="shell-style pattern (case-sensitive, whole name) of a program to write; none: no program",
+        help="shell-style pattern (case-sensitive, whole name) of a program to write, and of a browser whose extensions are written; none: neither",
     )
     args = ap.parse_args(argv)
     try:

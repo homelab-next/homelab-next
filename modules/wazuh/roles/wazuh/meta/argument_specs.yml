@@ -97,7 +97,7 @@ argument_specs:
       wazuh_software_inventory_products:
         type: list
         elements: str
-        description: Name patterns (shell-style) of the programs the software inventory writes; empty writes no program.
+        description: Name patterns (shell-style) of the programs the software inventory writes, and of the browsers whose extensions it writes; empty writes neither.
         default: []
       wazuh_last_run_dir:
         type: path
@@ -349,7 +349,7 @@ argument_specs:
       wazuh_software_inventory_products:
         type: list
         elements: str
-        description: Name patterns (shell-style) of the programs the software inventory writes; empty writes no program.
+        description: Name patterns (shell-style) of the programs the software inventory writes, and of the browsers whose extensions it writes; empty writes neither.
         default: []
       wazuh_last_run_dir:
         type: path
@@ -601,7 +601,7 @@ argument_specs:
       wazuh_software_inventory_products:
         type: list
         elements: str
-        description: Name patterns (shell-style) of the programs the software inventory writes; empty writes no program.
+        description: Name patterns (shell-style) of the programs the software inventory writes, and of the browsers whose extensions it writes; empty writes neither.
         default: []
       wazuh_last_run_dir:
         type: path
@@ -852,7 +852,7 @@ argument_specs:
       wazuh_software_inventory_products:
         type: list
         elements: str
-        description: Name patterns (shell-style) of the programs the software inventory writes; empty writes no program.
+        description: Name patterns (shell-style) of the programs the software inventory writes, and of the browsers whose extensions it writes; empty writes neither.
         default: []
       wazuh_last_run_dir:
         type: path
@@ -1103,7 +1103,7 @@ argument_specs:
       wazuh_software_inventory_products:
         type: list
         elements: str
-        description: Name patterns (shell-style) of the programs the software inventory writes; empty writes no program.
+        description: Name patterns (shell-style) of the programs the software inventory writes, and of the browsers whose extensions it writes; empty writes neither.
         default: []
       wazuh_last_run_dir:
         type: path
@@ -1354,7 +1354,7 @@ argument_specs:
       wazuh_software_inventory_products:
         type: list
         elements: str
-        description: Name patterns (shell-style) of the programs the software inventory writes; empty writes no program.
+        description: Name patterns (shell-style) of the programs the software inventory writes, and of the browsers whose extensions it writes; empty writes neither.
         default: []
       wazuh_last_run_dir:
         type: path
@@ -1609,7 +1609,7 @@ argument_specs:
       wazuh_software_inventory_products:
         type: list
         elements: str
-        description: Name patterns (shell-style) of the programs the software inventory writes; empty writes no program.
+        description: Name patterns (shell-style) of the programs the software inventory writes, and of the browsers whose extensions it writes; empty writes neither.
         default: []
       wazuh_last_run_dir:
         type: path

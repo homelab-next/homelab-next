@@ -35,13 +35,13 @@ DATA = {
 
 def test_render_writes_names_versions_and_ids() -> None:
     text, missing, counts = sw.render(["desk-01"], DATA, NOW, ["*"])
-    assert missing == [] and counts == {"software": 3, "extensions": 2, "left_out": 0}
+    assert missing == [] and counts == {"software": 3, "extensions": 1, "left_out": 1}
     assert (
         'siem_software_info{agent="desk-01",product="Example Browser",version="12.0.1"} 1' in text
     )
     assert 'product="Odd \\"name\\"\\\\"' in text
     assert 'extension_id="aaaabbbb",name="Example Ext",version="1.2",enabled="no"' in text
-    assert 'extension_id="Helper"' in text  # no id: the name stands in
+    assert "Helper" not in text  # an Internet Explorer object is no browser extension
     assert f'siem_software_inventory_read_timestamp_seconds{{agent="desk-01"}} {int(NOW)}' in text
 
 
@@ -172,7 +172,7 @@ def test_only_matching_programs_are_named(tmp_path: Path, monkeypatch, capsys) -
     assert 'product="Editor++ (x64)",version="3"' in text
     assert 'product="Quoted \\"Browser\\"secret_metric 1",version="4"' in text
     assert "\nsecret_metric" not in text
-    assert 'siem_software_products_left_out{agent="desk-01"} 2' in text
+    assert 'siem_software_left_out{agent="desk-01"} 2' in text
     assert "software=4 extensions=0 left_out=2" in said.out
     for name in ("Hidden Tool", "Helper"):
         assert name not in text + said.out + said.err
@@ -182,6 +182,28 @@ def test_only_matching_programs_are_named(tmp_path: Path, monkeypatch, capsys) -
     assert [line for line in text.splitlines() if line.startswith("siem_software_info{")] == [
         'siem_software_info{agent="desk-01",product="Example OS",version="10"} 1'
     ]
-    assert 'siem_software_products_left_out{agent="desk-01"} 5' in text
+    assert 'siem_software_left_out{agent="desk-01"} 5' in text
     for name, _ in programs:
         assert name not in text + said.out + said.err
+
+
+def test_only_the_extensions_of_matching_browsers_are_named() -> None:
+    data = {
+        "desk-01": {
+            "programs": [["Google Chrome", "1"]],
+            "extensions": [
+                ["chrome", " ", "Listed Ext", "1", 1],
+                ["opera", "bbbb", "Unlisted Ext", "2", 1],
+                ["ie", "cccc", "Helper Object", "3", 1],
+                ["unknown", "dddd", "Stray Ext", "4", 1],
+            ],
+        }
+    }
+    text, _, counts = sw.render(["desk-01"], data, NOW, ["Google Chrome", "Internet*"])
+    assert 'browser="chrome",extension_id="Listed Ext"' in text  # no id: the name stands in
+    assert counts == {"software": 1, "extensions": 1, "left_out": 3}
+    for gone in ("Unlisted", "bbbb", "Helper", "cccc", "Stray", "dddd"):
+        assert gone not in text
+    text, _, counts = sw.render(["desk-01"], data, NOW, [])
+    assert counts == {"software": 0, "extensions": 0, "left_out": 5}
+    assert "siem_browser_extension_info{" not in text

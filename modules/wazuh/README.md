@@ -290,9 +290,12 @@ the SIEM. A timer (`hnx-wazuh-software.timer`, hourly, role task `software.yml`)
 which reads the manager's per-agent syscollector database read-only and writes `siem_software.prom` into
 `wazuh_textfile_dir`: `siem_software_info{agent,product,version}` (the operating system is one of the products; a program is one only
 if its name matches a pattern in `wazuh_software_inventory_products`, shell-style and case-sensitive, default
-empty: none; the rest are only counted in `siem_software_products_left_out{agent}`),
+empty: none),
 `siem_browser_extension_info{agent,browser,extension_id,name,version,enabled}` (the manager and the agent
-have to be 4.14 or newer for extensions), `siem_software_inventory_read_timestamp_seconds{agent}` and
+have to be 4.14 or newer for extensions; an extension is written only if its browser's program name (`Google
+Chrome`, `Microsoft Edge`, `Mozilla Firefox`, `Brave`, `Chromium`, `Opera`, `Vivaldi`) matches such a pattern,
+so Internet Explorer's helper objects never are), `siem_software_left_out{agent}` (the programs and extensions
+not written, as one count), `siem_software_inventory_read_timestamp_seconds{agent}` and
 `siem_software_inventory_agent_seen_timestamp_seconds{agent}`. No user, profile or path column is read. Name
 only agents and programs whose names may be seen by everyone who can query the metrics. A failed read leaves the
 previous file in place, so a reader that needs current figures filters on the two timestamps.
