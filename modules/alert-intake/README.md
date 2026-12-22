@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/6fbbb991-b077-4283-84c2-0528d287647c
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `alert-intake`: the SIEM's alerts into the case store
 
