@@ -47,6 +47,10 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 ReadWritePaths={{ retro_hunt_state_dir }}
+{% if retro_hunt_textfile_dir | length > 0 %}
+# this one file of the exporter's directory, made for the job by the role
+ReadWritePaths=-{{ retro_hunt_metrics_file }}
+{% endif %}
 MemoryMax=512M
 CPUQuota=50%
 TasksMax=64

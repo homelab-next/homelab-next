@@ -55,6 +55,10 @@ argument_specs:
         type: str
         description: The system group the run uses.
         default: hnx-retro-hunt
+      retro_hunt_textfile_dir:
+        type: str
+        description: The host exporter's textfile directory for the job's metrics (empty means no metrics).
+        default: ""
       retro_hunt_hnx_bin:
         type: str
         description: The hnx command of the runtime release (role hnx_runtime), which holds the job; the scheduled

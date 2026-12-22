@@ -763,6 +763,17 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: a}
             exp_annotations: {summary: "a indicator ingest: no finished run in two days, or no metrics at all (the unit's journal; node_exporter's textfile directory)"}
+  - name: a retro hunt run with a sighting fires, one with none does not
+    interval: 1m
+    input_series:
+      - {series: 'hnx_retro_sightings_last_run{instance="a"}', values: '3x10'}
+      - {series: 'hnx_retro_sightings_last_run{instance="b"}', values: '0x10'}
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: RetroHuntSighting
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations: {summary: "a retro hunt: 3 sighting(s) in the last run; read retro.sighting in the lake (found later, not caught at the time)"}
   - name: a reboot pending for over the window fires, a cleared one does not, and a host that flipped back to 0 recently does not
     interval: 1m
     input_series:

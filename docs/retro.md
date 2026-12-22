@@ -13,8 +13,9 @@ person's own one-off search is `hnx retro sweep`: it reads the lake and stores n
 
 A **retro sighting** says: *this indicator appears in events that are older than the day we learned
 of it.* It is a thing to look at, never a finding. It is labelled `found_how = retro` and
-`caught_at_the_time = false` (the job can write no other value), TLP red, and it never raises an
-alert, opens a case or tells anyone. A person reads the rows and decides.
+`caught_at_the_time = false` (the job can write no other value), TLP red, and the job
+raises no alert, opens no case and tells nobody. Where the module writes its metrics file, the metrics
+service warns that a run stored sightings (the count only). A person reads the rows and decides.
 
 A URL is compared without its scheme. An `http_activity` row whose `url` is only a path is compared
 as `host_name` and path together, so an `http` and an `https` indicator for the same address both

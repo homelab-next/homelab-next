@@ -404,3 +404,22 @@ def test_the_derived_feeds_need_the_site_networks(tmp_path, inside):
     on = {"retro_hunt_baseline_enabled": True, "retro_hunt_baseline_inside": inside}
     r = run_role(tmp_path, ROLE, "validate", role_vars(tmp_path, **on))
     assert r.returncode != 0
+
+
+def test_the_metrics_file_is_named_to_the_job_and_to_the_unit_only_when_a_directory_is_set(
+    tmp_path,
+):
+    r = converge(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "metrics_file" not in yaml.safe_load((tmp_path / "etc/retro.yml").read_text())
+    text = tmp_path / "textfile"
+    r = converge(tmp_path, retro_hunt_textfile_dir=str(text))
+    assert r.returncode == 0, r.stdout + r.stderr
+    want = str(text / "hnx_retro_hunt.prom")
+    assert yaml.safe_load((tmp_path / "etc/retro.yml").read_text())["metrics_file"] == want
+    assert (text / "hnx_retro_hunt.prom").is_file()
+    v = unit_vars(tmp_path, retro_hunt_textfile_dir=str(text))
+    r = run_role(tmp_path, ROLE, "units", v, env=ENV)
+    assert r.returncode == 0, r.stdout + r.stderr
+    svc = (tmp_path / "units" / "hnx-retro-hunt-run.service").read_text()
+    assert f"ReadWritePaths=-{want}" in svc

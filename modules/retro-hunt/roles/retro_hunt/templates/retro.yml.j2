@@ -6,5 +6,6 @@
 {% if retro_hunt_lake_read_catalog != '' %}{% set _ = extra_lake.update({'read_catalog': retro_hunt_lake_read_catalog}) %}{% endif %}
 {% set extra = {'lake': extra_lake} %}
 {% if retro_hunt_baseline_enabled %}{% set _ = extra.update({'baseline': retro_hunt_baseline}) %}{% endif %}
+{% if retro_hunt_metrics_file != '' %}{% set _ = extra.update({'metrics_file': retro_hunt_metrics_file}) %}{% endif %}
 {% set doc = retro_hunt_settings | combine(extra, recursive=True) -%}
 {{ doc | to_nice_yaml(indent=2) }}

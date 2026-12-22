@@ -262,6 +262,18 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} SIEM alert delivery is not measured (no siem_alert_outbox_files series): a stall would be silent; check the SIEM guest's liveness timer and its textfile"
 {% endraw %}
+  # Retro hunt (module retro-hunt, textfile metrics hnx_retro_*): a value that became known late was found in what
+  # already happened. A thing to look at, not caught at the time; a site decides who hears it (seat-only alerts).
+  - name: hnx-retro-hunt
+    rules:
+      - alert: RetroHuntSighting
+        expr: hnx_retro_sightings_last_run > 0
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} retro hunt: {{ $value }} sighting(s) in the last run; read retro.sighting in the lake (found later, not caught at the time)"
+{% endraw %}
   # Threat-intel ingest (module intel-ingest, textfile metrics hnx_intel_ingest_*): the job can end green while
   # events wait, and a job that never ran says nothing at all{% if not prometheus_alert_intel_ingest_expected | bool %} (absence pages only in a site that sets
   # prometheus_alert_intel_ingest_expected){% endif %}.

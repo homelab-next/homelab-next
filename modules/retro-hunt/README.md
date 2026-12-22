@@ -2,15 +2,19 @@
 # retro-hunt
 
 Once a day it reads the threat-intel platform's new indicators and searches the lake's event
-history for them, so a value that becomes known late is still looked for in what already
-happened. A hit is "found later, not caught at the time": a thing to look at, never an alert.
+history for them. A hit is "found later, not caught at the time": a thing to look at, not a finding.
 Plain-language guide: [docs/retro.md](../../docs/retro.md); decisions: ADR-0063.
+It names slots, never a product. The job is `hnx retro run` in the runtime release; this module
+places its settings, two credentials, the platform's CA, a service and a daily timer (03:40 UTC).
+The job sends nothing: a failed run (exit 2, 3 or 100) fails the unit and shows in the last-run
+record. Every run first proves on a test table that a planted indicator is found.
 
-It is a feature module that names slots, never a product. The job is code in the runtime release
-(`hnx retro run`); this module places the settings, two credentials, the platform's CA, one service
-and one timer (daily, 03:40 UTC by default). It sends nothing and pages nobody: a run that fails
-(exit 2, 3 or 100) fails the unit and shows in the last-run record. Every run first proves on a test
-table that a planted indicator is found; the unit cannot skip that.
+## Hits
+
+With `retro_hunt_textfile_dir` (the host exporter's directory) set, the job writes
+`hnx_retro_hunt.prom`, and the metrics service's `RetroHuntSighting` warning fires on a sighting
+until the next run starts. Who hears it is the site's choice (`prometheus_alert_seat_only`). A
+metrics file that cannot be written fails the run.
 
 ## What the overlay adds
 

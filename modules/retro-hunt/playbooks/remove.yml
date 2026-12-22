@@ -27,6 +27,7 @@
         - /etc/hnx-modules/retro-hunt/retro.env
         - /etc/hnx-modules/retro-hunt/ca.pem
         - /etc/hnx-modules/retro-hunt/credentials
+        - "{{ retro_hunt_textfile_dir | default('/var/lib/homelabnext-textfile', true) }}/hnx_retro_hunt.prom"
     - name: Reload systemd
       ansible.builtin.command:
         argv: [systemctl, daemon-reload]

@@ -52,6 +52,7 @@ class State:
             "day": doc.get("day") or {},
             "self_test": doc.get("self_test") or {},
             "marks": doc.get("marks"),
+            "last_success": doc.get("last_success"),
         }
 
     def save(self) -> None:
@@ -113,6 +114,24 @@ def _write_last_run(state_dir: Path, summary: RunSummary) -> None:
     )
 
 
+def _write_metrics(path: str, sightings: int, last_success: int | None) -> None:
+    """The host exporter's textfile.  Written in place: the file is the job's, its directory is not.
+    A file that cannot be written fails the run: a hit nobody hears of must not end green."""
+    gauges = [("sightings_last_run", sightings, "Sightings the last run stored.")]
+    if last_success is not None:
+        gauges.append(
+            ("last_success_timestamp_seconds", last_success, "End of the last run that ended well.")
+        )
+    lines = []
+    for name, value, text in gauges:
+        metric = f"hnx_retro_{name}"
+        lines += [f"# HELP {metric} {text}", f"# TYPE {metric} gauge", f"{metric} {value}"]
+    try:
+        Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except OSError as e:
+        raise RetroError(f"the metrics file could not be written: {e.strerror}") from None
+
+
 def _recent_indicators(run: Callable, store: Store, now: datetime) -> int:
     """How many indicator rows the last week holds: a bounded count, to tell a lost state from a
     first install."""
@@ -151,6 +170,9 @@ def _locked(settings, engine, intel, clock, state, started, run_id) -> RunSummar
     doc = state.doc
     store = Store(engine.query, write=settings.catalog, read=settings.read_catalog)
     summary = RunSummary(run_id)
+    # before anything can fail: a count left by an earlier run is not this run's
+    if settings.metrics_file:
+        _write_metrics(settings.metrics_file, 0, doc["last_success"])
     store.ensure()
     if not state.existed and _recent_indicators(engine.query, store, started) > 0:
         raise RetroError(
@@ -265,6 +287,9 @@ def _locked(settings, engine, intel, clock, state, started, run_id) -> RunSummar
         sw["indicators_swept"] += ref.count
         sw["sightings"] += len(out.sightings)
         sw["noisy"] += out.noisy
+        # at once, not at the end: a later batch may fail, and this one is not searched again
+        if settings.metrics_file and out.sightings:
+            _write_metrics(settings.metrics_file, sw["sightings"], doc["last_success"])
     sw["statements"] = meter.sent
     summary.sweep = sw
     left = doc["queue"]
@@ -280,6 +305,10 @@ def _locked(settings, engine, intel, clock, state, started, run_id) -> RunSummar
     if left or got.types_unfinished:
         summary.status = "waiting"
     _write_last_run(Path(settings.state_dir), summary)
+    if settings.metrics_file:
+        doc["last_success"] = int(clock().timestamp())
+        state.save()
+        _write_metrics(settings.metrics_file, sw["sightings"], doc["last_success"])
     return summary
 
 

@@ -8,6 +8,8 @@ retro_hunt_cred_dir: "{{ retro_hunt_config_dir }}/credentials"
 retro_hunt_config_file: "{{ retro_hunt_config_dir }}/retro.yml"
 retro_hunt_env_file: "{{ retro_hunt_config_dir }}/retro.env"
 retro_hunt_ca_file: "{{ retro_hunt_config_dir }}/ca.pem"
+retro_hunt_metrics_file: >-
+  {{ (retro_hunt_textfile_dir ~ '/hnx_retro_hunt.prom') if retro_hunt_textfile_dir | length > 0 else '' }}
 retro_hunt_name_pattern: '^[a-z_][a-z0-9_-]{0,31}\Z'
 retro_hunt_ident_pattern: '^[A-Za-z_][A-Za-z0-9_]*\Z'
 retro_hunt_path_pattern: '^(/(?!\.{1,2}(/|\Z))[A-Za-z0-9._-]+)+\Z'

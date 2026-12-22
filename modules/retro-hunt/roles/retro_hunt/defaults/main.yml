@@ -25,6 +25,9 @@ retro_hunt_max_pages_per_run: 50
 retro_hunt_max_entities: 50
 retro_hunt_ignore_domains: []
 retro_hunt_ignore_networks: []
+# the host exporter's textfile directory: the job writes its hits and its last good run there (empty: no metrics).
+# The site sets node_exporter_textfile_dir to the same directory.
+retro_hunt_textfile_dir: ""
 # the derived feeds (inbound pairs, rare domains; docs/retro.md): off until their per-day counts have been
 # read with `hnx retro baseline sql`. `inside` is the site's own networks (IPv4 /8, /16 or /24), required
 # when on; the login then also reads cti.nrd.
