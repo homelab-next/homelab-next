@@ -81,6 +81,10 @@ wazuh_syslog_allowed_ips: []
 # file holds (json, json-msgraph) in its native decoders, which load as hnx-<name>.xml. Default false: the product's behaviour.
 wazuh_json_decoder_excluded: false
 wazuh_syslog_port: 5514
+# event channels every Windows agent of the group `default` sends in addition to what its own configuration
+# reads (README, "Windows event channels"), e.g. ["Microsoft-Windows-Windows Defender/Operational"]. Empty:
+# the manager's shared agent.conf is left as it is (the module's own one goes back to empty).
+wazuh_windows_event_channels: []
 # the rules (README, "Native rules"): a directory on the controller holding rules/*.xml and
 # decoders/*.xml, loaded into the manager as hnx-<name>.xml after the manager's own configuration
 # test passes; the previous set is put back when the test or the restart fails. Empty: none.

@@ -14,10 +14,13 @@
 from __future__ import annotations
 
 import copy
+import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -310,6 +313,216 @@ def test_the_native_json_decoder_probe_finds_only_a_replacement_in_the_manager(t
     )  # the product's own file is no replacement
     (decoders / "hnx-zjson.xml").write_text('<decoder name="json">\n</decoder>\n')
     assert f'"{P}json_native_present": true' in probe(root)
+
+
+DEFENDER = "Microsoft-Windows-Windows Defender/Operational"
+EMPTY_AGENT_CONF = (
+    "<agent_config>\n\n  <!-- Shared agent configuration here -->\n\n</agent_config>\n"
+)
+
+
+def _agent_conf(tmp_path: Path, channels: list[str], verify_fails: bool = False):
+    """tasks/agent_conf.yml run for real against a data root under tmp_path, with a stand-in docker."""
+    from tests.roles.rolerun import logging_fake, run_role
+
+    logging_fake(tmp_path, "docker")
+    if verify_fails:
+        (tmp_path / "docker.fails").write_text("")
+    else:
+        (tmp_path / "docker.fails").unlink(missing_ok=True)
+    return run_role(
+        tmp_path,
+        ROLE,
+        "agent_conf",
+        {
+            P + "data_root": str(tmp_path / "data"),
+            P + "dir": str(tmp_path / "compose"),
+            P + "windows_event_channels": channels,
+            P + "manager_service_uid": os.getuid(),
+            P + "manager_gid": os.getgid(),
+        },
+        env={
+            "ANSIBLE_ROLES_PATH": str(MODULE / "roles"),
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        },
+    )
+
+
+def _shared_conf(tmp_path: Path, content: str | None = None) -> Path:
+    path = tmp_path / "data" / "manager" / "etc" / "shared" / "default" / "agent.conf"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if content is not None:
+        path.write_text(content)
+    return path
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_the_event_channels_are_tested_written_once_and_taken_back(tmp_path):
+    from tests.roles.rolerun import calls
+
+    conf = _shared_conf(tmp_path, EMPTY_AGENT_CONF)
+    channels = [DEFENDER, "Vendor (x86)/Ops_1.0"]
+
+    out = _agent_conf(tmp_path, channels)
+    assert out.returncode == 0, out.stdout + out.stderr
+    doc = ET.fromstring(conf.read_text())
+    assert doc.tag == "agent_config" and doc.attrib == {"os": "Windows"}
+    assert [(f.findtext("location"), f.findtext("log_format")) for f in doc] == [
+        (c, "eventchannel") for c in channels
+    ]
+    assert conf.read_text().startswith(f"<!-- Managed by homelabnext (role {ROLE})")
+    assert stat.S_IMODE(conf.stat().st_mode) == 0o660
+    assert (
+        len(calls(tmp_path)) == 1
+        and "exec -T manager /var/ossec/bin/verify-agent-conf -f" in calls(tmp_path)[0]
+    )
+    assert "restart" not in calls(tmp_path)[0]
+    assert not list(conf.parents[2].glob("*.candidate"))
+
+    again = _agent_conf(tmp_path, channels)  # nothing to do: not tested again, not changed
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout + again.stderr
+    assert len(calls(tmp_path)) == 1
+
+    back = _agent_conf(tmp_path, [])
+    assert back.returncode == 0, back.stdout + back.stderr
+    assert conf.read_text() == EMPTY_AGENT_CONF
+    assert len(calls(tmp_path)) == 2
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_a_file_the_manager_refuses_never_becomes_active(tmp_path):
+    conf = _shared_conf(tmp_path, EMPTY_AGENT_CONF)
+    from tests.roles.rolerun import calls
+
+    out = _agent_conf(tmp_path, [DEFENDER], verify_fails=True)
+    assert out.returncode != 0
+    # it is the manager's tool that failed the run, not anything before it
+    failed_task = out.stdout[: out.stdout.index("fatal:")].rsplit("TASK [", 1)[1]
+    assert "Test it with the manager's own verify-agent-conf" in failed_task, out.stdout
+    assert len(calls(tmp_path)) == 1 and "/var/ossec/bin/verify-agent-conf" in calls(tmp_path)[0]
+    assert conf.read_text() == EMPTY_AGENT_CONF
+    assert not list(conf.parents[2].glob("*.candidate"))
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_a_hand_written_shared_file_is_kept_or_refused_never_overwritten(tmp_path):
+    from tests.roles.rolerun import calls
+
+    hand = '<agent_config>\n  <labels><label key="site">example</label></labels>\n</agent_config>\n'
+    conf = _shared_conf(tmp_path, hand)
+    out = _agent_conf(tmp_path, [])
+    assert out.returncode == 0 and "changed=0" in out.stdout, out.stdout + out.stderr
+    out = _agent_conf(tmp_path, [DEFENDER])
+    assert out.returncode != 0 and "was not written by this module" in out.stdout
+    assert conf.read_text() == hand and calls(tmp_path) == []
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_an_empty_list_writes_nothing_where_the_module_wrote_no_file(tmp_path):
+    from tests.roles.rolerun import calls
+
+    conf = _shared_conf(tmp_path)  # a fresh install: no agent.conf yet
+    out = _agent_conf(tmp_path, [])
+    assert out.returncode == 0 and "changed=0" in out.stdout, out.stdout + out.stderr
+    assert not conf.exists() and list(conf.parents[2].rglob("*")) == [conf.parents[1], conf.parent]
+
+    _shared_conf(tmp_path, EMPTY_AGENT_CONF)  # the product's own file
+    before = conf.stat()
+    out = _agent_conf(tmp_path, [])
+    assert out.returncode == 0 and "changed=0" in out.stdout, out.stdout + out.stderr
+    after = conf.stat()
+    assert (before.st_mtime_ns, before.st_mode) == (after.st_mtime_ns, after.st_mode)
+    assert conf.read_text() == EMPTY_AGENT_CONF and calls(tmp_path) == []
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize(
+    "content",
+    [
+        "<!-- labels for later:\n<labels/> -->\n<agent_config>\n</agent_config>\n",
+        "<agent_config>\n  <!-- Shared agent configuration here -->\n  <!-- ask before editing -->\n</agent_config>\n",
+    ],
+)
+def test_a_file_that_holds_only_somebodys_comments_is_refused(tmp_path, content):
+    conf = _shared_conf(tmp_path, content)
+    out = _agent_conf(tmp_path, [DEFENDER])
+    assert out.returncode != 0 and "was not written by this module" in out.stdout
+    assert conf.read_text() == content
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_a_symlink_in_place_of_the_shared_file_is_refused(tmp_path):
+    from tests.roles.rolerun import calls
+
+    target = tmp_path / "elsewhere.conf"
+    target.write_text(EMPTY_AGENT_CONF)
+    conf = _shared_conf(tmp_path)
+    conf.symlink_to(target)
+    out = _agent_conf(tmp_path, [DEFENDER])
+    assert out.returncode != 0 and "no plain file" in out.stdout, out.stdout + out.stderr
+    assert conf.is_symlink() and target.read_text() == EMPTY_AGENT_CONF and calls(tmp_path) == []
+
+
+CHANNEL_STEP = "Give the Windows agents of the group default their extra event channels"
+
+
+def test_the_event_channels_come_last_and_a_restore_loads_the_index_first():
+    assert _task_names("tasks", "main.yml")[-1] == CHANNEL_STEP
+    block = yaml.safe_load(role_text("tasks", "restore.yml"))[0]["block"]
+    names = [t["name"] for t in block]
+    assert names.index("Converge the stack") < names.index("Load the index files back")
+    assert names.index("Load the index files back") < names.index(CHANNEL_STEP)
+    assert names[-1] == CHANNEL_STEP
+    assert block[names.index("Converge the stack")]["vars"] == {P + "agent_conf_deferred": True}
+    assert defaults()[P + "windows_event_channels"] == []
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize(
+    ("source", "start", "deferred", "runs"),
+    [
+        ("main.yml", True, None, True),
+        ("main.yml", False, None, False),
+        ("main.yml", True, True, False),  # inside a restore's converge
+        ("restore.yml", True, None, True),
+        ("restore.yml", False, None, False),
+    ],
+)
+def test_when_the_channel_step_runs(tmp_path, source, start, deferred, runs):
+    """The step's own condition, as the role writes it, with the include swapped for a marker."""
+    doc = yaml.safe_load(role_text("tasks", source))
+    tasks = doc[0]["block"] if source == "restore.yml" else doc
+    step = next(t for t in tasks if t["name"] == CHANNEL_STEP)
+    assert step.pop("ansible.builtin.include_tasks") == "agent_conf.yml"
+    step["ansible.builtin.debug"] = {"msg": "channel-step-ran"}
+    extra = {} if deferred is None else {P + "agent_conf_deferred": deferred}
+    play = [{"hosts": "localhost", "connection": "local", "gather_facts": False,
+             "vars": {P + "start": start, **extra}, "tasks": [step]}]  # fmt: skip
+    (tmp_path / "p.yml").write_text(yaml.safe_dump(play))
+    r = subprocess.run(["ansible-playbook", "-i", "localhost,", str(tmp_path / "p.yml")],
+                       capture_output=True, text=True, cwd=tmp_path)  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert ("channel-step-ran" in r.stdout) is runs, r.stdout
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_validation_takes_channel_names_and_nothing_that_breaks_the_xml(tmp_path):
+    from tests.roles.rolerun import run_cases
+
+    good = [[], [DEFENDER], ["Application", "A" * 128]]
+    bad = [
+        ["a</location><command>x"], ["a&b"], ['a"b'], [""], [" lead"], ["trail "], ["two\nlines"],
+        ["A" * 129], ["Security", "security"], "Application", [7],
+    ]  # fmt: skip
+    results = run_cases(
+        tmp_path,
+        ROLE,
+        "validate",
+        {P + "logical_id": "siem", "ansible_host": GUEST},
+        [{P + "windows_event_channels": v} for v in good + bad],
+        env={"ANSIBLE_ROLES_PATH": str(MODULE / "roles")},
+    )
+    assert [failed for failed, _ in results] == [False] * len(good) + [True] * len(bad), results
 
 
 def test_enrolment_needs_the_password_and_the_stack_has_no_demo_accounts():

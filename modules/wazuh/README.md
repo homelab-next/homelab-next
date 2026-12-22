@@ -74,6 +74,18 @@ keep working on them. The allowed addresses are the sender as the manager sees i
 container network); the control that decides who may send is the guest's firewall, which admits no
 one else to this port.
 
+### Windows event channels
+
+**This setting reaches EVERY Windows agent of the group `default`, not one machine.**
+`wazuh_windows_event_channels` (default none) names event channels that each of them sends in addition to what
+its own configuration reads, for example
+`["Microsoft-Windows-Windows Defender/Operational"]`, so that Defender's finds reach the manager's stock rules (do
+not list a channel the agents read already). The role writes them into the manager's `shared/default/agent.conf`
+after its `verify-agent-conf` accepts the file, without a restart of the manager. A changed shared file goes to
+EVERY agent of the group, Linux ones too (one `merged.mg` per group), and each of them restarts itself once;
+only the Windows agents read the channels. A shared file written by hand (anything beyond the product's empty
+form, a comment of your own included) is left alone while the list is empty and refused otherwise.
+
 ### The alert webhook
 
 Since schema 1.4 the event also carries `data.origin`: the rule number, its level and, for a Windows event, the account, so that a
