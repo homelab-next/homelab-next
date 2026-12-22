@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Say what a backup of this role holds
+  ansible.builtin.debug:
+    msg: "identity roster: nothing to back up (counts are re-measured; keys come from the secret store)"
+  tags: [backup]

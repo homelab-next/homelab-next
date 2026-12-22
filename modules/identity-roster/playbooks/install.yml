@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# The counted hosts first, then the collector:
+#   ansible-playbook -i <inventory with --selection> modules/identity-roster/playbooks/install.yml
+- name: Install the account-count probe
+  hosts: mod_identity_roster_target
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: identity_roster_probe
+        tasks_from: readiness
+      tags: [mod_identity_roster]
+  roles:
+    - role: identity_roster_probe
+      tags: [mod_identity_roster]
+
+- name: Install the identity roster collector
+  hosts: mod_identity_roster_collector
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: identity_roster
+        tasks_from: readiness
+      tags: [mod_identity_roster]
+  roles:
+    - role: identity_roster
+      tags: [mod_identity_roster]

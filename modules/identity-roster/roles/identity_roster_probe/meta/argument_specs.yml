@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install the account-count probe and the account limited to it.
+    options: &id001
+      identity_roster_probe_logical_id:
+        type: str
+        required: true
+        description: The instance's id, e.g. identity-roster.
+      identity_roster_probe_public_key:
+        type: str
+        description: 'the collector''s public key (type, base64); empty: no account, and an earlier key and sudo
+          line are removed'
+        default: ''
+      identity_roster_probe_from:
+        type: list
+        description: 'addresses the key is accepted from (sshd from=); empty: any the host firewall admits'
+        default: []
+        elements: dict
+      identity_roster_probe_user:
+        type: str
+        description: the account limited to the probe
+        default: hnx-identity-probe
+      identity_roster_probe_home:
+        type: path
+        description: its home, holding authorized_keys (root's, so the account cannot change it)
+        default: /var/lib/hnx-identity-probe
+      identity_roster_probe_ssh_group:
+        type: str
+        description: 'the group sshd allows (ssh_hardening AllowGroups) the account joins; empty: none'
+        default: hnx-ssh
+      identity_roster_probe_sudoers_file:
+        type: path
+        description: the one sudoers line
+        default: /etc/sudoers.d/hnx-identity-probe
+      identity_roster_probe_restore_source:
+        type: str
+        description: 'unused: nothing is restored'
+        default: ''
+  readiness:
+    short_description: Refuse an invalid input or a missing secret.
+    options: *id001
+  health:
+    short_description: What the install wrote is in place.
+    options: *id001
+  upgrade:
+    short_description: Validate before a re-converge.
+    options: *id001
+  backup:
+    short_description: Say what a backup holds (nothing).
+    options: *id001
+  export:
+    short_description: Say what an export holds (nothing).
+    options: *id001
+  restore:
+    short_description: 'Refuse: nothing to restore.'
+    options: *id001

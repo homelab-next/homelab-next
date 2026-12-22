@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Say what an export of this role holds
+  ansible.builtin.debug:
+    msg: "identity roster: no data to export"
+  tags: [export]

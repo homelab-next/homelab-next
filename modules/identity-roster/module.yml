@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+# The identity roster (docs/modules.md; README.md beside this file): once a day one lab host asks each
+# configured host, over SSH, for counts of its local accounts (accounts, never logged in, standing sudo
+# grants) and writes the fleet's counts. No user name, path or key is ever in the output. Off until a site
+# selects it; the host list and both keys are the site's and empty by default.
+manifest_version: "1.0"
+id: identity-roster
+kind: feature
+title: Identity roster
+description: Daily counts of local accounts, never-used accounts and standing sudo grants across the
+  site's configured hosts, read through a dedicated account limited to one forced command, written as one
+  JSON document and node-exporter textfile gauges. A host not reached leaves every fleet total unknown.
+owner: operator
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+identifiers:
+  - {kind: secret-name, name: identity-roster, on_remove: keep}
+requires:
+  capabilities:
+    - cap: cap:secrets
+      version: "1.0"
+      purpose: the collector's SSH private key is read by name at deploy time
+  hosts:
+    - role: collector
+      kind: any
+      footprint: {cpu: 0.2, memory_mb: 128, disk_gb: 1}
+      roles: [role:identity_roster]
+      purpose: runs the daily collection as its own unprivileged user; it must reach the listed hosts' SSH port
+    - role: target
+      kind: any
+      footprint: {cpu: 0.1, memory_mb: 64, disk_gb: 1}
+      roles: [role:identity_roster_probe]
+      purpose: every host to be counted; gets the probe, an account limited to it and one sudo line, only with a public key set
+egress: none
+contributes:
+  roles:
+    - file: roles/identity_roster
+    - file: roles/identity_roster_probe
+  preflight:
+    - {role: role:identity_roster, hook: readiness}
+    - {role: role:identity_roster_probe, hook: readiness}
+  docs:
+    - file: README.md
+config:
+  ssh_key:
+    type: secret
+    description: the collector's SSH private key; no reference by default
+    default: secret:identity-roster/ssh-key
+    overlay: required
+  probe_pubkey:
+    type: string
+    description: the public half of that key; empty by default, and empty grants nothing on any host
+    default: ""
+    overlay: required
+lifecycle:
+  install: {playbook: playbooks/install.yml}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "both scripts ship with their roles; an upgrade is a validated re-converge"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: false
+    discard_reason: the results are counts re-measured on the next run; nothing is kept that the hosts do not still hold
+    audit: [inventory, playbooks, live-refs, monitoring, secret-names, contributions]

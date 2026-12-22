@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install the identity roster collector and its daily timer.
+    options: &id001
+      identity_roster_logical_id:
+        type: str
+        required: true
+        description: The instance's id, e.g. identity-roster.
+      identity_roster_hosts:
+        type: list
+        description: 'the hosts to count: {name, address, host_key (type and base64), port (optional)}; empty: the
+          role refuses'
+        default: []
+        elements: dict
+      identity_roster_ssh_key_ref:
+        type: str
+        description: '''secret:'' reference of the SSH private key; empty: the role refuses'
+        default: ''
+      identity_roster_ssh_user:
+        type: str
+        description: the account on the counted hosts
+        default: hnx-identity-probe
+      identity_roster_user:
+        type: str
+        description: the collector's own unprivileged user
+        default: hnx-identity-roster
+      identity_roster_config_dir:
+        type: path
+        description: settings, known_hosts and the key
+        default: /etc/hnx/{{ identity_roster_logical_id }}
+      identity_roster_results_dir:
+        type: path
+        description: where the documents are written
+        default: /var/lib/hnx-modules/{{ identity_roster_logical_id }}
+      identity_roster_textfile_dir:
+        type: str
+        description: node exporter textfile directory; empty publishes no gauges
+        default: /var/lib/homelabnext-textfile
+      identity_roster_oncalendar:
+        type: str
+        description: the run's calendar, with an explicit UTC
+        default: '*-*-* 06:20:00 UTC'
+      identity_roster_timeout:
+        type: int
+        description: seconds to connect to a host; twice that for its whole answer
+        default: 20
+      identity_roster_unit_dir:
+        type: path
+        description: where the units are written
+        default: /etc/systemd/system
+      identity_roster_systemctl_cli:
+        type: str
+        description: the systemctl command
+        default: systemctl
+      identity_roster_start:
+        type: bool
+        description: enable and start the timer
+        default: true
+      identity_roster_last_run_dir:
+        type: path
+        description: the shared last-run record directory (role last_run)
+        default: /var/lib/homelabnext/last-run
+      identity_roster_last_run_group:
+        type: str
+        description: the group that may read the last-run records
+        default: root
+      identity_roster_restore_source:
+        type: str
+        description: 'unused: nothing is restored'
+        default: ''
+  readiness:
+    short_description: Refuse an invalid input or a missing secret.
+    options: *id001
+  health:
+    short_description: What the install wrote is in place.
+    options: *id001
+  upgrade:
+    short_description: Validate before a re-converge.
+    options: *id001
+  backup:
+    short_description: Say what a backup holds (nothing).
+    options: *id001
+  export:
+    short_description: Say what an export holds (nothing).
+    options: *id001
+  restore:
+    short_description: 'Refuse: nothing to restore.'
+    options: *id001

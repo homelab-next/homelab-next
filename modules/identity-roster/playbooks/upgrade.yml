@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Upgrade the probe
+  hosts: mod_identity_roster_target
+  become: true
+  tasks:
+    - name: Validate the upgrade
+      ansible.builtin.include_role:
+        name: identity_roster_probe
+        tasks_from: upgrade
+    - name: Converge on the new script
+      ansible.builtin.include_role:
+        name: identity_roster_probe
+
+- name: Upgrade the collector
+  hosts: mod_identity_roster_collector
+  become: true
+  tasks:
+    - name: Validate the upgrade
+      ansible.builtin.include_role:
+        name: identity_roster
+        tasks_from: upgrade
+    - name: Converge on the new script
+      ansible.builtin.include_role:
+        name: identity_roster

@@ -1,0 +1,146 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: Apache-2.0
+# hnx-script:
+#   id: identity-probe
+#   kind: tool
+#   purpose: Print this host's local account counts (accounts, never logged in, standing sudo grants) as one JSON line, never a name, path or key.
+#   owner: platform
+#   trigger: [role:identity_roster_probe]
+#   inputs: the passwd and group databases, /etc/sudoers and /etc/sudoers.d, /var/log/lastlog, /proc (all read-only)
+#   outputs: one JSON line on stdout; a count that could not be measured is null
+#   installs_to: /usr/local/libexec/homelabnext/hnx-identity-probe
+#   exit:
+#     "0": the line was printed
+#     "1": the accounts could not be listed (nothing is printed)
+"""Managed by homelabnext (role identity_roster_probe); local changes are overwritten.
+
+Runs as root through one exact sudoers line and takes no argument and no input. A grant is a sudoers
+line "<who> ALL=(ALL[:ALL]) [NOPASSWD:] ALL"; user and host aliases are not expanded. An account is one
+with uid 1000 or above (not nobody). "Never logged in" means no lastlog record and no running process;
+it is a review candidate, never leave to delete an account.
+"""
+
+import glob
+import grp
+import json
+import os
+import platform
+import pwd
+import re
+import sys
+
+SUDOERS = "/etc/sudoers"
+SUDOERS_DIR = "/etc/sudoers.d"
+LASTLOG = "/var/log/lastlog"
+PROC = "/proc"
+GRANT = re.compile(
+    r"^[ \t]*([^#\s]+)[ \t]+ALL[ \t]*=[ \t]*\(ALL(?::ALL)?\)[ \t]*(?:NOPASSWD:[ \t]*)?ALL\b", re.M
+)
+
+
+def accounts():
+    return {p.pw_name: p for p in pwd.getpwall() if p.pw_uid >= 1000 and p.pw_uid != 65534}
+
+
+def grantees():
+    """The names and %groups holding a full grant, or None when a sudoers file cannot be read."""
+    try:
+        try:
+            with os.scandir(SUDOERS_DIR) as entries:
+                extra = [e.path for e in entries if "." not in e.name and not e.name.endswith("~")]
+        except FileNotFoundError:
+            extra = []
+        found = set()
+        for path in [SUDOERS, *extra]:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    text = fh.read()
+            except FileNotFoundError:
+                if path == SUDOERS and not extra:
+                    continue  # a host without sudo
+                return None
+            for who in GRANT.findall(text.replace("\\\n", " ")):
+                found.update(who.split(","))
+        return found
+    except OSError:
+        return None
+
+
+def sudo_counts(users):
+    """(named grants, grants through a group only); (None, None) when unreadable."""
+    found = grantees()
+    if found is None:
+        return None, None
+    named = found & set(users)
+    members = set()
+    for group in (g[1:] for g in found if g.startswith("%")):
+        try:
+            entry = grp.getgrnam(group)
+        except KeyError:
+            continue
+        members.update(entry.gr_mem)
+        members.update(n for n, p in users.items() if p.pw_gid == entry.gr_gid)
+    return len(named), len((members & set(users)) - named)
+
+
+def active_uids():
+    """Real and effective uids of the running processes, or None."""
+    uids = set()
+    try:
+        for path in glob.glob(os.path.join(PROC, "[0-9]*", "status")):
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    for line in fh:
+                        if line.startswith("Uid:"):
+                            uids.update(int(v) for v in line.split()[1:3])
+                            break
+            except (FileNotFoundError, ProcessLookupError):
+                continue  # the process ended
+    except (OSError, ValueError):
+        return None
+    return uids or None
+
+
+def dormant(users):
+    """Accounts with no login record and no process, or None."""
+    if not users:
+        return 0
+    active = active_uids()
+    if active is None:
+        return None
+    # struct lastlog, one record per uid: 292 bytes on x86, 296 where its time is 64-bit
+    size = 296 if platform.machine() == "aarch64" else 292
+    count = 0
+    try:
+        with open(LASTLOG, "rb") as fh:
+            for p in users.values():
+                fh.seek(p.pw_uid * size)
+                record = fh.read(size)
+                never = len(record) < size or not any(record[:4])
+                count += never and p.pw_uid not in active
+    except OSError:
+        return None
+    return count
+
+
+def main():
+    try:
+        users = accounts()
+    except OSError:
+        return 1
+    named, group = sudo_counts(users)
+    print(
+        json.dumps(
+            {
+                "accounts_total": len(users),
+                "dormant_never_logged_in": dormant(users),
+                "sudo_named_accounts": named,
+                "sudo_group_accounts": group,
+            }
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

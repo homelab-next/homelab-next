@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs (no host list or no key reference means nothing is installed)
+  ansible.builtin.assert:
+    that:
+      - identity_roster_logical_id is match('^[a-z][a-z0-9-]{0,30}\Z')
+      - identity_roster_hosts | length > 0
+      - identity_roster_hosts | map(attribute='name', default='') | reject('match', '^[a-z0-9][a-z0-9-]{0,62}\Z') | list | length == 0
+      - identity_roster_hosts | map(attribute='name', default='') | unique | list | length == identity_roster_hosts | length
+      - identity_roster_hosts | map(attribute='address', default='') | reject('match', '^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}\Z') | list | length == 0
+      - identity_roster_hosts | map(attribute='host_key', default='') | reject('match', '^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/]{40,}={0,3}\Z') | list | length == 0
+      - identity_roster_hosts | map(attribute='port', default=22) | map('string') | reject('match', '^[1-9][0-9]{0,4}\Z') | list | length == 0
+      - identity_roster_ssh_key_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - identity_roster_ssh_user is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - identity_roster_user is match('^[a-z_][a-z0-9_-]{0,31}\Z') and identity_roster_user not in ['root', identity_roster_ssh_user]
+      - identity_roster_oncalendar is match('^[A-Za-z0-9 *:/,.-]{3,80} UTC\Z')
+      - identity_roster_timeout | int >= 1
+      - >-
+        [identity_roster_config_dir, identity_roster_results_dir]
+        | reject('match', '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z') | list | length == 0
+      - identity_roster_textfile_dir == '' or identity_roster_textfile_dir is match('^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z')
+    fail_msg: >-
+      identity-roster: set identity_roster_hosts (unique names, an address and a host key each) and
+      identity_roster_ssh_key_ref ('secret:' reference); names, paths and the calendar are checked too
+  tags: [readiness, health, upgrade]

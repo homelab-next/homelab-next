@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# hnx-script:
+#   id: identity-roster
+#   kind: job
+#   purpose: Ask each configured host for its account counts over SSH and write the fleet's counts as one JSON document and textfile gauges; a host not reached leaves every fleet total null.
+#   owner: platform
+#   trigger: [timer:identity_roster/identity-roster, role:identity_roster]
+#   inputs: the config file (hosts, account, key and known_hosts paths); each host's probe line
+#   outputs: the JSON document and the .prom file named on the command line, written atomically
+#   installs_to: /usr/local/libexec/homelabnext/hnx-identity-roster
+#   exit:
+#     "0": the documents were written, whether or not every host answered
+#     "2": the config could not be read or a document could not be written
+"""Managed by homelabnext (role identity_roster); local changes are overwritten.
+
+Only the four counts are copied from a host's answer: an answer with any other key or value is
+treated as no answer, so nothing else a host prints can reach the documents.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+
+METRICS = (
+    "accounts_total",
+    "dormant_never_logged_in",
+    "sudo_named_accounts",
+    "sudo_group_accounts",
+)
+
+
+def ssh_argv(host, config):
+    timeout = int(config["timeout"])
+    return [
+        "ssh",
+        "-F",
+        "/dev/null",
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "IdentitiesOnly=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "UserKnownHostsFile=" + config["known_hosts"],
+        "-o",
+        "GlobalKnownHostsFile=/dev/null",
+        "-o",
+        "HostKeyAlias=" + host["name"],
+        "-o",
+        f"ConnectTimeout={timeout}",
+        "-i",
+        config["identity_file"],
+        "-p",
+        str(int(host.get("port", 22))),
+        f"{config['user']}@{host['address']}",
+    ]
+
+
+def parse(text):
+    """The counts from a probe's answer, or None when it is not exactly that."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or set(data) != set(METRICS):
+        return None
+    if not all(v is None or (type(v) is int and v >= 0) for v in data.values()):
+        return None
+    return data
+
+
+def probe(host, config):
+    try:
+        run = subprocess.run(
+            ssh_argv(host, config),
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=2 * int(config["timeout"]),
+        )
+    except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
+        print(
+            f"identity-roster: {host['name']} not measured: {type(exc).__name__}", file=sys.stderr
+        )
+        return None
+    data = parse(run.stdout) if run.returncode == 0 else None
+    if data is None:
+        print(
+            f"identity-roster: {host['name']} not measured: exit {run.returncode}", file=sys.stderr
+        )
+    return data
+
+
+def aggregate(results):
+    """results: {host name: counts or None}."""
+    unreached = sorted(h for h, d in results.items() if d is None)
+    totals, gaps, bounds = {}, {}, {}
+    for metric in METRICS:
+        known = [d[metric] for d in results.values() if d and d[metric] is not None]
+        missing = sorted(h for h, d in results.items() if not d or d[metric] is None)
+        complete = bool(results) and not missing and not unreached
+        totals[metric] = sum(known) if complete else None
+        if missing:
+            gaps[metric] = missing
+        # what the hosts that did answer add up to: a lower bound, never the fleet's total
+        bounds[metric] = {"sum": sum(known) if known else None, "hosts_covered": len(known)}
+    return {
+        "hosts_configured": len(results),
+        "hosts_measured": len(results) - len(unreached),
+        "not_measured": unreached,
+        "totals": totals,
+        "metric_gaps": gaps,
+        "lower_bounds": bounds,
+    }
+
+
+def textfile(document, now):
+    """An unknown total has no series: absent, never zero."""
+    values = {
+        "hosts_configured": document["hosts_configured"],
+        "hosts_measured": document["hosts_measured"],
+        "collected_timestamp_seconds": int(now),
+        **{m: v for m, v in document["totals"].items() if v is not None},
+    }
+    return "".join(
+        f"# TYPE hnx_identity_roster_{name} gauge\nhnx_identity_roster_{name} {value}\n"
+        for name, value in values.items()
+    )
+
+
+def write(path, text):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(tmp, 0o640)
+    os.replace(tmp, path)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Fleet account counts.")
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--prom", required=True)
+    args = ap.parse_args(argv)
+    try:
+        with open(args.config, encoding="utf-8") as fh:
+            config = json.load(fh)
+        hosts = config["hosts"]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = dict(
+                zip(
+                    (h["name"] for h in hosts),
+                    pool.map(lambda h: probe(h, config), hosts),
+                    strict=True,
+                )
+            )
+        now = datetime.now(UTC)
+        document = {"collected_at": now.isoformat(), **aggregate(results)}
+        write(args.out, json.dumps(document, indent=2) + "\n")
+        write(args.prom, textfile(document, now.timestamp()))
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        print(f"identity-roster: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

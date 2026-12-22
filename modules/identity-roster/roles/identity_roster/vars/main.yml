@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Derived, not configurable.
+identity_roster_bin: /usr/local/libexec/homelabnext/hnx-identity-roster
+identity_roster_writer: /usr/local/libexec/homelabnext/hnx-last-run
+identity_roster_unit: "hnx-{{ identity_roster_logical_id }}"
