@@ -22,6 +22,13 @@ quote as backslash-quote), so on those fields a literal backslash compiles to ``
 of n > 1, as in a UNC path, to ``\\\\{2n}``) and a quote to ``\\\\?"``, in every modifier and in
 exclusions. Other fields compile as written.
 
+The engine's XML reader decodes no entity: ``&gt;`` in a pattern is matched as those four
+characters, and an atomic group written ``(?&gt;`` makes analysisd refuse the whole bundle. So a
+pattern is written as it is read: ``>`` stays, ``<`` and ``&`` are ``\\x3c`` and ``\\x26``, and
+what needs a written ``<`` (a lookbehind, a ``<name>`` group) is not expressible. Every written
+pattern is compiled with the host's libpcre2 where it has one, so what the engine's regex library
+would refuse is refused here.
+
 Case-insensitivity is a scoped group, ``(?i:...)``, never a bare ``(?i)``: an alternation of
 bare-flag patterns is refused by Python's ``re`` and only works in PCRE2 by its looser rule.
 :meth:`WazuhStubBackend.evaluate` runs a compiled rule against an event, as the engine reads
@@ -31,6 +38,9 @@ match), so the fixture runner proves the compiled form fires where the rule does
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
+import functools
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -131,6 +141,74 @@ def _stored_re(pattern: str, exact: bool) -> str:
     return rewritten
 
 
+@functools.cache
+def _pcre2():
+    """The host's PCRE2 library, or None: the check below is then left to the engine."""
+    name = ctypes.util.find_library("pcre2-8")
+    if name is None:
+        return None
+    lib = ctypes.CDLL(name)
+    lib.pcre2_compile_8.restype = ctypes.c_void_p
+    lib.pcre2_compile_8.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_size_t),
+        ctypes.c_void_p,
+    ]
+    lib.pcre2_code_free_8.argtypes = [ctypes.c_void_p]
+    lib.pcre2_get_error_message_8.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t]
+    return lib
+
+
+def _pcre2_error(pattern: str) -> str | None:
+    """Why PCRE2 refuses ``pattern``, or None."""
+    lib = _pcre2()
+    if lib is None:
+        return None
+    data = pattern.encode()
+    code, offset = ctypes.c_int(), ctypes.c_size_t()
+    compiled = lib.pcre2_compile_8(
+        data, len(data), 0, ctypes.byref(code), ctypes.byref(offset), None
+    )
+    if compiled:
+        lib.pcre2_code_free_8(compiled)
+        return None
+    message = ctypes.create_string_buffer(256)
+    lib.pcre2_get_error_message_8(code.value, message, len(message))
+    return f"{message.value.decode()} at offset {offset.value}"
+
+
+#: one escape, an opening that needs a written ``<``, or one character
+_WRITTEN_TOKEN = re.compile(r"\\.|\(\?P?<|.", re.DOTALL)
+_WRITTEN = {
+    "<": r"\x3c",
+    r"\<": r"\x3c",
+    "&": r"\x26",
+    r"\&": r"\x26",
+    r"\>": ">",
+}
+
+
+def _written(pattern: str) -> str:
+    """``pattern`` as the text of a rule's XML element, which the engine reads verbatim."""
+    out = []
+    for token in _WRITTEN_TOKEN.findall(pattern):
+        if token.startswith(("(?<", "(?P<")):
+            raise UnsupportedConstruct(
+                f"a lookbehind or a <name> group needs '<', which the engine's XML reader cannot "
+                f"hold: {pattern!r}"
+            )
+        out.append(_WRITTEN.get(token, token))
+    # XML text may not hold "]]>"; its ">" may have come from several tokens
+    text = "".join(out).replace("]]>", r"]]\x3e")
+    error = _pcre2_error(text)
+    if error:
+        raise UnsupportedConstruct(f"PCRE2 refuses {text!r}: {error}")
+    return text
+
+
 def _literal(text: str, stored: str | None, wild: dict[str, str]) -> str:
     """A plain value as a pattern; ``stored`` is None, ``exact`` or ``lenient``."""
     out = []
@@ -202,7 +280,7 @@ def _raw_elem(m: Matcher, template: str, negate: bool) -> str:
     alts = [_raw_alt(m, v) for v in m.values]
     pat = template.replace("{}", alts[0] if len(alts) == 1 else "(?:" + "|".join(alts) + ")")
     neg = ' negate="yes"' if negate else ""
-    return f'<regex type="pcre2"{neg}>{escape(pat)}</regex>'
+    return f'<regex type="pcre2"{neg}>{_written(pat)}</regex>'
 
 
 def _field_elems(
@@ -229,9 +307,9 @@ def _field_elems(
     if m.match_all and len(pats) > 1:
         if negate:
             raise UnsupportedConstruct("negated 'all' needs a native rule")
-        return [f'<field name={quoteattr(name)} type="pcre2">{escape(p)}</field>' for p in pats]
+        return [f'<field name={quoteattr(name)} type="pcre2">{_written(p)}</field>' for p in pats]
     pat = pats[0] if len(pats) == 1 else "|".join(f"(?:{p})" for p in pats)
-    return [f'<field name={quoteattr(name)} type="pcre2"{neg}>{escape(pat)}</field>']
+    return [f'<field name={quoteattr(name)} type="pcre2"{neg}>{_written(pat)}</field>']
 
 
 def _terms(ast: tuple) -> list[tuple[str, bool]]:
@@ -307,7 +385,10 @@ class WazuhStubBackend:
             if neg and len(alts[0]) != 1:
                 raise UnsupportedConstruct(f"negated selection {sel!r} has several fields")
             for m in alts[0]:
-                fields += _field_elems(m, target, neg, binding, windows)
+                try:
+                    fields += _field_elems(m, target, neg, binding, windows)
+                except UnsupportedConstruct as exc:
+                    raise UnsupportedConstruct(f"{rule.det_id}, selection {sel!r}: {exc}") from exc
         if sum(f.startswith("<regex") for f in fields) > 1:
             # the engine keeps one <regex> per rule: a second would silently replace the first
             raise UnsupportedConstruct("more than one raw-line condition in one rule")
