@@ -40,6 +40,10 @@ var (
 	opaqueRe  = regexp.MustCompile(`[A-Za-z0-9+/=_-]{24,}`)
 	spacesRe  = regexp.MustCompile(`\s+`)
 	keyAssign = regexp.MustCompile(`(?i)\b(api[_-]?key|authorization|secret|password|token)\b\s*[:=]\s*\S+`)
+	// contextRe is how the backends word "the request does not fit the model's window" in the
+	// message of a 400, when they give no code of their own for it.
+	contextRe = regexp.MustCompile(`(?i)maximum context length|exceeds? (the )?(available )?context (size|window)|` +
+		`leaves no room to answer in the context|prompt is too long: [0-9]+ tokens|longer than the maximum model length`)
 )
 
 // upstreamError is the part of an upstream error reply the gateway keeps.
@@ -75,6 +79,13 @@ func readUpstreamError(r io.Reader) upstreamError {
 		u.message = jsonText(obj["detail"])
 	}
 	return u
+}
+
+// contextExceeded reports whether the reply says the request does not fit the model's context
+// window: OpenAI's code, llama.cpp's type, or else the wording of the message. A wording that is
+// not known here stays upstream_rejected.
+func (u upstreamError) contextExceeded() bool {
+	return u.code == codeContextExceeded || u.typ == "exceed_context_size_error" || contextRe.MatchString(u.message)
 }
 
 // jsonText is a JSON string or number as text; anything else (an object, an array, null) is "".

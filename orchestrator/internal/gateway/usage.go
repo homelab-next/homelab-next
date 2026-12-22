@@ -36,7 +36,7 @@ type UsageRecord struct {
 	Status     int     `json:"status"`
 	ErrorCode  *string `json:"error_code"`
 	// UpstreamError is, on a call whose stream failed (stream.go), the deployment and the
-	// reason; and on a call the upstream refused (error_code upstream_rejected), the
+	// reason; and on a call the upstream refused (error_code upstream_rejected or context_length_exceeded), the
 	// upstream's own error fields, bounded and scrubbed (upstream_error.go): type, code, param and
 	// a message, at most 240 bytes in all, one line, no credential, URL or long opaque value.
 	// Absent from every other record, so the usual record is byte-for-byte what it was.

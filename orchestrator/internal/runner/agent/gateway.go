@@ -30,15 +30,17 @@ type GatewayView interface {
 	// Dropped is the gateway's usage_records_dropped, cumulative since it started.
 	Dropped(ctx context.Context) (uint64, error)
 	// Watermark is the time up to which the gateway's records are complete; zero when the
-	// gateway does not say, which leaves every claim uncorroborated and freezes the stall timer.
+	// gateway does not say, which freezes the stall timer and leaves every claim uncorroborated but
+	// ContextExceeded on a context_length_exceeded record.
 	Watermark(ctx context.Context) (time.Time, error)
 }
 
 // HTTPGateway reads the controller's gateway (orchestrator/cmd/gateway): GET /v1/usage with the
 // telemetry reader's key, and GET /healthz for usage_records_dropped and, when the gateway reports
-// it, usage_written_through (the watermark). A gateway that reports no watermark can corroborate
-// nothing: such a claim is Internal and progress liveness never stalls a run (its ceiling bounds
-// it).
+// it, usage_written_through (the watermark). With a gateway that reports no watermark, the only
+// claim corroborated is ContextExceeded, on a context_length_exceeded record
+// (contextRefusalRecorded): any other is Internal and progress liveness never stalls a run (its
+// ceiling bounds it).
 type HTTPGateway struct {
 	base    string
 	keyFile string

@@ -658,8 +658,11 @@ func (r *Runner) classify(ctx context.Context, h *run, rec supervisorRecord, rec
 		}
 		switch c, _ := endRec["class"].(string); c {
 		case "ContextExceeded":
-			if seen, ok := r.awaitRecords(ctx, h, end); ok && corroboratesContext(seen) {
-				return runner.ContextExceeded, "corroborated by the gateway's 400 upstream_rejected"
+			if seen, ok := r.awaitRecords(ctx, h, end); ok && corroboratesContext(seen, codeContextExceeded, codeUpstreamRejected) {
+				return runner.ContextExceeded, "corroborated by the gateway's 400 record"
+			}
+			if r.contextRefusalRecorded(ctx, h) {
+				return runner.ContextExceeded, "corroborated by the gateway's 400 context_length_exceeded"
 			}
 			return runner.Internal, "ContextExceeded claimed, not corroborated by the gateway's records"
 		case "ToolCallParse":
@@ -709,14 +712,54 @@ func (r *Runner) awaitRecords(ctx context.Context, h *run, end time.Time) ([]Gat
 	}
 }
 
-// corroboratesContext: a 400 upstream_rejected record later than every answered call of the run.
-func corroboratesContext(recs []GatewayRecord) bool {
+// The gateway's codes of an upstream's 400: codeContextExceeded says the request does not fit the
+// model's window; codeUpstreamRejected is any refusal (and what an older gateway records for a
+// window too).
+const (
+	codeContextExceeded  = "context_length_exceeded"
+	codeUpstreamRejected = "upstream_rejected"
+)
+
+// contextRefusalRecorded judges a ContextExceeded claim against a gateway that reports no
+// watermark at all, so that nothing says its records are complete. Only the record that names the
+// window counts then: it is proof the refusal happened, and the gateway writes its queued records
+// before it answers a read. Dropped records still leave the claim unjudged.
+func (r *Runner) contextRefusalRecorded(ctx context.Context, h *run) bool {
+	g := r.cfg.Gateway
+	if g == nil {
+		return false
+	}
+	deadline := time.Now().Add(r.cfg.GatewayWait)
+	for {
+		if d, err := g.Dropped(ctx); err != nil || d > h.dropsBefore {
+			return false
+		}
+		// a gateway that does report a watermark is judged by it (awaitRecords), never here
+		if wm, err := g.Watermark(ctx); err != nil || !wm.IsZero() {
+			return false
+		}
+		recs, err := g.Records(ctx, h.tag, h.started.Add(-time.Second))
+		if err != nil {
+			return false
+		}
+		if corroboratesContext(recs, codeContextExceeded) {
+			return true
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return false
+		}
+		time.Sleep(pollInterval)
+	}
+}
+
+// corroboratesContext: a 400 record with one of codes, later than every answered call of the run.
+func corroboratesContext(recs []GatewayRecord, codes ...string) bool {
 	lastOK, rejected := -1, -1
 	for i, x := range recs {
 		if x.Status == 200 {
 			lastOK = i
 		}
-		if x.Status == 400 && x.ErrorCode == "upstream_rejected" {
+		if x.Status == 400 && slices.Contains(codes, x.ErrorCode) {
 			rejected = i
 		}
 	}

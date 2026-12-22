@@ -196,7 +196,7 @@ fires once per answered model call with that call's usage:
 The `end` record comes from typed signals only (the HTTP status and the gateway's error code of a
 failed request, the runtime's own exit reason), never from text the model may have written:
 `TurnCap` from the runtime's turn-cap exit, `ContextExceeded` from the gateway's
-`400 upstream_rejected`, `budget_exhausted` from its `403 run_budget_exhausted`,
+`400 context_length_exceeded` (or `upstream_rejected`), `budget_exhausted` from its `403 run_budget_exhausted`,
 `ConcurrencyLimited` (exit 75) from its `429 concurrency_limited`, and `BackendFault` (exit 69)
 when a model call got no HTTP answer at all. A `signal` record `backend_absent` is written when
 the gateway answered `upstream_unavailable`.

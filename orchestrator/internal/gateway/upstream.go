@@ -152,6 +152,9 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, cl *call, d *De
 		return res
 	case st >= 400:
 		e := upstreamRejected(st, uerr.identifiers())
+		if st == http.StatusBadRequest && uerr.contextExceeded() {
+			e = contextExceeded(uerr.identifiers())
+		}
 		excerpt := uerr.excerpt(s.secrets.upstreamKey(d))
 		s.log.Warn("upstream rejected the request", "request_id", cl.id, "deployment", d.ID,
 			"upstream_status", st, "upstream_error", excerpt)
