@@ -15,8 +15,8 @@ from homelabnext.decide.cli import main
 NOW = datetime(2030, 1, 10, 12, tzinfo=UTC)
 
 
-def rec(hours_ago, key="gate-a", status=200, call_type="decision", now=NOW):
-    ts = (now - timedelta(hours=hours_ago)).isoformat().replace("+00:00", "Z")
+def rec(hours_ago, key="gate-a", status=200, call_type="decision"):
+    ts = (NOW - timedelta(hours=hours_ago)).isoformat().replace("+00:00", "Z")
     return json.dumps({"ts": ts, "key": key, "status": status, "call_type": call_type})
 
 
@@ -80,13 +80,12 @@ def test_agreement_sums_one_gates_records_inside_the_days():
     ],
 )
 def test_the_agreement_command_judges_the_level(tmp_path, capsys, records, code, says):
-    now = datetime.now(UTC)
     path = tmp_path / "report.jsonl"
     path.write_text(
         "".join(
             json.dumps(
                 {
-                    "at": (now - timedelta(days=d)).isoformat(),
+                    "at": (NOW - timedelta(days=d)).isoformat(),
                     "gate": "gate-a",
                     "asked": a,
                     "agreed": g,
@@ -96,21 +95,20 @@ def test_the_agreement_command_judges_the_level(tmp_path, capsys, records, code,
             for d, a, g in records
         )
     )
-    assert main(["audit", "agreement", "--report", str(path), "--gate", "gate-a"]) == code
+    assert main(["audit", "agreement", "--report", str(path), "--gate", "gate-a"], now=NOW) == code
     assert says in capsys.readouterr().out
 
 
 def test_the_silent_command_and_its_exit_codes(tmp_path, capsys):
-    now = datetime.now(UTC)
     log = tmp_path / "usage.jsonl"
-    log.write_text("\n".join([rec(200, now=now), rec(1, now=now), rec(50, "gate-b", now=now)]))
+    log.write_text("\n".join([rec(200), rec(1), rec(50, "gate-b")]))
     base = ["audit", "silent", "--usage", str(log), "--gate", "gate-a"]
-    assert main(base) == 0
-    assert main([*base, "--gate", "gate-b:72"]) == 0
-    assert main([*base, "--gate", "gate-b"]) == 1
+    assert main(base, now=NOW) == 0
+    assert main([*base, "--gate", "gate-b:72"], now=NOW) == 0
+    assert main([*base, "--gate", "gate-b"], now=NOW) == 1
     assert "silent: gate-b answered nothing in 24 h" in capsys.readouterr().out
-    assert main([*base, "--gate", "gate-b:900"]) == 0  # answered inside the long window
-    assert main([*base, "--gate", "gate-c:900"]) == 100
-    assert main(["audit", "silent", "--usage", str(tmp_path / "no"), "--gate", "g"]) == 100
+    assert main([*base, "--gate", "gate-b:900"], now=NOW) == 0  # answered inside the long window
+    assert main([*base, "--gate", "gate-c:900"], now=NOW) == 100
+    assert main(["audit", "silent", "--usage", str(tmp_path / "no"), "--gate", "g"], now=NOW) == 100
     assert main(["audit", "silent", "--gate", "g"]) == 2
     assert main([*base, "--gate", "g:soon"]) == 2

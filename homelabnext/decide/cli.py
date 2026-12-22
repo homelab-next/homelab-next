@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .evalset import EXAMPLES, demo_cascade, generate_gold_set
@@ -17,7 +18,7 @@ from .impact_scan import ImpactScanner
 from .replay import gate, replay
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], now: datetime | None = None) -> int:
     ap = argparse.ArgumentParser(prog="hnx decide", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     ev = sub.add_parser("eval", help="replay the synthetic gold set through the demo cascade")
@@ -87,7 +88,7 @@ def main(argv: list[str]) -> int:
     au.add_argument("--days", type=float, default=7.0, help="agreement: the records summed")
     args = ap.parse_args(argv)
     if args.cmd == "audit":
-        return _audit(args)
+        return _audit(args, now)
     if args.cmd == "questions":
         return _questions(args)
     if args.cmd == "safety":
@@ -106,10 +107,8 @@ def main(argv: list[str]) -> int:
     return 0 if g.passed else 1
 
 
-def _audit(args: argparse.Namespace) -> int:
+def _audit(args: argparse.Namespace, now: datetime | None) -> int:
     """Counts and gate names only: the first lines say what failed (a page shows the first ones)."""
-    from datetime import UTC, datetime
-
     from .audit import CANNOT_MEASURE, agreement, silent_gates
 
     path = args.usage if args.action == "silent" else args.report
@@ -117,7 +116,7 @@ def _audit(args: argparse.Namespace) -> int:
         flag = "--usage" if args.action == "silent" else "--report"
         print(f"decide audit: {args.action} needs {flag}", file=sys.stderr)
         return 2
-    now = datetime.now(UTC)
+    now = now or datetime.now(UTC)
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             if args.action == "silent":
