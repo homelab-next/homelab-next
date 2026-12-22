@@ -9,6 +9,11 @@ that cannot be read is a refusal too. Usage errors exit 2 (argparse).
 record line (to ``--record-file``, else stderr) and only then starts the client with the same
 bytes on its stdin; the client's output and exit code are passed through. A refusal, an argument
 shape the guard does not allow, or a fault in the check exits 3 and the client is never started.
+
+``observe [options]``: for a caller that starts its own cloud client. Reads the prompt on stdin,
+checks it in observe mode whatever the settings say, writes one record line (to ``--record-file``,
+else stderr) and exits 0. It never refuses and never starts anything. Exit 4: the record line could
+not be written to ``--record-file`` (it went to stderr).
 """
 
 from __future__ import annotations
@@ -40,12 +45,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     ex.add_argument("--provider", default="", help="destination provider")
     ex.add_argument("--record-file", default=None, help="append the record line here (else stderr)")
     ex.add_argument("--release-id", default=None, help="release id when one was used")
+    ob = sub.add_parser(
+        "observe", help="check the prompt on stdin in observe mode, write one record, never refuse"
+    )
+    ob.add_argument("--settings", help="JSON settings file (its mode is ignored: always observe)")
+    ob.add_argument("--caller", default="", help="module and job making the call")
+    ob.add_argument("--provider", default="", help="destination provider")
+    ob.add_argument("--model", default="", help="destination model name")
+    ob.add_argument("--record-file", default=None, help="append the record line here (else stderr)")
+    ob.add_argument("--release-id", default=None, help="release id when one was used")
     ex.add_argument("client", help="the real client's path (after --)")
     ex.add_argument("client_args", nargs=argparse.REMAINDER, help="its arguments")
     args = ap.parse_args(list(argv) if argv is not None else None)
 
     if args.cmd == "exec":
         return _exec(args)
+    if args.cmd == "observe":
+        return _observe(args)
     try:
         settings = pe.Settings.load(args.settings) if args.settings else pe.Settings()
         verdict = pe.check(sys.stdin.buffer.read(), settings)
@@ -59,6 +75,35 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     print(json.dumps(record, sort_keys=True))
     return EXIT_REFUSED if verdict.refused else 0
+
+
+EXIT_NOT_RECORDED = 4
+
+
+def _observe(args: argparse.Namespace) -> int:
+    try:
+        prompt = sys.stdin.buffer.read()
+    except Exception:  # nothing was read: say so in a record, never "clean"
+        prompt = b""
+        settings = None
+    else:
+        try:
+            settings = pe.Settings.load(args.settings) if args.settings else pe.Settings()
+        except Exception:
+            settings = None
+    try:
+        _verdict, written = pe.observe(
+            prompt,
+            settings,
+            caller=args.caller,
+            provider=args.provider,
+            model=args.model,
+            release_id=args.release_id,
+            record_file=args.record_file,
+        )
+    except Exception:  # nothing was recorded: say so with the exit code, never a traceback
+        return EXIT_NOT_RECORDED
+    return 0 if written else EXIT_NOT_RECORDED
 
 
 def _exec(args: argparse.Namespace) -> int:
