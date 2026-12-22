@@ -12,7 +12,7 @@ import ipaddress
 import re
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 from .model import Indicator, RetroError, Skipped
 
@@ -24,6 +24,33 @@ _HEX = {32: "md5", 40: "sha1"}
 _LABEL = re.compile(r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\Z")
 _TLD = re.compile(r"(?:[a-z]{2,24}|xn--[a-z0-9-]{1,59})\Z")
 _NO_HASH_TYPE = "the lake does not store {kind} hashes; only sha256 can match"
+_RESOLVER = "a big public resolver"
+#: resolvers that half the Internet asks; a feed that lists one would match every host that does
+PUBLIC_RESOLVERS = frozenset(
+    ipaddress.ip_address(a)
+    for a in (
+        "1.1.1.1",  # scrub-allow: a public resolver's own address
+        "1.0.0.1",  # scrub-allow: a public resolver's own address
+        "8.8.8.8",  # scrub-allow: a public resolver's own address
+        "8.8.4.4",  # scrub-allow: a public resolver's own address
+        "9.9.9.9",  # scrub-allow: a public resolver's own address
+        "149.112.112.112",  # scrub-allow: a public resolver's own address
+        "208.67.222.222",  # scrub-allow: a public resolver's own address
+        "208.67.220.220",  # scrub-allow: a public resolver's own address
+        "94.140.14.14",  # scrub-allow: a public resolver's own address
+        "94.140.15.15",  # scrub-allow: a public resolver's own address
+        "2606:4700:4700::1111",  # scrub-allow: a public resolver's own address
+        "2606:4700:4700::1001",  # scrub-allow: a public resolver's own address
+        "2001:4860:4860::8888",  # scrub-allow: a public resolver's own address
+        "2001:4860:4860::8844",  # scrub-allow: a public resolver's own address
+        "2620:fe::fe",  # scrub-allow: a public resolver's own address
+        "2620:fe::9",  # scrub-allow: a public resolver's own address
+    )
+)
+RESOLVER_NAMES = (
+    "dns.google", "cloudflare-dns.com", "one.one.one.one", "dns.quad9.net", "doh.opendns.com",
+    "dns.adguard-dns.com",
+)  # fmt: skip
 
 
 class Ignore:
@@ -71,6 +98,19 @@ def _public(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | None:
     return None
 
 
+def _canonical_url(parts: SplitResult) -> str:
+    """A URL as a request shows it: scheme and host in lower case, ``/`` for an empty path, no
+    fragment (it is never sent)."""
+    user, at, host = parts.netloc.rpartition("@")
+    return urlunsplit(
+        (parts.scheme.lower(), user + at + host.lower(), parts.path or "/", parts.query, "")
+    )
+
+
+def _resolver_name(name: str) -> bool:
+    return any(name == d or name.endswith("." + d) for d in RESOLVER_NAMES)
+
+
 def _domain(text: str) -> str | None:
     name = _fold_domain(text)
     if not name or len(name) > 253 or "." not in name:
@@ -113,7 +153,7 @@ def normalise(raw: str, ignore: Ignore | None = None, *, source: str = "") -> In
             why = "on the ignore list" if ignore.domain(_fold_domain(host)) else None
         if why:
             return Skipped(shown, f"URL host: {why}", "url")
-        return Indicator("url", text, source)
+        return Indicator("url", _canonical_url(parts), source)
     addr = _address(text)
     if addr is not None:
         why = _public(addr)
@@ -121,12 +161,16 @@ def normalise(raw: str, ignore: Ignore | None = None, *, source: str = "") -> In
             return Skipped(shown, why, "ip")
         if ignore.address(addr):
             return Skipped(shown, "on the ignore list", "ip")
+        if addr in PUBLIC_RESOLVERS:
+            return Skipped(shown, _RESOLVER, "ip")
         return Indicator("ip", addr.compressed.lower(), source)
     name = _domain(text)
     if name is None:
         return Skipped(shown, "not a domain, address, sha256 or URL")
     if ignore.domain(name):
         return Skipped(shown, "on the ignore list", "domain")
+    if _resolver_name(name):
+        return Skipped(shown, _RESOLVER, "domain")
     return Indicator("domain", name, source)
 
 

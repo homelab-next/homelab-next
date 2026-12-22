@@ -41,7 +41,7 @@ def go(s, eng, intel, clock=None):
 def four():
     return [
         ("domain", "a.example.com"), ("domain", "b.example.com"),
-        ("ip-dst", addr(8, 8, 8, 8)), ("ip-dst", addr(8, 8, 4, 4)),
+        ("ip-dst", addr(93, 184, 216, 34)), ("ip-dst", addr(93, 184, 216, 35)),
     ]  # fmt: skip
 
 

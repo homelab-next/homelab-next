@@ -27,10 +27,13 @@ from .sweep import (
     _params,
     _table,
     _time,
+    bare_url,
     fold_window,
+    match_key,
     new_window,
     plan_spans,
     sweep_sql,
+    url_column,
     window_sql,
 )
 
@@ -140,14 +143,15 @@ def summary_sql(
     if type(batch_size) is not int or batch_size < 1:
         raise RetroError("a batch holds at least one indicator")
     t = field_expr(d, ["time"])
-    col = field_expr(d, hunt.match)
+    col = url_column(d, hunt.match) if hunt.url else field_expr(d, hunt.match)
     ent = field_expr(d, hunt.entity)
     m = _fold(col) if hunt.fold else col
+    stored = bare_url("i.value") if hunt.url else "i.value"
     sql = (
         f"SELECT i.value AS value, count(DISTINCT coalesce({ent}, '')) AS entities, "
         f"count(*) AS events, min({t}) AS first_event, max({t}) AS last_event "
         f"FROM {_table(event_catalog, hunt.table, namespace)} e "
-        f"JOIN {_table(indicator_catalog, 'indicator', 'retro')} i ON {m} = i.value "
+        f"JOIN {_table(indicator_catalog, 'indicator', 'retro')} i ON {m} = {stored} "
         f"WHERE {t} >= :since AND {t} < :until "
         f"AND i.batch_id = :batch AND i.kind = :kind AND i.status = '{SEARCH}' "
         f"AND i.seen_at >= :seen_lo AND i.seen_at < :seen_hi "
@@ -273,20 +277,23 @@ def sweep_batch(
                         f"{hunt.table}.{'.'.join(hunt.match)} {since:%Y-%m-%d}..{until:%Y-%m-%d}: "
                         f"more than {limit} entity rows; not searched whole"
                     )
-                wanted = set(few[k : k + chunk_size])
+                wanted: dict[str, list[str]] = {}
+                for v in few[k : k + chunk_size]:  # an http and an https URL share one key
+                    wanted.setdefault(match_key(hunt, v), []).append(v)
                 for r in got:
                     value = str(r["value"]).rstrip(".") if hunt.fold else str(r["value"])
-                    if value not in wanted:  # never trust the engine to return only what was asked
-                        continue
                     ent = str(r.get("entity") or "") or UNKNOWN_ENTITY
                     first, last = _time(r["first_event"]), _time(r["last_event"])
-                    cur = found[(hkey, value)].by_entity.get(ent)
-                    if cur is None:
-                        found[(hkey, value)].by_entity[ent] = {
-                            "events": int(r["events"]), "first": first, "last": last,
-                        }  # fmt: skip
-                    else:
-                        _widen(cur, int(r["events"]), first, last)
+                    # never trust the engine to return only what was asked
+                    for v in wanted.get(value, ()):
+                        by_entity = found[(hkey, v)].by_entity
+                        cur = by_entity.get(ent)
+                        if cur is None:
+                            by_entity[ent] = {
+                                "events": int(r["events"]), "first": first, "last": last,
+                            }  # fmt: skip
+                        else:
+                            _widen(cur, int(r["events"]), first, last)
     out.statements = getattr(meter, "sent", 0) - sent_before
     for f in found.values():
         out.sightings.extend(_rows(f, batch, now=now, run_id=run_id, tables=tables, window=window,

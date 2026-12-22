@@ -105,7 +105,7 @@ def test_private_loopback_link_local_and_documentation_addresses_are_stored_neve
     tmp_path, raw, reason
 ):
     s, eng, intel = _setup(tmp_path)
-    intel.add("ip-src", 1, addr(8, 8, 8, 8))
+    intel.add("ip-src", 1, addr(93, 184, 216, 34))
     _go(s, eng, intel)
     intel.add("ip-src", 2, raw)
     out = _go(s, eng, intel)
@@ -207,8 +207,8 @@ def test_the_two_address_types_and_the_two_name_types_map_to_one_kind_each(tmp_p
     _go(s, eng, intel)
     intel.add("domain", 2, "a.example.com")
     intel.add("hostname", 2, "b.example.com")
-    intel.add("ip-src", 2, addr(8, 8, 8, 8))
-    intel.add("ip-dst", 2, addr(8, 8, 4, 4))
+    intel.add("ip-src", 2, addr(93, 184, 216, 34))
+    intel.add("ip-dst", 2, addr(93, 184, 216, 35))
     intel.add("sha256", 2, SHA)
     intel.add("url", 2, "https://c.example.com/p")
     _go(s, eng, intel)
@@ -223,9 +223,9 @@ def test_a_value_that_disagrees_with_its_type_is_not_searched_under_either(tmp_p
     s, eng, intel = _setup(tmp_path)
     intel.add("domain", 1, "old.example.com")
     _go(s, eng, intel)
-    intel.add("domain", 2, addr(8, 8, 8, 8))
+    intel.add("domain", 2, addr(93, 184, 216, 34))
     _go(s, eng, intel)
-    row = _rows(eng)[addr(8, 8, 8, 8)]
+    row = _rows(eng)[addr(93, 184, 216, 34)]
     assert row["status"] == "never_searched" and "type says domain" in row["reason"]
 
 
