@@ -179,15 +179,22 @@ lanes:
 * **Serialised.** Writers are serialised in the server and a record number is taken with
   `O_EXCL`, so of several writers with one revision exactly one wins.
 
-* **Append.** `append_state_file(path, body, expected_revision, stamp_fields?)` is for a file too
-  large to resend: the same lanes, fence and compare-and-swap, but `body` is only the new text. The
-  server adds it after the current content (one blank line between) and can set up to 5
-  front-matter keys named in `stamp_fields` to the current UTC time. Only an empty value, a date or a
-  time is replaced; anything else, or a file without front matter, is refused. The result is at most
-  512 KiB, and whatever applies state records must accept a record of that size (4 MiB covers the
-  JSON escaping).
+* **Append.** `append_state_file(path, body, expected_revision, stamp_fields?, read_until?,
+  rows_left?)` is for a file too large to resend: the same lanes, fence and compare-and-swap, but
+  `body` is only the new text. The server adds it after the current content (one blank line
+  between). Only an empty value, a date or a time is replaced by a stamp; anything else, or a file
+  without front matter, is refused. The result is at most 512 KiB, and whatever applies state
+  records must accept a record of that size (4 MiB covers the JSON escaping).
   `state_files: append` instead of `true` gives a lane `append_state_file` alone, so it can never
   replace a file with a shorter one.
+* **Review stamps.** `stamp_fields` (up to 5 front-matter keys) says "read up to here", so whoever
+  reads newer rows next time starts there. The server therefore never stamps the time of the call:
+  it needs `read_until` (a time with `Z` or an offset, not in the future) and `rows_left` (matching
+  rows after it that were not read), sets the keys to `read_until` and ends the appended text with a
+  line that says both. It refuses, writing nothing: "no activity" in the text while `rows_left` is
+  above 0, and a line that says unchanged, carried, no exposure or "on our inventory" without
+  "last checked YYYY-MM-DD" of a day before today (a line that cites `scope_check` is exempt). It cannot tell whether `rows_left` is true: the
+  lake server's `cut_off` answer (docs/mcp-lake.md) is where the caller learns it.
 * **Choosing among many files.** `list_vault_files` takes `fields` (up to 5 front-matter keys) and
   returns them per `.md` file of the page.
 

@@ -1,6 +1,6 @@
 ---
-summary: "The lake MCP server over HTTP with per-caller table allowlists: who a caller is, what each tool allows, and how query's table references are checked."
-summary_of: outline:sha256:f93584d81c33c4d2
+summary: "The lake MCP server over HTTP: per-caller table allowlists, what each tool allows, how query is checked, and how a cut-off answer is said."
+summary_of: outline:sha256:e5cc3faaa3b21a36
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The lake MCP server: per-caller table allowlists
@@ -63,3 +63,15 @@ unqualified name, so a CTE that reuses a table's name cannot reach it: a real ta
 
 The engine's own access rules (the reader account, a read-only catalog) remain the control; this
 decides which of the tables the account may read each caller may.
+
+## A cut-off answer
+
+`query` answers `truncated: true` when the server's `max_rows` cut the result, and also when the
+statement's own `LIMIT` (or `FETCH FIRST`) at its end was reached (`LIMIT 1`, the "is there one"
+probe, excepted). `cut_off.note` says it in words and how to read the rest: page by time, not by
+`OFFSET`. For a statement with an outer `ORDER BY` the server then runs one `count(*)` over the
+statement without its limit (at most 20 s) and gives `cut_off.total_rows`; a count that equals the
+rows returned means nothing was cut. Without `ORDER BY` there is no count (the engine may have
+stopped after a few files), and `total_rows` is null, as it is when the count fails. With an outer
+`GROUP BY` there is no count either (it would run the aggregate again); the note only says that
+there may be more groups.

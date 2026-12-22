@@ -160,7 +160,7 @@ def test_parameters_are_bound_by_the_engine_never_spliced(tmp_path):
 
 def test_a_missing_an_unused_or_an_unbindable_parameter_is_refused(tmp_path):
     reader = LakeReader(Engine(), _settings(tmp_path))
-    with pytest.raises(LakeError, match="not supplied"):
+    with pytest.raises(LakeError, match=r'not supplied: give them in params, \{"a": <value>\}'):
         reader.query("SELECT 1 WHERE 1 = :a")
     with pytest.raises(LakeError, match="not used"):
         reader.query("SELECT 1", {"a": 1})
@@ -463,3 +463,81 @@ def test_a_carriage_return_does_not_end_a_comment_for_the_gate_alone():
         select_only(bypass)
     # LF still ends it, and a comment holding the words is still harmless
     assert select_only("SELECT 1 --ALTER\n") == "SELECT 1 --ALTER"
+
+
+# ---------------------------------------------------------------- a statement's own LIMIT
+
+
+def _matching(total: int):
+    """An engine whose table holds ``total`` matching rows: a count says so, a LIMIT cuts."""
+
+    def answer(sql, args):
+        if "count(*) AS total_rows" in sql:
+            return [{"name": "total_rows"}], [{"total_rows": total}]
+        limit = int(sql.rsplit("LIMIT", 1)[1].split()[0]) if sql.split()[-2] == "LIMIT" else total
+        return [{"name": "n"}], [{"n": i} for i in range(min(limit, total))]
+
+    return answer
+
+
+@pytest.mark.parametrize(
+    "tail",
+    ["LIMIT 40", "limit 40;", "LIMIT 40 -- newest", "LIMIT :lim", "FETCH FIRST 40 ROWS ONLY"],
+)
+def test_a_reached_limit_of_the_statement_says_how_many_rows_are_left(tmp_path, tail):
+    def answer(sql, args):
+        if "count(*) AS total_rows" in sql:
+            return [{"name": "total_rows"}], [{"total_rows": 213}]
+        return [{"name": "n"}], [{"n": i} for i in range(40)]
+
+    engine = Engine(answer)
+    reader = LakeReader(engine, _settings(tmp_path))
+    params = {"a": 1, "lim": 40} if ":lim" in tail else {"a": 1}
+    out = reader.query(f"SELECT n FROM soc.t WHERE a = :a ORDER BY n {tail}", params)
+    assert out["truncated"] is True and out["cut_off"]["total_rows"] == 213
+    assert "40 rows returned of 213 that match; 173 were NOT read" in out["cut_off"]["note"]
+    assert "not by OFFSET" in out["cut_off"]["note"]
+    count, args = engine.sent[1]
+    assert "LIMIT" not in count.upper() and "FETCH" not in count.upper() and args == [1]
+
+
+def test_a_cut_off_answer_without_order_by_is_not_counted(tmp_path):
+    engine = Engine(_matching(100))
+    reader = LakeReader(engine, _settings(tmp_path))
+    # an ORDER BY inside parentheses sorts a part, not the result
+    out = reader.query("SELECT row_number() OVER (ORDER BY n) AS n FROM t LIMIT 10")
+    assert out["truncated"] is True and out["cut_off"]["total_rows"] is None
+    assert "no ORDER BY" in out["cut_off"]["note"] and len(engine.sent) == 1
+
+
+def test_a_complete_answer_and_a_probe_are_not_called_cut_off(tmp_path):
+    for total, sql in (
+        (3, "SELECT n FROM t ORDER BY n LIMIT 40"),  # fewer rows than the limit
+        (40, "SELECT n FROM t ORDER BY n LIMIT 40"),  # exactly the limit: the count says all
+        (100, "SELECT n FROM t LIMIT 1"),  # "is there one"
+        (3, "SELECT n FROM t WHERE x = 'LIMIT 3'"),
+    ):
+        reader = LakeReader(Engine(_matching(total)), _settings(tmp_path))
+        out = reader.query(sql)
+        assert out["truncated"] is False and "cut_off" not in out, sql
+
+
+def test_the_server_cap_says_the_same_and_a_failed_count_is_unknown(tmp_path):
+    def answer(sql, args):
+        if "count(*) AS total_rows" in sql:
+            raise LakeError("exceeded the time limit")
+        return [{"name": "n"}], [{"n": i} for i in range(20)]
+
+    reader = LakeReader(Engine(answer), _settings(tmp_path, max_rows=10))
+    out = reader.query("SELECT n FROM t ORDER BY n")
+    assert out["row_count"] == 10 and out["truncated"] is True
+    assert out["cut_off"]["total_rows"] is None
+    assert "total is unknown" in out["cut_off"]["note"]
+
+
+def test_a_grouped_top_n_is_not_counted_again(tmp_path):
+    engine = Engine(_matching(100))
+    reader = LakeReader(engine, _settings(tmp_path))
+    out = reader.query("SELECT n, count(*) FROM t GROUP BY n ORDER BY 2 DESC LIMIT 25")
+    assert out["truncated"] is True and out["cut_off"]["total_rows"] is None
+    assert "more groups" in out["cut_off"]["note"] and len(engine.sent) == 1
