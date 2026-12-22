@@ -1653,3 +1653,76 @@ def test_a_failed_post_around_a_mute_loses_no_page_and_no_resolved(
         metrics.alerts, notify.post = [], 200
         run(script)
         assert rings()[-1].startswith("RESOLVED GpuLost")
+
+
+def probe(service):
+    """A probe alert as the rule has it: the URL as instance, a service label, no host."""
+    return labelled(
+        "ProbeDown", instance=f"https://{service}.example:9392/", service=service, via="service"
+    )
+
+
+def test_a_service_is_muted_by_its_service_label(tmp_path, env, servers):
+    metrics, notify = servers(alerts=[probe("scanner"), probe("scanner-two")]), servers()
+    script = env(metrics, notify)
+    write_mutes(tmp_path, entry("service:scanner"))
+    assert run(script).returncode == 0
+    (post,) = loud(notify)
+    assert "scanner-two.example" in post[3] and "//scanner.example" not in post[3]
+    (announcement,) = quiet(notify)
+    assert "PLANNED WORK ProbeDown" in announcement[3]
+
+
+@pytest.mark.parametrize(
+    "target,labels",
+    [
+        ("scanner", {"service": "scanner"}),  # a service is named with the prefix only
+        ("service:scanner", {"instance": "service:scanner"}),  # and the prefix means the label only
+        ("service:scanner", {"host": "scanner", "instance": "scanner:9100"}),
+    ],
+)
+def test_a_service_target_and_a_host_target_do_not_cross(tmp_path, env, servers, target, labels):
+    metrics, notify = servers(alerts=[labelled("TargetDown", **labels)]), servers()
+    script = env(metrics, notify)
+    write_mutes(tmp_path, entry(target))
+    assert run(script).returncode == 0
+    assert len(loud(notify)) == 1 and quiet(notify) == []
+
+
+@pytest.mark.parametrize("service", ["siem-dashboard", "network-sensor", "alert-webhook"])
+def test_a_security_service_stays_loud(tmp_path, env, servers, service):
+    metrics, notify = servers(alerts=[probe(service)]), servers()
+    script = env(metrics, notify)
+    r = run(script, "--mute", f"service:{service}", "--minutes", "5", "--reason", "r", "--who", "w")
+    assert r.returncode == 0 and "still page" in r.stderr
+    assert run(script).returncode == 0
+    assert len(loud(notify)) == 1 and quiet(notify) == []
+
+
+def test_one_call_mutes_and_unmutes_a_host_and_its_service(tmp_path, env, servers):
+    metrics = servers(alerts=[on_host("TargetDown"), probe("scanner")])
+    notify = servers()
+    script = env(metrics, notify)
+    targets = ["host-a.example", "service:scanner"]
+    r = run(script, "--mute", *targets, "--minutes", "5", "--reason", "r", "--who", "w")
+    assert r.returncode == 0, r.stderr
+    written = json.loads((tmp_path / "state" / "mutes.json").read_text())["mutes"]
+    assert [e["target"] for e in written] == targets
+    run(script)
+    run(script)
+    assert loud(notify) == [] and len(quiet(notify)) == 1
+    r = run(script, "--unmute", *targets)
+    assert r.returncode == 0 and r.stdout.count("unmuted ") == 2
+    run(script)
+    (post,) = loud(notify)
+    assert "TargetDown" in post[3] and "ProbeDown" in post[3]
+
+
+@pytest.mark.parametrize(
+    "bad", ["*", "", "service:", "service:*", "service:a,b", "service:a.*", "service:9100", "a,b"]
+)
+def test_one_refused_target_refuses_the_whole_call(tmp_path, env, servers, bad):
+    script = env(servers(alerts=[]), servers())
+    r = run(script, "--mute", "host-a", bad, "--minutes", "5", "--reason", "r", "--who", "w")
+    assert r.returncode == 1 and "refused" in r.stderr
+    assert not (tmp_path / "state" / "mutes.json").exists()

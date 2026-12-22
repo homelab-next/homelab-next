@@ -28,8 +28,8 @@ A route with `hold` keeps them out of its own post too; every other route, every
 events see each alert at once.  Every doubt posts at once (an entry that does not compile, a hold
 state that cannot be read or written, a clock that stepped).
 
-Muted alerts (planned work): an entry of the mute file (`--mute`) names one host or instance, a
-reason, who, and an end at most MUTE_MAX ahead.  While it runs, a matching alert is recorded and
+Muted alerts (planned work): an entry of the mute file (`--mute`) names one host, instance or
+service, a reason, who, and an end at most MUTE_MAX ahead.  While it runs, a matching alert is recorded and
 announced once at minimum priority, and nothing else posts it: not the alert topic, no route, no
 webhook, no event.  After the end it is posted as new if it still fires.  The Watchdog and the
 security alerts (`is_security`) are never muted, the heartbeat is untouched, and a mute file that
@@ -124,8 +124,10 @@ MUTE_MAX = 3600  # seconds: no mute is longer, and none is written further ahead
 MUTE_SLACK = 5  # seconds a mute's start may lie ahead of now
 MUTE_KEYS = {"target", "reason", "who", "since", "until"}
 MUTE_FILE_MAX = 65536  # bytes
-# one exact host or instance: no space and no pattern sign, so nothing can mean "everything"
+# one exact host or instance, or service:<name>: no space and no pattern sign, so nothing can mean "everything"
 MUTE_TARGET = re.compile(r"(?=.*[A-Za-z0-9])[A-Za-z0-9\[][A-Za-z0-9_.:/\[\]-]{0,199}")
+SERVICE_PREFIX = "service:"  # such a target is compared with the `service` label, and with nothing else
+MUTE_SERVICE = re.compile(r"(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
 # the security alerts, which no mute touches: the rules that watch the security monitoring (SIEM, log
 # delivery, network sensor), anything a rule marks as security, a host whose role is one of those, and
 # anything with a label value that names a part of that monitoring (a stopped SIEM guest may show only
@@ -398,6 +400,12 @@ def mute_time(text):
     return calendar.timegm(time.strptime(text, "%Y-%m-%dT%H:%M:%SZ"))
 
 
+def mute_target(target):
+    if not isinstance(target, str) or not MUTE_TARGET.fullmatch(target):
+        return False
+    return not target.startswith(SERVICE_PREFIX) or bool(MUTE_SERVICE.fullmatch(target[len(SERVICE_PREFIX):]))
+
+
 def mute_line(text, limit):
     if not isinstance(text, str) or not text.strip() or len(text) > limit or not text.isprintable():
         raise ValueError(f"a reason or a name is empty, over {limit} characters or not printable")
@@ -408,8 +416,8 @@ def check_mute(entry, now):
     """The entry's end as epoch seconds; ValueError on anything that is not a valid mute."""
     if not isinstance(entry, dict) or set(entry) != MUTE_KEYS:
         raise ValueError(f"an entry does not have exactly the keys {', '.join(sorted(MUTE_KEYS))}")
-    if not isinstance(entry["target"], str) or not MUTE_TARGET.fullmatch(entry["target"]):
-        raise ValueError("a target is not one host or instance (empty, \"*\" and patterns are refused)")
+    if not mute_target(entry["target"]):
+        raise ValueError("a target is not one host, instance or service:<name> (empty, \"*\" and patterns are refused)")
     mute_line(entry["reason"], 200)
     mute_line(entry["who"], 64)
     since, until = mute_time(entry["since"]), mute_time(entry["until"])
@@ -450,9 +458,13 @@ def is_security(labels):
 
 
 def mute_names(labels):
-    """What a mute's target may name: the host label, the instance, the instance without its port."""
+    """What a mute's target may name: the host label, the instance, the instance without its port, and
+    service:<the service label>."""
     instance = labels.get("instance", "")
-    return {labels.get("host", ""), instance, re.sub(r":[0-9]{1,5}\Z", "", instance)} - {""}
+    names = {labels.get("host", ""), instance, re.sub(r":[0-9]{1,5}\Z", "", instance)}
+    names = {name for name in names if name and not name.startswith(SERVICE_PREFIX)}
+    service = labels.get("service", "")
+    return names | ({SERVICE_PREFIX + service} if service else set())
 
 
 def muted_alerts(labelled, now):
@@ -546,14 +558,14 @@ def write_mute_gauge(count, ok):
 
 
 def mute_command(argv):
-    """`--mute TARGET --minutes N --reason TEXT --who NAME`, `--unmute TARGET`, `--mutes`.  Exit 0, or
-    1 with why when it is refused (nothing is written then)."""
+    """`--mute TARGET... --minutes N --reason TEXT --who NAME`, `--unmute TARGET...`, `--mutes`.  Exit
+    0, or 1 with why when it is refused (nothing is written then, for any of the targets)."""
     now = int(time.time())
 
     def stamp(epoch):
         return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
 
-    usage = "usage: --mute TARGET --minutes N --reason TEXT --who NAME | --unmute TARGET | --mutes"
+    usage = "usage: --mute TARGET... --minutes N --reason TEXT --who NAME | --unmute TARGET... | --mutes"
     try:
         if argv == ["--mutes"]:
             for e in read_mutes(now):
@@ -561,21 +573,24 @@ def mute_command(argv):
             for key, r in sorted(load_planned().items()):
                 print(f"  muted now: {r.get('summary', key)}")
             return 0
-        verb, target, rest = argv[0], argv[1] if len(argv) > 1 else "", argv[2:]
+        verb = argv[0]
+        end = next((i for i in range(1, len(argv)) if argv[i].startswith("--")), len(argv))
+        targets, rest = list(dict.fromkeys(argv[1:end])), argv[end:]
         options = {rest[i]: rest[i + 1] for i in range(0, len(rest) - 1, 2)}
         wanted = {"--minutes", "--reason", "--who"} if verb == "--mute" else set()
         if verb not in ("--mute", "--unmute") or set(options) != wanted or len(rest) != 2 * len(wanted):
             raise ValueError(usage)
-        if not MUTE_TARGET.fullmatch(target):
-            raise ValueError("the target must be one host or instance (empty, \"*\" and patterns are refused)")
+        if not targets or not all(mute_target(t) for t in targets):
+            raise ValueError("each target must be one host, instance or service:<name> (empty, \"*\" and patterns are refused)")
         new = []
         if verb == "--mute":
             minutes = options["--minutes"]
             if not re.fullmatch(r"[1-9][0-9]{0,3}", minutes) or int(minutes) * 60 > MUTE_MAX:
                 raise ValueError(f"--minutes is 1 to {MUTE_MAX // 60}: every mute has an end")
             new = [{"target": target, "reason": options["--reason"], "who": options["--who"],
-                    "since": stamp(now), "until": stamp(now + int(minutes) * 60)}]
-            check_mute(new[0], now)
+                    "since": stamp(now), "until": stamp(now + int(minutes) * 60)} for target in targets]
+            for entry in new:
+                check_mute(entry, now)
         os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
         with open(MUTES + ".lock", "a", encoding="utf-8") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -585,18 +600,18 @@ def mute_command(argv):
                 print(f"the mute file was broken ({clean(exc)}); kept as {MUTES}.broken", file=sys.stderr)
                 os.replace(MUTES, MUTES + ".broken")
                 entries = []
-            rest = [e for e in entries if e["target"] != target]
-            found = len(rest) != len(entries)
-            write_private(MUTES, {"mutes": rest + new})
+            found = {e["target"] for e in entries}
+            write_private(MUTES, {"mutes": [e for e in entries if e["target"] not in targets] + new})
     except (OSError, ValueError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
-    if new:
-        print(f"muted {target} until {new[0]['until']} (from the forwarder's next run); security alerts and the Watchdog still page")
-        if SECURITY_PART.search(target):
-            print(f"note: {target} names security monitoring, so its alerts still page", file=sys.stderr)
-    else:
-        print(f"unmuted {target}" if found else f"no running mute for {target}")
+    for target in targets:
+        if new:
+            print(f"muted {target} until {new[0]['until']} (from the forwarder's next run); security alerts and the Watchdog still page")
+            if SECURITY_PART.search(target):
+                print(f"note: {target} names security monitoring, so its alerts still page", file=sys.stderr)
+        else:
+            print(f"unmuted {target}" if target in found else f"no running mute for {target}")
     return 0
 
 

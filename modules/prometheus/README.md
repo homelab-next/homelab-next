@@ -121,7 +121,7 @@ names a real host, address, VM id or secret value; those live only in the privat
   resolve (`prometheus_heartbeat_allow_unresolved: true` accepts that). A failing alert post skips
   that run's heartbeat on purpose (the notify path is broken, so the watch's silence is the signal); `prometheus_heartbeat_topic: ""`
   turns the heartbeat off, and with it any outside monitor.
-- **Muted alerts** ([below](#muted-alerts-planned-work)): one host or instance can be muted for up to an hour
+- **Muted alerts** ([below](#muted-alerts-planned-work)): a host, instance or service can be muted for up to an hour
   before planned work; security alerts and the `Watchdog` cannot.
 - **Alert routes** (`prometheus_alert_routes`, default `[]`; see "Alert routes" below): additive
   per-route topics, priorities and an optional content-free webhook, beside the one alert topic.
@@ -224,14 +224,14 @@ prometheus_alert_hold_textfile_dir: /var/lib/homelabnext-textfile  # optional, f
 
 ## Muted alerts (planned work)
 
-A planned stop should not page. A **mute** names one host or instance, a reason, who asked, and an end at most
+A planned stop should not page. A **mute** names one host, instance or service, a reason, who asked, and an end at most
 60 minutes ahead. Set it on the metrics guest before the stop:
 
 ```bash
-sudo /usr/local/libexec/homelabnext/prometheus-alert-notify --mute guest-a --minutes 30 \
+sudo /usr/local/libexec/homelabnext/prometheus-alert-notify --mute guest-a service:scanner --minutes 30 \
   --reason "planned stop" --who operator
 sudo /usr/local/libexec/homelabnext/prometheus-alert-notify --mutes               # what is muted
-sudo /usr/local/libexec/homelabnext/prometheus-alert-notify --unmute guest-a   # before the end
+sudo /usr/local/libexec/homelabnext/prometheus-alert-notify --unmute guest-a service:scanner   # before the end
 ```
 
 From the deploy seat, one line that the stop can be chained to (the remote shell splits the words again, so
@@ -239,13 +239,16 @@ quote a reason with spaces twice):
 
 ```bash
 ssh "ansible@$METRICS_GUEST" sudo -n /usr/local/libexec/homelabnext/prometheus-alert-notify \
-  --mute guest-a --minutes 30 --reason "'planned stop'" --who deploy-seat && ./stop-then.sh ...
+  --mute guest-a service:scanner --minutes 30 --reason "'planned stop'" --who deploy-seat && ./stop-then.sh ...
 ```
 
-- **The target** is compared exactly with an alert's `host` label, its `instance` label, or the instance
-  without its port. No patterns: empty, `*` and anything like `host-.*` are refused. An alert that names the
-  guest only in another label (a probe's `service`, the hypervisor's view of a guest) is not muted by the
-  guest's name; mute that alert's instance as well.
+- **A target** is one of two things, and one call takes several, each named (a planned stop needs the host and
+  the service that is probed there): a host or instance, compared exactly with an alert's `host` label, its
+  `instance` label or the instance without its port; or `service:<name>`, compared exactly with the `service`
+  label and with nothing else (a probe's `ProbeDown` names no machine, only its service). No patterns and no
+  lists: empty, `*`, `service:*` and anything like `host-.*` are refused, and one refused target refuses the
+  whole call. An alert that names the guest only in another label (the hypervisor's view of a guest) is not
+  muted by the guest's name.
 - **A muted alert is recorded and not paged.** It is listed in `<state dir>/planned-state.json` and by
   `--mutes`, announced once on the alert topic as `planned work on <lab>` at priority 1 (the minimum), and
   counted in later messages. No post, no alert route, no webhook and no alert event carries it. With
