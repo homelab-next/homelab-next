@@ -1,3 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Fixed, not settings: the rule groups the role knows (see defaults/main.yml).
-auditd_known_groups: [identity, privilege, sshd, modules, time]
+auditd_known_groups: [identity, privilege, sshd, modules, time, commands]
+# the key each group's rules carry, which health looks for: hnx-<group>, except where SIEM rules
+# already select on another name
+auditd_group_keys:
+  identity: hnx-identity
+  privilege: hnx-privilege
+  sshd: hnx-sshd
+  modules: hnx-modules
+  time: hnx-time
+  commands: privileged_exec

@@ -14,7 +14,7 @@
       check_mode: false  # read-only: it runs in --check too
     - name: Fail unless auditing is on and every chosen group is loaded
       vars:
-        auditd_missing: "{{ auditd_rule_groups | map('regex_replace', '^', 'hnx-') | reject('in', auditd_loaded.stdout | regex_findall('(?:-k |key=)(hnx-[a-z]+)')) | list }}"
+        auditd_missing: "{{ auditd_rule_groups | map('extract', auditd_group_keys) | reject('in', auditd_loaded.stdout | regex_findall('(?:-k |key=)([a-z_-]+)')) | list }}"
       ansible.builtin.assert:
         that:
           - auditd_status.stdout is search('(?m)^enabled [12]$')

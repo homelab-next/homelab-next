@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -3096,6 +3098,73 @@ def test_auditd_reloads_rules_augenrules_says_are_stale(first):
         == 0
     )
     assert calls(tmp_path)[-1] == "augenrules --load"
+
+
+def _first(tmp_path):
+    v = auditd_vars(tmp_path, auditd_rule_groups=["time", "commands"])
+    return {"role": "auditd", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_first)
+def test_auditd_commands_group_records_only_roots_commands_in_login_sessions(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    execs = [
+        line
+        for line in (tmp_path / "50-homelabnext.rules").read_text().splitlines()
+        if "execve" in line and not line.startswith("#")
+    ]
+    # one rule, and never the login user's own programs
+    assert execs == [
+        "-a always,exit -F arch=b64 -S execve -F euid=0 -F auid>=1000 -F auid!=-1 -k privileged_exec"
+    ]
+
+
+def test_auditd_command_lines_are_masked_in_the_row_but_not_in_the_raw_archive():
+    """What the `commands` group collects passes the log pipeline's mask before process_activity
+    stores it. The raw archive keeps the event unmasked: that is why the group is opt-in."""
+    args = ["tool", "--password", "synthetic-value-1", "--verbose"]
+    record = {"audit": {"exe": "/usr/bin/tool", "key": "privileged_exec",
+                        "execve": {f"a{i}": a for i, a in enumerate(args)}}}  # fmt: skip
+    probe = (
+        "import json, sys\n"
+        f"sys.path.insert(0, {str(ROOT / 'modules/vector/roles/vector/files')!r})\n"
+        "from datetime import UTC, datetime\n"
+        "from hnx_modules.vector import ocsf\n"
+        "data = json.load(sys.stdin)\n"
+        "event = {'timestamp': '2026-01-01T00:00:00.000+0000', 'data': data,\n"
+        "         'full_log': ' '.join(data['audit']['execve'].values())}\n"
+        "rows = ocsf.map_event(event, 'siem', 'agent-stream', datetime.now(UTC))\n"
+        "print(json.dumps(rows))\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", probe], input=json.dumps(record), capture_output=True, text=True
+    )
+    assert out.returncode == 0, out.stderr
+    rows = dict(json.loads(out.stdout))
+    masked = "tool --password [REDACTED] --verbose"
+    assert rows["process_activity"]["process_cmd_line"] == masked
+    assert "synthetic-value-1" in json.dumps(rows["raw_archive"])
+
+
+def _first(tmp_path):
+    base = "-w /etc/localtime -p wa -k hnx-time\n"
+    rule = "-a always,exit -F arch=b64 -S execve -F euid=0 -F auid>=1000 -F key=privileged_exec\n"
+    cases = [
+        {"auditd_auditctl_cli": fake(tmp_path / f"auditctl-{i}",
+                                     f"import sys\nprint('enabled 1\\n' if sys.argv[1] == '-s' else {loaded!r}, end='')\n")}
+        for i, loaded in enumerate([base + rule, base])
+    ]  # fmt: skip
+    v = auditd_vars(tmp_path, auditd_rule_groups=["time", "commands"])
+    return {"runner": run_cases, "role": "auditd", "tasks_from": "health", "base_vars": v,
+            "overrides": cases}  # fmt: skip
+
+
+@first_run(_first)
+def test_auditd_health_looks_for_the_commands_key(first):
+    results, _ = first
+    assert [not f for f, _ in results] == [True, False], results
+    assert "no rule is loaded for privileged_exec" in results[1][1]
 
 
 AUDIT_STATES = [
