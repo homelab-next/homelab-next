@@ -31,6 +31,20 @@ window only, and close it again; with it closed the relay refuses to reach anyth
 - The container runs as the image's non-root user with a read-only root, every capability dropped,
   no-new-privileges, a memory limit and rotated logs.
 
+## Protocols and known flaws
+
+The relay speaks HTTP only. ICP and HTCP are off (no port is set), no cache peer, helper,
+authentication or ICAP service is configured, and `ftp://` requests are refused by the
+plain-http rule, so Squid's FTP gateway is never used.
+
+The image tag names the series it started as, not the installed version: read the real one with
+`squid-gnutls -v` in the container, and compare it with the
+[project's advisories](https://github.com/squid-cache/squid/security/advisories) and
+[Ubuntu's tracker](https://ubuntu.com/security/cves?package=squid). The pinned build of
+2026-12-21 holds Ubuntu's `squid 7.7-0ubuntu0.26.04.2`, which has the fix for every advisory the
+project had published by 2026-12-22. The relay sends no version number, so a scanner that judges
+by version alone cannot tell which fixes are in.
+
 ## Settings
 
 | Setting | Default | Meaning |

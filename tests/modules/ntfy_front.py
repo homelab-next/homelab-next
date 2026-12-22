@@ -30,6 +30,7 @@ class DenyAllNtfy(FakeNtfy):
         token: str,
         admin: tuple[str, str],
         subscriber: tuple[str, str] | None = None,
+        next_token: str | None = None,
         **kw: Any,
     ):
         # the read-only account the module provisions: it signs in, reads, and may not publish
@@ -37,6 +38,7 @@ class DenyAllNtfy(FakeNtfy):
         self.subscriber_can_write = False
         self.subscriber_reads: list[str] = []
         self.token = token
+        self.next_token = next_token
         self.admin = admin
         self.refused = 0
         self.scratch = "hnxconf-"
@@ -51,7 +53,11 @@ class DenyAllNtfy(FakeNtfy):
                 auth = self.headers.get("Authorization") or ""
                 if not auth:
                     return None
-                return hmac.compare_digest(auth, "Bearer " + front.token)
+                return any(
+                    hmac.compare_digest(auth, "Bearer " + t)
+                    for t in (front.token, front.next_token)
+                    if t
+                )
 
             def _refuse(self, ok: bool | None) -> None:
                 front.refused += 1

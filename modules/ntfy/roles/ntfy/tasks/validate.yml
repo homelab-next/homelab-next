@@ -17,11 +17,15 @@
       - ntfy_admin_login_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
       - ntfy_admin_hash_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
       - ntfy_publisher_key_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
+      - ntfy_publisher_next_key_ref == '' or ntfy_publisher_next_key_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
       - ntfy_subscriber_login_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
       - ntfy_subscriber_hash_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
       - >-
         [ntfy_admin_login_ref, ntfy_admin_hash_ref, ntfy_publisher_key_ref,
          ntfy_subscriber_login_ref, ntfy_subscriber_hash_ref] | unique | length == 5
+      - >-
+        ntfy_publisher_next_key_ref not in [ntfy_admin_login_ref, ntfy_admin_hash_ref, ntfy_publisher_key_ref,
+        ntfy_subscriber_login_ref, ntfy_subscriber_hash_ref]
       - ntfy_subscriber_topics is sequence and ntfy_subscriber_topics is not string
       - ntfy_subscriber_topics | length > 0
       - ntfy_subscriber_topics | reject('string') | list | length == 0
@@ -45,7 +49,7 @@
     fail_msg: >-
       ntfy: a registry id, an image pinned by tag and digest, the guest's IPv4 address to publish
       on (not all interfaces), a port, a container uid and gid of 1000 or more, three
-      distinct account names ntfy accepts, five distinct secret: references, one or more
+      distinct account names ntfy accepts, five distinct secret: references (and a different one for a second token), one or more
       publisher and subscriber topic patterns ([-_*A-Za-z0-9], at most 64), no publisher pattern
       inside the scratch prefix, a public base URL that is empty or https://<name>, a scratch prefix
       without a wildcard, absolute canonical directories, a cache duration
