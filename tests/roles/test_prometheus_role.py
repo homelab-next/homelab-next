@@ -510,7 +510,7 @@ def _site_rules(tmp_path: Path, name="nightly.rules.yml", text=None) -> Path:
     f.parent.mkdir(exist_ok=True)
     f.write_text(
         text
-        or "groups:\n  - name: nightly\n    rules:\n      - alert: NightlyJobStale\n        expr: time() > 0\n"
+        or "groups:\n  - name: nightly\n    rules:\n      - alert: NightlyJobStale\n        expr: vector(time()) > 0\n"
     )
     return f
 
