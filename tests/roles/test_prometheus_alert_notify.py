@@ -892,7 +892,9 @@ def test_the_channel_test_posts_no_event(tmp_path, env, servers):
 
 def ago(seconds):
     """An activeAt as the metrics service writes it, `seconds` before now."""
-    at = time.gmtime(time.time() - seconds)
+    at = time.gmtime(
+        time.time() - seconds
+    )  # hermetic: allow the forwarder under test reads the real clock
     return time.strftime("%Y-%m-%dT%H:%M:%S", at) + ".123456789Z"
 
 
@@ -1102,7 +1104,10 @@ def test_a_clock_that_stepped_back_posts_at_once(tmp_path, env, servers, doc):
     )
     hold_state(tmp_path).parent.mkdir()
     if doc["at"] is not None:
-        doc = {**doc, "at": time.time() + doc["at"]}
+        doc = {
+            **doc,
+            "at": time.time() + doc["at"],
+        }  # hermetic: allow the forwarder under test reads the real clock
     hold_state(tmp_path).write_text(json.dumps(doc))
     assert run(script).returncode == 0
     assert len(bodies(notify)) == (0 if doc["at"] is None else 1)
