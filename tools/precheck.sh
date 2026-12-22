@@ -35,6 +35,15 @@ set -uo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo" || exit 2
 PY=${PY:-python3}
+# The invariants' observables call bare `python3`: it has to be the interpreter the gates run with (a
+# push hook passes a venv's PY from a shell where that venv is not active), so put its directory
+# first on PATH. Only when `python3` is not already that one: a system directory moved to the front
+# would shadow the caller's own tools.
+pydir=$(dirname "$(command -v "$PY")")
+pydir=$(cd "$pydir" 2>/dev/null && pwd) || pydir=
+if [ -n "$pydir" ] && [ -x "$pydir/python3" ] && [ "$(command -v python3)" != "$pydir/python3" ]; then
+  export PATH="$pydir:$PATH"
+fi
 jobs=${PRECHECK_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 
 # CI's jobs together run all of precheck-run (tests/gates/test_precheck_parts.py)
