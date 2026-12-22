@@ -22,12 +22,14 @@ quote as backslash-quote), so on those fields a literal backslash compiles to ``
 of n > 1, as in a UNC path, to ``\\\\{2n}``) and a quote to ``\\\\?"``, in every modifier and in
 exclusions. Other fields compile as written.
 
-The engine's XML reader decodes no entity: ``&gt;`` in a pattern is matched as those four
-characters, and an atomic group written ``(?&gt;`` makes analysisd refuse the whole bundle. So a
-pattern is written as it is read: ``>`` stays, ``<`` and ``&`` are ``\\x3c`` and ``\\x26``, and
-what needs a written ``<`` (a lookbehind, a ``<name>`` group) is not expressible. Every written
-pattern is compiled with the host's libpcre2 where it has one, so what the engine's regex library
-would refuse is refused here.
+The engine's XML reader decodes no entity, in a rule or in a Windows event: an atomic group
+written ``(?&gt;`` makes analysisd refuse the whole bundle, and the event channel hands a rule
+the event's own escapes (``&gt;``) where JSON and text sources carry the character. So a literal
+``<``, ``>`` or ``&`` compiles to a group that takes both (``(?:\\x3c|\\x26lt;)``), with no ``<`` or
+``&`` written in the rule; one inside a character class, and what needs a written ``<`` (a
+lookbehind, a ``<name>`` group), is not expressible. Every written pattern is compiled with the
+host's libpcre2 where it has one, so what the engine's regex library would refuse is refused
+here.
 
 Case-insensitivity is a scoped group, ``(?i:...)``, never a bare ``(?i)``: an alternation of
 bare-flag patterns is refused by Python's ``re`` and only works in PCRE2 by its looser rule.
@@ -180,14 +182,21 @@ def _pcre2_error(pattern: str) -> str | None:
     return f"{message.value.decode()} at offset {offset.value}"
 
 
-#: one escape, an opening that needs a written ``<``, or one character
-_WRITTEN_TOKEN = re.compile(r"\\.|\(\?P?<|.", re.DOTALL)
-_WRITTEN = {
-    "<": r"\x3c",
-    r"\<": r"\x3c",
-    "&": r"\x26",
-    r"\&": r"\x26",
-    r"\>": ">",
+#: one character class, an opening that holds ``<`` or ``>``, one escape, or one character
+_WRITTEN_TOKEN = re.compile(
+    r"\[\^?\]?(?:\[:\w+:\]|\\.|[^\]\\])*\]|\(\?P?<|\(\?>|\\x(?:3c|3e|26)|\\.|.",
+    re.DOTALL | re.IGNORECASE,
+)
+_IN_CLASS = re.compile(r"\\x(?:3c|3e|26)|\\.|.", re.DOTALL | re.IGNORECASE)
+#: a literal that a Windows event holds as an entity and every other source as itself
+_BOTH_FORMS = {
+    spelling: form
+    for spellings, form in (
+        (("<", r"\<", r"\x3c"), r"(?:\x3c|\x26lt;)"),
+        ((">", r"\>", r"\x3e"), r"(?:\x3e|\x26gt;)"),
+        (("&", r"\&", r"\x26"), r"(?:\x26(?:amp;)?)"),
+    )
+    for spelling in spellings
 }
 
 
@@ -200,9 +209,14 @@ def _written(pattern: str) -> str:
                 f"a lookbehind or a <name> group needs '<', which the engine's XML reader cannot "
                 f"hold: {pattern!r}"
             )
-        out.append(_WRITTEN.get(token, token))
-    # XML text may not hold "]]>"; its ">" may have come from several tokens
-    text = "".join(out).replace("]]>", r"]]\x3e")
+        inside = token[1:-1] if len(token) > 1 and token.startswith("[") else ""
+        if any(t.lower() in _BOTH_FORMS for t in _IN_CLASS.findall(inside)):
+            raise UnsupportedConstruct(
+                f"a character class cannot hold '<', '>' or '&' (a Windows event stores them as "
+                f"entities); write an alternation: {pattern!r}"
+            )
+        out.append(_BOTH_FORMS.get(token.lower(), token))
+    text = "".join(out)
     error = _pcre2_error(text)
     if error:
         raise UnsupportedConstruct(f"PCRE2 refuses {text!r}: {error}")

@@ -141,9 +141,11 @@ def run_all(
 
 
 def stored_form(value):
-    """``value`` as the engine's Windows event decoder stores it: every backslash doubled and
-    every double quote escaped, in each string."""
+    """``value`` as the engine's Windows event decoder stores it: every backslash doubled, every
+    double quote escaped, and ``&``, ``<`` and ``>`` as the event's XML writes them, in each
+    string."""
     if isinstance(value, str):
+        value = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         return value.replace("\\", "\\\\").replace('"', '\\"')
     if isinstance(value, dict):
         return {k: stored_form(v) for k, v in value.items()}

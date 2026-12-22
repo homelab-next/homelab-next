@@ -1,7 +1,7 @@
 <!-- det:planted -->
 <rule id="900001" level="5">
   <if_group>hnx_generic</if_group>
-  <field name="win.eventdata.commandLine" type="pcre2">2>\x261 \x3c\x26x</field>
+  <field name="win.eventdata.commandLine" type="pcre2">2(?:\x3e|\x26gt;)(?:\x26(?:amp;)?)1 (?:\x3c|\x26lt;)(?:\x26(?:amp;)?)x</field>
   <description>planted</description>
   <mitre><id>T1059</id></mitre>
 </rule>
