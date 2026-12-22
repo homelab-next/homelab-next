@@ -214,6 +214,24 @@ def test_nothing_is_cached_the_client_is_not_forwarded_and_the_manager_is_denied
     assert not any(ln.startswith("http_port") and ln.split()[1] != "3128" for ln in lines)
 
 
+@pytest.mark.requires_tool("ansible-playbook")
+def test_only_http_is_served_no_icp_htcp_ftp_or_peer(tmp_path):
+    """Squid's advisories cluster in ICP, the FTP gateway and peer or helper features: none is on."""
+    assert _render(tmp_path, CLIENTS).returncode == 0
+    lines = _lines((tmp_path / "squid.conf").read_text())
+    # ICP and HTCP are off while their port is unset (Squid's default is 0): no listener directive
+    # but http_port, and no other file is read that could add one
+    first = [ln.split()[0] for ln in lines]
+    assert [d for d in first if d.endswith("_port")] == ["http_port"]
+    off = ("cache_peer", "include", "auth_param", "external_acl_type", "icap_", "ecap_")
+    assert not [d for d in first if d.startswith(off) or d.endswith("_program")]
+    assert "pinger_enable off" in lines and "pinger_enable on" not in lines
+    # ftp:// (and anything else that is not plain http or a CONNECT) is refused before any allow
+    assert "acl update_relay_plain_http proto HTTP" in lines
+    deny = lines.index("http_access deny !update_relay_connect !update_relay_plain_http")
+    assert deny < min(i for i, ln in enumerate(lines) if ln.startswith("http_access allow"))
+
+
 # ----------------------------------------------------------------------------- refusals
 
 _BAD_DOMAINS = {
