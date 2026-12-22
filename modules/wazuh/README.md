@@ -280,6 +280,19 @@ read exports **none** of the three, never zeros. The monitoring module's `SiemAl
 the manager image's OS bundle: the product's own Python has no trust store, so without it every https delivery
 fails and is held.
 
+## Software inventory
+
+`wazuh_software_inventory_agents` (default none: off) names SIEM agents whose inventory is made usable outside
+the SIEM. A timer (`hnx-wazuh-software.timer`, hourly, role task `software.yml`) runs `hnx_wazuh_software.py`,
+which reads the manager's per-agent syscollector database read-only and writes `siem_software.prom` into
+`wazuh_textfile_dir`: `siem_software_info{agent,product,version}` (the operating system is one of the products),
+`siem_browser_extension_info{agent,browser,extension_id,name,version,enabled}` (the manager and the agent
+have to be 4.14 or newer for extensions), `siem_software_inventory_read_timestamp_seconds{agent}` and
+`siem_software_inventory_agent_seen_timestamp_seconds{agent}`. No user, profile or path column is read. Name
+only agents whose software list may be seen by everyone who can query the metrics. A failed read leaves the
+previous file in place, so a reader that needs current figures filters on the two timestamps.
+The defence graph can read these series ([lake](../../homelabnext/lake/README.md), `software_inventory`).
+
 ## Export and restore
 
 `export` writes `export/{manager-state.tar, index/<name>.jsonl, version.txt, listing.jsonl}` (key,

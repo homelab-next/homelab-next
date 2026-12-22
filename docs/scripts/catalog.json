@@ -2180,7 +2180,8 @@
         "timer:vulnerability_scanner/export",
         "timer:vulnerability_scanner/feeds",
         "timer:vulnerability_scanner/scan",
-        "timer:wazuh/hnx-wazuh-liveness"
+        "timer:wazuh/hnx-wazuh-liveness",
+        "timer:wazuh/hnx-wazuh-software"
       ]
     },
     {
@@ -3795,6 +3796,27 @@
       "purpose": "Load the site's native rule and decoder files into the SIEM manager, test them with the manager's own configuration test before it restarts, and put the previous set back when the test or the restart fails.",
       "status": "active",
       "trigger": [
+        "role:wazuh"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every named agent's inventory was written",
+        "1": "the manager could not be read, or a named agent is unknown or has no inventory (the others are written; nothing stale is kept)",
+        "2": "usage error or an unsafe output path"
+      },
+      "id": "wazuh-software-inventory",
+      "inputs": "--compose-file FILE --out FILE [--owner USER] --agent NAME [--agent NAME ...]; runs docker compose exec to read the manager's agent databases read-only",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-wazuh-software",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the metrics file (atomic rename, 0600); one line on stdout with counts",
+      "owner": "platform",
+      "path": "modules/wazuh/roles/wazuh/files/hnx_wazuh_software.py",
+      "purpose": "Write the software (product, version) and browser extensions (browser, id, name, version) of named SIEM agents as node-exporter textfile metrics, from the manager's own inventory, so \"is the installed version fixed\" and \"is this extension installed\" can be answered.",
+      "status": "active",
+      "trigger": [
+        "timer:wazuh/hnx-wazuh-software",
         "role:wazuh"
       ]
     },

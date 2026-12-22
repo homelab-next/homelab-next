@@ -8,6 +8,11 @@ group over the reply text, ``header`` a response header's name.  No credential i
 redirect is not followed, the reply is read up to a bound, and a probe that fails in any way
 yields no version: the build then falls back to the declared version and says so in
 ``version_source``.  The address comes from the site's inputs, never from this code.
+
+``software_inventory`` in the inputs adds rows instead of one version: ``{asset_id, item, url,
+product, version, key}``, where ``url`` answers a Prometheus instant query and ``product``,
+``version`` and ``key`` name series labels.  Each series is one installed thing of the asset
+(a program, a browser extension); the rows stand where the item's version-less row stood.
 """
 
 from __future__ import annotations
@@ -21,10 +26,20 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
-__all__ = ["check_probes", "extract", "run_probes"]
+__all__ = [
+    "check_inventory",
+    "check_probes",
+    "extract",
+    "inventory_rows",
+    "run_inventory",
+    "run_probes",
+]
 
 MAX_BYTES = 256 * 1024
 _VERSION = re.compile(r"[0-9][0-9A-Za-z.+_-]{0,63}\Z")
+# a package manager's version may carry an epoch or a tilde
+_PACKAGE_VERSION = re.compile(r"[0-9][0-9A-Za-z.+_~:-]{0,63}\Z")
+MAX_INVENTORY = 1000
 
 
 def check_probes(probes: Any) -> list[str]:
@@ -118,4 +133,97 @@ def run_probes(
             if not version:
                 failed.append(f"{key[1]}@{key[0]}: the reply carries no version")
         out[key] = {"version": version, "how": str(p.get("how") or "http"), "checked_at": now}
+    return out, failed
+
+
+def check_inventory(specs: Any, exposure: Any) -> list[str]:
+    """Every problem of the ``software_inventory`` entries: each extends a declared exposure row."""
+    if specs is None:
+        return []
+    if not isinstance(specs, Sequence) or isinstance(specs, str):
+        return ["software_inventory is a list"]
+    declared = {
+        (str(e.get("asset_id")), str(e.get("item") or e.get("product")))
+        for e in exposure or []
+        if isinstance(e, Mapping)
+    }
+    bad: list[str] = []
+    for i, p in enumerate(specs):
+        who = f"software_inventory[{i}]"
+        need = ("asset_id", "item", "url", "product", "version")
+        if not isinstance(p, Mapping) or not all(p.get(k) for k in need):
+            bad.append(f"{who}: {', '.join(need)} are required")
+            continue
+        if not str(p["url"]).startswith(("http://", "https://")):
+            bad.append(f"{who}: url is http(s)")
+        key = p.get("key", [])
+        if not isinstance(key, Sequence) or isinstance(key, str):
+            bad.append(f"{who}: key is a list of label names")
+        if (str(p["asset_id"]), str(p["item"])) not in declared:
+            bad.append(f"{who}: no exposure row for item {p['item']} on {p['asset_id']}")
+    return bad
+
+
+def _label(value: Any) -> str:
+    return "".join(c for c in str(value or "") if c.isprintable()).strip()[:160]
+
+
+def inventory_rows(spec: Mapping[str, Any], body: str) -> list[dict[str, str]]:
+    """``{name, product, version}`` per series of a Prometheus instant query reply; ``ValueError``
+    when the reply is not one.  A version that does not look like a version is left empty."""
+    doc = json.loads(body)
+    data = doc.get("data") if isinstance(doc, Mapping) else None
+    result = data.get("result") if isinstance(data, Mapping) else None
+    if doc.get("status") != "success" or not isinstance(result, list):
+        raise ValueError("not a query reply")
+    if len(result) > MAX_INVENTORY:
+        raise ValueError("more series than an inventory has")
+    keys = [str(k) for k in spec.get("key") or [spec["product"]]]
+    out: list[dict[str, str]] = []
+    for series in result:
+        labels = series.get("metric") if isinstance(series, Mapping) else None
+        if not isinstance(labels, Mapping):
+            raise ValueError("a series carries no labels")
+        product = _label(labels.get(spec["product"]))
+        name = "/".join(_label(labels.get(k)) for k in keys)
+        if not product or not name.strip("/"):
+            continue
+        # "7.1.0 (41345)": the build in brackets is not part of the version
+        version = (_label(labels.get(spec["version"])).split() or [""])[0].lstrip("vV")
+        out.append(
+            {
+                "name": name,
+                "product": product,
+                "version": version if _PACKAGE_VERSION.match(version) else "",
+            }
+        )
+    return out
+
+
+def run_inventory(
+    specs: Sequence[Mapping[str, Any]],
+    *,
+    now: datetime,
+    timeout: float = 5.0,
+    ca_file: str | None = None,
+    fetch: Callable[[str, float, str | None], tuple[str, Mapping[str, str]]] = _fetch,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The installed things every entry's query answers, and one line per entry that gave none
+    (its item keeps the declared row, so the graph says ``unknown``, never an empty inventory)."""
+    out: list[dict[str, Any]] = []
+    failed: list[str] = []
+    for p in specs:
+        who = f"inventory {p['item']}@{p['asset_id']}"
+        try:
+            body, _headers = fetch(str(p["url"]), timeout, ca_file)
+            rows = inventory_rows(p, body)
+        except (OSError, ValueError, urllib.error.URLError) as exc:
+            failed.append(f"{who}: {type(exc).__name__}")
+            continue
+        if not rows:
+            failed.append(f"{who}: the query answers no series")
+        for r in rows:
+            out.append(
+                {**r, "asset_id": str(p["asset_id"]), "item": str(p["item"]), "checked_at": now}
+            )
     return out, failed

@@ -198,6 +198,13 @@ What it does not hide:
   credential, bounded reply). A probed version wins and is `live:http`; a difference from the
   declared one is printed as `version drift:` and kept in the build row. No probe, or one that did
   not answer: the declared version, `declared`; neither: `unknown`.
+* **A machine people use has many versions.** `software_inventory` in the inputs
+  (`{asset_id, item, url, product, version, key}`) reads a Prometheus instant query, for example the
+  SIEM's `siem_software_info` or `siem_browser_extension_info` ([wazuh](../../modules/wazuh/README.md)),
+  and writes one `exposure` row per series under the named item (`version_source` `live:inventory`),
+  so the planner's note lists what is installed. The declared row of that item goes when it had no
+  version. A query that fails or answers nothing adds a note and leaves the item `unknown`. Filter the
+  query on the read and agent-seen timestamps so that old figures are not shown as current.
 * **A network sensor observes every asset** (`scope: network`). Which networks it really mirrors
   is not modelled yet.
 

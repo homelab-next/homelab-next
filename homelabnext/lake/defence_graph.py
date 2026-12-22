@@ -167,8 +167,62 @@ def inputs_digest(doc: Mapping[str, Any]) -> str:
 
 
 # ----------------------------------------------------------------------------- exposure
+def _inventory_rows(
+    rows: Sequence[Mapping[str, Any]], installed: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """``installed`` (``{asset_id, item, name, product, version, checked_at}``) as exposure rows:
+    each takes reach, login and the rest from the declared row of its item on its asset, and that
+    row goes when it had no version of its own to keep."""
+    base = {(r["asset_id"], r["item"]): r for r in rows}
+    grouped: dict[tuple[str, str], set[str]] = {}
+    for x in installed:
+        if (x["asset_id"], x["item"]) in base:
+            key = (x["asset_id"], f"{x['item']}/{x['name']}")
+            grouped.setdefault(key, set()).add(x["version"])
+    out: list[dict[str, Any]] = []
+    covered: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str]] = set()
+    for x in installed:
+        here = (x["asset_id"], x["item"])
+        if here not in base:
+            continue
+        service = f"{x['item']}/{x['name']}"
+        # two versions of one thing (two profiles, an old copy) are two rows
+        if len(grouped[(x["asset_id"], service)]) > 1:
+            service = f"{service}@{x['version'] or 'unknown'}"
+        if (x["asset_id"], service) in seen:
+            continue
+        seen.add((x["asset_id"], service))
+        covered.add(here)
+        out.append(
+            {
+                **base[here],
+                "service": service,
+                "product": x["product"],
+                "version": x["version"],
+                "version_source": "live:inventory" if x["version"] else "unknown",
+                "version_declared": "",
+                "version_checked_at": x.get("checked_at"),
+                "cpe": "",
+                "port": None,
+                "package_ecosystems": [],
+                "source": "software-inventory",
+            }
+        )
+    kept = [
+        dict(r)
+        for r in rows
+        if not (
+            (r["asset_id"], r["item"]) in covered and r["service"] == r["item"] and not r["version"]
+        )
+    ]
+    return kept + out
+
+
 def exposure_rows(
-    doc: Mapping[str, Any], probed: Mapping[tuple[str, str], Mapping[str, Any]] | None = None
+    doc: Mapping[str, Any],
+    probed: Mapping[tuple[str, str], Mapping[str, Any]] | None = None,
+    installed: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """The exposure rows and the version drift lines.  ``probed`` maps ``(asset_id, service)`` to
     a probe outcome ``{version, checked_at}`` (version empty: the probe did not answer).  A probed
@@ -212,6 +266,7 @@ def exposure_rows(
                 "source": _text(e.get("source")) or "unknown",
             }
         )
+    rows = _inventory_rows(rows, installed)
     rows.sort(key=lambda r: (r["asset_id"], r["service"]))
     return rows, sorted(drift)
 
@@ -652,11 +707,12 @@ def build_graph(
     leads: Sequence[Mapping[str, Any]],
     probed: Mapping[tuple[str, str], Mapping[str, Any]] | None,
     now: datetime,
+    installed: Sequence[Mapping[str, Any]] = (),
 ) -> Graph:
     problems = check_inputs(doc)
     if problems:
         raise DefenceGraphError("inputs: " + "; ".join(problems[:8]))
-    exposure, drift = exposure_rows(doc, probed)
+    exposure, drift = exposure_rows(doc, probed, installed)
     telemetry = telemetry_rows(census_rows, census_cfg, doc, now=now, marks=marks)
     rules = rule_rows(doc, telemetry, fires)
     lead_t = [str(t) for lead in leads for t in lead.get("techniques") or [] if t]
