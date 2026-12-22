@@ -45,3 +45,7 @@
     compose_app_spec: "{{ garage_app.compose_app_spec }}"
     compose_app_secret_env: "{{ garage_secret_env }}"
   no_log: true
+
+- name: Export the data check as metrics
+  ansible.builtin.include_tasks: scrub_metrics.yml
+  when: garage_scrub_metrics_dir | length > 0

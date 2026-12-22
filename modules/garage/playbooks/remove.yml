@@ -19,3 +19,22 @@
       ansible.builtin.file:
         path: "{{ garage_dir | default('/opt/compose/garage') }}/secrets/garage.env"
         state: absent
+    - name: Stop the data check's metrics timer
+      ansible.builtin.systemd_service:
+        name: hnx-garage-scrub-metrics.timer
+        enabled: false
+        state: stopped
+      register: garage_scrub_timer
+      failed_when: garage_scrub_timer is failed and 'Could not find' not in (garage_scrub_timer.msg | default(''))
+    - name: Delete the data check's metrics script, units and metrics
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/hnx-garage-scrub-metrics.service
+        - /etc/systemd/system/hnx-garage-scrub-metrics.timer
+        - "{{ garage_scrub_metrics_libexec_dir | default('/usr/local/libexec/homelabnext') }}/garage-scrub-metrics"
+        - "{{ (garage_scrub_metrics_dir | default('', true)) or '/nonexistent' }}/garage_scrub.prom"
+    - name: Reload systemd without the data check's units
+      ansible.builtin.systemd_service:
+        daemon_reload: true
