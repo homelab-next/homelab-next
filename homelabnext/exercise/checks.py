@@ -19,6 +19,7 @@ alert shows that it is a test.  Nothing is suppressed; the rules see the same ev
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import re
 import secrets
@@ -26,7 +27,7 @@ import shlex
 import subprocess
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -121,7 +122,6 @@ with open(path, "rb") as f:
             if d["agent"]["name"] != agent:
                 continue
             alerts.append({"id": str(d["id"]), "t": d["timestamp"], "rule": str(d["rule"]["id"]),
-                           "mitre": d["rule"].get("mitre", {}).get("id", []),
                            "marker": marker.encode() in line})
         except (ValueError, KeyError, TypeError):
             continue
@@ -178,6 +178,9 @@ def assert_listed(name: str, checks: ChecksFile, inventory: guard.Inventory) -> 
     bad = tags & guard.protected_tags(inventory.extra_protected)
     if bad:
         raise CheckError(f"{name}: carries the protected tag {', '.join(sorted(bad))}")
+    ip = ipaddress.ip_address(address)
+    if any(ip.version == n.version and ip in n for n in inventory.exclusions or ()):
+        raise CheckError(f"{name}: {address} is inside scope.exclude.offensive")
     return address
 
 
@@ -278,14 +281,13 @@ def run_check(
 
     alerts: dict[str, dict[str, Any]] = {}
     newest: datetime | None = None
-    lost, reads = False, 0
+    lost = False
     end = finished + window
     while code == 0:
         sleep(poll)
         got = read()
         if got:
-            lost |= got["rotated"] and reads == 0
-            reads += 1
+            lost |= got["rotated"]  # the old file's last lines were never read
             alerts.update({a["id"]: a for a in got["alerts"]})
             if got["newest"]:
                 seen = datetime.fromisoformat(got["newest"]).astimezone(UTC)
@@ -295,9 +297,12 @@ def run_check(
         if (newest is not None and newest >= end) or now() >= end + _GIVE_UP:
             break
 
-    # only an alert that names our marker is ours; only a claimed rule's alert names a technique
+    # only an alert that names our marker is ours; the site's claim says which rule covers the
+    # technique, whatever MITRE ids the rule itself carries
     rows = tuple(
-        Finding(a["id"], a["rule"], target, at(a), tuple(a["mitre"]) if a["rule"] in expect else ())
+        Finding(
+            a["id"], a["rule"], target, at(a), (check.technique,) if a["rule"] in expect else ()
+        )
         for a in alerts.values()
         if a["marker"]
     )
@@ -307,9 +312,13 @@ def run_check(
         grace = max(timedelta(0), min(hits) - finished)
         newest = max(newest or finished, finished + grace)
     elif lost:
-        newest = None  # the file rotated under the first read: an alert may be in the old one
+        newest = None  # the file rotated: the alert may be in the old one, so no miss
     sent = sum(1 for a in alerts.values() if started - _SKEW <= at(a) <= end)
-    step = score(rec, Findings(rows, newest), Telemetry({(target, 1): sent}), grace=grace).steps[0]
+    scored = rec
+    if hits and min(hits) < rec.steps[0].started_at:  # a slow manager clock; the marker is ours
+        scored = replace(rec, steps=(replace(rec.steps[0], started_at=min(hits)),))
+    telemetry = Telemetry({(target, 1): sent})
+    step = score(scored, Findings(rows, newest), telemetry, grace=grace).steps[0]
     seconds = None
     if step.verdict == "caught":
         seconds = max(0.0, (min(hits) - started).total_seconds())

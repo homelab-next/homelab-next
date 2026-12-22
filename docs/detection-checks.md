@@ -34,7 +34,8 @@ The commands are code, not settings. After each run the file is removed again an
 ## Who may be a target
 
 On the list, a live guest record with that address, the tag `staging` or `range-target`, and no
-protected tag (ADR-0064's set). The script also stops unless the host's own name matches.
+protected tag (ADR-0064's set, plus `--protect-tag`; `--site` refuses
+`scope.exclude.offensive` addresses). The script also stops unless the host's own name matches.
 
 ## Telling a test apart
 
@@ -53,7 +54,8 @@ hnx exercise report --state ~/validation
 
 Verdicts: `caught`, `missed`, `seen_other` (the marker alerted only through a rule the site did not
 claim), `blind` (no alert at all from the host), `not_run`, `not_yet` (could not measure). The last
-three count neither way. `report` writes `gaps.json`: one entry per `missed` or `seen_other`, for
+three count neither way (a run across the alert file's daily rotation ends `not_yet` if it saw
+nothing). `report` writes `gaps.json`: one entry per `missed` or `seen_other`, for
 detection engineering; a later catch closes it. A person can overrule by reading the alert file.
 
 ## Limits

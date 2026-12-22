@@ -52,6 +52,8 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--window-minutes", type=int, default=checks.WINDOW_MINUTES)
     r.add_argument("--poll-seconds", type=int, default=60)
     r.add_argument("--known-hosts", help="ssh known_hosts file")
+    r.add_argument("--site", help="site selection file whose scope.exclude.offensive is refused")
+    r.add_argument("--protect-tag", action="append", default=[], help="one more protected tag")
     t = sub.add_parser("report", help="the score and each miss as a gap entry")
     t.add_argument("--state", required=True)
     t.add_argument("--json", action="store_true", help="print JSON")
@@ -65,7 +67,7 @@ def _check(args: argparse.Namespace) -> int:
             args.check,
             args.target,
             checks.load_checks(args.checks),
-            guard.load_inventory(args.guests),
+            guard.load_inventory(args.guests, args.site, extra_protected=args.protect_tag),
             args.state,
             started_by=getuser(),
             window=timedelta(minutes=args.window_minutes),

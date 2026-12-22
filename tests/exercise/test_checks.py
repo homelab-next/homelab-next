@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import ipaddress
 import json
 import shlex
 import subprocess
@@ -72,7 +74,7 @@ class Lab:
         line = {
             "id": f"{when.timestamp()}-{rule}-{agent}",
             "timestamp": when.strftime("%Y-%m-%dT%H:%M:%S.000+0000"),
-            "rule": {"id": rule, "mitre": {"id": ["T1053.003"]}},
+            "rule": {"id": rule},  # no MITRE ids: the claim decides
             "agent": {"name": agent},
             "syscheck": {"path": f"/etc/cron.d/{self.marker}" if marked else "/etc/x"},
         }
@@ -96,6 +98,35 @@ class Lab:
                 self.write(rule, at, marked, agent)
             return self.action, ""
         return self.gone, ""
+
+
+def test_a_rotated_alert_file_is_not_a_miss(tmp_path):
+    lab = Lab(tmp_path, alerts=[("5715", 0, False, HOST)])
+    heartbeat = lab.sleep
+
+    def sleep(seconds):
+        if lab.clock == T0 + timedelta(minutes=2):  # after two good reads
+            lab.file.rename(tmp_path / "yesterday.json")
+        heartbeat(seconds)
+
+    lab.sleep = sleep
+    assert run(tmp_path, lab)["verdict"] == "not_yet"
+
+
+def test_a_manager_clock_behind_keeps_the_catch(tmp_path):
+    lab = Lab(tmp_path, alerts=[("100001", -90, True, HOST)])
+    got = run(tmp_path, lab)
+    assert (got["verdict"], got["seconds_to_alert"]) == ("caught", 0.0)
+
+
+def test_the_sites_own_protections_still_refuse(tmp_path):
+    conf, inv = site(tmp_path, tags="[staging, keep-off]")
+    protected = dataclasses.replace(inv, extra_protected=frozenset({"keep-off"}))
+    with pytest.raises(checks.CheckError, match="keep-off"):
+        checks.assert_listed(HOST, conf, protected)
+    excluded = dataclasses.replace(inv, exclusions=(ipaddress.ip_network("192.0.2.0/24"),))
+    with pytest.raises(checks.CheckError, match=r"exclude\.offensive"):
+        checks.assert_listed(HOST, conf, excluded)
 
 
 def run(tmp_path, lab, name="cron-file", **site_args):
@@ -145,6 +176,15 @@ def test_our_marker_through_an_unclaimed_rule_is_not_a_catch(tmp_path):
 
 def test_a_silent_host_is_blind_not_missed(tmp_path):
     assert run(tmp_path, Lab(tmp_path))["verdict"] == "blind"
+
+
+def test_a_manager_that_stops_writing_is_not_a_miss(tmp_path):
+    lab = Lab(tmp_path, alerts=[("5715", 0, False, HOST)])
+    lab.sleep = lambda s: setattr(lab, "clock", lab.clock + timedelta(seconds=s))  # no heartbeat
+    got = run(tmp_path, lab)
+    assert got["verdict"] == "not_yet"
+    report = checks.report(tmp_path / "state")
+    assert (report["caught"], report["scored"], report["gaps"]) == (0, 0, [])
 
 
 def test_a_failed_action_is_not_a_miss_and_is_still_cleaned(tmp_path):
