@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Control siem-agent (ADR-0016 decision 7): the vendor's pinned agent from its signed apt
-# repository. The installer's deployment variables (the manager, the password, ...) take effect
+# repository. The installer's deployment variables (the manager, its port, ...) take effect
 # on the first install only: moving the agent to another manager later is a reinstall
 # (docs/compute-model.md, "Bound products"), unless the site opts into the agent_rehome role.
+# The enrolment password is not one of them: a task's environment is part of the command line
+# sudo records, so it goes into the agent's password file (enrollment_password.yml).
 - name: Validate the inputs
   ansible.builtin.include_tasks: validate.yml
 
@@ -59,6 +61,19 @@
   vars:
     siem_enrollment_ca_ref: "{{ hostvars[inventory_hostname].siem_enrollment_ca_ref | default('secret:siem/enrollment-ca') }}"
 
+- name: Name what the enrolment password file needs
+  ansible.builtin.set_fact:
+    siem_agent_enrolment_ref: "{{ wazuh_agent_enrollment_ref }}"
+    siem_agent_config_group: wazuh  # the package's own group
+
+# A first install without the password would leave an agent that cannot enrol: stop before it.
+- name: Refuse a first install when the enrolment password cannot be read
+  ansible.builtin.assert:
+    that: lookup('hnx_secret', siem_agent_enrolment_ref) | length > 0
+    quiet: true
+  when: not siem_agent_pinned_installed
+  no_log: true
+
 # The package is held (below), so moving it to a new pin (the upgrade hook's bump path) must be
 # allowed to change that one held package; the hold is set again right after.
 - name: Install the pinned agent (the first install enrolls it with the manager)
@@ -70,8 +85,7 @@
     {{ {'WAZUH_MANAGER': lookup('hnx_registry', wazuh_agent_manager_id, field='host'),
         'WAZUH_MANAGER_PORT': lookup('hnx_registry', wazuh_agent_manager_id, field='port') | string,
         'WAZUH_REGISTRATION_PORT': wazuh_agent_enrollment_port | string,
-        'WAZUH_REGISTRATION_CA': siem_enrollment_ca_path,
-        'WAZUH_REGISTRATION_PASSWORD': lookup('hnx_secret', wazuh_agent_enrollment_ref)}
+        'WAZUH_REGISTRATION_CA': siem_enrollment_ca_path}
        | combine({'WAZUH_AGENT_NAME': wazuh_agent_name} if wazuh_agent_name else {})
        | combine({'WAZUH_AGENT_GROUP': wazuh_agent_groups | join(',')} if wazuh_agent_groups else {}) }}
   no_log: true
@@ -87,6 +101,10 @@
   vars:
     agent_rehome_enrollment_ca_ref: "{{ hostvars[inventory_hostname].siem_enrollment_ca_ref | default('secret:siem/enrollment-ca') }}"
   when: agent_rehome_enabled | default(false) | bool
+
+# After the re-home, which writes the same file its own way, and before the agent's first start.
+- name: Give the agent the enrolment password
+  ansible.builtin.include_tasks: enrollment_password.yml
 
 # What the agent watches (file-integrity paths, the audit log, the remote-command switches) is the
 # siem_agent_watch role's, which names no product; it reports a change so the agent restarts below.

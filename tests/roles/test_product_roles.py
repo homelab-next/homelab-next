@@ -9,8 +9,11 @@ run here and their install path is proven only by ``--syntax-check`` of the gene
 (``tests/compute/test_products.py``).  Every refusal is shown failing on a bad input and passing
 on a good one."""
 
+import grp
 import ipaddress
 import json
+import os
+import pwd
 import re
 import subprocess
 from pathlib import Path
@@ -1057,3 +1060,80 @@ def test_every_scratch_gnupg_home_is_made_outside_check_mode():
                 found.append(f.relative_to(roles).as_posix())
                 assert "not ansible_check_mode" in str(top.get("when", "")), f
     assert len(found) >= 4, found
+
+
+# The enrolment password reaches the agent as its password file, never as a task's environment (an
+# environment is part of the command line sudo records).
+ENROLMENT_ENV = {"HNX_SECRET_SIEM_ENROLLMENT_PASSWORD": "new-enrolment-pass"}
+
+
+def _enrolling_agent(tmp_path: Path, keys: str | None = "", old_file: str | None = None):
+    etc = tmp_path / "agent" / "etc"
+    etc.mkdir(parents=True)
+    if keys is not None:
+        (etc / "client.keys").write_text(keys)
+    if old_file is not None:
+        (etc / "authd.pass").write_text(old_file)
+    v = {
+        "siem_agent_enrolment_ref": "secret:siem/enrollment-password",
+        "siem_agent_etc_dir": str(etc),
+        "siem_agent_config_owner": pwd.getpwuid(os.getuid()).pw_name,
+        "siem_agent_config_group": grp.getgrgid(os.getgid()).gr_name,
+    }
+    return etc, v
+
+
+def _enrol(tmp_path, v, check=False):
+    r = run_role(tmp_path, SIEM_ROLE, "enrollment_password", v, env=ENROLMENT_ENV, check=check)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "new-enrolment-pass" not in r.stdout + r.stderr  # never printed
+    return r.stdout
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize("keys", ["", None])
+def test_an_agent_not_yet_enrolled_gets_the_password_file_once(tmp_path, keys):
+    etc, v = _enrolling_agent(tmp_path, keys=keys)
+    assert "changed=1" in _enrol(tmp_path, v)
+    assert (etc / "authd.pass").read_text() == "new-enrolment-pass\n"  # as the package wrote it
+    assert (etc / "authd.pass").stat().st_mode & 0o777 == 0o640
+    assert "changed=0" in _enrol(tmp_path, v)
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_an_enrolled_agent_without_a_password_file_is_not_touched(tmp_path):
+    etc, v = _enrolling_agent(tmp_path, keys="001 host any key\n")
+    assert "changed=0" in _enrol(tmp_path, v)
+    assert not (etc / "authd.pass").exists()
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_an_old_password_file_is_replaced_and_the_key_is_left_alone(tmp_path):
+    etc, v = _enrolling_agent(tmp_path, keys="001 host any key\n", old_file="old\n")
+    assert "changed=1" in _enrol(tmp_path, v)
+    assert (etc / "authd.pass").read_text() == "new-enrolment-pass\n"
+    assert (etc / "client.keys").read_text() == "001 host any key\n"
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_enrolment_check_mode_writes_nothing_and_needs_no_agent(tmp_path):
+    etc, v = _enrolling_agent(tmp_path, old_file="old\n")
+    assert "changed=1" in _enrol(tmp_path, v, check=True)
+    assert (etc / "authd.pass").read_text() == "old\n"
+    v["siem_agent_etc_dir"] = str(tmp_path / "not-installed")
+    assert "changed=0" in _enrol(tmp_path, v, check=True)
+
+
+@pytest.mark.static
+def test_the_password_file_is_written_between_the_install_and_the_start():
+    tasks = yaml.safe_load((ANSIBLE / "roles" / SIEM_ROLE / "tasks" / "main.yml").read_text())
+    assert not any("PASSWORD" in str(t.get("environment", "")) for t in tasks)
+    names = [t["name"] for t in tasks]
+    install = names.index(
+        "Install the pinned agent (the first install enrolls it with the manager)"
+    )
+    write = names.index("Give the agent the enrolment password")
+    starts = [
+        i for i, t in enumerate(tasks) if t.get("ansible.builtin.systemd_service", {}).get("state")
+    ]
+    assert install < write < min(starts)
