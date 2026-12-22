@@ -38,6 +38,48 @@ service user BEFORE its management commands create the log files as root, so on 
 server cannot open them and exits (found live: the dependent containers then refuse to start). `main`
 creates the files once before the first start.
 
+## Own image with a fixed Brotli
+
+The upstream application image unpacks Brotli-packed answers from foreign sites with a Brotli older
+than the fixes for CVE-2026-111497. `image/Dockerfile` builds the same upstream image (same reference
+and digest) with only the Python package `brotli` upgraded (one version, one wheel by sha256) and
+Debian's `brotli` packages upgraded to one exact version. The application, user, entrypoint, command
+and ports are the upstream's. The four application containers share it; the front, the database and
+the broker are unchanged. Using it is optional: with the upstream pin the role works as before.
+
+**Build** (a checkout of this repository, on an x86_64 machine with the network and the containerd
+image store):
+
+```bash
+docker build --provenance=false --sbom=false -t localhost/hnx-intelowl:v6.7.0-brotli1.2.1 modules/intelowl/image
+docker run --rm --network none --entrypoint python3 localhost/hnx-intelowl:v6.7.0-brotli1.2.1 -c 'import brotli; print(brotli.__version__)'
+docker image inspect --format '{{.Id}}' localhost/hnx-intelowl:v6.7.0-brotli1.2.1      # sha256:<digest>, the pin
+docker save -o hnx-intelowl-v6.7.0-brotli1.2.1.tar localhost/hnx-intelowl:v6.7.0-brotli1.2.1
+sha256sum hnx-intelowl-v6.7.0-brotli1.2.1.tar
+```
+
+The build stops if the Python package or a Debian `brotli` package is not the wanted version, or if
+any other Debian package or Python distribution changes. The Debian security archive keeps only its
+newest version: when `ARG BROTLI_DEB_VERSION` is gone from it, set the version it then holds. A
+rebuild need not give the same digest; the pin is the one you built and saved.
+
+**Pin** (copy the archive to the guest first):
+
+```yaml
+intelowl_image: localhost/hnx-intelowl:v6.7.0-brotli1.2.1@sha256:<digest>
+intelowl_image_archive: /var/lib/hnx-images/hnx-intelowl-v6.7.0-brotli1.2.1.tar
+intelowl_image_archive_sha256: <sha256>
+```
+
+The role takes the `<version>-brotli<brotli version>` tag only from `intelowl_build_repositories`, with
+the front at the same `<version>`. It loads the archive when the daemon lacks the digest, after checking
+the sha256.
+
+**Roll out:** converge the module as usual, or run the upgrade playbook with the reference as
+`intelowl_target_image` and the front's pin as `intelowl_target_nginx_image`. **Go back:** pin the
+previous reference and converge. The role does not compare Brotli versions, so going back to the
+upstream image brings the hole back without a warning.
+
 ## Secrets (by reference; the overlay's secret store holds the values)
 
 | Reference | Used for |

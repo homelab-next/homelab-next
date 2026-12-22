@@ -5,6 +5,14 @@
 # own address and nowhere else; the database and the broker publish no port.
 # Required, with no default (the site's): intelowl_logical_id (the instance's registry id).
 intelowl_image: "docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04"
+# The lab's own application image with a fixed Brotli (modules/intelowl/image/Dockerfile; README, "Own
+# image with a fixed Brotli") is pinned in intelowl_image as <repository>:<version>-brotli<brotli
+# version>@sha256:<digest>, the repository one of these; the front stays the upstream's. It is on no
+# registry: intelowl_image_archive names a `docker save` of it on the guest and
+# intelowl_image_archive_sha256 that file's sha256 (both, or neither).
+intelowl_build_repositories: [localhost/hnx-intelowl]
+intelowl_image_archive: ""
+intelowl_image_archive_sha256: ""
 intelowl_nginx_image: "docker.io/intelowlproject/intelowl_nginx:v6.7.0@sha256:e8e7c8128579b91c5f84c1ef411d27d6705c8ae16338e53c2e37bcd1ce8405c3"
 intelowl_postgres_image: "docker.io/library/postgres:17.10@sha256:7958605b474b3d264a969cb3a123d6aa00ad1e1fe9da8a69984dabb704d93317"
 intelowl_redis_image: "docker.io/library/redis:7.2.16@sha256:1009f15ccd9ed271996d1c65745a1ab1dadedea188feb3f1ab938602a32e50a3"

@@ -16,6 +16,19 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the application image (its four processes).
         default: docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04
+      intelowl_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a fixed Brotli).
+        default: [localhost/hnx-intelowl]
+      intelowl_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      intelowl_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       intelowl_nginx_image:
         type: str
         description: repository:tag@sha256:<digest> of the web front's image (the application's release).
@@ -228,6 +241,19 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the application image (its four processes).
         default: docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04
+      intelowl_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a fixed Brotli).
+        default: [localhost/hnx-intelowl]
+      intelowl_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      intelowl_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       intelowl_nginx_image:
         type: str
         description: repository:tag@sha256:<digest> of the web front's image (the application's release).
@@ -441,6 +467,19 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the application image (its four processes).
         default: docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04
+      intelowl_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a fixed Brotli).
+        default: [localhost/hnx-intelowl]
+      intelowl_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      intelowl_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       intelowl_nginx_image:
         type: str
         description: repository:tag@sha256:<digest> of the web front's image (the application's release).
@@ -653,6 +692,19 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the application image (its four processes).
         default: docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04
+      intelowl_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a fixed Brotli).
+        default: [localhost/hnx-intelowl]
+      intelowl_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      intelowl_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       intelowl_nginx_image:
         type: str
         description: repository:tag@sha256:<digest> of the web front's image (the application's release).
@@ -865,6 +917,19 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the application image (its four processes).
         default: docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04
+      intelowl_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a fixed Brotli).
+        default: [localhost/hnx-intelowl]
+      intelowl_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      intelowl_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       intelowl_nginx_image:
         type: str
         description: repository:tag@sha256:<digest> of the web front's image (the application's release).
@@ -1078,6 +1143,19 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the application image (its four processes).
         default: docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04
+      intelowl_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a fixed Brotli).
+        default: [localhost/hnx-intelowl]
+      intelowl_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      intelowl_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       intelowl_nginx_image:
         type: str
         description: repository:tag@sha256:<digest> of the web front's image (the application's release).
@@ -1290,6 +1368,19 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the application image (its four processes).
         default: docker.io/intelowlproject/intelowl:v6.7.0@sha256:b5d5c36466b5046600f98a5edf67ec3d6ae8d3a3fe8dbe7ae13b3d142890ab04
+      intelowl_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a fixed Brotli).
+        default: [localhost/hnx-intelowl]
+      intelowl_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      intelowl_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       intelowl_nginx_image:
         type: str
         description: repository:tag@sha256:<digest> of the web front's image (the application's release).

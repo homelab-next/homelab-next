@@ -186,11 +186,12 @@ updates:
     commit-message:
       prefix: "deps"
 
-  # The application image the lab rebuilds with a fixed Brotli (modules/research/image): FROM is the
-  # role's own pin, and a test fails a bump of one without the other, so finish it by hand.
+  # The application images the lab rebuilds with a fixed Brotli (modules/{research,intelowl}/image):
+  # FROM is the role's own pin, and a test fails a bump of one without the other, so finish it by hand.
   - package-ecosystem: docker
     directories:
       - "/modules/research/image"
+      - "/modules/intelowl/image"
     schedule:
       interval: weekly
     cooldown:

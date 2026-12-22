@@ -10,6 +10,10 @@ intelowl_container_export: /var/lib/postgresql/export
 intelowl_repository: "{{ intelowl_image.split('@')[0].rsplit(':', 1)[0] }}"
 intelowl_tag: "{{ intelowl_image.split('@')[0].rsplit(':', 1)[1] | default('') }}"
 intelowl_digest: "{{ intelowl_image.split('@')[1] | default('') }}"
+# the lab's own image carries the Brotli version after the application's: <version>-brotli<brotli version>
+intelowl_version: "{{ intelowl_tag.split('-brotli')[0] }}"
+intelowl_derived_tag_pattern: '^v[0-9]+\.[0-9]+\.[0-9]+-brotli[0-9]+\.[0-9]+\.[0-9]+\Z'
+intelowl_upstream_repository: docker.io/intelowlproject/intelowl
 intelowl_front_repository: "{{ intelowl_nginx_image.split('@')[0].rsplit(':', 1)[0] }}"
 intelowl_front_tag: "{{ intelowl_nginx_image.split('@')[0].rsplit(':', 1)[1] | default('') }}"
 intelowl_front_digest: "{{ intelowl_nginx_image.split('@')[1] | default('') }}"

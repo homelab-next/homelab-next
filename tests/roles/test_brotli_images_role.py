@@ -63,6 +63,35 @@ def env_name(secret: str) -> str:
     return "HNX_SECRET_" + re.sub(r"[^A-Za-z0-9]", "_", secret).upper()
 
 
+def provider(slot: str) -> str:
+    """The id of the module that provides ``slot``: the tests name the slot, never the product."""
+    (hit,) = [
+        p.parent.name
+        for p in (ROOT / "modules").glob("*/module.yml")
+        if slot in (yaml.safe_load(p.read_text()).get("provides") or {}).get("slots", {})
+    ]
+    return hit
+
+
+ENRICH = provider("enrichment")
+
+
+def enrich_vars(tmp_path: Path) -> dict:
+    ids = {f"{ENRICH}_db_uid": os.getuid(), f"{ENRICH}_db_gid": os.getgid()}
+    ids |= {f"{ENRICH}_broker_uid": os.getuid() + 1, f"{ENRICH}_broker_gid": os.getgid() + 1}
+    return {
+        **ids,
+        f"{ENRICH}_required_analyzers": {"ip": ["Abusix"]},
+        "hnx_module_slice": f"hnx-{ENRICH}-server.slice",
+    }
+
+
+def enrich_env() -> dict:
+    values = {"db-password": "a" * 30, "django-secret": "d" * 50}
+    values |= {"admin-password": "b" * 20, "api-token": "c" * 40}
+    return {env_name(f"{ENRICH}/{k}"): v for k, v in values.items()}
+
+
 class Module:
     def __init__(self, mid: str, services: list[str], extra, env, older: str, newer: str):
         self.mid, self.services, self.extra, self.env = mid, services, extra, env
@@ -94,12 +123,19 @@ class Module:
         return {**v, **self.extra(tmp_path), **kw}
 
     def target(self, ref: str) -> dict:
-        return {self.var("target_image"): ref}
+        t = {self.var("target_image"): ref}
+        front = self.defaults.get(self.var("nginx_image"))
+        if front:  # the application's front moves with it: the same version
+            version = ref.split("@")[0].rsplit(":", 1)[1].split("-brotli")[0]
+            t[self.var("target_nginx_image")] = f"{front.split(':')[0]}:{version}@{DIGEST}"
+        return t
 
 
 MODULES = [
     Module(RESEARCH, ["app"], research_vars, research_env(), "0.0.1", "99.0.0"),
-]
+    Module(ENRICH, ["uwsgi", "daphne", "beat", "worker"], enrich_vars, enrich_env(),
+           "v0.0.1", "v99.0.0"),
+]  # fmt: skip
 pytestmark = [
     pytest.mark.requires_tool("ansible-playbook"),
     pytest.mark.parametrize("m", MODULES, ids=lambda m: m.mid),
@@ -255,7 +291,7 @@ def test_upgrade_from_a_derived_pin_compares_the_applications_version(m, tmp_pat
     pin = {m.image_var: m.derived}
     older = m.older
     r = upgrade(m, tmp_path, f"{repo}:{older}{suffix}@{DIGEST}", **pin)
-    assert r.returncode != 0 and "equal to or newer than" in r.stdout, r.stdout + r.stderr
+    assert r.returncode != 0 and re.search("equal to or newer than|is older than", r.stdout), r.stdout
     assert pending(tmp_path) is None
     for version in (m.app_version, m.newer):
         r = upgrade(m, tmp_path, f"{repo}:{version}{suffix}@{DIGEST}", **pin)
