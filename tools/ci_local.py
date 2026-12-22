@@ -435,7 +435,9 @@ def engine_stand_ins(shims: Path, bindir: str = "/usr/bin") -> list[str]:
     return missing
 
 
-def mask_script(dirs: list[str], parents: list[str], shims: Path | None, bindir: str = "/usr/bin") -> str:
+def mask_script(
+    dirs: list[str], parents: list[str], shims: Path | None, bindir: str = "/usr/bin"
+) -> str:
     """Shell that hides them; run as root inside a mount namespace of its own (never outside one)."""
     lines = [f"mount -t tmpfs -o mode=000 none {shlex.quote(d)} && " for d in dirs]
     lines += [f"mount -t tmpfs -o mode=755 none {shlex.quote(d)} && " for d in parents]
@@ -462,9 +464,8 @@ class Host:
         missing = engine_stand_ins(workdir / "runner-shims")
         self.mask = mask_script(dirs, parents, workdir / "runner-shims" if missing else None)
         hidden = ", ".join(dirs + parents) or "none here"
-        return (
-            f"tests run as on a runner: hidden seat folders: {hidden}"
-            + (f"; failing stand-ins for {', '.join(missing)}" if missing else "")
+        return f"tests run as on a runner: hidden seat folders: {hidden}" + (
+            f"; failing stand-ins for {', '.join(missing)}" if missing else ""
         )
 
     def runner_path(self) -> str:
@@ -476,7 +477,9 @@ class Host:
         if not (shutil.which("sudo") and shutil.which("unshare") and shutil.which("setpriv")):
             return False
         r = subprocess.run(
-            ["sudo", "-n", "unshare", "--net", "--mount", "--", "true"], capture_output=True, check=False
+            ["sudo", "-n", "unshare", "--net", "--mount", "--", "true"],
+            capture_output=True,
+            check=False,
         )
         return r.returncode == 0
 
@@ -509,7 +512,17 @@ class Host:
             **env,
         }
         argv = ["sudo", "-n", "env", *(f"{k}={v}" for k, v in keep.items())]
-        argv += ["unshare", "--net", "--mount", "--", "sh", "-c", self.mask + NETNS, "sh", str(os.getuid())]
+        argv += [
+            "unshare",
+            "--net",
+            "--mount",
+            "--",
+            "sh",
+            "-c",
+            self.mask + NETNS,
+            "sh",
+            str(os.getuid()),
+        ]
         argv += [str(os.getgid()), *cmd]
         return argv, dict(os.environ)
 
@@ -837,7 +850,9 @@ def main(argv: list[str] | None = None) -> int:
 def run_one(host: Host, command: list[str], workdir: Path) -> int:
     """``--exec``: one command as a test job would run it, or not at all."""
     if not command or not host.netns:
-        print(f"ci-local: not run: {'no command' if not command else 'sudo -n unshare is not available'}")
+        print(
+            f"ci-local: not run: {'no command' if not command else 'sudo -n unshare is not available'}"
+        )
         return EXIT["INCOMPLETE"]
     print(f"ci-local: {host.hide_the_seat(workdir)}", flush=True)
     argv, env = host.wrap(command, {"PYTHONPATH": str(ROOT)}, True)
