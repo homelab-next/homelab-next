@@ -74,6 +74,7 @@ def test_the_package_has_no_writer_for_a_soc_table(full_run):
 
 def test_the_only_tables_written_are_the_retro_tables(full_run):
     written = set()
+    derived = {"ingress_pair", "ingress_new", "rare_domain"}  # created here, filled by `baseline`
     for sql, _ in full_run.statements:
         m = re.match(
             r'\s*(?:INSERT INTO|DELETE FROM|CREATE TABLE IF NOT EXISTS) "[^"]+"\."([^"]+)"\."([^"]+)"',
@@ -82,7 +83,7 @@ def test_the_only_tables_written_are_the_retro_tables(full_run):
         if m:
             assert m.group(1) == "retro", sql
             written.add(m.group(2))
-    assert written == {"indicator", "sighting", "self_test"}
+    assert written - derived == {"indicator", "sighting", "self_test"}
     # a reader of the tables never writes
     assert all(
         WRITE_VERBS.match(q) is None for q, _ in full_run.statements if q.startswith("SELECT")

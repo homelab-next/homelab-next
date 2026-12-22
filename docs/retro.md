@@ -1,6 +1,6 @@
 ---
-summary: "The retro job: what a retro sighting is, its tables, bounds, self-test, run summary and commands, and the retro-hunt module that runs it daily."
-summary_of: outline:sha256:cb3dbd1c035025ec
+summary: "The retro job: sightings, tables, bounds, self-test, commands, the derived feeds (inbound pairs, rare domains) and the retro-hunt module."
+summary_of: outline:sha256:c29a303302805e7f
 ---
 # The retro job
 
@@ -46,6 +46,28 @@ adds optional columns only. The DDL is pinned by golden files in `tests/retro/go
 - `noisy` is true when more entities than `max_entities` saw the value. Then `entity` is `*`,
   `entities` is the count (at least that many when it was counted per span), and this is the only
   row for that indicator, table and column.
+
+## The derived feeds: inbound pairs and rare domains
+
+`hnx retro baseline` keeps two views of the lake's own history, in the same namespace. They alert
+nobody; a row is a thing to look at. Off unless `retro_hunt_baseline_enabled` is set.
+
+* `ingress_pair`: every (inside address, port, protocol) reached from outside the site's networks
+  in the last `history_days`, with first seen, last seen and days seen. `ingress_new`: the pairs
+  first seen on a day. Refused or unanswered connections are not counted. Nothing is new until the
+  lake holds `learning_days` of network history.
+* `rare_domain`: registrable domains asked for by at most `max_hosts` sources on a day and by none
+  in the `history_days` before, with the newly-registered list's date and band (`cti.nrd`). The
+  newly registered come first; `max_rows_per_day` bounds the list and the summary says how many
+  there were.
+
+Before switching it on, run `hnx retro baseline sql --config FILE` and run the two statements it
+prints as any lake reader: they return counts per day only. If the new pairs are more than a few a
+day, it is not ready. The login also needs `SELECT` on `cti.nrd`.
+
+The settings file takes a `baseline` section: `inside` (required: IPv4 /8, /16 or /24 networks),
+`learning_days` 14, `history_days` 30, `max_hosts` 2, `max_rows_per_day` 500, `max_rows` 50000,
+`keep_days` 365, `catch_up_days` 3.
 
 ## Never searched
 
