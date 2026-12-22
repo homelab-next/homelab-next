@@ -52,3 +52,13 @@ func TestMessagesStillRefusesOtherRolesAndBlocks(t *testing.T) {
 		}
 	}
 }
+
+// Only empty system turns leave nothing to send.
+func TestMessagesWithNothingButEmptySystemTurnsIsRefused(t *testing.T) {
+	f := newFixture(t)
+	r := f.msgs(agentKey, map[string]any{"model": "chat-a", "max_tokens": 8,
+		"messages": []any{map[string]any{"role": "system", "content": []any{}}}})
+	if r.status != 400 || len(f.up1.calls()) != 0 {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+}

@@ -175,6 +175,9 @@ func messagesToChat(data []byte) ([]byte, *apiError) {
 		}
 		msgs = append(msgs, conv...)
 	}
+	if len(msgs) == 0 {
+		return nil, msgsBad("messages hold no content")
+	}
 	out["messages"] = msgs
 	if req.Temperature != nil {
 		out["temperature"] = *req.Temperature
