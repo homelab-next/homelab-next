@@ -48,6 +48,13 @@
       when: wazuh_start | bool and not ansible_check_mode
       changed_when: wazuh_software_units is changed
 
+    # a new install or changed agent list has its figures now, not on the next hour
+    - name: Write the inventory once after a change
+      ansible.builtin.command:
+        argv: [systemctl, start, --no-block, hnx-wazuh-software.service]
+      when: wazuh_software_units is changed and wazuh_start | bool and not ansible_check_mode
+      changed_when: true
+
 - name: Remove the software inventory when it is not wanted
   when: not (wazuh_software_wanted | bool)
   block:
