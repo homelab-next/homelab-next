@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# hnx-script:
+#   id: llamacpp-longcheck
+#   kind: job
+#   purpose: After a decision model's server starts, ask it one question about a state as long as the longest a caller sends, and fail the start unless it answers with a probability (a server whose batch or context is too small for real input never serves).
+#   owner: platform
+#   trigger: [role:llamacpp]
+#   inputs: the server's URL and model name, the state length in characters and the readiness timeout, as arguments; the unit's main pid from the environment
+#   outputs: one line on stdout when the long state was answered; the refusal on stderr
+#   installs_to: /usr/local/libexec/homelabnext/hnx-llamacpp-longcheck
+#   exit:
+#     "0": the server answered the long state with a probability in [0, 1]
+#     "1": the server never said it was healthy, exited, refused the long state or gave no probability
+#     "2": usage error
+"""The unit's ExecStartPost (role llamacpp, decision mode): the start is refused unless a state of
+``--chars`` characters gets an answer.
+
+A decision model reads the whole state in one physical batch, so ``-ub`` (and the slot context) is a
+hard ceiling on input size, and a server below it answers short states and refuses long ones with
+HTTP 400 or 500.  The state here is synthetic log-like text, which takes more tokens per character
+than prose.  Nothing here stops or restarts anything (a failed ExecStartPost is what stops the unit).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
+LINE = "2026-01-01T04:05:06Z host-7 job[4100]: rc=1 retry=3 port=8443 the check failed\n"
+QUESTION_ID = "hnx-long"
+
+
+class Refuse(Exception):
+    """The check failed: exit 1."""
+
+
+def long_state(chars):
+    return (LINE * (chars // len(LINE) + 1))[:chars]
+
+
+def alive(pid):
+    """True while the process exists and is not a zombie."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        with open(f"/proc/{pid}/stat", encoding="ascii") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return True
+
+
+def opener():
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def wait_healthy(url, timeout, main_pid, poll):
+    deadline = time.monotonic() + timeout
+    while True:
+        if main_pid and not alive(main_pid):
+            raise Refuse("the server exited before it was healthy")
+        try:
+            with opener().open(url + "/health", timeout=10) as r:
+                if r.status == 200:
+                    return
+        except (urllib.error.URLError, OSError):
+            pass  # not listening yet, or still loading (503)
+        if time.monotonic() >= deadline:
+            raise Refuse(f"the server was not healthy within {timeout:g} s")
+        time.sleep(poll)
+
+
+def ask(url, model, chars, timeout):
+    body = {
+        "model": model,
+        "state": long_state(chars),
+        "questions": {QUESTION_ID: {"type": "noul", "instructions": "Is the text a log?"}},
+    }
+    req = urllib.request.Request(
+        url + "/v1/systemone",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with opener().open(req, timeout=timeout) as r:
+            doc = json.loads(r.read())
+        ans = doc["answers"][QUESTION_ID]
+        p = ans["noul"]
+        if (
+            ans["type"] != "noul"
+            or isinstance(p, bool)
+            or not isinstance(p, (int, float))
+            or not 0 <= p <= 1
+        ):
+            raise ValueError("no probability")
+    except urllib.error.HTTPError as e:
+        raise Refuse(f"HTTP {e.code}: {e.read(300).decode('utf-8', 'replace')}") from e
+    except (urllib.error.URLError, OSError) as e:
+        raise Refuse(f"the request failed: {e}") from e
+    except (ValueError, KeyError, TypeError) as e:
+        raise Refuse(f"the reply holds no probability ({e!r})") from e
+    return p
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description="Post the longest state a caller sends (the unit's ExecStartPost)."
+    )
+    ap.add_argument("--url", required=True, help="the server's base URL, http://address:port")
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--chars", type=int, required=True)
+    ap.add_argument("--ready-timeout", type=float, default=900.0)
+    ap.add_argument("--request-timeout", type=float, default=180.0)
+    ap.add_argument("--main-pid", type=int, default=int(os.environ.get("MAINPID") or 0))
+    ap.add_argument("--poll", type=float, default=2.0, help="seconds between health reads")
+    a = ap.parse_args(argv)
+    if a.chars < 1 or not a.url.startswith("http://"):
+        ap.error("--chars must be positive and --url an http:// URL")
+    url = a.url.rstrip("/")
+    try:
+        wait_healthy(url, a.ready_timeout, a.main_pid, max(a.poll, 0.05))
+        ask(url, a.model, a.chars, a.request_timeout)
+    except Refuse as e:
+        print(f"[!] long-state check refused ({a.chars} characters): {e}", file=sys.stderr)
+        return 1
+    print(f"the server answered a state of {a.chars} characters")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

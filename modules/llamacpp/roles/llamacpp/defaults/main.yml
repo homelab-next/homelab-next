@@ -101,6 +101,13 @@ llamacpp_startup_log_until: server is listening
 llamacpp_startcheck_bin: /usr/local/libexec/homelabnext/hnx-llamacpp-startcheck
 llamacpp_startcheck_config: /etc/homelabnext/llamacpp-startcheck.json
 llamacpp_journalctl_cli: journalctl
+# Decision mode only: the unit's ExecStartPost posts a state of this many characters and fails the start
+# unless the server answers it with a probability (a decision model reads the whole state in one batch, so
+# a slot too small answers short states and refuses long ones). The default is the most a homelabnext
+# caller sends (homelabnext.registry.models.DECISION_STATE_MAX_CHARS); 0 turns the check off. The role
+# refuses a llamacpp_context_size under 0.6 tokens a character (20000 characters: 12000; use 16384).
+llamacpp_decision_state_chars: 20000
+llamacpp_longcheck_bin: /usr/local/libexec/homelabnext/hnx-llamacpp-longcheck
 llamacpp_systemctl_cli: systemctl
 # the unit's start timeout: it reads every byte of the weights (minutes per hundred GB) first
 llamacpp_start_timeout_s: 1800

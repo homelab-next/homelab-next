@@ -313,3 +313,14 @@ def test_public_benchmark_needs_the_tier_declared(q):
         "passed": False,
         "reasons": ["the question records no public_benchmark tier"],
     }
+
+
+def test_a_state_past_the_cap_is_an_error_and_never_sent():
+    q = load_registry()["vault-overlap"]
+    fake = FakeEndpoint({})
+    try:
+        ans = make_asker(q, fake.url, api_key=KEY)("x" * 20001)
+    finally:
+        fake.close()
+    assert ans.label is None and ans.error == "state-too-long"
+    assert not fake.seen
