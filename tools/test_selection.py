@@ -91,6 +91,7 @@ __all__ = [
     "coverage_groups",
     "fast_select",
     "main",
+    "not_placed",
     "place",
     "select",
 ]
@@ -415,6 +416,36 @@ def _prune(
     return affected, ignore, kept
 
 
+def _named_by(paths: list[str]) -> re.Pattern[str] | None:
+    """What the text of a test of one of the changed ``paths`` holds: a Python file's stem (as an
+    import or a path says it; a package's for ``__init__.py``), any other file's whole name.
+    Files of a role or module are left to its name, unless they are Python."""
+    words = set()
+    for path in paths:
+        parts = path.split("/")
+        if path.endswith(".py"):
+            stem = parts[-1][:-3]
+            if stem in ("__init__", "__main__") and len(parts) > 1:
+                stem = parts[-2]
+            if stem != "conftest":  # who reads a conftest is followed through read_test
+                words |= {stem, stem.replace("-", "_")}
+        elif place(path) is None:
+            words.add(parts[-1])
+    if not words:
+        return None
+    return re.compile(
+        rf"(?<![A-Za-z0-9_])(?:{'|'.join(map(re.escape, sorted(words)))})(?![A-Za-z0-9])"
+    )
+
+
+def not_placed(tree: Tree, paths: list[str], ignore: list[str]) -> tuple[list[str], int]:
+    """``(the changed paths that are no role, module, test or document, the playbook tests
+    ``ignore`` leaves out)``: what a fast run cannot speak for when both are there."""
+    unplaced = [path for path in paths if place(path) is None]
+    left = [p for p in ignore if p.startswith("tests/roles/") and PLAYBOOK.search(tree.text(p))]
+    return unplaced, len(left)
+
+
 def fast_select(tree: Tree, paths: list[str], *, parts: int) -> tuple[list[str], list[int]]:
     """The pre-push check's fast mode: ``(the files of PRUNED_DIRS to leave out, the coverage parts to
     run)``.  Never used by CI.
@@ -424,8 +455,9 @@ def fast_select(tree: Tree, paths: list[str], *, parts: int) -> tuple[list[str],
     rules for the changed roles, modules and tests (a file that reads a changed ``conftest.py`` or
     helper is kept too), and then narrows tests/roles, which is where the time goes: a file there
     that runs a playbook (:data:`PLAYBOOK`) runs only when it names a changed role or module
-    itself, not one that merely refers to it, and not because it walks the trees.  The coverage
-    parts are those whose tests or units the change touches."""
+    itself, not one that merely refers to it, and not because it walks the trees.  A file whose
+    text names a changed file (:func:`_named_by`) is never left out.  The coverage parts are those
+    whose tests or units the change touches."""
     affected: set[str] = set()
     changed_tests: set[str] = set()
     docs = False
@@ -472,6 +504,9 @@ def fast_select(tree: Tree, paths: list[str], *, parts: int) -> tuple[list[str],
         own = _literals(source)
         if own is not None and not seen & changed and not own[0] & direct:
             ignore.add(path)
+    named = _named_by(paths)
+    if named:
+        ignore = {path for path in ignore if not named.search(tree.text(path))}
     return sorted(ignore), sorted(hit)
 
 

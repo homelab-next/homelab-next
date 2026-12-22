@@ -222,9 +222,10 @@ def test_pass_host_is_its_own_verdict_and_never_pass():
 def test_the_hook_takes_a_pass_host_stamp_and_prints_the_list(tmp_path):
     stamp = tmp_path / "stamp.json"
     ci_local.write_stamp(stamp, "PASS-HOST", "ci-local: PASS-HOST x", True, "b", ["t.py::a: no"])
-    for strict in (False, True):
-        ok, why = ci_local.verify_stamp(stamp, strict)
-        assert ok and "HOST t.py::a: no" in why and "PASS-HOST" in why
+    ok, why = ci_local.verify_stamp(stamp, False)
+    assert ok and "HOST t.py::a: no" in why and "PASS-HOST" in why
+    ok, why = ci_local.verify_stamp(stamp, True)
+    assert not ok and "HNX_CI_LOCAL_STRICT" in why
 
 
 def test_fast_runs_the_tests_that_read_a_changed_helper_and_every_part_for_the_floor(tree):

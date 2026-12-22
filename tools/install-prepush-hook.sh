@@ -11,7 +11,8 @@
 # points. An existing hook that is not this one is kept as pre-push.saved and run first.
 # `git push --no-verify` skips the hook (never do that: the operator's rule).  A job this host
 # cannot run prints SKIPPED-<job> and the verdict is INCOMPLETE: the hook lets the push go and
-# says so (HNX_CI_LOCAL_STRICT=1 refuses it); run the missing jobs on a Linux seat (docs/ci-local.md).
+# says so (HNX_CI_LOCAL_STRICT=1 refuses it,
+# and PASS-HOST); run the missing jobs on a Linux seat (docs/ci-local.md).
 #
 #   tools/install-prepush-hook.sh          install (or refresh) the hook (make prepush-hook)
 #
