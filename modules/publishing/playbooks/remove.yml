@@ -25,6 +25,7 @@
         - /etc/systemd/system/hnx-publishing.service
         - /etc/hnx-modules/publishing/publishing.json
         - /etc/hnx-modules/publishing/credentials
+        - /var/lib/homelabnext-textfile/hnx_publishing.prom
     - name: Reload systemd
       ansible.builtin.command:
         argv: [systemctl, daemon-reload]

@@ -343,7 +343,7 @@ def test_a_notification_that_fails_never_stops_the_gate_run(tmp_path, capsys):
     make_item(pub, "site", "b1", {"a.html": "secrethost"})
     n = rn.build_notifier(cfg, opener=RecordingOpener(fail=True))
     rep = rn.run(cfg, notifier=n)
-    assert rep.blocked == ["b1"] and rep.code == 1
+    assert rep.blocked == ["b1"] and rep.code == 3
     assert "notification not sent" in capsys.readouterr().err
     assert "notify_failed" in (base / "state" / "gate.jsonl").read_text()
 
@@ -371,7 +371,7 @@ def test_main_survives_a_notifier_that_cannot_be_built(tmp_path, capsys, monkeyp
         raise RuntimeError("cannot build")
 
     monkeypatch.setattr(rn, "build_notifier", boom)
-    assert rn.main(["--config", str(base / "config.json")]) == 1  # blocked, not a crash
+    assert rn.main(["--config", str(base / "config.json")]) == 3  # blocked, not a crash
     assert json.loads(capsys.readouterr().out)["blocked"] == ["b1"]
 
 
@@ -404,7 +404,7 @@ def test_a_symlinked_item_or_kind_directory_is_refused(tmp_path):
     (pub / "site").mkdir(parents=True)
     (pub / "site" / "linked").symlink_to(real)
     rep = rn.run(cfg)
-    assert rep.blocked == ["linked"] and rep.code == 1
+    assert rep.blocked == ["linked"] and rep.code == 3
     # a symlinked kind directory
     shutil.rmtree(pub / "site")
     (pub / "site").symlink_to(tmp_path / "elsewhere" / "site")

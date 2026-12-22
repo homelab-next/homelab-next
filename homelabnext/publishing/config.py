@@ -119,6 +119,7 @@ class Config:
     lane_sources: tuple[LaneSource, ...] = ()
     live_source: LiveSource | None = None
     posture_rules_disabled: tuple[str, ...] = ()
+    metrics_file: Path | None = None
 
 
 def _posture_disabled(names: object) -> tuple[str, ...]:
@@ -306,6 +307,7 @@ def load(path: Path, mode_override: str | None = None) -> Config:
             raise ConfigError("the live source's dir may not nest with publishable_dir")
     return Config(
         mode=mode,
+        metrics_file=_abs(doc, "metrics_file") if doc.get("metrics_file") else None,
         publishable_dir=live.dir if live else publishable,
         staging_dir=staging,
         state_dir=state,
