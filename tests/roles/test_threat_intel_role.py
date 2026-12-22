@@ -132,6 +132,7 @@ def test_main_renders_four_narrow_containers_with_no_secret_in_the_compose_file(
     published = {n: s["ports"] for n, s in doc["services"].items() if "ports" in s}
     assert published == {APP: [f"{GUEST}:443:443"]}  # the guest's own address, one port
     root = str(tmp_path / "data")
+    assert doc["services"]["db"]["stop_grace_period"] == "600s"  # not killed while it writes out
     assert f"{root}/mysql:/var/lib/mysql" in doc["services"]["db"]["volumes"]
     assert f"{root}/files:{VARS[P + 'container_files']}" in doc["services"][APP]["volumes"]
     assert any(c == "--innodb-buffer-pool-size=10G" for c in doc["services"]["db"]["command"])
@@ -379,6 +380,43 @@ def test_a_second_run_changes_nothing_and_a_key_the_api_accepts_is_not_set_again
     again = run_role(tmp_path, ROLE, "main", v, env=env)
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
     assert not (tmp_path / "keys.log").exists()
+
+
+def test_a_dry_run_against_a_running_platform_passes_and_changes_nothing_there(tmp_path):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    v = _live(tmp_path)
+    assert run_role(tmp_path, ROLE, "main", v, env=env).returncode == 0
+    (tmp_path / "keys.log").unlink()
+    before = len(_calls(tmp_path))
+    r = run_role(tmp_path, ROLE, "main", v, env=env, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    since = "\n".join(_calls(tmp_path)[before:])
+    assert "change_authkey" not in since and " restart " not in since and " up " not in since
+    # the read-only API calls still run: the settle probe and each of the two accounts' "who is this key"
+    assert since.count(f"-e HNX_KEY -e HNX_PATH {APP}") == 3
+    assert not (tmp_path / "keys.log").exists()
+
+
+def test_a_dry_run_neither_restarts_a_broken_application_nor_waits_for_a_key(tmp_path):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    v = _live(tmp_path)
+    assert run_role(tmp_path, ROLE, "main", v, env=env).returncode == 0
+    _st(tmp_path, "api500", "")  # every accepted key now answers with an internal error
+    r = run_role(tmp_path, ROLE, "main", v, env=env, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (tmp_path / "restart.log").exists()
+
+
+def test_a_dry_run_passes_when_the_workers_are_stopped_as_after_a_restart(tmp_path):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    v = _live(tmp_path)
+    assert run_role(tmp_path, ROLE, "main", v, env=env).returncode == 0
+    _st(tmp_path, "workers", "".join(f"{WORK}:w{n}   STOPPED   Not started\n" for n in "12345"))
+    r = run_role(tmp_path, ROLE, "main", v, env=env, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    # a normal run still refuses workers that do not come up
+    real = run_role(tmp_path, ROLE, "main", v, env=env)
+    assert real.returncode != 0 and "not all running" in real.stdout, real.stdout
 
 
 def test_a_first_start_that_left_the_application_broken_is_restarted_once_and_a_good_one_is_not(

@@ -9,6 +9,7 @@
     HNX_PATH: /users/view/me
   register: misp_key_before
   changed_when: false
+  check_mode: false  # read-only
   failed_when: misp_key_before.rc != 0
   no_log: true
 
@@ -38,3 +39,4 @@
   changed_when: false
   failed_when: misp_key_after.rc != 0 or misp_key_after.stdout | trim != '200'
   no_log: true
+  when: not ansible_check_mode  # a dry run sets no key, so there is nothing to prove

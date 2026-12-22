@@ -2,7 +2,8 @@
 # Fixed spec rules, not settings: role vars outrank inventory, so a deployment cannot loosen them.
 compose_app_service_keys:
   [image, tag, digest, healthcheck, command, entrypoint, user, env_file, environment, ports, volumes,
-   depends_on, restart, cap_add, read_only, mem_limit, privileged, devices, group_add, network_mode, init, tmpfs, ulimits, ipv4_address, hostname]
+   depends_on, restart, cap_add, read_only, mem_limit, privileged, devices, group_add, network_mode, init, tmpfs, ulimits, ipv4_address, hostname,
+   stop_grace_period]
 # one host name label: lower-case letters, digits and inner hyphens, at most 63
 compose_app_hostname_pattern: '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z'
 # a dotted IPv4 address, each octet 0 to 255 (the range of a pinned address is judged in service_address.yml)
