@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.assert:
+    that:
+      - identity_roster_probe_logical_id is match('^[a-z][a-z0-9-]{0,30}\Z')
+      - identity_roster_probe_public_key == '' or identity_roster_probe_public_key is match('^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/]{40,}={0,3}( [A-Za-z0-9@._-]{1,64})?\Z')
+      - identity_roster_probe_from | select('match', '^[0-9a-f.:/]{2,49}\Z') | list | length == identity_roster_probe_from | length
+      - identity_roster_probe_user is match('^[a-z_][a-z0-9_-]{0,31}\Z') and identity_roster_probe_user != 'root'
+      - identity_roster_probe_ssh_group == '' or identity_roster_probe_ssh_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - identity_roster_probe_home is match('^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z')
+      - identity_roster_probe_sudoers_file is match('^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+/[A-Za-z0-9_-]+\Z')
+    fail_msg: "identity-roster probe: an input is invalid (the public key, source addresses, account and paths are checked)"
+  tags: [readiness, health, upgrade]

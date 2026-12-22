@@ -179,6 +179,8 @@ def test_main_writes_the_rotation_rule_and_starts_nothing(first):
         {"capture_bpf_filter": 'host "a"'},
         {"capture_bpf_filter": "port 445; reboot"},
         {"capture_bpf_filter": "port 445\\n"},
+        {"capture_bpf_filter": "port 445\nand port 8007"},
+        {"capture_bpf_filter": "tcp[tcpflags] & tcp-syn != 0 and host 'a'"},
         {"capture_bpf_filter": "x" * 2049},
     ],
 )
@@ -192,6 +194,17 @@ def test_a_capture_filter_reaches_every_capture_interface(tmp_path):
     # bulk flows the sensor cannot inspect usefully (backup traffic to a NAS crossing the mirrored
     # uplink) are kept off the capture path by host pair and port; the filter is quoted as one YAML string
     flt = f"not (host {_A} and host {_B} and (port 445 or port 8007))"
+    prepare(tmp_path)
+    r = run_role(
+        tmp_path, ROLE, "main", sv(tmp_path, capture_bpf_filter=flt), env=setup_fakes(tmp_path)
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    conf = yaml.safe_load((tmp_path / "etc" / f"{MID}.yaml").read_text())
+    assert [a.get("bpf-filter") for a in conf["af-packet"]] == [flt, flt]
+
+
+def test_a_capture_filter_may_index_packet_bytes(tmp_path):
+    flt = f"not (host {_A} and tcp[tcpflags] & (tcp-syn|tcp-ack) != tcp-syn)"
     prepare(tmp_path)
     r = run_role(
         tmp_path, ROLE, "main", sv(tmp_path, capture_bpf_filter=flt), env=setup_fakes(tmp_path)

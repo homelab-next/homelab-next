@@ -850,6 +850,8 @@ def validate_invariants(data) -> dict:
                     )
         if "route" in e and e["route"] not in ("phone", "seat"):
             problems.append(f"{who}: `route` must be phone|seat")
+        if "broken" in e and not (isinstance(e["broken"], str) and e["broken"].count("{n}") == 1):
+            problems.append(f"{who}: `broken` is a text with one {{n}}, the number the check found")
         if "expect_regex" in e:
             try:
                 re.compile(e["expect_regex"])

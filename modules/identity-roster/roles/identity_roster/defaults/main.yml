@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# The identity roster's collector (modules/identity-roster). Nothing here is a lab value.
+# identity_roster_logical_id (required): the instance id, e.g. identity-roster
+# the hosts to count: {name, address, host_key (type and base64), port (optional)}; empty: the role refuses
+identity_roster_hosts: []
+# 'secret:' reference of the SSH private key; empty: the role refuses
+identity_roster_ssh_key_ref: ''
+# the account on the counted hosts
+identity_roster_ssh_user: hnx-identity-probe
+# the collector's own unprivileged user
+identity_roster_user: hnx-identity-roster
+# settings, known_hosts and the key
+identity_roster_config_dir: '/etc/hnx/{{ identity_roster_logical_id }}'
+# where the documents are written
+identity_roster_results_dir: '/var/lib/hnx-modules/{{ identity_roster_logical_id }}'
+# node exporter textfile directory; empty publishes no gauges
+identity_roster_textfile_dir: /var/lib/homelabnext-textfile
+# the run's calendar, with an explicit UTC
+identity_roster_oncalendar: '*-*-* 06:20:00 UTC'
+# seconds to connect to a host; twice that for its whole answer
+identity_roster_timeout: 20
+# where the units are written
+identity_roster_unit_dir: /etc/systemd/system
+# the systemctl command
+identity_roster_systemctl_cli: systemctl
+# enable and start the timer
+identity_roster_start: true
+# the shared last-run record directory (role last_run)
+identity_roster_last_run_dir: /var/lib/homelabnext/last-run
+# the group that may read the last-run records
+identity_roster_last_run_group: root
+# unused: nothing is restored
+identity_roster_restore_source: ''

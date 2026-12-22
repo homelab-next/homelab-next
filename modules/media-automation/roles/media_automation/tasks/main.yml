@@ -8,6 +8,12 @@
 - name: Build the application spec
   ansible.builtin.include_tasks: app.yml
 
+- name: Load the lab's own flaresolverr image from the local archive when the daemon lacks it
+  ansible.builtin.include_tasks: image.yml
+  when: >-
+    media_automation_flaresolverr_image_archive != ''
+    and media_automation_flaresolverr_repository in media_automation_flaresolverr_build_repositories
+
 - name: The library is mounted (a mount point or marked), before the containers can start
   ansible.builtin.include_tasks: library.yml
   when: media_automation_start | bool

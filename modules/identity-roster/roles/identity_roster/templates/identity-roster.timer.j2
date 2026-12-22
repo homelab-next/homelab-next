@@ -1,0 +1,11 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# managed by homelab-next (modules/identity-roster, instance {{ identity_roster_logical_id }}); local changes are overwritten.
+[Unit]
+Description=identity-roster: daily account counts
+
+[Timer]
+OnCalendar={{ identity_roster_oncalendar }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

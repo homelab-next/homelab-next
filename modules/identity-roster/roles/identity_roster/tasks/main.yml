@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: The collector's group
+  ansible.builtin.group:
+    name: "{{ identity_roster_user }}"
+    system: true
+
+- name: The collector's user (no login)
+  ansible.builtin.user:
+    name: "{{ identity_roster_user }}"
+    group: "{{ identity_roster_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ identity_roster_results_dir }}"
+    create_home: false
+
+- name: The directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /usr/local/libexec/homelabnext, owner: root, group: root, mode: "0755"}
+    - {path: "{{ identity_roster_config_dir }}", owner: root, group: "{{ identity_roster_user }}", mode: "0750"}
+    - {path: "{{ identity_roster_results_dir }}", owner: "{{ identity_roster_user }}", group: "{{ identity_roster_user }}", mode: "0750"}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: The textfile directory exists
+  ansible.builtin.file:
+    path: "{{ identity_roster_textfile_dir }}"
+    state: directory
+    mode: "0755"
+  when: identity_roster_textfile_dir | length > 0
+
+- name: The collector
+  ansible.builtin.copy:
+    src: hnx-identity-roster
+    dest: "{{ identity_roster_bin }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The SSH private key (the collector's alone)
+  ansible.builtin.copy:
+    content: "{{ lookup('hnx_secret', identity_roster_ssh_key_ref) | trim }}\n"
+    dest: "{{ identity_roster_config_dir }}/ssh-key"
+    owner: "{{ identity_roster_user }}"
+    group: "{{ identity_roster_user }}"
+    mode: "0400"
+  no_log: true
+
+- name: The settings and the pinned host keys (no secret in them)
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ identity_roster_config_dir }}/{{ item }}"
+    owner: root
+    group: "{{ identity_roster_user }}"
+    mode: "0640"
+  loop: [config.json, known_hosts]
+
+- name: The shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ identity_roster_last_run_dir }}"
+    last_run_group: "{{ identity_roster_last_run_group }}"
+    last_run_writer: "{{ identity_roster_writer }}"
+
+- name: The service and the timer
+  ansible.builtin.template:
+    src: "identity-roster.{{ item }}.j2"
+    dest: "{{ identity_roster_unit_dir }}/{{ identity_roster_unit }}.{{ item }}"
+    mode: "0644"
+  loop: [service, timer]
+  register: identity_roster_units
+
+- name: Reload systemd after a unit changed
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: identity_roster_units is changed and identity_roster_start and not ansible_check_mode
+
+- name: Enable the timer
+  ansible.builtin.systemd_service:
+    name: "{{ identity_roster_unit }}.timer"
+    enabled: true
+    state: "{{ 'restarted' if identity_roster_units is changed else 'started' }}"
+  when: identity_roster_start and not ansible_check_mode

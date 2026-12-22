@@ -290,9 +290,19 @@ def test_ulimits_render_memlock_only_and_nothing_without_the_key(tmp_path):
     assert "ulimits" not in (plain / "app" / "docker-compose.yml").read_text()
 
 
+def test_core_ulimit_and_pids_limit_render(tmp_path):
+    spec = _ulimit_spec(core=0)
+    next(iter(spec["services"].values()))["pids_limit"] = 2048
+    r, _ = _boot(tmp_path, compose_app_spec=spec)
+    assert r.returncode == 0, r.stdout + r.stderr
+    text = (tmp_path / "app" / "docker-compose.yml").read_text()
+    assert '    ulimits:\n      "core":\n        soft: 0\n        hard: 0\n' in text
+    assert "    pids_limit: 2048\n" in text
+
+
 @pytest.mark.parametrize("bad", [{"nofile": 1024}, {"memlock": "unlimited"}, {"memlock": True},
                                  {"memlock": -2}, {"memlock": 1.5}])  # fmt: skip
-def test_ulimits_refuse_anything_but_memlock_minus_one_or_a_number(tmp_path, bad):
+def test_ulimits_refuse_anything_but_core_or_memlock_minus_one_or_a_number(tmp_path, bad):
     r, _ = _boot(tmp_path, compose_app_spec=_ulimit_spec(**bad))
     assert r.returncode != 0
     assert not (tmp_path / "app" / "docker-compose.yml").exists()

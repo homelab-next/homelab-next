@@ -71,6 +71,9 @@ services:
 {% if svc.mem_limit is defined %}
     mem_limit: {{ q(svc.mem_limit) }}
 {% endif %}
+{% if svc.pids_limit is defined %}
+    pids_limit: {{ svc.pids_limit | int }}
+{% endif %}
 {% if env_files | length > 0 %}
     env_file:
 {% for f in env_files %}

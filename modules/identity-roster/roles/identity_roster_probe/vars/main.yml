@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Derived, not configurable.
+identity_roster_probe_bin: /usr/local/libexec/homelabnext/hnx-identity-probe
+# the one grant: this program, as root, with no argument
+identity_roster_probe_sudo_line: '{{ identity_roster_probe_user }} ALL=(root) NOPASSWD: {{ identity_roster_probe_bin }} ""'
+identity_roster_probe_key_options: >-
+  restrict,command="/usr/bin/sudo -n {{ identity_roster_probe_bin }}"{{ (',from="' ~ (identity_roster_probe_from | join(',')) ~ '"')
+  if identity_roster_probe_from | length > 0 else '' }}

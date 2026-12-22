@@ -53,7 +53,8 @@
     prometheus_start | bool and not ansible_check_mode and
     (prometheus_config_written is changed or prometheus_targets_written is changed
      or prometheus_auths_written is changed or prometheus_auths_removed is changed
-     or prometheus_probes_written is changed or prometheus_probes_removed is changed)
+     or prometheus_probes_written is changed or prometheus_probes_removed is changed
+     or prometheus_extra_rules_written is changed or prometheus_extra_rules_removed is changed)
 
 - name: Reload the metrics service when its configuration or a credential changed
   ansible.builtin.command:
@@ -63,7 +64,8 @@
     prometheus_start | bool and not ansible_check_mode and
     (prometheus_config_written is changed or prometheus_targets_written is changed
      or prometheus_auths_written is changed or prometheus_auths_removed is changed
-     or prometheus_probes_written is changed or prometheus_probes_removed is changed)
+     or prometheus_probes_written is changed or prometheus_probes_removed is changed
+     or prometheus_extra_rules_written is changed or prometheus_extra_rules_removed is changed)
 
 # the SNMP exporter reads its modules and the community at start or on SIGHUP
 - name: Reload the SNMP exporter when its module or the community changed

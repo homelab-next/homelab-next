@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Look for the grant's parts
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ identity_roster_probe_bin }}"
+        - "{{ identity_roster_probe_sudoers_file }}"
+        - "{{ identity_roster_probe_home }}/.ssh/authorized_keys"
+      register: identity_roster_probe_files
+    - name: All there with a key set; no key and no sudo line without one
+      ansible.builtin.assert:
+        that: >-
+          (identity_roster_probe_files.results | selectattr('stat.exists') | list | length == 3)
+          if identity_roster_probe_public_key != '' else
+          (identity_roster_probe_files.results[1:] | selectattr('stat.exists') | list | length == 0)
+        fail_msg: "identity-roster probe: the host does not match the settings (run the role)"
+  tags: [health]

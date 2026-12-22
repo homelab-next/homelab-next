@@ -170,6 +170,30 @@ def test_a_masked_record_still_parses():
     assert win["eventdata"]["commandLine"] == '"C:\\x\\tool.exe" --password "[REDACTED]" /q'
 
 
+def test_the_command_line_of_a_file_watch_event_is_masked_everywhere():
+    """A watch (auditd group `persistence`) records no EXECVE, but every event carries the writing
+    program's PROCTITLE. An invented value in it must not reach a row, plain or in hex."""
+    value = "synthetic-value-2"
+    title = hexed("\0".join(["sh", "-c", "echo x > /etc/cron.d/x", f"--password={value}"]))
+    event = {
+        "decoder": {"name": "auditd"},
+        "full_log": audit_line(
+            'SYSCALL arch=c000003e syscall=257 success=yes comm="sh" exe="/usr/bin/dash" key="cron"',
+            'PATH item=1 name="/etc/cron.d/x" nametype=CREATE',
+            f"PROCTITLE proctitle={title}",
+        ),
+        "rule": {"id": "80790", "level": 3, "description": "Linux persistence write (auditd)"},
+        "data": {"audit": {"key": "cron", "exe": "/usr/bin/dash"}},
+    }
+    rows = rows_of(event)
+    text = json.dumps(rows)
+    for leak in (value, hexed(value)):
+        assert leak not in text and leak.upper() not in text
+    log = dict(rows)["raw_archive"]["full_log"]
+    assert unhex(re.search(r"proctitle=([0-9A-Fa-f]+)", log)[1]).endswith("--password=[REDACTED]")
+    assert not dict(rows).get("process_activity", {}).get("process_cmd_line")
+
+
 def test_a_proctitle_cut_short_inside_a_secret_is_masked_with_its_execve_argument():
     url = "redis://:" + SECRET + "@cache.example.com"
     log = audit_line(

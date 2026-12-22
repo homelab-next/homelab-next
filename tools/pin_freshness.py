@@ -537,7 +537,8 @@ NOTES: dict[str, str] = {
     ),
     "role:media_automation/media_automation_flaresolverr_image": (
         "an image (modules/media-automation): bump the tag and its digest together, one app at a time "
-        "with the upgrade playbook (the config is exported first; a library manager migrates its database on first start and cannot go back)"
+        "with the upgrade playbook (the config is exported first; a library manager migrates its database on first start and cannot go back); "
+        "move modules/media-automation/image/Dockerfile's FROM with it (and rebuild the lab's own image where one is used)"
     ),
     "role:media_automation/media_automation_sonarr_image": (
         "an image (modules/media-automation): bump the tag and its digest together, one app at a time "

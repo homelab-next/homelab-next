@@ -48,6 +48,14 @@ empty data root on the current v2 release the rest of the repository already pin
 Data lives under `garage_data_root` (`/var/lib/hnx-modules/garage`, `root:<gid>` 0750): `meta/`
 (the metadata database) and `data/` (the blocks), both the container's user's, 0700.
 
+## A changed configuration
+
+`garage.toml` is mounted as one file and Ansible writes a new file over it, so a running container keeps the old one.
+By default the role puts a digest of the file in the container's environment, so compose makes a new container for a
+changed one. A site where a restart of the store has to be planned sets `garage_recreate_on_config_change: false`: the
+digest is left out, the container is not touched, and the run that changes the file says so and succeeds. It says so
+once; recreate the container in a planned stop.
+
 ## Hooks
 
 | Hook | What it checks or does |

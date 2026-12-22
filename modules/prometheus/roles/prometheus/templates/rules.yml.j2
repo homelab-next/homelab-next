@@ -1046,16 +1046,27 @@ groups:
       # it (LL-661: ~39 rows/s against a storm's 1,400 alerts/s, found 17 hours late). The staged figure is an
       # estimate (arrivals times the mean rows of the objects read), so the rule allows a tenth of slack; rejected
       # rows left the queue too, so they count with the committed ones. Not storm suppression: it only says so.
+      # The writer commits in steps, so two 30-minute rates alone cross on every rise of the inflow: a backlog
+      # must also show, as a pending count whose hourly low rose by 3 or more, or as an oldest object past half
+      # its limit. No commits at all counts too (a stopped writer counts no arrivals either).
       - alert: LakeWriterCommitSlowerThanStaging
         expr: >-
-          (rate(hnx_lake_writer_rows_committed_total[30m]) + rate(hnx_lake_writer_rows_rejected_total[30m]))
-            < 0.9 * rate(hnx_lake_writer_rows_staged_total[30m])
+          (
+            (rate(hnx_lake_writer_rows_committed_total[30m]) + rate(hnx_lake_writer_rows_rejected_total[30m]))
+              < 0.9 * rate(hnx_lake_writer_rows_staged_total[30m])
+            or (rate(hnx_lake_writer_rows_committed_total[30m]) + rate(hnx_lake_writer_rows_rejected_total[30m])) == 0
+          ) and (
+            min_over_time(hnx_lake_writer_pending_objects[1h])
+              > min_over_time(hnx_lake_writer_pending_objects[1h] offset 1h) + 2
+            or (hnx_lake_writer_oldest_pending_age_seconds > 0.5 * hnx_lake_writer_oldest_pending_limit_seconds
+              and hnx_lake_writer_oldest_pending_limit_seconds > 0)
+          )
         for: 30m
         labels:
           severity: warning
         annotations:
 {% raw %}
-          summary: "{{ $labels.instance }} lake table {{ $labels.table }}: rows are being committed more slowly than they arrive ({{ $value | printf \"%.1f\" }} rows/s committed) for 30 minutes: a backlog is forming (hnx-lake-writer status; journalctl -u 'hnx-lake-writer@{{ $labels.table }}')"
+          summary: "{{ $labels.instance }} lake table {{ $labels.table }}: rows are committed more slowly than they arrive, or not at all ({{ $value | printf \"%.1f\" }} rows/s), for 30 minutes and the backlog is growing (hnx-lake-writer status; journalctl -u 'hnx-lake-writer@{{ $labels.table }}')"
 {% endraw %}
       - alert: LakeWriterRowsSilentlyRejected
         expr: hnx_lake_writer_rows_rejected > 0

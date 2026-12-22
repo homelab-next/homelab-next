@@ -178,6 +178,10 @@
             tag: "{{ media_automation_flaresolverr_image.split('@')[0].rsplit(':', 1)[1] }}"
             digest: "{{ media_automation_flaresolverr_image.split('@')[1] }}"
             environment: {TZ: "{{ media_automation_timezone }}", LOG_LEVEL: info}
+            # it opens pages from the internet in a browser without the browser's own sandbox: bounded, and no core dumps
+            mem_limit: 4g
+            pids_limit: 2048
+            ulimits: {core: 0}
             healthcheck:
               test: [CMD, python3, -c, "import urllib.request; urllib.request.urlopen('http://localhost:{{ media_automation_container_ports.flaresolverr }}/health', timeout=5)"]
               interval: 30s
