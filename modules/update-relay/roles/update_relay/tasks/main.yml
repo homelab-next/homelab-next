@@ -46,7 +46,7 @@
   ansible.builtin.command:
     argv: [docker, compose, -f, "{{ update_relay_dir }}/docker-compose.yml", ps, --format, "{{ '{{' }}.Health{{ '}}' }}", squid]
   register: update_relay_up
-  until: update_relay_up.stdout | trim == 'healthy'
+  until: "ansible_check_mode or (update_relay_up.stdout | trim == 'healthy')"
   retries: 12
   delay: 5
   changed_when: false

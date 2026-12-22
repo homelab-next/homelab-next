@@ -58,7 +58,7 @@
           '--state=active,activating,deactivating,reloading'] + cti_pipeline_quiesce_units }}
   register: cti_pipeline_quiesce_running
   changed_when: false
-  until: cti_pipeline_quiesce_running.stdout | trim == ''
+  until: "ansible_check_mode or (cti_pipeline_quiesce_running.stdout | trim == '')"
   retries: "{{ (cti_pipeline_quiesce_wait_s | int / 10) | round(0, 'ceil') | int }}"
   delay: 10
   when: cti_pipeline_quiesce_units | length > 0
