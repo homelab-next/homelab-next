@@ -152,7 +152,7 @@ class Item:
     observed_at: str
     what: str
     folded: int = 0  # a silent source stands for this many readings
-    href: str = ""  # where a folded card points (the sources list), else none
+    href: str = ""  # where a folded card points (the sources list, its readings), else none
 
 
 def item_id(kind: str, key: str) -> str:
@@ -273,14 +273,14 @@ class Ctx:
         d = self.details.get(r.key) or {}
         return [(w, self.names.text(str(d[k]))) for k, w in FACT_WORDS.items() if d.get(k)]
 
-    def where(self, r: Reading) -> str:
-        """The machine and account the event names, and the source that reports it."""
+    def where(self, r: Reading, *, source: bool = True) -> str:
+        """The machine and account the event names, and (``source``) the source that reports it."""
         d = self.details.get(r.key) or {}
         parts = [self.names.text(str(d[k])) for k in ("host", "address") if d.get(k)][:1]
         parts += [f"account {d['account']}"] if d.get("account") else []
         if self.expects_details(r) and not self.facts(r):
             parts.append("no details delivered")
-        parts.append(self.source_title(r.source))
+        parts += [self.source_title(r.source)] if source else []
         return " \u00b7 ".join(parts)
 
     def load_history(self, keys: Sequence[str]) -> None:
@@ -361,6 +361,14 @@ def pick(
     return rows, silent, srcs
 
 
+def by_design(ctx: Ctx, source: str, state: str) -> bool:
+    """Whether a reading is an alert that fires while all is well (severity ``none``: the one that
+    shows that the alert rules are evaluated).  It is listed, and it is not counted."""
+    spec = ctx.specs.get(source)
+    builtin = str(spec.mapping.get("builtin") or "") if spec is not None else ""
+    return builtin.endswith("-alerts") and state == "ok"
+
+
 def make_group(
     ctx: Ctx,
     gid: str,
@@ -392,10 +400,13 @@ def make_group(
     # only when the answer itself is empty: a filter that matches none of its readings says nothing
     empties = [str(ctx.source_words(s["id"]).get("empty") or "") for s in srcs]
     ids = {s["id"] for s in srcs}
-    listed = any(r.get("source") in ids for r in ctx.obs)
+    mine = [r for r in ctx.obs if r.get("source") in ids]
+    listed = any(not by_design(ctx, str(r["source"]), str(r.get("state"))) for r in mine)
     empty = " ".join(dict.fromkeys(empties)) if all(empties) and srcs and not listed else ""
+    # told only when nothing else can be: the one alert that always fires is no "1 of 2"
+    news = tuple(r for r in readings if not by_design(ctx, r.source, r.state))
     sentence, short = W.group_words(
-        readings,
+        news if news or empty else readings,
         [(ctx.source_title(sid), last) for sid, last in quiet],
         n_sources=len(srcs),
         noun=noun,
@@ -548,7 +559,7 @@ def items(ctx: Ctx) -> list[Item]:
                 what=r.what,
             )
         )
-    return _sorted(_grouped(out))
+    return _sorted(_grouped(ctx, out))
 
 
 def _order(i: Item) -> tuple[Any, ...]:
@@ -559,7 +570,16 @@ def _sorted(rows: list[Item]) -> list[Item]:
     return sorted(rows, key=_order)
 
 
-def _grouped(rows: list[Item]) -> list[Item]:
+#: how a folded card says the state its readings share
+_SHARED = {
+    "fail": "need attention",
+    "warn": "to watch",
+    "unknown": "could not be measured",
+    "stale": "not readable",
+}
+
+
+def _grouped(ctx: Ctx, rows: list[Item]) -> list[Item]:
     """More than :data:`GROUP_AT` reading items of one source and state in one lane: one card."""
     buckets: dict[tuple[str, str, str], list[Item]] = {}
     for i in rows:
@@ -579,12 +599,13 @@ def _grouped(rows: list[Item]) -> list[Item]:
                 key=f"{source}/_group/{state}",
                 state=state,
                 lane=lane,
-                title=f"{len(group)} readings of source {source} are {W.WORD[state]}",
+                title=f"{ctx.source_title(source)}: {len(group)} {_SHARED[W.clean_state(state)]}",
                 sentence=f"The first {GROUP_AT}: {names}; and {len(group) - GROUP_AT} more.",
                 since=min(i.since for i in group),
                 observed_at=min(i.observed_at for i in group),
                 what=group[0].what,
                 folded=len(group),
+                href=f"{LIST}?source={_q(source)}",
             )
         )
     return out
@@ -910,7 +931,7 @@ class HudSite:
             src = next((s for s in ctx.sources if s["id"] == sid), {})
             last = str(src.get("last_ok") or (r.since if r is not None else ""))
             if last and W.clock_text(last) != "an unknown time":
-                words = f"No reading since {W.clock_text(last)} ({W.ago(ctx.now, last)} ago)."
+                words = f"No reading {W.since_text(ctx.now, last)}."
             else:
                 words = "Never read."
             return (
@@ -956,7 +977,8 @@ class HudSite:
         when = W.since_text(now, i.since) if i.since else "never read"
         read = f" &middot; last read {esc(W.ago(now, i.observed_at))} ago" if i.observed_at else ""
         about = f"{esc(i.what)} &middot; " if i.what else ""
-        more = f'<p><a href="{esc(i.href)}">see the sources list</a></p>' if i.href else ""
+        label = f"see all {i.folded}" if i.kind == "group" else "see the sources list"
+        more = f'<p><a href="{esc(i.href)}">{label}</a></p>' if i.href else ""
         r = ctx.readings.get(i.key) if i.kind == "status" else None
         trend = ctx.trend(r) if r is not None else ""
         if r is not None:
@@ -1121,8 +1143,9 @@ class HudSite:
             return "".join(out)
         moved = [ctx.of(r) for r in changed(ctx.obs, ctx.now) if ctx.of(r) in g.readings]
         if moved:
-            names = "; ".join(esc(r.name) for r in moved[:10]) + (
-                f"; and {len(moved) - 10} more" if len(moved) > 10 else ""
+            told = list(dict.fromkeys(r.name for r in moved))  # two series of one address: once
+            names = "; ".join(esc(n) for n in told[:10]) + (
+                f"; and {len(told) - 10} more" if len(told) > 10 else ""
             )
             out.append(
                 f"<p>Changed in the last 24 h: {len(moved)} reading{'' if len(moved) == 1 else 's'}: {names}.</p>"
@@ -1133,11 +1156,14 @@ class HudSite:
         good = sorted((r for r in g.readings if r.state == "ok"), key=lambda r: r.name)
         ctx.load_history([r.key for r in (bad + good)[:LIST_CAP]])
         shown = 0
+        mixed = (
+            len({r.source for r in g.readings}) > 1
+        )  # else the page's own title names the source
         for r in bad[:LIST_CAP]:
-            out.append(self._row(r, ctx))
+            out.append(self._row(r, ctx, mixed))
             shown += 1
         if good:
-            rows = "".join(self._row(r, ctx) for r in good[: max(0, LIST_CAP - shown)])
+            rows = "".join(self._row(r, ctx, mixed) for r in good[: max(0, LIST_CAP - shown)])
             out.append(
                 f"<details><summary>{len(good)} reading{'' if len(good) == 1 else 's'} OK</summary>{rows}</details>"
             )
@@ -1220,18 +1246,23 @@ class HudSite:
             out.append(("Open it there", f'<a href="{esc(href)}">{esc(there[1])}</a>'))
         return out
 
-    def _row(self, r: Reading, ctx: Ctx) -> str:
+    def _row(self, r: Reading, ctx: Ctx, mixed: bool) -> str:
         now = ctx.now
         trend = ctx.trend(r, always=True)
         normal = ctx.normal(r)
         normal = f"<div>{esc(normal)}</div>" if normal else ""
         limit = f"<div>Limit: {esc(r.limit_text)}</div>" if r.limit_text else ""
         about = f"<div>About this reading: {esc(r.what)}</div>" if r.what else ""
+        where = ctx.where(r, source=mixed)
+        times = " \u00b7 ".join(x for x in (ctx.when(r), where) if x)
+        # what needs an eye says when and where before anyone opens the row
+        head = f'<span class="rw">{esc(times)}</span>' if r.state != "ok" else ""
+        body = "" if head else f"<div>{esc(times)}</div>"
         return (
             f'<details class="row"><summary><span class="rt">{esc(r.name)}</span> '
-            f'{state_html(r.state)} <span class="rs">{esc(r.sentence)}</span></summary>'
-            f'<div class="body">{limit}{normal}{trend}<div>{esc(ctx.when(r))}</div>'
-            f'<div>{esc(ctx.where(r))}</div><div><a href="{esc(reading_href(r))}">details</a></div>'
+            f'{state_html(r.state)} <span class="rs">{esc(r.sentence)}</span>{head}</summary>'
+            f'<div class="body">{limit}{normal}{trend}{body}'
+            f'<div><a href="{esc(reading_href(r))}">details</a></div>'
             f"<div>Last read {esc(W.ago(now, r.observed_at))} ago</div>{about}"
             f"<div>Source <code>{esc(r.source)}</code></div></div></details>"
         )

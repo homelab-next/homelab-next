@@ -10,6 +10,7 @@ from status_helpers import T0, spec
 from homelabnext.status import hud_words as W
 from homelabnext.status import mapping
 from homelabnext.status.model import STATES, iso
+from homelabnext.status.products import threshold_state
 
 
 def _age_spec(**m):
@@ -91,8 +92,70 @@ def test_a_value_with_no_declared_unit_shows_no_figure():
     row = _row("warn", 31415, summary="space=31415", source="space")
     r = W.reading(row, s, limit, None, now=T0)
     assert r.value_text == "" and r.ratio is None
-    assert r.sentence == "space=31415 (unit not declared)"
-    assert "unit not declared" in r.meaning
+    assert r.sentence == r.meaning == "at or over its warning limit"
+    for state, value, summary, said in (
+        ("ok", 3, "space=3", "under its warning limit"),
+        ("fail", 40, "", "at or over its limit"),
+        ("ok", 3, "3 of them are old", "3 of them are old"),
+        (
+            "warn",
+            30,
+            "30 old job(s), 1 new job(s), 2 proxy(s)",
+            "30 old jobs, 1 new job, 2 proxy(s) (at or over its warning limit)",
+        ),
+        ("fail", None, "no answer", "no answer"),  # nothing was measured: no comparison
+        ("fail", None, "", "ACT"),
+    ):
+        row = _row(state, value, summary=summary, source="space")
+        assert W.reading(row, s, limit, None, now=T0).sentence == said
+    floor = W.Limit(None, warn=20.0, fail=10.0, below=True)
+    assert [W._against(x, floor) for x in ("ok", "warn", "fail")] == [
+        "above its warning limit", "at or below its warning limit", "at or below its limit"
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "item, words",
+    [
+        ("timer:disk_scan/run@host-a", "Disk scan run on host-a"),
+        ("timer:restore_drill/drill@host-a", "Restore drill on host-a"),
+        ("timer:risk_score/risk-score-run@host-a", "Risk score run on host-a"),
+        ("timer:shop/hnx-shop-sweep.timer@host-a", "Shop sweep on host-a"),
+        ("timer:status_hub/hub-pull@host-a", "Status hub pull on host-a"),
+        ("timer:lake_writer/lake-writer@host-a@0a1b2c3d", "Lake writer on host-a"),
+        ("timer:disk_scan/run@0a1b2c3d", "Disk scan run on 0a1b2c3d"),  # a host, not a digest
+        ("shadow:close-old-cases", "Close old cases"),
+        ("shadow:cti-schedule-cve", "CTI schedule CVE"),
+        ("hnx-report-fresh.timer", "Report fresh"),
+        ("web.example/health@0a1b2c3d", "web.example/health"),
+        ("vm/12", "vm/12"),
+        ("host-a/dev/sda", "host-a/dev/sda"),
+    ],
+)
+def test_an_id_the_projects_own_tools_make_is_written_as_words(item, words):
+    assert W.item_words(item) == words
+    row = {"source": "s", "module": "m", "item": item, "summary": "x"}
+    assert W.name_of(row, spec("s"), None, "Things") == f"Things: {words}"
+    assert W.name_of(row, spec("s"), "Plain name", "Things") == "Things: Plain name"
+
+
+@pytest.mark.parametrize("value, said", [("3", "under its warning limit"),
+    ("20", "at or over its warning limit"), ("31", "at or over its limit")])  # fmt: skip
+def test_a_querys_text_shows_neither_its_figure_nor_its_limit_twice(value, said):
+    m = {"query": "q", "item": "node", "thresholds": {"warn": 20, "fail": 30}}
+    s = spec("space", kind="poll-http-json", mapping=m)
+    state, note = threshold_state(float(value), m["thresholds"])
+    row = _row(state, float(value), summary=f"node=node-a: {value}{note}", source="space")
+    assert W.reading(row, s, W.limit_of(s, {}), None, now=T0).sentence == said
+
+
+def test_a_source_of_one_reading_is_called_by_its_title():
+    s = spec("bill", kind="poll-http-json", mapping={"query": "q"})
+    row = _row("ok", 1, summary="ok", source="bill", item="bill")
+    r = W.reading(row, s, W.limit_of(s, {}), None, now=T0, title="The bill")
+    assert r.name == "The bill"
+    kw = {"n_sources": 1, "noun": "bills", "missing": (), "now": T0}
+    assert W.group_words([r], [], **kw)[0] == "The bill: OK."
 
 
 @pytest.mark.parametrize(
@@ -162,6 +225,8 @@ def test_since_is_the_last_change_into_the_current_state():
     stale = {**row, "state": "stale", "expires_at": "2026-09-21T12:00:00Z"}
     assert W.since(stale) == "2026-09-21T12:00:00Z"
     assert W.since_text(T0, "2026-09-21T12:03:20Z") == "since 12:03Z (2h 10m ago)"
+    assert W.since_text(T0, iso(T0 - 3 * 86400)).startswith(f"since {iso(T0 - 3 * 86400)[:10]} ")
+    assert W.since_text(T0, "") == "since an unknown time"
 
 
 def test_drill_defaults_come_from_the_mapper_constants():
@@ -207,11 +272,14 @@ def test_group_sentences_follow_the_table():
     )  # fmt: skip
     assert W.group_words([ok], [], **kw)[0] == "alpha: 30m, under the limit."
     assert W.group_words([ok, ok], [], **kw)[0] == (
-        "All 2 tables are OK. Closest to its limit: alpha: 30m, under the limit."
+        "Both tables are OK. Closest to its limit: alpha: 30m, under the limit."
     )
-    assert W.group_words([r("a", "ok"), r("b", "ok")], [], **kw)[0] == "All 2 tables are OK."
+    assert W.group_words([r("a", "ok"), r("b", "ok")], [], **kw)[0] == "Both tables are OK."
+    assert W.group_words([r("a", "ok")] * 3, [], **kw)[0] == "All 3 tables are OK."
+    assert W.group_words([bad], [], **kw) == ("beta: late.", "1 of 1 needs attention")
+    assert W.group_words([ok, bad, bad], [], **kw)[1] == "2 of 3 need attention"
     assert W.group_words([ok, bad], [], **kw) == (
-        "1 of 2 tables need attention. Worst: beta: late.", "1 of 2 need attention"
+        "1 of 2 tables needs attention. Worst: beta: late.", "1 of 2 needs attention"
     )  # fmt: skip
     s, short = W.group_words([ok], [("src", iso(T0 - 7200))], **kw)
     at = W.clock_text(iso(T0 - 7200))
@@ -219,7 +287,7 @@ def test_group_sentences_follow_the_table():
     assert short == "cannot read 1 of 2"
     # never read is a different fact from gone quiet
     s, short = W.group_words([ok, bad], [("src", "")], **kw)
-    assert s == "Not connected yet: src. 1 of 2 tables need attention."
+    assert s == "Not connected yet: src. 1 of 2 tables needs attention."
     assert short == "1 of 2 not connected"
     assert W.group_words([], [("a", ""), ("b", "")], **kw) == (
         "Not connected yet: a, b.", "not connected yet"
