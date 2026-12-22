@@ -112,6 +112,24 @@ func DecodeRecord(s string) (Record, bool) {
 	return r, true
 }
 
+// AllowsNoFinding reports whether the contract says a run may write no finding: one of its finding
+// checks passes with none (a minimum or a count of 0, or a maximum alone). A nil contract says
+// nothing, so it is false.
+func (c *Contract) AllowsNoFinding() bool {
+	if c == nil {
+		return false
+	}
+	for _, ck := range c.Checks {
+		if ck.Kind != KindFinding {
+			continue
+		}
+		if o, _ := ck.evalFinding(findings{applicable: true}); o == "pass" {
+			return true
+		}
+	}
+	return false
+}
+
 // FailureReason is the fixed text of a reject: each failed check's id and authored message.
 func (c *Contract) FailureReason(r Result) string {
 	byID := map[string]*Check{}

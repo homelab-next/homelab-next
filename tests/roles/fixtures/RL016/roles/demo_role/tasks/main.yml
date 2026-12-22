@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Create data directory
+  ansible.builtin.file:
+    path: "{{ demo_role_data_dir }}"
+    state: directory
+    mode: "0750"
+
+- name: Set the mode of the shared textfile folder on every run
+  ansible.builtin.file:
+    path: "{{ demo_role_textfile_dir }}"
+    state: directory
+    mode: "0755"

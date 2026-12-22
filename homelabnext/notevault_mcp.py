@@ -69,7 +69,8 @@ Settings (YAML, :func:`load_settings`): ``root``, ``listen_host``, ``listen_port
 ``lanes`` maps ``real`` or ``shadow`` to
 ``{findings_prefix?, writable, readable?, state_files?, verdicts?, proposals?}``),
 ``listen_loopback`` (true: also answer on loopback at ``listen_port``, for a caller that may
-only use loopback) and ``paths``
+only use loopback), ``findings_group_readable`` (true: findings and verdicts are created mode
+0640, not 0600; every other note stays 0600) and ``paths``
 (URL path to lane name, default ``{"/mcp": "real"}``). ``agent`` is ``[a-z0-9][a-z0-9_-]{0,63}``
 and is never ``claude`` or ``claude-*``.
 """
@@ -242,6 +243,13 @@ class Settings:
     timeout_s: int = 20
     paths: Mapping[str, str] = field(default_factory=lambda: {"/mcp": "real"})
     listen_loopback: bool = False
+    findings_group_readable: bool = False
+
+    @property
+    def findings_mode(self) -> int:
+        """The mode a finding is created with. 0640 lets the server's group read it, and lets a
+        default access list on a findings directory grant one named reader (0600 masks it)."""
+        return 0o640 if self.findings_group_readable else 0o600
 
 
 @dataclass(frozen=True)
@@ -452,6 +460,7 @@ def load_settings(path: str | Path) -> Settings:
         "listen_host",
         "listen_port",
         "listen_loopback",
+        "findings_group_readable",
         "callers",
         "paths",
         *_LIMITS,
@@ -462,12 +471,16 @@ def load_settings(path: str | Path) -> Settings:
     loopback = doc.get("listen_loopback", False)
     if type(loopback) is not bool:
         raise SettingsError(f"{path}: listen_loopback is true or false")
+    group_read = doc.get("findings_group_readable", False)
+    if type(group_read) is not bool:
+        raise SettingsError(f"{path}: findings_group_readable is true or false")
     if loopback and host.is_loopback:
         raise SettingsError(f"{path}: listen_loopback is for a listen_host that is not loopback")
     return Settings(
         root=root,
         listen_host=str(host),
         listen_loopback=loopback,
+        findings_group_readable=group_read,
         listen_port=doc["listen_port"],
         callers=callers,
         paths=paths,
@@ -601,8 +614,15 @@ def _line(value: Any, what: str, limit: int = 64) -> str:
 
 
 def _q(value: str) -> str:
-    """A YAML double-quoted scalar (JSON with every non-ASCII character escaped)."""
-    return json.dumps(value, ensure_ascii=True)
+    """A YAML double-quoted scalar, also valid JSON, that a person can read as it stands: letters,
+    dashes and other printable characters stay, the rest (direction marks, line separators, ...)
+    is escaped. An invisible character beyond the BMP becomes the replacement character: JSON and
+    YAML have no escape for it that both read."""
+    return re.sub(
+        r"[^\x00-\x7e]",
+        lambda m: m[0] if m[0].isprintable() else f"\\u{min(ord(m[0]), 0xFFFD):04x}",
+        json.dumps(value, ensure_ascii=False),
+    )
 
 
 def _qy(value: str) -> str:
@@ -1712,11 +1732,14 @@ class Vault(CallerAuth):
                     parent = _open_dir(out, [s for s in directory.split("/") if s], create=True)
                 except _Refused:
                     raise ToolError("the destination is refused (a link)") from None
+                mode = (
+                    self.s.findings_mode if directory == scope.lane_scope.findings_prefix else 0o600
+                )
                 try:
                     fd = os.open(
                         name,
                         os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                        0o600,
+                        mode,
                         dir_fd=parent,
                     )
                 except FileExistsError:
@@ -1724,6 +1747,7 @@ class Vault(CallerAuth):
                 finally:
                     os.close(parent)
                 try:
+                    os.fchmod(fd, mode)  # the exact mode: os.open's is reduced by the umask
                     view = memoryview(data)
                     while view:
                         view = view[os.write(fd, view) :]
@@ -2056,7 +2080,7 @@ class Vault(CallerAuth):
             except _Refused:
                 raise ToolError("the destination is refused (a link)") from None
             try:
-                replace_temp(name, data, dir_fd=parent, mode=0o600)
+                replace_temp(name, data, dir_fd=parent, mode=self.s.findings_mode)
             finally:
                 os.close(parent)
         return {"path": rel, "replaced": own}

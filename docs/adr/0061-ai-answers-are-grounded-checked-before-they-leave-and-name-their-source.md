@@ -4,7 +4,7 @@ summary_of: outline:sha256:1d8009783fb4c912
 ---
 # ADR-0061: AI answers are grounded, checked before they leave, and name their source
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-22)
 - **Date:** 2026-12-18
 - **Related:** ADR-0007, ADR-0017, ADR-0030, ADR-0054, ADR-0059, [decide](../decide.md),
   [LLM gateway](../llm-gateway.md), [egress](../modules/egress.md); the grounding

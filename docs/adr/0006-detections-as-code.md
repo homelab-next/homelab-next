@@ -4,7 +4,7 @@ summary_of: outline:sha256:0b473ec2dc9e7a63
 ---
 # ADR-0006: Detections are authored in Sigma, compiled to the engine, and referenced by logical id
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-22)
 - **Date:** 2026-10-15
 - **Related:** ADR-0001, ADR-0005, `detections/`
 - **Amended:** 2026-11-07 by ADR-0049 (decision 2): decision 4's native rule is allowed only when

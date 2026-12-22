@@ -151,6 +151,7 @@ def test_main_renders_the_set_and_a_second_run_changes_nothing(tmp_path, binary)
     assert cfg["http_addr"] == "127.0.0" + ".1:8088"  # loopback: the edge serves the TLS
     assert cfg["api_auth"] == {"enabled": True, "tokens_file": str(etc / "api-tokens.yaml")}
     assert "acceptance_dir" not in cfg  # empty by default: the key is not rendered
+    assert "tree_root" not in cfg and "findings_check" not in cfg  # likewise
     assert cfg["runner"]["kind"] == "exec" and cfg["runner"]["env_allowlist"] == []
     assert cfg["runner"]["exec"]["argv"][0] == "/bin/sh"
     assert cfg["backends"]["local"]["name"] == "exec"
@@ -351,6 +352,7 @@ def test_registers_and_the_key_ring_render_when_asked_for(tmp_path, binary):
         orchestration_profile_systems_file="/srv/registers/profile-systems.yml",
         orchestration_keyring_dir="/srv/orchestration/keyring",
         orchestration_acceptance_dir="/srv/orchestration/acceptance",
+        orchestration_tree_root="/srv/tree",
     )
     assert r.returncode == 0, r.stdout + r.stderr
     cfg = yaml.safe_load((tmp_path / "etc" / "orchestration" / "controller.yaml").read_text())
@@ -363,6 +365,8 @@ def test_registers_and_the_key_ring_render_when_asked_for(tmp_path, binary):
     assert cfg["profile_systems_file"] == "/srv/registers/profile-systems.yml"
     assert cfg["keyring_dir"] == "/srv/orchestration/keyring"
     assert cfg["acceptance_dir"] == "/srv/orchestration/acceptance"
+    # a tree root alone records: nothing fails until the site says enforce
+    assert cfg["tree_root"] == "/srv/tree" and cfg["findings_check"] == "record"
 
 
 def test_the_key_ring_alone_leaves_the_registers_off(tmp_path, binary):
@@ -399,6 +403,9 @@ BAD = [
     ("keyring_dir_in_tmp", {"orchestration_keyring_dir": "/tmp/keyring"}),
     ("acceptance_dir_relative", {"orchestration_acceptance_dir": "acceptance"}),
     ("acceptance_dir_in_tmp", {"orchestration_acceptance_dir": "/tmp/acceptance"}),
+    ("tree_root_relative", {"orchestration_tree_root": "tree"}),
+    ("tree_root_in_home", {"orchestration_tree_root": "/home/tree"}),
+    ("findings_check_word", {"orchestration_findings_check": "off"}),
     ("health_job", {"orchestration_health_job": "maybe"}),
     ("no_backend", {"orchestration_backends": []}),
     ("dup_backend", {"orchestration_backends": [{"name": "a"}, {"name": "a"}]}),

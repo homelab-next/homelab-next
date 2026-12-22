@@ -13,7 +13,7 @@ procedure is [docs/private-overlay.md](docs/private-overlay.md), "Bootstrapping 
 - [ ] **Require `real-tools` on `main`.** It runs the `nft -c`, `dnsmasq --test` and root-only
   user-switching tests with the tools installed and required (`HNX_REQUIRE_TOOLS`); it feeds no
   aggregate check, so until it is required a red run does not block a merge.
-- [ ] **Never require the `experimental` job.** It runs the tests of components listed in
+- [x] **Never require the `experimental` job.** It runs the tests of components listed in
   `tools/experimental.yml` and is allowed to fail. Before any experimental component is enabled
   anywhere, return it to the blocking set: delete its `tools/experimental.yml` entry and restore
   its gates and invariants in one change.
@@ -26,11 +26,12 @@ procedure is [docs/private-overlay.md](docs/private-overlay.md), "Bootstrapping 
 - [ ] **In the private overlay, require the `checks` job on `main`**, with pull requests and Code
   Owners review. It is the last job of `checks.yml` and needs every other one, `swap-gate`
   included, so it is the one check to require.
-- [ ] **In the private overlay, merge the first `lab/model_roles.json` by an owner override.**
+- [x] **In the private overlay, merge the first `lab/model_roles.json` by an owner override.**
   `swap-gate` has no base table to hold the first one against, so it exits 2 and `checks` fails.
   Every later change is gated normally ([docs/modules/swap-flow.md](docs/modules/swap-flow.md),
   "The overlay's gate").
-- [ ] **In the private overlay, move `HNX_REF` into the tracked file `locks/hnx-ref`** and take up
+- **Overtaken 2026-12-22: the deploy seat is now the only way to deploy.**
+  Was: **In the private overlay, move `HNX_REF` into the tracked file `locks/hnx-ref`** and take up
   the template's new `checks.yml` and `deploy.yml`, in one pull request you review and merge: the
   file holds one full homelab-next commit SHA on its `main` (the value of today's `HNX_REF`
   variable, if that commit is on `main`), and both workflows refuse any other. Then delete the
@@ -60,7 +61,7 @@ procedure is [docs/private-overlay.md](docs/private-overlay.md), "Bootstrapping 
 - [ ] **Put your age public key in the overlay's `.sops.yaml`**, replacing the placeholders, and
   the deploy identity's public key (below). Public keys only; the deploy identity's private key
   goes only into the `production` Environment secret `SOPS_AGE_KEY`.
-- [ ] **Initialise and unseal the secrets store for the first time, and create its KV version 2
+- [x] **Initialise and unseal the secrets store for the first time, and create its KV version 2
   mount (`secret/`).** `hnx secrets seed` refuses a version 1 mount.
 - [ ] **Seed the secrets store and revoke the root token**: `hnx secrets plan`, then `hnx secrets
   seed` with the overlay's `lab/secrets.yml` (docs/private-overlay.md, "Seeding the
@@ -71,23 +72,27 @@ procedure is [docs/private-overlay.md](docs/private-overlay.md), "Bootstrapping 
     addresses;
   - a second age identity for the deploy, its recipient added to `.sops.yaml` (`sops
     updatekeys`).
-- [ ] **Give the deploy a path into the lab** (`HNX_DEPLOY_PATH` is `tailscale` or `self-hosted`):
+- **Overtaken 2026-12-22: the deploy seat is now the only way to deploy.**
+  Was: **Give the deploy a path into the lab** (`HNX_DEPLOY_PATH` is `tailscale` or `self-hosted`):
   the VPN with a federated identity (tag `tag:ci-deploy`, subject the `production` Environment), or
   an ephemeral just-in-time self-hosted runner. Never a persistent runner.
-- [ ] **Create the overlay's `production` Environment**, with deployment branch `main` only.
+- **Overtaken 2026-12-22: the deploy seat is now the only way to deploy.**
+  Was: **Create the overlay's `production` Environment**, with deployment branch `main` only.
   - Secrets: `BAO_SECRET_ID`, `SOPS_AGE_KEY`, `DEPLOY_SSH_KEY`; `ANSIBLE_VAULT_PASSWORD` only if the
     vault password is not in the secrets store.
   - Variables: `SOPS_VERSION`, `SOPS_SHA256`, `HNX_DEPLOY_PATH`, `BAO_ADDR`, `BAO_ROLE_ID`,
     `BAO_CACERT_PEM`, `HNX_VAULT_PASSWORD_REF`, and for the VPN path `TS_OAUTH_CLIENT_ID` and
     `TS_AUDIENCE`. Not `HNX_REF`: that is the tracked file `locks/hnx-ref` (section 1).
-- [ ] **Record host keys** in the overlay's `ansible/known_hosts`, checking each fingerprint out of
+- **Overtaken 2026-12-22: the deploy seat is now the only way to deploy.**
+  Was: **Record host keys** in the overlay's `ansible/known_hosts`, checking each fingerprint out of
   band.
-- [ ] **Run the first deploy by hand** (`deploy.yml` on `main`, from the overlay's Actions page or
+- **Overtaken 2026-12-22: the deploy seat is now the only way to deploy.**
+  Was: **Run the first deploy by hand** (`deploy.yml` on `main`, from the overlay's Actions page or
   `gh workflow run deploy.yml --ref main`) and watch it.
 
 ## 3. Identity (after the first deploy)
 
-- [ ] **Stand up the identity provider and the auth proxy** (ADR-0034):
+- [x] **Stand up the identity provider and the auth proxy** (ADR-0034):
   1. choose where the identity provider runs and set the overlay's `idp` row to it;
   2. put each OIDC client secret in the secrets store, one entry per service under `idp/clients`
      (the auth proxy's included). Put each app's break-glass local admin under its own name in

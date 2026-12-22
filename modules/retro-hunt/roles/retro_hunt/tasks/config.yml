@@ -2,13 +2,21 @@
 # The settings of the run (no secret in them). They are checked by the command itself
 # (`hnx retro check`) before they replace the live file, so an unknown or bad setting stops the
 # deploy and the old file stays.
-- name: The textfile directory exists (the host exporter serves the .prom files in it)
+# The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+# made only when it is missing, an existing one is never chowned or chmodded.
+- name: Look for the textfile directory
+  ansible.builtin.stat:
+    path: "{{ retro_hunt_textfile_dir }}"
+  register: retro_hunt_textfile_stat
+  when: retro_hunt_textfile_dir | length > 0
+
+- name: Create the textfile directory when it is missing (the host exporter serves the .prom files in it)
   ansible.builtin.file:
     path: "{{ retro_hunt_textfile_dir }}"
     state: directory
     owner: "{{ retro_hunt_root_owner }}"
     mode: "0755"
-  when: retro_hunt_textfile_dir | length > 0
+  when: retro_hunt_textfile_dir | length > 0 and not retro_hunt_textfile_stat.stat.exists
 
 - name: The metrics file in it is the job's (it writes it; the directory stays root's)
   ansible.builtin.file:

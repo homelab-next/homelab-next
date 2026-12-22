@@ -521,3 +521,16 @@ func TestRegisterPromptKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestParse_FindingsCheck(t *testing.T) {
+	for _, v := range []string{"", "enforce", "record"} {
+		if c := mustParse(t, scopeYAML+"findings_check: \""+v+"\"\n"); c.FindingsCheck != v {
+			t.Errorf("findings_check = %q, want %q", c.FindingsCheck, v)
+		}
+	}
+	for _, v := range []string{"off", "Record", "shadow"} {
+		if _, err := Parse([]byte(scopeYAML + "findings_check: " + v + "\n")); err == nil {
+			t.Errorf("findings_check %q loaded", v)
+		}
+	}
+}

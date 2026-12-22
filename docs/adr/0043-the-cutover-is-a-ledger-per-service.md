@@ -4,7 +4,7 @@ summary_of: outline:sha256:e66f33ebadfab4c7
 ---
 # ADR-0043: The cutover from the old lab is a ledger, one row per service
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-22)
 - **Date:** 2026-11-07
 - **Related:** ADR-0005 (the swap procedure), ADR-0008 (export hooks), ADR-0010 (the records
   lifecycle), ADR-0011 (what is public), ADR-0013 (the status hub), ADR-0014 (conflict-free

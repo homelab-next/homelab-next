@@ -139,7 +139,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     "new": ("scaffold a component: hnx new role|capability|detection|schema NAME", _new),
     "gen": ("run generators: registry|check|fleet-units|gateway|agent-units|list", _gen),
     "detections": (
-        "detections-as-code: lint|run|map|coverage|lint-ids|compile|validate-techniques",
+        "detections-as-code: lint|run|map|coverage|lint-ids|compile|validate-techniques|fixtures",
         _detections,
     ),
     "registers": (

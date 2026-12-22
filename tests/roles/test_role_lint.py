@@ -33,6 +33,7 @@ ROLE_RULES = [
     "RL013",
     "RL014",
     "RL015",
+    "RL016",
 ]
 
 
@@ -459,3 +460,60 @@ def test_rl005_skips_a_package_name_and_still_catches_a_hostname(tmp_path, tasks
 def test_rl015_a_database_image_needs_a_recovery_entry(tmp_path, template, defaults, bad):
     found = mutate(tmp_path, template=template, defaults=defaults)
     assert ("RL015" in rules(found)) is bad, found
+
+
+# --------------------------------------------------------------------- RL016 the shared textfile folder
+LOOK = """
+- name: Look for the textfile directory
+  ansible.builtin.stat:
+    path: "{{ demo_role_textfile_dir }}"
+  register: demo_role_textfile_stat
+"""
+MAKE = """
+- name: Create it
+  ansible.builtin.file:
+    path: "{{ demo_role_textfile_dir }}"
+    state: directory
+    mode: "0755"
+"""
+LOOP = """
+- name: Create directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - {path: "{{ demo_role_data_dir }}"}
+    - {path: "{{ demo_role_textfile_dir }}"}
+"""
+
+
+@pytest.mark.parametrize(
+    "tasks, bad",
+    [
+        (MAKE, True),
+        (MAKE + "  when: demo_role_textfile_dir != ''\n", True),
+        (MAKE.replace("    state: directory\n", ""), True),  # sets the mode of what is there
+        (LOOP, True),
+        (LOOK + MAKE + "  when: demo_role_textfile_stat.stat.exists\n", True),
+        (MAKE + "  when: not demo_role_textfile_stat.stat.exists\n", True),  # nothing looked
+        (LOOK + MAKE + "  when: not demo_role_textfile_stat.stat.exists\n", False),
+        (
+            LOOK + MAKE + "  when:\n    - demo_role_textfile_dir != ''\n"
+            "    - not demo_role_textfile_stat.stat.exists\n",
+            False,
+        ),
+        (MAKE.replace('dir }}"', 'dir }}/own"'), False),  # a folder below it is the role's own
+    ],
+)
+def test_rl016_the_textfile_folder_is_only_created_when_missing(tmp_path, tasks, bad):
+    spec = "demo_role_textfile_dir: /var/lib/demo-textfile\n"
+    assert ("RL016" in rules(mutate(tmp_path, main_tasks=tasks, defaults=spec))) is bad
+
+
+def test_rl016_holds_in_every_shipped_and_module_role():
+    roles = [*ROOT.glob("ansible/roles/*"), *ROOT.glob("modules/*/roles/*")]
+    found: list = []
+    for role in roles:
+        role_lint._check_textfile_dirs(role, found)
+    assert roles and found == []

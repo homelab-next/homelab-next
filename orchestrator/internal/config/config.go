@@ -295,6 +295,12 @@ func (e ExecRunner) IsZero() bool {
 		e.MaxResponseBytes == 0 && e.KillGraceSeconds == 0
 }
 
+// The values of findings_check.
+const (
+	FindingsEnforce = "enforce"
+	FindingsRecord  = "record"
+)
+
 // livenessModes are runner.liveness's values.
 var livenessModes = map[string]bool{"": true, "cpu": true, "progress": true}
 
@@ -383,6 +389,9 @@ type Config struct {
 	// TreeRoot is the shared tree's root; when set, a job that ends cleanly but wrote nothing
 	// under its profile's findings prefix is marked failed. Empty disables the check.
 	TreeRoot string `yaml:"tree_root"`
+	// FindingsCheck is what the findings check does with a job that wrote nothing: "enforce" (the
+	// default, also when empty) fails it, "record" logs that it would have and changes nothing.
+	FindingsCheck string `yaml:"findings_check"`
 	// AcceptanceDir holds the per-profile acceptance contracts, one <agent_key>.yml each (package
 	// accept); relative to the config's directory when not absolute. Empty: no profile has one and
 	// no run is verified. A contract in shadow mode records and publishes its verdict and changes
@@ -643,6 +652,11 @@ func (c Config) check() error {
 	}
 	if c.APIPprof && !c.APIAuth.On() {
 		return errors.New("api_pprof: profiling needs authentication on (it would open the process's profiles to every local user)")
+	}
+	switch c.FindingsCheck {
+	case "", FindingsEnforce, FindingsRecord:
+	default:
+		return fmt.Errorf("findings_check %q: want enforce or record", c.FindingsCheck)
 	}
 	if c.APIMaxUnfinishedPerCaller < 0 {
 		return fmt.Errorf("api_max_unfinished_per_caller %d is negative", c.APIMaxUnfinishedPerCaller)

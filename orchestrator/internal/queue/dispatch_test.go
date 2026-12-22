@@ -4,6 +4,7 @@ package queue
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/accept"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/grants"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner/runnertest"
@@ -351,5 +353,63 @@ func TestScheduler_PromptCarriesTheKeyRing(t *testing.T) {
 	r2.tick()
 	if j := r2.job("run-1"); len(run2.Sessions()) != 1 || strings.Contains(run2.Sessions()[0].Prompt, "[key-ring]") || j.State == store.StateFailed {
 		t.Fatalf("a missing key-ring file must not fail the job: %s", j.State)
+	}
+}
+
+// findings_check record: the same run is logged and stays done.
+func TestScheduler_FindingsCheckRecordOnlyFailsNothing(t *testing.T) {
+	var logged []string
+	root := t.TempDir()
+	r := newRig(t, rigOptions{runner: runnertest.New(runnertest.Answer("done")), profiles: profileWith(findingsProfile),
+		tweak: func(c *Config) {
+			c.TreeRoot, c.FindingsRecordOnly = root, true
+			c.Log = func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) }
+		}})
+	r.submit("run-1", defaultProfile)
+	r.tick()
+	if j := r.job("run-1"); j.State != store.StateDone || j.FailureClass != "" {
+		t.Fatalf("job = %s %q %q", j.State, j.FailureClass, j.LocalFailedReason)
+	}
+	if !strings.Contains(strings.Join(logged, "\n"), "it would fail (findings_check: record)") {
+		t.Fatalf("not logged: %q", logged)
+	}
+}
+
+// A contract whose finding check allows none exempts a quiet run; one that wants a finding does not.
+func TestScheduler_AContractThatAllowsNoFindingExemptsAQuietRun(t *testing.T) {
+	// the run answers "done": a contract that rejects it (in shadow mode, so only the findings check
+	// can fail the job) does not exempt it, whatever its finding check allows
+	for name, tc := range map[string]struct {
+		check string
+		want  store.State
+	}{
+		"min 0 but the answer needs a finding": {
+			"{id: note, kind: finding, min: 0}\n  - {id: c, kind: consistency, rules: [{when: {answer_last_line: done}, require: {escalate: true}}]}",
+			store.StateFailed},
+		"min 0 and a second check wants one": {
+			"{id: note, kind: finding, min: 0}\n  - {id: more, kind: finding, min: 1}", store.StateFailed},
+		"min 0":            {"{id: note, kind: finding, min: 0}", store.StateDone},
+		"max only":         {"{id: note, kind: finding, max: 1}", store.StateDone},
+		"min 1":            {"{id: note, kind: finding, min: 1}", store.StateFailed},
+		"count 1":          {"{id: note, kind: finding, count: 1}", store.StateFailed},
+		"no finding check": {`{id: line, kind: answer_last_line, in: ["done"]}`, store.StateFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := accept.Parse([]byte("agent_key: watcher\nmode: shadow\nchecks:\n  - " + tc.check + "\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := t.TempDir()
+			r := newRig(t, rigOptions{runner: runnertest.New(runnertest.Answer("done")), profiles: profileWith(findingsProfile),
+				tweak: func(cfg *Config) {
+					cfg.TreeRoot = root
+					cfg.Acceptance = map[string]*accept.Contract{"watcher": c}
+				}})
+			r.submit("run-1", defaultProfile)
+			r.tick()
+			if j := r.job("run-1"); j.State != tc.want {
+				t.Fatalf("job = %s %q, want %s", j.State, j.LocalFailedReason, tc.want)
+			}
+		})
 	}
 }

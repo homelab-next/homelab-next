@@ -14,7 +14,7 @@ from homelabnext._yaml import safe_load as _yaml_safe_load
 from . import attack, coverage, detmap, lint
 from .adapters import BindingError, Target, UnsupportedConstruct, get_backend, load_bindings
 from .runner import compiled_backends, run_all, run_compiled
-from .sigma import load_mapping, load_rules
+from .sigma import RuleError, load_mapping, load_rules
 
 
 def _resolve_known_ids(root: Path, backend_name: str, snapshot_arg: str | None):
@@ -56,6 +56,57 @@ def mapping_for(root: Path, backend: str) -> Path | None:
             file=sys.stderr,
         )
     return generic if generic.exists() else None
+
+
+def _run_evtx(root: Path, map_path: Path | None, backend: str | None, out: Path | None) -> int:
+    """``fixtures run-evtx``: 0 every det id caught, 1 a miss, 2 a bad map or backend, 100 could
+    not measure (no reader, an unreadable or changed file, a rule that cannot be scored)."""
+    import json
+
+    from homelabnext.state import atomic_write_text
+
+    from . import evtx
+
+    if backend is None:
+        names = compiled_backends()
+        if len(names) != 1:
+            print(f"name one backend with --backend: {', '.join(names)}", file=sys.stderr)
+            return 2
+        (backend,) = names
+    elif backend not in compiled_backends():
+        print(
+            f"backend {backend!r} cannot evaluate what it compiles; "
+            f"known: {', '.join(compiled_backends())}",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        fixture_map = evtx.load_map(map_path or root / evtx.DIR / evtx.MAP_NAME)
+        report = evtx.run_evtx(root, fixture_map, load_rules(root), backend)
+    except (evtx.EvtxFixtureError, RuleError) as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    except evtx.EvtxReaderMissing as exc:
+        print(f"could not measure: {exc}", file=sys.stderr)
+        return 100  # could not measure (invariants-runner convention)
+    except Exception as exc:
+        # exit 1 means "missed" here, and an uncaught error would leave with 1: say what broke
+        # and answer "could not measure"
+        import traceback
+
+        traceback.print_exc()
+        print(f"could not measure: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 100
+    print(report.render())
+    if out:
+        try:
+            atomic_write_text(out, json.dumps(report.as_doc(), indent=2) + "\n")
+        except Exception as exc:
+            # the verdicts are printed above: a miss stays a miss, anything else was not recorded
+            print(f"could not write {out}: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 1 if report.exit_code == 1 else 100
+        print(f"wrote {out}", file=sys.stderr)
+    return report.exit_code
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -114,6 +165,15 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="for an unknown sub-technique whose parent IS known, suggest tagging the parent",
     )
+    fx = sub.add_parser("fixtures", help="recorded-event fixtures (docs/detections.md)")
+    fx_sub = fx.add_subparsers(dest="fixtures_cmd", required=True)
+    fe = fx_sub.add_parser(
+        "run-evtx",
+        help="event-log files through the compiled rules: caught or missed per det id, no engine",
+    )
+    fe.add_argument("--map", type=Path, help="the fixture map (default: under the root)")
+    fe.add_argument("--backend", help="the backend to compile with (default: the compiled one)")
+    fe.add_argument("--out", type=Path, help="also write the report here, as JSON")
     a = ap.parse_args(argv)
     root: Path = a.root
     mapfile = root / "det_map.yml"
@@ -148,6 +208,8 @@ def main(argv: list[str] | None = None) -> int:
         probs, ran = native.run_native(root, tester)
         print("\n".join(probs) or f"native fixtures ok ({ran} through the engine)")
         return 1 if probs or ran == 0 else 0
+    if a.cmd == "fixtures":
+        return _run_evtx(root, a.map, a.backend, a.out)
     if a.cmd == "lint":
         probs = lint.lint_rules(root)
         print("\n".join(probs) or "lint ok")

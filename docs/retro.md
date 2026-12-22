@@ -6,7 +6,7 @@ summary_of: outline:sha256:c29a303302805e7f
 
 When a new indicator reaches the threat-intel platform, the lake's old events may already hold it.
 The retro job looks. It is `hnx retro run`; the decisions are in
-[ADR-0063](adr/0063-search-the-lakes-history-when-a-new-indicator-arrives.md) (status: proposed). A
+[ADR-0063](adr/0063-search-the-lakes-history-when-a-new-indicator-arrives.md) (status: accepted). A
 person's own one-off search is `hnx retro sweep`: it reads the lake and stores nothing.
 
 ## What a sighting is

@@ -4,7 +4,7 @@ summary_of: outline:sha256:a8e495b12c4e4cce
 ---
 # ADR-0063: Search the lake's history when a new indicator arrives, and label a hit as found later
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-22)
 - **Date:** 2026-12-18
 - **Related:** ADR-0027, ADR-0033, ADR-0056, ADR-0060, [lake](../../homelabnext/lake/README.md),
   [checklist](../checklist.md) E-03, `homelabnext/retro/`, `modules/retro-hunt/`

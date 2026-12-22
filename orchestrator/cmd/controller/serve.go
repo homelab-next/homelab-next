@@ -241,7 +241,8 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 		Store: st, Pool: pool, Profiles: s.profiles, Lessons: s.lessons, Contracts: s.contracts, Acceptance: s.acceptance, Grants: s.catalog,
 		KeyringDir: s.path(cfg.KeyringDir), ProfileSystems: s.profileSystems, RunbooksFull: cfg.RunbooksFullCount(),
 		Concurrency: max(cfg.Concurrency, 1), UsageDir: filepath.Join(filepath.Dir(dbPath), "usage"),
-		TreeRoot: cfg.TreeRoot, GatewayTagPrefix: cfg.Events.GatewayTagPrefix, OrphanGrace: orphanGrace, Log: lg.Printf,
+		TreeRoot: cfg.TreeRoot, FindingsRecordOnly: cfg.FindingsCheck == config.FindingsRecord,
+		GatewayTagPrefix: cfg.Events.GatewayTagPrefix, OrphanGrace: orphanGrace, Log: lg.Printf,
 	})
 	if err != nil {
 		lg.Printf("controller: scheduler: %v", err)

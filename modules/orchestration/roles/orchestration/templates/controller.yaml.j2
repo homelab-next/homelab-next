@@ -138,6 +138,10 @@ keyring_dir: {{ orchestration_keyring_dir | to_json }}
 {% if orchestration_acceptance_dir != '' %}
 acceptance_dir: {{ orchestration_acceptance_dir | to_json }}
 {% endif %}
+{% if orchestration_tree_root != '' %}
+tree_root: {{ orchestration_tree_root | to_json }}
+findings_check: {{ orchestration_findings_check | to_json }}
+{% endif %}
 prompt_contracts: []
 api_max_unfinished_per_caller: {{ orchestration_api_max_unfinished_per_caller | int }}
 api_auth:

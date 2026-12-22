@@ -357,6 +357,15 @@ argument_specs:
         type: str
         description: 'The directory on the host of acceptance contracts (<agent key>.yml), each naming a registered profile; a run of that profile is verified against it. Empty: no run is verified.'
         default: ''
+      orchestration_tree_root:
+        type: str
+        description: 'The shared tree''s root on the host, under which the profiles'' findings directories lie; the service user needs read access to it. Empty: no findings check, and a contract''s finding checks stay unchecked.'
+        default: ''
+      orchestration_findings_check:
+        type: str
+        choices: [record, enforce]
+        description: 'With orchestration_tree_root: record logs a job that ended cleanly and wrote no finding and changes nothing; enforce fails it.'
+        default: record
       orchestration_admin_ref:
         type: str
         description: 'secret: reference of the operator''s admin token.'

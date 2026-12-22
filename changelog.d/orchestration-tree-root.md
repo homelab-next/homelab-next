@@ -1,0 +1,3 @@
+orchestration: the role can render `tree_root` (`orchestration_tree_root`), so the controller and the acceptance contracts can see whether a run really wrote its finding. New controller key `findings_check` (`orchestration_findings_check`, the role's default `record`): a job that wrote nothing is logged and left as it ended; `enforce` fails it, as before. A contract whose finding check allows no finding exempts a quiet run, unless the contract rejects that run.
+
+vault mcp: new setting `findings_group_readable` (default off): findings are created mode 0640 instead of 0600, so that a site can let the server's group, or a named reader by access list, read them.

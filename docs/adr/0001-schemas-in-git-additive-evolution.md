@@ -4,7 +4,7 @@ summary_of: outline:sha256:45d346fa6c32983a
 ---
 # ADR-0001: Contracts live in `schemas/` in git, vendor schemas are pinned, and evolution is additive-only
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-22)
 - **Date:** 2026-10-15
 - **Related:** ADR-0003, ADR-0005, `docs/interfaces.md`, `CONTRIBUTING.md` (ground rule 2),
   `tools/schema_check.py`

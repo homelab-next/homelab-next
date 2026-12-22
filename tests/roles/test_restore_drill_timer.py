@@ -321,7 +321,7 @@ def test_an_unmount_that_fails_says_why(lab, monkeypatch, capsys):
 
 
 def test_a_mount_the_kernel_query_does_not_report_is_still_unmounted(lab, monkeypatch, capsys):
-    """guest:hnx-staging 2026-12-09..16: os.path.ismount answered False for a live mount, the umount
+    """One guest, 2026-12-09..16: os.path.ismount answered False for a live mount, the umount
     was skipped, the loop stayed attached (the mount held it) and the scratch directory (a mount
     point) could not be removed.  Teardown goes by what the drill itself mounted."""
     fake(

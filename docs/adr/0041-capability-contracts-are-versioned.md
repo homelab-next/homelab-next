@@ -4,7 +4,7 @@ summary_of: outline:sha256:786224f667fe3270
 ---
 # ADR-0041: Version capability contracts and test every version claimed
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-22)
 - **Date:** 2026-11-07
 - **Related:** ADR-0001 (schemas evolve additively), ADR-0005 (swap procedure and conformance),
   ADR-0026 (its amendment's overlap release for wire names), ADR-0027 (modules, slots and

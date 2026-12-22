@@ -218,8 +218,14 @@ orchestration_profile_systems_file: ""
 # optional: the directory of generated key-ring files (<agent key>.<lane>.yaml); a prompt carries its agent's as [key-ring]
 orchestration_keyring_dir: ""
 # optional: the directory of acceptance contracts (<agent key>.yml, one per profile), already on the host; empty: no run is verified. Read once
-# at start (restart the controller after a contract changes). Its finding checks need tree_root, which this role does not render: they stay unchecked.
+# at start (restart the controller after a contract changes). Its finding checks need orchestration_tree_root: without it they stay unchecked.
 orchestration_acceptance_dir: ""
+# optional: the shared tree's root on the host, under which each profile's findings directory lies (orchestration_scope.findings_root and the
+# profile's path scope name it). The findings check and the contracts' finding checks read there; the service user needs read access, which the
+# site grants (the unit gives no write access to it). Never under /home, /root or /tmp. Empty: neither reads anything.
+orchestration_tree_root: ""
+# with orchestration_tree_root: record logs a job that ended cleanly and wrote no finding and changes nothing; enforce fails it
+orchestration_findings_check: record
 
 # --- the job API's callers (token digests only reach the host) ------------------------------------
 # Each reference resolves to one token of at least 32 characters, no whitespace, written to the host

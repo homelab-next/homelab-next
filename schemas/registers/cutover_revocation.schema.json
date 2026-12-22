@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/registers/cutover_revocation/1.0",
   "title": "Cutover revocation record",
-  "x-draft": "ADR-0043 (proposed): the revocation ledger of decision 8; read by `hnx cutover revocations check` and the archive gate; not frozen, may change before acceptance",
+  "x-draft": "ADR-0043 (accepted 2026-12-22): the revocation ledger of decision 8; read by `hnx cutover revocations check` and the archive gate; not frozen, may change",
   "description": "One record per old credential name (ADR-0043 decision 8). It holds the NAME only: the schema has no field that could hold a value, and the check refuses a name that looks like one. The state (held, revoked, reissued, verified) is NOT a field: it is derived from the record's `transition` events. `verified_by` says how the old credential was checked at its issuer; the old value is never presented to test it.",
   "type": "object",
   "properties": {

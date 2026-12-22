@@ -110,14 +110,22 @@
   when: not ansible_check_mode and lake_writer_start | bool
 
 # The health export (README "Health metrics"): one timer for the whole instance, not one per table
-- name: The textfile directory exists (the host exporter serves the .prom files in it)
+# The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+# made only when it is missing, an existing one is never chowned or chmodded.
+- name: Look for the textfile directory
+  ansible.builtin.stat:
+    path: "{{ lake_writer_textfile_dir }}"
+  register: lake_writer_textfile_stat
+  when: lake_writer_textfile_dir | length > 0
+
+- name: Create the textfile directory when it is missing (the host exporter serves the .prom files in it)
   ansible.builtin.file:
     path: "{{ lake_writer_textfile_dir }}"
     state: directory
     owner: "{{ lake_writer_owner }}"
     group: "{{ lake_writer_owner_group }}"
     mode: "0755"
-  when: lake_writer_textfile_dir | length > 0
+  when: lake_writer_textfile_dir | length > 0 and not lake_writer_textfile_stat.stat.exists
 
 - name: Write the health export service and timer
   ansible.builtin.template:

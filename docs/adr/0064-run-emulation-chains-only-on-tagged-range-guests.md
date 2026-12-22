@@ -4,7 +4,7 @@ summary_of: outline:sha256:c0bcd812ae0ef47a
 ---
 # ADR-0064: Run an emulation chain only on tagged range guests, score each step, and propose a rule for each miss
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-22)
 - **Date:** 2026-12-18
 - **Related:** ADR-0006, ADR-0027, ADR-0044, ADR-0056, ADR-0060,
   [detections](../detections.md), [network scope](../modules/network-scope.md),

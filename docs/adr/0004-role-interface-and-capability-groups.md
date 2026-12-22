@@ -4,7 +4,7 @@ summary_of: outline:sha256:b3d0e1b40715040f
 ---
 # ADR-0004: Roles declare an interface and inventory groups are capabilities
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-22)
 - **Date:** 2026-10-15
 - **Related:** ADR-0002, ADR-0005, ADR-0008, `docs/role-interface.md`
 - **Amended:** 2026-11-07 by ADR-0040 (decision 1): the `backup` and `restore` hooks of decision 1
