@@ -34,6 +34,7 @@ __all__ = [
     "ddl",
     "delete_batch_sql",
     "delete_old_sql",
+    "delete_range_sql",
     "delete_run_sql",
     "insert_sql",
     "schema",
@@ -41,7 +42,14 @@ __all__ = [
 
 NAMESPACE = "retro"
 #: the version of each table's columns; a golden file pins the DDL of each
-TABLE_VERSIONS = {"indicator": 1, "sighting": 1, "self_test": 1}
+TABLE_VERSIONS = {
+    "indicator": 1,
+    "sighting": 1,
+    "self_test": 1,
+    "ingress_pair": 1,
+    "ingress_new": 1,
+    "rare_domain": 1,
+}
 _ID = "https://schemas.example.com/homelabnext/retro/{}/1.0"
 
 _STR = {"type": "string"}
@@ -176,6 +184,82 @@ _DEFINITIONS: dict[str, dict] = {
         },
         ["uid", "time", "query_hostname", "src_endpoint", "run_id", "tlp"],
     ),
+    # -- the derived feeds (baseline.py)
+    "ingress_pair": _doc(
+        "ingress_pair",
+        ["dst_ip", "port", "protocol"],
+        "as_of",
+        {
+            "dst_ip": _STR,
+            "port": _INT,
+            "protocol": _STR,
+            "first_seen": _TS,
+            "last_seen": _TS,
+            "days_seen": _INT,
+            "connections": _INT,
+            "max_sources_day": _INT,
+            "as_of": _TS,
+            "tlp": _STR,
+        },
+        [
+            "dst_ip",
+            "port",
+            "protocol",
+            "first_seen",
+            "last_seen",
+            "days_seen",
+            "connections",
+            "max_sources_day",
+            "as_of",
+            "tlp",
+        ],
+    ),
+    "ingress_new": _doc(
+        "ingress_new",
+        ["day", "dst_ip", "port", "protocol"],
+        "day",
+        {
+            "day": _TS,
+            "dst_ip": _STR,
+            "port": _INT,
+            "protocol": _STR,
+            "first_seen": _TS,
+            "connections": _INT,
+            "sources": _INT,
+            "found_at": _TS,
+            "tlp": _STR,
+        },
+        [
+            "day",
+            "dst_ip",
+            "port",
+            "protocol",
+            "first_seen",
+            "connections",
+            "sources",
+            "found_at",
+            "tlp",
+        ],
+    ),
+    "rare_domain": _doc(
+        "rare_domain",
+        ["day", "domain"],
+        "day",
+        {
+            "day": _TS,
+            "domain": _STR,
+            "hosts": _INT,
+            "queries": _INT,
+            "first_query": _TS,
+            "example_src": _STR,
+            "first_listed": _STR,
+            "band": _STR,
+            "is_dga": _BOOL,
+            "found_at": _TS,
+            "tlp": _STR,
+        },
+        ["day", "domain", "hosts", "queries", "first_query", "found_at", "tlp"],
+    ),
 }
 TABLES = tuple(_DEFINITIONS)
 _SCHEMAS = {n: schema_from_json(d) for n, d in _DEFINITIONS.items()}
@@ -299,6 +383,17 @@ def delete_run_sql(*, catalog: str) -> str:
     )
 
 
+_DERIVED = ("ingress_pair", "ingress_new", "rare_domain")
+
+
+def delete_range_sql(name: str, *, catalog: str) -> str:
+    """Remove a derived table's rows from ``:lo`` to ``:hi`` of its time column."""
+    if name not in _DERIVED:
+        raise RetroError(f"not a derived table: {name!r}")
+    t = _q_col(schema(name).time_column)
+    return f"DELETE FROM {_target(name, catalog)} WHERE {t} >= :lo AND {t} < :hi"
+
+
 def delete_old_sql(*, catalog: str) -> str:
     """Remove self-test rows older than ``:hi`` (and not older than ``:lo``): the bounded sweep of
     leftovers."""
@@ -356,6 +451,13 @@ class Store:
             {"batch": batch, "lo": since, "hi": until},
         )
         self._insert("sighting", [r.as_row() for r in rows])
+
+    def replace(
+        self, name: str, rows: Sequence[Mapping[str, Any]], *, lo: datetime, hi: datetime
+    ) -> None:
+        """Put ``rows`` in place of a derived table's rows from ``lo`` to ``hi``."""
+        self._run(delete_range_sql(name, catalog=self.write), {"lo": lo, "hi": hi})
+        self._insert(name, rows)
 
     # -- the negative control's own rows
     def write_self_test(self, row: Mapping[str, Any]) -> None:
