@@ -32,8 +32,8 @@ DATA = {
 
 
 def test_render_writes_names_versions_and_ids() -> None:
-    text, missing, counts = sw.render(["desk-01"], DATA, NOW)
-    assert missing == [] and counts == {"software": 3, "extensions": 2}
+    text, missing, counts = sw.render(["desk-01"], DATA, NOW, ["*"])
+    assert missing == [] and counts == {"software": 3, "extensions": 2, "left_out": 0}
     assert (
         'siem_software_info{agent="desk-01",product="Example Browser",version="12.0.1"} 1' in text
     )
@@ -44,7 +44,7 @@ def test_render_writes_names_versions_and_ids() -> None:
 
 
 def test_an_agent_without_inventory_is_missing_not_empty() -> None:
-    text, missing, _ = sw.render(["desk-01", "gone"], DATA, NOW)
+    text, missing, _ = sw.render(["desk-01", "gone"], DATA, NOW, ["*"])
     assert missing == ["gone"]
     assert 'agent="gone"' not in text
 
@@ -89,7 +89,7 @@ def test_a_manager_that_cannot_be_read_keeps_the_old_file(tmp_path: Path, monkey
         raise subprocess.CalledProcessError(1, ["docker"])
 
     monkeypatch.setattr(sw, "read_manager", boom)
-    args = ["--compose-file", "c.yml", "--out", str(out), "--agent", "desk-01"]
+    args = ["--compose-file", "c.yml", "--out", str(out), "--agent", "desk-01", "--product", "*"]
     assert sw.main(args) == 1
     assert out.read_text() == "old\n"
     monkeypatch.setattr(sw, "read_manager", lambda *_a, **_k: DATA)
@@ -99,7 +99,9 @@ def test_a_manager_that_cannot_be_read_keeps_the_old_file(tmp_path: Path, monkey
 
 
 def test_an_agent_with_only_an_operating_system_was_not_measured() -> None:
-    text, missing, _ = sw.render(["desk-01"], {"desk-01": {"os": [["Example OS", "10"]]}}, NOW)
+    text, missing, _ = sw.render(
+        ["desk-01"], {"desk-01": {"os": [["Example OS", "10"]]}}, NOW, ["*"]
+    )
     assert missing == ["desk-01"] and "Example OS" not in text
 
 
@@ -119,3 +121,38 @@ def test_one_unreadable_database_leaves_the_others(tmp_path: Path) -> None:
     )  # fmt: skip
     got = json.loads(out.stdout)
     assert list(got) == ["fine"] and got["fine"]["programs"] == [["A\ufffd", "1"]]
+
+
+def test_only_matching_programs_are_named(tmp_path: Path, monkeypatch, capsys) -> None:
+    programs = [
+        ["Example Browser", "1"],
+        ["Example Browser Helper", "2"],
+        ["Editor++ (x64)", "3"],
+        ['Quoted "Browser"\nsecret_metric 1', "4"],
+        ["Hidden Tool", "5"],
+    ]
+    data = {"desk-01": {"programs": programs, "os": [["Example OS", "10"]]}}
+    monkeypatch.setattr(sw, "read_manager", lambda *_a, **_k: data)
+    out = tmp_path / "a" / "siem_software.prom"
+    out.parent.mkdir()
+    args = ["--compose-file", "c.yml", "--out", str(out), "--agent", "desk-01"]
+    wanted = ["--product=Example Browser", "--product=Editor++ (x64)", "--product=Quoted*"]
+    assert sw.main([*args, *wanted]) == 0
+    text, said = out.read_text(), capsys.readouterr()
+    assert 'product="Example Browser",version="1"' in text
+    assert 'product="Editor++ (x64)",version="3"' in text
+    assert 'product="Quoted \\"Browser\\"secret_metric 1",version="4"' in text
+    assert "\nsecret_metric" not in text
+    assert 'siem_software_products_left_out{agent="desk-01"} 2' in text
+    assert "software=4 extensions=0 left_out=2" in said.out
+    for name in ("Hidden Tool", "Helper"):
+        assert name not in text + said.out + said.err
+
+    assert sw.main(args) == 0  # no pattern: no program, the operating system still comes
+    text, said = out.read_text(), capsys.readouterr()
+    assert [line for line in text.splitlines() if line.startswith("siem_software_info{")] == [
+        'siem_software_info{agent="desk-01",product="Example OS",version="10"} 1'
+    ]
+    assert 'siem_software_products_left_out{agent="desk-01"} 5' in text
+    for name, _ in programs:
+        assert name not in text + said.out + said.err

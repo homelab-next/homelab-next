@@ -28,6 +28,9 @@
       # the agent names reach a unit's command line: a list of plain host-like names
       - wazuh_software_inventory_agents is sequence and wazuh_software_inventory_agents is not string
       - wazuh_software_inventory_agents | reject('match', '^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}\Z') | list | length == 0
+      # the patterns reach the same command line, each in double quotes: no quote, backslash, percent or dollar sign
+      - wazuh_software_inventory_products is sequence and wazuh_software_inventory_products is not string
+      - wazuh_software_inventory_products | reject('match', '^[A-Za-z0-9 ._+()*?!,&#:/\[\]-]{1,128}\Z') | list | length == 0
       - wazuh_alerts_max_age_seconds | int >= 120
       - wazuh_indexer_gid | int >= 1 and wazuh_dashboard_gid | int >= 1 and wazuh_manager_gid | int >= 1
       - wazuh_indexer_heap is match('^[1-9][0-9]{0,3}[mg]\Z')

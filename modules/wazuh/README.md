@@ -288,11 +288,13 @@ fails and is held.
 `wazuh_software_inventory_agents` (default none: off) names SIEM agents whose inventory is made usable outside
 the SIEM. A timer (`hnx-wazuh-software.timer`, hourly, role task `software.yml`) runs `hnx_wazuh_software.py`,
 which reads the manager's per-agent syscollector database read-only and writes `siem_software.prom` into
-`wazuh_textfile_dir`: `siem_software_info{agent,product,version}` (the operating system is one of the products),
+`wazuh_textfile_dir`: `siem_software_info{agent,product,version}` (the operating system is one of the products; a program is one only
+if its name matches a pattern in `wazuh_software_inventory_products`, shell-style and case-sensitive, default
+empty: none; the rest are only counted in `siem_software_products_left_out{agent}`),
 `siem_browser_extension_info{agent,browser,extension_id,name,version,enabled}` (the manager and the agent
 have to be 4.14 or newer for extensions), `siem_software_inventory_read_timestamp_seconds{agent}` and
 `siem_software_inventory_agent_seen_timestamp_seconds{agent}`. No user, profile or path column is read. Name
-only agents whose software list may be seen by everyone who can query the metrics. A failed read leaves the
+only agents and programs whose names may be seen by everyone who can query the metrics. A failed read leaves the
 previous file in place, so a reader that needs current figures filters on the two timestamps.
 The defence graph can read these series ([lake](../../homelabnext/lake/README.md), `software_inventory`).
 

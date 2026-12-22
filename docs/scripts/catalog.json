@@ -3885,7 +3885,7 @@
         "2": "usage error or an unsafe output path"
       },
       "id": "wazuh-software-inventory",
-      "inputs": "--compose-file FILE --out FILE [--owner USER] --agent NAME [--agent NAME ...]; runs docker compose exec to read the manager's agent databases read-only",
+      "inputs": "--compose-file FILE --out FILE [--owner USER] --agent NAME [--agent NAME ...] [--product PATTERN ...]; runs docker compose exec to read the manager's agent databases read-only",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-wazuh-software",
       "kind": "tool",
       "language": "python",

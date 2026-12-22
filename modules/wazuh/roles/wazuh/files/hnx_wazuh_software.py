@@ -7,7 +7,7 @@
 #   owner: platform
 #   trigger: [timer:wazuh/hnx-wazuh-software, role:wazuh]
 #   installs_to: /usr/local/libexec/homelabnext/hnx-wazuh-software
-#   inputs: "--compose-file FILE --out FILE [--owner USER] --agent NAME [--agent NAME ...]; runs docker compose exec to read the manager's agent databases read-only"
+#   inputs: "--compose-file FILE --out FILE [--owner USER] --agent NAME [--agent NAME ...] [--product PATTERN ...]; runs docker compose exec to read the manager's agent databases read-only"
 #   outputs: "the metrics file (atomic rename, 0600); one line on stdout with counts"
 #   exit:
 #     "0": every named agent's inventory was written
@@ -17,7 +17,8 @@
 
 The manager keeps each agent's syscollector inventory in one SQLite database per agent.  This reads
 the named agents' programs, operating system and browser extensions there (read-only) and writes them
-as ``siem_software_info`` and ``siem_browser_extension_info``.  Only names, versions, extension ids
+as ``siem_software_info`` and ``siem_browser_extension_info``.  A program is written only if its name
+matches a ``--product`` pattern (none given: no program); the others are counted, never named.  Only names, versions, extension ids
 and the browser's name are selected: no user, profile or path column is read.  The strings come from
 the endpoint, so they are data: control characters are dropped, each is cut to a bound and escaped.
 """
@@ -25,6 +26,7 @@ the endpoint, so they are data: control characters are dropped, each is cut to a
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
 import shutil
@@ -93,18 +95,32 @@ def series(name: str, labels: list[tuple[str, object]], value: object = 1) -> st
     return f"{name}{{{body}}} {value}"
 
 
-def render(agents: list[str], data: dict, now: float) -> tuple[str, list[str], dict[str, int]]:
+def render(
+    agents: list[str], data: dict, now: float, products: list[str]
+) -> tuple[str, list[str], dict[str, int]]:
     """The metrics text, the agents that have no inventory, and the series counts."""
     software: set[str] = set()
     extensions: set[str] = set()
-    read, seen, missing = [], [], []
+    read, seen, left_out, missing = [], [], [], []
+    dropped = 0
     for agent in agents:
         got = data.get(agent) or {}
-        programs = [(n, v) for n, v in got.get("programs") or [] if clean(n)][:MAX_ROWS]
+        programs = [(n, v) for n, v in got.get("programs") or [] if clean(n)]
         if not programs:  # an endpoint always has programs: none means they were not measured
             missing.append(agent)
             continue
-        for name, version in [*programs, *((got.get("os") or [])[:1])]:
+        wanted = [
+            (n, v) for n, v in programs if any(fnmatch.fnmatchcase(clean(n), p) for p in products)
+        ]
+        left_out.append(
+            series(
+                "siem_software_products_left_out",
+                [("agent", agent)],
+                len(programs) - len(wanted),
+            )
+        )
+        dropped += len(programs) - len(wanted)
+        for name, version in [*wanted[:MAX_ROWS], *((got.get("os") or [])[:1])]:
             software.add(
                 series(
                     "siem_software_info",
@@ -146,6 +162,11 @@ def render(agents: list[str], data: dict, now: float) -> tuple[str, list[str], d
             sorted(extensions),
         ),
         (
+            "siem_software_products_left_out",
+            "Installed programs that no product pattern matches (not written).",
+            left_out,
+        ),
+        (
             "siem_software_inventory_read_timestamp_seconds",
             "When the inventory was last read.",
             read,
@@ -157,7 +178,7 @@ def render(agents: list[str], data: dict, now: float) -> tuple[str, list[str], d
         ),
     ):
         lines += [f"# HELP {name} {helptext}", f"# TYPE {name} gauge", *values]
-    counts = {"software": len(software), "extensions": len(extensions)}
+    counts = {"software": len(software), "extensions": len(extensions), "left_out": dropped}
     return "\n".join(lines) + "\n", missing, counts
 
 
@@ -196,6 +217,12 @@ def main(argv: list[str] | None = None) -> int:
         "--owner", default=None, help="user that owns the file and reads it (mode 0600)"
     )
     ap.add_argument("--agent", action="append", required=True, help="a SIEM agent's name")
+    ap.add_argument(
+        "--product",
+        action="append",
+        default=[],
+        help="shell-style pattern (case-sensitive, whole name) of a program to write; none: no program",
+    )
     args = ap.parse_args(argv)
     try:
         data = read_manager(args.compose_file, args.agent)
@@ -205,14 +232,15 @@ def main(argv: list[str] | None = None) -> int:
         why = f"{type(exc).__name__} {clean(said[-1]) if said else ''}".strip()
         print(f"cannot read the manager's inventory: {why}", file=sys.stderr)
         return 1
-    text, missing, counts = render(args.agent, data, time.time())
+    text, missing, counts = render(args.agent, data, time.time(), args.product)
     try:
         write_atomic(Path(args.out), text, args.owner)
     except ValueError as exc:
         print(exc, file=sys.stderr)
         return 2
     print(
-        f"software={counts['software']} extensions={counts['extensions']} agents={len(args.agent)}"
+        f"software={counts['software']} extensions={counts['extensions']} "
+        f"left_out={counts['left_out']} agents={len(args.agent)}"
     )
     if missing:
         print(f"{len(missing)} named agent(s) have no inventory", file=sys.stderr)

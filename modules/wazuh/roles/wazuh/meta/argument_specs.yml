@@ -94,6 +94,11 @@ argument_specs:
         elements: str
         description: SIEM agent names whose software and browser extensions a timer writes as textfile metrics; empty is off.
         default: []
+      wazuh_software_inventory_products:
+        type: list
+        elements: str
+        description: Name patterns (shell-style) of the programs the software inventory writes; empty writes no program.
+        default: []
       wazuh_last_run_dir:
         type: path
         description: The shared last-run record directory (role last_run).
@@ -340,6 +345,11 @@ argument_specs:
         type: list
         elements: str
         description: SIEM agent names whose software and browser extensions a timer writes as textfile metrics; empty is off.
+        default: []
+      wazuh_software_inventory_products:
+        type: list
+        elements: str
+        description: Name patterns (shell-style) of the programs the software inventory writes; empty writes no program.
         default: []
       wazuh_last_run_dir:
         type: path
@@ -588,6 +598,11 @@ argument_specs:
         elements: str
         description: SIEM agent names whose software and browser extensions a timer writes as textfile metrics; empty is off.
         default: []
+      wazuh_software_inventory_products:
+        type: list
+        elements: str
+        description: Name patterns (shell-style) of the programs the software inventory writes; empty writes no program.
+        default: []
       wazuh_last_run_dir:
         type: path
         description: The shared last-run record directory (role last_run).
@@ -833,6 +848,11 @@ argument_specs:
         type: list
         elements: str
         description: SIEM agent names whose software and browser extensions a timer writes as textfile metrics; empty is off.
+        default: []
+      wazuh_software_inventory_products:
+        type: list
+        elements: str
+        description: Name patterns (shell-style) of the programs the software inventory writes; empty writes no program.
         default: []
       wazuh_last_run_dir:
         type: path
@@ -1080,6 +1100,11 @@ argument_specs:
         elements: str
         description: SIEM agent names whose software and browser extensions a timer writes as textfile metrics; empty is off.
         default: []
+      wazuh_software_inventory_products:
+        type: list
+        elements: str
+        description: Name patterns (shell-style) of the programs the software inventory writes; empty writes no program.
+        default: []
       wazuh_last_run_dir:
         type: path
         description: The shared last-run record directory (role last_run).
@@ -1325,6 +1350,11 @@ argument_specs:
         type: list
         elements: str
         description: SIEM agent names whose software and browser extensions a timer writes as textfile metrics; empty is off.
+        default: []
+      wazuh_software_inventory_products:
+        type: list
+        elements: str
+        description: Name patterns (shell-style) of the programs the software inventory writes; empty writes no program.
         default: []
       wazuh_last_run_dir:
         type: path
@@ -1575,6 +1605,11 @@ argument_specs:
         type: list
         elements: str
         description: SIEM agent names whose software and browser extensions a timer writes as textfile metrics; empty is off.
+        default: []
+      wazuh_software_inventory_products:
+        type: list
+        elements: str
+        description: Name patterns (shell-style) of the programs the software inventory writes; empty writes no program.
         default: []
       wazuh_last_run_dir:
         type: path
