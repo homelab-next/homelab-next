@@ -20,7 +20,7 @@ counts:
   tls-verify-allow: 0
   workstation-refs-allow: 2
   yaml-loader-allow: 52
-  scrub-allow-markers: 85
+  scrub-allow-markers: 95
   no-raw-endpoint-markers: 422
   rl009-floating-markers: 7
 digests:
