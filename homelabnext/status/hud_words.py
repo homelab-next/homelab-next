@@ -297,12 +297,42 @@ def name_of(
     return f"{title}: {label or item}" if title else f"{row.get('module', '')} / {label or item}"
 
 
+#: the texts the standing checks' own tools write (a query, an address or JSON, then the finding)
+_PROBED = re.compile(r"^.+ = (-?[0-9.]+(?:e[+-]?[0-9]+)?) \(want (eq|min|max) (-?[0-9.]+)\)$", re.I)
+_ANSWERED = re.compile(r"^https?://\S+: HTTP ([0-9]{3})$")
+_EXPECTED = {"eq": "", "min": "at least ", "max": "at most "}
+
+
+def _number(text: str) -> str:
+    try:
+        v = float(text)
+    except ValueError:
+        return text
+    return str(int(v)) if v.is_integer() or abs(v) >= 100 else f"{v:.2f}".rstrip("0").rstrip(".")
+
+
+def _plain_check(text: str) -> str:
+    """``count(...) = 3 (want eq 0)`` -> ``3 found, none expected``; any other text as it is."""
+    if m := _PROBED.fullmatch(text):
+        found, how, want = _number(m.group(1)), m.group(2).lower(), _number(m.group(3))
+        expected = "none" if (how, want) == ("eq", "0") else f"{_EXPECTED[how]}{want}"
+        return f"{found} found, {expected} expected"
+    if m := _ANSWERED.fullmatch(text):
+        return f"it answers ({m.group(1)})" if m.group(1) < "400" else f"error {m.group(1)}"
+    if text.endswith(": connected") and " " not in text[:-11]:
+        return "it accepts connections"
+    if text.startswith(("{", "[")):
+        return "the result stands in the technical text"
+    return text
+
+
 def plain_reason(summary: str, item: str) -> str:
     """A mapper's summary without the machine words the state and the name already say: the
-    verdict and its run time, the exit code, the check's own id and an alert's severity."""
+    verdict and its run time, the exit code, the check's own id and an alert's severity.  A bare
+    query with its number becomes a sentence; the page of the reading keeps the raw text."""
     text = _SEVERITY.sub("", _EXIT.sub("", _VERDICT.sub("", summary)))
     text = re.sub(rf"^(?:pass|fail|error)\s+{re.escape(item)}\s+", "", text, flags=re.IGNORECASE)
-    return text.strip() or summary
+    return _plain_check(text.strip()) or summary
 
 
 def since(row: Mapping[str, Any]) -> str:
