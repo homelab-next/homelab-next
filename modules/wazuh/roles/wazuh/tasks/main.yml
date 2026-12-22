@@ -178,3 +178,6 @@
 - name: Write the liveness metrics timer (which daemons are live, how old the alert stream is)
   ansible.builtin.include_tasks: liveness.yml
   when: wazuh_textfile_dir | length > 0
+
+- name: The software inventory metrics of the named agents (off when none is named)
+  ansible.builtin.include_tasks: software.yml
