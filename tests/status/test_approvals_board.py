@@ -283,15 +283,14 @@ def test_every_badge_and_button_colour_is_wcag_aa_on_its_actual_background():
 
 
 @pytest.mark.static
-def test_invariant_grid_cells_are_wcag_aa_on_the_panel():
-    """A cell is status colour on the panel; a failing cell is the page background on a filled
-    status colour; a deferred cell has a dotted border."""
+def test_state_words_are_wcag_aa_on_the_panel_and_a_card_wears_its_colour():
     t = _vars()
-    panel, bg = _rgb(t["panel"]), _rgb(t["bg"])
-    for var in ("ok", "warn", "unknown", "mute"):
-        assert _ratio(_rgb(t[var]), panel) >= 4.5, var
-    assert _ratio(bg, _rgb(t["fail"])) >= 4.5
-    assert ".cell.fail{color:var(--bg);background:var(--fail)" in _CSS
+    for var in ("ok", "warn", "fail", "unknown", "mute"):
+        assert _ratio(_rgb(t[var]), _rgb(t["panel"])) >= 4.5, var
+    # the colour comes after the border shorthand, which would reset it to grey
+    base = _CSS.index(".hcard,.cpc{display:block")
+    for state in ("ok", "warn", "fail", "stale"):
+        assert _CSS.index(f".hcard.{state},.cpc.{state},.hchip.{state}{{border-left-color:") > base
 
 
 @pytest.mark.static
