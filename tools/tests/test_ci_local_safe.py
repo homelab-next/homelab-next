@@ -138,8 +138,8 @@ def test_a_worker_that_crashed_is_never_the_hosts():
     [
         ("assert port == 22", "assert port == 2222", False),
         ("assert port == 2222\nport 22", "assert port == 2222\nport 80", False),
-        ("127.0.0.1:8080 refused", "127.0.0.1:9090 refused", False),
-        ("127.0.0.1:40123 refused", "127.0.0.1:51000 refused", True),
+        ("localhost:8080 refused", "localhost:9090 refused", False),
+        ("localhost:40123 refused", "localhost:51000 refused", True),
         ("port=32768", "port=65535", True),
     ],
 )
