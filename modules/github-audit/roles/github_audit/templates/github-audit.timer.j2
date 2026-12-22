@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# {{ github_audit_marker }}, instance {{ github_audit_logical_id }}; local changes are overwritten.
+[Unit]
+Description=github-audit {{ github_audit_logical_id }}: the pull's schedule
+
+[Timer]
+OnCalendar={{ github_audit_oncalendar }}
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: "The GitHub audit log puller: an organization's audit log, a closed list of fields, staged for the lake's github_audit table."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []
