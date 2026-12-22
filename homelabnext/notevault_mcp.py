@@ -28,6 +28,8 @@ and lane (a write tool is not even listed to a lane that may not use it):
   replace its own earlier note (:meth:`Vault.write_verdict`; docs/mcp-vault.md).
 * ``write_proposal(type, status, title, body, severity?, related?, floor answers?)``: a new note under
   ``proposed/``, only for a lane that may write there.
+* ``append_state_file(path, body, expected_revision, stamp_fields?)``: the same lanes; adds
+  ``body`` at the end of a file too large to resend and sets front-matter keys to now.
 * ``write_state_file(path, body, expected_revision)``: only for a lane with ``state_files: true``;
   replaces a whole file under the lane's ``writable`` paths by compare-and-swap, as a new
   record in ``outbox/.state/`` (:meth:`Vault.write_state_file`; docs/mcp-vault.md).
@@ -129,6 +131,17 @@ BODY_MAX = 64000
 WHOLE_MAX = 8 << 20
 #: the largest ``write_state_file`` body (bytes)
 STATE_MAX = BODY_MAX
+#: the largest file ``append_state_file`` leaves (bytes): it grows a file no one call can carry
+APPEND_TOTAL_MAX = 512 << 10
+#: front-matter keys ``list_vault_files`` returns and ``append_state_file`` stamps: at most this many
+FIELDS_MAX = 5
+#: bytes of a note ``list_vault_files`` reads for those keys
+FIELDS_HEAD = 16 << 10
+_FIELD = re.compile(r"[a-z][a-z0-9_]{0,63}")
+#: a front-matter value a stamp may replace: empty, or an ISO date or time, quoted or not
+_STAMPABLE = re.compile(
+    rb"""(["']?)(?:\d{4}-\d{2}-\d{2}(?:[T ][0-9:.]+(?:Z|[+-]\d{2}:?\d{2})?)?)?\1|null|~"""
+)
 #: the ``format`` of a state-update record in ``outbox/.state/`` (see :func:`Vault.write_state_file`)
 STATE_FORMAT = "hnx-vault-state/1"
 STATE_DIR = ".state"
@@ -195,7 +208,7 @@ class Lane:
     writable: tuple[str, ...]
     readable: tuple[str, ...] = ()
     findings_prefix: str | None = None
-    state_files: bool = False
+    state_files: bool | str = False
     verdicts: bool = False
     proposals: bool = False
 
@@ -316,8 +329,8 @@ def _lane(path: Any, who: str, raw: Any) -> Lane:
         if prefix not in writable:
             raise SettingsError(f"{path}: {who}: findings_prefix must be listed in writable")
     state_files = raw.get("state_files", False)
-    if type(state_files) is not bool:
-        raise SettingsError(f"{path}: {who}: state_files is true or false")
+    if type(state_files) is not bool and state_files != "append":
+        raise SettingsError(f"{path}: {who}: state_files is true or false, or 'append'")
     if state_files and not writable:
         raise SettingsError(f"{path}: {who}: state_files needs a writable entry")
     verdicts = raw.get("verdicts", False)
@@ -913,6 +926,43 @@ def _load_record(out: int, path: str, name: str, file: str) -> _Record:
     return _Record(doc["seq"], doc["base_revision"], doc["revision"], content)
 
 
+def _field_names(value: Any, what: str) -> list[str]:
+    if not (
+        isinstance(value, list)
+        and len(value) <= FIELDS_MAX
+        and all(isinstance(v, str) and _FIELD.fullmatch(v) for v in value)
+    ):
+        raise ToolError(f"{what} is a list of at most {FIELDS_MAX} front-matter key names")
+    return value
+
+
+def _stamped(data: bytes, keys: Sequence[str], value: str) -> bytes:
+    """``data`` with each key of its front matter set to ``value`` (added when absent). Only an
+    empty value, a date or a time on one line is replaced: a list, a mapping, text or a value that
+    goes on over more lines is an error, so a stamp never removes anything an agent wrote."""
+    if not keys:
+        return data
+    lines = data.split(b"\n")
+    end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == b"---"), None)
+    if lines[0].rstrip() != b"---" or end is None:
+        raise ToolError("stamp_fields needs a file with front matter")
+    for key in keys:
+        new = f'{key}: "{value}"'.encode()
+        mine = [i for i in range(1, end) if lines[i].split(b":", 1)[0].rstrip() == key.encode()]
+        if not mine:
+            lines.insert(end, new)
+            end += 1
+            continue
+        at = mine[0]
+        rest = (lines[x] for x in range(at + 1, end))
+        more = next((x for x in rest if x.strip() and not x.lstrip().startswith(b"#")), b"")
+        old = lines[at].split(b":", 1)[1].strip()
+        if len(mine) > 1 or not _STAMPABLE.fullmatch(old) or more.startswith((b" ", b"\t", b"- ")):
+            raise ToolError(f"{key} does not hold a date or a time: it is left as it is")
+        lines[at] = new
+    return b"\n".join(lines)
+
+
 def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
     """The tool set of one lane: write tools only where the lane's scope allows them."""
     obj = {"type": "object", "additionalProperties": False}
@@ -974,7 +1024,9 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
                 "(default) sorts by name DESCENDING, so the newest dated notes (named with a "
                 "leading date/time) come first; 'name' sorts ascending. Page with offset and "
                 "limit (default and cap: the server's list_max); the answer has total, offset, "
-                "next_offset (null when done) and truncated."
+                "next_offset (null when done) and truncated. fields (at most 5 front-matter "
+                "keys) adds fields: {file name: {key: value}} for the .md files of this page, "
+                "to choose among many notes without reading each."
             ),
             "inputSchema": {
                 **obj,
@@ -983,6 +1035,11 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
                     "order": {"type": "string", "enum": ["newest", "name"]},
                     "offset": {"type": "integer", "minimum": 0},
                     "limit": {"type": "integer", "minimum": 1},
+                    "fields": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": FIELDS_MAX,
+                    },
                 },
                 "required": ["prefix"],
             },
@@ -1102,6 +1159,32 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
             },
         }
     if lane.state_files:
+        tools["append_state_file"] = {
+            "description": (
+                "Add a section at the end of a state file inside this lane's writable paths, "
+                "without resending the file: for a file too large to write whole. body is only "
+                "the new text. expected_revision is the revision you last read (any "
+                "read_vault_file of the file returns it; '' for a new file); a different one is "
+                "an error and writes nothing. stamp_fields names front-matter keys the server "
+                "sets to the current UTC time (for example last_analysis_review)."
+            ),
+            "annotations": write,
+            "inputSchema": {
+                **obj,
+                "properties": {
+                    "path": {"type": "string"},
+                    "body": {"type": "string"},
+                    "expected_revision": {"type": "string"},
+                    "stamp_fields": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": FIELDS_MAX,
+                    },
+                },
+                "required": ["path", "body", "expected_revision"],
+            },
+        }
+    if lane.state_files is True:
         tools["write_state_file"] = {
             "description": (
                 "Replace one whole state file inside this lane's writable paths, only if "
@@ -1372,6 +1455,7 @@ class Vault(CallerAuth):
             raise ToolError("offset is an integer >= 0")
         if type(limit) is not int or not 1 <= limit <= self.s.list_max:
             raise ToolError(f"limit is an integer from 1 to {self.s.list_max}")
+        wanted = _field_names(args.get("fields", []), "fields")
         if not _allowed(scope.lane_scope, prefix, write=False):
             raise ToolError("prefix is outside this caller's scope")
         names: set[str] = set()
@@ -1398,8 +1482,21 @@ class Vault(CallerAuth):
         page = ordered[offset : offset + limit]
         end = offset + len(page)
         more = end < len(ordered)
-        return {"prefix": prefix, "entries": page, "total": len(ordered), "offset": offset,
-                "next_offset": end if more else None, "truncated": more}  # fmt: skip
+        out_doc = {"prefix": prefix, "entries": page, "total": len(ordered), "offset": offset,
+                   "next_offset": end if more else None, "truncated": more}  # fmt: skip
+        if wanted:
+            found: dict[str, dict[str, str]] = {}
+            for name in page:
+                if not name.endswith(".md"):
+                    continue
+                try:
+                    data, _ = self._whole(scope, prefix + name)
+                except ToolError:
+                    continue  # not readable: listed, without fields
+                front = self._front(data[:FIELDS_HEAD])
+                found[name] = {k: front[k] for k in wanted if k in front}
+            out_doc["fields"] = found
+        return out_doc
 
     # -- proposals waiting
 
@@ -1600,18 +1697,8 @@ class Vault(CallerAuth):
         cur = note if note is not None else base
         return _View(cur, _revision(cur or b""), None, next_seq, note is not None)
 
-    def write_state_file(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
-        """Replace the whole of one state file, only against the revision the caller last read.
-
-        Nothing under ``snapshot/`` or at the file's own path in ``outbox/`` is touched. The new
-        content is one new record, ``outbox/.state/<path with / as %2F>/<seq>-<revision16>.json``
-        (``0600``, created with ``O_EXCL``, never changed again), a JSON object with ``format``
-        (:data:`STATE_FORMAT`), ``path``, ``agent``, ``lane``, ``seq``, ``base_revision`` (what the
-        caller replaced), ``revision`` (SHA-256 of ``content``'s UTF-8 bytes), ``size``,
-        ``written`` (UTC) and ``content``. The revision of a file is the SHA-256 (lower-case hex)
-        of its content, and ``""`` for an absent or empty file. A reader of the vault sees the
-        newest record at once (:meth:`read_vault_file` and the revision it returns).
-        """
+    def _state_target(self, scope: Scope, args: Mapping[str, Any]) -> tuple[str, str, str]:
+        """``(path, body, expected_revision)`` of a state write, checked."""
         lane = scope.lane_scope
         if not lane.state_files:
             raise ToolError("this lane cannot write state files")
@@ -1636,6 +1723,53 @@ class Vault(CallerAuth):
         expected = args.get("expected_revision")
         if not isinstance(expected, str) or not (expected == "" or _REVISION.fullmatch(expected)):
             raise ToolError("expected_revision is the revision last read (64 hex digits, or '')")
+        return path, body, expected
+
+    def write_state_file(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
+        """Replace the whole of one state file, only against the revision the caller last read.
+
+        Nothing under ``snapshot/`` or at the file's own path in ``outbox/`` is touched. The new
+        content is one new record, ``outbox/.state/<path with / as %2F>/<seq>-<revision16>.json``
+        (``0600``, created with ``O_EXCL``, never changed again), a JSON object with ``format``
+        (:data:`STATE_FORMAT`), ``path``, ``agent``, ``lane``, ``seq``, ``base_revision`` (what the
+        caller replaced), ``revision`` (SHA-256 of ``content``'s UTF-8 bytes), ``size``,
+        ``written`` (UTC) and ``content``. The revision of a file is the SHA-256 (lower-case hex)
+        of its content, and ``""`` for an absent or empty file. A reader of the vault sees the
+        newest record at once (:meth:`read_vault_file` and the revision it returns).
+        """
+        if scope.lane_scope.state_files == "append":
+            raise ToolError("this lane may only append to state files")
+        path, body, expected = self._state_target(scope, args)
+        data = body.encode("utf-8")
+        return self._store_state(scope, path, expected, lambda current: data)
+
+    def append_state_file(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
+        """:meth:`write_state_file` with the new content made here: the current file with the
+        ``stamp_fields`` set to now, then ``body``. The record holds the whole file, so whatever
+        applies state records needs no new case, but it must accept a record of a file of
+        :data:`APPEND_TOTAL_MAX` bytes (JSON escaping can make one several times that)."""
+        path, body, expected = self._state_target(scope, args)
+        stamps = _field_names(args.get("stamp_fields", []), "stamp_fields")
+        stamp = f"{self._now().astimezone(UTC):%Y-%m-%dT%H:%M:%S}Z"
+
+        def grown(current: bytes | None) -> bytes:
+            data = _stamped(current or b"", stamps, stamp)
+            if data:
+                data = data.rstrip(b"\n") + b"\n\n"
+            data += body.encode("utf-8").rstrip(b"\n") + b"\n"
+            if len(data) > APPEND_TOTAL_MAX:
+                raise ToolError(f"the file would be over {APPEND_TOTAL_MAX} bytes")
+            return data
+
+        return self._store_state(scope, path, expected, grown)
+
+    def _store_state(
+        self,
+        scope: Scope,
+        path: str,
+        expected: str,
+        make: Callable[[bytes | None], bytes],
+    ) -> dict[str, Any]:
         now = self._now().astimezone(UTC)
         with self._state_lock, _trees(self.s.root) as (snap, out):
             view = self._state_view(scope, snap, out, path)
@@ -1646,6 +1780,11 @@ class Vault(CallerAuth):
                     f"revision mismatch: the current revision is {view.revision!r}; nothing was "
                     "written (read the file again, merge, and retry with that revision)"
                 )
+            data = make(view.current)
+            try:
+                text = data.decode("utf-8")
+            except UnicodeDecodeError:
+                raise ToolError("the file is not valid text: nothing was written") from None
             new_rev = _revision(data)
             if data == view.current:
                 return {"path": path, "revision": new_rev, "previous_revision": expected,
@@ -1663,7 +1802,7 @@ class Vault(CallerAuth):
                 "revision": new_rev,
                 "size": len(data),
                 "written": f"{now:%Y-%m-%dT%H:%M:%S}Z",
-                "content": body,
+                "content": text,
             }
             file = f"{view.next_seq:06d}-{new_rev[:16]}.json"
             try:

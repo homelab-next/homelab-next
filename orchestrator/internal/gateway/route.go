@@ -48,7 +48,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, cl *call) {
 		// no deployment could take the request: that is the caller's error, not the upstream's
 		e = cl.unsupported
 	}
-	cl.status, cl.errorCode = e.status, e.code
+	cl.status, cl.errorCode, cl.upstreamEr = e.status, e.code, cl.streamEr
 	e.write(w)
 }
 
@@ -61,16 +61,28 @@ func (cl *call) markServed(w http.ResponseWriter) {
 }
 
 // tryRole tries the role's tiers lowest first, and within a tier its deployments balanced (tier.go); true once one answered the caller.
+// A resting deployment (stream.go) is tried after every other one of the role, so it takes no
+// traffic while another can answer and is still asked before a fallback role.
 // credsRefused is set when an upstream answered 401 or 403 (ADR-0038 d4).
 func (s *Server) tryRole(w http.ResponseWriter, r *http.Request, cl *call, role *Role, credsRefused *bool) bool {
+	now := s.now()
+	var resting []*Deployment
+	try := func(d *Deployment) (stop bool) {
+		return s.tryDeployment(w, r, cl, role, d, credsRefused) || r.Context().Err() != nil
+	}
+	answered := func() bool { return cl.servedRole != "" }
 	for _, t := range role.tierList() {
 		for _, d := range t.order() {
-			if s.tryDeployment(w, r, cl, role, d, credsRefused) {
-				return true
+			if d.resting(now) {
+				resting = append(resting, d)
+			} else if try(d) {
+				return answered()
 			}
-			if r.Context().Err() != nil {
-				return false
-			}
+		}
+	}
+	for _, d := range resting {
+		if try(d) {
+			return answered()
 		}
 	}
 	return false
@@ -86,13 +98,26 @@ func (s *Server) tryDeployment(w http.ResponseWriter, r *http.Request, cl *call,
 	res := s.attempt(w, r, cl, d)
 	d.inflight.Add(-1)
 	s.counters.attempt(role.alias, d.ID, res.answered)
+	s.streamOutcome(cl, role, d, res)
+	if res.emptyStream {
+		cl.streamEr = clip("deployment "+d.ID+": "+res.reason, 2*maxExcerptBytes)
+	}
 	if res.upstreamOK && (!res.answered || res.code == errOverloaded.code) {
 		// the reply was discarded: charge the attempt what it reserved (settled in record)
-		cl.discarded = append(cl.discarded, spent{role: role.alias, tokens: s.estimate(cl, role)})
+		tokens := s.estimate(cl, role)
+		if res.hungUp {
+			tokens = res.usage.total()
+		}
+		cl.discarded = append(cl.discarded, spent{role: role.alias, tokens: tokens})
 	}
 	if res.answered {
 		cl.status, cl.errorCode, cl.servedRole, cl.deployment = res.status, res.code, role.alias, d.ID
 		cl.usage, cl.ttft, cl.upstreamEr = res.usage, res.ttft, res.upstreamErr
+		if res.broken != "" {
+			// the caller got a 200 and then an error event: the record says the call failed
+			cl.status, cl.errorCode = http.StatusBadGateway, codeStreamBroken
+			cl.upstreamEr = clip("deployment "+d.ID+": "+res.broken, 2*maxExcerptBytes)
+		}
 		return true
 	}
 	if res.unsupported != nil && cl.unsupported == nil {

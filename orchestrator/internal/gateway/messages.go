@@ -639,7 +639,7 @@ func (m *messagesWriter) event(raw []byte) error {
 	if json.Unmarshal([]byte(data), &ck) != nil {
 		return nil
 	}
-	if len(ck.Error) > 0 && len(ck.Choices) == 0 {
+	if filled(ck.Error) && len(ck.Choices) == 0 {
 		m.completed = true
 		return m.send("error", map[string]any{"type": "error", "error": map[string]any{
 			"type": "api_error", "message": "the upstream reported an error mid-stream"}})

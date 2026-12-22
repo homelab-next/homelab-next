@@ -190,7 +190,9 @@ unowned. Each runs as a read-only scoped identity (the IdP's `view-clients` role
 view zones), whose token is in the environment, never an argument. Each asks for one thing and
 refuses the rest in code: the client listing, or the zone and record listing. A client secret, a
 record's data, a write and a setting are out of reach, and only names and labels are returned.
-Wiring the hooks into the roles and the `firewall_rules` and `secrets` adapters follow.
+A reader client of the
+IdP also needs the client scope `kc-admin-api`: since Keycloak 26.8.2 the admin API answers 401 to a token
+without it. Wiring the hooks into the roles and the `firewall_rules` and `secrets` adapters follow.
 
 **Why the other kinds are not gathered.** The census lists only what a host, or a query the runner
 can make without new credentials, reports truthfully and in full; a kind it cannot measure stays in
