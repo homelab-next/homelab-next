@@ -386,3 +386,9 @@ def test_role_lint_passes_the_role_and_the_lifecycle_playbooks():
         [*lint, "--playbook", *books, "--inventory", inv], capture_output=True, text=True
     )
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_every_yaml_file_of_the_module_parses():
+    """The linter and ansible's syntax check do not read an included task file."""
+    for path in MODULE.rglob("*.yml"):
+        list(yaml.safe_load_all(path.read_text(encoding="utf-8")))

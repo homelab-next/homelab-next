@@ -14,5 +14,5 @@
     requirements: "{{ raptor_data_root }}/bandit-requirements.txt"
     virtualenv: "{{ raptor_bandit_venv }}"
     virtualenv_command: python3 -m venv
-    extra_args: --require-hashes --only-binary=:all:
+    extra_args: "--require-hashes --only-binary=:all:"
     umask: "0022"

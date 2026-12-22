@@ -390,3 +390,9 @@ def test_the_server_answers_both_tools_over_stdio(tmp_path: Path):
     names, answer = asyncio.run(asyncio.wait_for(talk(), timeout=60))
     assert names == ["scope_classify", "scope_show"]
     assert answer == {"class": "target", "dest": "192.0.2.5"}
+
+
+def test_every_yaml_file_of_the_module_parses():
+    """The linter and ansible's syntax check do not read an included task file."""
+    for path in MODULE.rglob("*.yml"):
+        list(yaml.safe_load_all(path.read_text(encoding="utf-8")))

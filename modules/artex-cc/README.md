@@ -23,11 +23,11 @@ group `hnx-artex-cc`, mode 0640. The role does not write it.
 ```yaml
 classes:
   target:
-    cidrs: [192.0.2.0/24]
-    range_slice: 192.0.2.192/27   # also a target
-    aws_account_ids: ["000000000000"]   # quoted strings
+    cidrs: ["<network>/24"]
+    range_slice: "<network>/27"   # also a target
+    aws_account_ids: ["<12 digits>"]   # quoted strings
   trusted:
-    cidrs: [198.51.100.0/27]
+    cidrs: ["<network>/27"]
   excluded:
     note: everything else
 ```

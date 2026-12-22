@@ -20,5 +20,5 @@
     requirements: "{{ artex_cc_data_root }}/requirements.txt"
     virtualenv: "{{ artex_cc_venv }}"
     virtualenv_command: python3 -m venv
-    extra_args: --require-hashes --only-binary=:all:
+    extra_args: "--require-hashes --only-binary=:all:"
     umask: "0022"
