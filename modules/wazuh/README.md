@@ -73,7 +73,7 @@ one else to this port.
 ### The alert webhook
 
 Since schema 1.4 the event also carries `data.origin`: the rule number, its level and, for a Windows event, the account, so that a
-person can find the record again. It never holds a command line or log text, and routing and dedup never read it.
+person can find the record again. It never holds a command line or log text, and routing never reads it. The intake's dedup key holds the rule, so two rules under one detection stay two alerts.
 
 **Target: the alert-intake module** (`POST /v1/alerts` on its port, 8480 by default; its README is the
 other half of this contract). Set `wazuh_alert_forward_url` to the intake's **edge URL**,
@@ -84,7 +84,7 @@ token>`: this module's `secret:wazuh/alert-forwarder-auth` must hold exactly `Be
 value of the intake's webhook-token secret (the overlay seeds both from one value). The intake pins the
 `source` per sender: `wazuh_alert_source` (default `svc:<instance id>`, `svc:siem`) must equal the
 intake's `alert_intake_allowed_source`, or every post is answered 403 (held and retried until the
-configuration is fixed; the integration logs it). Answers: 202 handled (the intake dedups on detection plus entities and is idempotent
+configuration is fixed; the integration logs it). Answers: 202 handled (the intake dedups on detection, entities and source rule and is idempotent
 per event id); 400/409 permanent; 401, 403 or 5xx (502: the case store or notifier failed) are held in the
 outbox and the same event id is retried.
 

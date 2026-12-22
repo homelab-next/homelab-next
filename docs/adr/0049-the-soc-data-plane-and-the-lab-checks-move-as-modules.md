@@ -244,7 +244,8 @@ Single sign-on is Keycloak; the old IdP retires (ADR-0039).
      `severity`, mapped from the OCSF `severity_id` (ADR-0006 decision 3). The envelope's `tlp` is
      set from the SIEM source's declaration (`red` by default), never from the event. The schema
      does not change: `alert-intake` derives the dedup key from `detection` and the sorted
-     `entities`.
+     `entities`. (Amended 2026-12-22: schema 1.4 adds `data.origin`, and the key also holds
+     `origin.rule` when present, so that two rules under one detection stay two alerts.)
    - **Only the SIEM may raise an alert.** Only the bus user of the selected `siem-source` and
      `detections` provider (the `wazuh` module) may publish `<prefix>.homelabnext.alert.>`, as
      only `hnx-broker` may publish `decision.>` (P-12). `alert-intake` also refuses an event whose

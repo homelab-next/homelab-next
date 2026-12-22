@@ -494,3 +494,29 @@ def test_the_origin_names_the_record_and_never_the_command():
     assert event["data"]["origin"] == {"rule": "40101", "level": 12, "account": "HOST\\someone"}
     assert "secret" not in json.dumps(event) and "COMMAND" not in json.dumps(event)
     assert "origin" not in alert.build({"id": "1.2"}, {"source": "svc:siem"})["data"]
+
+
+def test_a_controllers_device_is_a_host_entity():
+    raw = {"id": "1.3", "rule": {"id": "r-outage", "level": 12}, "data": {"device_name": "AP hall"}}
+    ents = alert.build(raw, {"source": "svc:siem"})["data"]["entities"]
+    assert ents == [{"kind": "host", "value": "AP hall"}]
+
+
+def test_two_devices_under_one_rule_are_two_dedup_keys_and_one_device_twice_is_one():
+    intake = _load(
+        FILES.parents[3]
+        / "alert-intake"
+        / "roles"
+        / "alert_intake"
+        / "files"
+        / "hnx_alert_intake.py",
+        "siem_dedup_intake",
+    )
+
+    def key(event_id, device):
+        raw = {"id": event_id, "rule": {"id": "r-outage", "level": 12},
+               "agent": {"name": "manager-1"}, "data": {"device_name": device}}  # fmt: skip
+        return intake.dedup_key(alert.build(raw, {"source": "svc:siem"})["data"])
+
+    assert key("1.1", "AP hall") != key("1.2", "AP gym")
+    assert key("1.3", "AP hall") == key("1.4", "AP hall")
