@@ -116,8 +116,17 @@ otherwise the settings are refused with the two numbers.
 2. **Self-test** (below). A failure stops the run: exit 3, the platform is not read, nothing moves.
 3. **Intake**, per platform type (`domain`, `hostname`, `ip-src`, `ip-dst`, `sha256`, `url`). A first
    install keeps the highest id as the watermark and takes nothing. Later runs take ids above the
-   watermark, newest first (asked with the search's `order` parameter; a reply in another order
-   fails the run). The watermark moves only when the walk reached the old one.
+   watermark, newest first (asked with the search's `order` parameter; a reply in another order, or
+   one without an attribute list, fails the run). The watermark moves only when the walk reached the
+   old one.
+   The platform pages by position and attributes are added and deleted while a walk runs or waits, so
+   a walk resumes by the lowest id it covered, not by a page number: each further page starts a
+   little above that place and counts only when its first id is at or above that id (otherwise the
+   walk steps back). An id already in `retro.indicator` is not stored again. An attribute edited
+   after it was stored keeps the value first read. A walk saved by an earlier release (a page
+   number) starts again at the top and skips what is stored.
+   Under a small `max_pages_per_run` the type that has waited longest for a page goes first, and a
+   type that got none is listed in `types_unfinished`.
    Watermarks stored before the search was ordered are replaced once by the current highest ids, with
    a log line; what lies between is left to a person's sweep.
 4. **Sweep**, oldest batch first: per event table and span one joined summary statement, then the
@@ -125,7 +134,9 @@ otherwise the settings are refused with the two numbers.
 5. Write the summary: standard output and `state_dir/last-run.json`.
 
 A batch is written whole or not at all. The lake is written first and the state second; a crash
-between them redoes the batch, and the write deletes that batch's old rows first.
+between them redoes the work: the intake names its batches in the state before writing them and
+removes those rows before reading the page again, and the sweep's write deletes that batch's old
+rows first.
 
 ## Reading the summary
 

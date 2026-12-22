@@ -111,7 +111,9 @@ class IntelReader:
             raise IntelError("the platform could not be reached") from None
         except (ResponseTooLarge, ValueError):
             raise IntelError("the platform's reply was too large or not JSON") from None
-        rows = doc.get("response", {}).get("Attribute", []) if isinstance(doc, dict) else None
+        # an error body must not read as "no attributes": that would end a walk that did not end
+        body_ = doc.get("response") if isinstance(doc, dict) else None
+        rows = body_.get("Attribute") if isinstance(body_, dict) else None
         if not isinstance(rows, list):
             raise IntelError("the platform's reply has no attribute list")
         return rows
@@ -126,9 +128,11 @@ class IntelReader:
         _newest_first(type_, 1, ids)
         return ids[0] if ids else 0
 
-    def page(self, type_: str, page: int) -> list[Attribute]:
+    def page(self, type_: str, page: int, limit: int = PAGE_SIZE) -> list[Attribute]:
+        """Page ``page`` of the type, ``limit`` rows a page, newest id first: the rows from
+        ``(page - 1) * limit`` of the list as it is at this moment."""
         out = []
-        for r in self._search(type_, page=page, limit=PAGE_SIZE):
+        for r in self._search(type_, page=page, limit=limit):
             try:
                 out.append(Attribute(int(r["id"]), str(r["type"]), str(r["value"]), None))
             except (KeyError, TypeError, ValueError):

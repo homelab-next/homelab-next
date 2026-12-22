@@ -4,8 +4,13 @@
 Per platform type: a first install asks for the single highest id, keeps it as the watermark and
 takes nothing (older indicators are swept only by a person's own command).  Otherwise pages are
 walked newest first until an id at or below the watermark; the watermark moves only when the walk
-reached the old one, and a walk cut short resumes at its saved page.  Ids, not times: several
-feeds re-touch every attribute's time daily.
+reached the old one.  Ids, not times: several feeds re-touch every attribute's time daily.
+
+The platform pages by position, and attributes are added and deleted while a walk is under way (or
+waits for the next run).  So a walk is resumed by the lowest id it has covered, not by a page
+number: each further page starts a little above that place, and counts only when its first id is
+at or above that id (otherwise the walk steps back).  Ids below it are new to the walk; an id the
+lake already holds is not stored again.
 
 Every attribute is stored.  A value that must not be searched (a private or documentation address,
 an ignore-list entry, a malformed value) is stored with ``status = never_searched`` and its reason,
@@ -18,14 +23,14 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
 
 from .indicators import Ignore, normalise
 from .intel import PAGE_SIZE, Attribute
 from .model import IndicatorRow, Skipped, digest
 
-__all__ = ["KIND_OF_TYPE", "MARKS", "IntakeResult", "Intel", "intake"]
+__all__ = ["KIND_OF_TYPE", "MARKS", "IntakeResult", "Intel", "Lake", "intake"]
 
 #: the platform types that are read, and the kind each one is stored as; composite types are left out
 KIND_OF_TYPE = {
@@ -47,7 +52,18 @@ _MAX_SHOWN = 200
 class Intel(Protocol):
     def highest_id(self, type_: str) -> int: ...
 
-    def page(self, type_: str, page: int) -> list[Attribute]: ...
+    def page(self, type_: str, page: int, limit: int) -> list[Attribute]: ...
+
+
+class Lake(Protocol):
+    def write(self, rows: Sequence[IndicatorRow], day: tuple[datetime, datetime]) -> None:
+        """Store the rows of one batch."""
+
+    def discard(self, batch_id: str, day: tuple[datetime, datetime]) -> None:
+        """Remove the rows of a batch that was written and never queued."""
+
+    def stored(self, type_: str, above: int) -> list[tuple[int, str, str]]:
+        """``(attribute_id, kind, value)`` of the stored rows of a type with an id above ``above``."""
 
 
 @dataclass
@@ -98,10 +114,143 @@ def _row(
     return IndicatorRow(digest(kind, r.value), kind, r.value, status=SEARCH, **common)
 
 
-def _day(now: datetime) -> tuple[datetime, datetime]:
-    d = now.astimezone(UTC).date()
+def _day(d: date) -> tuple[datetime, datetime]:
     lo = datetime.combine(d, datetime.min.time(), UTC)
     return lo, lo + timedelta(days=1)
+
+
+def _window(rank: int) -> tuple[int, int]:
+    """``(page, limit)`` of a search that starts a little above position ``rank`` of the list and
+    reaches past it.  The platform takes only whole pages (``(page - 1) * limit`` rows are passed
+    over), so the limit is the one, above half a page, that reaches furthest from a page border at or
+    just below the wanted start."""
+    start = rank - max(1, PAGE_SIZE // 10)
+    if start <= PAGE_SIZE // 2:
+        return 1, PAGE_SIZE
+    limit = max(range(PAGE_SIZE // 2 + 1, PAGE_SIZE + 1), key=lambda n: n - start % n)
+    return start // limit + 1, limit
+
+
+class _Walk:
+    """One run's intake."""
+
+    def __init__(self, intel, lake, *, ignore, batch_size, now, run_id, doc, save):
+        self.intel, self.lake, self.ignore = intel, lake, ignore
+        self.batch_size, self.now, self.run_id = batch_size, now, run_id
+        self.day = _day(now.astimezone(UTC).date())
+        self.doc, self.save = doc, save
+        self.res = IntakeResult()
+        self.seen: set[tuple[str, str]] = set()  # a value is stored once a run
+        self._stored: dict[str, set[int]] = {}
+
+    def discard_unqueued(self) -> None:
+        """A run that died between writing a page's rows and saving the state left rows that no
+        queue entry names; the page is read again, so they are removed first."""
+        if not self.doc.get("writing"):
+            return
+        for batch_id, day in self.doc["writing"]:
+            self.lake.discard(batch_id, _day(date.fromisoformat(day)))
+        self.doc["writing"] = []
+        self.save()
+
+    def stored(self, t: str, mark: int) -> set[int]:
+        if t not in self._stored:
+            rows = self.lake.stored(t, mark)
+            self._stored[t] = {i for i, _, _ in rows}
+            self.seen.update((kind, value) for _, kind, value in rows)
+        return self._stored[t]
+
+    def page(self, t: str) -> bool:
+        """Read one page of type ``t``; True when the walk continues, False when it is done."""
+        entry = self.doc["types"][t]
+        mark = entry["watermark_id"]
+        prog = entry["in_progress"] or {}
+        low = prog.get("low_id")  # the lowest id covered; every id above it is dealt with
+        page, limit = _window(prog.get("rank", 0))
+        attrs = self.intel.page(t, page, limit)
+        offset = (page - 1) * limit
+        newest = prog.get("newest_id") or max((a.id for a in attrs), default=mark)
+        entry["read_at"] = self.run_id
+        if page > 1 and low is not None and (not attrs or attrs[0].id < low):
+            # the list lost rows above this place: ids between ``low`` and this page were not
+            # read.  Step back, twice as far each time.
+            skip = prog.get("skip", 0)
+            entry["in_progress"] = {
+                **prog,
+                "rank": max(offset - skip, 0),
+                "skip": max(2 * skip, PAGE_SIZE),
+            }
+            self.save()
+            return True
+        taken = [a for a in attrs if mark < a.id <= newest and (low is None or a.id < low)]
+        if taken:
+            have = self.stored(t, mark)
+            taken = [a for a in taken if a.id not in have]
+        self.res.read += len(taken)
+        queued = self._store(taken)
+        self.doc["queue"].extend(queued)
+        self.doc["writing"] = []
+        if len(attrs) < limit or any(a.id <= mark for a in attrs):
+            entry["watermark_id"] = max(mark, newest)
+            entry["in_progress"] = None
+        else:
+            entry["in_progress"] = {
+                "newest_id": newest,
+                "low_id": attrs[-1].id if low is None else min(low, attrs[-1].id),
+                "rank": offset + len(attrs),
+            }
+        self.save()
+        return entry["in_progress"] is not None
+
+    def _store(self, taken: Sequence[Attribute]) -> list[dict[str, Any]]:
+        """Write the rows of one page and return the queue entries of its batches.  The batches
+        are named in the state before the first row is written."""
+        by_kind: dict[str, list[Attribute]] = {}
+        for a in taken:
+            by_kind.setdefault(KIND_OF_TYPE[a.type], []).append(a)
+        batches = []
+        for kind, group in by_kind.items():
+            for k in range(0, len(group), self.batch_size):
+                chunk = group[k : k + self.batch_size]
+                ids = [a.id for a in chunk]
+                batch_id = digest(
+                    kind, group[0].type, str(min(ids)), str(max(ids)), f"{self.day[0]:%Y-%m-%d}"
+                )
+                built = []
+                for a in chunk:
+                    r = _row(
+                        a, self.ignore, batch_id=batch_id, seen_at=self.now, run_id=self.run_id
+                    )
+                    if (r.kind, r.value) in self.seen:
+                        continue
+                    self.seen.add((r.kind, r.value))
+                    built.append(r)
+                if built:
+                    batches.append((batch_id, kind, built))
+        if not batches:
+            return []
+        seen_day = f"{self.day[0]:%Y-%m-%d}"
+        self.doc["writing"] = [[batch_id, seen_day] for batch_id, _, _ in batches]
+        self.save()
+        queued = []
+        for batch_id, kind, built in batches:
+            self.lake.write(built, self.day)  # the rows are stored before the batch is queued
+            n_search = sum(1 for r in built if r.status == SEARCH)
+            for r in built:
+                if r.status == SEARCH:
+                    self.res.search += 1
+                else:
+                    self.res.never_searched += 1
+                    reason = r.reason or ""
+                    self.res.by_reason[reason] = self.res.by_reason.get(reason, 0) + 1
+            if n_search:
+                queued.append(
+                    {
+                        "batch_id": batch_id, "kind": kind, "count": n_search,
+                        "seen_day": seen_day, "seen_at": self.now.isoformat(), "tries": 0,
+                    }
+                )  # fmt: skip
+        return queued
 
 
 def intake(
@@ -115,13 +264,16 @@ def intake(
     run_id: str,
     doc: dict[str, Any],
     save: Callable[[], None],
-    write: Callable[[Sequence[IndicatorRow], tuple[datetime, datetime]], None],
+    lake: Lake,
 ) -> IntakeResult:
-    """Read new attributes of each type.  ``doc`` is the state's mapping (``types`` and ``queue``),
-    ``save()`` writes it, ``write(rows, day)`` stores the rows of one batch before it is queued."""
-    res = IntakeResult()
-    day = _day(now)
-    seen: set[tuple[str, str]] = set()
+    """Read new attributes of each type.  ``doc`` is the state's mapping (``types``, ``queue`` and
+    ``writing``) and ``save()`` writes it."""
+    walk = _Walk(
+        intel, lake, ignore=ignore, batch_size=batch_size, now=now, run_id=run_id, doc=doc,
+        save=save,
+    )  # fmt: skip
+    res = walk.res
+    walk.discard_unqueued()
     if doc.get("marks") != MARKS:
         tops = {t: intel.highest_id(t) for t in doc["types"]}  # all of them, or nothing changes
         for t, top in tops.items():
@@ -134,81 +286,19 @@ def intake(
             res.started_at_id[t] = top
         doc["marks"] = MARKS
         save()
-    for t in types:
-        entry = doc["types"].get(t)
-        if entry is None:  # first install: the highest id is the watermark; take nothing
+    # the type that has waited longest for a page goes first, so a small page cap starves none
+    for t in sorted(types, key=lambda t: doc["types"].get(t, {}).get("read_at", "")):
+        if t not in doc["types"]:  # first install: the highest id is the watermark; take nothing
             top = intel.highest_id(t)
             doc["types"][t] = {"watermark_id": top, "in_progress": None}
             res.started_at_id[t] = top
             save()
             continue
-        while pages_left > 0 and _page(
-            intel, t, entry, res, ignore, seen, batch_size, now, day, run_id, doc, save, write
-        ):
+        more = True
+        while more and pages_left > 0:
+            more = walk.page(t)
             pages_left -= 1
             res.pages += 1
-        if entry["in_progress"] is not None:
+        if more:  # cut short, or no page at all
             res.types_unfinished.append(t)
     return res
-
-
-def _page(
-    intel, t, entry, res, ignore, seen, batch_size, now, day, run_id, doc, save, write
-) -> bool:
-    """Read one page of type ``t``; True when the walk continues, False when it is done."""
-    mark = entry["watermark_id"]
-    prog = entry["in_progress"]
-    page = prog["page"] if prog else 1
-    attrs = intel.page(t, page)
-    newest = prog["newest_id"] if prog else max((a.id for a in attrs), default=mark)
-    done = len(attrs) < PAGE_SIZE
-    taken: list[Attribute] = []
-    for a in attrs:
-        if a.id <= mark:
-            done = True
-            continue
-        if a.id > newest:  # arrived after this walk began: the next walk takes it
-            continue
-        res.read += 1
-        taken.append(a)
-    by_kind: dict[str, list[Attribute]] = {}
-    for a in taken:
-        by_kind.setdefault(KIND_OF_TYPE[a.type], []).append(a)
-    for kind, group in by_kind.items():
-        for k in range(0, len(group), batch_size):
-            chunk = group[k : k + batch_size]
-            ids = [a.id for a in chunk]
-            batch_id = digest(
-                kind, group[0].type, str(min(ids)), str(max(ids)), f"{day[0]:%Y-%m-%d}"
-            )
-            built = []
-            for a in chunk:
-                r = _row(a, ignore, batch_id=batch_id, seen_at=now, run_id=run_id)
-                if (r.kind, r.value) in seen:  # the same value twice in a run is stored once
-                    continue
-                seen.add((r.kind, r.value))
-                built.append(r)
-            if not built:
-                continue
-            write(built, day)  # the rows are stored before the batch is queued
-            n_search = sum(1 for r in built if r.status == SEARCH)
-            for r in built:
-                if r.status == SEARCH:
-                    res.search += 1
-                else:
-                    res.never_searched += 1
-                    res.by_reason[r.reason or ""] = res.by_reason.get(r.reason or "", 0) + 1
-            if n_search:
-                doc["queue"].append(
-                    {
-                        "batch_id": batch_id, "kind": kind, "count": n_search,
-                        "seen_day": f"{day[0]:%Y-%m-%d}", "seen_at": now.isoformat(), "tries": 0,
-                    }
-                )  # fmt: skip
-    if done:
-        entry["watermark_id"] = max(mark, newest)
-        entry["in_progress"] = None
-    else:
-        entry["in_progress"] = {"page": page + 1, "newest_id": newest}
-    save()
-    return not done

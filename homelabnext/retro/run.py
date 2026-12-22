@@ -35,6 +35,8 @@ LAST_RUN = "last-run.json"
 LOCK_FILE = "run.lock"
 _KEY = "retro"
 _RECENT_DAYS = 7
+#: how far back the intake looks for an attribute it has stored already
+_STORED_DAYS = 366
 
 
 class State:
@@ -52,6 +54,7 @@ class State:
             "day": doc.get("day") or {},
             "self_test": doc.get("self_test") or {},
             "marks": doc.get("marks"),
+            "writing": doc.get("writing") or [],
             "last_success": doc.get("last_success"),
         }
 
@@ -144,6 +147,26 @@ def _recent_indicators(run: Callable, store: Store, now: datetime) -> int:
     return int(rows[0]["n"]) if rows else 0
 
 
+class _IntakeLake:
+    """The intake's three uses of the indicator table."""
+
+    def __init__(self, store: Store, now: datetime):
+        self._store = store
+        self._hi = datetime.combine(
+            now.astimezone(UTC).date() + timedelta(days=1), datetime.min.time(), UTC
+        )
+
+    def write(self, rows: Sequence[IndicatorRow], day: tuple[datetime, datetime]) -> None:
+        self._store.write_indicators(rows, day=day)
+
+    def discard(self, batch_id: str, day: tuple[datetime, datetime]) -> None:
+        self._store.delete_indicator_batch(batch_id, lo=day[0], hi=day[1])
+
+    def stored(self, type_: str, above: int) -> list[tuple[int, str, str]]:
+        lo = self._hi - timedelta(days=_STORED_DAYS)
+        return self._store.stored_indicators(type_, above, lo=lo, hi=self._hi)
+
+
 def run_once(
     settings: RunSettings,
     *,
@@ -196,9 +219,6 @@ def _locked(settings, engine, intel, clock, state, started, run_id) -> RunSummar
         return summary
     doc["self_test"] = {"at": started.isoformat(), "ok": True}
 
-    def write(rows: Sequence[IndicatorRow], day: tuple[datetime, datetime]) -> None:
-        store.write_indicators(rows, day=day)
-
     deadline = started + timedelta(seconds=settings.max_runtime_s)
     why: list[str] = []
     got = intake(
@@ -211,7 +231,7 @@ def _locked(settings, engine, intel, clock, state, started, run_id) -> RunSummar
         run_id=run_id,
         doc=doc,
         save=state.save,
-        write=write,
+        lake=_IntakeLake(store, started),
     )
     summary.intake = got.as_dict()
     if got.types_unfinished:
