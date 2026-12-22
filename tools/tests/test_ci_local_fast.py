@@ -309,6 +309,20 @@ def test_noise_does_not_tell_two_failures_apart():
     assert ci_local.normalise(head, ROOTS) == ci_local.normalise(base, ROOTS)
 
 
+def test_the_worker_a_test_ran_on_and_a_files_inode_and_times_are_noise():
+    """Seen in a real run: four failures of the host that were charged to the change."""
+    stat = (
+        "os.stat_result(st_mode={}, st_ino={}, st_dev=2049, st_nlink=1, st_uid=1000, st_gid=1000, "
+        "st_size=14936, st_atime={}, st_mtime={}, st_ctime={}).st_mode"
+    )
+    at_head = f"x/popen-gw1/test_a0/play.yml {stat.format(33204, 1716432, 1797897258, 1797897257, 1797897257)}"
+    at_base = f"x/popen-gw0/test_a0/play.yml {stat.format(33204, 1476222, 1797940247, 1797940243, 1797940243)}"
+    assert ci_local.normalise(at_head, ROOTS) == ci_local.normalise(at_base, ROOTS)
+    # the mode and the size are what such a test is about
+    for other in (at_base.replace("33204", "33188"), at_base.replace("14936", "14937")):
+        assert ci_local.normalise(at_head, ROOTS) != ci_local.normalise(other, ROOTS)
+
+
 def test_a_file_that_does_not_load_is_the_changes_when_the_change_touches_it():
     head, base = outcome({"u.py": "no lib"}), outcome({"u.py": "no lib"})
     assert ci_local.compare(head, base, ROOTS)[0]

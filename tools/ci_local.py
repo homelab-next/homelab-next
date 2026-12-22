@@ -1171,6 +1171,8 @@ NOISE = tuple(
     for pattern, mask in (
         (r"/tmp/(pytest-of-[^/\s'\"]+/pytest-\d+|tmp[\w-]{6,})", "<tmp>"),
         (r"0x[0-9a-fA-F]+", "<addr>"),
+        (r"\bpopen-gw\d+\b", "<worker>"),  # which xdist worker had the test
+        (r"\b(st_ino|st_[amc]time)=[\d.]+", r"\1=<n>"),
         (r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:?\d\d)?", "<time>"),
         (r"\b\d\d:\d\d:\d\d(\.\d+)?\b", "<time>"),
         (r"\b\d+\.\d{6,}\b", "<float>"),  # a measured duration printed whole
