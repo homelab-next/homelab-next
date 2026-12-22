@@ -68,6 +68,12 @@
                 "means": {"$ref": "#/$defs/sentence", "description": "What each reading of this source means, when its own text is only a title."},
                 "do": {"$ref": "#/$defs/sentence", "description": "1.16: what a person does about a reading that is not OK, or what already happens by itself."},
                 "runbook": {"type": "string", "pattern": "^[A-Z]{1,4}-[0-9]{1,6}$(?!\\n)", "description": "1.16: the runbook's id; the reading's page links to it."},
+                "items": {
+                  "type": "object", "minProperties": 1, "maxProperties": 200,
+                  "description": "1.16: a plain title for an item this source names only by an id, by that item.",
+                  "propertyNames": {"maxLength": 128},
+                  "additionalProperties": {"$ref": "#/$defs/hud_text"}
+                },
                 "open": {
                   "type": "object",
                   "additionalProperties": false,

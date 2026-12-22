@@ -36,9 +36,16 @@ def test_what_to_do_a_runbook_and_a_link_are_accepted():
     assert _errors(do="Open it and decide.", runbook="RB-12", open=OPEN) == []
 
 
+def test_a_title_for_an_item_is_accepted():
+    assert _errors(items={"some-module/one-check": "Every door is shut"}) == []
+
+
 @pytest.mark.parametrize(
     "said",
     [
+        {"items": {}},
+        {"items": {"some-module/one-check": ""}},
+        {"items": {"some-module/one-check": {"title": "Every door is shut"}}},
         {"runbook": "see the wiki"},
         {"runbook": "RB-12\n"},
         {"open": {**OPEN, "path": "https://elsewhere.example/"}},

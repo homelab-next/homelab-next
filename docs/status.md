@@ -751,7 +751,8 @@ The words are the lab's data: the optional `words:` block of `views.yml` (views 
 `modules.<module>` gives the `title` and `what` of a card; `sources.<source id>` gives a `title`,
 `needs` (what is missing while it was never read), `empty` (what an answer with no readings means;
 such an answer then counts as OK) and `means` (what each reading says, for a source whose own text is
-only a title). Views 1.16 adds `do` (what a person does about it), `runbook` (its id) and `open` (the
+only a title). Views 1.16 adds `items` (a title for each item that the source names only by an id, such
+as a module's own check), `do` (what a person does about it), `runbook` (its id) and `open` (the
 product that holds the event: a registry service, a path in which `{id}` is the event's own id, and
 the words of the link, which say who can open it from where). `hnx status views check` refuses a module or source that is not registered; one without
 words is named from its id. Ids inside a reading get their name from files the hub already has
