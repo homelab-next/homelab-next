@@ -2192,6 +2192,7 @@
         "timer:lake_writer/lake-writer",
         "timer:lake_writer/lake-writer-health",
         "timer:lynis/scan",
+        "timer:media/hnx-media-new-files",
         "timer:media_automation/cleanup-downloads",
         "timer:media_automation/qbittorrent-ban-reset",
         "timer:media_automation/rename-cleanup",
@@ -2472,6 +2473,26 @@
       "status": "active",
       "trigger": [
         "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "measured (files the server does not list are a number, not a failure)",
+        "2": "usage error, or it could not measure (the reason on stderr); the metrics file is left as it is"
+      },
+      "id": "media-new-files",
+      "inputs": "--library DIR --config-dir DIR --hours N [--out FILE [--owner USER]] [--now EPOCH]; reads the library folder, the server's library definitions and its database (read-only)",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-media-new-files",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "with --out the textfile metrics (atomic rename, 0600), else one JSON line; counts and ages only, never a title or a path",
+      "owner": "platform",
+      "path": "modules/media/roles/media/files/hnx_media_new_files.py",
+      "purpose": "Count the video files of the library folders that are not in the media server's database, so a download the server never picked up is noticed within hours, not at the next full scan.",
+      "status": "active",
+      "trigger": [
+        "timer:media/hnx-media-new-files",
+        "role:media"
       ]
     },
     {

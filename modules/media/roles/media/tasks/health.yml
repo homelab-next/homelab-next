@@ -7,7 +7,8 @@
 # sets it) and, when a started server is expected (an expected id or a library minimum), reports its
 # first-run setup complete (a server still starting, or failed, says it is not); Quick Connect is
 # enabled; and, when media_health_min_libraries is above 0, an administrator's API key lists at
-# least that many libraries. Read-only.
+# least that many libraries; and, when media_health_new_files_hours is above 0, the server's database
+# lists every video file of the video libraries that has been in place for that many hours. Read-only.
 - block:
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
@@ -127,4 +128,38 @@
           than the {{ media_health_min_libraries }} expected (or an answer that is not a list): its
           library definitions (root/) did not load, or the API key is not an administrator's.
       when: media_health_min_libraries | int > 0
+    - name: Compare the library folder with the server's database (the installed check)
+      ansible.builtin.command:
+        argv:
+          - "{{ media_libexec_dir }}/{{ media_new_files_unit }}"
+          - --library
+          - "{{ media_library_path }}"
+          - --config-dir
+          - "{{ media_data_root }}/config"
+          - --hours
+          - "{{ media_health_new_files_hours | int }}"
+          - --now
+          - "{{ media_new_files_now }}"
+      register: media_new_files
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      when: media_health_new_files_hours | int > 0
+    - name: The new files could be checked
+      ansible.builtin.assert:
+        that: media_new_files.rc == 0 and (media_new_files.stdout | default('') | trim).startswith('{')
+        fail_msg: >-
+          media: could not check for new files: {{ media_new_files.stderr | default('', true) | trim
+          | regex_replace('^media: ', '') | default('the check did not run; is it installed (run the install)?', true) }}
+      when: media_health_new_files_hours | int > 0
+    - name: The server lists the video files of the library
+      ansible.builtin.assert:
+        that: (media_new_files.stdout | from_json).missing == 0
+        fail_msg: >-
+          media: {{ (media_new_files.stdout | from_json).missing }} video file(s) of
+          {{ (media_new_files.stdout | from_json).checked }} are not listed by the server, the oldest
+          {{ (media_new_files.stdout | from_json).oldest_hours }} hour(s) old. Check that the realtime
+          monitor is on (media_realtime_monitor; it does not see files another machine writes to a
+          network share) and run a library scan (Dashboard, Libraries, Scan All Libraries).
+      when: media_health_new_files_hours | int > 0
   tags: [health]

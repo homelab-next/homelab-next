@@ -33,3 +33,6 @@
     compose_app_validate_with_docker: "{{ media_app.compose_app_validate_with_docker }}"
     compose_app_bind_extra: "{{ media_app.compose_app_bind_extra }}"
     compose_app_spec: "{{ media_app.compose_app_spec }}"
+
+- name: The hourly new-file check, installed when it is on and removed when it is not
+  ansible.builtin.include_tasks: "{{ 'new_files' if media_health_new_files_hours | int > 0 else 'new_files_remove' }}.yml"

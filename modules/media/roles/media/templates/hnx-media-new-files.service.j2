@@ -1,0 +1,39 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role media); local changes are overwritten.
+[Unit]
+Description=homelabnext new video files the media server does not list (role media)
+
+[Service]
+Type=oneshot
+# the job's last-run record (role last_run); "-+" = a writer problem never fails the job, and the writer
+# runs outside this unit's sandbox
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ media_last_run_dir }} --group {{ media_last_run_group }} --job timer:media/hnx-media-new-files --unit %n --calendar "*-*-* *:23:00 UTC" --delay 300
+ExecStart=/usr/local/libexec/homelabnext/hnx-media-new-files --library {{ media_library_path }} --config-dir {{ media_data_root }}/config --hours {{ media_health_new_files_hours | int }} --out {{ media_textfile_dir }}/media_new_files.prom --owner {{ media_textfile_owner }}
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ media_last_run_dir }} --group {{ media_last_run_group }} --job timer:media/hnx-media-new-files --unit %n --calendar "*-*-* *:23:00 UTC" --delay 300
+Nice=10
+TimeoutStartSec=600
+MemoryMax=512M
+NoNewPrivileges=yes
+# reads other users' files, writes one file; CHOWN only to hand it to another reader
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH{{ '' if media_textfile_owner == 'root' else ' CAP_CHOWN' }}
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths={{ media_textfile_dir }}
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

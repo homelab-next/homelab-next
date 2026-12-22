@@ -216,6 +216,17 @@ media_realtime_script: |
                   pass
               raise
   print("\n".join(["changed"] + [e[1] for e in edits]) if edits else "ok")
+# health's and the timer's new-file check (media_health_new_files_hours, files/hnx_media_new_files.py):
+# the clock the ages are measured against, in seconds since the epoch; 0 = the host's (tests set it)
+media_new_files_now: 0
+media_new_files_unit: hnx-media-new-files
+media_libexec_dir: /usr/local/libexec/homelabnext
+media_unit_dir: /etc/systemd/system
+media_systemctl_cli: systemctl
+# the timer's last-run record (role last_run, docs/role-interface.md section 8)
+media_last_run_dir: /var/lib/homelabnext/last-run
+media_last_run_group: root
+media_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
 # Startup failures in the server's log (since the container last started). A server that cannot open
 # its database still binds its port and can answer /health, so health reads the log too. The first
 # three are what a server logs when its database came from a newer version (a downgrade); the rest

@@ -79,6 +79,23 @@ library's real source; those live in the private overlay.
   stopped; the next run starts it. An unchanged run stops nothing. With `media_start` false the
   libraries are not touched. A library added later is set on the next run. The limit: watching sees only changes made through this guest's own
   kernel; files written from another machine into a network share still wait for the scan.
+- **New files: the check.** `media_health_new_files_hours` (default `0`, off; at most 99) installs
+  `hnx-media-new-files`, an hourly timer, and makes `health` run it too. Every video file of the video
+  libraries under `media_library_path` that has been in place for that many hours must be in the
+  server's database (`data/jellyfin.db`, read-only; no API key). "In place since" is the newest inode
+  change time of the file and of the folders between the library folder and it, so a moved-in file or
+  folder counts from its arrival (a change inside a folder restarts the wait for what is below it).
+  Left out, after the server's 12.1 ignore rules: hidden files and folders, extras, samples and
+  trailers, later parts of a stacked video whose first part is beside it (not in a shows library),
+  disc folders (`BDMV`, `VIDEO_TS`), folders of unfinished downloads (`incomplete`, `intermediate`,
+  `_UNPACK_*`), links and empty files; in doubt a file is left out. An empty `.ignore` file leaves its
+  folder out; one with patterns is not interpreted and the files are judged as usual; one at or above a
+  library folder is "could not measure". The timer writes `hnx_media_new_files_checked`, `_missing`,
+  `_oldest_hours` and `_timestamp_seconds` to `media_textfile_dir/media_new_files.prom` (owner
+  `media_textfile_owner`, mode 0600). When it cannot measure it writes nothing and fails, saying why in
+  the journal. The module ships no alert rule: the site alerts on `_missing` above 0 and on an old
+  timestamp. Nothing names a title. `0` removes the timer, the script and the metrics, as the remove
+  playbook does.
 - **Read-only root.** The container runs with `read_only: true`: the server writes only `/config`,
   `/cache`, a 256 MiB tmpfs `/tmp` (the .NET runtime's pipes and sockets) and the transcode directory.
   Checked against the pinned image with the same flags (`--read-only --cap-drop ALL`, user 61010, no
@@ -149,7 +166,7 @@ keeps the old server's API keys).
 | Hook | What it checks or does |
 |---|---|
 | `readiness` (also the module's preflight) | `docker_engine` readiness and valid inputs |
-| `health` | the library still mounted or marked; every container of the spec running and healthy; the container's log since it last started holds none of `media_startup_failure_patterns` (a failed start, "no such column"; an unreadable or empty log fails too); `GET /health` is `Healthy`; `GET /System/Info/Public` answers with a server id (the expected one when set) and, when `media_expected_server_id` or `media_health_min_libraries` is set, `StartupWizardCompleted` true (the startup page of a server still starting, or failed, says false); Quick Connect enabled; with `media_health_min_libraries` above 0, `GET /Library/VirtualFolders` as `secret:media/api-token` lists at least that many libraries |
+| `health` | the library still mounted or marked; every container of the spec running and healthy; the container's log since it last started holds none of `media_startup_failure_patterns` (a failed start, "no such column"; an unreadable or empty log fails too); `GET /health` is `Healthy`; `GET /System/Info/Public` answers with a server id (the expected one when set) and, when `media_expected_server_id` or `media_health_min_libraries` is set, `StartupWizardCompleted` true (the startup page of a server still starting, or failed, says false); Quick Connect enabled; with `media_health_min_libraries` above 0, `GET /Library/VirtualFolders` as `secret:media/api-token` lists at least that many libraries; with `media_health_new_files_hours` above 0, the server's database lists every video file of the video libraries that has been in place for that many hours |
 | `export` | the server stopped briefly, `export/media-config.tar.gz` (config without cache, logs, transcodes) and `export/listing.jsonl` (size, sha256), the server started again whatever happened |
 | `backup` | the manifest naming the data root (not the library, not the cache) |
 | `restore` | checks the archive against its listing and refuses a member that leaves the directory, a link or special file, or an archive with no `data/device.txt`; extracts beside the config and checks it (no link; the expected server id when set) while the server still runs; only then stops it, moves the live config aside (`config.before-restore`) and the verified one in, and starts it. A failure leaves it stopped, saying so |

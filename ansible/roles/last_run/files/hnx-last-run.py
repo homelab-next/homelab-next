@@ -32,6 +32,7 @@
 #     - timer:lake_writer/lake-writer
 #     - timer:lake_writer/lake-writer-health
 #     - timer:lynis/scan
+#     - timer:media/hnx-media-new-files
 #     - timer:media_automation/cleanup-downloads
 #     - timer:media_automation/qbittorrent-ban-reset
 #     - timer:media_automation/rename-cleanup

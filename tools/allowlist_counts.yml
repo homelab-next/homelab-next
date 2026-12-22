@@ -14,7 +14,7 @@ counts:
   credential-headers-allow: 1
   identifier-names-allow: 26
   run-output-lint-allow: 0
-  shared-helpers-allow: 27
+  shared-helpers-allow: 28
   staging-proof-allow: 48
   table-name-allow: 7
   tls-verify-allow: 0
@@ -31,7 +31,7 @@ digests:
   credential-headers-allow: sha256:741f0c84795e4d682d16a229a223a75fc3080304ad8d56716be9730c2524c230
   identifier-names-allow: sha256:47fe264edbe007c21413926344e627ac399f86e8dd819f540197d04de6642a56
   run-output-lint-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-  shared-helpers-allow: sha256:dadb711651e44fa5c75a44ac1c555f041a4445a9b3f10c87aa036e68e777d851
+  shared-helpers-allow: sha256:1892ba53c8cfe994e61e4ac82f71cd95e2a233555b4cfd97888561366912b3cc
   staging-proof-allow: sha256:f1fea2010c0307c39babbfd2baa9c5cb469c49f485fabb43a465f3069845cade
   table-name-allow: sha256:501c50ee95daa111e37eccd0481f6b5e2a7393042d397035b06360b999b32907
   tls-verify-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855

@@ -84,3 +84,6 @@ allow:
   - path: ansible/roles/gpu_watchdog/files/hnx-gpu-watchdog.py
     rule: state
     reason: a standalone stdlib script on a GPU host with no homelabnext package; its state file is the one tick-to-tick record of the journal cursor, the restart and reboot budgets, the units seen running this boot and the stop reminders, and an atomic replace is what keeps a crash from losing it
+  - path: modules/media/roles/media/files/hnx_media_new_files.py
+    rule: lake
+    reason: a standalone stdlib script on the media guest, which has no homelabnext package to import; it reads the media server's own local SQLite file (opened read-only, one column of file paths) to see which files the server lists, and queries no lake
