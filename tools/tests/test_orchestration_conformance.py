@@ -408,7 +408,10 @@ def test_the_ci_job_runs_the_check_and_the_strict_suite_on_loopback():
 
 def test_go_ok_requires_the_orchestration_job():
     ok = _ci()["jobs"]["go-ok"]
-    assert "orchestration-conformance" in ok["needs"] and ok["if"] == "always()"
+    assert (
+        "orchestration-conformance" in ok["needs"]
+        and ok["if"] == "always() && needs.lane.outputs.proven != 'true'"
+    )
     (step,) = ok["steps"]
     assert step["env"]["ORCHESTRATION"] == "${{ needs.orchestration-conformance.result }}"
     assert '[ "$ORCHESTRATION" = success ]' in step["run"]

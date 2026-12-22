@@ -4,6 +4,9 @@
 # configuration first, then converge with the new pins (set caddy_image / caddy_auth_proxy_image to
 # the targets in the overlay).
 #   ansible-playbook -i <inventory> modules/caddy/playbooks/upgrade.yml -e caddy_target_image=<ref>
+# By hand: ANSIBLE_ROLES_PATH=modules/caddy/roles:ansible/roles, and -e hnx_module_slice=<the running
+# containers' slice> (the upgrade hook refuses without it).
+
 - name: Upgrade the edge
   hosts: mod_caddy_edge
   become: true
@@ -22,13 +25,17 @@
       ansible.builtin.include_role:
         name: caddy
         tasks_from: export
+    # Each role converges only for its own target: naming the current pin as the fallback was a
+    # recursive template, so the role without a target failed the play.
     - name: Converge Caddy on the new pin
       ansible.builtin.include_role:
         name: caddy
       vars:
-        caddy_image: "{{ caddy_target_image | default(caddy_image) }}"  # caddy-lint: allow the role refuses a target that is not its repository pinned by tag and digest (upgrade hook)
+        caddy_image: "{{ caddy_target_image }}"  # caddy-lint: allow the role refuses a target that is not its repository pinned by tag and digest (upgrade hook)
+      when: caddy_target_image is defined
     - name: Converge the auth proxy on the new pin
       ansible.builtin.include_role:
         name: caddy_auth_proxy
       vars:
-        caddy_auth_proxy_image: "{{ caddy_auth_proxy_target_image | default(caddy_auth_proxy_image) }}"  # caddy-lint: allow the auth proxy (oauth2-proxy), not Caddy; its role refuses an unpinned target
+        caddy_auth_proxy_image: "{{ caddy_auth_proxy_target_image }}"  # caddy-lint: allow the auth proxy (oauth2-proxy), not Caddy; its role refuses an unpinned target
+      when: caddy_auth_proxy_target_image is defined

@@ -1,6 +1,30 @@
 # SPDX-License-Identifier: Apache-2.0
 # The bump path: validate the new pin, record it, then edit the spec and re-run main.
 - block:
+    # an upgrade playbook run by hand does not carry hnx_module_slice (only the rendered modules.yml
+    # sets it): converging without it would recreate the containers outside their slice
+    - name: Look for the running compose file
+      ansible.builtin.stat:
+        path: "{{ compose_app_dir }}/docker-compose.yml"
+      register: compose_app_upgrade_file
+    - name: Read the running compose file's slice
+      ansible.builtin.slurp:
+        src: "{{ compose_app_dir }}/docker-compose.yml"
+      register: compose_app_upgrade_running
+      when: compose_app_upgrade_file.stat.exists
+      check_mode: false
+    - name: Refuse an upgrade that would take the containers out of their slice
+      ansible.builtin.assert:
+        that: compose_app_running_slice == '' or compose_app_running_slice == compose_app_cgroup_parent
+        fail_msg: >-
+          {{ compose_app_dir }} runs in {{ compose_app_running_slice }} and this run would set
+          {{ compose_app_cgroup_parent or 'no slice' }}: run the upgrade playbook again with
+          -e hnx_module_slice={{ compose_app_running_slice }}
+      vars:
+        compose_app_running_slice: >-
+          {{ compose_app_upgrade_running.content | default('') | b64decode
+             | regex_search('cgroup_parent: [^A-Za-z0-9]?[A-Za-z0-9_.@-]+[.]slice') | default('', true)
+             | regex_replace('^cgroup_parent: [^A-Za-z0-9]?', '') }}
     - name: Validate the new pin
       ansible.builtin.assert:
         that:

@@ -65,7 +65,8 @@ type Deployment struct {
 	// order (strict failover). All or none per role (validate).
 	Priority int `json:"priority,omitempty"`
 
-	inflight atomic.Int64 // requests being attempted on it now (least-in-flight balancing)
+	inflight  atomic.Int64 // requests being attempted on it now (least-in-flight balancing)
+	restUntil atomic.Int64 // until when (unix ns) it rests for an empty stream (stream.go)
 }
 
 // RoleLimits is one budget for a whole role, across all its deployments.

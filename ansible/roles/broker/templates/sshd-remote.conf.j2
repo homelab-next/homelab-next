@@ -12,5 +12,5 @@ Match User {{ p.user }}
     PermitTTY no
     PermitTunnel no
     PermitUserRC no
-    ForceCommand {{ broker_remote_socat }} STDIO UNIX-CONNECT:{{ broker_socket }}
+    ForceCommand {{ broker_remote_socat }} -t {{ broker_remote_relay_wait_s }} STDIO UNIX-CONNECT:{{ broker_socket }}
 {% endfor %}

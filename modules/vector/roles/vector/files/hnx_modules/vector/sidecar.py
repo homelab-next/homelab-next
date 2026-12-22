@@ -35,6 +35,10 @@ writes about its clients, trusted by the route's ``trusted`` addresses for syslo
 itself for the sensors: the client the router or sensor recorded).  Anything else the event says
 about itself is never consulted.
 
+Before anything is made of an event, ``become_env.clean`` takes the values of a rollout task's
+environment out of every string of it (counted under ``hidden``); an event it fails on keeps only what says where it came
+from (counted under ``hide_failed``).
+
 A line that does not parse is archived whole (decoder ``unparsed``), never dropped; an event the
 OCSF remap cannot map keeps its raw row and is counted.  The sidecar counts, per route, the
 events it left without a runtime label: an unknown address and ``none`` read the same to the
@@ -66,7 +70,7 @@ from homelabnext.logpipeline import (  # the library's own rule (verbatim copy o
 )
 from homelabnext.logpipeline import tlp_labels as tl
 
-from . import ocsf
+from . import become_env, ocsf
 
 CONFIG_SCHEMA = "hnx-vector.enrich/v1"
 OBSERVE = ("peer", "agent", "recorded")
@@ -217,6 +221,28 @@ class Counters(dict):
         r[name] = r.get(name, 0) + n
 
 
+def _withheld(event: Any) -> dict[str, Any]:
+    """What stands for an event that could not be cleaned: where and when, no text of it, and the
+    strictest label (its own may have been lost with the rest)."""
+    out: dict[str, Any] = {
+        "full_log": "[hidden: this event could not be cleaned]",
+        "labels": {tl.LABEL: "red"},
+    }
+    if not isinstance(event, Mapping):
+        return out
+    for key, names in (
+        ("agent", ("id", "name", "ip")),
+        ("decoder", ("name",)),
+        ("rule", ("id", "level")),
+    ):
+        if isinstance(part := event.get(key), Mapping):
+            out[key] = {n: part[n] for n in names if isinstance(part.get(n), (str, int))}
+    for key in ("id", "timestamp", "location"):
+        if isinstance(event.get(key), str):
+            out[key] = event[key][:128]
+    return out
+
+
 def process_envelope(
     envelope: Any,
     cfg: Mapping[str, Any],
@@ -224,6 +250,7 @@ def process_envelope(
     sources: SourceTable,
     now: datetime,
     counters: Counters | None = None,
+    marked: become_env.Marked | None = None,
 ) -> list[tuple[str, dict[str, Any]]]:
     """One envelope to its rows.  An envelope for a route the configuration does not hold is
     refused (counted under ``refused``), never labelled by a guess."""
@@ -237,6 +264,21 @@ def process_envelope(
     counters.bump(route, "in")
     if not parsed:
         counters.bump(route, "unparsed")
+    try:  # first: everything below, the row ids too, is made of the cleaned event
+        marked = marked if marked is not None else become_env.Marked()
+        cleaned = become_env.clean(event, marked, now.timestamp())
+        if cleaned is not event and become_env.hidden_marks(cleaned) > become_env.hidden_marks(
+            event
+        ):
+            counters.bump(route, "hidden")  # should fall to about zero once the cause is fixed
+        event = cleaned
+    except Exception as exc:
+        counters.bump(route, "hide_failed")
+        print(
+            f"{route}: an event was withheld, cleaning failed: {type(exc).__name__}",
+            file=sys.stderr,
+        )
+        event = _withheld(event)
     observed = observed_for(policy, envelope, event)
     labelled = label_event(event, observed, route, runtimes, sources)
     if not (labelled.get("labels") or {}).get("hnx_runtime"):
@@ -268,6 +310,7 @@ def handle_line(
     sources: SourceTable,
     now: datetime,
     counters: Counters | None = None,
+    marked: become_env.Marked | None = None,
 ) -> list[str]:
     """One input line to its output lines (JSON text).  A line that is not a JSON object is
     refused and counted, never forwarded."""
@@ -279,7 +322,7 @@ def handle_line(
     if not isinstance(env, dict):
         counters.bump("-", "refused")
         return []
-    rows = process_envelope(env, cfg, runtimes, sources, now, counters)
+    rows = process_envelope(env, cfg, runtimes, sources, now, counters, marked)
     return [
         json.dumps({"table": t, "row": r}, sort_keys=True, separators=(",", ":"), default=str)
         for t, r in rows
@@ -408,6 +451,7 @@ def serve(
 ) -> int:
     tables = Tables(directory)
     counters = Counters()
+    marked = become_env.Marked()
     stop = stop if stop is not None else threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         with contextlib.suppress(ValueError):  # not the main thread: the caller owns ``stop``
@@ -465,6 +509,7 @@ def serve(
                         tables.sources,
                         datetime.now(UTC),
                         counters,
+                        marked,
                     )
                     if out and not sender.send(("\n".join(out) + "\n").encode(), stop.is_set):
                         break

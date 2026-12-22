@@ -3,6 +3,12 @@
 
 ## 0.1.0 (unreleased)
 
+- `playbooks/upgrade.yml` failed at its converge step (a recursive template) for either target; fixed.
+- The admin API needs the client scope `kc-admin-api` in a token since 26.8.2 (401 without); `admin-cli`
+  gets it from the upgrade, a site's own client of that API must be given it.
+- Keycloak 26.8.4 (from 26.8.2), pinned by tag and digest: the vendor's security fixes, among them
+  CVE-2026-114461 (passwordless WebAuthn, fixed in 26.8.3). The database migrates forward only: go
+  back by restoring the export taken before the upgrade with the old image pinned.
 - First version (Stage 5, H4): the `idp` provider on Keycloak 26.8.1 with PostgreSQL 17.10, both
   pinned by tag and digest, as `compose_app` containers in the module's slice. HTTPS only on the
   guest's address with a certificate from the lab's internal CA; the database unpublished.
