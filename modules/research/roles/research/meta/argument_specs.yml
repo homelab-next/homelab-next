@@ -20,6 +20,19 @@ argument_specs:
         type: str
         default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
         description: repository:tag@sha256:<digest> of the Local Deep Research image.
+      research_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a fixed Brotli).
+        default: [localhost/hnx-research]
+      research_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      research_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       research_gateway_impls:
         type: list
         required: true
@@ -127,6 +140,19 @@ argument_specs:
         type: str
         default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
         description: repository:tag@sha256:<digest> of the Local Deep Research image.
+      research_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a fixed Brotli).
+        default: [localhost/hnx-research]
+      research_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      research_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       research_gateway_impls:
         type: list
         required: true
@@ -234,6 +260,19 @@ argument_specs:
         type: str
         default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
         description: repository:tag@sha256:<digest> of the Local Deep Research image.
+      research_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a fixed Brotli).
+        default: [localhost/hnx-research]
+      research_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      research_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       research_gateway_impls:
         type: list
         required: true
@@ -341,6 +380,19 @@ argument_specs:
         type: str
         default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
         description: repository:tag@sha256:<digest> of the Local Deep Research image.
+      research_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a fixed Brotli).
+        default: [localhost/hnx-research]
+      research_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      research_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       research_gateway_impls:
         type: list
         required: true
@@ -448,6 +500,19 @@ argument_specs:
         type: str
         default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
         description: repository:tag@sha256:<digest> of the Local Deep Research image.
+      research_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a fixed Brotli).
+        default: [localhost/hnx-research]
+      research_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      research_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       research_gateway_impls:
         type: list
         required: true
@@ -555,6 +620,19 @@ argument_specs:
         type: str
         default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
         description: repository:tag@sha256:<digest> of the Local Deep Research image.
+      research_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a fixed Brotli).
+        default: [localhost/hnx-research]
+      research_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      research_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       research_gateway_impls:
         type: list
         required: true
@@ -666,6 +744,19 @@ argument_specs:
         type: str
         default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
         description: repository:tag@sha256:<digest> of the Local Deep Research image.
+      research_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own image (the application's with a fixed Brotli).
+        default: [localhost/hnx-research]
+      research_image_archive:
+        type: str
+        description: A docker save of the lab's own image on the guest, loaded when the daemon lacks it.
+        default: ''
+      research_image_archive_sha256:
+        type: str
+        description: The sha256 of that archive, checked before it is loaded.
+        default: ''
       research_gateway_impls:
         type: list
         required: true

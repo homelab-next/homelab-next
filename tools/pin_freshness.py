@@ -491,7 +491,8 @@ NOTES: dict[str, str] = {
         "(one release), product.version in modules/intelowl/module.yml and the lab registry's version; "
         "the same or a newer release only (the application migrates its database forward on first start "
         "and cannot go back; the upgrade playbook refuses an older one and exports first). Check the "
-        "candidate image's library versions before a bump that is meant to fix a library CVE"
+        "candidate image's library versions before a bump that is meant to fix a library CVE; move "
+        "modules/intelowl/image/Dockerfile's FROM with it (and rebuild the lab's own image where one is used)"
     ),
     "role:intelowl/intelowl_nginx_image": (
         "an image (modules/intelowl): the tag and its digest together with intelowl_image, the same "
@@ -579,7 +580,8 @@ NOTES: dict[str, str] = {
         "an image (modules/research): bump the tag and its digest together, with product.version in "
         "modules/research/module.yml; the same or a newer version only (the application migrates every "
         "account's encrypted database forward on first start and cannot go back; the role refuses an older "
-        "target), so export the data directory first (the upgrade playbook does)"
+        "target), so export the data directory first (the upgrade playbook does); move "
+        "modules/research/image/Dockerfile's FROM with it (and rebuild the lab's own image where one is used)"
     ),
     "role:misp/misp_core_image": (
         "an image (modules/misp): bump the tag and its digest together with role:misp/misp_modules_image, "

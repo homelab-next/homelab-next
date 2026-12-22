@@ -8,8 +8,10 @@
       - intelowl_postgres_image is match(intelowl_pinned_ref_pattern)
       - intelowl_redis_image is match(intelowl_pinned_ref_pattern)
       # the application and its front are one release: the same version tag
-      - intelowl_tag is match(intelowl_version_tag_pattern)
-      - intelowl_front_tag == intelowl_tag
+      - intelowl_tag is match(intelowl_derived_tag_pattern if intelowl_repository in intelowl_build_repositories else intelowl_version_tag_pattern)
+      - intelowl_front_tag == intelowl_version
+      - intelowl_build_repositories is sequence and intelowl_build_repositories is not string and intelowl_build_repositories is not mapping
+      - intelowl_image_archive == '' and intelowl_image_archive_sha256 == '' or (intelowl_image_archive is match(intelowl_path_pattern) and intelowl_image_archive_sha256 is match('^[0-9a-f]{64}\Z'))
       # loopback, or an address named in the edge link addresses: never a plain LAN address
       - intelowl_bind | hnx_edge_bind_problem(intelowl_edge_link_addresses) == ''
       - intelowl_port | int >= 1 and intelowl_port | int <= 65535

@@ -22,12 +22,15 @@
                 and [intelowl_up_db, intelowl_up_redis] | select('ne', '') | list | length == 1)
           - >-
             intelowl_up_app | length == 0 or (intelowl_up_app is match(intelowl_pinned_ref_pattern)
-            and intelowl_up_app.split('@')[0].rsplit(':', 1)[0] == intelowl_repository
-            and intelowl_up_app.split('@')[0].rsplit(':', 1)[1] is match(intelowl_version_tag_pattern))
+            and (intelowl_up_app.split('@')[0].rsplit(':', 1)[0] == intelowl_repository
+                 or intelowl_up_app.split('@')[0].rsplit(':', 1)[0] in intelowl_build_repositories
+                 or (intelowl_repository in intelowl_build_repositories and intelowl_up_app.split('@')[0].rsplit(':', 1)[0] == intelowl_upstream_repository))
+            and intelowl_up_app.split('@')[0].rsplit(':', 1)[1]
+                is match(intelowl_derived_tag_pattern if intelowl_up_app.split('@')[0].rsplit(':', 1)[0] in intelowl_build_repositories else intelowl_version_tag_pattern))
           - >-
             intelowl_up_front | length == 0 or (intelowl_up_front is match(intelowl_pinned_ref_pattern)
             and intelowl_up_front.split('@')[0].rsplit(':', 1)[0] == intelowl_front_repository
-            and intelowl_up_front.split('@')[0].rsplit(':', 1)[1] == intelowl_up_app.split('@')[0].rsplit(':', 1)[1])
+            and intelowl_up_front.split('@')[0].rsplit(':', 1)[1] == intelowl_up_app.split('@')[0].rsplit(':', 1)[1].split('-brotli')[0])
           - >-
             intelowl_up_redis | length == 0 or (intelowl_up_redis is match(intelowl_pinned_ref_pattern)
             and intelowl_up_redis.split('@')[0].rsplit(':', 1)[0] == intelowl_broker_repository)
@@ -39,7 +42,8 @@
                  == intelowl_db_tag.split('.')[0])
         fail_msg: >-
           intelowl: name the application and its front together ({{ intelowl_repository }}:vX.Y.Z@sha256:<64 hex>
-          and {{ intelowl_front_repository }}:vX.Y.Z@sha256:<64 hex>, the same tag), or one of
+          and {{ intelowl_front_repository }}:vX.Y.Z@sha256:<64 hex>, the same version; the application may be the
+          lab's own image, <repository>:vX.Y.Z-brotli<brotli version>@sha256:<64 hex>), or one of
           {{ intelowl_db_repository }}:<same major>.<minor>@sha256:<64 hex> or
           {{ intelowl_broker_repository }}:<tag>@sha256:<64 hex>
     - name: Refuse an application release older than the one running
@@ -47,11 +51,20 @@
         that:
           - >-
             intelowl_up_app | length == 0 or
-            (intelowl_up_app.split('@')[0].rsplit(':', 1)[1][1:] | split('.') | map('int') | list)
-            >= (intelowl_tag[1:] | split('.') | map('int') | list)
-        fail_msg: "intelowl: the application migrates its database forward on first start and cannot go back; {{ intelowl_up_app }} is older than {{ intelowl_tag }}"
+            (intelowl_up_app.split('@')[0].rsplit(':', 1)[1].split('-brotli')[0][1:] | split('.') | map('int') | list)
+            >= (intelowl_version[1:] | split('.') | map('int') | list)
+        fail_msg: "intelowl: the application migrates its database forward on first start and cannot go back; {{ intelowl_up_app }} is older than {{ intelowl_version }}"
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
+    # without an archive too: an image that is nowhere is refused here, before anything is stopped
+    - name: Load the target image when it is the lab's own and the daemon lacks it
+      ansible.builtin.include_tasks:
+        file: image.yml
+        apply:
+          tags: [upgrade]
+      vars:
+        intelowl_image: "{{ intelowl_up_app }}"
+      when: intelowl_up_app.split('@')[0].rsplit(':', 1)[0] in intelowl_build_repositories
     - name: Build the application spec
       ansible.builtin.include_tasks: app.yml
     - name: Validate and record the bump (compose_app upgrade), the application first

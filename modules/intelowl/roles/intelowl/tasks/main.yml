@@ -5,6 +5,10 @@
 - name: Refuse a missing or malformed credential before a container sees it
   ansible.builtin.include_tasks: credentials.yml
 
+- name: Load the lab's own image from the local archive when the daemon lacks it
+  ansible.builtin.include_tasks: image.yml
+  when: intelowl_image_archive != '' and intelowl_repository in intelowl_build_repositories
+
 - name: Build the application spec
   ansible.builtin.include_tasks: app.yml
 
