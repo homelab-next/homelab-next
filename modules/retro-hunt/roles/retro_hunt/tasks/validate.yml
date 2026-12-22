@@ -49,6 +49,7 @@
         [retro_hunt_root, retro_hunt_config_dir, retro_hunt_hnx_bin, retro_hunt_export_dir]
         | reject('match', retro_hunt_path_pattern) | list | length == 0
       - retro_hunt_lake_ca_file == '' or retro_hunt_lake_ca_file is match(retro_hunt_path_pattern)
+      - retro_hunt_textfile_dir == '' or retro_hunt_textfile_dir is match(retro_hunt_path_pattern)
     fail_msg: >-
       retro-hunt: a registry-style id, a lake domain, warehouse and catalog, an https platform URL,
       only the six platform types, every bound a whole number from 1 up to its ceiling, secret

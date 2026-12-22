@@ -25,6 +25,17 @@ window only, and close it again; with it closed the relay refuses to reach anyth
   destinations written as an IP address, `CONNECT` to any port but 443, plain http to any port but
   80, methods other than GET, HEAD and CONNECT, and Squid's cache manager. Everything else is
   refused, last. An empty client list is valid: the relay then refuses everybody.
+- A client with `plain_http_only: true` (one that runs software you do not trust) gets no `CONNECT` at
+  all: a tunnel's contents cannot be read, and the server behind an allowed name may serve other sites
+  too. Its requests are GET or HEAD over plain http, without a body, with a URL of at most
+  `update_relay_plain_url_max` characters (counted after percent-decoding: up to three times as many bytes on
+  the wire). Its package manager must then use `http://` sources (apt
+  checks the signatures). Refusals are in the access log like any other (`method=CONNECT`, the client's
+  address, the name asked). Request headers are not limited.
+- A name that is not on the asking client's list is refused **before any DNS lookup**, for every
+  client: a lookup of a chosen name would carry data out past the refusal. The refusal is in the
+  access log with the name asked. Only a listed name is resolved, and then checked for a private
+  address.
 - Nothing is cached or kept on disk, the client's address is not forwarded (`forwarded_for delete`,
   `via off`), and the access log goes to the container output, one line per request:
   `time=... client=... method=... host=... port=... status=... result=... bytes=...`.
@@ -51,7 +62,8 @@ by version alone cannot tell which fixes are in.
 |---|---|---|
 | `update_relay_bind` | none, **required** | the guest's own IPv4 address to listen on; never `0.0.0.0` or `::` |
 | `update_relay_port` | `3128` | the port |
-| `update_relay_clients` | `[]` | the clients: a list of `{name, address, domains}` |
+| `update_relay_clients` | `[]` | the clients: a list of `{name, address, domains, plain_http_only}` (the last optional, default false) |
+| `update_relay_plain_url_max` | `512` | longest URL of a `plain_http_only` client, after percent-decoding |
 | `update_relay_image` | pinned | repository, tag and digest |
 | `update_relay_mem_limit` | `512m` | container memory limit |
 

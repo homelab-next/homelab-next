@@ -64,7 +64,7 @@ _JOB_ONLY = frozenset(
 )  # fmt: skip
 JOB_RETRO_KEYS = SWEEP_RETRO_KEYS | _JOB_ONLY
 INTEL_KEYS = frozenset({"url", "key_file", "ca_file", "types"})
-TOP_KEYS = frozenset({"lake", "retro", "intel", "state_dir", "baseline"})
+TOP_KEYS = frozenset({"lake", "retro", "intel", "state_dir", "baseline", "metrics_file"})
 
 DEFAULTS: dict[str, int] = {
     "lookback_days": DEFAULT_LOOKBACK_DAYS,
@@ -117,6 +117,8 @@ class RunSettings:
     max_pages_per_run: int
     max_entities: int
     ignore: Ignore = field(default_factory=Ignore)
+    #: a textfile for the host exporter (the run's hits and its last good run); empty: none
+    metrics_file: str = ""
 
     @property
     def catalog(self) -> str:
@@ -191,7 +193,11 @@ def load_settings(path: str) -> RunSettings:
         raise RetroError("settings: intel.types names a type twice")
     state_dir = _text(doc, "state_dir", "settings").strip()
     ignore = Ignore(retro.get("ignore_domains") or (), retro.get("ignore_networks") or ())
+    metrics_file = doc.get("metrics_file") or ""
+    if not isinstance(metrics_file, str):
+        raise RetroError("settings: metrics_file is a path")
     s = RunSettings(
+        metrics_file=metrics_file,
         lake=dict(lake),
         intel=IntelSettings(
             url, _text(intel, "key_file", "intel"), _text(intel, "ca_file", "intel"), tuple(types)

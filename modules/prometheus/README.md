@@ -59,6 +59,7 @@ names a real host, address, VM id or secret value; those live only in the privat
   | `UpsUnreadable` | `nut_ups_up == 0` (driver or USB cable) | 5m | warning |
   | `UpsCheckStale` | the UPS check has written no metrics for 5 minutes | 5m | warning |
   | `HostRebootRequired` | `host_reboot_required == 1` (role `needrestart`, control `restart-required`, LL-564) | 24h | warning |
+  | `RetroHuntSighting` | `hnx_retro_sightings_last_run > 0` (module `retro-hunt`: a late-known value found in old events) | 0 | warning |
 
   A host with no UPS exposes none of the `nut_*` families, so the five UPS rules never fire there.
   A host that has not set `needrestart_reboot_metric_dir` exposes no `host_reboot_required` series,

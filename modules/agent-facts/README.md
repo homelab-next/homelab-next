@@ -7,6 +7,7 @@ agent would otherwise work out by reading hundreds of files. **Off by default.**
 | Tool | Answers | Reads |
 |---|---|---|
 | `schedule_facts(section?)` | profiles against the run schedule, agents with no real run or whose last one failed, queue, guests per node | repository mirror, controller |
+| `board_summary(since?)` | open cards, and cards added or closed since a date, without their text | repository mirror (`agent_facts_board_file`) |
 | `proposal_scorecard(since?, min_sample?)` | adjudication verdicts per agent; `flag` = contradicted at twice the fleet rate or more | snapshot `agents/findings/adjudication/`, repository |
 | `proposal_duplicates()` | rule ids in the titles of two open proposals, or of an open and a decided one | snapshot `proposed/`, `human/{approved,completed,denied}/` |
 | `stale_tasking()` | open tasking items a finding already cites as resolved; approved proposals an open `HOLD` names | snapshot `tasking/queue.md`, `agents/findings/`, `agents/state/`, `human/approved/` |
@@ -26,6 +27,9 @@ judge: the server changes nothing (tasking changes go through [`hnx tasking mcp`
 - the secret `agent-facts/read-token`, and its sha256 in the controller's tokens file as a caller of scope
   `read` and no other;
 - the vault folders above must be in the snapshot: some vault lane has to read them;
+- optional: `agent_facts_board_file` (the kanban register, needed by `board_summary`) and
+  `agent_facts_names_file` (`aliases: {short: full}`, `replaced: [name]`; a replaced agent's verdicts
+  count for nobody), both paths in the repository;
 - for each agent that uses it: a controller MCP catalog kind (url and address) and a grant in its profile.
 
 ## Health

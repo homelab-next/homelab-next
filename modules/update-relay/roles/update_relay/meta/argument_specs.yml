@@ -14,8 +14,12 @@ argument_specs:
       update_relay_clients:
         type: list
         elements: dict
-        description: The clients, each {name, address, domains}. address is one host (a bare IPv4 or a /32), domains is that client's own list of exact host names (no wildcard, no bare top-level domain, no IP address). An empty list refuses everybody.
+        description: The clients, each {name, address, domains} and optionally plain_http_only (no CONNECT; GET and HEAD only, no body, a short URL). address is one host (a bare IPv4 or a /32), domains is that client's own list of exact host names (no wildcard, no bare top-level domain, no IP address). An empty list refuses everybody.
         default: []
+      update_relay_plain_url_max:
+        type: int
+        description: The longest URL, in characters, a plain_http_only client may ask for, counted after percent-decoding (64 to 4096).
+        default: 512
       update_relay_image:
         type: str
         description: repository:tag@sha256:<digest> of the Squid image.

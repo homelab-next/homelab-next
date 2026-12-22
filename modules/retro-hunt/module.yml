@@ -2,7 +2,7 @@
 # The retro hunt (docs/retro.md; README.md beside this file): once a day it reads the threat-intel
 # platform's new indicators, stores them in its own lake namespace and searches the lake's history
 # for them, so a value that becomes known late is still looked for in what already happened. A hit is
-# "found later, not caught at the time": a thing to look at, never an alert. It is code in the runtime
+# "found later, not caught at the time": a thing to look at, not a finding. It is code in the runtime
 # release (`hnx retro`); this module places the settings, two credentials, a CA, one service and one
 # timer. Every real value (the guest, the lake domain, the platform's URL, the secrets) is the
 # site's: the overlay's lab/modules.yml and secret store. The runtime release is applied first.

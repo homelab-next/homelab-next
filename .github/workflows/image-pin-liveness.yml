@@ -54,9 +54,22 @@ jobs:
           REPORT: ${{ runner.temp }}/pins.md
         run: |
           set -euo pipefail
-          number=$(gh issue list --repo "$REPO" --state open --author "app/github-actions" \
-            --limit 100 --json number,body \
-            --jq '[.[] | select(.body | startswith("<!-- hnx:image-pin-liveness -->"))][0].number // empty')
+          # our issues from the repository's own list, judged here: gh's `--author app/...` filter
+          # answered "none" for issues that exist. The oldest is kept, the other copies are closed
+          # shellcheck disable=SC2016
+          numbers=$(gh api graphql --paginate -f owner="${REPO%/*}" -f name="${REPO#*/}" -f query='
+            query($owner: String!, $name: String!, $endCursor: String) {
+              repository(owner: $owner, name: $name) {
+                issues(first: 100, after: $endCursor, states: OPEN, orderBy: {field: CREATED_AT, direction: ASC}) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes { number body author { __typename login } } } } }' \
+            --jq '.data.repository.issues.nodes[]
+              | select(.author.__typename == "Bot" and .author.login == "github-actions")
+              | select(.body | startswith("<!-- hnx:image-pin-liveness -->")) | .number')
+          number=$(head -n1 <<<"$numbers")
+          for extra in $(tail -n +2 <<<"$numbers"); do
+            gh issue close "$extra" --repo "$REPO" --comment "Duplicate of #$number."
+          done
           if [ "$CODE" = "1" ]; then
             if [ -n "$number" ]; then
               gh issue edit "$number" --repo "$REPO" --body-file "$REPORT"

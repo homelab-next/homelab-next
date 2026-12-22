@@ -2,7 +2,12 @@
 agent_facts_unit: hnx-agent-facts.service
 agent_facts_config_file: "{{ agent_facts_config_dir }}/facts.yml"
 agent_facts_token_file: "{{ agent_facts_config_dir }}/read-token"
-agent_facts_settings:
+# The two optional keys are written only when set: an installed release that does not know them refuses the file.
+agent_facts_settings: >-
+  {{ agent_facts_settings_base
+     | combine({'board_file': agent_facts_board_file} if agent_facts_board_file else {})
+     | combine({'names_file': agent_facts_names_file} if agent_facts_names_file else {}) }}
+agent_facts_settings_base:
   listen_host: "{{ agent_facts_listen_host }}"
   listen_port: "{{ agent_facts_listen_port | int }}"
   notes_root: "{{ agent_facts_notes_root }}"

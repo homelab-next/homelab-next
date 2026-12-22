@@ -2,6 +2,31 @@
 # The settings of the run (no secret in them). They are checked by the command itself
 # (`hnx retro check`) before they replace the live file, so an unknown or bad setting stops the
 # deploy and the old file stays.
+- name: The textfile directory exists (the host exporter serves the .prom files in it)
+  ansible.builtin.file:
+    path: "{{ retro_hunt_textfile_dir }}"
+    state: directory
+    owner: "{{ retro_hunt_root_owner }}"
+    mode: "0755"
+  when: retro_hunt_textfile_dir | length > 0
+
+- name: The metrics file in it is the job's (it writes it; the directory stays root's)
+  ansible.builtin.file:
+    path: "{{ retro_hunt_metrics_file }}"
+    state: touch
+    owner: "{{ retro_hunt_user }}"
+    group: "{{ retro_hunt_group }}"
+    mode: "0644"
+    access_time: preserve
+    modification_time: preserve
+  when: retro_hunt_textfile_dir | length > 0 and not ansible_check_mode
+
+- name: Without a textfile directory no old metrics file stays behind (it would keep the alert firing)
+  ansible.builtin.file:
+    path: /var/lib/homelabnext-textfile/hnx_retro_hunt.prom
+    state: absent
+  when: retro_hunt_textfile_dir | length == 0
+
 - name: The job settings
   ansible.builtin.template:
     src: retro.yml.j2

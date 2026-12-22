@@ -127,3 +127,9 @@ def test_what_the_unit_could_not_reach_is_refused(tmp_path, bad):
 def test_enabled_without_its_inputs_is_refused(tmp_path):
     r = run_role(tmp_path, str(ROLE), "readiness", site(tmp_path, agent_facts_callers=[]))
     assert r.returncode != 0 and "at least one caller" in r.stdout
+
+
+def test_a_board_grant_without_a_board_file_is_refused(tmp_path):
+    callers = [{"user": "mgr", "agent": "manager", "tools": ["board_summary"]}]
+    r = run_role(tmp_path, str(ROLE), "readiness", site(tmp_path, agent_facts_callers=callers))
+    assert r.returncode != 0 and "agent_facts_board_file" in r.stdout

@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import urllib.error
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -16,6 +17,7 @@ from homelabnext.lake.errors import LakeError
 from homelabnext.retro import cli as rcli
 from homelabnext.retro import tables
 from homelabnext.retro.intel import IntelError, IntelReader
+from homelabnext.retro.model import RetroError
 from homelabnext.retro.run import State, run_once
 from homelabnext.retro.settings import load_settings
 from homelabnext.state.store import file_lock
@@ -280,3 +282,68 @@ def test_the_key_never_appears_in_output_or_errors(tmp_path, capsys, monkeypatch
         reader.highest_id("domain")
     assert key not in str(e.value)
     assert issubclass(IntelError, LakeError)
+
+
+def test_a_hit_and_the_last_good_run_are_written_for_the_host_exporter(tmp_path):
+    prom = tmp_path / "retro.prom"
+    s = load_settings(write_settings(tmp_path, metrics_file=str(prom)))
+    eng, intel = FakeEngine(), FakeIntel()
+    intel.add("domain", 5, "old.example.com")
+    go(s, eng, intel)
+    text = prom.read_text()
+    assert "hnx_retro_sightings_last_run 0\n" in text
+    assert f"hnx_retro_last_success_timestamp_seconds {int(NOW.timestamp())}\n" in text
+    eng.dns(NOW - timedelta(days=3), "bad.example.com", src=addr(192, 0, 2, 50))
+    intel.add("domain", 6, "bad.example.com")
+    go(s, eng, intel)
+    assert "hnx_retro_sightings_last_run 1\n" in prom.read_text()
+    go(s, eng, intel)  # nothing new: the count is the last run's
+    assert "hnx_retro_sightings_last_run 0\n" in prom.read_text()
+
+
+def test_a_hit_is_written_even_when_a_later_batch_fails_the_run(tmp_path, monkeypatch):
+    from homelabnext.retro import run as runmod
+
+    prom = tmp_path / "retro.prom"
+    s, eng, intel = build(tmp_path, four())
+    s = replace(s, metrics_file=str(prom))
+    eng.dns(NOW - timedelta(days=3), "a.example.com", src=addr(192, 0, 2, 50))
+    real, calls = runmod.sweep_batch, []
+
+    def second_fails(*a, **kw):
+        calls.append(1)
+        if len(calls) > 1:
+            raise LakeError("gone")
+        return real(*a, **kw)
+
+    monkeypatch.setattr(runmod, "sweep_batch", second_fails)
+    with pytest.raises(LakeError):
+        go(s, eng, intel)
+    text = prom.read_text()
+    assert "hnx_retro_sightings_last_run 1\n" in text
+
+
+def test_a_failed_run_does_not_keep_an_earlier_runs_count(tmp_path, monkeypatch):
+    from homelabnext.retro import run as runmod
+
+    prom = tmp_path / "retro.prom"
+    s = load_settings(write_settings(tmp_path, metrics_file=str(prom)))
+    eng, intel = FakeEngine(), FakeIntel()
+    intel.add("domain", 5, "old.example.com")
+    go(s, eng, intel)
+    prom.write_text("hnx_retro_sightings_last_run 3\n")
+
+    def broken(*a, **kw):
+        raise LakeError("gone")
+
+    monkeypatch.setattr(runmod, "self_test", broken)
+    with pytest.raises(LakeError):
+        go(s, eng, intel)
+    assert "hnx_retro_sightings_last_run 0\n" in prom.read_text()
+    assert f"last_success_timestamp_seconds {int(NOW.timestamp())}\n" in prom.read_text()
+
+
+def test_a_metrics_file_that_cannot_be_written_fails_the_run(tmp_path):
+    s = load_settings(write_settings(tmp_path, metrics_file=str(tmp_path / "none" / "r.prom")))
+    with pytest.raises(RetroError, match="metrics file"):
+        go(s, FakeEngine(), FakeIntel())

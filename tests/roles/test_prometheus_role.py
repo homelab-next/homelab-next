@@ -763,6 +763,17 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: a}
             exp_annotations: {summary: "a indicator ingest: no finished run in two days, or no metrics at all (the unit's journal; node_exporter's textfile directory)"}
+  - name: a retro hunt run with a sighting fires, one with none does not
+    interval: 1m
+    input_series:
+      - {series: 'hnx_retro_sightings_last_run{instance="a"}', values: '3x10'}
+      - {series: 'hnx_retro_sightings_last_run{instance="b"}', values: '0x10'}
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: RetroHuntSighting
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations: {summary: "a retro hunt: 3 sighting(s) in the last run; read retro.sighting in the lake (found later, not caught at the time)"}
   - name: a reboot pending for over the window fires, a cleared one does not, and a host that flipped back to 0 recently does not
     interval: 1m
     input_series:
@@ -777,7 +788,7 @@ tests:
         alertname: HostRebootRequired
         exp_alerts:
           - exp_labels: {severity: warning, instance: a, guest: core-host}
-            exp_annotations: {summary: "core-host has had a reboot pending for over 24h: nothing has acted on it"}
+            exp_annotations: {summary: "core-host has had a reboot pending for over 24h: nothing restarts it by itself, the operator decides when"}
 """
 
 
@@ -2464,12 +2475,18 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: a, mountpoint: /data, fstype: ext4}
             exp_annotations: {summary: "a /data is filling at its recent rate and will be full within 24 h (-740B projected)"}
-  - name: a module slice the kernel keeps throttling at its MemoryHigh fires; a flat counter and one throttled only once do not (LL-735)
+  - name: a module slice the kernel keeps throttling at its MemoryHigh fires; a flat counter, one throttled only once and one that waits for nothing do not (LL-735)
     interval: 1m
     input_series:
       - {series: 'hw_slice_memory_high_events_total{instance="a", slice="hnx_m-server"}', values: '0+100x40'}
       - {series: 'hw_slice_memory_high_events_total{instance="b", slice="hnx_m-server"}', values: '6500000x40'}
       - {series: 'hw_slice_memory_high_events_total{instance="c", slice="hnx_m-server"}', values: '0x5 50x35'}
+      # d: touches MemoryHigh all the time and never waits (reclaimed file cache)
+      - {series: 'hw_slice_memory_high_events_total{instance="d", slice="hnx_m-server"}', values: '0+100x40'}
+      - {series: 'hw_slice_memory_pressure_some_avg300{instance="a", slice="hnx_m-server"}', values: '4x40'}
+      - {series: 'hw_slice_memory_pressure_some_avg300{instance="b", slice="hnx_m-server"}', values: '4x40'}
+      - {series: 'hw_slice_memory_pressure_some_avg300{instance="c", slice="hnx_m-server"}', values: '4x40'}
+      - {series: 'hw_slice_memory_pressure_some_avg300{instance="d", slice="hnx_m-server"}', values: '0x40'}
     alert_rule_test:
       - eval_time: 30m
         alertname: SliceMemoryThrottled

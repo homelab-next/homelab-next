@@ -15,24 +15,29 @@
         [update_relay_dir, update_relay_data_root] | reject('match', update_relay_path_pattern) | list | length == 0
       - update_relay_mem_limit is match('^[1-9][0-9]{0,5}[kmg]\Z')
       - update_relay_health_timeout | int >= 1 and update_relay_health_timeout | int <= 300
+      - update_relay_plain_url_max is integer and update_relay_plain_url_max is not boolean
+      - update_relay_plain_url_max | int >= 64 and update_relay_plain_url_max | int <= 4096
       - update_relay_clients is sequence and update_relay_clients is not string and update_relay_clients is not mapping
     fail_msg: >-
       update-relay: an image pinned by tag and digest, ONE IPv4 address to listen on (update_relay_bind:
       never 0.0.0.0, IPv6 or a name), a port, a container uid and gid of 1 or more (never root), absolute
-      canonical directories, a memory limit like 512m, and update_relay_clients as a list
+      canonical directories, a memory limit like 512m, a URL limit of 64 to 4096 characters, and
+      update_relay_clients as a list
   tags: [health, backup, restore, export, upgrade, readiness]
 
 - name: Validate each client's shape and name
   ansible.builtin.assert:
     that:
       - item is mapping
-      - item | list | sort == ['address', 'domains', 'name']
+      - item | list | reject('equalto', 'plain_http_only') | sort == ['address', 'domains', 'name']
+      - item.plain_http_only | default(false) is boolean
       - item.name is string and item.name is match(update_relay_name_pattern) and item.name | length <= 32
       - item.address is string
       - item.domains is sequence and item.domains is not string and item.domains is not mapping
     fail_msg: >-
-      update-relay: each client is exactly {name, address, domains}; name is lower-case letters, digits
-      and single dashes (at most 32, starting with a letter), address a string, domains a list
+      update-relay: each client is {name, address, domains} and optionally plain_http_only (true or false);
+      name is lower-case letters, digits and single dashes (at most 32, starting with a letter), address a
+      string, domains a list
   loop: "{{ update_relay_clients }}"
   loop_control:
     label: "{{ item.name | default(item) if item is mapping else item }}"

@@ -24,8 +24,8 @@ queue (attempt 1 only).  The rule is deliberately narrow:
   flake is a GitHub issue per test id, titled ``flake: <id>`` and labelled ``flake``, with a
   comment per sighting (run link, first seen, owner: unassigned).  A pull request would be the
   other choice, and ``GITHUB_TOKEN`` cannot make one that runs the required checks (what it pushes
-  triggers no workflow) nor push to main; an issue it can write, and ``gh issue list --label
-  flake`` is the register.
+  triggers no workflow) nor push to main; an issue it can write, and the issues labelled
+  ``flake`` are the register.
 """
 
 from __future__ import annotations
@@ -50,6 +50,14 @@ NOT_GREEN = BAD | {"cancelled"}  # a cancelled job beside a failed shard is not 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 #: pytest's `-ra` summary line (pyproject sets it); an id may hold spaces (`test[a b]`): read up to " - "
 FAILED_LINE = re.compile(r"^(?:\S+Z )?FAILED (.+?)(?: - .*)?$", re.M)
+
+ISSUES = """
+query($owner: String!, $name: String!, $label: String!, $endCursor: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 100, after: $endCursor, labels: [$label], states: [OPEN, CLOSED]) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number title state } } } }
+"""
 
 Gh = Callable[..., str]
 
@@ -106,6 +114,30 @@ def issue_body(test_id: str, run_url: str, job: str, now: str, first: bool) -> s
     )
 
 
+def flake_issues(repo: str, run: Gh) -> list[dict]:
+    """Every issue labelled ``flake``, open or closed, from the repository's own list.
+
+    Not ``gh issue list --label``: that is GitHub's search, which can answer "none" for issues that
+    exist.  A list that cannot be read raises, so nothing is opened."""
+    owner, name = repo.split("/", 1)
+    out = run(
+        "api",
+        "graphql",
+        "--paginate",
+        "-f",
+        f"owner={owner}",
+        "-f",
+        f"name={name}",
+        "-f",
+        f"label={LABEL}",
+        "-f",
+        f"query={ISSUES}",
+        "--jq",
+        ".data.repository.issues.nodes[]",
+    )
+    return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+
 def record(repo: str, run_id: str, run_url: str, run: Gh = gh, now: str | None = None) -> list[str]:
     """Open or update the flake issues for the failed shards of attempt 1."""
     now = now or datetime.now(UTC).strftime("%Y-%m-%d %H:%MZ")
@@ -134,23 +166,10 @@ def record(repo: str, run_id: str, run_url: str, run: Gh = gh, now: str | None =
         "a test that failed then passed on rerun",
         check=False,
     )
-    existing = json.loads(
-        run(
-            "issue",
-            "list",
-            "--repo",
-            repo,
-            "--label",
-            LABEL,
-            "--state",
-            "all",
-            "--limit",
-            "500",
-            "--json",
-            "number,title,state",
-        )
-    )
-    by_title = {i["title"]: i for i in existing}
+    existing = flake_issues(repo, run)
+    by_title: dict[str, dict] = {}
+    for issue in sorted(existing, key=lambda i: i["number"]):
+        by_title.setdefault(issue["title"], issue)  # the oldest of a title
     for tid, job in seen.items():
         title = f"flake: {tid}"
         issue = by_title.get(title)

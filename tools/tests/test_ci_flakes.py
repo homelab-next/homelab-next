@@ -81,7 +81,9 @@ class FakeGh:
         if args[0] == "api" and args[-1].endswith("/jobs/77/logs"):
             return "FAILED tests/a.py::test_one - boom\nFAILED tests/b.py::test_two\n"
         if args[:2] == ("issue", "list"):
-            return json.dumps(self.existing)
+            return "[]"  # the search, which can know nothing of issues that exist
+        if args[:2] == ("api", "graphql"):
+            return "\n".join(json.dumps(i) for i in self.existing)
         return ""
 
 
@@ -103,6 +105,22 @@ def test_the_first_sighting_opens_an_issue_and_a_repeat_comments():
     assert (
         "Owner: unassigned" in body and "First seen: 2026-12-21 10:00Z" in body and "run/5" in body
     )
+
+
+def test_a_known_flake_is_found_without_the_search_and_in_any_state():
+    fake = FakeGh(
+        [
+            {"number": 3, "title": "flake: tests/a.py::test_one", "state": "OPEN"},
+            {"number": 8, "title": "flake: tests/a.py::test_one", "state": "OPEN"},
+            {"number": 9, "title": "flake: tests/b.py::test_two", "state": "CLOSED"},
+        ]
+    )
+    ci_flakes.record("o/r", "5", "https://example.test/run/5", run=fake)
+    assert ("issue", "create") not in [c[:2] for c in fake.calls]
+    assert [c[2] for c in fake.calls if c[:2] == ("issue", "comment")] == ["3", "9"]  # the oldest
+    (read,) = [c for c in fake.calls if c[:2] == ("api", "graphql")]
+    query = next(a for a in read if a.startswith("query="))
+    assert "--paginate" in read and "states: [OPEN, CLOSED]" in query and "search" not in query
 
 
 def test_the_workflow_reruns_only_main_pushes_and_merge_groups_once():
