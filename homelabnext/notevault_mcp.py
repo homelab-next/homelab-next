@@ -179,6 +179,8 @@ PROPOSALS_SCAN = 200
 PROPOSAL_HEAD = 4096
 ADJUDICATION = "agents/findings/adjudication/"
 _PROPOSAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.md")
+#: where a person's decision moves a proposal; only the snapshot has these
+DECIDED = ("human/approved/", "human/completed/", "human/denied/")
 _VERDICT_LINE = re.compile(
     r"^[ \t]*verdict[ \t]*:[ \t]*\"?([A-Za-z][A-Za-z-]{1,40})\"?[ \t]*$", re.I | re.M
 )
@@ -539,6 +541,20 @@ def _scan(base: int, prefix: str) -> list[str]:
     finally:
         os.close(fd)
     return out
+
+
+def _decided_copies(snap: int, out: int, names: set[str]) -> set[str]:
+    """The names of ``names`` (files directly in ``proposed/``) that are only the outbox copy of a
+    proposal already decided: the outbox keeps its copy after the vault moved the note on."""
+    try:
+        current = set(_scan(snap, "proposed/"))
+    except (FileNotFoundError, NotADirectoryError):
+        current = set()
+    decided: set[str] = set()
+    for folder in DECIDED:
+        with contextlib.suppress(FileNotFoundError, NotADirectoryError, _Refused):
+            decided.update(_scan(snap, folder))
+    return (names - current) & decided
 
 
 @contextlib.contextmanager
@@ -1476,6 +1492,9 @@ class Vault(CallerAuth):
                     continue
                 except _Refused:
                     raise ToolError("prefix is refused (a link)") from None
+            if prefix == "proposed/" and out in trees:
+                with contextlib.suppress(_Refused):
+                    names -= _decided_copies(snap, out, names)
             if scope.lane_scope.state_files and matches(scope.lane_scope.writable, prefix):
                 names.update(self._state_entries(out, prefix))
                 seen = seen or bool(names)
@@ -1573,8 +1592,8 @@ class Vault(CallerAuth):
 
     def list_proposals_waiting(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
         """The notes directly in ``proposed/`` (of ``outbox/`` and ``snapshot/``), newest first,
-        each with its front-matter facts and its adjudication label. Reads only ``proposed/`` and
-        :data:`ADJUDICATION`: at most :data:`PROPOSALS_SCAN` front matters of at most
+        each with its front-matter facts and its adjudication label. Reads ``proposed/``,
+        :data:`ADJUDICATION` and the file names (no content) under :data:`DECIDED`: at most :data:`PROPOSALS_SCAN` front matters of at most
         :data:`PROPOSAL_HEAD` bytes; returns at most :data:`PROPOSALS_MAX`."""
         if not scope.lane_scope.proposals:
             raise ToolError("this lane cannot list proposals")
@@ -1587,6 +1606,8 @@ class Vault(CallerAuth):
                     names.update(n for n in _scan(base, "proposed/") if _PROPOSAL.fullmatch(n))
                 except (FileNotFoundError, NotADirectoryError, _Refused):
                     continue
+            with contextlib.suppress(_Refused):
+                names -= _decided_copies(snap, out, names)
             for name in sorted(names, reverse=True)[:PROPOSALS_SCAN]:
                 got = self._head(out, "proposed/" + name) or self._head(snap, "proposed/" + name)
                 if got is None:
@@ -1624,6 +1645,9 @@ class Vault(CallerAuth):
                 except FileNotFoundError:
                     pass
                 except (NotADirectoryError, _Refused):
+                    continue
+                # a decided proposal of this name would hide the new note from the listings
+                if directory == "proposed/" and _decided_copies(snap, out, {name}):
                     continue
                 try:
                     parent = _open_dir(out, [s for s in directory.split("/") if s], create=True)

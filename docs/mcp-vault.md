@@ -114,7 +114,8 @@ lanes:
 
 For a reader that only has to say what is waiting on a person (PARLEY, the voice agent). A lane
 opts in with `proposals: true`; the tool takes no argument, so there is nothing to word a request
-with, and it reads only `proposed/` and `agents/findings/adjudication/`: the lane needs no `readable`
+with, and it reads only `proposed/`, `agents/findings/adjudication/` and the file names (no content)
+in the three decided folders under `human/`: the lane needs no `readable`
 entry (and gets no other read from the flag). The lane below can do nothing else but this:
 
 ```yaml
@@ -126,6 +127,10 @@ lanes:
   (a link, a sub-folder or another extension is skipped), newest first, at most 50; `total` counts
   all of them and `truncated` says more exist. Only the 200 newest names are read, and only the
   first 4096 bytes of each (its front matter), so a large note costs the same as a small one.
+* **Decided notes are not waiting.** The outbox keeps a proposal after a person decided it. A name
+  that is only in `outbox/proposed/` and also lies in `snapshot/human/approved/`, `completed/` or
+  `denied/` is left out, here and in `list_vault_files("proposed/")`. A new proposal never takes such
+  a name (it gets `-2`).
 * **Each row.** `name` (the file name), `title` (the front matter's, else the name), `type`,
   `severity`, `status`, `created` (UTC: the front matter's `date` and `time`, else the file's
   modification time), `age_s` (seconds from `created` to now) and `verdict`: the label of the

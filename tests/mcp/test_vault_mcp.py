@@ -2183,3 +2183,37 @@ def test_a_configured_folder_nobody_wrote_yet_lists_as_empty(vault, served):
     assert not err and out["entries"] == [] and out["total"] == 0
     err, text = tool(srv, "list_vault_files", {"prefix": "agents/findings/example/typo/"})
     assert err and text == "not found"
+
+
+def test_a_decided_proposal_is_not_waiting_although_the_outbox_keeps_its_copy(tmp_path, vault):
+    lane = {"writable": ["proposed/"], "proposals": True}
+    caller = {"user": USERS[ME], "agent": "example", "lanes": {"real": lane}}
+    srv = Srv(*make_vault(tmp_path, vault, callers=[caller]))
+    try:
+        for folder in ("approved", "completed", "denied"):
+            put(vault, f"proposed/2027-01-02-{folder}.md", "x\n", tree="outbox")
+            put(vault, f"human/{folder}/2027-01-02-{folder}.md", "x\n")
+        put(vault, "proposed/2027-01-03-new.md", "x\n", tree="outbox")
+        # still in the vault's proposed/: it waits, whatever a decided folder holds under its name
+        for tree in ("outbox", "snapshot"):
+            put(vault, "proposed/2027-01-04-refiled.md", "x\n", tree=tree)
+        put(vault, "human/denied/2027-01-04-refiled.md", "x\n")
+        waiting = ["2027-01-04-refiled.md", "2027-01-03-new.md"]
+        err, out = tool(srv, "list_vault_files", {"prefix": "proposed/"})
+        assert not err and out["entries"] == waiting and out["total"] == 2
+        err, out = tool(srv, "list_proposals_waiting")
+        assert not err and [r["name"] for r in out["proposals"]] == waiting and out["total"] == 2
+        # the same title again today, after a decision: a new name, so it is not hidden
+        args = {"type": "t", "status": "s", "title": "again", "body": "b", **UNSURE}
+        first = tool(srv, "write_proposal", args)[1]["path"]
+        (vault / "outbox" / first).rename(
+            vault / "snapshot" / "human" / "denied" / Path(first).name
+        )
+        second = tool(srv, "write_proposal", args)[1]["path"]
+        assert second != first
+        assert (
+            Path(second).name
+            in tool(srv, "list_vault_files", {"prefix": "proposed/"})[1]["entries"]
+        )
+    finally:
+        srv.close()
