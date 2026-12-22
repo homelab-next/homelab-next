@@ -58,8 +58,8 @@ criteria:
   evidence: auto
   observable: python3 tools/leak_scan.py --groups secret --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf . && echo no secrets found
   expected: >-
-    exit 0: no secret in the tracked tree. The full history is scanned by CI's pinned gitleaks
-    (`gitleaks git`, every fetched ref) and the commits of a change by `make leak-scan-history`;
+    exit 0: no secret in the tracked tree. History is scanned by CI's pinned gitleaks
+    (`gitleaks git`: a change's own commits, the whole of main on a push to it) and the commits of a change by `make leak-scan-history`;
     files on hosts are F-24 (SERVER)
   expect_regex: no secrets found
   slow: true
