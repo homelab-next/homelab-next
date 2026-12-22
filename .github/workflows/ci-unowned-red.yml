@@ -1,28 +1,48 @@
 # SPDX-License-Identifier: Apache-2.0
 name: ci-unowned-red
 
-# Every 10 minutes: the open pull requests whose newest commit has a required check that failed
-# 30 minutes or more ago (no newer push: a push makes a new commit) go into one issue,
-# `CI: unowned red PRs`, which is opened, edited when the list changes, and closed when it is empty
-# (tools/ci_unowned_red.py).  Optional paging: the repository secret ALERT_PUSH_URL (the whole push-notification topic
-# URL, for example a public push-service topic with an unguessable name); without it nothing is sent.
-# GitHub-hosted runners cannot reach a private-network notification server.  Runs from the default branch.
+# The open pull requests whose newest commit has a required check that failed 30 minutes or more ago (no newer push: a
+# push makes a new commit) go into one issue, `CI: unowned red PRs`, which is opened, edited when the list changes, and
+# closed when it is empty (tools/ci_unowned_red.py).  Nobody is paged from here, on purpose: the agent seat that owns CI
+# reads the issue on its own recurring check.
+#
+# Triggers.  GitHub delays and drops scheduled runs: in this repository the daily crons started 6 to 9 hours late, and a
+# 10-minute cron added on 2026-12-21 had not fired once after 4 hours.  So the list is made when a workflow with required
+# checks finishes (`workflow_run`), and the schedule stays only as a fallback for quiet hours.  A run that just failed is
+# not 30 minutes old yet, so after a failure the `wait` job sleeps first: at most one waits and one more is pending, so a
+# new red is listed about an hour after it failed at the latest, also when nothing else happens.
 on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] runs only the default branch copy, checks out no code from the run it reacts to, and the permissions are job-scoped
+    workflows: [ci, codeql]
+    types: [completed]
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
 
 permissions: {}
 
-concurrency:
-  group: ci-unowned-red
-  cancel-in-progress: false
-
 # Action pins below are full commit SHAs; the trailing comment names the release.
 
 jobs:
+  wait:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      contains(fromJSON('["failure", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion) &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions: {}
+    concurrency:
+      group: ci-unowned-red-wait
+      cancel-in-progress: false
+    timeout-minutes: 35
+    steps:
+      - name: let the new red reach 30 minutes
+        run: sleep 1860
+
   alert:
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: wait
+    # `always()`: `wait` is skipped for every other event, and cancelled when a newer failure takes its pending place
+    if: always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     permissions:
       pull-requests: read
@@ -30,6 +50,9 @@ jobs:
       statuses: read
       issues: write  # the one alert issue
       contents: read
+    concurrency:
+      group: ci-unowned-red
+      cancel-in-progress: false
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -39,5 +62,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          ALERT_PUSH_URL: ${{ secrets.ALERT_PUSH_URL }}
         run: python3 tools/ci_unowned_red.py
