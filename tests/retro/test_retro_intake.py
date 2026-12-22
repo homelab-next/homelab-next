@@ -348,7 +348,7 @@ def test_a_starting_id_from_an_answer_in_the_wrong_order_is_refused():
         intel.highest_id("domain")
 
 
-def test_only_the_watermark_search_waits_long():
+def test_every_search_over_a_type_may_take_minutes():
     intel, waits = FakeIntel(), []
     answer = intel._open
 
@@ -359,4 +359,4 @@ def test_only_the_watermark_search_waits_long():
     intel._open = open_
     intel.highest_id("domain")
     intel.page("domain", 1)
-    assert waits == [900, 120]
+    assert waits == [900, 900]

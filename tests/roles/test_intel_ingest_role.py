@@ -116,7 +116,7 @@ def test_main_installs_the_job_with_no_secret_in_any_world_readable_file(first):
     assert f"INGEST_METRICS_FILE={metrics}\n" in env and f"ReadWritePaths=-{metrics}\n" in service
     assert metrics.is_file() and oct(metrics.stat().st_mode & 0o777) == "0o644"
     assert "ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-intel-ingest" not in service
-    assert "INGEST_FIRST_PASS_MAX_RUNTIME_SECONDS=7200" in env and "INGEST_MIN_FREE_GB=60" in env
+    assert "INGEST_FIRST_PASS_MAX_RUNTIME_SECONDS=7200" in env and "INGEST_MIN_FREE_GB=0" in env
     timer = (tmp_path / "units" / "hnx-ingest.timer").read_text()
     assert "OnCalendar=*-*-* 13:00:00 UTC" in timer and "Persistent=true" in timer
     assert "OnBootSec=" not in timer and "OnUnitActiveSec=" not in timer

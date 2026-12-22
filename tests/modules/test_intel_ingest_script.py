@@ -904,9 +904,61 @@ def test_a_value_the_store_refuses_fails_only_itself_and_the_event_is_recorded(j
 
     def picky(url, user, password, query):
         if "d2.example.com" in query:
-            raise RuntimeError("Cortex storm ingest failed: BadTypeValu")
+            raise mod.BadValue("BadTypeValu")
         real(url, user, password, query)
 
     monkeypatch.setattr(mod, "cortex_storm_ingest", picky)
     assert job.run() == 0
     assert job.cortex.take() == [1, 3] and list(job.state()["events"]) == ["1"]
+
+
+@pytest.mark.parametrize("name", ["IsReadOnly", "AuthDeny", "NoSuchForm"])
+def test_a_store_that_refuses_every_write_leaves_the_event_to_be_read_again(job, monkeypatch, name):
+    """Each of these refuses every row; taken for one bad value each, the event counted as done."""
+    job.platform.event(1, 1000, domain=[1, 2])
+    real, refusing = job.cortex.ingest, [True]
+
+    def ingest(url, user, password, query):
+        if refusing:
+            raise RuntimeError(f"the graph store refused a write: {name}")
+        real(url, user, password, query)
+
+    monkeypatch.setattr(mod, "cortex_storm_ingest", ingest)
+    job.run()
+    assert job.state()["events"] == {} and job.state()["failed"] == ["1"]
+    assert job.metrics()["events_failed"] == 1 and job.metrics()["events_pending"] == 1
+    refusing.clear()
+    assert job.run() == 0
+    assert job.cortex.take() == [1, 2] and job.state()["failed"] == []
+
+
+@pytest.mark.parametrize(
+    ("name", "one_value"), [("BadTypeValu", True), ("IsReadOnly", False), ("AuthDeny", False)]
+)
+def test_only_a_value_that_does_not_fit_is_the_value_s_fault(monkeypatch, name, one_value):
+    """The names are the store's own, read from a real one (2.247.0)."""
+    lines = [["init", {}], ["err", [name, {"mesg": "m"}]], ["fini", {}]]
+    reply = b"".join(json.dumps(m).encode() + b"\n" for m in lines)
+    monkeypatch.setattr(mod, "_pinned_ctx_for", lambda url: None)
+    monkeypatch.setattr(mod.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(reply))
+    with pytest.raises(RuntimeError) as caught:
+        mod.cortex_storm_ingest("https://graph.example", "u", "p", "[inet:fqdn=x]")
+    assert isinstance(caught.value, mod.BadValue) is one_value
+
+
+def test_a_service_that_keeps_going_away_pauses_the_run_and_blames_no_event(job, monkeypatch):
+    """It is back each time the run looks again, and away again at the next write."""
+    clock = Clock(monkeypatch)
+    job.platform.event(1, 1000, domain=[1])
+
+    def ingest(url, user, password, query):
+        job.platform.down = True
+        raise urllib.error.URLError(ConnectionRefusedError("refused"))
+
+    def back():
+        job.platform.down = False
+
+    monkeypatch.setattr(mod, "cortex_storm_ingest", ingest)
+    clock.on_sleep = back
+    assert job.run() == 2
+    assert job.state()["failed"] == [] and job.state()["events"] == {}

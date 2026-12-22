@@ -88,7 +88,7 @@ argument_specs:
       intel_ingest_min_free_gb:
         type: int
         description: Free space in GB under the state directory below which a run ends with an error (0 means off).
-        default: 60
+        default: 0
       intel_ingest_memory_max:
         type: str
         description: The job unit's memory limit (systemd MemoryMax, a number with K, M or G).

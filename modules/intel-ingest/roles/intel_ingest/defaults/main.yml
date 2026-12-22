@@ -45,8 +45,9 @@ intel_ingest_memory_max: 2G
 intel_ingest_first_pass_max_runtime_s: "{{ intel_ingest_max_runtime_s }}"
 # how long a run waits for the platform or the graph store when one is away, before it pauses
 intel_ingest_outage_wait_s: 600
-# a run ends with an error when the state directory's file system has less than this free (0: off)
-intel_ingest_min_free_gb: 60
+# a run ends with an error when the state directory's file system has less than this free (0: off).
+# Set it where the graph store is on the same host: the store grows with every run
+intel_ingest_min_free_gb: 0
 # when nothing is left, up to this long is spent reading again the events read longest ago (0: never)
 intel_ingest_reread_s: 600
 # the host exporter's textfile directory for the backlog gauges (empty: none); the guest's

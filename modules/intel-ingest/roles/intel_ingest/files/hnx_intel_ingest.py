@@ -79,7 +79,7 @@ SAVE_EVERY_S = 5  # events.json is rewritten after an event, but not more often 
 FAILED_IN_A_ROW = 5  # this many events failing one after another ends the run
 DEFAULT_REREAD_S = 600  # the safety net's share of an idle run
 DEFAULT_OUTAGE_WAIT_S = 600  # how long a run waits for a service that is away
-DEFAULT_MIN_FREE_GB = 60  # free space under the state directory below this ends the run
+DEFAULT_MIN_FREE_GB = 0  # free space under the state directory below this ends the run (0: off)
 PROBE_EVERY_S = 15  # while a service is away
 PROGRESS_EVERY_S = 600  # the journal line and the metrics during a run
 
@@ -466,6 +466,10 @@ def chunked(items: list, size: int):
         yield items[i : i + size]
 
 
+class BadValue(RuntimeError):
+    """The graph store takes writes, but one value in this one cannot be a node of its form."""
+
+
 def cortex_storm_ingest(cortex_url: str, user: str, password: str, query: str) -> None:
     """Uses the plain streaming /api/v1/storm endpoint, NOT /api/v1/storm/call.
     Confirmed live (2026-07-18) that /storm/call combined with a trailing
@@ -513,7 +517,10 @@ def cortex_storm_ingest(cortex_url: str, user: str, password: str, query: str) -
                     msg = json.loads(line)
                     last = msg[0]
                     if last == "err":
-                        raise RuntimeError(f"Cortex storm ingest failed: {msg[1]}")
+                        # its own name for a value that does not fit; anything else (IsReadOnly,
+                        # AuthDeny, NoSuchForm) says that nothing of this kind is being written
+                        kind = BadValue if msg[1][0] == "BadTypeValu" else RuntimeError
+                        raise kind(f"the graph store refused a write: {msg[1]}")
                 if last != "fini":  # a store that stops mid-answer has not taken the batch
                     raise ConnectionError("the graph store's answer ended before its end")
         except urllib.error.HTTPError as e:
@@ -589,16 +596,12 @@ def write_values(misp_type: str, values: list, graph: tuple, label: str) -> int:
             continue
         try:
             cortex_storm_ingest(*graph, "\n".join(lines))
-        except RuntimeError as exc:
-            if "storm ingest failed" not in str(exc):
-                raise
+        except BadValue:
             # a value the store refuses fails its whole batch; land the rest one by one
             for ln in lines:
                 try:
                     cortex_storm_ingest(*graph, ln)
-                except RuntimeError as one:
-                    if "storm ingest failed" not in str(one):
-                        raise
+                except BadValue as one:
                     print(f"[!] {label}: one value refused, skipped: {one}", file=sys.stderr)
         written += len(lines)
     return written
@@ -702,7 +705,12 @@ class Run:
             except Stopped:
                 raise
             except Exception as e:
-                if not _maybe_away(e) or tries >= 3 or not (self.away() or tries == 0):
+                if not _maybe_away(e):
+                    raise
+                if self.away():
+                    if tries >= 3:
+                        raise Outage from e  # it keeps going away: not this event's doing
+                elif tries > 0:
                     raise
                 tries += 1
 

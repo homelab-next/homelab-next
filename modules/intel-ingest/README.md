@@ -2,9 +2,9 @@
 # Module `intel-ingest`: threat-intel indicators into the graph store
 
 A feature module ([module manifest](../../docs/modules.md), draft). A daily job pulls the
-threat-intel platform's **actionable indicators** (attributes flagged for detection) per type and
+threat-intel platform's **actionable indicators** (attributes flagged for detection) event by event and
 writes them as graph nodes tagged by their source, so the graph carries the platform's indicators.
-It is the old lab's `misp-cortex-ingest`, ported with its walk unchanged.
+It began as the old lab's `misp-cortex-ingest`; how it reads is new (below).
 
 | | |
 |---|---|
@@ -82,8 +82,11 @@ After a rollback the new job's metrics file stays and `IntelIngestStale` fires a
   services. If one is away the run waits (`intel_ingest_outage_wait_s`, 600) and reads the event
   again; if it stays away the run pauses (exit 2) and no event counts as failed. If both answer, the
   event is read once more before it counts.
-- `intel_ingest_min_free_gb` (60; 0: off): less free space than this under the state directory ends
-  the run with an error. It guards the graph store only where the store is on the same host.
+- A value that cannot be a node (the store's `BadTypeValu`) is skipped with a journal line. Any other
+  refusal, such as a store that is read-only or an account without the right to write, fails the
+  event, which is read again; five in a row end the run with an error.
+- `intel_ingest_min_free_gb` (0: off): less free space than this under the state directory ends the
+  run with an error. Set it where the graph store is on the same host, which is all it guards.
 - A second run started while one is running (by hand; the timer does not start a running unit again)
   says that the lock is held and exits 0.
 

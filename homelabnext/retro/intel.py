@@ -58,8 +58,8 @@ class Attribute(NamedTuple):
     warning: str | None  # the warning list that flags it; always None until that is read
 
 
-#: a search over a whole type takes 50 to 200 s on a large platform: the watermarks wait for it
-MARK_TIMEOUT_S = 900
+#: a search over a whole type takes 50 to 200 s on a large platform
+SEARCH_TIMEOUT_S = 900
 
 
 class IntelReader:
@@ -70,7 +70,7 @@ class IntelReader:
         ca_file: str,
         *,
         opener: Callable[..., Any] | None = None,
-        timeout_s: float = 120,
+        timeout_s: float = SEARCH_TIMEOUT_S,
         max_bytes: int = 64 * 1024 * 1024,
     ):
         parts = urlsplit(url)
@@ -82,9 +82,7 @@ class IntelReader:
         self._key, self._timeout, self._max = key, timeout_s, max_bytes
         self._open = opener or credential_opener(ca_file).open
 
-    def _search(
-        self, type_: str, *, page: int, limit: int, timeout_s: float | None = None
-    ) -> list[dict[str, Any]]:
+    def _search(self, type_: str, *, page: int, limit: int) -> list[dict[str, Any]]:
         body = {
             **_LEAN,
             "returnFormat": "json",
@@ -105,7 +103,7 @@ class IntelReader:
             },
         )
         try:
-            with self._open(req, timeout=timeout_s or self._timeout) as resp:
+            with self._open(req, timeout=self._timeout) as resp:
                 doc = json.loads(read_bounded(resp, self._max))
         except urllib.error.HTTPError as exc:
             raise IntelError(f"the platform answered HTTP {exc.code}") from None
@@ -122,9 +120,7 @@ class IntelReader:
         """The highest attribute id of the type (0 when it has none): one call.  Two rows are asked
         for, so that a platform answering oldest first shows itself and is refused."""
         try:
-            ids = [
-                int(r["id"]) for r in self._search(type_, page=1, limit=2, timeout_s=MARK_TIMEOUT_S)
-            ]
+            ids = [int(r["id"]) for r in self._search(type_, page=1, limit=2)]
         except (KeyError, TypeError, ValueError):
             raise IntelError("an attribute in the reply lacks an id") from None
         _newest_first(type_, 1, ids)
