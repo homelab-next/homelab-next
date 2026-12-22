@@ -91,6 +91,9 @@ def _local_conditions() -> list[str]:
 def _passes(value) -> bool:
     """Evaluate every local-rules condition of validate.yml the way the assert does (in order, stopping
     at the first false one), with Ansible's own templar."""
+    # here and not at module level: the other tests of this file read the role's YAML only and run without
+    # ansible.  "ansible.errors", not "ansible": the repo's own ansible/ dir also imports as "ansible"
+    pytest.importorskip("ansible.errors")
     from ansible.parsing.dataloader import DataLoader
     from ansible.template import Templar, trust_as_template
 
