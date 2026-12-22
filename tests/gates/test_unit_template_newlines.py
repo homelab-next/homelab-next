@@ -13,7 +13,7 @@ import pytest
 
 pytestmark = pytest.mark.static
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 _ENDS_IN_TAG = re.compile(r"{%-?\s*end(?:if|for)\s*-?%}[ \t]*$")
 
 
