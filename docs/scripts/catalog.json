@@ -3787,7 +3787,7 @@
       "installs_to": "/usr/local/libexec/hnx-vulnerability-scanner/vs.py",
       "kind": "job",
       "language": "python",
-      "outputs": "JSON lines of findings for the log pipeline, one status line or JSON summary on stdout",
+      "outputs": "JSON lines of findings for the log pipeline, a node-exporter textfile (hnx_vulnerability_scanner.prom), one status line or JSON summary on stdout",
       "owner": "platform",
       "path": "modules/vulnerability-scanner/roles/vulnerability_scanner/files/vs.py",
       "purpose": "Drive the lab's authorised vulnerability audit scanner (wait, reconcile, scan, export, feeds, version, status) through its management daemon, and export finished-report findings as JSON lines for the SIEM.",
