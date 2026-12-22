@@ -181,8 +181,9 @@ def test_the_scan_script_says_when_it_could_not_ask_the_engine(tmp_path, engine_
     assert run_role(tmp_path, "trivy", "config", v).returncode == 0
     fakes = tmp_path / "path"
     fakes.mkdir()
-    (fakes / "docker").write_text(f"#!/bin/sh\nexit {engine_rc}\n")
-    (fakes / "docker").chmod(0o755)
+    for engine in ("docker", "podman"):  # both: a machine may have a real one on /usr/bin
+        (fakes / engine).write_text(f"#!/bin/sh\nexit {engine_rc}\n")
+        (fakes / engine).chmod(0o755)
     env = {"PATH": f"{fakes}:/usr/bin:/bin"}
     subprocess.run([str(tmp_path / "bin" / "scan")], env=env, check=True)
     assert (tmp_path / "state" / "images" / "unlisted").exists() is not listed

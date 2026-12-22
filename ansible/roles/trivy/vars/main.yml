@@ -14,7 +14,7 @@ trivy_intake_effective_host: "{{ trivy_intake_host if trivy_intake_host != '' el
 # Fixed, not a setting: where the sender is installed (the service's ExecStartPost= names it, only when trivy_intake_url is set).
 trivy_intake_script: /usr/local/libexec/homelabnext/trivy-intake-send
 # Fixed, not a setting: where the package comparison is installed (the service's ExecStartPost= names it).
-trivy_delta_script: /usr/local/libexec/homelabnext/trivy-sbom-delta
+trivy_delta_script: "{{ trivy_script | dirname }}/trivy-sbom-delta"
 # Fixed, not a setting: where the shared last-run writer (role last_run) is installed (the
 # service's ExecStartPre= and ExecStopPost= name it).
 trivy_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run

@@ -435,7 +435,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "re-check old events for indicators that arrived later (docs/interfaces.md): sweep (read the "
         "lake read-only for a list of domains, addresses, SHA-256 hashes and URLs; prints, stores nothing); "
         "run (the job: self-test first, then new indicators swept against the history, written to its own namespace); "
-        "self-test; check (the settings); status (the last run and the queue)",
+        "self-test; check (the settings); status (the last run and the queue); baseline (derived feeds: inbound pairs, "
+        "rare domains; off by default)",
         lambda a: importlib.import_module("homelabnext.retro.cli").main(a),
     ),
     "github-usage": (

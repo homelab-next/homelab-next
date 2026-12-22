@@ -2912,6 +2912,15 @@ else:
 """
 
 
+def intake_in(tmp_path):
+    """The sender's two files under the test's folder: the role removes them when no collector is set,
+    and a machine that has the role installed holds real, root-owned ones at the default paths."""
+    return {
+        "trivy_intake_script": str(tmp_path / "bin" / "trivy-intake-send"),
+        "trivy_intake_config": str(tmp_path / "etc" / "trivy-intake.conf"),
+    }
+
+
 def _first(tmp_path, vulns, ok):
     cli = fake(
         tmp_path / "trivy-cli",
@@ -2919,6 +2928,7 @@ def _first(tmp_path, vulns, ok):
     )
     v = scanner_vars(tmp_path, "trivy", trivy_severity="HIGH", trivy_cli=cli, trivy_skip_db_update=True,
                      trivy_scan_containers=False)  # fmt: skip
+    v.update(intake_in(tmp_path))
     return {"role": "trivy", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
 
 
@@ -2958,6 +2968,7 @@ def _first_mirror(tmp_path):
     )
     v = scanner_vars(tmp_path, "trivy", trivy_severity="HIGH", trivy_cli=cli,
                      trivy_db_repository="mirror.example/trivy-db", trivy_scan_containers=False)  # fmt: skip
+    v.update(intake_in(tmp_path))
     return {"role": "trivy", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
 
 
