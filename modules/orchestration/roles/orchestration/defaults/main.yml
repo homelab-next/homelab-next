@@ -216,6 +216,9 @@ orchestration_runbooks_full: 2
 orchestration_profile_systems_file: ""
 # optional: the directory of generated key-ring files (<agent key>.<lane>.yaml); a prompt carries its agent's as [key-ring]
 orchestration_keyring_dir: ""
+# optional: the directory of acceptance contracts (<agent key>.yml, one per profile), already on the host; empty: no run is verified. Read once
+# at start (restart the controller after a contract changes). Its finding checks need tree_root, which this role does not render: they stay unchecked.
+orchestration_acceptance_dir: ""
 
 # --- the job API's callers (token digests only reach the host) ------------------------------------
 # Each reference resolves to one token of at least 32 characters, no whitespace, written to the host

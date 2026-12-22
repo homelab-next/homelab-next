@@ -148,6 +148,7 @@ def test_main_renders_the_set_and_a_second_run_changes_nothing(tmp_path, binary)
     assert cfg["db_path"] == str(var / "controller.db")
     assert cfg["http_addr"] == "127.0.0" + ".1:8088"  # loopback: the edge serves the TLS
     assert cfg["api_auth"] == {"enabled": True, "tokens_file": str(etc / "api-tokens.yaml")}
+    assert "acceptance_dir" not in cfg  # empty by default: the key is not rendered
     assert cfg["runner"]["kind"] == "exec" and cfg["runner"]["env_allowlist"] == []
     assert cfg["runner"]["exec"]["argv"][0] == "/bin/sh"
     assert cfg["backends"]["local"]["name"] == "exec"
@@ -347,6 +348,7 @@ def test_registers_and_the_key_ring_render_when_asked_for(tmp_path, binary):
         orchestration_runbooks_full=1,
         orchestration_profile_systems_file="/srv/registers/profile-systems.yml",
         orchestration_keyring_dir="/srv/orchestration/keyring",
+        orchestration_acceptance_dir="/srv/orchestration/acceptance",
     )
     assert r.returncode == 0, r.stdout + r.stderr
     cfg = yaml.safe_load((tmp_path / "etc" / "orchestration" / "controller.yaml").read_text())
@@ -358,6 +360,7 @@ def test_registers_and_the_key_ring_render_when_asked_for(tmp_path, binary):
     assert cfg["lessons_unfixed_statuses"] == ["open", "partial"] and cfg["runbooks_full"] == 1
     assert cfg["profile_systems_file"] == "/srv/registers/profile-systems.yml"
     assert cfg["keyring_dir"] == "/srv/orchestration/keyring"
+    assert cfg["acceptance_dir"] == "/srv/orchestration/acceptance"
 
 
 def test_the_key_ring_alone_leaves_the_registers_off(tmp_path, binary):
@@ -392,6 +395,8 @@ BAD = [
     ("systems_file_while_disabled", {"orchestration_profile_systems_file": "/srv/registers/ps.yml"}),
     ("keyring_dir_relative", {"orchestration_keyring_dir": "keyring"}),
     ("keyring_dir_in_tmp", {"orchestration_keyring_dir": "/tmp/keyring"}),
+    ("acceptance_dir_relative", {"orchestration_acceptance_dir": "acceptance"}),
+    ("acceptance_dir_in_tmp", {"orchestration_acceptance_dir": "/tmp/acceptance"}),
     ("health_job", {"orchestration_health_job": "maybe"}),
     ("no_backend", {"orchestration_backends": []}),
     ("dup_backend", {"orchestration_backends": [{"name": "a"}, {"name": "a"}]}),
@@ -577,6 +582,44 @@ def test_a_first_events_deploy_passes_the_real_check_before_the_unit_holds_the_c
     unit = (tmp_path / "units" / "hnx-orchestrator.service").read_text()
     check = f"ExecStartPre={tmp_path}/opt/hnx-orchestration/bin/controller check --config"
     assert f"{check} {etc}/controller.yaml\n" in unit
+
+
+CONTRACT = (
+    "agent_key: {key}\nmode: shadow\nchecks:\n"
+    '  - {{id: verdict-line, kind: answer_last_line, one_of: ["VERDICT: NO PAGE"]}}\n'
+)
+
+
+@pytest.mark.parametrize(
+    "name,text,problem",
+    [
+        ("agent-a.yml", CONTRACT.format(key="agent-a") + "surprise: true\n", "surprise"),
+        ("agent-z.yml", CONTRACT.format(key="agent-z"), "names no registered profile"),
+    ],
+    ids=["invalid", "no_such_profile"],
+)
+def test_the_real_check_refuses_a_bad_contract_before_the_configuration_changes(
+    tmp_path, controller_binary, name, text, problem
+):
+    contracts = tmp_path / "acceptance"
+    contracts.mkdir()
+    (contracts / "agent-a.yml").write_text(CONTRACT.format(key="agent-a"))
+    r, v = main(
+        tmp_path,
+        controller_binary,
+        orchestration_acceptance_dir=str(contracts),
+        # tmp_path is under /tmp, which the role refuses for a path the unit's sandbox hides
+        orchestration_readable_path_pattern="^/",
+    )
+    assert r.returncode == 0, r.stdout + r.stderr  # a good contract passes the real check
+    cfg = tmp_path / "etc" / "orchestration" / "controller.yaml"
+    assert yaml.safe_load(cfg.read_text())["acceptance_dir"] == str(contracts)
+    before = cfg.read_bytes()
+    (contracts / name).write_text(text)
+    v["orchestration_concurrency"] = 3  # a change that would otherwise be written
+    r = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert r.returncode != 0 and problem in r.stdout, r.stdout + r.stderr
+    assert cfg.read_bytes() == before
 
 
 def refusing_binary(tmp: Path, marker: str) -> Path:
