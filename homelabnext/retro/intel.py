@@ -113,9 +113,14 @@ class IntelReader:
         return rows
 
     def highest_id(self, type_: str) -> int:
-        """The highest attribute id of the type (0 when it has none): one call, one row."""
-        rows = self._search(type_, page=1, limit=1)
-        return max((int(r["id"]) for r in rows), default=0) if rows else 0
+        """The highest attribute id of the type (0 when it has none): one call.  Two rows are asked
+        for, so that a platform answering oldest first shows itself and is refused."""
+        try:
+            ids = [int(r["id"]) for r in self._search(type_, page=1, limit=2)]
+        except (KeyError, TypeError, ValueError):
+            raise IntelError("an attribute in the reply lacks an id") from None
+        _newest_first(type_, 1, ids)
+        return ids[0] if ids else 0
 
     def page(self, type_: str, page: int) -> list[Attribute]:
         out = []
@@ -124,10 +129,14 @@ class IntelReader:
                 out.append(Attribute(int(r["id"]), str(r["type"]), str(r["value"]), None))
             except (KeyError, TypeError, ValueError):
                 raise IntelError("an attribute in the reply lacks an id, type or value") from None
-        for before, after in itertools.pairwise(out):
-            if before.id <= after.id:
-                raise IntelError(
-                    f"{type_}: asked for Attribute.id desc, but page {page} has id {before.id} "
-                    f"followed by id {after.id}"
-                )
+        _newest_first(type_, page, [a.id for a in out])
         return out
+
+
+def _newest_first(type_: str, page: int, ids: list[int]) -> None:
+    for before, after in itertools.pairwise(ids):
+        if before <= after:
+            raise IntelError(
+                f"{type_}: asked for Attribute.id desc, but page {page} has id {before} "
+                f"followed by id {after}"
+            )

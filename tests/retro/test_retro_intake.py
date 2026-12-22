@@ -319,3 +319,30 @@ def test_an_id_twice_in_a_page_is_refused():
     intel.add("domain", 2, "b.example.com")
     with pytest.raises(IntelError, match="id 2 followed by id 2"):
         intel.page("domain", 1)
+
+
+def test_watermarks_from_before_the_order_are_replaced_once_by_the_highest_id(tmp_path, capsys):
+    s, eng, intel = _setup(tmp_path)
+    for i in range(1, 8):
+        intel.add("domain", i, f"n{i}.example.com")
+    st = State(s.state_dir)
+    st.dir.mkdir(parents=True, exist_ok=True)
+    st.doc["types"]["domain"] = {"watermark_id": 1, "in_progress": {"page": 3, "newest_id": 1}}
+    st.save()
+    out = _go(s, eng, intel)
+    assert out.intake["started_at_id"]["domain"] == 7 and out.intake["read"] == 0
+    assert "watermark 1 is from before the search was ordered" in capsys.readouterr().err
+    doc = State(s.state_dir).doc
+    assert doc["types"]["domain"] == {"watermark_id": 7, "in_progress": None} and doc["marks"] == 2
+    intel.add("domain", 9, "new.example.com")
+    assert _go(s, eng, intel).intake["read"] == 1
+    assert "replaced once" not in capsys.readouterr().err
+
+
+def test_a_starting_id_from_an_answer_in_the_wrong_order_is_refused():
+    intel = FakeIntel()
+    intel.add("domain", 1, "a.example.com")
+    intel.add("domain", 2, "b.example.com")
+    intel.ignore_order = True
+    with pytest.raises(IntelError, match="id 1 followed by id 2"):
+        intel.highest_id("domain")

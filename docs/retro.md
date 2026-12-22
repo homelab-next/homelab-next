@@ -85,6 +85,8 @@ otherwise the settings are refused with the two numbers.
    install keeps the highest id as the watermark and takes nothing. Later runs take ids above the
    watermark, newest first (asked with the search's `order` parameter; a reply in another order
    fails the run). The watermark moves only when the walk reached the old one.
+   Watermarks stored before the search was ordered are replaced once by the current highest ids, with
+   a log line; what lies between is left to a person's sweep.
 4. **Sweep**, oldest batch first: per event table and span one joined summary statement, then the
    per-entity detail for values on few entities. Work over a bound waits and is counted.
 5. Write the summary: standard output and `state_dir/last-run.json`.

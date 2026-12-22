@@ -164,7 +164,7 @@ class FakeIntel(IntelReader):
     def _platform(self, req, timeout=None):
         body = json.loads(req.data)
         type_, limit, page = body["type"], body["limit"], body["page"]
-        self.calls.append(("highest", type_) if limit == 1 else ("page", type_, page))
+        self.calls.append(("highest", type_) if limit == 2 else ("page", type_, page))
         order = "" if self.ignore_order else body.get("order", "")
         rows = sorted(
             self.attrs.get(type_, []), key=lambda a: a.id, reverse=order.endswith(" desc")
