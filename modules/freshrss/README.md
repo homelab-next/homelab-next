@@ -84,7 +84,7 @@ Nothing here names a real host, address, VM id, account or domain; those live in
 
 | Path | Owner | What |
 |---|---|---|
-| `data/` | the web server's user (uid 33) | the product's data: `config.php`, `users/<account>/` (database, configuration, the opml marker) |
+| `data/` | the web server's user (uid 33), mode 0770 (what the image's entrypoint sets at every start) | the product's data: `config.php`, `users/<account>/` (database, configuration, the opml marker) |
 | `import/` | root, group 33, 0750 | `feeds.opml`, the pinned list, mounted read-only |
 | `export/` | uid 33, 0700 | `latest/` (the exit copy), `.new` and `.restoring-<file>` while a run is under way (both are made in the data root, which is root's, and renamed in: root writes nothing inside `export/`) |
 
