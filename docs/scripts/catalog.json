@@ -719,18 +719,18 @@
     },
     {
       "exit": {
-        "0": "the job is a push to main or a same-repository pull request, from ci.yml; it may run",
+        "0": "the job is a push to main or a same-repository pull request from ci.yml, or one the private-jobs list names; it may run",
         "1": "any other job; the runner fails it before its first step"
       },
       "id": "ci-runner-job-started",
-      "inputs": "the job's GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_WORKFLOW_REF and the event payload at GITHUB_EVENT_PATH",
+      "inputs": "the job's GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_WORKFLOW_REF, the event payload at GITHUB_EVENT_PATH and the file private-jobs beside the hook",
       "installs_to": "/usr/local/libexec/hnx-ci/job-started.sh",
       "kind": "tool",
       "language": "shell",
       "outputs": "one line on stderr naming why a job was refused, or one line on stdout naming the accepted workflow",
       "owner": "platform",
       "path": "modules/ci-runner/roles/ci_runner/files/hnx_ci_job_started.sh",
-      "purpose": "Refuse every job on a pool runner except a push to main, or a pull request from a branch of the same repository, run from the one CI workflow file.",
+      "purpose": "Refuse every job on a pool runner except a push to main or a same-repository pull request from ci.yml, and the jobs of a private repository that the image's private-jobs list names.",
       "status": "active",
       "trigger": [
         "role:ci_runner"
