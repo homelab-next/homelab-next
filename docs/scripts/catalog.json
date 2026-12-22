@@ -2301,6 +2301,26 @@
     },
     {
       "exit": {
+        "0": "the server answered the long state with a probability in [0, 1]",
+        "1": "the server never said it was healthy, exited, refused the long state or gave no probability",
+        "2": "usage error"
+      },
+      "id": "llamacpp-longcheck",
+      "inputs": "the server's URL and model name, the state length in characters and the readiness timeout, as arguments; the unit's main pid from the environment",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-llamacpp-longcheck",
+      "kind": "job",
+      "language": "python",
+      "outputs": "one line on stdout when the long state was answered; the refusal on stderr",
+      "owner": "platform",
+      "path": "modules/llamacpp/roles/llamacpp/files/hnx-llamacpp-longcheck",
+      "purpose": "After a decision model's server starts, ask it one question about a state as long as the longest a caller sends, and fail the start unless it answers with a probability (a server whose batch or context is too small for real input never serves).",
+      "status": "active",
+      "trigger": [
+        "role:llamacpp"
+      ]
+    },
+    {
+      "exit": {
         "0": "every card's power cap is within the limit (or the backend has no GPU) and the bytes are the pinned ones",
         "1": "a refusal - a cap is above the limit, unset or unreadable, a named card is absent, or the weights are not the pinned bytes",
         "2": "usage error"

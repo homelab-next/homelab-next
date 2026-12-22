@@ -492,6 +492,25 @@ def _resolved(
     )
 
 
+# ---------------------------------------------------------------- decision input size
+# The longest state a caller sends to a decision role.  A decision model reads the whole state in one
+# physical batch, so the server's -ub is a hard ceiling; the llamacpp module's unit posts a state of
+# this many characters before it serves (llamacpp_decision_state_chars, held equal by a test).
+DECISION_STATE_MAX_CHARS = 20000
+
+
+def state_chars(state: Any) -> int:
+    """The size of a ``state`` as the server reads it: a string's length, else its JSON's."""
+    return len(state if isinstance(state, str) else json.dumps(state, ensure_ascii=False))
+
+
+def state_too_long(state: Any) -> str:
+    return (
+        f"state of {state_chars(state)} characters is past {DECISION_STATE_MAX_CHARS}: "
+        "shorten it (the decision server refuses what does not fit one batch)"
+    )
+
+
 # ---------------------------------------------------------------- HTTP plumbing
 class ModelError(Exception):
     """A backend call failed.  ``kind``: unreachable | timeout | http | malformed | misconfigured
@@ -695,7 +714,10 @@ class ModelClient:
 
     def decide(self, questions: Mapping[str, str], *, state: Any = None) -> DecisionResult:
         """Ask a decision role (``kind: decision``) noul questions, ``{id: instructions}``:
-        ``POST /v1/systemone``; each answer is a probability."""
+        ``POST /v1/systemone``; each answer is a probability.  A state past
+        :data:`DECISION_STATE_MAX_CHARS` is refused here, before any request."""
+        if state is not None and state_chars(state) > DECISION_STATE_MAX_CHARS:
+            raise ModelError("misconfigured", state_too_long(state))
         body: dict[str, Any] = {
             "model": self.model.model_id,
             "questions": {

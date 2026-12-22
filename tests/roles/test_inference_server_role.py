@@ -125,6 +125,8 @@ def role_vars(tmp_path: Path, **kw) -> dict:
         "unit_dir": str(tmp_path / "units"),
         "precheck_bin": str(tmp_path / "bin" / "precheck"),
         "context_size": CTX,
+        # these tests use tiny contexts; the long-state start check has its own tests
+        "decision_state_chars": 0,
         "parallel": SLOTS,
         "render_gid": RENDER_GID,
         "models_gid": MODELS_GID,

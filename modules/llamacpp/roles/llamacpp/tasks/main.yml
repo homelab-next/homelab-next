@@ -72,6 +72,21 @@
       changed_when: false
       check_mode: false
 
+- name: Install the long-state check (decision mode)
+  when: llamacpp_mode == 'decision' and llamacpp_decision_state_chars > 0
+  block:
+    - name: Create the directory of the long-state check
+      ansible.builtin.file:
+        path: "{{ llamacpp_longcheck_bin | dirname }}"
+        state: directory
+        mode: "0755"
+
+    - name: Install the long-state check
+      ansible.builtin.copy:
+        src: hnx-llamacpp-longcheck
+        dest: "{{ llamacpp_longcheck_bin }}"
+        mode: "0755"
+
 - name: Load the pinned image from the local archive when the daemon lacks it
   ansible.builtin.include_tasks: image.yml
   when: llamacpp_image_archive != ''
@@ -115,6 +130,14 @@
     argv: ["{{ llamacpp_systemctl_cli }}", daemon-reload]
   when: llamacpp_start | bool and llamacpp_unit is changed
   changed_when: true
+
+# StartLimitBurst (decision mode) would refuse the restart below after three failed starts, the fix included
+- name: Clear the server's failed starts
+  ansible.builtin.command:
+    argv: ["{{ llamacpp_systemctl_cli }}", reset-failed, "{{ llamacpp_unit_name }}"]
+  when: llamacpp_start | bool and llamacpp_mode == 'decision'
+  changed_when: false
+  failed_when: false
 
 - name: Restart the server when its unit or project changed
   ansible.builtin.command:

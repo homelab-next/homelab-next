@@ -259,6 +259,11 @@ Set `llamacpp_mode: decision` (default `generate`) for such a model. The role th
   512`, so a state of about 500 tokens or more returns HTTP 500 "input is too large to process"
   while a short probe works, which is how a smoke test with a one-line input passes and the real
   corpus fails. With both raised to the slot context, any state that fits a slot fits the batch.
+- posts, from the unit's `ExecStartPost` (`hnx-llamacpp-longcheck`), a state of
+  `llamacpp_decision_state_chars` characters (default 20000, the most a homelabnext caller sends) once
+  `/health` answers, and fails the start unless it gets a probability; `0` turns it off. The slot
+  context must be at least 0.6 tokens a character (20000 characters: use 16384), else the role
+  refuses; after three failed starts the unit stays failed.
 - replaces the health hook's chat completion with a `/v1/systemone` probe: a fixed tiny state and
   one `noul` question must come back **HTTP 200 with a number in [0, 1]** under the question's id
   (a missing answer, an empty body, a boolean, a string, NaN, another `type` or any other status
