@@ -148,6 +148,7 @@ GOVERNANCE = (
     "homelabnext/invariants/api.py",
     "homelabnext/modules/rules.py",
     "homelabnext/golden/pins.py",
+    "homelabnext/golden/tasks.py",  # the gate loads an overlay's own golden suites with it
     "homelabnext/models/store.py",
     "homelabnext/registry/models.py",
     # the commands that run them and set the exit code CI reads, and the readers every parse goes
