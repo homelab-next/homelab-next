@@ -25,6 +25,10 @@ broker_remote_ssh_group: hnx-ssh
 broker_remote_sshd_dropin: /etc/ssh/sshd_config.d/50-hnx-broker-remote.conf
 broker_remote_socat: /usr/bin/socat
 broker_remote_socat_package: socat
+# seconds the relay waits for the answer after the peer has sent its request (socat -t). The client half-closes
+# once the request is out, and socat on its own then drops any answer slower than 0.5 s. 600 is the longest the
+# broker's client waits.
+broker_remote_relay_wait_s: 600
 broker_remote_ssh_service: ssh
 broker_remote_sshd_cli: sshd
 broker_config_dir: /etc/hnx-broker

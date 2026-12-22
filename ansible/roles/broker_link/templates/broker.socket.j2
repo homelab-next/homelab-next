@@ -5,7 +5,7 @@ Description=homelabnext broker link {{ broker_link_name }} (a local socket; each
 
 [Socket]
 ListenStream={{ broker_link_socket_dir }}/broker.sock
-SocketUser={{ broker_link_user }}
+SocketUser={{ broker_link_socket_user or broker_link_user }}
 SocketGroup={{ broker_link_group }}
 SocketMode={{ broker_link_socket_mode }}
 Accept=yes

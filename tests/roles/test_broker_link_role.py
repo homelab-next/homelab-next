@@ -118,3 +118,38 @@ def test_socket_mode_0600_is_accepted(tmp_path):
     r = converge(tmp_path, broker_link_socket_mode="0600")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "SocketMode=0600" in (tmp_path / "units" / "hnx-test-broker.socket").read_text()
+
+
+def test_a_socket_user_alone_owns_the_socket_and_can_reach_its_directory(tmp_path):
+    r = converge(tmp_path, broker_link_socket_user="hnx-agent-one", broker_link_socket_mode="0600")
+    assert r.returncode == 0, r.stdout + r.stderr
+    sock = (tmp_path / "units" / "hnx-test-broker.socket").read_text()
+    assert "SocketUser=hnx-agent-one\n" in sock and "SocketMode=0600\n" in sock
+    service = (tmp_path / "units" / "hnx-test-broker@.service").read_text()
+    assert f"User={USER}\n" in service  # the relay and its key stay the relay user's
+    tmpfiles = (tmp_path / "tmpfiles" / "hnx-test-broker.conf").read_text()
+    assert tmpfiles.startswith(f"d /run/hnx-test-broker 0755 {USER} {GROUP} ")
+
+
+def test_without_a_socket_user_the_directory_stays_closed(tmp_path):
+    r = converge(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    tmpfiles = (tmp_path / "tmpfiles" / "hnx-test-broker.conf").read_text()
+    assert tmpfiles.startswith(f"d /run/hnx-test-broker 0750 {USER} {GROUP} ")
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"broker_link_socket_user": "hnx-agent-one"},  # mode 0660 would let the group in too
+        {"broker_link_socket_user": "Bad User", "broker_link_socket_mode": "0600"},
+        {
+            "broker_link_socket_user": USER,
+            "broker_link_socket_mode": "0600",
+        },  # the relay's user could read the key
+    ],
+)
+def test_a_bad_socket_user_is_refused_before_anything_is_written(tmp_path, over):
+    r = converge(tmp_path, **over)
+    assert r.returncode != 0, over
+    assert not (tmp_path / "state").exists()

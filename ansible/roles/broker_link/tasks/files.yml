@@ -27,7 +27,7 @@
 - name: Keep the socket's directory across restarts (tmpfiles, so a mount of it stays valid)
   ansible.builtin.copy:
     dest: "{{ broker_link_tmpfiles_dir }}/{{ broker_link_name }}.conf"
-    content: "d {{ broker_link_socket_dir }} 0750 {{ broker_link_user }} {{ broker_link_group }} -\n"
+    content: "d {{ broker_link_socket_dir }} {{ '0755' if broker_link_socket_user else '0750' }} {{ broker_link_user }} {{ broker_link_group }} -\n"
     owner: "{{ broker_link_root_owner }}"
     group: "{{ broker_link_group }}"
     mode: "0644"
