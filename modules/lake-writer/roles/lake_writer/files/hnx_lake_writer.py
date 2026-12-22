@@ -49,7 +49,9 @@ A row the lake would refuse (a field outside the pinned schema, a bad type, no l
 which every row was refused exits 1, so a pipeline shipping unlabelled events is loud and not a
 green unit with an empty table (LL-008's shape). A lake that is down is retried a bounded number of
 times (the write is replay-safe, so a retry cannot duplicate), then the table's run stops and exits
-1 with the objects still staged.
+1 with the objects still staged. A LIST of the object store that times out, loses the connection or
+is answered 5xx is retried too (:class:`ListRetry`: a read, three minutes at most for a whole run);
+any other refusal (a permission, a missing bucket) is raised at once.
 """
 
 import argparse
@@ -68,6 +70,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from conformance.protocols.object_store import ObjectStoreError
 from homelabnext.lake.checkpoint import Checkpoint, Ingestor
 from homelabnext.lake.errors import (
     BatchSourceMismatch,
@@ -238,28 +241,74 @@ def prepare(schema, data):
     return rows, rejects
 
 
-def list_keys(store, bucket, prefix):
-    """Every key under ``prefix`` (all pages)."""
+#: the pauses before the retries of one LIST, and the most seconds one run spends on failed
+#: attempts and pauses together (LL-769: the store can stall for a minute or more, in its daily pass or under a full table scan)
+LIST_RETRY_DELAYS_S = (2, 5, 10, 20, 30, 30)
+LIST_RETRY_BUDGET_S = 180
+#: the S3 adapter's words for "the store did not answer" and for a server-side failure; anything else
+#: (403, NoSuchBucket, a reply that is not XML) would fail the same way again
+_LIST_TRANSIENT = re.compile(r"\Atransport error |: HTTP 5\d\d ")
+
+
+class ListRetry:
+    """Bounded retry of the object store's LIST, a read; nothing that writes goes through here. One
+    instance per run, so the budget covers all of the run's LISTs: a retry starts only when the
+    seconds already lost, the pause and one more attempt as slow as the last still fit in it.
+    ``retries`` and ``lost_s`` are what the run records."""
+
+    def __init__(self, *, sleep=time.sleep, monotonic=time.monotonic):
+        self._sleep, self._monotonic = sleep, monotonic
+        self.retries, self.lost_s = 0, 0.0
+
+    def call(self, fn):
+        for attempt in range(len(LIST_RETRY_DELAYS_S) + 1):
+            began = self._monotonic()
+            try:
+                return fn()
+            except ObjectStoreError as exc:
+                took = self._monotonic() - began
+                self.lost_s += took
+                if attempt >= len(LIST_RETRY_DELAYS_S) or not _LIST_TRANSIENT.search(str(exc)):
+                    raise
+                delay = LIST_RETRY_DELAYS_S[attempt]
+                if self.lost_s + delay + took > LIST_RETRY_BUDGET_S:
+                    raise
+                print(
+                    f"lake-writer: object store LIST failed after {took:.1f} s "
+                    f"({_cut(str(exc), 200)}); retry {attempt + 1} in {delay} s",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                self._sleep(delay)
+                self.lost_s += delay
+                self.retries += 1
+
+
+def list_keys(store, bucket, prefix, retry=None):
+    """Every key under ``prefix`` (all pages); a page the store did not answer is asked again."""
+    retry = retry or ListRetry()
     keys, token = [], None
     while True:
-        page = store.list(bucket, prefix, limit=1000, after=token)
+        page = retry.call(lambda after=token: store.list(bucket, prefix, limit=1000, after=after))
         keys.extend(page.keys)
         token = page.next
         if token is None:
             return keys
 
 
-def pending_keys(store, bucket, prefix, table):
+def pending_keys(store, bucket, prefix, table, retry=None):
     """The table's staged object keys (``<prefix><table>/<name>``), oldest name first, never the
     rejected ones."""
     head = f"{prefix}{table}/"
     return sorted(
-        k for k in list_keys(store, bucket, head) if not k[len(head) :].startswith(REJECTED + "/")
+        k
+        for k in list_keys(store, bucket, head, retry)
+        if not k[len(head) :].startswith(REJECTED + "/")
     )
 
 
-def rejected_keys(store, bucket, prefix, table):
-    return list_keys(store, bucket, f"{prefix}{table}/{REJECTED}/")
+def rejected_keys(store, bucket, prefix, table, retry=None):
+    return list_keys(store, bucket, f"{prefix}{table}/{REJECTED}/", retry)
 
 
 class RuntimeTooOld(Exception):
@@ -381,6 +430,7 @@ class Writer:
         self.max_commit_rows = max_commit_rows
         self.snapshot_keep, self.snapshot_max_age_hours = snapshot_keep, snapshot_max_age_hours
         self._sleep, self._clock = sleep, clock
+        self.list_retry = ListRetry(sleep=sleep)
         # per-run safety: stop starting objects after ``max_run_s`` seconds (0: no budget), record the
         # run's progress every ``record_every`` committed objects (0: only at the end), and stop at the
         # next object boundary once :meth:`stop` was called (SIGTERM)
@@ -422,6 +472,7 @@ class Writer:
         mark[0] = res["batches"]
         snap = dict(res, partial=True, at=self._clock().strftime("%Y-%m-%dT%H:%M:%SZ"))
         snap["ok"] = res["error"] is None
+        self._note_retries(snap)
         self._ensure_dir()
         self.record.put("last", snap)
         os.chmod(
@@ -429,10 +480,32 @@ class Writer:
         )  # a partial record is group-readable too
 
     def pending(self):
-        return pending_keys(self.store, self.bucket, self.prefix, self.table)
+        return pending_keys(self.store, self.bucket, self.prefix, self.table, self.list_retry)
 
     def rejected(self):
-        return rejected_keys(self.store, self.bucket, self.prefix, self.table)
+        return rejected_keys(self.store, self.bucket, self.prefix, self.table, self.list_retry)
+
+    def _pending_or_note(self):
+        """:meth:`pending`; a LIST that fails for good still leaves its retries in the counters (on
+        the record as it stands, this run's partial one if it wrote one, otherwise untouched), so
+        the worst stalls are not the invisible ones."""
+        try:
+            return self.pending()
+        except ObjectStoreError:
+            last = self.record.get("last")
+            if isinstance(last, dict) and isinstance(last.get("totals"), dict):
+                totals = dict(last["totals"])
+                totals["list_retries"] = totals.get("list_retries", 0) + self.list_retry.retries
+                totals["list_lost_s"] = round(
+                    totals.get("list_lost_s", 0) + self.list_retry.lost_s, 1
+                )
+                self.record.put("last", dict(last, totals=totals))
+                os.chmod(self.dir / "last-run.json", LAST_RUN_MODE)
+            raise
+
+    def _note_retries(self, res):
+        res["list_retries"] = self.list_retry.retries
+        res["list_lost_s"] = round(self.list_retry.lost_s, 1)
 
     def _rejected_key(self, key):
         rest = key[len(self.prefix) + len(self.table) + 1 :]
@@ -546,10 +619,11 @@ class Writer:
         before = before if isinstance(before, dict) else {}
         res["totals"] = dict(before)  # carried, so a partial record keeps them too
         n_before = None
+        self.list_retry = ListRetry(sleep=self._sleep)
         started, mark = self._monotonic(), [0]
         try:
             self.ingestor.start()  # a crash window: the lake is ahead of the checkpoint
-            keys = self.pending()
+            keys = self._pending_or_note()
             n_before = len(keys)
             if self.max_batches:
                 keys = keys[: self.max_batches]
@@ -585,10 +659,11 @@ class Writer:
         cut = getattr(self.lake, "query_cap_reductions", None)
         if cut:  # the engine refused a statement as too long: the cap was halved for this run
             res["query_cap_reductions"] = [list(c) for c in cut]
-        res["pending_after"] = len(self.pending()) if res["error"] is None else None
+        res["pending_after"] = len(self._pending_or_note()) if res["error"] is None else None
         res["ok"] = res["error"] is None and not (
             res["rows_rejected"] and not (res["rows_written"] or res["rows_skipped"])
         )
+        self._note_retries(res)
         res["totals"] = _count_rows(before, res, n_before)
         if res["error"] is None and res["commits"]:
             self._expire(res)
@@ -642,6 +717,9 @@ def _count_rows(before, res, n_before):
         + res["rows_written"]
         + res["rows_skipped"],
         "rows_rejected": int(before.get("rows_rejected", 0)) + res["rows_rejected"],
+        # cumulative: the next run replaces this record before the health export need have read it
+        "list_retries": int(before.get("list_retries", 0)) + res.get("list_retries", 0),
+        "list_lost_s": round(before.get("list_lost_s", 0) + res.get("list_lost_s", 0), 1),
         "pending_after": pending if pending is not None else before.get("pending_after"),
         "mean_rows": mean,
     }
@@ -680,6 +758,7 @@ def status(
     max_oldest_age_s=0,
     oldest_limits=None,
     tolerate_unreadable_state=False,
+    retry=None,
 ):
     """``{"tables": {...}, "problems": [...]}``: per table the staged and rejected counts, the age
     of the oldest staged object and the last run; a problem for a table that never ran, whose last
@@ -691,6 +770,7 @@ def status(
     is a problem, so one unreadable table never hides the rest."""
     now = now or datetime.now(UTC)
     limits = oldest_limits or {}
+    retry = retry or ListRetry()
     out, problems = {}, []
     for t in tables:
         unreadable = None
@@ -704,9 +784,9 @@ def status(
             if not tolerate_unreadable_state:
                 raise
             last, unreadable = None, f"{type(exc).__name__}: {_cut(str(exc), 200)}"
-        keys = pending_keys(lake_store, bucket, prefix, t)
+        keys = pending_keys(lake_store, bucket, prefix, t, retry)
         pending = len(keys)
-        rejected = len(rejected_keys(lake_store, bucket, prefix, t))
+        rejected = len(rejected_keys(lake_store, bucket, prefix, t, retry))
         oldest, unparsed = oldest_pending(keys, now)
         limit = limits.get(t, max_oldest_age_s)
         out[t] = {
@@ -1080,7 +1160,7 @@ def _label(v):
     return str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
 
 
-def render_metrics(tables, lag, meta, now, run_budget_s=0):
+def render_metrics(tables, lag, meta, now, run_budget_s=0, export_list_retries=0):
     """The Prometheus text of a run. ``lag`` is :func:`status`'s ``tables`` (or None when the object
     store could not be asked) and ``meta`` :func:`metadata_report`'s (or None); a measurement that
     could not be made is ``*_measured 0`` and exports NO value for its series, so no rule reads a
@@ -1107,6 +1187,11 @@ def render_metrics(tables, lag, meta, now, run_budget_s=0):
     L.append(f'hnx_lake_writer_measured{{check="runtime"}} {1 if runtime_ok else 0}')
     fam("hnx_lake_writer_export_timestamp_seconds", "unix time of the last export run")
     L.append(f"hnx_lake_writer_export_timestamp_seconds {int(now.timestamp())}")
+    fam(
+        "hnx_lake_writer_export_list_retries",
+        "object store LIST retries this export needed (a store that stalls)",
+    )
+    L.append(f"hnx_lake_writer_export_list_retries {int(export_list_retries)}")
     if lag is not None:
         fam("hnx_lake_writer_pending_objects", "staged objects waiting for the table's writer")
         fam(
@@ -1179,6 +1264,16 @@ def render_metrics(tables, lag, meta, now, run_budget_s=0):
             "rows the table's writer dead-lettered to <table>/_rejected/, since it first recorded totals",
             "counter",
         )
+        fam(
+            "hnx_lake_writer_list_retries_total",
+            "object store LIST retries of the table's writer runs, since it first recorded totals",
+            "counter",
+        )
+        fam(
+            "hnx_lake_writer_list_lost_seconds_total",
+            "seconds the table's writer runs lost to failed LISTs and the pauses before their retries",
+            "counter",
+        )
         for t in tables:
             r = lag[t]
             lab = f'table="{_label(t)}"'
@@ -1230,6 +1325,10 @@ def render_metrics(tables, lag, meta, now, run_budget_s=0):
                         v = totals.get(key)
                         if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
                             L.append(f"hnx_lake_writer_rows_{name}_total{{{lab}}} {v}")
+                    for name, key in (("retries", "list_retries"), ("lost_seconds", "list_lost_s")):
+                        v = totals.get(key)
+                        if isinstance(v, int | float) and not isinstance(v, bool) and v >= 0:
+                            L.append(f"hnx_lake_writer_list_{name}_total{{{lab}}} {v}")
                 L.append(
                     f"hnx_lake_writer_foreign_batch_total{{{lab}}} {int(last.get('foreign_batches') or 0)}"
                 )
@@ -1253,6 +1352,7 @@ def cmd_export_metrics(cfg, schemas, out, store=None, catalog=None, now=None, ow
     now = now or datetime.now(UTC)
     tables = [require_table(t, schemas) for t in cfg.tables]
     lag = meta = None
+    retry = ListRetry()
     try:
         store = store or open_store(cfg)
         lag = status(
@@ -1268,6 +1368,7 @@ def cmd_export_metrics(cfg, schemas, out, store=None, catalog=None, now=None, ow
             max_oldest_age_s=cfg.max_oldest_age_s,
             oldest_limits=cfg.oldest_limits,
             tolerate_unreadable_state=True,
+            retry=retry,
         )["tables"]
     except Exception as exc:
         print(
@@ -1282,7 +1383,7 @@ def cmd_export_metrics(cfg, schemas, out, store=None, catalog=None, now=None, ow
                 f"lake-writer: metadata not measured: {type(exc).__name__}: {_cut(str(exc), 200)}",
                 file=sys.stderr,
             )
-    text = render_metrics(tables, lag, meta, now, cfg.max_run_s)
+    text = render_metrics(tables, lag, meta, now, cfg.max_run_s, retry.retries)
     dest = Path(out)
     tmp = dest.with_name(dest.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
