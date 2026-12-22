@@ -37,13 +37,19 @@ A job this host cannot run is printed ``SKIPPED-<job>`` with the reason, and the
 overrun one that CI keeps: ``HNX_SUITE_BUDGET_SCALE`` (see tests/suite_policy.py) is passed through,
 and a FAIL naming a suite budget on a slow host is worth a rerun before it is believed.
 
+The wrapped jobs see this host as a runner would (LL-824): PATH without the operator's home, the
+folders installed modules leave on a lab seat hidden, a failing stand-in for an engine a runner has and
+this host lacks.  Without ``sudo -n unshare`` none of that happens (``SKIPPED-netns``).
+
 Usage: tools/ci-local [--base REV] [--head REV] [--only a,b] [--skip a,b] [--keep-going]
                       [--workers N|auto] [--dry-run] [--hook]
+       tools/ci-local --exec -- COMMAND ...   (one command, e.g. pytest on the role tests you changed)
 """
 
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import re
@@ -89,6 +95,23 @@ NETNS = (
     "ip link set lo up && u=$1 g=$2 && shift 2 && "
     'exec setpriv --no-new-privs --reuid="$u" --regid="$g" --init-groups -- "$@"'
 )
+#: A lab seat has modules installed on it; a GitHub runner does not (LL-824: tests passed here and failed there).  Under the
+#: network wrapper a mount namespace of its own hides these folders (an empty one nobody may read; the host is untouched) ...
+SEAT_DIRS = (
+    "/etc/hnx*",
+    "/etc/homelabnext*",
+    "/var/lib/hnx*",
+    "/var/lib/homelabnext*",
+    "/opt/hnx*",
+    "/usr/local/lib/hnx*",
+    "/usr/local/lib/homelabnext*",
+)
+#: ... these become empty, so that what a test expects not to exist below them does not ...
+SEAT_PARENTS = ("/usr/local/libexec",)
+#: ... a runner has both of these engines, so where the host lacks one a stand-in that fails takes its place
+ENGINES = ("docker", "podman")
+#: PATH is what the runner's has: nothing from the operator's home
+RUNNER_PATH = ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin")
 
 
 @dataclass
@@ -383,6 +406,43 @@ def select(base: str, head: str, workdir: Path, counts: dict[str, int]) -> Selec
         return sel
 
 
+def seat_dirs(keep: list[str], dirs=SEAT_DIRS, parents=SEAT_PARENTS) -> tuple[list[str], list[str]]:
+    """``(folders to make unreadable, folders to empty)`` among those this host has; one that holds
+    something the run needs (``keep``: the checkout, the interpreter) is left alone."""
+
+    def wanted(patterns) -> list[str]:
+        found = (d for pat in patterns for d in glob.glob(pat) if os.path.isdir(d))
+        return sorted(d for d in found if not any(Path(k).is_relative_to(d) for k in keep))
+
+    return wanted(dirs), wanted(parents)
+
+
+def engine_stand_ins(shims: Path, bindir: str = "/usr/bin") -> list[str]:
+    """Write a failing stand-in for each engine ``bindir`` lacks; the names written."""
+    missing = [e for e in ENGINES if not os.path.exists(os.path.join(bindir, e))]
+    shutil.rmtree(shims, ignore_errors=True)
+    shims.mkdir(parents=True)
+    for name in missing:
+        shim = shims / name
+        shim.write_text(
+            "#!/bin/sh\n"
+            f'echo "{name}: a stand-in (ci-local): a GitHub runner has a real {name}, fake it in the test" >&2\n'
+            "exit 125\n"
+        )
+        shim.chmod(0o755)
+    return missing
+
+
+def mask_script(dirs: list[str], parents: list[str], shims: Path | None, bindir: str = "/usr/bin") -> str:
+    """Shell that hides them; run as root inside a mount namespace of its own (never outside one)."""
+    lines = [f"mount -t tmpfs -o mode=000 none {shlex.quote(d)} && " for d in dirs]
+    lines += [f"mount -t tmpfs -o mode=755 none {shlex.quote(d)} && " for d in parents]
+    if shims is not None:
+        layers = shlex.quote(f"lowerdir={shims}:{bindir}")
+        lines.append(f"mount -t overlay -o {layers} overlay {shlex.quote(bindir)} && ")
+    return "".join(lines)
+
+
 class Host:
     """What this host can do: the interpreter's extras, a network namespace, Go, pidfd."""
 
@@ -390,13 +450,30 @@ class Host:
         self.py = py
         self.netns = self._probe_netns()
         self.go = shutil.which("go")
+        self.mask = ""  # filled by hide_the_seat()
+
+    def hide_the_seat(self, workdir: Path) -> str:
+        """Prepare what makes this host look like a runner to the wrapped jobs; says what it hides."""
+        keep = [str(ROOT), self.py, os.path.realpath(self.py), os.environ.get("TMPDIR", "/tmp")]
+        dirs, parents = seat_dirs(keep)
+        missing = engine_stand_ins(workdir / "runner-shims")
+        self.mask = mask_script(dirs, parents, workdir / "runner-shims" if missing else None)
+        hidden = ", ".join(dirs + parents) or "none here"
+        return (
+            f"tests run as on a runner: hidden seat folders: {hidden}"
+            + (f"; failing stand-ins for {', '.join(missing)}" if missing else "")
+        )
+
+    def runner_path(self) -> str:
+        tools = [str(Path(self.py).parent), *([str(Path(self.go).parent)] if self.go else [])]
+        return os.pathsep.join(dict.fromkeys([*tools, *RUNNER_PATH]))
 
     @staticmethod
     def _probe_netns() -> bool:
         if not (shutil.which("sudo") and shutil.which("unshare") and shutil.which("setpriv")):
             return False
         r = subprocess.run(
-            ["sudo", "-n", "unshare", "--net", "--", "true"], capture_output=True, check=False
+            ["sudo", "-n", "unshare", "--net", "--mount", "--", "true"], capture_output=True, check=False
         )
         return r.returncode == 0
 
@@ -422,14 +499,14 @@ class Host:
         if not (netns and self.netns):
             return cmd, {**os.environ, **env}
         keep = {
-            "PATH": os.environ["PATH"],
+            "PATH": self.runner_path(),
             "HOME": os.environ.get("HOME", ""),
             "USER": os.environ.get("USER", ""),
             "LOGNAME": os.environ.get("LOGNAME", ""),
             **env,
         }
         argv = ["sudo", "-n", "env", *(f"{k}={v}" for k, v in keep.items())]
-        argv += ["unshare", "--net", "--", "sh", "-c", NETNS, "sh", str(os.getuid())]
+        argv += ["unshare", "--net", "--mount", "--", "sh", "-c", self.mask + NETNS, "sh", str(os.getuid())]
         argv += [str(os.getgid()), *cmd]
         return argv, dict(os.environ)
 
@@ -513,6 +590,12 @@ def main(argv: list[str] | None = None) -> int:
         help="check the interpreter (see tools/ci-venv) and exit",
     )
     ap.add_argument(
+        "--exec",
+        dest="run_one",
+        action="store_true",
+        help="`--exec -- COMMAND ...` (the last option): run the command as the test jobs run: no network, runner PATH, seat folders hidden",
+    )
+    ap.add_argument(
         "--verify-stamp",
         action="store_true",
         help="the pre-push hook: pass only on a fresh ci-local verdict for this tree (runs nothing)",
@@ -530,6 +613,12 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("PY", ""),
         help=f"the interpreter (default: ./{VENV_DIR}, made by tools/ci-venv)",
     )
+    argv = sys.argv[1:] if argv is None else argv
+    command: list[str] = []
+    if "--exec" in argv:  # what follows it is the command, options and all: argparse never sees it
+        i = argv.index("--exec")
+        argv, command = argv[: i + 1], argv[i + 1 :]
+        command = command[1:] if command[:1] == ["--"] else command
     args = ap.parse_args(argv)
 
     started = time.monotonic()
@@ -549,6 +638,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.check_venv:
         print(problem or f"ok: {py}")
         return 1 if problem else 0
+    if args.run_one:
+        # not held to the editable install: PYTHONPATH names this checkout, so a shared venv serves a worktree
+        workdir = ROOT / "build" / "ci-local"
+        workdir.mkdir(parents=True, exist_ok=True)
+        return run_one(Host(py), command, workdir)
     if problem and not args.dry_run:
         print(f"{NO_VENV} ({problem})")
         print("ci-local: FAIL no-ci-venv 0s")
@@ -583,6 +677,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(f"unknown job(s) {bad}; jobs are {', '.join(JOBS)}")
     skipped_by_user = {j for j in args.skip.split(",") if j} | (set(JOBS) - set(wanted))
     host = Host(args.py)
+    if host.netns and not args.dry_run:
+        print(f"ci-local: {host.hide_the_seat(workdir)}")
     req_modules = ci_required_modules(ci_text)
     results: list[Result] = []
     stop = False
@@ -730,6 +826,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.hook and os.environ.get("HNX_CI_LOCAL_STRICT") != "1" and ok:
             return 0
     return EXIT[word]
+
+
+def run_one(host: Host, command: list[str], workdir: Path) -> int:
+    """``--exec``: one command as a test job would run it, or not at all."""
+    if not command or not host.netns:
+        print(f"ci-local: not run: {'no command' if not command else 'sudo -n unshare is not available'}")
+        return EXIT["INCOMPLETE"]
+    print(f"ci-local: {host.hide_the_seat(workdir)}", flush=True)
+    argv, env = host.wrap(command, {"PYTHONPATH": str(ROOT)}, True)
+    return subprocess.run(argv, cwd=ROOT, env=env, check=False).returncode
 
 
 def run_coverage(host: Host, py: str, parts: list[int], n: int, par: int, workdir: Path) -> Result:

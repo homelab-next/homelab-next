@@ -292,3 +292,62 @@ def test_a_commit_message_with_an_address_shaped_token_fails_the_scan(tmp_path):
 def test_a_commit_message_with_a_documentation_address_passes_the_scan(tmp_path):
     ok = _scan(tmp_path, "mail ops@example.com about the nightly run")
     assert ok.returncode == 0, ok.stdout + ok.stderr
+
+
+# --- the test jobs see the host as a runner would (LL-824) ---------------------------------------------------------
+
+
+def test_the_wrapped_jobs_get_a_runner_path_and_a_mount_namespace(monkeypatch):
+    monkeypatch.setenv("PATH", "/home/someone/.local/bin:/usr/bin")
+    monkeypatch.setattr(ci_local.Host, "_probe_netns", staticmethod(lambda: True))
+    host = ci_local.Host("/venv/bin/python")
+    host.mask = "true && "
+    argv, _ = host.wrap(["pytest"], {}, True)
+    path = next(a for a in argv if a.startswith("PATH=")).removeprefix("PATH=").split(":")
+    assert path[0] == "/venv/bin" and "/usr/bin" in path and not [p for p in path if p.startswith("/home/")]
+    assert "--mount" in argv and argv[argv.index("-c") + 1].startswith("true && ip link set lo up")
+
+
+def test_seat_folders_are_found_but_never_one_the_run_needs(tmp_path):
+    for name in ("hnx-a", "hnx-b", "other"):
+        (tmp_path / name).mkdir()
+    dirs, parents = ci_local.seat_dirs([str(tmp_path / "hnx-b" / "checkout")], dirs=[f"{tmp_path}/hnx*"], parents=[f"{tmp_path}/none"])
+    assert dirs == [str(tmp_path / "hnx-a")] and parents == []
+
+
+def test_a_stand_in_is_written_only_for_an_engine_the_host_lacks(tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "docker").write_text("")
+    assert ci_local.engine_stand_ins(tmp_path / "shims", str(bindir)) == ["podman"]
+    done = subprocess.run([str(tmp_path / "shims" / "podman"), "ps"], capture_output=True, text=True)
+    assert done.returncode == 125 and "stand-in" in done.stderr
+
+
+def test_the_mask_hides_the_folders_from_a_command_and_leaves_the_host_alone(tmp_path):
+    seat, libexec, bindir, shims = (tmp_path / n for n in ("seat", "libexec", "bin", "shims"))
+    for d in (seat, libexec / "homelabnext", bindir, shims):
+        d.mkdir(parents=True)
+    (seat / "config").write_text("lab")
+    (shims / "podman").write_text("")
+    if subprocess.run(["unshare", "-rm", "true"], capture_output=True).returncode:
+        pytest.skip("no unprivileged mount namespace here")
+    mask = ci_local.mask_script([str(seat)], [str(libexec)], shims, str(bindir))
+    look = f"ls -A {seat} {libexec} {bindir}"
+    done = subprocess.run(["unshare", "-rm", "sh", "-c", mask + look], capture_output=True, text=True)
+    if "overlay" in done.stderr:  # an older kernel mounts no overlay in a user namespace
+        pytest.skip("no overlay in a user namespace here")
+    assert "config" not in done.stdout and "homelabnext" not in done.stdout and "podman" in done.stdout
+    assert (seat / "config").read_text() == "lab" and (libexec / "homelabnext").is_dir()
+
+
+def test_exec_runs_the_command_as_a_test_job_and_never_without_the_wrapper(monkeypatch, tmp_path, capsys):
+    ran = []
+    monkeypatch.setattr(ci_local, "resolve_python", lambda py: (sys.executable, None))
+    monkeypatch.setattr(ci_local, "select", lambda *a: ci_local.full_selection({"shards": 1, "keyorder": 1, "parts": 1}, ""))
+    monkeypatch.setattr(ci_local, "ci_counts", lambda text: {})
+    monkeypatch.setattr(ci_local.Host, "_probe_netns", staticmethod(lambda: False))
+    monkeypatch.setattr(ci_local.subprocess, "run", lambda *a, **k: ran.append(a) or subprocess.CompletedProcess(a, 0, "", ""))
+    monkeypatch.setenv("PATH", "/usr/bin")
+    assert ci_local.main(["--base", "x", "--exec", "--", "pytest", "-q"]) == 3
+    assert "not run" in capsys.readouterr().out and not [a for a in ran if "pytest" in a[0]]
