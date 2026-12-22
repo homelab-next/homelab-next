@@ -114,7 +114,7 @@ func (s *Server) relayOpenAIStream(w http.ResponseWriter, resp *http.Response, c
 			gone = !r.send(data)
 		}
 	}
-	if done && !st.content && r.out == nil {
+	if done && !st.content {
 		why = emptyReason(st.finish, st.haveUsage)
 	}
 	u := st.usage

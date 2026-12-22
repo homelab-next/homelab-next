@@ -229,8 +229,9 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   first text or the `stop_reason`. A stream that ends, breaks, times out or carries an error (an
   `error` field that is not null, an `error` event, `finish_reason: "error"`) before that is a failed
   attempt and the next deployment is tried, as is a stream request answered with a non-SSE 2xx.
-  The hold ends after 60 s of content-less chunks (or 1 MiB of them): they are then passed on, so
-  that a caller watching for silence sees them, and a later failure is one after content. A caller
+  The hold of an OpenAI stream ends after 60 s of content-less chunks (or 1 MiB of them): they are
+  then passed on, so that a caller watching for silence sees them, and a later failure is one after
+  content. A caller
   that hangs up while a stream is held is charged the usage so far (reported, else estimated).
 - **An empty answer stays possible.** A stream that ends in order with no content is the answer when
   it has a `finish_reason` and either a usage report (the gateway asks every OpenAI deployment for

@@ -347,7 +347,7 @@ func TestContentlessChunksAreNotHeldForEver(t *testing.T) {
 				last = `{"choices":[],"prompt_progress":"` + strings.Repeat("x", maxHeldBytes) + `"}`
 			}
 			f.up1.set(held(func(*http.Request) {
-				time.Sleep(50 * time.Millisecond) // the gateway reads the first chunk
+				time.Sleep(250 * time.Millisecond) // the gateway reads the first chunk
 				f.clock.Advance(wait)
 			}, last, ramError))
 			r := f.streamChat()
@@ -365,7 +365,7 @@ func TestCallerHangingUpOnAHeldStreamIsChargedWhatWasUsed(t *testing.T) {
 	})
 	asked := make(chan struct{})
 	f.up1.set(held(func(r *http.Request) {
-		time.Sleep(50 * time.Millisecond) // the gateway reads the first chunk
+		time.Sleep(250 * time.Millisecond) // the gateway reads the first chunk
 		close(asked)
 		<-r.Context().Done()
 	}))
@@ -401,5 +401,35 @@ func TestADecisionWithNoOutputTokensIsAnAnswer(t *testing.T) {
 	if rec["status"] != 200.0 || rec["output_tokens"] != 0.0 || rec["deployment"] != "decide-1" ||
 		got[metricResting+`{deployment="decide-1",role="decide"}`] != 0 || len(f.up2.calls()) != 0 {
 		t.Fatalf("record %v", rec)
+	}
+}
+
+// Past the hold, a stream that ends in order with no answer is still not a clean empty reply.
+func TestAStreamPassedOnThatEndsWithNoAnswerIsBroken(t *testing.T) {
+	for name, end := range map[string][]string{"no finish_reason": {"[DONE]"}, "a stop with no usage": {stopChunk, "[DONE]"}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.up1.set(held(func(*http.Request) {
+				time.Sleep(250 * time.Millisecond) // the gateway reads the first chunk
+				f.clock.Advance(maxHold)
+			}, append([]string{`{"choices":[],"prompt_progress":{"processed":1}}`}, end...)...))
+			r := f.streamChat()
+			if !strings.Contains(string(r.body), codeStreamBroken) || strings.Contains(string(r.body), "[DONE]") {
+				t.Fatalf("%s", r.body)
+			}
+			if rec := f.records()[0]; rec["status"] != 502.0 {
+				t.Fatalf("record %v", rec)
+			}
+		})
+	}
+}
+
+func TestMessagesStreamTakesANullErrorAsNone(t *testing.T) {
+	f := newFixture(t)
+	f.up1.set(events(textChunk, stopChunk, `{"choices":[],"error":null,"usage":{"prompt_tokens":5,"completion_tokens":1}}`, "[DONE]"))
+	r := f.do("POST", "/v1/messages", agentKey, map[string]any{"model": "chat-a", "max_tokens": 16, "stream": true,
+		"messages": []any{map[string]any{"role": "user", "content": "hi"}}})
+	if !strings.Contains(string(r.body), "message_stop") || strings.Contains(string(r.body), "event: error") {
+		t.Fatalf("%s", r.body)
 	}
 }
