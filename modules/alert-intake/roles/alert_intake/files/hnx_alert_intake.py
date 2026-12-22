@@ -15,7 +15,7 @@
 """alert-intake: the SIEM's alerts become alerts in the case store (ADR-0049 decision 5).
 
 One event is one ``homelabnext.alert.created`` document (CloudEvents structured JSON, schema
-``events/alert.created`` 1.3) posted to ``/v1/alerts`` with ``Authorization: Bearer <token>``.
+``events/alert.created`` 1.4) posted to ``/v1/alerts`` with ``Authorization: Bearer <token>``.
 
 * **Only the SIEM may raise an alert**: the event's ``source`` must equal the configured source,
   or it is refused (403), however valid the token.
@@ -39,6 +39,7 @@ installed in is ``ALERT_INTAKE_ADAPTER_PATH`` and the one holding the shared lib
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import hmac
 import http.server
@@ -146,6 +147,18 @@ def validate(event: Any, allowed_source: str) -> dict[str, Any]:
             or not 1 <= len(e["value"]) <= 256
         ):
             raise bad("data.entities holds a malformed entity")
+    origin = data.get("origin", {})
+    if (
+        not isinstance(origin, dict)
+        or set(origin) - {"rule", "level", "account"}
+        or not isinstance(origin.get("rule", "x"), str)
+        or not _ALERT_ID.fullmatch(origin.get("rule", "x"))
+        or type(origin.get("level", 0)) is not int
+        or not 0 <= origin.get("level", 0) <= 20
+        or not isinstance(origin.get("account", "x"), str)
+        or not 1 <= len(origin.get("account", "x")) <= 256
+    ):
+        raise bad("data.origin is malformed")
     # the source rule comes after the shape, but a foreign source never reaches the case store
     if event.get("source") != allowed_source:
         raise Refused(403, "the event's source is not the SIEM's")
@@ -157,6 +170,45 @@ def dedup_key(data: dict[str, Any]) -> str:
     ents = sorted(f"{e['kind']}:{e['value']}" for e in data.get("entities", []))
     text = "\n".join([data["detection"], *ents])
     return "hnx-" + hashlib.sha256(text.encode()).hexdigest()[:40]
+
+
+def _utc(value: str) -> str:
+    """A schema timestamp as ``YYYY-MM-DDTHH:MM:SSZ``."""
+    text = value[:-1] + "+00:00" if value.endswith("Z") else value
+    try:
+        when = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return value
+    return when.astimezone(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _plain(value: str) -> str:
+    return "".join(c if c.isprintable() else " " for c in value)[:200]
+
+
+def alert_details(data: dict[str, Any]) -> dict[str, str]:
+    """What a person needs to know about one event, in names no case store owns: ``time``, ``host``,
+    ``user``, ``ip``, ``domain``, ``process`` (the file name only), ``rule``, ``level``,
+    ``detection`` and ``reference``.  Absent keys are left out.  Every case store adapter maps
+    these; nothing else is taken from the event."""
+    ents: dict[str, list[str]] = {}
+    for e in data.get("entities", []):
+        ents.setdefault(e["kind"], []).append(e["value"])
+    origin = data.get("origin", {})
+    when = _utc(data["observed_at"])
+    out = {
+        "time": when,
+        "detection": data["detection"],
+        "reference": f"siem:{when[:10]}:{data['alert_id']}",
+        "rule": origin.get("rule", ""),
+        "level": str(origin.get("level", "")),
+        "host": ", ".join(ents.get("host", [])),
+        "user": origin.get("account") or ", ".join(ents.get("user", [])),
+        "ip": ", ".join(ents.get("ip", [])),
+        "domain": ", ".join(ents.get("domain", [])),
+        "process": ", ".join(re.split(r"[\\/]", v)[-1] for v in ents.get("process", [])),
+    }
+    return {k: _plain(v) for k, v in out.items() if v}
 
 
 def _digest(event: dict[str, Any]) -> str:
@@ -254,10 +306,8 @@ class Intake:
         self.state.put(eid, rec)
 
     def _policy(self, eid: str, data: dict[str, Any], rec: dict[str, Any]) -> None:
+        """Page, then the details, then the promotion (a case takes what the alert says by then)."""
         rank = SEVERITY_RANK[data["severity"]]
-        if self.promote_min and rank >= SEVERITY_RANK[self.promote_min] and "case" not in rec:
-            rec["case"] = self.store.promote(rec["alert"]).id
-            self.state.put(eid, rec)
         if (
             rec.get("count", 1) == 1
             and rank >= SEVERITY_RANK[self.page_min]
@@ -266,6 +316,23 @@ class Intake:
             self.pager(data, rec["alert"])
             rec["paged"] = True
             self.state.put(eid, rec)
+        self._annotate(eid, data, rec)
+        if self.promote_min and rank >= SEVERITY_RANK[self.promote_min] and "case" not in rec:
+            rec["case"] = self.store.promote(rec["alert"]).id
+            self.state.put(eid, rec)
+
+    def _annotate(self, eid: str, data: dict[str, Any], rec: dict[str, Any]) -> None:
+        """Best effort: a case store that refuses the details must not hold the event, or every
+        later one the SIEM has queued waits behind it."""
+        annotate = getattr(self.store, "annotate", None)
+        if annotate is None:
+            return
+        try:
+            annotate(rec["alert"], alert_details(data))
+        except Exception as exc:
+            LOG.error(
+                "alert %s of event %s has no details: %s", rec["alert"], eid, type(exc).__name__
+            )
 
 
 def make_pager(base_url: str, topic: str, token: str, ca_file: str | None, plaintext: bool) -> Any:
