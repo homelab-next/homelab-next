@@ -469,9 +469,9 @@ def test_board_summary_without_a_board_is_not_measured(tmp_path, doc):
     doc["callers"][0]["tools"] = ["stale_tasking"]
     with pytest.raises(ToolError, match="not measured"):
         built(tmp_path, doc).board_summary({})
+    bad = copy.deepcopy(doc)
+    bad["callers"][0]["tools"] = ["board_summary"]
     with pytest.raises(SettingsError, match="board_file"):
-        bad = copy.deepcopy(doc)
-        bad["callers"][0]["tools"] = ["board_summary"]
         built(tmp_path, bad)
 
 
