@@ -236,6 +236,17 @@ logsources:
     fields: {c-uri: uri, DestinationIp: 'raw:"id\.resp_h":"{}"'}
 ```
 
+**Windows fields as the engine stores them.** The engine's Windows event decoder keeps
+`win.eventdata.*` escaped: each backslash of the source value is stored as two, and a double quote
+as backslash-quote. On those fields a literal backslash compiles to `\\{1,2}` and a quote to
+`\\?"`, in every modifier, lists and exclusions, so a rule matches the stored and the written
+form. A run of two or more backslashes (a UNC path) takes the stored form only (`\\{4}` for two):
+one source backslash is stored as two, so accepting both would match any local path. A `|re` value is rewritten the same way for an escaped backslash or quote, alone or in a
+character class; one the rewrite cannot carry (a look-behind over a backslash) is refused. Other
+fields compile as written. `run` also sends every fixture of a Windows rule (`product: windows`)
+through the compiled form in the stored form, using the engine's bindings where the tree has them,
+and fails when the result differs: a `.` standing for a separator, for example.
+
 **Rules awaiting their source.** `hnx_source: awaiting-source` marks a rule ported and tested whose
 telemetry is not collected yet (an endpoint class not enrolled). Its fixtures run, through the
 reference evaluator and the compiled form, and `compile` compiles it (so a port the engine cannot
