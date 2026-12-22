@@ -89,6 +89,9 @@ def lint_rules(root: Path) -> list[str]:
     from .engine import lint_engine_fixtures
 
     problems += lint_engine_fixtures(root, rules)
+    from .evtx import lint_evtx_fixtures
+
+    problems += lint_evtx_fixtures(root, rules)
     fx_root = root / "fixtures"
     if fx_root.is_dir():
         for d in sorted(p for p in fx_root.iterdir() if p.is_dir()):
