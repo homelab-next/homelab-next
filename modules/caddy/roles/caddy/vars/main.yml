@@ -13,6 +13,34 @@ caddy_container_env:
   HOME: /data
   XDG_DATA_HOME: /data
   XDG_CONFIG_HOME: /config
+# the lines the Caddyfile's `servers` options gain when a proxy is trusted; empty, nothing at all
+# (the line break is a YAML string: Ansible keeps a backslash escape inside a Jinja literal as text)
+caddy_trusted_proxies_break: "\n\t\t"
+caddy_trusted_proxies_block: >-
+  {{ '' if caddy_trusted_proxies | length == 0 else
+     caddy_trusted_proxies_break ~ 'trusted_proxies static ' ~ (caddy_trusted_proxies | join(' ')) ~
+     caddy_trusted_proxies_break ~ 'trusted_proxies_strict' ~
+     caddy_trusted_proxies_break ~ 'client_ip_headers ' ~ caddy_client_ip_header }}
+# With a trusted proxy Caddy passes the client's own X-Forwarded-* on to the upstreams (its first
+# entries are the client's choice). Each site deletes them first, so upstreams get what they get
+# without the setting; client_ip is read before this. Inserted before each site's `log` line.
+caddy_site_log_pattern: '(?m)^(?=\tlog hnx_access\n\}$)'
+caddy_site_forwarded_strip: "\trequest_header -X-Forwarded-For\n\trequest_header -X-Forwarded-Host\n\trequest_header -X-Forwarded-Proto\n"
+# argv[1]: the trusted proxies as JSON; prints the refused ones (a list)
+caddy_trusted_proxies_script: |
+  import ipaddress, json, re, sys
+  def ok(v):
+      if not isinstance(v, str) or not re.fullmatch(r"[0-9A-Fa-f:.]+(/(0|[1-9][0-9]{0,2}))?", v):
+          return False
+      try:
+          net = ipaddress.ip_network(v)  # strict: no host bits set
+      except ValueError:
+          return False
+      a = net.network_address
+      if a.is_unspecified or getattr(a, "ipv4_mapped", None):
+          return False
+      return net.prefixlen >= (24 if net.version == 4 else 64)
+  print(json.dumps([v for v in json.loads(sys.argv[1]) if not ok(v)]))
 # the generator's fixed paths (homelabnext.generators.builtin: SITES_FILE, EDGE_TLS_FILE,
 # EDGE_TLS_DIR): the sites name the upstream TLS files under this directory, which the role
 # fills from the secret store and mounts read-only at the same path
