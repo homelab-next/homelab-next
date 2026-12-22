@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import http.client
 import ipaddress
 import json
 import os
@@ -16,6 +17,7 @@ import urllib.request
 import pytest
 
 from homelabnext import repo_mcp
+from homelabnext.metrics_mcp import MAX_BODY
 from homelabnext.repo_mcp import RepoReader, SettingsError, load_settings, main, make_server
 
 LOOP = str(ipaddress.IPv4Address(0x7F000001))
@@ -546,3 +548,25 @@ def test_usage_and_help(capsys):
     assert main(["nonsense"]) == 2
     assert main(["-h"]) == 0
     assert "--check" in capsys.readouterr().out
+
+
+def test_a_refused_request_leaves_nothing_of_its_body_on_a_kept_connection(tmp_path, repo):
+    s = settings_for(tmp_path, repo)
+    srv = Srv(s, RepoReader(s, lookup=lambda peer, local: None))  # nobody: every POST is 403
+    try:
+        conn = http.client.HTTPConnection(LOOP, srv.srv.server_address[1], timeout=10)
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+        for _ in range(2):  # the second is answered as itself, not as the first one's body
+            conn.request("POST", "/mcp", body, {"Content-Type": "application/json"})
+            r = conn.getresponse()
+            assert (r.status, r.read()) == (403, b"")
+            assert r.getheader("Connection") != "close"
+        # a body too large to drop: the connection is closed, and says so
+        conn.putrequest("POST", "/mcp")
+        conn.putheader("Content-Length", str(MAX_BODY + 1))
+        conn.endheaders()  # no body is sent: a server that tried to read it would time out here
+        r = conn.getresponse()
+        assert r.status == 403 and r.getheader("Connection") == "close"
+    finally:
+        conn.close()
+        srv.close()
