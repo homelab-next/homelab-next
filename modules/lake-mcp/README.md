@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/12ceba6a-e80c-4f74-9761-536451a7d66a
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # lake-mcp: the read-only lake MCP server
 

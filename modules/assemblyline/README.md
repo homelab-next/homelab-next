@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/aa49621b-81b3-488b-b434-311b7c3dab0e
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `assemblyline`: file triage for the lab's self-audit on a contained guest
 

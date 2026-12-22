@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/d8003cb6-7dfd-430f-939d-29687b7c31de
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The automation provider (StackStorm 3.9)
 

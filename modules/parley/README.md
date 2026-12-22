@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/126f79f9-c764-4ba5-949b-d9b015e79375
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `parley`: a read-only push-to-talk voice agent
 

@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/e8c16a75-ae6e-4299-86b6-0864a780d395
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `caldera`: adversary-emulation control validation on an isolated guest
 

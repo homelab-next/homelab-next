@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/29cfc2b3-0069-4c89-940c-ff23c46634d2
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # wazuh: the SIEM provider
 

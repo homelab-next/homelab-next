@@ -1,3 +1,5 @@
+https://github.com/user-attachments/assets/b1f5d07c-6b14-40d8-92a9-d97e4574461a
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `iceberg-rest`: the lake-catalog provider
 

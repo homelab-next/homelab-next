@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/83f73e4d-7b04-4404-aef5-bc3a272f31e3
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `publishing`: the lab's only egress path for published content
 

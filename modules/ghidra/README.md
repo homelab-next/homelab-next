@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/a6ecd1a7-e8a5-4f60-b5cd-1b82cd5a4219
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `ghidra`: static analysis for the lab's self-audit, on a contained guest
 

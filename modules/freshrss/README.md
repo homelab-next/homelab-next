@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/911e2c4c-5574-4c71-93a5-e0f7ea31c08b
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `freshrss`: the feed reader
 

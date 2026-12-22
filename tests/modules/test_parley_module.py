@@ -109,7 +109,13 @@ def test_the_readme_names_the_edge_the_origin_the_weights_and_the_second_voice()
         "parley-tts", "tts_idle_unload_s: 0", "tts_backend: cuda", "200 W", "local files",
     ):  # fmt: skip
         assert needle in text, needle
-    assert len(text.splitlines()) <= 75  # one screen and a little
+    # one screen and a little: lines of text; empty lines and embedded videos (a bare user-attachments link) do not count
+    lines = [
+        ln
+        for ln in text.splitlines()
+        if ln.strip() and not ln.startswith("https://github.com/user-attachments/assets/")
+    ]
+    assert len(lines) <= 60
 
 
 # --------------------------------------------------------------- the second install of tts

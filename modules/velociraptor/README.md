@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/270415c3-fee1-4520-9c70-7f1cbabaa6ed
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `velociraptor`: the endpoint-forensics provider
 

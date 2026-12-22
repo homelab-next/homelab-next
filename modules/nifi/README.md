@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/95de1e8e-3b8d-4b40-b131-c89f2a9cdf89
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `nifi`: the dataflow provider
 
