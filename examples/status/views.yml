@@ -177,6 +177,12 @@ menu:
     panel: invariants
     group: private
     tlp: red
+  # the daily brief and its archive (listed as unavailable without --briefs)
+  - id: brief
+    title: Daily brief
+    panel: brief
+    group: private
+    tlp: red
   # guest baselines (docs/compute-model.md; listed as unavailable without --guests)
   - id: baselines
     title: Baselines

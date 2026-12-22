@@ -621,7 +621,7 @@ def test_every_route_the_hub_serves_has_a_ceiling_by_its_tier():
         want = PUBLIC_CEILING if panel in rel.VIEWS else PRIVATE_CEILING
         assert route_ceiling(path) == want, panel
     for path in (*MAP_ROUTES, assets.SCRIPT_ROUTE, approvals.PAGE, approvals.DECIDE,
-                 "/private/session", "/orchestration/job", "/hud/list"):  # fmt: skip
+                 "/private/session", "/orchestration/job", "/hud/list", "/brief/archive"):  # fmt: skip
         assert route_ceiling(path) == PRIVATE_CEILING, path
     for path in ("/", "/index.html", "/status.json", "/activity.csv", "/agents/session"):
         assert route_ceiling(path) == PUBLIC_CEILING, path

@@ -113,6 +113,9 @@ status_hub_notify_topic: ""
 status_hub_notify_ceiling: red
 # a directory of register files (kanban.yml, lessons.yml, runbooks.yml, invariants.yml) served as pages
 status_hub_registers_dir: ""
+# the folder `hnx brief write` keeps its dated documents in (module daily-brief, readable by the hub's
+# user): serves the daily brief page; empty: no page
+status_hub_briefs_dir: ""
 # the HUD's value history (one SQLite file the collector writes and the hub reads); empty: no history
 status_hub_hud_history: ""
 # the lab's own views (a file on the controller replacing the built-in two-entry menu)
