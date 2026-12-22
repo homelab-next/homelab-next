@@ -113,8 +113,9 @@ instead of `--host`/`--tag` (the two forms are exclusive; the key and known-host
 tags are letters and digits and unique). Each host is fed from its own status and `--buffer`, its
 registrations are named `hnx-ci-<tag>-...`, and orphans and idle runners are judged only within
 that prefix, so one host's spooled registrations are never another host's orphans. A second
-repository (`--also`) is served on every host, with names `hnx-ci-<tag>-<also tag>-...`. The
-selection variable stays `on` while any host answers and goes `off` only when none has for
+repository (`--also`) is served on every host, with names `hnx-ci-<tag>-<also tag>-...`.
+`--reserve N` keeps N slots of every host free of the main repository's jobs, so that the second
+repository's never wait behind them. The selection variable stays `on` while any host answers and goes `off` only when none has for
 `--down-after`; a host that fails does not stop the others' round (the round still reports it).
 
 ```sh
