@@ -14,6 +14,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "status"))
 
 from agent_helpers import AUTHORIZED, front_door, request
+from brief_rig import END, NOW, D, H, Lake, quiet_week, settings
 from status_helpers import ROOT, T0, VIEWS, Clock
 
 from homelabnext.brief import cli, store
@@ -25,8 +26,6 @@ from homelabnext.status.brief import ROUTES, BriefSite
 from homelabnext.status.model import iso
 from homelabnext.status.serve import LOOPBACK, make_server
 from homelabnext.status.views import BRIEF_PANELS, WITHHELD_PANELS
-
-from .rig import END, NOW, D, H, Lake, quiet_week, settings
 
 DOC = build_status(
     {"now": iso(T0), "observations": [], "sources": []},

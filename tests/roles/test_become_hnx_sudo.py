@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "ansible/plugins/become/hnx_sudo.py"
 VALUE = 'it\'s a "probe" $HOME `x` \\ é\nsecond line'
 
-pytest.importorskip("ansible")
+pytest.importorskip("ansible.errors")  # the repo's own ansible/ dir also imports as "ansible"
 _spec = importlib.util.spec_from_file_location("hnx_sudo", PLUGIN)
 hnx_sudo = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(hnx_sudo)

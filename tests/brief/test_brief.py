@@ -6,13 +6,12 @@ from __future__ import annotations
 import json
 
 import pytest
+from brief_rig import CAT, END, NOW, D, H, Lake, quiet_week, settings
 
 from homelabnext import grounding
 from homelabnext.brief import build, cli, store
 from homelabnext.brief.settings import FiredConfig, SettingsError, settings_from
 from homelabnext.brief.sources import FiredRow, FiredWindow, windows
-
-from .rig import CAT, END, NOW, D, H, Lake, quiet_week, settings
 
 
 def doc_of(lake, tmp_path, **extra):

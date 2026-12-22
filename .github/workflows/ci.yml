@@ -168,6 +168,8 @@ jobs:
         env:
           HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HNX_PUSH_BEFORE: ${{ github.event.before }}
+          # the static tests that need ansible skip without it (the nightly floor run): not here
+          HNX_REQUIRE_MODULES: ansible
         run: make static-tests PY=python
       - name: make invariants
         if: matrix.part == 'invariants'

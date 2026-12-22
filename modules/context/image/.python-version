@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# For Dependabot's security updates, which else resolve requirements*.txt with the newest Python they have, one the
+# pinned torch has no wheel for (dependency_file_not_resolvable).  Keep equal to the Dockerfile's base image.
+3.11
