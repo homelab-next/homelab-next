@@ -114,16 +114,17 @@ media_encoding_script: |
 # Sets EnableRealtimeMonitor (python3 -I -c SCRIPT DATA_ROOT true|false write|check) in
 # config/root/default/<library>/options.xml of every library with a media folder (a PathInfos path
 # that does not start with %AppDataPath%). Every file is read and checked before any is written: a
-# link, a file that is not regular or not well-formed, or another root element refuses them all
-# (exit 3). Prints "changed" and the paths, or "ok"; check writes nothing. Before the first write it
-# leaves DATA_ROOT/restart-pending (see tasks/libraries.yml).
+# link, a file that is not regular, over 1 MiB or not well-formed, or another root element refuses
+# them all (exit 3). Prints "changed" and the paths, or "ok"; check writes nothing.
 media_realtime_script: |
   import os, re, secrets, stat, sys
   import xml.etree.ElementTree as ET
   data, want, mode = sys.argv[1:4]
   TAG = "EnableRealtimeMonitor"
+  written = []
   def refuse(path, why):
-      sys.stderr.write("media: " + path + " " + why + "; left unchanged. Repair or remove it and run again.\n")
+      state = "not changed (already changed: " + ", ".join(written) + ")" if written else "left unchanged"
+      sys.stderr.write("media: " + path + " " + why + "; " + state + ". Repair or remove it and run again.\n")
       sys.exit(3)
   # The tree under config/ is the container's: open each directory once, through its parent's
   # descriptor, and never follow a link or block on a FIFO (CWE-59/367).
@@ -143,10 +144,15 @@ media_realtime_script: |
   edits = []
   for library in sorted(os.listdir(dfd)) if dfd is not None else []:
       libpath = os.path.join(path, library)
-      kind = os.stat(library, dir_fd=dfd, follow_symlinks=False).st_mode
+      try:
+          kind = os.stat(library, dir_fd=dfd, follow_symlinks=False).st_mode
+      except FileNotFoundError:
+          continue
       if not (stat.S_ISDIR(kind) or stat.S_ISLNK(kind)):
           continue
       lfd = opendir(library, libpath, dfd)
+      if lfd is None:  # removed since it was listed
+          continue
       opts = os.path.join(libpath, "options.xml")
       try:
           rfd = os.open("options.xml", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=lfd)
@@ -157,6 +163,8 @@ media_realtime_script: |
       st = os.fstat(rfd)
       if not stat.S_ISREG(st.st_mode):
           refuse(opts, "is not a regular file")
+      if st.st_size > 1 << 20:
+          refuse(opts, "is over 1 MiB")
       with os.fdopen(rfd, "rb") as f:
           raw = f.read()
       try:
@@ -175,17 +183,16 @@ media_realtime_script: |
       pat = re.compile(r"^([ \t]*)<%s(?:\s*/>|>[^<]*</%s>)(?=[ \t\r]*$)" % (TAG, TAG), re.M)
       new, found = pat.subn(lambda m: m.group(1) + line, text, count=1)
       if not found:
-          new = re.sub(r"</LibraryOptions\s*>\s*\Z", lambda m: "  " + line + "\n" + m.group(0), text)
+          nl = "\r\n" if "\r\n" in text else "\n"
+          new = re.sub(r"</LibraryOptions\s*>\s*\Z", lambda m: "  " + line + nl + m.group(0), text)
       try:
           result = [e.text for e in ET.fromstring(new.encode("utf-8")).findall(TAG)]
       except ET.ParseError:
           result = None
       if result != [want]:
-          refuse(opts, "is not laid out one element per line, so " + TAG + " cannot be set")
+          refuse(opts, "has no single settable " + TAG + " element (doubled, commented out, or not on a line of its own)")
       edits.append((lfd, opts, st, new))
-  if edits and mode == "write":
-      marker = os.path.join(data, "restart-pending")
-      os.close(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
+  if mode == "write":
       for lfd, opts, st, new in edits:
           tmp = ".options.xml." + secrets.token_hex(6) + ".tmp"
           wfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=lfd)
@@ -201,6 +208,7 @@ media_realtime_script: |
               if (cur.st_ino, cur.st_dev) != (st.st_ino, st.st_dev):
                   refuse(opts, "was replaced while it was being edited")
               os.rename(tmp, "options.xml", src_dir_fd=lfd, dst_dir_fd=lfd)
+              written.append(opts)
           except BaseException:
               try:
                   os.unlink(tmp, dir_fd=lfd)

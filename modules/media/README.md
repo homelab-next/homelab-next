@@ -73,10 +73,11 @@ library's real source; those live in the private overlay.
   and is refused). `on` or `off` sets `EnableRealtimeMonitor` in
   `config/root/default/<library>/options.xml` of every library with a media folder (the built-in
   Collections library has none and is left alone); a link, or a file that is not well-formed
-  `LibraryOptions`, refuses the run and nothing is written. **A changed setting restarts the server
-  once, which interrupts whoever is watching** (a run that also recreates the container, for a new
-  image or tmpfs size, interrupts twice); an unchanged run restarts nothing. A library added later
-  is set on the next run. The limit: watching sees only changes made through this guest's own
+  `LibraryOptions`, refuses the run before anything is stopped or written. **A changed setting
+  restarts the server once, which interrupts whoever is watching:** the role stops it, writes the
+  files, and starts it with the rest of the converge. A run that fails in between leaves it
+  stopped; the next run starts it. An unchanged run stops nothing. With `media_start` false the
+  libraries are not touched. A library added later is set on the next run. The limit: watching sees only changes made through this guest's own
   kernel; files written from another machine into a network share still wait for the scan.
 - **Read-only root.** The container runs with `read_only: true`: the server writes only `/config`,
   `/cache`, a 256 MiB tmpfs `/tmp` (the .NET runtime's pipes and sockets) and the transcode directory.
