@@ -127,6 +127,11 @@ argument_specs:
         elements: dict
         description: 'Python releases (each {url, sha256}: the setup action''s python-versions archive) put in the golden image''s tool cache, so jobs download none.'
         default: []
+      ci_runner_private_jobs:
+        type: list
+        elements: dict
+        description: 'PRIVATE repositories'' jobs the job-started hook also accepts (each {repository: owner/name, workflow: a .yml file name, events: any of push, pull_request, merge_group, schedule, workflow_dispatch}).'
+        default: []
       ci_runner_egress_tcp_ports:
         type: list
         description: TCP ports the job VMs may reach on public addresses.
