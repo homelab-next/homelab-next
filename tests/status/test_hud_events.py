@@ -249,6 +249,31 @@ def test_the_product_link_is_made_from_the_registry_and_checked():
     assert cli._opens(views, registry) == {}
 
 
+@pytest.mark.parametrize(
+    "raw, said",
+    [
+        (
+            'fail at 2026-01-01T00:00:00Z: [exit 1] count(X{a="b"}) = 3 (want eq 0)',
+            "3 found, none expected",
+        ),
+        (
+            "pass at 2026-01-01T00:00:00Z: count(up) = 12 (want min 1)",
+            "12 found, at least 1 expected",
+        ),
+        ("pass: time() - max(x) = 2541.6 (want max 10800)", "2541 found, at most 10800 expected"),
+        ("fail: a / b = 0.25 (want eq 1)", "0.25 found, 1 expected"),
+        ("pass: https://a.example/health: HTTP 200", "it answers (200)"),
+        ("fail: [exit 1] https://a.example/health: HTTP 502", "error 502"),
+        ("pass: a.example:443: connected", "it accepts connections"),
+        ('pass: {"jobs": {}}', "the result stands in the technical text"),
+        ("fail: 3 = many (want eq few)", "3 = many (want eq few)"),
+        ("fail: two hosts did not answer", "two hosts did not answer"),
+    ],
+)
+def test_a_check_says_what_it_found_and_what_was_expected(raw, said):
+    assert W.plain_reason(raw, "X-01") == said
+
+
 def test_plain_text_only_in_the_lines(lab):
     _event(lab)
     assert not re.search(r"\{id\}|None", html.unescape(text_of(view(page(lab), "modules"))))
