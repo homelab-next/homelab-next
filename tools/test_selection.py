@@ -418,7 +418,8 @@ def _prune(
 
 def _named_by(paths: list[str]) -> re.Pattern[str] | None:
     """What the text of a test of one of the changed ``paths`` holds: a Python file's stem (as an
-    import or a path says it; a package's for ``__init__.py``), any other file's whole name.
+    import or a path says it; a package's for ``__init__.py``), any other file's whole name; of a
+    golden or fixture beside the tests also its folders (``golden``).
     Files of a role or module are left to its name, unless they are Python."""
     words = set()
     for path in paths:
@@ -429,6 +430,9 @@ def _named_by(paths: list[str]) -> re.Pattern[str] | None:
                 stem = parts[-2]
             if stem != "conftest":  # who reads a conftest is followed through read_test
                 words |= {stem, stem.replace("-", "_")}
+        elif path.startswith(tuple(f"{folder}/" for folder in PRUNED_DIRS)):
+            # a golden or fixture: a test may build its name from parts, but it names the folder
+            words.update(parts[2:])
         elif place(path) is None:
             words.add(parts[-1])
     if not words:

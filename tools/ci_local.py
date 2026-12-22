@@ -954,6 +954,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         with deferred_stop():  # a stop request waits for the removal
             checkout.remove()
+    # again at the end: a file edited while the jobs ran was tested in its edited form
+    dirty = dirty or git("status", "--porcelain", "--untracked-files=no", check=False)
     if dirty:
         results.append(
             skip("clean-tree", "uncommitted changes: what ran is not the commit that is pushed")

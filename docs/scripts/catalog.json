@@ -681,7 +681,8 @@
         "0": "PASS",
         "1": "FAIL",
         "3": "INCOMPLETE",
-        "4": "PASS-HOST"
+        "4": "PASS-HOST",
+        "5": "PASS-PARTIAL"
       },
       "id": "ci-local-run",
       "inputs": "PY and the arguments of tools/ci_local.py",

@@ -320,6 +320,16 @@ def test_fast_runs_everything_in_tests_roles_when_a_helper_is_gone(tree):
     assert test_selection.fast_select(tree, ["tests/roles/gone_helper.py"], parts=17)[0] == []
 
 
+def test_fast_keeps_the_test_that_builds_a_golden_files_name_from_parts(tree):
+    reader = "tests/roles/test_orchestration_runner_kinds.py"
+    for path in (
+        "tests/roles/golden/orchestration.exec-smoke.service",
+        "tests/roles/golden/gone.service",
+    ):
+        left = test_selection.fast_select(tree, [path], parts=17)[0]
+        assert reader not in left and left
+
+
 def test_a_head_that_is_not_checked_out_writes_no_stamp():
     head = ci_local.git("rev-parse", "HEAD")
     assert ci_local.narrows_the_push("", head) == ""
