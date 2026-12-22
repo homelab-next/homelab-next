@@ -67,7 +67,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .model import parse_iso
@@ -96,6 +96,8 @@ class Draft:
     work: bool = False
     #: the raw flags of a reading that has them (a NUT ``ups.status``); None: not that kind
     flags: tuple[str, ...] | None = None
+    #: when, where and how often (``mapping.details``); for signed-in pages, never the document
+    details: Mapping[str, Any] | None = None
 
 
 # ---------------------------------------------------------------- selectors
@@ -206,8 +208,64 @@ def age_text(seconds: float) -> str:
 
 
 # ---------------------------------------------------------------- declarative
+#: ``mapping.details``: the moments, the count, and the facts shown as text, in reading order
+DETAIL_TIMES = ("first", "last")
+DETAIL_FACTS = ("host", "address", "account", "process", "domain", "rule", "level", "ref", "id")
+_WORSE = {"ok": 0, "unknown": 1, "warn": 2, "fail": 3}
+
+
+def _details(entry: Any, wanted: Mapping[str, Any], key: str) -> dict[str, Any]:
+    """The details one entry really has.  Each is a selector or a list of them (the first that
+    finds something counts).  A time that cannot be read is left out, never guessed."""
+    from .model import iso
+
+    out: dict[str, Any] = {}
+    for name, selectors in wanted.items():
+        tries = [selectors] if isinstance(selectors, str) else selectors
+        found = (select_one(entry, s, key=key) for s in tries)
+        for raw in (v for v in found if isinstance(v, str | int | float) and str(v).strip()):
+            if name in DETAIL_TIMES:
+                try:
+                    out[name] = iso(parse_iso(str(raw)))
+                except (ValueError, OverflowError):
+                    continue
+            elif name == "count":
+                if isinstance(raw, bool) or not re.fullmatch(r"[0-9]{1,9}", str(raw)):
+                    continue
+                out[name] = int(raw)
+            else:
+                out[name] = clean_summary(raw)
+            break
+    return out
+
+
+def _named(name: Any, details: dict[str, Any]) -> dict[str, Any]:
+    """The details with the item's name as the product writes it (the item itself is an id)."""
+    title = clean_summary(name)
+    return {"title": title, **details} if title else details
+
+
+def _merged(drafts: list[Draft]) -> Draft:
+    """Several entries of one item as one reading: the worst state, the newest entry's words and
+    facts, the first and last time, and how often it happened."""
+    every = [d.details or {} for d in drafts]
+    when = [(str(e.get("last") or e.get("first") or ""), i) for i, e in enumerate(every)]
+    newest = drafts[max(when)[1]]
+    times = [t for e in every for t in (e.get("first"), e.get("last")) if t]
+    count = sum(int(e.get("count") or 1) for e in every)
+    details = {**(newest.details or {}), "count": count}
+    if times:
+        details.update(first=min(times), last=max(times))
+    hosts = sorted({str(e["host"]) for e in every if e.get("host")})
+    if len(hosts) > 1:  # one machine's name must not stand for several
+        details["host"] = clean_summary(", ".join(hosts))
+    worst = max(drafts, key=lambda d: _WORSE[d.state])
+    return replace(newest, state=worst.state, details=details)
+
+
 def apply_declarative(payload: Any, mapping: Mapping[str, Any], fallback_item: str) -> list[Draft]:
     out: list[Draft] = []
+    wanted = mapping.get("details")
     for key, entry in _items(payload, mapping.get("items")):
         raw = select_one(entry, mapping.get("state"), key=key)
         name = select_one(entry, mapping.get("item"), key=key)
@@ -217,9 +275,15 @@ def apply_declarative(payload: Any, mapping: Mapping[str, Any], fallback_item: s
                 item=clean_item(name if name is not None else key, fallback_item),
                 state=map_state(raw, mapping.get("states")),
                 summary=clean_summary(summary if summary is not None else raw_text(raw)),
+                details=_named(name, _details(entry, wanted, key)) if wanted else None,
             )
         )
-    return out
+    if not wanted:
+        return out
+    same: dict[str, list[Draft]] = {}
+    for d in out:
+        same.setdefault(d.item, []).append(d)
+    return [_merged(ds) if len(ds) > 1 else ds[0] for ds in same.values()]
 
 
 # ---------------------------------------------------------------- built-ins

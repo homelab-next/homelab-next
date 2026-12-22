@@ -598,7 +598,14 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             approvals=approvals,
             maps=maps,
             hud=_hud_site(
-                views, specs, agents_cfg, clock, getattr(args, "hud_history", None), names
+                views,
+                specs,
+                agents_cfg,
+                clock,
+                getattr(args, "hud_history", None),
+                names,
+                details=_hub(args, reg, specs, clock).details,
+                opens=_opens(views, reg),
             ),
             tls=tls,
             plain_http=args.plain_http,
@@ -833,7 +840,30 @@ def _names(reg, guests, registers):
     )
 
 
-def _hud_site(views, specs, agents_cfg, clock: Callable[[], float], history_path=None, names=None):
+def _opens(views, reg) -> dict[str, tuple[str, str]]:
+    """Source id to the link that opens its event in the product (``words.sources.*.open``)."""
+    from .views import service_href
+
+    out = {}
+    for sid, said in ((views.get("words") or {}).get("sources") or {}).items():
+        there = said.get("open")
+        href = service_href(reg, there) if there else None
+        if href:
+            out[sid] = (href, there["title"])
+    return out
+
+
+def _hud_site(
+    views,
+    specs,
+    agents_cfg,
+    clock: Callable[[], float],
+    history_path=None,
+    names=None,
+    *,
+    details=None,
+    opens=None,
+):
     """The HUD home page when the views file has a ``hud:`` block and a front door is configured
     (the tier at ``/`` is decided by the front door; without one, ``/`` is the public page)."""
     if not views.get("hud") or agents_cfg is None or agents_cfg.front_door is None:
@@ -845,7 +875,9 @@ def _hud_site(views, specs, agents_cfg, clock: Callable[[], float], history_path
         from .hud_history import HudHistory
 
         history = HudHistory(history_path, clock=clock)
-    return HudSite(views, specs, clock=clock, history=history, names=names)
+    return HudSite(
+        views, specs, clock=clock, history=history, names=names, details=details, opens=opens
+    )
 
 
 def _positive_int(text: str) -> int:
