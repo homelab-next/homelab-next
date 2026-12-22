@@ -217,3 +217,10 @@ group variables (`documents_ocr_languages`, `documents_timezone`, `documents_exp
 at a cutover, `documents_admin_bootstrap` false for a migration), the three secrets in the secret
 store and the firewall: the consumers' addresses (the agents that read the API, the people who open the
 UI) to the port, nothing else. There is no egress grant and no public route to make.
+
+## Time to stop
+
+`broker` has 60 s to stop (`stop_grace_period`); the runtime's own 10 s can kill a service that is still writing
+out. A platform installed before this has containers that are still killed after 10 s, and the converge that
+recreates them (once) stops them with that old value. Before that one converge, on the guest, in `documents_dir`:
+`sudo docker compose stop --timeout 60`. The converge starts the services again.

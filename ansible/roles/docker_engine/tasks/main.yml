@@ -45,6 +45,9 @@
 - name: Install the pinned packages and hold them
   ansible.builtin.include_tasks: install.yml
 
+- name: Give containers time to stop at a guest shutdown
+  ansible.builtin.include_tasks: stop_timeout.yml
+
 - name: Write the daemon configuration and restart while a restart is owed
   ansible.builtin.include_tasks: config.yml
 

@@ -18,6 +18,8 @@
         services:
           postgres:
             image: "{{ keycloak_db_repository }}"
+            # the default 10 s can kill PostgreSQL during its shutdown checkpoint: crash recovery at the next start
+            stop_grace_period: 120s
             tag: "{{ keycloak_db_tag }}"
             digest: "{{ keycloak_db_digest }}"
             user: "{{ keycloak_db_uid | int }}:{{ keycloak_db_gid | int }}"

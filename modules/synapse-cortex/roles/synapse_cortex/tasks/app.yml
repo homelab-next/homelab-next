@@ -19,6 +19,8 @@
         services:
           app:
             image: "{{ synapse_cortex_repository }}"
+            # 10 s can kill the graph store while it still writes its memory-mapped database out
+            stop_grace_period: 120s
             tag: "{{ synapse_cortex_tag }}"
             digest: "{{ synapse_cortex_digest }}"
             user: "{{ synapse_cortex_uid | int }}:{{ synapse_cortex_gid | int }}"

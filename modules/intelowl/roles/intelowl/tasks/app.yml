@@ -18,6 +18,8 @@
         services:
           postgres:
             image: "{{ intelowl_db_repository }}"
+            # the default 10 s can kill PostgreSQL during its shutdown checkpoint: crash recovery at the next start
+            stop_grace_period: 120s
             tag: "{{ intelowl_db_tag }}"
             digest: "{{ intelowl_db_digest }}"
             user: "{{ intelowl_db_uid | int }}:{{ intelowl_db_gid | int }}"

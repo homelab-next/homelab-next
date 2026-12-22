@@ -276,3 +276,10 @@ HNX_IDP_ADMIN_USER=hnx-admin HNX_IDP_ADMIN_PASSWORD=<from the secret store> \
 - **Removal** exports first, takes both containers down and deletes the env_files and the
   server's key; the data root (with the export) stays for the operator. Every passkey is in the
   database: removing the data root ends every sign-in.
+
+## Time to stop
+
+`postgres` has 120 s to stop (`stop_grace_period`); the runtime's own 10 s can kill a service that is still writing
+out. A platform installed before this has containers that are still killed after 10 s, and the converge that
+recreates them (once) stops them with that old value. Before that one converge, on the guest, in `keycloak_dir`:
+`sudo docker compose stop --timeout 120`. The converge starts the services again.

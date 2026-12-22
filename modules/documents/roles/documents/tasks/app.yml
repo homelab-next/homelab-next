@@ -18,6 +18,9 @@
         services:
           broker:
             image: "{{ documents_broker_repository }}"
+            # the shutdown writes a snapshot of everything in memory; killed at 10 s, what changed since the last
+            # snapshot is gone
+            stop_grace_period: 60s
             tag: "{{ documents_broker_tag }}"
             digest: "{{ documents_broker_digest }}"
             user: "{{ documents_broker_uid | int }}:{{ documents_broker_gid | int }}"
