@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/0bf0aea1-4dd4-4325-b947-a61d165c6bdc
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # orchestration-mcp: the read-only orchestrator-status MCP server
 

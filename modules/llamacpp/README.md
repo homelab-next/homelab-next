@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/5bb3eba5-3d87-447e-ba6d-2a4f54d88858
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `llamacpp`: the inference provider on llama-server
 

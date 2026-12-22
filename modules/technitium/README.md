@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/bd6a7304-c775-4d6e-8293-92b115b603c4
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `technitium`: the dns provider
 

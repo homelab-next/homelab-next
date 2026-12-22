@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/07abfea9-63ad-4d29-afae-b26e16d728ba
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `lakekeeper`: the lake-catalog provider
 

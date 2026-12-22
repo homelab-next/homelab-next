@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/a3f9168d-6d13-464a-bdde-68af8d0c9399
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `stratus`: self-validation of the lab's own cloud detections
 

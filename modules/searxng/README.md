@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/d465f9aa-566e-42f0-9790-f6a5785ca464
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `searxng`: web search
 

@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/cd6e78c6-8073-4351-8302-727d77570079
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `openwebui`: the chat provider
 

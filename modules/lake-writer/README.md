@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/03d2c9be-0cfe-4c79-a77b-64e416bd5ea1
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `lake-writer`: the log pipeline's lake writer
 

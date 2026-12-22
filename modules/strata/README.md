@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/37b9bc6b-b332-4c4d-a950-558429066175
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `strata`: the inference provider on the Strata engine
 

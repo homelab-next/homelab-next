@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/88d7ccc4-7ae7-4a48-9cde-033d333fa7a5
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `openproject`: the projects provider
 

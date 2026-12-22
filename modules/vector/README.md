@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/f15382c6-4f18-4227-ab95-22a680dcd5d1
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `vector`: the log-pipeline provider
 

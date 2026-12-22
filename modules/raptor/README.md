@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/e80dcdd2-5b0a-495d-a6da-2b38ff119ef4
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `raptor`: self-assessment of the lab's own code and systems, on an isolated guest
 

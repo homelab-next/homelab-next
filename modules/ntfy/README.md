@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/7b657814-7af7-4740-a436-db83af63c938
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Module `ntfy`: the notify provider
 

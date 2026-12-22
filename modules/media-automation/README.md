@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/db6ea410-4024-405e-b95d-9f554a84ed1f
+
 # media-automation
 
 The media automation stack that ran beside the media server on the old media host, as **one module,
