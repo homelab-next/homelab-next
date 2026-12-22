@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import pwd
+import re
 import stat
 import sys
 from pathlib import Path
@@ -398,3 +399,34 @@ def test_the_timer_is_wired_to_the_textfile_dir_and_off_when_it_is_empty():
     d = yaml.safe_load((role / "defaults/main.yml").read_text())
     assert d["vector_textfile_dir"].startswith("/")
     assert "vector_textfile_dir" in (role / "tasks/validate.yml").read_text()
+
+
+def test_check_mode_shows_the_configuration_change_writes_nothing_and_reaches_the_end(tmp_path):
+    """--check wrote no candidate, so copying it failed every check run of the module."""
+    v = vector_vars(tmp_path)
+    first = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert first.returncode == 0, first.stdout + first.stderr
+    config = tmp_path / "data" / "config" / "vector.yaml"
+    before = config.read_bytes()
+    r = run_role(
+        tmp_path,
+        ROLE,
+        "main",
+        {**v, "vector_s3_region": "region-b"},
+        env={**SECRETS, "ANSIBLE_DIFF_ALWAYS": "1"},
+        check=True,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "failed=0" in r.stdout
+    assert re.search(r"^\+.*region-b", r.stdout, re.M), r.stdout  # the difference to the live file
+    assert re.search(r"^-.*region-a", r.stdout, re.M), r.stdout
+    assert config.read_bytes() == before
+    assert not config.with_name("vector.yaml.candidate").exists()
+    for secret in (KEY_ID, SIGNING, PEM_KEY):
+        assert secret not in r.stdout
+
+
+def test_check_mode_passes_where_nothing_is_installed_yet(tmp_path):
+    r = run_role(tmp_path, ROLE, "main", vector_vars(tmp_path), env=SECRETS, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (tmp_path / "data").exists()
