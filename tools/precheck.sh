@@ -33,6 +33,17 @@ set -uo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo" || exit 2
 PY=${PY:-python3}
+# Put the chosen interpreter's bin directory on PATH so invariant observables that invoke bare
+# `python3` resolve the same interpreter that has the repo's dev deps (pytest, ruff...). Without
+# this, a push through tools/install-prepush-hook.sh (PY=.venv/bin/python) leaves bare `python3`
+# pointing at /usr/bin/python3, so contract_coverage (Q-05/T-07) fails "pytest exit 1, no junit"
+# even though the target precheck succeeded manually with the venv activated. See LL-NEW in
+# lessons.yml.
+pydir=$(dirname "$(command -v "$PY" 2>/dev/null || echo "$PY")")
+case ":$PATH:" in
+  *":$pydir:"*) ;;
+  *) export PATH="$pydir:$PATH" ;;
+esac
 jobs=${PRECHECK_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 
 base=${BASE:-}
