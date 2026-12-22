@@ -6,6 +6,8 @@
 #   sshd       writes to sshd's configuration
 #   modules    kernel module loads and unloads (syscalls and the modprobe tools)
 #   time       clock changes (adjtimex, settimeofday, clock_settime) and the time zone
+#   persistence NOT in the default: writes to the cron tables and to /etc/systemd/system and
+#              /etc/systemd/user, keys cron and systemd_persistence (MITRE T1053.003, T1543.002)
 #   commands   NOT in the default: every program root executes in the login session of a non-root
 #              account (uid 1000 or above; sudo included, direct root logins not), with its
 #              arguments, key privileged_exec. Arguments can hold secrets, environment values of an
@@ -17,7 +19,7 @@
 #              the files in auditd_log_tamper_history_files, key log_tamper (MITRE T1070). A log
 #              emptied in place (a shell redirect, truncate(1)) is not seen. Each history file's
 #              folder must exist.
-# Every rule but those of `commands` and `log_tamper` carries the key hnx-<group>, so a search (ausearch -k) or a SIEM rule can find it; the
+# Every rule but those of `persistence`, `commands` and `log_tamper` carries the key hnx-<group>, so a search (ausearch -k) or a SIEM rule can find it; the
 # SIEM agent reads /var/log/audit/audit.log as an audit log source. The audit log rotates at
 # auditd_max_log_file MB, keeping auditd_num_logs files.
 auditd_rule_groups: [identity, privilege, sshd, modules, time]
