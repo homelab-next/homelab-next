@@ -293,6 +293,82 @@ def test_a_signing_key_file_with_an_unpinned_key_beside_the_pinned_one_is_refuse
     assert r.returncode != 0 and "not the pinned" in r.stdout and not ring.exists()
 
 
+def make_expired_key(tmp_path: Path, ring: Path) -> str:
+    """Puts an already expired key into the keyring file; returns its fingerprint."""
+    home = tmp_path / "gnupg-expired"
+    home.mkdir(mode=0o700)
+    # made in the past, valid for one day
+    gpg = ["gpg", "--batch", "--homedir", str(home), "--pinentry-mode", "loopback", "--faked-system-time", "20200101T000000!"]  # fmt: skip
+    subprocess.run([*gpg, "--passphrase", "", "--quick-gen-key", "Old key", "ed25519", "sign", "1d"],
+                   check=True, capture_output=True)  # fmt: skip
+    listing = subprocess.run([*gpg, "--with-colons", "--list-keys"], check=True,
+                             capture_output=True, text=True).stdout  # fmt: skip
+    fpr = next(x.split(":")[9] for x in listing.splitlines() if x.startswith("fpr:"))
+    ring.write_bytes(subprocess.run(["gpg", "--batch", "--homedir", str(home), "--armor", "--export", fpr],
+                                    check=True, capture_output=True).stdout)  # fmt: skip
+    subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "all"], capture_output=True)
+    return fpr
+
+
+def _closed(tmp_path, installed=True):
+    """The SIEM agent's key run on a guest with the right key on disk and a repository that is not
+    there: any download fails."""
+    v, ring, served = key_setup(tmp_path, SIEM_ROLE)
+    first = run_role(tmp_path, SIEM_ROLE, "signing_key", v)
+    assert first.returncode == 0, first.stdout + first.stderr
+    away = {**v, f"{SIEM_ROLE}_repository": f"file://{tmp_path}/no-repository"}
+    return {**away, "siem_agent_pinned_installed": installed}, v, ring, served
+
+
+@pytest.mark.requires_tool("gpg")
+def test_siem_agent_keeps_the_pinned_key_without_a_download(tmp_path):
+    closed, _, ring, served = _closed(tmp_path)
+    ring.chmod(0o600)
+    r = run_role(tmp_path, SIEM_ROLE, "signing_key", closed)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert ring.read_bytes() == served and ring.stat().st_mode & 0o777 == 0o644
+    again = run_role(tmp_path, SIEM_ROLE, "signing_key", closed)
+    assert re.search(r"localhost\s*:\s*ok=\d+\s+changed=0\s", again.stdout), again.stdout
+
+
+@pytest.mark.requires_tool("gpg")
+@pytest.mark.parametrize(
+    "case", ["missing", "other key", "appended", "expired", "new pin", "not installed"]
+)
+def test_siem_agent_fetches_when_the_installed_key_cannot_stay(tmp_path, case):
+    closed, served_from, ring, served = _closed(tmp_path, installed=case != "not installed")
+    pins_var, repo_var = f"{SIEM_ROLE}_key_fingerprints", f"{SIEM_ROLE}_repository"
+    if case == "missing":
+        ring.unlink()
+    elif case == "new pin":  # a rotation: a second pin the installed file does not hold
+        pins = [*closed[pins_var], "A" * 40]
+        closed = {**closed, pins_var: pins}
+    elif case == "expired":
+        closed[pins_var] = [make_expired_key(tmp_path, ring)]
+    elif case != "not installed":
+        other = tmp_path / "other.asc"
+        make_key(tmp_path, "other", other, armor=True)
+        ring.write_bytes(other.read_bytes() if case == "other key" else served + other.read_bytes())
+    away = run_role(tmp_path, SIEM_ROLE, "signing_key", closed)
+    assert away.returncode != 0 and "Fetch the signing key to a staging file" in away.stdout
+    if case == "expired":
+        return  # the fixture's repository serves the other (vendor) key, which this pin refuses
+    back = {**closed, repo_var: served_from[repo_var]}
+    r = run_role(tmp_path, SIEM_ROLE, "signing_key", back)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert ring.read_bytes() == served
+
+
+@pytest.mark.static
+def test_siem_agent_fetches_no_package_list_when_the_pinned_version_is_installed():
+    tasks = yaml.safe_load((ANSIBLE / "roles" / SIEM_ROLE / "tasks" / "main.yml").read_text())
+    by_name = {t["name"]: t for t in tasks}
+    install = by_name["Install the pinned agent (the first install enrolls it with the manager)"]
+    assert install["ansible.builtin.apt"]["update_cache"] == "{{ not siem_agent_pinned_installed }}"
+    fact = by_name["Note whether the pinned version is installed"]["ansible.builtin.set_fact"]
+    assert "'installed ' ~ siem_agent_pinned_version" in fact["siem_agent_pinned_installed"]
+
+
 @pytest.mark.static
 def test_the_pinned_fingerprints_are_the_vendor_keys():
     pins = {
