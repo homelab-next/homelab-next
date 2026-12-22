@@ -691,9 +691,12 @@ groups:
 {% endraw %}
       # the GPU watchdog (role gpu_watchdog, control gpu-watchdog): its textfile says whether it can page and when it last ran
       # A site may measure a watchdog from another machine and name the watched host in `node`: that name then is the alert's host.
+      # Those series are first folded per node (any measurer that says "cannot page"; the newest tick), since two measurers of one
+      # node would otherwise give one label set twice, which fails the rule and silences it for every host.
       - alert: GpuWatchdogCannotPage
         expr: >-
-          label_replace(label_replace(hnx_gpu_watchdog_can_page == 0, "instance", "$1", "node", "(.+)"), "host", "$1", "node", "(.+)")
+          hnx_gpu_watchdog_can_page{node=""} == 0
+          or label_replace(label_replace(min by (node) (hnx_gpu_watchdog_can_page{node!=""}) == 0, "instance", "$1", "node", "(.+)"), "host", "$1", "node", "(.+)")
         for: 15m
         labels:
           severity: critical
@@ -703,7 +706,8 @@ groups:
 {% endraw %}
       - alert: GpuWatchdogStale
         expr: >-
-          label_replace(label_replace(time() - hnx_gpu_watchdog_last_tick_timestamp_seconds > 600, "instance", "$1", "node", "(.+)"), "host", "$1", "node", "(.+)")
+          time() - hnx_gpu_watchdog_last_tick_timestamp_seconds{node=""} > 600
+          or label_replace(label_replace(time() - max by (node) (hnx_gpu_watchdog_last_tick_timestamp_seconds{node!=""}) > 600, "instance", "$1", "node", "(.+)"), "host", "$1", "node", "(.+)")
         labels:
           severity: warning
         annotations:

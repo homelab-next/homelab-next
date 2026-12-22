@@ -24,6 +24,7 @@ import pwd
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -848,8 +849,13 @@ def _record(tmp_path: Path, finished: str | None):
     return d
 
 
-def _forwarder(tmp_path: Path, d: Path):
-    return run_role(tmp_path, ROLE, "forwarder", {"prometheus_last_run_dir": str(d)})
+def _forwarder(tmp_path: Path, d: Path, retries: int = 1, delay: int = 1):
+    values = {
+        "prometheus_last_run_dir": str(d),
+        "prometheus_forwarder_read_retries": retries,
+        "prometheus_forwarder_read_delay": delay,
+    }
+    return run_role(tmp_path, ROLE, "forwarder", values)
 
 
 def _ago(seconds: int) -> str:
@@ -880,6 +886,28 @@ def test_a_forwarder_that_cannot_write_its_record_fails_health_visibly(tmp_path)
 def test_an_unfinished_or_malformed_record_fails_health(tmp_path, finished):
     r = _forwarder(tmp_path, _record(tmp_path, finished))
     assert r.returncode != 0 and "no fresh last-run record" in r.stdout
+
+
+def test_a_read_during_a_run_is_repeated_until_the_run_has_ended(tmp_path):
+    """The record of a run under way has no finish time: health reads again, no false red."""
+    d = _record(tmp_path, None)
+    record = d / "timer%3Aprometheus%2Falerts.json"
+    finished = {"job": "timer:prometheus/alerts", "finished_at": _ago(0), "running": False}
+
+    def finish():
+        # the first read has happened once the play is running; the writer replaces atomically
+        tmp = d / ".next"
+        tmp.write_text(json.dumps(finished))
+        tmp.replace(record)
+
+    timer = threading.Timer(5, finish)
+    timer.start()
+    try:
+        r = _forwarder(tmp_path, d, retries=30)
+    finally:
+        timer.cancel()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "FAILED - RETRYING" in r.stdout, "the run ended before the first read: nothing was shown"
 
 
 def test_a_stale_record_fails_health(tmp_path):
@@ -1902,6 +1930,26 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: b}
             exp_annotations: {summary: "b the GPU watchdog has not run for over 10 minutes (its timer, journalctl -u on its service): nothing is repairing this host's GPUs or inference units"}
+  - name: a watchdog measured from other machines is named by its node; two measurers of one node give one alert
+    interval: 1m
+    input_series:
+      - {series: 'hnx_gpu_watchdog_can_page{instance="seat1", host="seat1", node="n1"}', values: '0x45'}
+      - {series: 'hnx_gpu_watchdog_can_page{instance="seat2", host="seat2", node="n1"}', values: '0x45'}
+      - {series: 'hnx_gpu_watchdog_can_page{instance="seat1", host="seat1", node="n2"}', values: '1x45'}
+      - {series: 'hnx_gpu_watchdog_last_tick_timestamp_seconds{instance="seat1", host="seat1", node="n1"}', values: '0x45'}
+      - {series: 'hnx_gpu_watchdog_last_tick_timestamp_seconds{instance="seat1", host="seat1", node="n2"}', values: '0x45'}
+      - {series: 'hnx_gpu_watchdog_last_tick_timestamp_seconds{instance="seat2", host="seat2", node="n2"}', values: '0+60x45'}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: GpuWatchdogCannotPage
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: n1, host: n1, node: n1}
+            exp_annotations: {summary: "n1 the GPU watchdog cannot page (the notify server is unreachable, its token is missing or a page failed and none has got through): a GPU fault here would go unannounced; run its --check-notify and read the problems it names"}
+      - eval_time: 20m
+        alertname: GpuWatchdogStale
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: n1, host: n1, node: n1}
+            exp_annotations: {summary: "n1 the GPU watchdog has not run for over 10 minutes (its timer, journalctl -u on its service): nothing is repairing this host's GPUs or inference units"}
 """
 
 ON_TESTS = """\
