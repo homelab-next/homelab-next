@@ -22,4 +22,7 @@ IOSchedulingClass=idle
 # the scan's whole result to the vulnerability-intake receiver; the - prefix and the sender itself keep a sender problem from failing the scan
 ExecStartPost=-{{ trivy_intake_script }} --config {{ trivy_intake_config }} --state {{ trivy_state_dir }}
 {% endif %}
+# the scan script ends 0 so that the sender above still gets a partial scan; this line then fails the job when the scanner
+# did (last-run is not 0), after every file is written, so JobLastRunFailed sees it (LL-734)
+ExecStartPost=/usr/bin/grep -qx 0 {{ trivy_state_dir }}/last-run
 ExecStopPost=-/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ trivy_last_run_dir }} --group {{ trivy_last_run_group }} --job timer:trivy/scan --unit %n --calendar "{{ trivy_schedule }}" --delay 900

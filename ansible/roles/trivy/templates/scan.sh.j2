@@ -10,10 +10,11 @@
 #   outputs: the report and last-run (exit status) under the role's state directory
 #   installs_to: /usr/local/libexec/homelabnext/trivy-scan
 #   exit:
-#     "0": the run finished (the scanner's own status is in last-run)
+#     "0": the run finished and last-run holds the scanner's status (the service fails the job when that is not 0)
+#     "1": last-run could not be written
 # Managed by homelabnext (role trivy, control package-scan); local changes are overwritten.
 # One scheduled run: Trivy package scan. The exit status lands in last-run (its mtime is the run's time),
-# which the role's health hook reads beside the report.
+# which the role's health hook reads beside the report and the service checks after the sender (LL-734).
 set -u
 STATE={{ trivy_state_dir | quote }}
 mkdir -p "$STATE"
@@ -39,5 +40,6 @@ for engine in docker podman; do
 done
 [ -e "$STATE/images/failed" ] && rc=1
 {% endif %}
-echo "$rc" > "$STATE/last-run.tmp" && mv "$STATE/last-run.tmp" "$STATE/last-run"
+# a last-run that could not be written (a full disk) would leave yesterday's 0 for the service to read
+echo "$rc" > "$STATE/last-run.tmp" && mv "$STATE/last-run.tmp" "$STATE/last-run" || exit 1
 exit 0
