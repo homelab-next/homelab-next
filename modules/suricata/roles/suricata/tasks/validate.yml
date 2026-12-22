@@ -50,7 +50,7 @@
       - suricata_af_packet_buffer_bytes | int >= 1048576
       - suricata_capture_bpf_filter is string
       - suricata_capture_bpf_filter | length <= 2048
-      - suricata_capture_bpf_filter is match('^[A-Za-z0-9 .:/()!&|<>=-]*\Z')
+      - suricata_capture_bpf_filter is match('^[A-Za-z0-9 .:/()\[\]!&|<>=-]*\Z')
       - suricata_logrotate_max_size is match('^[1-9][0-9]{0,3}[MG]\Z')
       - suricata_logrotate_keep | int >= 1
       - suricata_rules_oncalendar is match('^[A-Za-z0-9 *:/,.-]{3,80}\Z')
