@@ -124,7 +124,7 @@ groups:
           severity: warning
         annotations:
 {% raw %}
-          summary: "{{ $labels.guest }} has had a reboot pending for over {% endraw %}{{ prometheus_alert_reboot_required_for }}{% raw %}: nothing has acted on it"
+          summary: "{{ $labels.guest }} has had a reboot pending for over {% endraw %}{{ prometheus_alert_reboot_required_for }}{% raw %}: nothing restarts it by itself, the operator decides when"
 {% endraw %}
   # Reliability families the old lab had (README "Reliability alerts"): a failed unit, a timer job that keeps
   # failing, an OOM kill and a filesystem that will fill. They read the host exporter's systemd collector

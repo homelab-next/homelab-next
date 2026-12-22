@@ -777,7 +777,7 @@ tests:
         alertname: HostRebootRequired
         exp_alerts:
           - exp_labels: {severity: warning, instance: a, guest: core-host}
-            exp_annotations: {summary: "core-host has had a reboot pending for over 24h: nothing has acted on it"}
+            exp_annotations: {summary: "core-host has had a reboot pending for over 24h: nothing restarts it by itself, the operator decides when"}
 """
 
 
