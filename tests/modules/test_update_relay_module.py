@@ -191,7 +191,9 @@ def test_private_loopback_link_local_and_cgnat_destinations_are_denied_before_an
     # Squid reads these two spellings as the whole address space: they must not be written
     assert _ip(0, 0, 0, 0, "/8") not in dst and not any(n.startswith("::ffff:") for n in dst)
     for name in ("alpha", "beta"):
-        deny = conf.index(f"http_access deny client-{name}-src client-{name}-dst update_relay_private_dst")
+        deny = conf.index(
+            f"http_access deny client-{name}-src client-{name}-dst update_relay_private_dst"
+        )
         assert deny < conf.index("http_access allow") and deny < conf.index("http_access deny all")
 
 
@@ -290,7 +292,9 @@ def test_the_url_limit_is_one_character_past_the_setting(tmp_path):
 
 
 @pytest.mark.requires_tool("ansible-playbook")
-@pytest.mark.parametrize("flag", ["yes", "false", 1, None], ids=["yes", "text false", "one", "null"])
+@pytest.mark.parametrize(
+    "flag", ["yes", "false", 1, None], ids=["yes", "text false", "one", "null"]
+)
 def test_the_switch_must_be_a_boolean(tmp_path, flag):
     out = _render(tmp_path, [{**PLAIN[1], "plain_http_only": flag}])
     assert out.returncode != 0 and not (tmp_path / "squid.conf").exists()
@@ -309,10 +313,15 @@ def test_no_name_is_looked_up_unless_it_is_on_the_asking_clients_list(tmp_path, 
     """A `dst` ACL resolves the name, and a lookup of a name the client chose carries data out: it may only be reached after that
     client's own address and name list have matched (Squid reads a line's ACLs left to right and stops at the first that fails)."""
     assert _render(tmp_path, clients).returncode == 0
-    rules = [ln.split()[2:] for ln in _lines((tmp_path / "squid.conf").read_text()) if ln.startswith("http_access")]
+    rules = [
+        ln.split()[2:]
+        for ln in _lines((tmp_path / "squid.conf").read_text())
+        if ln.startswith("http_access")
+    ]
     resolving = [r for r in rules if "update_relay_private_dst" in r]
     assert sorted(resolving) == sorted(
-        [f"client-{c['name']}-src", f"client-{c['name']}-dst", "update_relay_private_dst"] for c in clients
+        [f"client-{c['name']}-src", f"client-{c['name']}-dst", "update_relay_private_dst"]
+        for c in clients
     )
 
 

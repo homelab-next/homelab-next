@@ -325,7 +325,7 @@
       changed_when: true
       # as in suricata_enroll: wait for the socket of a sensor that is still starting
       register: suricata_reloaded
-      until: suricata_reloaded.rc == 0 or 'Unable to connect' not in suricata_reloaded.stderr
+      until: ansible_check_mode or (suricata_reloaded.rc == 0 or 'Unable to connect' not in suricata_reloaded.stderr)
       retries: "{{ hnx_sensor_socket_retries | default(12) }}"
       delay: "{{ hnx_sensor_socket_delay | default(5) }}"
       when:
