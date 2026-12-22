@@ -1436,24 +1436,24 @@ def test_a_posted_alert_that_ends_while_muted_is_posted_as_resolved(tmp_path, en
 @pytest.mark.parametrize(
     "bad",
     [
-        entry("*"),
-        entry(""),
-        entry(".*"),
-        entry("host-.*"),
-        entry("host-a.example|host-b.example"),
-        entry(until=3600 * 24),  # too far ahead
-        entry(since=1800, until=3000),  # starts in the future
-        entry(since=100, until=3700),  # ends over an hour from now
-        {k: v for k, v in entry().items() if k != "until"},
-        {**entry(), "until": "never"},
-        entry(reason=""),
-        entry(who=" "),
+        lambda: entry("*"),
+        lambda: entry(""),
+        lambda: entry(".*"),
+        lambda: entry("host-.*"),
+        lambda: entry("host-a.example|host-b.example"),
+        lambda: entry(until=3600 * 24),  # too far ahead
+        lambda: entry(since=1800, until=3000),  # starts in the future
+        lambda: entry(since=100, until=3700),  # ends over an hour from now
+        lambda: {k: v for k, v in entry().items() if k != "until"},
+        lambda: {**entry(), "until": "never"},
+        lambda: entry(reason=""),
+        lambda: entry(who=" "),
     ],
 )
 def test_a_refused_entry_mutes_nothing_not_even_beside_a_good_one(tmp_path, env, servers, bad):
     metrics, notify = servers(alerts=[on_host("TargetDown"), watchdog()]), servers()
     script = env(metrics, notify, prometheus_heartbeat_topic="beat")
-    write_mutes(tmp_path, entry(), bad)
+    write_mutes(tmp_path, entry(), bad())  # built now: its times are relative to the run
     r = run(script)
     assert r.returncode == 2 and "NOTHING is muted" in r.stderr
     (post,) = loud(notify)
