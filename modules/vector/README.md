@@ -47,6 +47,14 @@ live only in the private overlay.
      the complete import closure, standard library only, and that a layout built from the copies
      labels a corpus exactly as the core does. The rule on the guest is the library's bytes, not a
      port of it.
+   - First of all, the sidecar takes the values of a rollout task's `environment:` out of every
+     string of the event (`become_env.py`), because sudo's log line and the audit watch hold them:
+     `NAME=[hidden]` after the `BECOME-SUCCESS-` marker, a hex run with the marker whole, and the
+     `(command continued)` lines of such a sudo process (known for 10 minutes; a restart forgets
+     it). Other continued lines lose only the values of secret-looking names. An event that cannot
+     be cleaned is withheld: a row with no text of it, counted as `hide_failed`. Row ids are made
+     from the cleaned event. The raw syslog relayed to the manager and Vector's own buffers are
+     not cleaned.
    - The labelled event is archived whole (`raw_archive`) and remapped to its OCSF classes.
 4. **Stage** (Vector). Each row goes to `s3://<bucket>/<prefix><table>/dt=YYYY-MM-DD/hour=HH/<id>.ndjson.gz`
    (gzipped newline-delimited JSON), batched at 32 MiB or 60 s, through a disk buffer that blocks its
