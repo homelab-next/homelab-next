@@ -316,11 +316,11 @@ def test_kanban_empty_declared_column_is_drawn(tmp_path):
     root = tmp_path / "r"
     _write(root)
     _cards(root, [{"title": "x", "column": "todo", "date": _ago(1)}],
-           columns=[{"id": "rfi", "title": "Open RFIs", "subtitle": "generated elsewhere"},
+           columns=[{"id": "progress", "title": "In Progress", "subtitle": "generated elsewhere"},
                     {"id": "blocked", "title": "Blocked"}, {"id": "todo", "title": "To Do"},
                     {"id": "done"}])  # fmt: skip
     html = _get(_site(root), "/kanban")
-    assert '<section class="kcol c-rfi">' in html and "generated elsewhere" in html
+    assert '<section class="kcol c-progress">' in html and "generated elsewhere" in html
     assert '<section class="kcol c-blocked">' in html
     assert 'class="muted">none</p>' in _section(html, "blocked")
 
