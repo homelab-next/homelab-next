@@ -111,9 +111,9 @@ finding. A line that is not JSON keeps its raw row on either route.
 | `compliance_finding` | 2003 | the manager's configuration assessment |
 | `file_activity` | 1001 | file integrity events |
 | `process_activity` | 1007 | audit and Sysmon process events |
-| `network_activity` | 4001 | router CEF records with a source and a destination; sensor flows |
+| `network_activity` | 4001 | Zeek `conn.log` records, through the SIEM or the sensor stream (one record is one row, as for `dns.log` below): the source is the side that opened the connection, `bytes_out` what it sent, `direction_id` 1 in, 2 out, 3 between two local networks, `status_id` 1 established, 2 refused or unanswered, `message` the service, state and duration; router CEF records with a source and a destination; sensor flows |
 | `dns_activity` | 4003 | Zeek `dns.log` records: through the SIEM (the sensor's agent ships the log; the record is the event's `full_log`, whichever decoder the manager chose) or the sensor stream. One record is one row: its time is Zeek's `ts` and its uid a digest of the record alone, so the archive and alert copies of a record are the same row. Query, type, `rcode_id` (NXDOMAIN is 3), answers (64 at most, each cut to 253 characters), client (`src_endpoint`), resolver (`dst_endpoint`), Zeek's `uid` (`connection_uid`); `activity_id` 6 with a response, 1 without |
-| `http_activity` | 4002 | sensor HTTP records; the edge's access log (Caddy JSON via the host's SIEM agent: client, site, method, URI, status, bytes) |
+| `http_activity` | 4002 | Zeek `http.log` records, through the SIEM or the sensor stream; sensor HTTP records; the edge's access log (Caddy JSON via the host's SIEM agent: client, site, method, URI, status, bytes) |
 | `raw_archive` | none | every event, labelled, whole (`route`, `location`, `decoder_name`, `agent_*`, `rule_id`, `full_log`, `raw`) |
 
 The first five (authentication, detection_finding, dns_activity, network_activity,

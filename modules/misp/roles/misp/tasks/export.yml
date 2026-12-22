@@ -84,7 +84,7 @@
       ansible.builtin.copy:
         dest: "{{ misp_data_root }}/export/.new/manifest.json"
         content: >-
-          {{ {'format': 'misp-export-1', 'version': misp_core_tag[1:], 'excluded_tables': ['audit_logs'],
+          {{ {'format': 'misp-export-1', 'version': misp_core_version_tag[1:], 'excluded_tables': ['audit_logs'],
               'tables': misp_tables.stdout | trim | int, 'counts': misp_counts,
               'dump': {'file': 'dump.sql.zst', 'size': misp_export_dump.stat.size, 'sha256': misp_export_dump.stat.checksum}}
              | to_nice_json(sort_keys=true) }}

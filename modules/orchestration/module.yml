@@ -115,7 +115,7 @@ data:
     retention: {keep: forever}
 lifecycle:
   install: {playbook: playbooks/install.yml}
-  upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned binary bump (a new sha256): the role's upgrade hook validates and records it, the store is exported, then it converges; a store whose schema must change is migrated behind a backup with -e orchestration_migrate=true"}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned binary bump: validated and recorded, the store exported, then converged; every run asks the new binary first, and a store needing a migration is refused before the switch unless -e orchestration_migrate=true (stop, migrate behind a backup, start)"}
   remove:
     playbook: playbooks/remove.yml
     export_first: true

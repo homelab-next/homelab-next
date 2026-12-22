@@ -20,12 +20,26 @@
       ansible.builtin.assert:
         that:
           - orchestration_target_binary_sha256 is match('^[0-9a-f]{64}\Z')
-          - orchestration_target_binary_sha256 != orchestration_binary_sha256
+          - orchestration_target_binary_sha256 != orchestration_binary_sha256 or orchestration_migrate | bool
           - orchestration_target_stat.stat.exists
           - orchestration_target_stat.stat.checksum == orchestration_target_binary_sha256
         fail_msg: >-
-          orchestration: the target must be 64 hex that differs from the pin, and
+          orchestration: the target must be 64 hex that differs from the pin (the same one is allowed only with
+          orchestration_migrate=true and a migration really pending), and
           {{ orchestration_binary }} (set to the new binary for this run) must hash to it
+    # a site that moved its pin first names the new binary already: the same sha is a bump only to migrate,
+    # and only when the binary on the host really cannot open the database as it is (a failed question is a refusal)
+    - name: Ask whether the pinned binary needs a migration (the target is the pin)
+      ansible.builtin.include_tasks: migration_gate.yml
+      when: orchestration_target_binary_sha256 == orchestration_binary_sha256
+    - name: Refuse a target that is the pin when nothing is pending
+      ansible.builtin.assert:
+        that: ansible_check_mode or orchestration_migration_pending | length > 0
+        fail_msg: >-
+          orchestration: the target is the pin and the database needs no migration (or the binary is not on
+          the host yet, so it could not be asked): there is nothing to upgrade; run the role's main play
+          to deploy the pinned binary
+      when: orchestration_target_binary_sha256 == orchestration_binary_sha256
     - name: Record the pending bump
       ansible.builtin.copy:
         dest: "{{ orchestration_install_dir }}/pending-upgrade.json"

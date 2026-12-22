@@ -7,6 +7,11 @@ freshrss_container_import: /hnx-import
 freshrss_repository: "{{ freshrss_image.split('@')[0].rsplit(':', 1)[0] }}"
 freshrss_tag: "{{ freshrss_image.split('@')[0].rsplit(':', 1)[1] | default('') }}"
 freshrss_digest: "{{ freshrss_image.split('@')[1] | default('') }}"
+# the lab's own image carries the PHP version after the application's: <version>-php<php version>
+freshrss_version: "{{ freshrss_tag.split('-php')[0] }}"
+freshrss_derived_tag_pattern: '^[0-9]+\.[0-9]+\.[0-9]+-php[0-9]+\.[0-9]+\.[0-9]+\Z'
+freshrss_upstream_repository: docker.io/freshrss/freshrss
+freshrss_php_pattern: '^PHP [0-9]+\.[0-9]+\.[0-9]+'
 freshrss_pinned_ref_pattern: '^[^@:]+(/[^@:]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}\Z'
 # the application's own version tag: the pin carries the version, and an upgrade never goes back
 freshrss_version_tag_pattern: '^[0-9]+\.[0-9]+\.[0-9]+\Z'

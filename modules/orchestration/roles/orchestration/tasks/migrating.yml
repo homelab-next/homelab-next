@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: Apache-2.0
+# The run when the incoming binary needs a migration and orchestration_migrate is true. The link, the unit,
+# the dispatcher and the agent units are written only after the migration. The configuration has to be
+# written before it (the incoming binary checks it, and migrates with it), and the old controller may
+# refuse the new one, so the configuration directory is copied first and put back if anything fails
+# before the database is migrated (recover.yml). An interrupted run leaves the copy, and the next run
+# keeps it rather than copying a half-written directory over it.
+- name: Look for the configuration, and for a copy an unfinished run left
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: orchestration_migrating_stats
+  loop:
+    - "{{ orchestration_config_dir }}"
+    - "{{ orchestration_pre_migration_dir }}"
+
+- name: Note that nothing has been migrated yet
+  ansible.builtin.set_fact:
+    orchestration_stage: configure
+
+- name: Configure, migrate, and bring the new release up
+  block:
+    - name: Keep an owner-only copy of the configuration the running controller has
+      when: orchestration_migrating_stats.results[0].stat.exists and not orchestration_migrating_stats.results[1].stat.exists
+      block:
+        - name: Clear a partial copy
+          ansible.builtin.file:
+            path: "{{ orchestration_pre_migration_dir }}.partial"
+            state: absent
+        - name: Copy the configuration directory
+          ansible.builtin.command:
+            argv: [cp, -a, "{{ orchestration_config_dir }}", "{{ orchestration_pre_migration_dir }}.partial"]
+          changed_when: true
+        - name: Make the copy its owner's alone
+          ansible.builtin.file:
+            path: "{{ orchestration_pre_migration_dir }}.partial"
+            state: directory
+            owner: "{{ orchestration_owner }}"
+            group: "{{ orchestration_owner_group }}"
+            mode: "0700"
+        - name: Give the finished copy its name
+          ansible.builtin.command:
+            argv: [mv, "{{ orchestration_pre_migration_dir }}.partial", "{{ orchestration_pre_migration_dir }}"]
+          changed_when: true
+
+    - name: Render the configuration, the token digests, the profiles and the homes
+      ansible.builtin.include_tasks: config.yml
+
+    - name: Have the incoming controller check what was rendered
+      ansible.builtin.include_tasks: check.yml
+
+    - name: Stop the controller, migrate behind a backup and switch to the new release
+      ansible.builtin.include_tasks: migrate.yml
+
+    - name: Install the dispatcher and the module job units' table, directories, logs and polkit rules
+      ansible.builtin.include_tasks: dispatch.yml
+
+    - name: Create the agent users, seal their gateway keys and render their units
+      ansible.builtin.include_tasks: agents.yml
+      when: orchestration_runner_kind == 'profile'
+
+    - name: Write the unit and start the controller on the new release
+      ansible.builtin.include_tasks: units.yml
+  rescue:
+    - name: Put back what can be, and fail with what is true now
+      ansible.builtin.include_tasks: recover.yml

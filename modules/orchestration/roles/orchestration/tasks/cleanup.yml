@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# The last thing a run does, so only once the unit is up on the new release (units.yml waited for
+# /healthz): releases past orchestration_keep_releases are removed, only directories named as a release,
+# never the incoming one and never the one current named when the run started.
+- name: Find the releases
+  ansible.builtin.find:
+    paths: "{{ orchestration_install_dir }}/releases"
+    file_type: directory
+    recurse: false
+  register: orchestration_releases
+
+- name: Remove the releases past the ones kept (never the current one, never the one that was current)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  # the release that was current counts as one of the kept ones, whatever its age
+  loop: >-
+    {{ (others | rejectattr('path', 'equalto', was_current) | sort(attribute='mtime', reverse=true) | list)[
+         [orchestration_keep_releases | int - (others | selectattr('path', 'equalto', was_current) | list | length), 0] | max:] }}
+  vars:
+    was_current: "{{ orchestration_install_dir }}/releases/{{ orchestration_previous_release | default('') | basename }}"
+    others: >-
+      {{ orchestration_releases.files
+         | rejectattr('path', 'equalto', orchestration_release_dir)
+         | rejectattr('islnk')
+         | selectattr('path', 'match', '^' ~ (orchestration_install_dir ~ '/releases/') | regex_escape ~ '[0-9a-f]{16}\Z')
+         | list }}
+  loop_control:
+    label: "{{ item.path | basename }}"

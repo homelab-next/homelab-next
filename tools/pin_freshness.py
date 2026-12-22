@@ -572,7 +572,8 @@ NOTES: dict[str, str] = {
         "an image (modules/freshrss): bump the tag and its digest together, with product.version in "
         "modules/freshrss/module.yml and the lab registry's version; the same or a newer version only "
         "(the application migrates its database forward on first start and cannot go back; the role "
-        "refuses an older target), so export every account first (the upgrade playbook does)"
+        "refuses an older target), so export every account first (the upgrade playbook does); move "
+        "modules/freshrss/image/Dockerfile's FROM with it (and rebuild the lab's own image where one is used)"
     ),
     "role:research/research_image": (
         "an image (modules/research): bump the tag and its digest together, with product.version in "
@@ -584,7 +585,8 @@ NOTES: dict[str, str] = {
         "an image (modules/misp): bump the tag and its digest together with role:misp/misp_modules_image, "
         "with product.version in modules/misp/module.yml and the lab registry's version; the same or a "
         "newer version only (the application migrates its schema forward on first start and cannot go "
-        "back; the role refuses an older target), so export the database first (the upgrade playbook does)"
+        "back; the role refuses an older target), so export the database first (the upgrade playbook does); "
+        "move modules/misp/image/Dockerfile's FROM with it (and rebuild the lab's own image where one is used)"
     ),
     "role:misp/misp_modules_image": (
         "an image (modules/misp): bump the tag and its digest together with role:misp/misp_core_image; "

@@ -12,18 +12,35 @@
 - name: Install the pinned binary
   ansible.builtin.include_tasks: binary.yml
 
-- name: Render the configuration, the token digests, the profiles and the homes
-  ansible.builtin.include_tasks: config.yml
+# no migration pending (check mode writes nothing, so it takes this path too)
+- name: Configure the controller and move it onto what changed
+  when: orchestration_migration_pending | length == 0 or ansible_check_mode
+  block:
+    # this path rewrites the configuration, so a copy an interrupted migration left is stale from here on
+    - name: Remove a configuration copy an unfinished migration left
+      ansible.builtin.file:
+        path: "{{ orchestration_pre_migration_dir }}"
+        state: absent
 
-- name: Install the dispatcher and the module job units' table, directories, logs and polkit rules
-  ansible.builtin.include_tasks: dispatch.yml
+    - name: Render the configuration, the token digests, the profiles and the homes
+      ansible.builtin.include_tasks: config.yml
 
-- name: Create the agent users, seal their gateway keys and render their units (the runner chosen per profile)
-  ansible.builtin.include_tasks: agents.yml
-  when: orchestration_runner_kind == 'profile'
+    - name: Install the dispatcher and the module job units' table, directories, logs and polkit rules
+      ansible.builtin.include_tasks: dispatch.yml
 
-- name: Have the controller check what was rendered
-  ansible.builtin.include_tasks: check.yml
+    - name: Create the agent users, seal their gateway keys and render their units (the runner chosen per profile)
+      ansible.builtin.include_tasks: agents.yml
+      when: orchestration_runner_kind == 'profile'
 
-- name: Write the unit and move the running controller onto what changed
-  ansible.builtin.include_tasks: units.yml
+    - name: Have the controller check what was rendered
+      ansible.builtin.include_tasks: check.yml
+
+    - name: Write the unit and move the running controller onto what changed
+      ansible.builtin.include_tasks: units.yml
+
+- name: Migrate the store on the way to the new release
+  ansible.builtin.include_tasks: migrating.yml
+  when: orchestration_migration_pending | length > 0 and not ansible_check_mode
+
+- name: Remove the releases past the ones kept
+  ansible.builtin.include_tasks: cleanup.yml

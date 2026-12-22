@@ -7,7 +7,9 @@
       - misp_modules_image is match(misp_pinned_ref_pattern)
       - misp_db_image is match(misp_pinned_ref_pattern)
       - misp_redis_image is match(misp_pinned_ref_pattern)
-      - misp_core_tag is match(misp_v_version_pattern)
+      - misp_core_tag is match(misp_core_derived_tag_pattern if misp_core_repository in misp_core_build_repositories else misp_v_version_pattern)
+      - misp_core_build_repositories is sequence and misp_core_build_repositories is not string and misp_core_build_repositories is not mapping
+      - misp_core_image_archive == '' and misp_core_image_archive_sha256 == '' or (misp_core_image_archive is match(misp_path_pattern) and misp_core_image_archive_sha256 is match('^[0-9a-f]{64}\Z'))
       - misp_modules_tag is match(misp_v_version_pattern)
       - misp_db_tag is match(misp_version_pattern)
       - misp_redis_tag is match(misp_version_pattern)
