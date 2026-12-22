@@ -72,3 +72,47 @@ def test_settings_are_checked_and_a_credential_must_be_a_reference(monkeypatch):
     monkeypatch.delenv("HNX_ENDPOINT_CASE_MANAGEMENT", raising=False)
     with pytest.raises(ValueError, match="no endpoint"):
         cases.make(credential="secret:x/y")
+
+
+DETAILS = {"time": "2026-01-01T00:00:00Z", "host": "app-01", "user": "svc", "rule": "40101",
+           "level": "12", "detection": "det:x", "reference": "siem:2026-01-01:1.2"}  # fmt: skip
+
+
+def test_an_annotated_alert_says_when_where_who_and_which_record(store):
+    a = store.create_alert("s", "Login", "high", dedup_key="k")
+    store.annotate(a.id, DETAILS)
+    doc = store._raw_alert(a.id)
+    assert doc["alert_source_event_time"] == "2026-01-01T00:00:00"
+    assert doc["alert_context"]["hnx_host"] == "app-01"
+    assert doc["alert_context"]["hnx_event_ref"] == "siem:2026-01-01:1.2"
+    assert doc["alert_context"]["hnx_count"] == 1
+    assert doc["alert_description"] == (
+        "2026-01-01T00:00:00Z, host app-01, user svc, rule 40101, level 12, ref siem:2026-01-01:1.2: Login"
+    )
+
+
+def test_a_repeat_keeps_the_first_events_details_and_moves_the_last_time(store):
+    a = store.create_alert("s", "Login", "high", dedup_key="k")
+    store.annotate(a.id, DETAILS)
+    store.create_alert("s", "Login", "high", dedup_key="k")
+    store.annotate(a.id, {**DETAILS, "time": "2026-01-02T00:00:00Z", "reference": "siem:later"})
+    doc = store._raw_alert(a.id)
+    assert doc["alert_context"]["hnx_event_ref"] == "siem:2026-01-01:1.2"
+    assert doc["alert_context"]["hnx_last_seen"] == "2026-01-02T00:00:00Z"
+    assert "2 events, last 2026-01-02T00:00:00Z" in doc["alert_description"]
+
+
+def test_an_alert_that_repeated_before_it_had_details_gets_no_first_time(store):
+    a = store.create_alert("s", "Login", "high", dedup_key="k")
+    store.create_alert("s", "Login", "high", dedup_key="k")
+    store.annotate(a.id, DETAILS)
+    doc = store._raw_alert(a.id)
+    assert "hnx_first_seen" not in doc["alert_context"]
+    assert "alert_source_event_time" not in doc
+
+
+def test_an_older_event_arriving_late_does_not_move_the_last_time_back(store):
+    a = store.create_alert("s", "Login", "high", dedup_key="k")
+    store.annotate(a.id, {**DETAILS, "time": "2026-01-02T00:00:00Z"})
+    store.annotate(a.id, DETAILS)
+    assert store._raw_alert(a.id)["alert_context"]["hnx_last_seen"] == "2026-01-02T00:00:00Z"

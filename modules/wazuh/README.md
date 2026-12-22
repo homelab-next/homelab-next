@@ -72,6 +72,9 @@ one else to this port.
 
 ### The alert webhook
 
+Since schema 1.4 the event also carries `data.origin`: the rule number, its level and, for a Windows event, the account, so that a
+person can find the record again. It never holds a command line or log text, and routing and dedup never read it.
+
 **Target: the alert-intake module** (`POST /v1/alerts` on its port, 8480 by default; its README is the
 other half of this contract). Set `wazuh_alert_forward_url` to the intake's **edge URL**,
 `https://<intake public hostname>/v1/alerts` (the overlay's value; the role refuses a plain `http://` URL,
@@ -114,7 +117,7 @@ Authorization: <the whole value of the forwarder-auth secret>
   "time": "2026-11-22T10:00:00Z",
   "severity": "high",                                  (info | low | medium | high | critical)
   "datacontenttype": "application/json",
-  "dataschema": "https://schemas.example.internal/homelabnext/events/alert.created/1.3",
+  "dataschema": "https://schemas.example.internal/homelabnext/events/alert.created/1.4",
   "tlp": "red",                                        (the source's declaration, wazuh_alert_tlp; never taken from the event)
   "data": {
     "alert_id": "1700000000.123456",                   (the manager's alert id)
