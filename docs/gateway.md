@@ -286,6 +286,11 @@ usage record apply, and the usage record is a `chat` call under the caller's key
   server-side tools and other block types are refused with 400 `unsupported_parameter`. `metadata`,
   `top_k`, `thinking`, `cache_control` and `service_tier` are ignored. A tool's `input_schema` is exempt
   from the URL-part scan as a chat tool's `parameters` are.
+  A message of role `system` in the middle of the conversation (some clients send one for a model
+  they do not know) is passed on as a `system` message at the same place, text blocks only. The
+  backend's chat template must allow that; one that takes a system message only at the start answers
+  4xx, and such a client has to be told not to send it. On an `anthropic` deployment its text joins
+  the top-level `system`.
 - **Reply.** A `message` with `content` blocks (`text`, `tool_use`), `stop_reason` (`stop` is
   `end_turn`, `length` `max_tokens`, `tool_calls` `tool_use`, `content_filter` `refusal`) and `usage`
   (`input_tokens`, `output_tokens`, `cache_read_input_tokens` when reported; estimated from the request's

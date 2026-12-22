@@ -175,6 +175,9 @@ func messagesToChat(data []byte) ([]byte, *apiError) {
 		}
 		msgs = append(msgs, conv...)
 	}
+	if len(msgs) == 0 {
+		return nil, msgsBad("messages hold no content")
+	}
 	out["messages"] = msgs
 	if req.Temperature != nil {
 		out["temperature"] = *req.Temperature
@@ -260,10 +263,19 @@ func msgsText(raw json.RawMessage, what string) (string, *apiError) {
 
 // msgsConvert turns one Messages turn into the OpenAI messages it stands for: a user turn's
 // tool_result blocks become tool messages (before its text), an assistant turn's tool_use blocks
-// become tool_calls.
+// become tool_calls. A system turn in the middle of the conversation (some clients send one) stays
+// a system message where it is.
 func msgsConvert(m msgsMessage) ([]map[string]any, *apiError) {
-	if m.Role != "user" && m.Role != "assistant" {
-		return nil, msgsBad("message role must be user or assistant")
+	switch m.Role {
+	case "system":
+		text, err := msgsText(m.Content, "system message content")
+		if err != nil || text == "" {
+			return nil, err
+		}
+		return []map[string]any{{"role": "system", "content": text}}, nil
+	case "user", "assistant":
+	default:
+		return nil, msgsBad("message role must be user, assistant or system")
 	}
 	var blocks []msgsBlock
 	var s string
