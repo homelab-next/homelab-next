@@ -79,3 +79,17 @@ def test_the_status_hub_schedules_its_state_through_the_same_timer_when_the_lab_
     kinds = {f["kind"] for f in task["vars"]["compose_app_export_files"]}
     assert kinds == {"sqlite", "tree"}
     assert task["vars"]["compose_app_export_dir"] == "{{ status_hub_export_dir }}"
+
+
+@pytest.mark.static
+def test_the_object_store_job_reads_only_its_own_snapshot_never_the_live_database():
+    """The metadata database is large and live: the job archives the server's newest snapshot alone."""
+    (job,) = [
+        f
+        for app_yml in ROOT.glob("modules/*/roles/*/tasks/app.yml")
+        if "compose_app_export_files" in app_yml.read_text()
+        for f in _spec_files(app_yml)
+        if f["name"] == "object-store-meta"
+    ]
+    assert job["path"].endswith("/meta/snapshots") and job["newest"] is True
+    assert job["pre_exec"]["argv"][-2:] == ["meta", "snapshot"]

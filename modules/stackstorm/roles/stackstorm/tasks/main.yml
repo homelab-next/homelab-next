@@ -55,6 +55,7 @@
     compose_app_dir: "{{ stackstorm_app.compose_app_dir }}"
     compose_app_data_dir: "{{ stackstorm_app.compose_app_data_dir }}"
     compose_app_export_dir: "{{ stackstorm_app.compose_app_export_dir }}"
+    compose_app_export_files: "{{ stackstorm_app.compose_app_export_files }}"
     compose_app_owner: "{{ stackstorm_app.compose_app_owner }}"
     compose_app_group: "{{ stackstorm_app.compose_app_group }}"
     compose_app_start: "{{ stackstorm_app.compose_app_start }}"
