@@ -1,0 +1,4 @@
+---
+group: Security
+---
+The secrets in a task's `environment:` no longer reach the logs of the target. Ansible's own sudo plugin puts those values, secrets included, on the command line, which sudo writes to the journal and auditd to `audit.log`; `no_log` does not cover that. The new become plugin `hnx_sudo` (`ansible/plugins/become/`) hands them to sudo as its environment instead, and both `ansible.cfg` files use it. Names that sudo sets or removes itself (`PATH`, `LD_*`, `PYTHONPATH`) stay on that line. **Upgrade:** a private overlay adds `become_plugins = hnx/ansible/plugins/become` under `[defaults]` and `become_method = hnx_sudo` under `[privilege_escalation]`; change the passwords and tokens your roles passed this way before, and look for them in shipped logs (`NAME=` in plain text, and in hex in audit records).
