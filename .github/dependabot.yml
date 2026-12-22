@@ -202,11 +202,13 @@ updates:
     commit-message:
       prefix: "deps"
 
-  # The application images the lab rebuilds with a newer PHP (modules/{misp,freshrss}/image): FROM is
-  # the role's own pin, and a test fails a bump of one without the other, so finish it by hand.
+  # The application images the lab rebuilds with a newer PHP (modules/{misp,freshrss}/image) or Chromium
+  # (modules/media-automation/image): FROM is the role's own pin, and a test fails a bump of one without
+  # the other, so finish it by hand.
   - package-ecosystem: docker
     directories:
       - "/modules/freshrss/image"
+      - "/modules/media-automation/image"
       - "/modules/misp/image"
     schedule:
       interval: weekly

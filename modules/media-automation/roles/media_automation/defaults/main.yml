@@ -13,6 +13,14 @@ media_automation_nzbget_image: ghcr.io/linuxserver/nzbget:v26.3-ls270@sha256:ade
 media_automation_prowlarr_image: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls166@sha256:04be30163fbaf48d6aeee7b5893c9f6614ffbad6d853971df0d6dcdf01c7f104
 # repository:tag@sha256:<digest> of the flaresolverr image.
 media_automation_flaresolverr_image: ghcr.io/flaresolverr/flaresolverr:v3.5.2@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767
+# The lab's own image with a newer Chromium (modules/media-automation/image/Dockerfile; README, "Own
+# image with a newer Chromium") is pinned in media_automation_flaresolverr_image as
+# <repository>:<version>-chromium<chromium version>@sha256:<digest>, the repository one of these. It is
+# on no registry: media_automation_flaresolverr_image_archive names a `docker save` of it on the guest
+# and media_automation_flaresolverr_image_archive_sha256 that file's sha256 (both, or neither).
+media_automation_flaresolverr_build_repositories: [localhost/hnx-flaresolverr]
+media_automation_flaresolverr_image_archive: ""
+media_automation_flaresolverr_image_archive_sha256: ""
 # repository:tag@sha256:<digest> of the sonarr image.
 media_automation_sonarr_image: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls329@sha256:44b06045a98bc1f237b9ffefc4b28dab64cb29305e4a2a94875ae93b5224e4cc
 # repository:tag@sha256:<digest> of the radarr image.

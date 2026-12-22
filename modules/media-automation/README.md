@@ -25,6 +25,44 @@ Seerr's first-run setup makes whoever signs in first its administrator, so the e
 front and lets in only the groups of `roles`) and is public only where the overlay grants
 `public_routes` for it; without the grant it is internal. Every interface has its own login (the migration carries the old accounts).
 
+## Own image with a newer Chromium
+
+The newest FlareSolverr release (v3.5.2) holds a Chromium older than the fixes for CVE-2026-87491 and
+CVE-2026-125350. `image/Dockerfile` builds the same upstream image (same reference and digest) with only
+Debian's `chromium` packages upgraded to one exact version, and moves the new driver to where the
+application reads it. Using it is optional: with the upstream pin the role works as before.
+
+**Build** (a checkout of this repository, on a machine with the network and the containerd image store):
+
+```bash
+t=localhost/hnx-flaresolverr:v3.5.2-chromium156.0.8078.159
+docker build --provenance=false --sbom=false -t $t modules/media-automation/image
+docker run --rm --network none --entrypoint chromium $t --version
+docker image inspect --format '{{.Id}}' $t      # sha256:<digest>, the pin
+docker save -o hnx-flaresolverr.tar $t
+sha256sum hnx-flaresolverr.tar
+```
+
+The build stops if a Chromium package, the browser or the driver ends up older than wanted, or if any
+other package changes (a Chromium that needs a new dependency stops there too: decide then). The Debian
+security archive keeps only its newest version: when `ARG CHROMIUM_VERSION` is gone from it, set the
+version it then holds and use it in the tag. A rebuild need not give the same digest; the pin is the one
+you built and saved.
+
+**Pin** (copy the archive to the guest first), then converge with `install.yml`:
+
+```yaml
+media_automation_flaresolverr_image: localhost/hnx-flaresolverr:v3.5.2-chromium156.0.8078.159@sha256:<digest>
+media_automation_flaresolverr_image_archive: /var/lib/hnx-images/hnx-flaresolverr.tar
+media_automation_flaresolverr_image_archive_sha256: <sha256>
+```
+
+The role takes the `<version>-chromium<version>` tag only from
+`media_automation_flaresolverr_build_repositories`, and loads the archive only when the daemon lacks the
+pinned digest. The `upgrade` hook does not move between the upstream repository and this one: change the
+variables and converge. **Go back:** pin the upstream reference again and converge; that brings the old
+Chromium's holes back with it.
+
 ## The VPN is the only way out for the download clients
 
 `qbittorrent` and `nzbget` have `network_mode: service:gluetun` (compose_app now accepts exactly that
