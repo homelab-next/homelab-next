@@ -142,7 +142,7 @@ argument_specs:
       risk_score_process_pairs_keys:
         type: list
         elements: str
-        description: Audit rule keys that record every execution; only their records count on a Linux host.
+        description: Keys of audit rules on the execve call; only their records count on a Linux host.
         default:
         - user_exec
         - privileged_exec

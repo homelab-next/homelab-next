@@ -8,9 +8,10 @@ new version folder, a temporary file or a container layer is not a new pair.
 What counts as a process start:
 
 * a Sysmon (parent image, image) or Windows Security 4688 (parent and new process name) record;
-* a Linux audit ``EXECVE`` record whose rule key is one of ``process_keys``, that is, a rule that
-  records EVERY execution of a user or of root.  A watch on single programs (``sudo``) is not one:
-  a host that only has those would get a baseline of nothing, so it stays "not measured".  Linux
+* a Linux audit ``EXECVE`` record whose rule key is one of ``process_keys``: a rule on the execve
+  call itself.  A watch on single programs (``sudo``) is not one: a host that only has those would
+  get a baseline of nothing, so it stays "not measured".  The baseline holds only what that rule
+  records: one limited to login sessions leaves out everything a service starts.  Linux
   audit names the parent's pid only; its program is the newest audit record of that pid on the same
   day or the day before.  A start whose parent is not found is counted and makes no pair.
 

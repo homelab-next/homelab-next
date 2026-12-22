@@ -66,8 +66,9 @@ ids and temporary names taken out. `hnx risk pairs --config FILE [--days N] [--h
 new after the first `risk_score_process_pairs_learn_days` (7) days; it reads the ledger alone, scores
 nothing and pages nobody.
 
-* A Linux host is measured only when an audit rule with one of `risk_score_process_pairs_keys` records
-  every execution. A Windows host needs Sysmon process creation (or 4688 with the parent name). Every
+* A Linux host is measured only when an audit rule on the execve call has one of
+  `risk_score_process_pairs_keys`. The baseline holds only what that rule records: one limited to login
+  sessions leaves out everything a service starts. A Windows host needs Sysmon process creation (or 4688 with the parent name). Every
   other host is listed as `not measured`.
 * Starts inside an apply of the same host (the applies file above) are not new.
 * The first runs read `risk_score_process_pairs_backfill_days` (14) days, two a run. A day that cannot
