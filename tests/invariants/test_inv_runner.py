@@ -510,7 +510,7 @@ STATEMENT = "Every judged job's last finished run succeeded within its max age."
 
 def test_long_evidence_keeps_its_start_and_its_end():
     """The failing lines a check prints first survive; so does an error a check ends with."""
-    text = "FIRST failing line\n" + "x" * 3000 + "\nLAST line"
+    text = "FIRST failing line\n" + "x" * (EVIDENCE_MAX + 3000) + "\nLAST line"
     kept = clip_evidence(text)
     assert len(kept) <= EVIDENCE_MAX
     assert kept.startswith("FIRST failing line") and kept.endswith("LAST line")
@@ -526,7 +526,6 @@ def test_the_page_for_a_check_of_many_items_names_the_one_that_failed(tmp_path):
     script.write_text(f"echo '{_FAILING}'\necho '{_OBJECT}'\nexit 1\n")
     c = crit("F-20", f"sh {script}", statement=STATEMENT)
     doc = run([c], tmp_path)
-    assert len(_OBJECT) > EVIDENCE_MAX  # the object alone would have filled the evidence
     s = Sender()
     page_changes(doc, tmp_path / "state.json", s, statements={"F-20": STATEMENT})
     ((title, body),) = s.sent

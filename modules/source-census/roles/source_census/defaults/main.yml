@@ -25,6 +25,8 @@ source_census_learning_min_arrivals: 3
 source_census_expected: []
 # the acknowledged-quiet list: [{name | match, owner, reason, expires: YYYY-MM-DD}]
 source_census_acknowledged: []
+# sources that arrive only when something happens and are never judged for silence: [{match, reason}]
+source_census_event_driven: []
 # all-classes-dark: the tables (empty: the census table) and its own window
 source_census_dark_tables: []
 source_census_dark_hours: 24
