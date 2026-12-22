@@ -22,14 +22,14 @@ from before this field ignores it and pages every criterion: update the runtime 
 installing a register that uses it.
 
 **Standing reds.** A red that stays red is paged once and then never again, which is how one gets ignored.
-The results document says when the run was (`generated_at`) and until when it counts (`valid_until`: one period of
-`lab_checks_valid_for`, default hourly, plus a grace). Past that the status hub and invariants-results tables take it as not
-measured. Change `lab_checks_valid_for` together with `lab_checks_oncalendar`. The installed runtime must know `--valid-for`.
-
 Set `lab_checks_standing_after_h: N` (0 = off, the default) and the run also sends, at most once a day, an
 "Invariants still red" page: every criterion red for N hours or more, oldest first, with its age and statement.
 The time each was first seen red is kept beside the state file (`<state>.standing`); a criterion's own
 `checked_at` seeds it, so the age is never overstated.
+
+The results document says when the run was (`generated_at`) and until when it counts (`valid_until`: one period of
+`lab_checks_valid_for`, default hourly, plus a grace). Past that the status hub and invariants-results tables take it as not
+measured. Change `lab_checks_valid_for` together with `lab_checks_oncalendar`. The installed runtime must know `--valid-for`.
 
 A page says what broke in words: for each newly red criterion its id, status and **statement**, then the
 first plain lines of its evidence (up to four; lines of a serialized object are skipped), within 3000 bytes
