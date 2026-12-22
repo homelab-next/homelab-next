@@ -12,7 +12,14 @@ from rig import CAT, H, Lake, expected, expected_file, settings, settings_file
 from homelabnext._sqlite import transaction
 from homelabnext.risk.cli import main
 from homelabnext.risk.ledger import Ledger
-from homelabnext.risk.pairs import PairsConfig, normalise, pairs_view, render_pairs, update_pairs
+from homelabnext.risk.pairs import (
+    PairsConfig,
+    normalise,
+    pairs_view,
+    read_day_sql,
+    render_pairs,
+    update_pairs,
+)
 from homelabnext.risk.run import run_once
 
 DAY = datetime(2026, 3, 1, tzinfo=UTC)
@@ -246,3 +253,17 @@ def test_a_day_the_archive_has_nothing_after_is_left_for_later(tmp_path):
     out = update_pairs(ledger, lake.query, lake, CAT, cfg, None, None, DAY + D + 3 * H)
     assert out["ok"] and out["days_read"] == [] and out["days_left"] == 1
     assert update(lake, ledger, DAY + D + 4 * H, cfg)["days_read"] == ["2026-03-01"]
+
+
+def test_an_audit_serial_that_is_no_number_does_not_fail_the_day(tmp_path):
+    class Engine:
+        sql_dialect = "struct"
+
+    # the engine of the lake refuses CAST of a text that is no number, and with it the whole day
+    sql = read_day_sql(Engine(), CAT, CFG)
+    assert """TRY_CAST(json_extract_scalar("raw", '$.data.audit.id') AS bigint)""" in sql
+    lake, ledger = Lake(), Ledger(tmp_path / "l.db")
+    linux(lake, "host-a", DAY + H, pid=10, ppid=1, exe="/usr/bin/bash", serial="none")
+    linux(lake, "host-a", DAY + 2 * H, pid=11, ppid=10, exe="/usr/bin/id")
+    out = update(lake, ledger, DAY + D + 3 * H, PairsConfig(learn_days=1, backfill_days=1))
+    assert out["ok"] and out["days_read"] == ["2026-03-01"]

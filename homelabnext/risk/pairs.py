@@ -130,7 +130,8 @@ def read_day_sql(lake: Any, catalog: str, cfg: PairsConfig) -> str:
     exe = _raw(d, "$.data.audit.exe")
     a0 = _raw(d, "$.data.audit.execve.a0")
     key = _raw(d, "$.data.audit.key")
-    serial = f"CAST({_raw(d, '$.data.audit.id')} AS bigint)"
+    cast = "TRY_CAST" if d == STRUCT else "CAST"  # the engine refuses a serial that is no number
+    serial = f"{cast}({_raw(d, '$.data.audit.id')} AS bigint)"
     wp, wc = (
         f"COALESCE({_raw(d, f'$.data.win.eventdata.{a}')}, {_raw(d, f'$.data.win.eventdata.{b}')})"
         for a, b in (("parentImage", "parentProcessName"), ("image", "newProcessName"))
