@@ -12,6 +12,21 @@ raptor_source_repository: https://github.com/gadievron/raptor.git
 # scans, Python 3.13 or newer (its README). Claude Code is NOT installed (see the README, "Models")
 raptor_python_min: "3.13"
 raptor_semgrep_version: "1.189.0"
+# Tools an operator runs by hand (README, "Tools installed"). Each release download is checked against
+# its sha256: move a version together with its sum, from the release's own checksum file.
+raptor_gosec_version: "2.22.5"
+# gosec_<version>_linux_amd64.tar.gz
+raptor_gosec_sha256: "4b2c79d71054d44d4b96408823dbe80c1a5aac154ca0b3bc5e76dce93c96a791"
+# off: CodeQL's terms allow only some uses (README)
+raptor_codeql_enabled: false
+raptor_codeql_version: "2.19.4"
+# codeql-bundle-linux64.tar.gz of codeql-bundle-v<version>
+raptor_codeql_sha256: "f2a7356a1826b844827d03b5cf00e75aa57d7d02f64e83132eafe28a4a878638"
+# off: Snyk sends what it tests to its own cloud (README)
+raptor_snyk_enabled: false
+raptor_snyk_version: "1.1298.1"
+# snyk-linux of v<version>
+raptor_snyk_sha256: "9fef71f4c12094b5682996f1970f1184d4b048b1faa20f67094ab1407b3d8afc"
 raptor_user: hnx-raptor
 raptor_group: hnx-raptor
 raptor_data_root: /var/lib/hnx-modules/raptor

@@ -22,6 +22,36 @@
       register: raptor_health_semgrep
       changed_when: false
       failed_when: raptor_health_semgrep.rc != 0 or (raptor_health_semgrep.stdout | trim) != raptor_semgrep_version
+    - name: Bandit is at the pin
+      ansible.builtin.command:
+        argv: [sudo, -n, -u, "{{ raptor_user }}", "{{ raptor_bandit_venv }}/bin/bandit", --version]
+      register: raptor_health_bandit
+      changed_when: false
+      failed_when: raptor_health_bandit.rc != 0 or raptor_bandit_version not in raptor_health_bandit.stdout.split()
+    - name: gosec is at the pin
+      ansible.builtin.command:
+        argv: [sudo, -n, -u, "{{ raptor_user }}", "{{ raptor_bin }}/gosec", --version]
+      register: raptor_health_gosec
+      changed_when: false
+      failed_when: raptor_health_gosec.rc != 0 or raptor_gosec_version not in raptor_health_gosec.stdout.split()
+    - name: Go is there for gosec to load code with
+      ansible.builtin.command:
+        argv: [go, version]
+      changed_when: false
+    - name: CodeQL is at the pin
+      ansible.builtin.command:
+        argv: [sudo, -n, -u, "{{ raptor_user }}", "{{ raptor_codeql_dir }}/codeql/codeql", version, --format=terse]
+      register: raptor_health_codeql
+      changed_when: false
+      failed_when: raptor_health_codeql.rc != 0 or raptor_codeql_version not in raptor_health_codeql.stdout.split()
+      when: raptor_codeql_enabled | bool
+    - name: Snyk is at the pin
+      ansible.builtin.command:
+        argv: [sudo, -n, -u, "{{ raptor_user }}", env, SNYK_DISABLE_ANALYTICS=1, "{{ raptor_bin }}/snyk", --version]
+      register: raptor_health_snyk
+      changed_when: false
+      failed_when: raptor_health_snyk.rc != 0 or raptor_snyk_version not in raptor_health_snyk.stdout.split()
+      when: raptor_snyk_enabled | bool
     - name: The env file is the service user's, 0600
       ansible.builtin.stat:
         path: "{{ raptor_env_file }}"

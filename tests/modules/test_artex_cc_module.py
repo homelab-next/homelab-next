@@ -381,12 +381,11 @@ def test_the_server_answers_both_tools_over_stdio(tmp_path: Path):
     )
 
     async def talk():
-        async with stdio_client(params) as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                names = sorted(t.name for t in (await session.list_tools()).tools)
-                answer = await session.call_tool("scope_classify", {"dest": "192.0.2.5"})
-                return names, json.loads(answer.content[0].text)
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            names = sorted(t.name for t in (await session.list_tools()).tools)
+            answer = await session.call_tool("scope_classify", {"dest": "192.0.2.5"})
+            return names, json.loads(answer.content[0].text)
 
     names, answer = asyncio.run(asyncio.wait_for(talk(), timeout=60))
     assert names == ["scope_classify", "scope_show"]

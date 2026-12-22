@@ -16,3 +16,14 @@ raptor_results: "{{ raptor_data_root }}/results"
 raptor_export_dir: "{{ raptor_data_root }}/export"
 raptor_env_file: "{{ raptor_config_dir }}/gateway.env"
 raptor_config_file: "{{ raptor_config_dir }}/config.json"
+# the tools beside upstream's: bin/ (gosec, snyk), codeql/ (the bundle), Bandit's own venv. The
+# version of Bandit is what files/bandit-requirements.txt locks. Downloads are x86_64, install time only.
+raptor_bandit_version: "1.8.6"
+raptor_bandit_venv: "{{ raptor_data_root }}/bandit"
+raptor_bin: "{{ raptor_data_root }}/bin"
+raptor_codeql_dir: "{{ raptor_data_root }}/codeql"
+raptor_download_dir: "{{ raptor_data_root }}/download"
+raptor_sha256_pattern: '^[0-9a-f]{64}\Z'
+raptor_gosec_download_url: "https://github.com/securego/gosec/releases/download/v{{ raptor_gosec_version }}/gosec_{{ raptor_gosec_version }}_linux_amd64.tar.gz"
+raptor_codeql_download_url: "https://github.com/github/codeql-action/releases/download/codeql-bundle-v{{ raptor_codeql_version }}/codeql-bundle-linux64.tar.gz"
+raptor_snyk_download_url: "https://static.snyk.io/cli/v{{ raptor_snyk_version }}/snyk-linux"

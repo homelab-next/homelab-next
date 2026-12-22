@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Snyk CLI, only where the site switched it on: it sends what it tests to Snyk's cloud (README,
+# "CodeQL and Snyk are off by default"). The role never runs `snyk auth` and never sees a token.
+- name: Remove Snyk where it is switched off
+  ansible.builtin.file:
+    path: "{{ raptor_bin }}/snyk"
+    state: absent
+  when: not raptor_snyk_enabled | bool
+
+- name: Fetch the Snyk CLI binary (a wrong checksum stops here and leaves the old file)
+  ansible.builtin.get_url:
+    url: "{{ raptor_snyk_download_url }}"
+    dest: "{{ raptor_bin }}/snyk"
+    checksum: "sha256:{{ raptor_snyk_sha256 }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: raptor_snyk_enabled | bool

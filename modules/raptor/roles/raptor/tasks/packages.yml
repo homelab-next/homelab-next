@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 - name: Install the packages the framework and the wrapper need
   ansible.builtin.package:
-    name: [git, python3, python3-venv]
+    # golang-go: gosec loads Go code through `go list` and finds nothing without it. ca-certificates:
+    # the https downloads.
+    name: [git, python3, python3-venv, ca-certificates, golang-go]
     state: present
   tags: [readiness]
