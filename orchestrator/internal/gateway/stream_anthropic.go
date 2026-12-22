@@ -51,7 +51,7 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 		if err != nil {
 			switch {
 			case !errors.Is(err, io.EOF):
-				why = "the stream broke: " + err.Error()
+				why = r.broke(err, at)
 			case !started:
 				why = "the stream ended before message_start"
 			case !stopped:

@@ -104,7 +104,11 @@ func (s *Server) tryDeployment(w http.ResponseWriter, r *http.Request, cl *call,
 	}
 	if res.upstreamOK && (!res.answered || res.code == errOverloaded.code) {
 		// the reply was discarded: charge the attempt what it reserved (settled in record)
-		cl.discarded = append(cl.discarded, spent{role: role.alias, tokens: s.estimate(cl, role)})
+		tokens := s.estimate(cl, role)
+		if res.hungUp {
+			tokens = res.usage.total()
+		}
+		cl.discarded = append(cl.discarded, spent{role: role.alias, tokens: tokens})
 	}
 	if res.answered {
 		cl.status, cl.errorCode, cl.servedRole, cl.deployment = res.status, res.code, role.alias, d.ID

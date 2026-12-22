@@ -66,6 +66,7 @@ type result struct {
 	// call (upstream_error.go); on the usage record when the upstream's refusal was the answer
 	upstreamErr string
 	emptyStream bool   // a stream failed before anything of it reached the caller
+	hungUp      bool   // the caller left a begun stream before any of it was sent: usage is the charge
 	broken      string // why a stream failed after part of it reached the caller
 }
 

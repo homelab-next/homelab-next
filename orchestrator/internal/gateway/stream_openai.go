@@ -89,7 +89,7 @@ func (s *Server) relayOpenAIStream(w http.ResponseWriter, resp *http.Response, c
 		if err != nil {
 			switch {
 			case !errors.Is(err, io.EOF):
-				why = "the stream broke: " + err.Error()
+				why = r.broke(err, at)
 			case !st.whole():
 				why = "the stream ended before it was complete"
 			}

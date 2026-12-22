@@ -294,3 +294,90 @@ func TestAnthropicStreamWithoutAnAnswer(t *testing.T) {
 		})
 	}
 }
+
+// held answers one role chunk, lets then act, and ends with data.
+func held(then func(r *http.Request), data ...string) func(http.ResponseWriter, *http.Request, map[string]any) {
+	return func(w http.ResponseWriter, r *http.Request, b map[string]any) {
+		events(roleChunk)(w, r, b)
+		_ = http.NewResponseController(w).Flush()
+		then(r)
+		events(data...)(w, r, b)
+	}
+}
+
+func TestAStreamSilentPastTheTimeoutBeforeContentFailsOver(t *testing.T) {
+	f := newFixtureOpts(t, func(o *Options) { o.UpstreamTimeout = 100 * time.Millisecond })
+	f.up1.set(held(func(r *http.Request) { <-r.Context().Done() }))
+	f.up2.set(events(textChunk, stopChunk, "[DONE]"))
+	f.up3.set(events(textChunk, stopChunk, "[DONE]"))
+	r := f.streamChat()
+	if r.status != 200 || len(f.up2.calls()) != 1 || !strings.Contains(string(r.body), "partial") {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	if got := f.scrape(adminKey); got[streamSeries(metricEmpty, "chat-a-1")] != 1 {
+		t.Fatalf("metrics %v", got)
+	}
+}
+
+// The reason on the record is the gateway's own: a transport error's text can hold addresses.
+func TestAConnectionCutMidStreamIsNamedWithoutAddresses(t *testing.T) {
+	f := newFixture(t)
+	f.up1.set(held(func(*http.Request) { panic(http.ErrAbortHandler) }))
+	f.up2.set(status(503))
+	f.up3.set(status(503))
+	f.streamChat()
+	why, _ := f.records()[0]["upstream_error"].(string)
+	if why != "deployment chat-a-1: the connection closed mid-stream" {
+		t.Fatalf("%q", why)
+	}
+}
+
+func TestContentlessChunksAreNotHeldForEver(t *testing.T) {
+	progress := `{"choices":[],"prompt_progress":{"processed":1}}`
+	for name, wait := range map[string]time.Duration{"too long": maxHold, "too much": 0} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			last := progress
+			if wait == 0 {
+				last = `{"choices":[],"prompt_progress":"` + strings.Repeat("x", maxHeldBytes) + `"}`
+			}
+			f.up1.set(held(func(*http.Request) {
+				time.Sleep(50 * time.Millisecond) // the gateway reads the first chunk
+				f.clock.Advance(wait)
+			}, last, ramError))
+			r := f.streamChat()
+			// passed on, so the failure is one after the commit
+			if r.status != 200 || len(f.up2.calls()) != 0 || !strings.Contains(string(r.body), codeStreamBroken) {
+				t.Fatalf("%d calls %d %.200s", r.status, len(f.up2.calls()), r.body)
+			}
+		})
+	}
+}
+
+func TestCallerHangingUpOnAHeldStreamIsChargedWhatWasUsed(t *testing.T) {
+	f := newFixture(t, func(cfg map[string]any) {
+		cfg["keys"].([]any)[0].(map[string]any)["limits"] = map[string]any{"window_s": 60, "max_requests": nil, "max_tokens": 9000}
+	})
+	asked := make(chan struct{})
+	f.up1.set(held(func(r *http.Request) {
+		time.Sleep(50 * time.Millisecond) // the gateway reads the first chunk
+		close(asked)
+		<-r.Context().Done()
+	}))
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, f.gw.URL+"/v1/chat/completions",
+		strings.NewReader(string(mustJSON(chatBody("chat-a", "stream", true)))))
+	req.Header.Set("Authorization", "Bearer "+agentKey)
+	go func() { <-asked; cancel() }()
+	if resp, err := http.DefaultClient.Do(req); err == nil {
+		resp.Body.Close()
+		t.Fatal("the caller was answered before any content")
+	}
+	f.records()
+	// the role's context (8192) is reserved for a call with no max_tokens: charged in full, a
+	// second such call would not fit this key's 9000
+	f.up1.set(events(textChunk, stopChunk, "[DONE]"))
+	if r := f.streamChat(); r.status != 200 {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+}

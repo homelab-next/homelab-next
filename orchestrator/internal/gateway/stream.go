@@ -3,9 +3,12 @@
 package gateway
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -20,6 +23,12 @@ const (
 	// maxHeldBytes bounds the content-less chunks held back before the first content. A stream
 	// that sends more of them than this is passed on as it is (it is alive, not empty).
 	maxHeldBytes = 1 << 20
+
+	// maxHold bounds how long a stream that keeps sending content-less chunks (progress while it
+	// reads a long prompt) is held: a caller that watches for silence must see them well before it
+	// gives up (the agent runtime does after 180 s). Past it the chunks are passed on, and a later
+	// failure is one after the commit: an error event, no other deployment.
+	maxHold = time.Minute
 
 	// codeStreamBroken is the error code of a stream that failed after part of it was sent: on
 	// the error event the caller gets and on the usage record.
@@ -40,14 +49,19 @@ type relay struct {
 	ttft *time.Duration
 	held [][]byte
 	size int
+	// since is when the first chunk was held
+	since time.Time
 }
 
 // hold keeps a chunk that carries no content yet; send passes on a chunk with everything held
 // before it. Both report false when the caller can no longer be written to.
 func (r *relay) hold(data []byte) bool {
+	if len(r.held) == 0 {
+		r.since = r.s.now()
+	}
 	r.held = append(r.held, data)
 	r.size += len(data)
-	return r.size <= maxHeldBytes || r.flush()
+	return (r.size <= maxHeldBytes && r.s.now().Sub(r.since) < maxHold) || r.flush()
 }
 
 func (r *relay) send(data []byte) bool {
@@ -77,6 +91,11 @@ func (r *relay) end(why string, callerGone bool, u tokenUsage) result {
 	if why != "" && r.out == nil {
 		res := failed("%s", why)
 		res.emptyStream = !callerGone
+		if callerGone && len(r.held) > 0 {
+			// the caller left a stream that had begun: it is charged what was used, not the
+			// whole reservation
+			res.hungUp, res.usage = true, u
+		}
 		return res
 	}
 	res := result{answered: true, status: http.StatusOK, usage: u, ttft: r.ttft}
@@ -92,6 +111,25 @@ func (r *relay) end(why string, callerGone bool, u tokenUsage) result {
 		res.ttft = r.ttft
 	}
 	return res
+}
+
+// broke is why reading an upstream stream failed, in the gateway's own words: the error itself can
+// hold addresses, so it goes to the log and never to the usage record.
+func (r *relay) broke(err error, at *attemptTimer) string {
+	switch {
+	case at.callerGone():
+		return "the caller hung up"
+	case at.ctx.Err() != nil:
+		return "no event within the upstream timeout"
+	}
+	r.s.log.Warn("upstream stream broke", "request_id", r.cl.id, "err", err)
+	switch {
+	case errors.Is(err, bufio.ErrTooLong):
+		return "an event of the stream is over the line limit"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return "the connection closed mid-stream"
+	}
+	return "the connection failed mid-stream"
 }
 
 // streamError names the error an upstream reported inside its stream, bounded and scrubbed like
