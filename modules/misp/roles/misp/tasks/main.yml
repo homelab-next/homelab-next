@@ -80,6 +80,7 @@
   delay: 10
   changed_when: false
   failed_when: false
+  check_mode: false  # read-only; skipped in --check its output stays empty and the run waits out every retry
   when: misp_start | bool
 
 - name: Refuse to go on when it never answered
