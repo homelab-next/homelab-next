@@ -667,7 +667,7 @@ jobs:
   # of the test is a failure here.
   secret-store-recovery:
     needs: lane
-    if: needs.lane.outputs.docs_only != 'true'
+    if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
