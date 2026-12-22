@@ -67,6 +67,7 @@ import yaml
 from homelabnext._yaml import UniqueKeyStrDateLoader
 
 from . import rfi_feed
+from .mapping import deciding_line
 from .render import _e, nav_html, shell_html, style_hash
 
 __all__ = ["MAX_FILE_BYTES", "PAGE_SIZE", "ROUTES", "STALE_AFTER_S", "RegistersSite"]
@@ -1889,9 +1890,8 @@ def _pillar_rows(
 
 
 def _evidence_line(m: Mapping[str, Any]) -> str:
-    """The first non-empty line of the evidence, 120 characters at most."""
-    lines = _t(m.get("evidence_text"), 4000).strip().splitlines()
-    return lines[0][:120] if lines else ""
+    """The line of the evidence that explains the verdict, 120 characters at most."""
+    return deciding_line(_t(m.get("evidence_text"), 4000), _t(m.get("status"), 20))[:120]
 
 
 def _remediation_part(m: Mapping[str, Any]) -> list[str]:

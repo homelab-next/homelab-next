@@ -273,7 +273,13 @@ def test_a_declared_missing_part_is_named_in_the_sentence(lab):
     lab.rec("invariants", d("N-01", "ok", "holds"))
     lab.rec("job-runs", d("timer:x", "ok", "ran"))
     chip = section(lab.root(), "Safety net")
-    assert "; restore drill: not connected yet." in chip
+    assert "Not counted here yet: restore drill." in chip
+    # fine as far as the hub can see is not an OK for the part it cannot
+    assert "◐ PARTLY CONNECTED" in chip and "● OK" not in chip
+    assert '<a class="hchip unknown"' in chip
+    lab.rec("invariants", d("N-01", "fail", "does not hold"))
+    chip = section(lab.root(), "Safety net")
+    assert "■ ACT" in chip and "PARTLY" not in chip and '<a class="hchip fail"' in chip
 
 
 def test_a_section_with_a_failing_source_reads_in_words(lab):
@@ -321,6 +327,56 @@ def test_a_named_page_card_links_to_its_page_and_says_not_connected_without_a_se
 
 
 # ---------------------------------------------------------------- stations and links
+@pytest.mark.parametrize(
+    "count, state, sentence, tag",
+    [
+        (0, "ok", "No request is waiting for a decision.", "● OK"),
+        (1, "warn", "1 request is waiting for a decision.", "▲ WATCH"),
+        (12, "warn", "12 requests are waiting for a decision.", "▲ WATCH"),
+        (None, "unknown", "Could not measure: the approval service did not answer.", "? UNKNOWN"),
+    ],
+)
+def test_what_opens_the_approvals_page_says_how_many_requests_wait(
+    lab, count, state, sentence, tag
+):
+    lab.views["hud"]["sections"]["decisions"] = {"page": "approvals"}
+    lab.views["hud"]["cards"]["approvals"] = {}
+    lab.views["hud"]["lines"] = [
+        {"id": "work", "title": "Work", "stations": [
+            {"title": "Proposals", "page": "approvals", "needs": "a count"},
+            {"title": "Other", "needs": "a source"},
+        ]}
+    ]  # fmt: skip
+    lab.site.waiting = lambda: count
+    ctx, menu = lab.ctx(), lab.site._menu(lab.doc())
+    ((_, _, (proposals, other)),) = lab.site.lines(ctx, menu)
+    decisions = next(g for g in lab.site.sections(ctx, menu) if g.id == "decisions")
+    card = next(g for g in lab.site.cards(ctx, lab.doc(), menu) if g.id == "approvals")
+    for g in (decisions, card, proposals):
+        assert (g.state, g.sentence, g.href) == (state, sentence, "/approvals")
+        assert tag in g.tag and g.mapped
+    assert not other.mapped and other.sentence == "Not connected yet: a source."
+    page = lab.root()
+    assert page.count(sentence) >= 3
+    if count is None:
+        assert "No request is waiting" not in page
+    # the public document never learns of it
+    assert "waiting for a decision" not in json.dumps(lab.doc())
+
+
+def test_without_an_approvals_page_nothing_claims_a_count(lab):
+    lab.views["hud"]["sections"]["decisions"] = {"page": "approvals"}
+    lab.site.waiting = lambda: 3
+    doc = lab.doc()
+    for m in doc["menu"]:
+        if m["id"] == "approvals":
+            m["available"] = False
+    decisions = next(
+        g for g in lab.site.sections(lab.ctx(), lab.site._menu(doc)) if g.id == "decisions"
+    )
+    assert not decisions.mapped and decisions.sentence.startswith("Not connected yet")
+
+
 def _internal_hrefs(lab, page):
     doc = lab.doc()
     menu = {m.get("href") for m in doc["menu"] if m.get("href")}

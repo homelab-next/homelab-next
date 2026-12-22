@@ -11,6 +11,7 @@ from status_helpers import ROOT, T0, spec
 
 from homelabnext.status import CollectContext, MappingError, apply_mapping, select_pairs
 from homelabnext.status.collectors import COLLECTORS, CollectError
+from homelabnext.status.mapping import deciding_line
 from homelabnext.status.model import parse_iso
 
 ALERTS = {
@@ -103,6 +104,32 @@ def test_invariants_results_builtin_on_the_example_register():
     assert all(d.state == "ok" for k, d in drafts.items() if not k.startswith("X-9"))
     with pytest.raises(MappingError):
         _map({"results": {}}, {"builtin": "invariants-results"})
+
+
+@pytest.mark.static
+@pytest.mark.parametrize(
+    "status, evidence, said",
+    [
+        # two measurements: the first holds, the second is why the check failed
+        ("fail", "[exit 1] count(up) = 23030 (want min 1)\ncount(down) = 1 (want eq 0)",
+         "count(down) = 1 (want eq 0)"),
+        ("fail", "[exit 1] a = 5 (want max 4)\nb = 1 (want eq 0)", "[exit 1] a = 5 (want max 4)"),
+        ("fail", "[exit 1] a = 1e+3 (want eq 1000)\nb = 2 (want min 3)", "b = 2 (want min 3)"),
+        ("fail", "[exit 1] https://node-a.example/x: HTTP 200\nnode-a.example:22: connected\njob: never ran",
+         "job: never ran"),
+        ("fail", "[exit 1] https://node-a.example/x: HTTP 500, wanted [200]\nmore",
+         "[exit 1] https://node-a.example/x: HTTP 500, wanted [200]"),
+        # nothing in it says why: the first line, as before
+        ("fail", "[exit 1] a = 1 (want min 1)", "[exit 1] a = 1 (want min 1)"),
+        ("fail", "[exit 1] a = 1.2.3 (want eq 0)\nmore", "[exit 1] a = 1.2.3 (want eq 0)"),
+        ("fail", "", ""),
+        # a check that holds is told by its first line
+        ("pass", "a = 1 (want min 1)\nb = 0 (want eq 0)", "a = 1 (want min 1)"),
+        ("error", "a = 1 (want min 1)\nno answer", "a = 1 (want min 1)"),
+    ],
+)  # fmt: skip
+def test_a_failed_check_is_explained_by_the_line_that_does_not_hold(status, evidence, said):
+    assert deciding_line(evidence, status) == said
 
 
 @pytest.mark.static

@@ -302,6 +302,39 @@ def apply_declarative(payload: Any, mapping: Mapping[str, Any], fallback_item: s
 _INV_STATES = {"pass": "ok", "fail": "fail", "error": "unknown", "skip": "unknown"}
 
 
+#: what the lab probe (``hnx-lab-probe``) prints for a measurement, and for the answers that pass
+_MEASURED = re.compile(
+    r" = (-?[0-9.]+(?:e[+-]?[0-9]+)?) \(want (eq|min|max) (-?[0-9.]+(?:e[+-]?[0-9]+)?)\)$", re.I
+)
+_ANSWERED = re.compile(r": (?:connected|HTTP [0-9]{3})$")
+
+
+def _holds(line: str) -> bool:
+    """Whether a line of evidence says by itself that its part of the check is fine."""
+    if _ANSWERED.search(line):
+        return True
+    m = _MEASURED.search(line)
+    if m is None:
+        return False
+    try:
+        value, limit = float(m.group(1)), float(m.group(3))
+    except ValueError:
+        return False
+    return {"eq": value == limit, "min": value >= limit, "max": value <= limit}[m.group(2).lower()]
+
+
+def deciding_line(evidence: str, status: str) -> str:
+    """The line of a result's evidence that explains its verdict: the first one, but for a failed
+    check the first that does not hold.  A check of several parts prints one line each and stops
+    at the part that fails; the parts before it are fine and would explain nothing."""
+    lines = [x.strip() for x in evidence.splitlines() if x.strip()]
+    if status == "fail":
+        for line in lines:
+            if not _holds(line):
+                return line
+    return lines[0] if lines else ""
+
+
 def invariants_results(payload: Any, mapping: Mapping[str, Any], now: float) -> list[Draft]:
     if not isinstance(payload, Mapping) or not str(payload.get("schema", "")).startswith(
         "homelabnext.invariants.results/"
@@ -323,7 +356,7 @@ def invariants_results(payload: Any, mapping: Mapping[str, Any], now: float) -> 
     for cid in sorted(results):
         r = results[cid] if isinstance(results[cid], Mapping) else {}
         status = raw_text(r.get("status"))
-        evidence = str(r.get("evidence") or status).strip().splitlines()
+        why = deciding_line(str(r.get("evidence") or status), status)
         out.append(
             Draft(
                 item=clean_item(cid, "criterion"),
@@ -331,7 +364,7 @@ def invariants_results(payload: Any, mapping: Mapping[str, Any], now: float) -> 
                 summary=clean_summary(
                     f"not measured: the last run was {ran or 'at an unknown time'} ({status})"
                     if expired
-                    else f"{status}{f' at {ran}' if ran else ''}: {evidence[0] if evidence else ''}"
+                    else f"{status}{f' at {ran}' if ran else ''}: {why}"
                 ),
                 link=f"inv:{cid}",
             )

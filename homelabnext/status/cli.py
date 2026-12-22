@@ -606,6 +606,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
                 names,
                 details=_hub(args, reg, specs, clock).details,
                 opens=_opens(views, reg),
+                waiting=approvals.waiting if approvals is not None else None,
             ),
             tls=tls,
             plain_http=args.plain_http,
@@ -863,6 +864,7 @@ def _hud_site(
     *,
     details=None,
     opens=None,
+    waiting=None,
 ):
     """The HUD home page when the views file has a ``hud:`` block and a front door is configured
     (the tier at ``/`` is decided by the front door; without one, ``/`` is the public page)."""
@@ -876,7 +878,14 @@ def _hud_site(
 
         history = HudHistory(history_path, clock=clock)
     return HudSite(
-        views, specs, clock=clock, history=history, names=names, details=details, opens=opens
+        views,
+        specs,
+        clock=clock,
+        history=history,
+        names=names,
+        details=details,
+        opens=opens,
+        waiting=waiting,
     )
 
 

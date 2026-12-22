@@ -694,7 +694,14 @@ groups, and every visitor when no HUD or front door is configured. `/index.html`
 grant with **the named view** (below); `/status.json` stays the public view for everyone. The
 signed-in left menu links its panels to the named view and starts with a Home link.
 
-The HUD reads the built status document only (a request never calls a source). Layout: a top row
+The HUD reads the built status document only (a request never calls a source), with one exception:
+the number of requests that wait on this hub's own Approvals page. The `decisions` section, the
+Approvals card and every station with `page: approvals` that select no source take that number: green
+for none, "2 requests are waiting for a decision" as WATCH, and "Could not measure" when the broker
+does not answer, never 0. Requests already approved and only not yet run are not counted. It is the
+page's own call to the broker, so it needs no further right; one answer (or its absence) serves every
+page for 30 seconds, and a silent broker costs a page three seconds at most. The count is never part
+of the status document. Layout: a top row
 of eight sections (Alarms, Decisions waiting, Cases, Findings, Agents and LLM, Data flowing,
 Hardware, Safety net); under it three columns: **Control plane** cards (every menu grid view with a
 `select`, plus the pages named in `hud.cards`) and Pinned; **Needs you now** and **What is running
@@ -713,6 +720,10 @@ needs the person first. "Nothing to show" is never one word; it is one of three 
 - `○ NOT CONNECTED`, "Not connected yet: ...": the hub has never read the source, and what is missing;
 - "No fresh data since 14:02Z (3h 10m ago)": it was read and has gone quiet;
 - "Connected, but no data yet": it answers and lists nothing (or what that means: "No alarm is firing").
+
+A section or station whose `missing` names a part nothing reads yet is `◐ PARTLY CONNECTED`, grey, as
+long as the rest is fine, and says "Not counted here yet: ...": an OK would speak for that part too.
+A reading that is not OK keeps its own state and colour.
 
 **When, where, how often.** Under each reading that is not OK stands when it happened, on which
 machine and which source says so; its name leads to the page of that one reading
@@ -743,6 +754,9 @@ be read is left out, never guessed, and an event that brings no facts says "no d
 declarative selectors deliver details; a built-in mapper ignores them. Details can name people and machines, so the hub keeps
 them beside the observation and never in the status document: no public page, export or `status.json`
 can carry one.
+
+A failed check of several parts is explained by the line of its evidence that does not hold ("1 found,
+none expected"), not by the first one, which may be a part that is fine.
 
 Everything no source feeds yet (sources never read, and home page sections, steps and cards without a
 source) stands together under the last heading of the all-modules view, with what each one needs.
@@ -974,6 +988,8 @@ type="application/json">` with `<`, `>` and `&` written as JSON escapes, and the
 the DOM with `textContent` only (a test refuses the HTML-parsing sinks and `eval`). The cards,
 rows and a **table view** (guests, zones, host flows, the zone flow matrix; the dataflow's flows
 and transports) are server-rendered, so the page reads without script.
+`tests/browser/test_phone_width.py` checks that no page is wider than a phone's window (400 px), in
+headless Chromium where one is installed and by the page's structure everywhere.
 `tests/browser/test_maps_browser.py` drives both pages in headless Chromium (Playwright for Node;
 skipped when it is not installed), with hostile names, and fails on any console error or CSP
 violation.

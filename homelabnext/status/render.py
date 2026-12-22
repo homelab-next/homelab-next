@@ -267,7 +267,7 @@ svg.sp{flex:none}.sp polyline{fill:none;stroke:var(--unknown);stroke-width:1.8}
 .maptable td::before{content:attr(data-h) ": ";color:var(--mute)}}
 @media (max-width:40rem){body{display:block}nav{width:auto;border-right:0;
 border-bottom:1px solid var(--line)}.board{grid-auto-flow:row;grid-auto-columns:auto}.prow{grid-template-columns:1fr}
-.hrail{grid-template-columns:repeat(2,minmax(0,1fr))}.track{flex-wrap:wrap;row-gap:.5rem}.lrow{grid-template-columns:1fr}
+.hrail{grid-template-columns:repeat(2,minmax(0,1fr))}.track{flex-wrap:wrap;row-gap:.5rem}.stn{flex:1 0 24%}.lrow{grid-template-columns:1fr}
 .hudp nav{display:flex}}
 """
 

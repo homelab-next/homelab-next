@@ -34,6 +34,9 @@ NO_SOURCE = "not connected yet"
 #: the word and shape of a thing nothing feeds (no source, or a source never read): grey, not a state
 NOT_CONNECTED = "NOT CONNECTED"
 NOT_CONNECTED_SHAPE = "○"
+#: ... and of a thing the hub reads only a part of: fine as far as it can see is not OK
+PARTLY = "PARTLY CONNECTED"
+PARTLY_SHAPE = "◐"
 UNITS = ("seconds", "count", "percent", "celsius", "watts", "bytes", "up", "passed")
 #: yes-or-no units: the words of 1 and of 0 (a limit in words would say nothing)
 YES_NO = {"up": ("up", "down"), "passed": ("passed", "failed")}
@@ -97,6 +100,11 @@ def clean_state(state: Any) -> str:
 def state_html(state: Any) -> str:
     s = clean_state(state)
     return f'<span class="s {s}">{SHAPE[s]} {WORD[s]}</span>'
+
+
+def partly_connected_html() -> str:
+    """The tag of a thing whose readings are fine while a declared part of it is not read yet."""
+    return f'<span class="s unknown">{PARTLY_SHAPE} {PARTLY}</span>'
 
 
 def not_connected_html() -> str:
@@ -543,7 +551,7 @@ def group_words(
     ``silent``: ``(source's name, last read)`` of every selected source it cannot read, as in
     :func:`silence_words`.
     ``empty``: what an answer with no readings means, when the lab's words say it."""
-    tail = "".join(f"; {m}: {NO_SOURCE}" for m in missing)
+    tail = f". Not counted here yet: {', '.join(missing)}" if missing else ""
     bad = [r for r in readings if r.state != "ok"]
     n = len(readings)
     if silent:
@@ -576,6 +584,21 @@ def group_words(
         top = max(ranked, key=lambda r: (r.ratio or 0.0, r.name))
         s += f". Closest to its limit: {line_of(top)}"
     return s + tail + ".", f"{n} of {n} OK"
+
+
+def waiting_words(count: int | None) -> tuple[str, str, str]:
+    """``(state, sentence, short)`` of the requests that wait for a person's decision; None: the
+    count could not be taken, which is never told as "none"."""
+    if count is None:
+        return (
+            "unknown",
+            "Could not measure: the approval service did not answer.",
+            "could not measure",
+        )
+    if not count:
+        return "ok", "No request is waiting for a decision.", "none waiting"
+    said = "1 request is" if count == 1 else f"{count} requests are"
+    return "warn", f"{said} waiting for a decision.", f"{count} waiting"
 
 
 def unmapped_words(needs: str = "") -> tuple[str, str]:

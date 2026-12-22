@@ -40,7 +40,14 @@ from typing import Any
 
 from . import hud_words as W
 from .hud_history import HudHistory
-from .hud_words import Limit, Reading, esc, not_connected_html, state_html
+from .hud_words import (
+    Limit,
+    Reading,
+    esc,
+    not_connected_html,
+    partly_connected_html,
+    state_html,
+)
 from .model import SEVERITY, SourceSpec, parse_iso
 from .names import Names
 from .render import render_html, shell_html
@@ -112,11 +119,22 @@ class Group:
     #: (source id, last read) of each unreadable source; "" and None as in W.silence_words
     silent: tuple[tuple[str, str | None], ...] = ()
     connected: bool = False  # a selected source was tried and is not :func:`never_read`
+    partly: bool = False  # the views file declares a part of it that nothing reads yet
 
     @property
     def tag(self) -> str:
-        """The state word with its shape, or NOT CONNECTED."""
-        return state_html(self.state) if self.connected else not_connected_html()
+        """The state word with its shape, or NOT CONNECTED; PARTLY CONNECTED instead of an OK
+        that would speak for a part nothing reads."""
+        if not self.connected:
+            return not_connected_html()
+        if self.partly and self.state == "ok":
+            return partly_connected_html()
+        return state_html(self.state)
+
+    @property
+    def colour(self) -> str:
+        """The class of its card: the state's, grey where an OK would say too much."""
+        return "unknown" if self.partly and self.state == "ok" else W.clean_state(self.state)
 
 
 @dataclass(frozen=True)
@@ -169,6 +187,8 @@ class Ctx:
     #: ``source/module/item`` to when, where and how often (:meth:`.hub.StatusHub.details`)
     details: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     criteria: Mapping[str, str] = field(default_factory=dict)  # criterion id to its title
+    #: :func:`.hud_words.waiting_words` of the Approvals page; None when this hub serves none
+    waiting: tuple[str, str, str] | None = None
     limits: dict[str, Limit] = field(default_factory=dict)
     _series: dict[str, list[tuple[int, float]]] = field(default_factory=dict)
     _normals: dict[str, tuple[float, float]] = field(default_factory=dict)
@@ -352,8 +372,13 @@ def make_group(
     missing: Sequence[str] = (),
     feed: str = "",
     needs: str = "",
+    waiting: tuple[str, str, str] | None = None,
 ) -> Group:
-    """W6: one sentence for a section, a card or a station."""
+    """W6: one sentence for a section, a card or a station.  ``waiting``: the count behind the
+    Approvals page, for one that opens it and selects no source."""
+    if select is None and waiting is not None:
+        state, sentence, short = waiting
+        return Group(gid, title, True, state, sentence, short, href, connected=True)
     if select is None:
         sentence, short = W.unmapped_words(needs)
         return Group(gid, title, False, "unknown", sentence, short, href, feed=needs or feed)
@@ -379,7 +404,20 @@ def make_group(
     if empty and not rows and not silent and all(s["state"] == "ok" for s in srcs):
         state = "ok"
     connected = bool(readings) or any(not never_read(s) for s in srcs)
-    return Group(gid, title, True, state, sentence, short, href, readings, feed, quiet, connected)
+    return Group(
+        gid,
+        title,
+        True,
+        state,
+        sentence,
+        short,
+        href,
+        readings,
+        feed,
+        quiet,
+        connected,
+        bool(missing),
+    )
 
 
 def module_words(ctx: Ctx, module: str) -> tuple[str, str]:
@@ -599,10 +637,14 @@ class HudSite:
         names: Names | None = None,
         details: Callable[[], Mapping[str, Mapping[str, Any]]] | None = None,
         opens: Mapping[str, tuple[str, str]] | None = None,
+        waiting: Callable[[], int | None] | None = None,
     ):
         """``details``: when, where and how often per reading, asked for on every page;
         ``opens``: source id to the address (``{id}``: the event's own id) and the words of the
-        link to the product that holds the event."""
+        link to the product that holds the event; ``waiting``: how many requests wait on the
+        Approvals page, None when it could not be counted
+        (:meth:`.approvals.ApprovalsSite.waiting`)."""
+        self.waiting = waiting
         self.details = details
         self.opens = opens or {}
         self.history = history
@@ -637,6 +679,12 @@ class HudSite:
             or default
         )
 
+    @staticmethod
+    def _waiting(ctx: Ctx, menu, mid: str | None) -> tuple[str, str, str] | None:
+        """The count of the Approvals page for a card that opens it, else None."""
+        m = menu.get(mid or "") or {}
+        return ctx.waiting if m.get("panel") == "approvals" and m.get("available") else None
+
     # -- the groups -------------------------------------------------------
     def sections(self, ctx: Ctx, menu) -> list[Group]:
         """Always eight, in display order; one nobody feeds is ``not connected yet``."""
@@ -657,6 +705,7 @@ class HudSite:
                     missing=cfg.get("missing") or (),
                     feed=FEED_WORDS[sid],
                     needs=cfg.get("needs") or "",
+                    waiting=self._waiting(ctx, menu, cfg.get("page")),
                 )
             )
         return out
@@ -681,6 +730,7 @@ class HudSite:
                         (named[m["id"]] or {}).get("select"),
                         href,
                         feed="a registered source this page's card would read",
+                        waiting=self._waiting(ctx, menu, m["id"]),
                     )
                 )
         return out
@@ -708,6 +758,7 @@ class HudSite:
                         missing=st.get("missing") or (),
                         feed="a registered source this station would read",
                         needs=st.get("needs") or "",
+                        waiting=self._waiting(ctx, menu, st.get("page")),
                     )
                 )
             out.append((line["title"], line.get("note") or "", stations))
@@ -733,6 +784,7 @@ class HudSite:
             words=self.views.get("words") or {},
             names=self.names,
             details=self.details() if self.details is not None else {},
+            waiting=W.waiting_words(self.waiting()) if self.waiting is not None else None,
         )
 
     # -- the home page ----------------------------------------------------
@@ -874,7 +926,7 @@ class HudSite:
     def _chip(self, g: Group) -> str:
         watches = SECTION_WORDS[g.id][1]
         return (
-            f'<a class="hchip {W.clean_state(g.state)}" href="{esc(g.href)}" '
+            f'<a class="hchip {g.colour}" href="{esc(g.href)}" '
             f'title="Open the list behind this reading"><h4><span>{esc(g.title)}</span>'
             f'{g.tag}</h4><div class="v">{esc(g.sentence)}</div>'
             f'<div class="l">Watches: {esc(watches)}.</div></a>'
@@ -882,7 +934,7 @@ class HudSite:
 
     def _cpc(self, g: Group) -> str:
         return (
-            f'<a class="cpc {W.clean_state(g.state)}" href="{esc(g.href)}" title="{esc(g.sentence)}">'
+            f'<a class="cpc {g.colour}" href="{esc(g.href)}" title="{esc(g.sentence)}">'
             f'<div class="h"><i>{esc(g.title)}</i>{g.tag}</div><p>{esc(g.sentence)}</p></a>'
         )
 
@@ -1002,6 +1054,7 @@ class HudSite:
                         missing=st.get("missing") or (),
                         feed="a registered source this station would read",
                         needs=st.get("needs") or "",
+                        waiting=self._waiting(ctx, menu, st.get("page")),
                     )
                     return f"{ln['title']}: {st['title']}", g, None, ""
         source = q.get("source", "")
