@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fixed, not settings: role vars outrank inventory, so a deployment cannot loosen them.
+artex_cc_pypi_version_pattern: '^[0-9]+\.[0-9]+\.[0-9]+\Z'
+artex_cc_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
+artex_cc_account_pattern: '^[a-z][a-z0-9_-]{0,31}\Z'
+artex_cc_logical_pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z'
+
+# derived paths
+artex_cc_venv: "{{ artex_cc_data_root }}/venv"
+artex_cc_src_dir: "{{ artex_cc_data_root }}/src"
+artex_cc_unit_path: "/etc/systemd/system/{{ artex_cc_unit_name }}"

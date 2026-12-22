@@ -1,0 +1,49 @@
+# {{ ansible_managed }}
+# ARTEX-CC: the scope-tools MCP server over stdio. Overlay enables + starts when its
+# scope.yml is in place. Not started by the role.
+[Unit]
+Description=ARTEX-CC scope-tools MCP server ({{ artex_cc_logical_id }})
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ artex_cc_user }}
+Group={{ artex_cc_group }}
+ExecStart={{ artex_cc_venv }}/bin/python {{ artex_cc_src_dir }}/cli.py mcp --scope-file {{ artex_cc_scope_file }}
+Restart=on-failure
+RestartSec=5
+
+# Hardening: no new privileges, read-only filesystem except for the data root (which the
+# service user cannot write anyway: root owns it), no device access, no kernel keyring,
+# a private /tmp and /dev. The system call filter blocks @privileged.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectClock=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @obsolete @mount @reboot @swap @cpu-emulation
+
+# stdio transport; no network reach is needed. IP egress and ingress are refused at the
+# systemd layer; the module's host role footprint also expects isolated-guest FW rules to
+# deny by default.
+IPAddressDeny=any
+
+# The service only needs to read the venv, the deployed files and the scope file.
+ReadOnlyPaths={{ artex_cc_venv }} {{ artex_cc_src_dir }} {{ artex_cc_config_dir }}
+
+[Install]
+WantedBy=multi-user.target

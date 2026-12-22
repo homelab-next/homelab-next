@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: stop and disable the unit, delete the unit file, the venv and the deployed files,
+# then the data and configuration directories. The service user is kept for the operator to
+# archive any logs they want; delete it by hand with `userdel hnx-artex-cc` if desired.
+- name: Remove ARTEX-CC
+  hosts: mod_artex_cc_server
+  become: true
+  vars:
+    artex_cc_unit_name: artex-cc.service
+    artex_cc_data_root: /var/lib/hnx-modules/artex_cc
+    artex_cc_config_dir: /etc/hnx-artex-cc
+    artex_cc_unit_path: "/etc/systemd/system/{{ artex_cc_unit_name }}"
+  tasks:
+    - name: Stop and disable the unit (ignore errors; it may already be gone)
+      ansible.builtin.systemd:
+        name: "{{ artex_cc_unit_name }}"
+        state: stopped
+        enabled: false
+      failed_when: false
+
+    - name: Delete the unit file
+      ansible.builtin.file:
+        path: "{{ artex_cc_unit_path }}"
+        state: absent
+      notify: systemd daemon reload
+
+    - name: Delete the data root and the configuration directory
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ artex_cc_data_root }}"
+        - "{{ artex_cc_config_dir }}"
+
+  handlers:
+    - name: systemd daemon reload
+      ansible.builtin.systemd:
+        daemon_reload: true

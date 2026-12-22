@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# ARTEX-CC role defaults. The module (modules/artex_cc) packages the first scope-classification
+# ship: scope_show + scope_classify over stdio, under a dedicated system user. No lab value is
+# baked in: the scope file path is the overlay's; the service does not reach beyond stdin/stdout.
+# artex_cc_logical_id (required): the instance's id, e.g. assess-01
+
+# pinned Python prerequisites for the role's venv (the role uses apt's python3-venv)
+artex_cc_python_min: "3.13"
+artex_cc_fastmcp_version: "2.13.1"
+artex_cc_pyyaml_version: "6.0.2"
+
+# service user and directories
+artex_cc_user: hnx-artex-cc
+artex_cc_group: hnx-artex-cc
+artex_cc_data_root: /var/lib/hnx-modules/artex_cc
+artex_cc_config_dir: /etc/hnx-artex-cc
+
+# the scope file the server loads at startup; overlay-provided (no default lab value)
+artex_cc_scope_file: /etc/hnx-artex-cc/scope.yml
+
+# systemd unit; stdio in this ship (no network transport, no port). Streamable-HTTP + a
+# port_7777 declaration are a follow-up ship when the engine wiring lands.
+artex_cc_unit_name: artex-cc.service

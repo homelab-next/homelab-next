@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: systemd daemon reload
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: restart artex_cc
+  ansible.builtin.systemd:
+    name: "{{ artex_cc_unit_name }}"
+    state: restarted
+  when: ansible_facts.services[artex_cc_unit_name] is defined

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# The service user has no login; the data root is root-owned and read-executable to the group,
+# so a running service cannot change its own code.
+- name: Create the service group
+  ansible.builtin.group:
+    name: "{{ artex_cc_group }}"
+    system: true
+
+- name: Create the service user (no login, no password, no home)
+  ansible.builtin.user:
+    name: "{{ artex_cc_user }}"
+    group: "{{ artex_cc_group }}"
+    system: true
+    home: "{{ artex_cc_data_root }}"
+    create_home: false
+    shell: /usr/sbin/nologin
+    password: "!"
+
+- name: Create the data root, src and configuration directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ artex_cc_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ artex_cc_data_root }}", owner: root, mode: "0750"}
+    - {path: "{{ artex_cc_src_dir }}", owner: root, mode: "0750"}
+    - {path: "{{ artex_cc_config_dir }}", owner: root, mode: "0750"}
+  loop_control:
+    label: "{{ item.path }}"

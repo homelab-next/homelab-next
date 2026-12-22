@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# The venv is root-owned, read-executable to the group. Install-time pip egress is the only
+# network the role needs; after install the server reaches stdin/stdout only.
+- name: The interpreter is new enough
+  ansible.builtin.command:
+    argv: [python3, -c, "import sys; sys.exit(0 if sys.version_info >= tuple(map(int, '{{ artex_cc_python_min }}'.split('.'))) else 1)"]
+  changed_when: false
+  check_mode: false
+
+- name: Install fastmcp at the pinned version
+  ansible.builtin.pip:
+    name: "fastmcp=={{ artex_cc_fastmcp_version }}"
+    virtualenv: "{{ artex_cc_venv }}"
+    virtualenv_command: python3 -m venv
+
+- name: Install PyYAML at the pinned version
+  ansible.builtin.pip:
+    name: "pyyaml=={{ artex_cc_pyyaml_version }}"
+    virtualenv: "{{ artex_cc_venv }}"

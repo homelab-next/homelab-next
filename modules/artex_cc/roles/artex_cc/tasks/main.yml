@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Install the system packages (python3-venv)
+  ansible.builtin.include_tasks: packages.yml
+
+- name: Create the service user and the directories
+  ansible.builtin.include_tasks: dirs.yml
+
+- name: Build the virtual environment with pinned fastmcp + PyYAML
+  ansible.builtin.include_tasks: venv.yml
+
+- name: Deploy the role-internal Python files
+  ansible.builtin.include_tasks: files.yml
+
+- name: Install the systemd unit (not enabled; overlay flips it once scope.yml is present)
+  ansible.builtin.include_tasks: service.yml

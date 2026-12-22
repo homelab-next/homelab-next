@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - artex_cc_logical_id is match(artex_cc_logical_pattern)
+      - artex_cc_python_min is match('^3\.[0-9]{1,2}\Z')
+      - artex_cc_fastmcp_version is match(artex_cc_pypi_version_pattern)
+      - artex_cc_pyyaml_version is match(artex_cc_pypi_version_pattern)
+      - artex_cc_user is match(artex_cc_account_pattern)
+      - artex_cc_group is match(artex_cc_account_pattern)
+      - artex_cc_user != 'root'
+      - "[artex_cc_data_root, artex_cc_config_dir, artex_cc_scope_file] | reject('match', artex_cc_path_pattern) | list | length == 0"
+      - artex_cc_data_root != artex_cc_config_dir
+      - artex_cc_unit_name is match('^[a-z][a-z0-9_-]*\.service\Z')
+    fail_msg: >-
+      artex_cc: a logical id (lowercase, hyphen-ok), Python 3.N, pinned x.y.z fastmcp and PyYAML,
+      a non-root service user and group, absolute canonical directories (data_root != config_dir)
+      and scope file path, and a .service unit name
+  tags: [readiness, health, upgrade]

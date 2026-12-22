@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: Apache-2.0
+# ARTEX-CC: the assessment-engine MCP surface for pm204 Phase B (hnx-assess-01). Read-only
+# scope tools in this ship -- scope_show + scope_classify -- served over stdio under a
+# dedicated system user. The design (overlay lab/agent-docs/artex-cc.md) names the broader
+# tool set (range_build, caldera_operation_run, atomic_run, stratus_detonate, range_teardown,
+# rule_audit); later pull requests add each one to the SAME module. A replacement product
+# (ARTEX-CC's successor in a future year) is a new modules/<name>/ beside this, flipped in
+# the overlay's modules.yml, redeploy; no Python-package surgery.
+manifest_version: "1.0"
+id: artex_cc
+kind: feature
+title: Assessment-engine MCP surface, scope tools (first ship)
+description: Installs the ARTEX-CC scope-classification MCP server under a dedicated system user
+  in a pinned Python venv. Serves scope_show + scope_classify over stdio; the scope file is read
+  once at server build. Operator-started (systemd), no timer. No provider credential, no network
+  reach at run time beyond stdin/stdout.
+owner: operator
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+requires:
+  hosts:
+    - role: server
+      kind: vm
+      exposure: isolated
+      footprint: {cpu: 2, memory_mb: 2048, disk_gb: 10}
+      guest:
+        baselines: [base]
+      roles: [role:artex_cc]
+      purpose: holds the role's data root (venv, deployed files), its configuration directory and
+        the systemd unit; lands on a host the site marks isolated (pm204 Phase B's hnx-assess-01)
+egress:
+  - host: server
+    to: [internet]
+    purpose: install and upgrade only (pip for fastmcp and PyYAML); at run time the service reaches
+      stdin/stdout only
+    optional: true
+contributes:
+  roles:
+    - file: roles/artex_cc
+  preflight:
+    - {role: role:artex_cc, hook: readiness}
+  docs:
+    - file: README.md
+config:
+  artex_cc_logical_id:
+    type: string
+    description: the instance's id (e.g. assess-01); used by the systemd unit name and the logical
+      label in logs
+    default: "assess-01"
+    overlay: optional
+  artex_cc_scope_file:
+    type: string
+    description: absolute path to the scope.yml the server loads at startup (overlay-provided)
+    default: "/etc/hnx-artex-cc/scope.yml"
+    overlay: required
+lifecycle:
+  install: {playbook: playbooks/install.yml, note: "creates the user, data root and config dir;
+    builds the venv with pinned fastmcp + PyYAML; writes the systemd unit; does NOT start the unit
+    (the overlay enables it once scope.yml is present). The install-time egress is needed for pip."}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned fastmcp or PyYAML bump: the role
+    validates and records it, then converges (venv rebuild, unit restart via handler)"}
+  remove:
+    playbook: playbooks/remove.yml
+    audit: [inventory, playbooks, live-refs, monitoring, contributions]

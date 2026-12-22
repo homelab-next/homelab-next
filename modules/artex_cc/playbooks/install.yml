@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install the ARTEX-CC scope-tools MCP server on the isolated guest the site placed the
+# module's `server` role on. The apply path renders its own modules.yml from the selection and
+# does not import this file; it is the module's own entry point:
+#   ansible-playbook -i <inventory with --selection> modules/artex_cc/playbooks/install.yml
+- name: Install the ARTEX-CC scope-tools MCP server
+  hosts: mod_artex_cc_server
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: artex_cc
+        tasks_from: validate
+      tags: [mod_artex_cc]
+  roles:
+    - role: artex_cc
+      tags: [mod_artex_cc]

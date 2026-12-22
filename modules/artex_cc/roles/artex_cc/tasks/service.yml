@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install the systemd unit (NOT enabled, NOT started). The overlay enables it once the overlay's
+# scope.yml is present at {{ artex_cc_scope_file }}. Reload systemd when the unit file changes.
+- name: Install the systemd unit
+  ansible.builtin.template:
+    src: artex-cc.service.j2
+    dest: "{{ artex_cc_unit_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - systemd daemon reload
+    - restart artex_cc

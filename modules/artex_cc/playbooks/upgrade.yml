@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# A pinned fastmcp or PyYAML bump: validate the new versions, converge (venv rebuild, service
+# restart via handler). Needs the install-time egress to reach pypi.
+- name: Upgrade ARTEX-CC pinned dependencies
+  hosts: mod_artex_cc_server
+  become: true
+  pre_tasks:
+    - name: Validate the new pins
+      ansible.builtin.include_role:
+        name: artex_cc
+        tasks_from: validate
+      tags: [mod_artex_cc]
+  roles:
+    - role: artex_cc
+      tags: [mod_artex_cc]

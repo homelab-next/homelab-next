@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install the ARTEX-CC scope-tools MCP server under its own user with a pinned
+      venv and a systemd unit that loads the overlay's scope.yml at startup.
+    options:
+      artex_cc_logical_id: &id001
+        type: str
+        description: The instance's id (e.g. assess-01).
+        required: true
+      artex_cc_scope_file: &id002
+        type: path
+        description: Absolute path to the overlay's scope.yml the server loads at startup.
+        default: /etc/hnx-artex-cc/scope.yml
+      artex_cc_python_min: &id003
+        type: str
+        description: The minimum Python the role's venv needs (3.N).
+        default: '3.13'
+      artex_cc_fastmcp_version: &id004
+        type: str
+        description: FastMCP (the mcp SDK wrapper) pinned (x.y.z).
+        default: 2.13.1
+      artex_cc_pyyaml_version: &id005
+        type: str
+        description: PyYAML pinned (x.y.z).
+        default: 6.0.2
+      artex_cc_user: &id006
+        type: str
+        description: The dedicated system user the server runs as (never root).
+        default: hnx-artex-cc
+      artex_cc_group: &id007
+        type: str
+        description: The service user's group.
+        default: hnx-artex-cc
+      artex_cc_data_root: &id008
+        type: path
+        description: 'The module''s data root: src/ (deployed Python files) and venv/.'
+        default: /var/lib/hnx-modules/artex_cc
+      artex_cc_config_dir: &id009
+        type: path
+        description: 'Holds scope.yml (overlay-provided).'
+        default: /etc/hnx-artex-cc
+      artex_cc_unit_name: &id010
+        type: str
+        description: systemd unit name.
+        default: artex-cc.service
+  readiness:
+    short_description: Check the inputs before any file is installed.
+    options:
+      artex_cc_logical_id: *id001
+      artex_cc_scope_file: *id002
+      artex_cc_python_min: *id003
+      artex_cc_fastmcp_version: *id004
+      artex_cc_pyyaml_version: *id005
+      artex_cc_user: *id006
+      artex_cc_group: *id007
+      artex_cc_data_root: *id008
+      artex_cc_config_dir: *id009
+      artex_cc_unit_name: *id010
+  health:
+    short_description: Check the venv and the deployed files, probe the scope loader (dry).
+    options:
+      artex_cc_logical_id: *id001
+      artex_cc_scope_file: *id002
+      artex_cc_python_min: *id003
+      artex_cc_fastmcp_version: *id004
+      artex_cc_pyyaml_version: *id005
+      artex_cc_user: *id006
+      artex_cc_group: *id007
+      artex_cc_data_root: *id008
+      artex_cc_config_dir: *id009
+      artex_cc_unit_name: *id010

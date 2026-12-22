@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy means: the deployed files are present and root-owned, the venv imports fastmcp and
+# yaml at the pin, and the scope loader parses {{ artex_cc_scope_file }} with --check (dry: no
+# server is started, no network is reached). Read-only.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The deployed files are present and root-owned
+      ansible.builtin.stat:
+        path: "{{ artex_cc_src_dir }}/{{ item }}"
+      register: artex_cc_health_file
+      failed_when: not artex_cc_health_file.stat.exists or artex_cc_health_file.stat.pw_name != 'root'
+      loop: [__init__.py, scope.py, mcp_tools.py, cli.py]
+      loop_control:
+        label: "{{ item }}"
+    - name: The venv imports fastmcp and yaml at the pin
+      ansible.builtin.command:
+        argv:
+          - "{{ artex_cc_venv }}/bin/python"
+          - -c
+          - "import fastmcp, yaml; print(fastmcp.__version__, yaml.__version__)"
+      register: artex_cc_health_versions
+      changed_when: false
+      failed_when: >-
+        artex_cc_health_versions.rc != 0 or
+        (artex_cc_health_versions.stdout.split() | first) != artex_cc_fastmcp_version or
+        (artex_cc_health_versions.stdout.split() | last) != artex_cc_pyyaml_version
+    - name: The scope file parses (dry run; no server is started)
+      ansible.builtin.command:
+        argv:
+          - "{{ artex_cc_venv }}/bin/python"
+          - "{{ artex_cc_src_dir }}/cli.py"
+          - mcp
+          - --scope-file
+          - "{{ artex_cc_scope_file }}"
+          - --check
+      register: artex_cc_health_scope
+      changed_when: false
+      failed_when: artex_cc_health_scope.rc != 0
+  tags: [health]

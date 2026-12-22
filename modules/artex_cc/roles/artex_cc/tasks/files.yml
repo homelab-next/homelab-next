@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Deploy the role-internal Python files to {{ artex_cc_src_dir }}. Root-owned, read-executable to
+# the service group (so the service user can read but not modify).
+- name: Deploy the Python entrypoint and tools
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ artex_cc_src_dir }}/{{ item }}"
+    owner: root
+    group: "{{ artex_cc_group }}"
+    mode: "0640"
+  loop:
+    - __init__.py
+    - scope.py
+    - mcp_tools.py
+    - cli.py
+  notify: restart artex_cc
