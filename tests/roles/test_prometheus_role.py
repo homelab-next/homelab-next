@@ -2968,7 +2968,11 @@ def test_the_unit_may_write_the_gauge_only_where_a_directory_is_set(textfiles):
 
     unit = Path(ROLE) / "templates" / "alerts.service.j2"
     text = (
-        jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)  # as Ansible
+        jinja2.Environment(  # trim_blocks as Ansible; a unit file, not html: from_string stays unescaped
+            undefined=jinja2.StrictUndefined,
+            trim_blocks=True,
+            autoescape=jinja2.select_autoescape(default_for_string=False),
+        )
         .from_string(unit.read_text())
         .render(
             prometheus_state_dir="/s",
