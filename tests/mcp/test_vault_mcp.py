@@ -2173,3 +2173,13 @@ def test_a_stamp_replaces_an_empty_or_dated_value(vault, served, front):
     first = put_state(srv, f"---\n{front}\n---\nbody\n", "", path=DOSSIER)
     assert append(srv, "two", first[1]["revision"], stamp_fields=["k"])[0] is False
     assert front + "\n" not in whole(srv)["content"]
+
+
+def test_a_configured_folder_nobody_wrote_yet_lists_as_empty(vault, served):
+    srv = served()
+    (vault / "snapshot" / "agents" / "findings" / "example" / "old.md").unlink()
+    (vault / "snapshot" / "agents" / "findings" / "example").rmdir()
+    err, out = tool(srv, "list_vault_files", {"prefix": "agents/findings/example/"})
+    assert not err and out["entries"] == [] and out["total"] == 0
+    err, text = tool(srv, "list_vault_files", {"prefix": "agents/findings/example/typo/"})
+    assert err and text == "not found"

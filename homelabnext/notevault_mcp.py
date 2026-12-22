@@ -1479,7 +1479,10 @@ class Vault(CallerAuth):
             if scope.lane_scope.state_files and matches(scope.lane_scope.writable, prefix):
                 names.update(self._state_entries(out, prefix))
                 seen = seen or bool(names)
-        if not seen:
+        # a findings folder the lane itself names and nobody has written into yet is empty, not an
+        # error: an agent's first run looks for its previous one there
+        named = (*scope.lane_scope.writable, *scope.lane_scope.readable)
+        if not seen and not (prefix.startswith("agents/findings/") and prefix in named):
             raise ToolError("not found")
         newest = order == "newest"
         dirs = sorted((n for n in names if n.endswith("/")), reverse=newest)
