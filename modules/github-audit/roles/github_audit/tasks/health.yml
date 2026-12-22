@@ -51,7 +51,7 @@
       when: github_audit_enabled | bool
     - name: The last run is recent
       ansible.builtin.assert:
-        that: (now(utc=true).timestamp() - github_audit_metrics_stat.stat.mtime) < github_audit_health_max_age_s | int
+        that: (now().timestamp() - github_audit_metrics_stat.stat.mtime) < github_audit_health_max_age_s | int
         fail_msg: "github-audit: no run has written its metrics for over {{ github_audit_health_max_age_s }} s"
       when: github_audit_enabled | bool
   tags: [health]

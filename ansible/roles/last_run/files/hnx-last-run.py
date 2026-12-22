@@ -12,12 +12,12 @@
 #     - timer:assemblyline/hnx-assemblyline-results
 #     - timer:atomic_red_team/run
 #     - timer:caddy/acme-renew
-#     - timer:garage/hnx-garage-scrub-metrics
 #     - timer:cape/cape-results
 #     - timer:clamav/scan
 #     - timer:compose_app/export
 #     - timer:context/reindex
 #     - timer:drift_check/hnx-drift-check
+#     - timer:garage/hnx-garage-scrub-metrics
 #     - timer:ghidra/hnx-ghidra-analyze
 #     - timer:github_audit/github-audit
 #     - timer:gpu_watchdog/hnx-gpu-watchdog
