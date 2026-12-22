@@ -242,13 +242,16 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   `[DONE]`), the caller gets an error event (`upstream_stream_broken`, on `/v1/messages` an `error`
   event) and no `[DONE]`. The usage record has `status` 502, `error_code` `upstream_stream_broken`
   and the reason in `upstream_error`, although the caller's HTTP status was already 200.
-- **A deployment that gives 3 empty or failed-before-content streams in a row rests for 2 minutes**:
-  it is tried only after the role's other deployments (still before any fallback role), so it takes
-  no traffic while another can answer. A whole reply ends the run. After the rest it takes traffic
-  again, and one more such stream rests it at once. `hnx_gateway_upstream_empty_streams_total`,
-  `hnx_gateway_upstream_broken_streams_total` and `hnx_gateway_deployment_resting` (all by role and
-  deployment) show it, and the log has `deployment resting`. When every deployment fails this way
-  the answer is the usual 502, and its record names the last such reason in `upstream_error`.
+- **A deployment that gives an empty stream (failed before content) rests for 2 minutes**: it is
+  tried only after the role's other deployments (still before any fallback role), so the next
+  requests do not pay for the same failed try, and it is still asked when nothing else answers.
+  The rest ends by time; the first empty stream after it rests it again.
+  `hnx_gateway_upstream_empty_streams_total`, `hnx_gateway_upstream_broken_streams_total` and
+  `hnx_gateway_deployment_resting` (all by role and deployment) show it, and the log has
+  `deployment resting`. When every deployment fails this way the answer is the usual 502, and its
+  record names the last such reason in `upstream_error`. A stream that fails after content does not
+  rest its deployment. Decision, embedding and non-streamed calls are never judged empty: a
+  classifier's reply with 0 output tokens is a normal answer.
 - A reply or stream with no usage is counted as
   an estimate: input `ceil(request body bytes / 4)`, output `ceil(content bytes / 4)`,
   `usage_estimated: true`.

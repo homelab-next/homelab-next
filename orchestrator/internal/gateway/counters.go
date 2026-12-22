@@ -151,7 +151,7 @@ func (c *counters) writeStreams(m *metrics.Writer) {
 
 // writeResting emits 1 for a deployment that rests for its empty streams, else 0.
 func (s *Server) writeResting(m *metrics.Writer) {
-	m.Family(metricResting, "gauge", "1 while a deployment rests for empty streams in a row (it is then tried last).")
+	m.Family(metricResting, "gauge", "1 while a deployment rests for an empty stream (it is then tried last).")
 	if s.cfg == nil {
 		return
 	}

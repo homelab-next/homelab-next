@@ -174,59 +174,64 @@ func TestEveryDeploymentEmptyIsA502ThatNamesTheReason(t *testing.T) {
 	}
 }
 
-func TestDeploymentRestsAfterEmptyStreamsInARow(t *testing.T) {
+func TestADeploymentRestsAfterAnEmptyStream(t *testing.T) {
 	f := newFixture(t)
-	call := func() {
+	call := func(want string) {
 		t.Helper()
-		if r := f.streamChat(); r.status != 200 {
+		if r := f.streamChat(); r.status != 200 || !strings.Contains(string(r.body), want) {
 			t.Fatalf("%d %s", r.status, r.body)
 		}
 		f.waitIdle()
 	}
 	resting := func() float64 { return f.scrape(adminKey)[streamSeries(metricResting, "chat-a-1")] }
 	good := openAIBackend("hello from one")
-	// two empty, one whole, two empty: never three in a row
-	for _, h := range []func(http.ResponseWriter, *http.Request, map[string]any){
-		events(roleChunk), events(roleChunk), good, events(roleChunk), events(roleChunk)} {
-		f.up1.set(h)
-		call()
+	call("one")
+	if resting() != 0 {
+		t.Fatal("resting after a whole reply")
 	}
-	if n := len(f.up1.calls()); n != 5 || resting() != 0 {
+	f.up1.set(events(roleChunk))
+	call("two") // one empty stream is enough
+	if n := len(f.up1.calls()); n != 2 || resting() != 1 {
 		t.Fatalf("%d calls, resting %v", n, resting())
 	}
-	call() // the third in a row
-	if n := len(f.up1.calls()); n != 6 || resting() != 1 {
-		t.Fatalf("%d calls, resting %v", n, resting())
-	}
-	call()
-	if n := len(f.up1.calls()); n != 6 {
+	call("two")
+	if n := len(f.up1.calls()); n != 2 {
 		t.Fatalf("a resting deployment was tried first: %d calls", n)
 	}
-	// it is still asked when the others fail, before the fallback role
+	// it is still asked when the others fail, before the fallback role; the rest goes on
 	f.up1.set(good)
 	f.up2.set(status(503))
-	r := f.streamChat()
-	if !strings.Contains(string(r.body), "one") || len(f.up3.calls()) != 0 {
-		t.Fatalf("%d %s", r.status, r.body)
+	call("one")
+	if len(f.up3.calls()) != 0 || resting() != 1 {
+		t.Fatalf("fallback calls %d, resting %v", len(f.up3.calls()), resting())
 	}
-	f.waitIdle()
-	if resting() != 0 {
-		t.Fatal("a whole reply did not end the rest")
-	}
-	// after the rest it takes traffic again, and one more empty stream rests it at once
+	// after the rest it takes traffic again
 	f.up2.set(openAIBackend("hello from two"))
-	f.up1.set(events(roleChunk))
-	call()
-	call()
-	call()
-	before := len(f.up1.calls())
 	f.clock.Advance(emptyStreamRest + time.Second)
 	if resting() != 0 {
 		t.Fatal("still resting after the rest")
 	}
-	call()
-	if len(f.up1.calls()) != before+1 || resting() != 1 {
-		t.Fatalf("%d calls, resting %v", len(f.up1.calls())-before, resting())
+	call("one")
+}
+
+// A classifier's reply with no output tokens, and a non-streamed reply with no content, are
+// answers: neither fails over nor rests anything.
+func TestRepliesThatAreNotStreamsAreNeverJudgedEmpty(t *testing.T) {
+	f := newFixture(t)
+	f.up1.set(func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {
+		writeTestJSON(w, 200, map[string]any{"object": "chat.completion",
+			"choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": ""}, "finish_reason": "stop"}},
+			"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 0}})
+	})
+	for i := 0; i < 2; i++ {
+		if r := f.chat(agentKey, "chat-a"); r.status != 200 {
+			t.Fatalf("%d %s", r.status, r.body)
+		}
+	}
+	got := f.scrape(adminKey)
+	if len(f.up1.calls()) != 2 || len(f.up2.calls()) != 0 || got[streamSeries(metricResting, "chat-a-1")] != 0 ||
+		got[streamSeries(metricEmpty, "chat-a-1")] != 0 {
+		t.Fatalf("calls %d/%d metrics %v", len(f.up1.calls()), len(f.up2.calls()), got)
 	}
 }
 
@@ -379,5 +384,22 @@ func TestCallerHangingUpOnAHeldStreamIsChargedWhatWasUsed(t *testing.T) {
 	f.up1.set(events(textChunk, stopChunk, "[DONE]"))
 	if r := f.streamChat(); r.status != 200 {
 		t.Fatalf("%d %s", r.status, r.body)
+	}
+}
+
+func TestADecisionWithNoOutputTokensIsAnAnswer(t *testing.T) {
+	f := decisionExtrasFixture(t)
+	f.up3.set(func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {
+		writeTestJSON(w, 200, map[string]any{"answers": map[string]any{"q1": map[string]any{"type": "noul", "noul": 0.5}},
+			"usage": map[string]any{"input_tokens": 31, "output_tokens": 0}})
+	})
+	if r := f.do("POST", "/v1/systemone", agentKey, systemoneBody("decide")); r.status != 200 {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	rec := f.records()[0]
+	got := f.scrape(adminKey)
+	if rec["status"] != 200.0 || rec["output_tokens"] != 0.0 || rec["deployment"] != "decide-1" ||
+		got[metricResting+`{deployment="decide-1",role="decide"}`] != 0 || len(f.up2.calls()) != 0 {
+		t.Fatalf("record %v", rec)
 	}
 }

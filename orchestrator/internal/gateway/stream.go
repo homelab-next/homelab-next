@@ -34,10 +34,10 @@ const (
 	// the error event the caller gets and on the usage record.
 	codeStreamBroken = "upstream_stream_broken"
 
-	// emptyStreamsToRest streams in a row with no answer rest a deployment for emptyStreamRest:
-	// it is then tried only after every other deployment of its role (tryRole), never dropped.
-	emptyStreamsToRest = 3
-	emptyStreamRest    = 2 * time.Minute
+	// emptyStreamRest is how long a deployment rests after a stream with no answer: it is then
+	// tried only after every other deployment of its role (tryRole), never dropped. One is
+	// enough: the next request would otherwise pay for the same failed try.
+	emptyStreamRest = 2 * time.Minute
 )
 
 // relay is one stream on its way to the caller.
@@ -160,28 +160,22 @@ func emptyReason(finish string, haveUsage bool) string {
 	return fmt.Sprintf("the stream ended with no content and no usage (finish_reason %q)", clip(finish, 32))
 }
 
-// resting: the deployment gave too many empty streams in a row, a short while ago.
+// resting: the deployment gave an empty stream a short while ago.
 func (d *Deployment) resting(now time.Time) bool { return now.UnixNano() < d.restUntil.Load() }
 
-// streamOutcome counts one attempt's stream failure and rests a deployment that keeps giving
-// empty streams. A whole reply ends the run.
+// streamOutcome counts one attempt's stream failure and rests a deployment that gave an empty
+// one. The rest ends by time only: a reply that was already on its way says nothing of the
+// deployment's state now.
 func (s *Server) streamOutcome(cl *call, role *Role, d *Deployment, res result) {
 	switch {
 	case res.emptyStream:
 		s.counters.streamFailure(role.alias, d.ID, false)
-		n := d.emptyRun.Add(1)
-		if n < emptyStreamsToRest {
-			return
-		}
 		d.restUntil.Store(s.now().Add(emptyStreamRest).UnixNano())
-		s.log.Warn("deployment resting: empty streams in a row", "request_id", cl.id,
-			"role", role.alias, "deployment", d.ID, "in_a_row", n, "rest", emptyStreamRest.String())
+		s.log.Warn("deployment resting: empty stream", "request_id", cl.id,
+			"role", role.alias, "deployment", d.ID, "reason", res.reason, "rest", emptyStreamRest.String())
 	case res.broken != "":
 		s.counters.streamFailure(role.alias, d.ID, true)
 		s.log.Warn("stream failed after content was sent", "request_id", cl.id,
 			"deployment", d.ID, "reason", res.broken)
-	case res.answered && res.status == http.StatusOK:
-		d.emptyRun.Store(0)
-		d.restUntil.Store(0)
 	}
 }
