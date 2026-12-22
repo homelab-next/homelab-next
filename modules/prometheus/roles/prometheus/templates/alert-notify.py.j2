@@ -133,7 +133,7 @@ MUTE_SERVICE = re.compile(r"(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
 # anything with a label value that names a part of that monitoring (a stopped SIEM guest may show only
 # as TargetDown)
 SECURITY_ALERTNAME = re.compile(r"Siem|LogPipeline|NetworkSensor|Security")
-SECURITY_PART = re.compile(r"wazuh|siem|suricata|zeek|velociraptor|auditd|crowdsec|vector|alert[-_](intake|webhook)|network[-_]sensor|log[-_]pipeline|audit[-_]trail", re.IGNORECASE)
+SECURITY_PART = re.compile(r"wazuh|siem|suricata|zeek|velociraptor|auditd|crowdsec|vector|alert[-_](intake|webhook)|network[-_]sensor|log[-_]pipeline|audit[-_]trail|agent[-_]audit|endpoint[-_]forensics", re.IGNORECASE)
 SECURITY_ROLES = ("siem", "sensor")
 WATCHDOG = "Watchdog"  # the always-firing rule: its presence proves the rules are loaded and evaluated
 SAFE = re.compile(r"[^A-Za-z0-9.+_:/ %~=,()-]")

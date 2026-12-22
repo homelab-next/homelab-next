@@ -1689,7 +1689,16 @@ def test_a_service_target_and_a_host_target_do_not_cross(tmp_path, env, servers,
     assert len(loud(notify)) == 1 and quiet(notify) == []
 
 
-@pytest.mark.parametrize("service", ["siem-dashboard", "network-sensor", "alert-webhook"])
+@pytest.mark.parametrize(
+    "service",
+    [
+        "siem-dashboard",
+        "network-sensor",
+        "alert-webhook",
+        "agent-audit-ingest",
+        "endpoint-forensics",
+    ],
+)
 def test_a_security_service_stays_loud(tmp_path, env, servers, service):
     metrics, notify = servers(alerts=[probe(service)]), servers()
     script = env(metrics, notify)

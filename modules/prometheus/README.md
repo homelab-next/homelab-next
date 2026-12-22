@@ -260,7 +260,7 @@ ssh "ansible@$METRICS_GUEST" sudo -n /usr/local/libexec/homelabnext/prometheus-a
   `LogPipeline*`, `NetworkSensor*` and `Security*` rules, any alert with the label `category: security` or
   `security: "true"`, any host whose `role` is `siem` or `sensor`, and any alert with a label value that
   names `wazuh`, `siem`, `suricata`, `zeek`, `velociraptor`, `auditd`, `crowdsec`, `vector`,
-  `alert-intake`, `alert-webhook`, `network-sensor`, `log-pipeline` or `audit-trail` (`-` or `_`). The
+  `alert-intake`, `alert-webhook`, `network-sensor`, `log-pipeline`, `audit-trail`, `agent-audit` or `endpoint-forensics` (`-` or `_`). The
   rules carry no security label of their own, so this list errs towards ringing. The list is in the
   script; no setting changes it.
 - **The file** is `<state dir>/mutes.json` (`{"mutes": [{"target", "reason", "who", "since", "until"}]}`, times
