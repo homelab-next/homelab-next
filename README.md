@@ -1,3 +1,7 @@
+
+
+
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/brand/banner-dark.svg">
   <img src="docs/brand/banner-light.svg" alt="homelab-next: contracts, libraries and conformance tests for a swappable homelab" width="100%">
@@ -17,6 +21,15 @@ and see [docs/checklist.md](docs/checklist.md) for what is proven and what still
 To set up your own lab, use an AI coding agent: [docs/ai-assisted-setup.md](docs/ai-assisted-setup.md).
 
 What the project is, why it is built this way and what it covers: [OVERVIEW.md](OVERVIEW.md).
+https://github.com/user-attachments/assets/4353d574-29fc-41c7-a244-f30e8a842c76
+
+## Loops
+
+https://github.com/user-attachments/assets/d976a8c5-6e4d-466b-ab2e-f5f063265cd3
+
+## Defense in Depth
+
+https://github.com/user-attachments/assets/6319a3df-791e-4f31-9a60-a3afd815573d
 
 ## Quick start
 
