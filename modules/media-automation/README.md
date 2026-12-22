@@ -124,7 +124,7 @@ the first deploy confirms the three units run (`systemctl start` each once).
 | unit | what | when |
 |---|---|---|
 | `cleanup-downloads` | removes completed downloads that are already hardlinked into the library and no longer loaded in the torrent client (and the filename blacklist, orphaned partfiles, empty directories); fails closed when the client cannot be asked | daily 04:30 |
-| `stalled-repair` | removes and re-searches a torrent with no progress for `media_automation_helper_stall_hours` (24) | hourly (at :17 UTC) |
+| `stalled-repair` | removes and re-searches a torrent with no progress for `media_automation_helper_stall_hours` (24), then clears queue items that can never be imported (below) | hourly (at :17 UTC) |
 | `rename-cleanup` | renames release-style file names to the managers' own naming, then rescans | daily 05:30 |
 | `qbittorrent-ban-reset` | restarts only the torrent client's container so its in-memory banned-peers list is cleared (left alone it grows until every download stalls at "downloading metadata"); skips, exit 0, unless the VPN container is healthy; runs as root for the docker command line | daily 12:00 UTC (05:00 Pacific in winter) |
 
@@ -139,6 +139,42 @@ path. The scripts are root-owned code in `/usr/local/libexec/homelabnext/` (`hnx
 `hnx-media-stalled-repair`, `hnx-media-rename-cleanup`, `hnx-media-qbittorrent-ban-reset`) that the apps' user cannot change. (The rename script can also nudge the media server's library scan when
 `MEDIA_SERVER_URL` and `MEDIA_SERVER_ACCESS_KEY` are put in `helpers/helper.env` by hand; the role does not
 wire it, as the key is the media server's.)
+
+### Queue items that can never be imported
+
+The same run reads the queues of the three managers. It acts only on an item that is completed, waiting to
+import, inside `downloads/qbittorrent/completed`, on a mounted library:
+
+| what is found | what happens |
+|---|---|
+| only a sample or readme video that the manager calls a sample, or only junk (`.exe`, `.nfo`, images) | removed and blocklisted |
+| the folder does not exist | removed, not blocklisted |
+| the client skipped wanted files (its excluded file names) | reported: a new grab would be skipped too |
+| anything else (another video or audio file, an archive, a link, "not an upgrade", ...) | reported |
+
+No removal searches again at once. At most `media_automation_helper_queue_max_removals` (10) per run;
+`media_automation_helper_stalled_dry_run: true` makes the whole helper only log. One log line per item.
+It also logs one `LOW DOWNLOAD CAP` line when five or more downloads are active under a total limit
+below 2 MiB/s.
+
+## Torrent client settings
+
+`media_automation_qbittorrent_settings` keeps speed and queue keys in the `[BitTorrent]` section of
+`qBittorrent.conf`; a key that is not named is not touched, and `{}` (the default) touches nothing.
+
+```yaml
+media_automation_qbittorrent_settings:
+  download_limit_kib: 0            # 0: no limit
+  upload_limit_kib: 50
+  queueing_enabled: false
+  max_active_downloads: -1         # -1: no limit
+  max_active_torrents: -1
+  max_active_uploads: -1
+  alternative_speed_limit_enabled: false
+```
+
+The client rewrites the file when it exits, so a difference stops the client, edits the file and starts it.
+With no difference nothing restarts. A client that has never run has no file yet: deploy once more.
 
 ## Lessons encoded
 
