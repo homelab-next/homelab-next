@@ -2960,10 +2960,10 @@
       "exit": {
         "0": "every gate passed",
         "1": "some gate failed (the targets are named)",
-        "2": "the base could not be decided in CI"
+        "2": "the base could not be decided in CI, or PRECHECK_PART names no part"
       },
       "id": "precheck",
-      "inputs": "PY, PRECHECK_JOBS, BASE, HNX_PR_BASE, HNX_PUSH_BEFORE; the working tree",
+      "inputs": "PY, PRECHECK_JOBS, PRECHECK_PART, BASE, HNX_PR_BASE, HNX_PUSH_BEFORE; the working tree",
       "kind": "tool",
       "language": "shell",
       "outputs": "each gate's output, grouped per make target; the failed targets and the elapsed time",

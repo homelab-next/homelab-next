@@ -34,6 +34,11 @@ env:
   # may be no go.mod at all yet, so it is pinned here, exactly; Dependabot does not raise it: bump
   # it by hand to a supported release (https://go.dev/doc/devel/release).
   GO_VERSION: "1.27.5"
+  # Caddy's own reading of every Caddyfile (caddy adapt) for the F-23 semantic check. Version
+  # and checksum are pinned together: bump both from the release's checksums file
+  # (caddy_<version>_checksums.txt, which publishes SHA-512).
+  CADDY_VERSION: "2.11.9"
+  CADDY_SHA512: "0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75"
   # Where the test shards ran, as the suite time budgets need it (tests/suite_policy.py, tests/shard_report.py): `1` when the
   # shards' runs-on above chose the pool, the same condition as that expression; the pool's scale is in pyproject.toml
   # (suite_budget_pool_scale), the one place
@@ -92,12 +97,6 @@ jobs:
     if: ${{ !cancelled() && needs.lane.outputs.proven != 'true' }}  # whatever became of lane: skipped counts as passed
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
-    env:
-      # Caddy's own reading of every Caddyfile (caddy adapt) for the F-23 semantic check. Version
-      # and checksum are pinned together: bump both from the release's checksums file
-      # (caddy_<version>_checksums.txt, which publishes SHA-512).
-      CADDY_VERSION: "2.11.9"
-      CADDY_SHA512: "0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -127,6 +126,7 @@ jobs:
           HNX_PUSH_BEFORE: ${{ github.event.before }}
           HNX_EXPERIMENTAL_GROWTH: ${{ github.event_name == 'push' && 'push' || (github.event.action == 'labeled' && github.event.label.name == 'experimental-growth' && 'label' || 'none') }}
           HNX_CADDY_REQUIRED: "1"  # the semantic check must run here; a local run may skip it
+          PRECHECK_PART: gates  # static-tests and invariants run in precheck-parts
         run: make precheck PY=python
       - name: "the edge provider module against the pinned release above: the edge suite through its target, and its configuration with the generated sites as the server adapts it"
         env:
@@ -137,6 +137,53 @@ jobs:
           hnx --help
           hnx registry validate examples/services.yml
           hnx custom check
+
+  # The two longest parts of `make precheck`, each in a job of its own beside `precheck` (which runs
+  # all the others): in one job they took 9 to 11 minutes of the run.  `make precheck` on a
+  # workstation still runs everything.  test-ok, a required check, needs them.
+  precheck-parts:
+    needs: lane
+    if: ${{ !cancelled() && needs.lane.outputs.proven != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [static-tests, invariants]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the history, which some criteria and static tests read
+          persist-credentials: false
+      - uses: ./.github/actions/python-deps
+        with:
+          python-version: "3.13"
+          extras: dev,test,ansible
+          packages: ruff  # the version is the one .pre-commit-config.yaml pins (constraints/ci-tools.in)
+      - name: install caddy (pinned release, checksum verified) for the F-23 semantic check
+        run: |
+          set -euo pipefail
+          archive="caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
+          base="https://github.com/caddyserver/caddy/releases/download"
+          curl -sSfL -o "$RUNNER_TEMP/$archive" "$base/v${CADDY_VERSION}/${archive}"
+          echo "${CADDY_SHA512}  $RUNNER_TEMP/$archive" | sha512sum -c -
+          mkdir -p "$RUNNER_TEMP/caddy"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/caddy" caddy
+          echo "$RUNNER_TEMP/caddy" >> "$GITHUB_PATH"
+      - name: make static-tests
+        if: matrix.part == 'static-tests'
+        env:
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HNX_PUSH_BEFORE: ${{ github.event.before }}
+          HNX_CADDY_REQUIRED: "1"
+        run: make static-tests PY=python
+      - name: make invariants
+        if: matrix.part == 'invariants'
+        env:
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HNX_PUSH_BEFORE: ${{ github.event.before }}
+          HNX_CADDY_REQUIRED: "1"
+        run: make invariants PY=python
 
   # The docs-only lane (tools/docs_lane.py): true when a pull request's whole diff is documentation.
   # Every job that the lane skips or keeps reads it from here (needs.lane.outputs.docs_only); a push
@@ -396,7 +443,7 @@ jobs:
   # the one stable check name for branch protection (the shard jobs' names carry the matrix):
   # fails unless every shard passed and together they ran the whole suite once
   test-ok:
-    needs: [precheck, lane, test, docs-tests]
+    needs: [precheck, precheck-parts, lane, test, docs-tests]
     if: always() && needs.lane.outputs.proven != 'true'
     runs-on: ${{ vars.HNX_CI_SHARDS_POOL == 'on' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}  # beside its shards
     timeout-minutes: 5
@@ -413,21 +460,22 @@ jobs:
       # standard library only (tests/shard_report.py): the runner's own python3, nothing installed.
       # In the docs-only lane (a pull request whose whole diff tools/docs_lane.py found to be
       # documentation) the shards are skipped and docs-tests is the suite: it must have passed, and
-      # precheck too.  Anywhere else the rules are what they were, and docs-tests must not have run.
+      # precheck and precheck-parts too.  Anywhere else the rules are what they were, and docs-tests must not have run.
       # precheck must have passed in both: the shards no longer wait for it, so its result is asked here.
-      - name: precheck passed, every shard passed, together they ran each test once, no suite over twice its budget (docs-only lane, docs-tests passed)
+      - name: precheck and its parts passed, every shard passed, together they ran each test once, no suite over twice its budget (docs-only lane, docs-tests passed)
         env:
           TEST: ${{ needs.test.result }}
           DOCS_TESTS: ${{ needs.docs-tests.result }}
           PRECHECK: ${{ needs.precheck.result }}
+          PARTS: ${{ needs.precheck-parts.result }}
           DOCS_ONLY: ${{ needs.lane.outputs.docs_only }}
         run: |
-          echo "precheck: $PRECHECK, test: $TEST, docs-tests: $DOCS_TESTS, docs_only: $DOCS_ONLY"
+          echo "precheck: $PRECHECK, precheck-parts: $PARTS, test: $TEST, docs-tests: $DOCS_TESTS, docs_only: $DOCS_ONLY"
           if [ "$DOCS_ONLY" = true ]; then
-            [ "$PRECHECK" = success ] && [ "$TEST" = skipped ] && [ "$DOCS_TESTS" = success ]
+            [ "$PARTS" = success ] && [ "$PRECHECK" = success ] && [ "$TEST" = skipped ] && [ "$DOCS_TESTS" = success ]
           else
             python3 -m tests.shard_report --groups 3.13 "$RUNNER_TEMP/shards"
-            [ "$PRECHECK" = success ] && [ "$TEST" = success ] && [ "$DOCS_TESTS" = skipped ]
+            [ "$PARTS" = success ] && [ "$PRECHECK" = success ] && [ "$TEST" = success ] && [ "$DOCS_TESTS" = skipped ]
           fi
 
   # The docs-only lane's suite: the tests that read a docs-lane file (tests/docs_readers.txt marks

@@ -135,7 +135,7 @@ def test_the_edge_module_runs_the_caddy_ci_checks_with_and_the_secrets_roles_acm
     manifest = yaml.safe_load((module / "module.yml").read_text())
     caddy = yaml.safe_load((module / "roles" / "caddy" / "defaults" / "main.yml").read_text())
     bao = yaml.safe_load((ROOT / "ansible/roles/openbao/defaults/main.yml").read_text())
-    ci = job_env("precheck", "CADDY_VERSION")
+    ci = str(CI["env"]["CADDY_VERSION"])
     assert manifest["product"]["version"] == ci
     assert caddy["caddy_image"].split("@")[0].endswith(f":{ci}-alpine")
     for key in ("lego_version", "lego_checksums", "lego_checksums_release"):
@@ -243,7 +243,7 @@ def _caddy_versions(doc) -> list[str]:
 
 @pytest.mark.static
 def test_the_example_registries_run_the_caddy_ci_checks_with():
-    ci = job_env("precheck", "CADDY_VERSION")
+    ci = str(CI["env"]["CADDY_VERSION"])
     found: dict[str, list[str]] = {}
     for path in sorted((ROOT / "examples").rglob("services.yml")):
         versions = _caddy_versions(yaml.safe_load(path.read_text()))

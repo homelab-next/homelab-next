@@ -278,6 +278,7 @@ def shard_problems(doc, run: str) -> list[str]:
         "TEST": "${{ needs.test.result }}",
         "DOCS_TESTS": "${{ needs.docs-tests.result }}",
         "PRECHECK": "${{ needs.precheck.result }}",
+        "PARTS": "${{ needs.precheck-parts.result }}",
         "DOCS_ONLY": "${{ needs.lane.outputs.docs_only }}",
     }
     if (merge.get("env") or {}) != want_env:
@@ -294,10 +295,10 @@ def shard_problems(doc, run: str) -> list[str]:
     ]
     want = [
         'if [ "$DOCS_ONLY" = true ]; then',
-        '[ "$PRECHECK" = success ] && [ "$TEST" = skipped ] && [ "$DOCS_TESTS" = success ]',
+        '[ "$PARTS" = success ] && [ "$PRECHECK" = success ] && [ "$TEST" = skipped ] && [ "$DOCS_TESTS" = success ]',
         "else",
         f'python3 -m tests.shard_report --groups {",".join(versions)} "$RUNNER_TEMP/shards"',
-        '[ "$PRECHECK" = success ] && [ "$TEST" = success ] && [ "$DOCS_TESTS" = skipped ]',
+        '[ "$PARTS" = success ] && [ "$PRECHECK" = success ] && [ "$TEST" = success ] && [ "$DOCS_TESTS" = skipped ]',
         "fi",
     ]
     if lines != want:
