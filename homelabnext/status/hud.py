@@ -181,7 +181,7 @@ class Ctx:
         ]
         by_src = {s["id"]: s for s in self.sources}
         limits = self.limits
-        criteria = self.criteria = self.names.criteria()
+        self.criteria = self.names.criteria()
         for row in self.obs:
             sid = row.get("source", "")
             if sid not in limits:
@@ -192,7 +192,7 @@ class Ctx:
                 limits[sid],
                 by_src.get(sid),
                 now=self.now,
-                label=self.names.label(str(row.get("item", "")), criteria),
+                label=self.item_title(sid, str(row.get("item", ""))),
                 means=str(self.source_words(sid).get("means") or ""),
                 title=str(self.source_words(sid).get("title") or ""),
                 text=self.names.text,
@@ -203,6 +203,11 @@ class Ctx:
 
     def source_words(self, sid: str) -> Mapping[str, Any]:
         return (self.words.get("sources") or {}).get(sid) or {}
+
+    def item_title(self, sid: str, item: str) -> str | None:
+        """An item's plain name: the lab's words for it, else what the hub's files know it as."""
+        said = (self.source_words(sid).get("items") or {}).get(item)
+        return str(said) if said else self.names.label(item, self.criteria)
 
     def source_title(self, sid: str) -> str:
         """The source's title in the lab's words, else its id."""

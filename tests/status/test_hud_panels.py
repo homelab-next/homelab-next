@@ -282,6 +282,17 @@ def test_hostile_text_in_a_reading_is_escaped(lab):
 
 
 # ---------------------------------------------------------------- names for ids
+def test_an_item_the_source_names_only_by_id_gets_the_labs_title(lab):
+    lab.rec("invariants", d("some-module/one-check", "fail", "2 open"), d("X-02", "fail", "3 open"))
+    assert "check some-module/one-check" in text_of(view(page(lab), "modules"))
+    said = lab.views["words"]["sources"].setdefault("invariants", {"title": "Checks"})
+    said["items"] = {"some-module/one-check": "Every door is shut"}
+    lab.site.names = Names(criteria=lambda: {"X-02": "From the register"})
+    text = text_of(view(page(lab), "modules"))
+    assert "Every door is shut (some-module/one-check)" in text
+    assert "check some-module/one-check" not in text and "From the register (X-02)" in text
+
+
 def test_names_replace_only_what_they_know():
     names = Names(
         guests={101: "web-01"},
