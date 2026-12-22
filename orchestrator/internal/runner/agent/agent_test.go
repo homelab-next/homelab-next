@@ -457,7 +457,7 @@ type fakeGateway struct {
 	recs        []GatewayRecord
 	dropped     uint64
 	dropOnStart bool
-	noWatermark bool // as this repository's own gateway, which reports none
+	noWatermark bool // as a gateway without the field (this repository's, before it sent one)
 	reads       int
 }
 
@@ -521,8 +521,8 @@ func TestSupervise_RemovesTheInputsWhenTheBodyEnds(t *testing.T) {
 	}
 }
 
-// The gateway of this repository reports no watermark: the record that names the window is then
-// the only corroboration there is.
+// Against a gateway that reports no watermark (an older one of this repository), the record that
+// names the window is the only corroboration there is.
 func TestRun_ContextClaimWithAGatewayThatReportsNoWatermark(t *testing.T) {
 	g := &fakeGateway{noWatermark: true}
 	r := newRunner(t, func(c *Config) { c.Gateway = g })

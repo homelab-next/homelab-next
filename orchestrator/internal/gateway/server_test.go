@@ -140,7 +140,7 @@ func TestGatewayRoutesAndLimits(t *testing.T) {
 			t.Errorf("%s %s: %d", c.method, c.path, r.status)
 		}
 	}
-	if r := f.do("GET", "/healthz", "", nil); string(r.body) != `{"replies_overloaded":0,"status":"ok","usage_lines_skipped":0,"usage_records_dropped":0}` {
+	if r := f.do("GET", "/healthz", "", nil); string(r.body) != `{"replies_overloaded":0,"status":"ok","usage_lines_skipped":0,"usage_records_dropped":0,"usage_written_through":"2026-11-07T12:00:00Z"}` {
 		t.Fatalf("healthz: %s", r.body)
 	}
 	big := `{"model":"chat-a","pad":"` + strings.Repeat("x", MaxBodyBytes) + `"}`

@@ -50,6 +50,7 @@ type call struct {
 	ttft       *time.Duration
 	fallbacks  int
 	tlp        *TLPRecord
+	mark       *answerMark // when the reply began to be complete (watermark.go)
 }
 
 // spent is what one discarded attempt is charged.
@@ -104,8 +105,14 @@ func (s *Server) modelCallWith(w http.ResponseWriter, r *http.Request, c *caller
 		return
 	}
 	w.Header().Set("X-Request-Id", cl.id)
+	cl.mark = &answerMark{now: s.now}
+	if dw := deadlineWriterOf(w); dw != nil {
+		dw.mark = cl.mark
+	}
+	s.open.add(cl.mark)
 	// the reply is complete on the wire before the call is recorded: it never waits on the log
 	defer func() {
+		defer s.open.remove(cl.mark) // only once its record is queued
 		_ = http.NewResponseController(w).Flush()
 		s.record(cl)
 	}()
@@ -642,11 +649,15 @@ func (s *Server) record(cl *call) {
 		ms := cl.ttft.Milliseconds()
 		rec.TTFTMS = &ms
 	}
+	answered, ok := cl.mark.at()
+	if !ok { // nothing was written to the caller (it hung up), or a stream that only now ends
+		answered = s.now()
+	}
 	if cl.refused {
-		s.usage.AppendRefusal(rec)
+		s.usage.appendRefusal(rec, answered)
 		return
 	}
-	if err := s.usage.Append(rec); err != nil {
+	if err := s.usage.append(rec, answered); err != nil {
 		s.log.Error("usage record not written", "request_id", cl.id, "err", err)
 	}
 }

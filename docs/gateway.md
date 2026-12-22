@@ -19,7 +19,7 @@ It reads `gateway/gateway.json`, rendered by `hnx gen gateway render`
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /healthz` | anyone | `{"status":"ok", "usage_records_dropped": n, "usage_lines_skipped": n, "replies_overloaded": n}` (status is always `ok` while it serves) |
+| `GET /healthz` | anyone | `{"status":"ok", "usage_records_dropped": n, "usage_lines_skipped": n, "replies_overloaded": n, "usage_written_through": "<time>"}` (status is always `ok` while it serves; the last field is the watermark, under "Usage records") |
 | `GET /v1/models` | any key (telemetry: 403) | the role aliases the key may call (admin: all); in the Messages listing's shape (chat roles) when the request carries `anthropic-version` |
 | `POST /v1/chat/completions` | any key (telemetry: 403) | chat, `stream: true` included |
 | `POST /v1/messages` | any key (telemetry: 403) | chat in the Anthropic Messages protocol, `stream: true` included (below, ADR-0058) |
@@ -331,6 +331,17 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
     `"truncated": true` when more matched. Page by time: ask again from the last record's second,
     and de-duplicate by `turn_id` where pages meet. A malformed or over-1-MiB line is skipped and
     logged, never an error; `usage_lines_skipped` on `/healthz` counts them (once per read).
+  - **The watermark** (`usage_written_through` on `/healthz`, RFC 3339): every call whose reply was
+    complete before that time has its record readable on `/v1/usage`, so before it the absence of a
+    record means something (the agent runner's corroboration and `progress` liveness,
+    [ADR-0051](adr/0051-agent-sessions-run-behind-a-public-runner-contract.md) decisions 6 and 10).
+    It is the present, unless a record is owed: a reply being completed and not yet queued, a
+    queued record the writer has not written, or a held refusal (at most about 1 second). A call
+    still being answered owes nothing, so a long reply does not hold it back. Two things do: a
+    stream whose end has been sent while the upstream has not closed it, and a caller that reads
+    its reply slowly (bounded by the upstream timeout and the write deadline). It is this
+    process's clock and records: a clock set back moves it back, and records a crash lost from the
+    queue are not counted. Without a usage log there is no field.
 
 ## The Anthropic Messages caller route (`/v1/messages`)
 

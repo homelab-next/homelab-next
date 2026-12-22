@@ -49,6 +49,8 @@ type relay struct {
 	ttft *time.Duration
 	held [][]byte
 	size int
+	// whole: what is held or sent from here can complete the caller's answer
+	whole bool
 	// since is when the first chunk was held
 	since time.Time
 }
@@ -76,6 +78,10 @@ func (r *relay) flush() bool {
 		d := r.s.now().Sub(r.cl.start)
 		r.ttft = &d
 	}
+	// marked here, where bytes leave: a whole answer still held may be another deployment's to give
+	if r.whole {
+		r.cl.mark.stamp()
+	}
 	for _, d := range r.held {
 		if r.out.send(d) != nil {
 			return false
@@ -99,6 +105,9 @@ func (r *relay) end(why string, callerGone bool, u tokenUsage) result {
 		return res
 	}
 	res := result{answered: true, status: http.StatusOK, usage: u, ttft: r.ttft}
+	if !callerGone {
+		r.cl.mark.stamp() // the last of the reply follows: an error event, or [DONE]
+	}
 	switch {
 	case callerGone:
 	case why != "":

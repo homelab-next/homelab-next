@@ -93,6 +93,7 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 				continue
 			}
 			stopped = true
+			r.whole = true
 			gone = !r.send(chunk(map[string]any{}, finishReason(ev.Delta.StopReason)))
 		case "message_stop":
 			done = true

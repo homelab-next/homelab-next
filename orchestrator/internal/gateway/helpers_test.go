@@ -145,6 +145,7 @@ type fixture struct {
 	anth     *upstream // cloud (anthropic)
 	clock    *fakeClock
 	usage    string
+	usageLog *UsageLog // the fixture's own, also when an option replaces it
 	gw       *httptest.Server
 	cfg      map[string]any
 
@@ -235,6 +236,7 @@ func newFixtureOpts(t *testing.T, opt func(*Options), edit ...func(cfg map[strin
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ul.Close() })
+	f.usageLog = ul
 	o := Options{Config: cfg, Secrets: sec, Usage: ul, Now: f.clock.Now, UpstreamTimeout: 2 * time.Second}
 	if opt != nil {
 		opt(&o)
