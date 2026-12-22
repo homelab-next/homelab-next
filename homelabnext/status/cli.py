@@ -839,6 +839,7 @@ def _names(reg, guests, registers):
         hosts={h.address: h.name for h in reg.hosts.values()},
         criteria=registers.criterion_titles if registers is not None else None,
         broken=registers.criterion_broken if registers is not None else None,
+        seats=registers.criterion_seats if registers is not None else None,
     )
 
 

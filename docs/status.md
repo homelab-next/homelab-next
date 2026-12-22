@@ -711,10 +711,15 @@ page for 30 seconds, and a silent broker costs a page three seconds at most. The
 of the status document. Layout: a top row
 of eight sections (Alarms, Decisions waiting, Cases, Findings, Agents and LLM, Data flowing,
 Hardware, Safety net); under it three columns: **Control plane** cards (every menu grid view with a
-`select`, plus the pages named in `hud.cards`) and Pinned; **Needs you now** and **What is running
-now** (lines of stations, each station a link; running work is listed as text); **Incoming**.
-Failing and blind readings go to Needs you now, warnings and never-read ones to Incoming; a
-source the hub cannot read is one item that stands for its readings. Its worded lists live under
+`select`, plus the pages named in `hud.cards`) and Pinned; **Needs you now**, **The lab is on it** and
+**What is running now** (lines of stations, each station a link; running work is listed as text);
+**Incoming**. Failing and blind readings go to the middle, warnings and never-read ones to Incoming; a
+source the hub cannot read is one item that stands for its readings. A red card is under The lab is on
+it, with "Who:", only when the lab's words name who takes it (`seat`, below). Every other one is
+the person's, so an entry that is missing or misspelt hides nothing, and it says "What to do:" or
+that this is not written down yet. A section of the top row keeps its colour and adds how many
+of the cards behind it are with whom. Two or more machines for which backup readings say the same
+sentence, and leave the same to do, are one card. Its worded lists live under
 `/hud/list` (a withheld route: `403` without the front door, access-logged), and every link on the
 page goes to a page that exists.
 
@@ -782,7 +787,15 @@ as a module's own check), `do` (what a person does about it), `runbook` (its id)
 product that holds the event: a registry service, a path in which `{id}` is the event's own id, and
 the words of the link, which say who can open it from where). Views 1.17 adds `place`: where the things
 of this source are, said when a declared backup is missing there ("no backup copy exists yet on the
-second store"). A source with `means` is not named again behind each of its readings, and on the
+second store"). Views 1.18 adds who takes what is red. `words.seats` gives each seat of the lab its words,
+and a source's `seat` names one. A check of the invariants register with `route: seat` belongs to its own
+`seat`, else to the one named `seat`. `waits` lists what of a source is the person's all the same:
+`name` (an alert on whatever machine it fires, or one of the parts a failed check lists, such as a
+silent log source), `waits_for: owner`, `step` (what the person has to do) and `written` (the day of the
+entry). A check that lists parts of both makes two cards. A `name` that matches nothing is not
+reported: a part that is well is not listed either, and in a list too long for its line ("and 9 more") a
+part that was cut off counts as the lab's. A warning among them stays under Incoming; its page says
+what to do. A source with `means` is not named again behind each of its readings, and on the
 all-modules view neither is the only source of a card. `hnx status views check` refuses a module or
 source that is not registered; one without words is named from its id. Ids inside a reading get their name from files the hub already has
 (`homelabnext.status.names`): a guest number from `--guests`, a host address from the registry, a

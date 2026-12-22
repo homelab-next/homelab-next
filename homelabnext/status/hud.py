@@ -97,6 +97,8 @@ _ID = re.compile(r"[a-z][a-z0-9-]{0,40}")
 _STATION = re.compile(r"[0-9]")
 #: lane of each non-ok state: what failed or went blind needs the person now; the rest is incoming
 LANE = {"fail": "now", "stale": "now", "warn": "incoming", "unknown": "incoming"}
+#: what a lane is called; what failed or went blind and is taken by a seat of the lab has its own
+LANES = {"now": "Needs you now", "lab": "The lab is on it", "incoming": "Incoming"}
 _KIND_WORD = {"status": "Reading", "source": "Source", "group": "Readings"}
 
 Response = tuple[int, str, bytes, dict[str, str]]
@@ -153,6 +155,9 @@ class Item:
     what: str
     folded: int = 0  # a silent source stands for this many readings
     href: str = ""  # where a folded card points (the sources list, its readings), else none
+    who: str = ""  # who of the lab takes it, in the lab's words; empty: the person
+    do: str = ""  # what the person does about it, in the lab's words
+    of: tuple[str, ...] = ()  # the keys of the readings, or the ids of the sources, it stands for
 
 
 def item_id(kind: str, key: str) -> str:
@@ -190,6 +195,7 @@ class Ctx:
     #: :func:`.hud_words.waiting_words` of the Approvals page; None when this hub serves none
     waiting: tuple[str, str, str] | None = None
     limits: dict[str, Limit] = field(default_factory=dict)
+    seats: Mapping[str, str] = field(default_factory=dict)  # criterion id to its seat
     _series: dict[str, list[tuple[int, float]]] = field(default_factory=dict)
     _normals: dict[str, tuple[float, float]] = field(default_factory=dict)
 
@@ -203,6 +209,7 @@ class Ctx:
         limits = self.limits
         self.criteria = self.names.criteria()
         broken = self.names.broken()
+        self.seats = self.names.seats()
         for row in self.obs:
             sid = row.get("source", "")
             if sid not in limits:
@@ -226,6 +233,31 @@ class Ctx:
 
     def source_words(self, sid: str) -> Mapping[str, Any]:
         return (self.words.get("sources") or {}).get(sid) or {}
+
+    def who(self, sid: str, item: str = "") -> str:
+        """Who of the lab takes a reading that is not OK: the seat of the check, else of its
+        source, in the lab's words.  Empty when nobody is named, or a name has no words: such a
+        reading stays with the person, so that a forgotten entry hides nothing."""
+        seat = self.seats.get(item) or self.source_words(sid).get("seat")
+        return str((self.words.get("seats") or {}).get(seat) or "")
+
+    def waiting_for_person(self, row: Mapping[str, Any]) -> tuple[list[Mapping[str, Any]], str]:
+        """``(entries, others)``: the entries of the source's ``waits`` list this reading is about,
+        whoever takes the source otherwise.  An entry names the reading itself (an alert, whatever
+        it fires on), or one of the parts a failed check lists after its verdict; ``others`` is
+        then what is left of that list, which is not the person's.  A part the list had no room
+        for ("and 3 more") counts as one of the others."""
+        waits = self.source_words(str(row.get("source", ""))).get("waits") or []
+        item, said = str(row.get("item", "")), str(row.get("summary", ""))
+        if own := [w for w in waits if item == w["name"] or item.startswith(w["name"] + ":")]:
+            return own, ""
+        listed = said.rpartition(": ")[2]
+        more = re.search(r" and ([0-9]+ more)$", listed)
+        parts = (listed[: more.start()] if more else listed).split(", ")
+        named = [w for w in waits if w["name"] in parts]
+        theirs = {w["name"] for w in named}
+        others = [p for p in parts if p not in theirs] + ([more[1]] if more else [])
+        return named, ", ".join(others) if named else ""
 
     def item_title(self, sid: str, item: str) -> str | None:
         """An item's plain name: the lab's words for it, else what the hub's files know it as."""
@@ -491,6 +523,7 @@ def _one_source(ctx: Ctx, sid: str, s: Mapping[str, Any], n: int) -> Item:
         observed_at=str(s.get("last_attempt") or ""),
         what=str(s.get("what") or ""),
         folded=n,
+        of=(sid,),
     )
 
 
@@ -525,6 +558,7 @@ def _folded_sources(
         what="",
         folded=folded,
         href=ctx.sources_href,
+        of=tuple(ids),
     )
 
 
@@ -533,7 +567,7 @@ def items(ctx: Ctx) -> list[Item]:
     for its readings (the hub's no-flood rule); every other reading that is not ok is an item.
     Failing and blind go to ``now``, warnings and never-read to ``incoming``.  Worst first, then the
     oldest, then by key; more than :data:`GROUP_AT` of one source and state in a lane become one
-    card."""
+    card, and so do readings that say one and the same thing of several things."""
     out: list[Item] = []
     silent = {s["id"]: s for s in ctx.sources if s["state"] in ("stale", "fail", "unknown")}
     folded = dict.fromkeys(silent, 0)
@@ -542,34 +576,83 @@ def items(ctx: Ctx) -> list[Item]:
             folded[row["source"]] += 1
     never = {sid: s for sid, s in silent.items() if never_read(s)}
     went = {sid: s for sid, s in silent.items() if not never_read(s)}
-    for kind, pool in (("never", never), ("went", went)):
+    pools = [("never", "", never)]
+    for who in sorted({ctx.who(sid) for sid in went}):
+        pools.append(("went", who, {sid: s for sid, s in went.items() if ctx.who(sid) == who}))
+    for kind, who, pool in pools:
         if len(pool) > 1:
-            out.append(_folded_sources(ctx, kind, pool, folded))
+            out.append(replace(_folded_sources(ctx, kind, pool, folded), who=who))
         else:
-            out.extend(_one_source(ctx, sid, s, folded[sid]) for sid, s in pool.items())
+            out.extend(
+                replace(_one_source(ctx, sid, s, folded[sid]), who=who) for sid, s in pool.items()
+            )
     for row in ctx.obs:
         r = ctx.of(row)
         if r.state == "ok" or r.source in silent:
             continue
-        out.append(
-            Item(
-                id=item_id("status", r.key),
-                kind="status",
-                key=r.key,
-                state=r.state,
-                lane=LANE.get(r.state, "incoming"),
-                title=r.name,
-                sentence=r.sentence,
-                since=r.since,
-                observed_at=r.observed_at,
-                what=r.what,
-            )
+        lane = LANE.get(r.state, "incoming")
+        item = Item(
+            id=item_id("status", r.key),
+            kind="status",
+            key=r.key,
+            state=r.state,
+            lane=lane,
+            title=r.name,
+            sentence=r.sentence,
+            since=r.since,
+            observed_at=r.observed_at,
+            what=r.what,
+            of=(r.key,),
         )
-    return _sorted(_grouped(ctx, out))
+        out.extend(_taken(ctx, row, item) if lane == "now" else [item])
+    return _sorted(_grouped(ctx, _said_once(ctx, out)))
+
+
+def _steps(waits: Sequence[Mapping[str, Any]]) -> str:
+    """What the person has to do for entries of a ``waits`` list; an entry without it is named."""
+    if not any(w.get("step") for w in waits):
+        return ""
+    return " ".join(str(w.get("step") or f"{w['name']}: not written down yet.") for w in waits)
+
+
+def _noted(w: Mapping[str, Any]) -> str:
+    return f"{w['name']} (written down {w['written']})"
+
+
+def _taken(ctx: Ctx, row: Mapping[str, Any], item: Item) -> list[Item]:
+    """A failed reading with who takes it: one card, or two for a check that lists several parts
+    of which only some wait for the person."""
+    waits, others = ctx.waiting_for_person(row)
+    who = ctx.who(str(row.get("source", "")), str(row.get("item", "")))
+    do = str(ctx.source_words(str(row.get("source", ""))).get("do") or "")
+    if not waits:
+        return [replace(item, who=who, do=do)]
+    mine = replace(item, do=_steps(waits))
+    if not others:
+        return [mine]
+    if not who:  # nobody of the lab takes the rest: one card, and a word for the rest too
+        said = mine.do or ", ".join(str(w["name"]) for w in waits) + ": not written down yet."
+        return [replace(item, do=f"{said} {others}: {do or 'not written down yet.'}")]
+    names = W.names_text([str(w["name"]) for w in waits])
+    return [
+        replace(
+            mine,
+            id=item_id("status", f"{item.key}/waits"),
+            sentence=f"This card is about: {names}. {item.sentence}",
+        ),
+        replace(item, who=who, sentence=f"This card is about: {others}. {item.sentence}"),
+    ]
 
 
 def _order(i: Item) -> tuple[Any, ...]:
     return (-SEVERITY[i.state], i.since, i.key)
+
+
+def _lane_of(rows: Sequence[Item], lane: str) -> list[Item]:
+    """The items of one of :data:`LANES`."""
+    if lane == "incoming":
+        return [i for i in rows if i.lane == lane]
+    return [i for i in rows if i.lane == "now" and bool(i.who) == (lane == "lab")]
 
 
 def _sorted(rows: list[Item]) -> list[Item]:
@@ -585,14 +668,64 @@ _SHARED = {
 }
 
 
+#: the kinds of reading (by mapper) that are about one of many like things, and their word
+_THINGS = {"backup-snapshot-age": "machines"}
+
+
+def _said_once(ctx: Ctx, rows: list[Item]) -> list[Item]:
+    """Readings of one kind that say the same sentence of two or more things, from any number of
+    sources of one module, and leave the same to do: one card that says it once and names the
+    things."""
+    buckets: dict[tuple[str, ...], list[Item]] = {}
+    out = []
+    for i in rows:
+        spec = ctx.specs.get(i.key.split("/", 1)[0])
+        kind = str(spec.mapping.get("builtin") or "") if spec is not None else ""
+        if i.kind == "status" and kind in _THINGS:
+            module = i.key.split("/", 2)[1]
+            key = (_THINGS[kind], module, i.lane, i.who, i.state, i.sentence, "" if i.who else i.do)
+            buckets.setdefault(key, []).append(i)
+        else:
+            out.append(i)
+    for (things, module, lane, who, state, sentence, do), group in sorted(buckets.items()):
+        group = _sorted(group)
+        named = [(i.key.split("/", 2)[0], i.key.split("/", 2)[2]) for i in group]
+        names = list(dict.fromkeys(ctx.item_title(*n) or n[1] for n in named))
+        if len(names) < 2:  # one thing, said by two sources, is still two readings
+            out.extend(group)
+            continue
+        out.append(
+            Item(
+                id=item_id("group", f"{module}/{state}/{lane}/{who}/{sentence}/{do}"),
+                kind="group",
+                key=f"{group[0].key}/_same",
+                state=state,
+                lane=lane,
+                title=f"{len(names)} {things}: {sentence.rstrip('.')}",
+                sentence=W.names_text(names, 10) + ".",
+                since=min(i.since for i in group),
+                observed_at=min(i.observed_at for i in group),
+                what=group[0].what if len({i.what for i in group}) == 1 else "",
+                folded=len(group),
+                href=f"{LIST}?module={_q(module)}",
+                who=who,
+                do=do,
+                of=tuple(k for i in group for k in i.of),
+            )
+        )
+    return out
+
+
 def _grouped(ctx: Ctx, rows: list[Item]) -> list[Item]:
-    """More than :data:`GROUP_AT` reading items of one source and state in one lane: one card."""
-    buckets: dict[tuple[str, str, str], list[Item]] = {}
+    """More than :data:`GROUP_AT` reading items of one source and state in one lane (and with one
+    and the same person or seat, and one thing to do): one card."""
+    buckets: dict[tuple[str, ...], list[Item]] = {}
     for i in rows:
         if i.kind == "status":
-            buckets.setdefault((i.lane, i.key.split("/", 1)[0], i.state), []).append(i)
+            key = (i.lane, i.key.split("/", 1)[0], i.state, i.who, "" if i.who else i.do)
+            buckets.setdefault(key, []).append(i)
     out = [i for i in rows if i.kind != "status"]
-    for (lane, source, state), group in sorted(buckets.items()):
+    for (lane, source, state, who, do), group in sorted(buckets.items()):
         group = _sorted(group)
         if len(group) <= GROUP_AT:
             out.extend(group)
@@ -600,7 +733,7 @@ def _grouped(ctx: Ctx, rows: list[Item]) -> list[Item]:
         names = "; ".join(i.title for i in group[:GROUP_AT])
         out.append(
             Item(
-                id=item_id("group", f"{source}/{state}/{lane}"),
+                id=item_id("group", "/".join(x for x in (source, state, lane, who, do) if x)),
                 kind="group",
                 key=f"{source}/_group/{state}",
                 state=state,
@@ -612,6 +745,9 @@ def _grouped(ctx: Ctx, rows: list[Item]) -> list[Item]:
                 what=group[0].what,
                 folded=len(group),
                 href=f"{LIST}?source={_q(source)}",
+                who=who,
+                do=do,
+                of=tuple(k for i in group for k in i.of),
             )
         )
     return out
@@ -872,11 +1008,10 @@ class HudSite:
         pins = self._pins(ctx)
         ctx.load_history(
             [p[0] for p in pins if p[0]]
-            + [i.key for i in its if i.kind == "status"][: NOW_CAP + INCOMING_CAP]
+            + [i.key for i in its if i.kind == "status"][: 2 * NOW_CAP + INCOMING_CAP]
         )
-        now_items = [i for i in its if i.lane == "now"]
-        inc_items = [i for i in its if i.lane == "incoming"]
-        rail = "".join(self._chip(g) for g in sections)
+        now_items, lab_items, inc_items = (_lane_of(its, x) for x in LANES)
+        rail = "".join(self._chip(g, now_items, lab_items) for g in sections)
         control = "".join(self._cpc(g) for g in cards) or (
             '<p class="calm">No page of this hub is a card yet.</p>'
         )
@@ -884,12 +1019,18 @@ class HudSite:
         if ctx.waiting is not None and ctx.waiting[0] != "ok":  # said above: no "nothing" beside it
             calm = f"No reading needs you right now. Decisions: {ctx.waiting[1]}"
         centre = (
-            f"<h3>Needs you now ({len(now_items)})</h3>"
+            f"<h3>{LANES['now']} ({len(now_items)})</h3>"
             + self._lane(ctx, now_items, NOW_CAP, "now", calm)
+            + (
+                f"<h3>{LANES['lab']} ({len(lab_items)})</h3>"
+                + self._lane(ctx, lab_items, NOW_CAP, "lab", "")
+                if lab_items
+                else ""
+            )
             + "<h3>What is running now</h3>"
             + self._running(ctx, lines)
         )
-        right = f"<h3>Incoming ({len(inc_items)})</h3>" + self._lane(
+        right = f"<h3>{LANES['incoming']} ({len(inc_items)})</h3>" + self._lane(
             ctx, inc_items, INCOMING_CAP, "incoming", "Nothing new."
         )
         left = f"<h3>Control plane</h3>{control}<h3>Pinned</h3>{self._pinned(ctx, pins)}"
@@ -956,12 +1097,20 @@ class HudSite:
             f'{ctx.trend(r, always=True)}<div class="meta">{limit}{normal}</div></div>'
         )
 
-    def _chip(self, g: Group) -> str:
+    def _chip(self, g: Group, mine: Sequence[Item], labs: Sequence[Item]) -> str:
         watches = SECTION_WORDS[g.id][1]
+        behind = {r.key for r in g.readings} | {sid for sid, _last in g.silent}
+        having = [
+            f"{word}: {n}"
+            for word, rows in (("with you", mine), ("with the lab", labs))
+            if (n := sum(1 for i in rows if behind.intersection(i.of)))
+        ]
+        taken = ", ".join(having)
+        has = f'<div class="l">{taken[:1].upper()}{taken[1:]}.</div>' if having else ""
         return (
             f'<a class="hchip {g.colour}" href="{esc(g.href)}" '
             f'title="Open the list behind this reading"><h4><span>{esc(g.title)}</span>'
-            f'{g.tag}</h4><div class="v">{esc(g.sentence)}</div>'
+            f'{g.tag}</h4><div class="v">{esc(g.sentence)}</div>{has}'
             f'<div class="l">Watches: {esc(watches)}.</div></a>'
         )
 
@@ -974,7 +1123,8 @@ class HudSite:
     def _lane(self, ctx: Ctx, rows: Sequence[Item], cap: int, lane: str, calm: str) -> str:
         if not rows:
             return f'<p class="calm">{esc(calm)}</p>'
-        out = "".join(self._card(i, ctx.now, ctx) for i in rows[:cap])
+        cards = "".join(self._card(i, ctx.now, ctx) for i in rows[:cap])
+        out = f'<div class="hlane">{cards}</div>'
         if len(rows) > cap:
             out += f'<p class="hmore"><a href="{LIST}?lane={lane}">+{len(rows) - cap} more</a></p>'
         return out
@@ -983,6 +1133,11 @@ class HudSite:
         when = W.since_text(now, i.since) if i.since else "never read"
         read = f" &middot; last read {esc(W.ago(now, i.observed_at))} ago" if i.observed_at else ""
         about = f"{esc(i.what)} &middot; " if i.what else ""
+        who = do = ""
+        if i.lane == "now" and i.who:
+            who = f'<div class="meta">Who: {esc(i.who)}</div>'
+        elif i.lane == "now":
+            do = f"<p><b>What to do:</b> {esc(i.do or 'not written down yet')}</p>"
         label = f"see all {i.folded}" if i.kind == "group" else "see the sources list"
         more = f'<p><a href="{esc(i.href)}">{label}</a></p>' if i.href else ""
         r = ctx.readings.get(i.key) if i.kind == "status" else None
@@ -992,8 +1147,8 @@ class HudSite:
             more += f'<p><a href="{esc(reading_href(r))}">details</a></p>'
         return (
             f'<div class="hcard {W.clean_state(i.state)}"><div class="k">{_KIND_WORD.get(i.kind, "Reading")} '
-            f'{state_html(i.state)}</div><b class="t">{esc(i.title)}</b><p>{esc(i.sentence)}</p>'
-            f'<div class="meta">{esc(when)}{read}</div>{trend}{more}'
+            f'{state_html(i.state)}</div><b class="t">{esc(i.title)}</b><p>{esc(i.sentence)}</p>{do}'
+            f'{who}<div class="meta">{esc(when)}{read}</div>{trend}{more}'
             f"<details><summary>about this reading</summary>{about}id <code>{esc(i.id)}</code></details></div>"
         )
 
@@ -1108,13 +1263,8 @@ class HudSite:
             title = module_words(ctx, module)[0]
             return title, make_group(ctx, module, title, {"modules": [module]}, LIST), None, ""
         lane = q.get("lane", "")
-        if lane in ("now", "incoming"):
-            return (
-                ("Needs you now" if lane == "now" else "Incoming"),
-                None,
-                [i for i in items(ctx) if i.lane == lane],
-                "",
-            )
+        if lane in LANES:
+            return LANES[lane], None, _lane_of(items(ctx), lane), ""
         return "Everything not OK", make_group(ctx, "all", "Everything", {}, LIST), None, ""
 
     def _list(self, query: str, doc: Mapping[str, Any]) -> str:
@@ -1215,7 +1365,9 @@ class HudSite:
             facts.append(("Reported by", esc(title)))
             facts.append(("Last read", f"{esc(W.ago(ctx.now, r.observed_at))} ago"))
             facts.append(("Limit", esc(r.limit_text)))
-            facts.append(("What to do", esc(said.get("do"))))
+            waits = ctx.waiting_for_person(o)[0] if r.state != "ok" else []
+            facts.append(("Waits for you", esc(", ".join(_noted(w) for w in waits))))
+            facts.append(("What to do", esc(_steps(waits) if waits else said.get("do"))))
             facts += self._ways_on(ctx, menu, r, said)
             table = "".join(f"<dt>{esc(k)}</dt><dd>{v}</dd>" for k, v in facts if v)
             lead = f'<p class="lead">{esc(r.sentence)}</p>' if W.adds(r) else ""

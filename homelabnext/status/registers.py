@@ -734,6 +734,15 @@ class RegistersSite:
         """Criterion id to its ``broken`` text (:func:`.hud_words.broken_words`), where it has one."""
         return {k: _t(d["broken"], 200) for k, d in self._criteria().items() if d.get("broken")}
 
+    def criterion_seats(self) -> dict[str, str]:
+        """Criterion id to the seat that takes it when it does not hold: its ``seat``, else the
+        word ``seat``.  Only for a check with ``route: seat``; any other is a person's."""
+        return {
+            k: _t(d.get("seat") or "seat", 40)
+            for k, d in self._criteria().items()
+            if d.get("route") == "seat"
+        }
+
     def _criteria(self) -> dict[str, Mapping[str, Any]]:
         try:
             rows = self._load("/invariants").rows

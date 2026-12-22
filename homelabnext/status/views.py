@@ -335,24 +335,34 @@ def words_problems(
     doc: Mapping[str, Any], specs: Sequence[SourceSpec] | None, registry: Registry | None = None
 ) -> list[str]:
     """The cross-checks of the optional ``words`` block: a module or source it names is
-    registered, so that a renamed one does not quietly lose its words.  A module or source
-    without words is no problem: it is named from its id."""
+    registered, so that a renamed one does not quietly lose its words, and a source's seat is one
+    of the block's seats.  A module or source without words is no problem: it is named from its
+    id."""
     words = doc.get("words") or {}
+    seats = [
+        f"words sources {name}: seat {said['seat']!r} has no words in words.seats"
+        for name, said in sorted((words.get("sources") or {}).items())
+        if "seat" in said and said["seat"] not in (words.get("seats") or {})
+    ]
     if specs is None:
-        return []
+        return seats
     known = {"modules": {s.module for s in specs}, "sources": {s.id for s in specs}}
     noun = {"modules": "no source reports module", "sources": "unknown status source"}
-    return [
-        f"words {kind}: {noun[kind]} {name!r}"
-        for kind in ("modules", "sources")
-        for name in sorted(words.get(kind) or {})
-        if name not in known[kind]
-    ] + [
-        p
-        for name, said in sorted((words.get("sources") or {}).items())
-        if said.get("open")
-        for p in _no_web_page(f"words sources {name} open", said["open"], registry)
-    ]
+    return (
+        [
+            f"words {kind}: {noun[kind]} {name!r}"
+            for kind in ("modules", "sources")
+            for name in sorted(words.get(kind) or {})
+            if name not in known[kind]
+        ]
+        + seats
+        + [
+            p
+            for name, said in sorted((words.get("sources") or {}).items())
+            if said.get("open")
+            for p in _no_web_page(f"words sources {name} open", said["open"], registry)
+        ]
+    )
 
 
 def source_label_problems(

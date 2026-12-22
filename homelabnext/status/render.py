@@ -217,6 +217,7 @@ border-radius:.5rem;padding:.5rem .55rem;min-width:0;text-decoration:none}
 .hcols{display:grid;grid-template-columns:17rem minmax(0,1fr) 20rem;gap:.75rem}
 .hcols>div{min-width:0}.hcols h3{margin:0 0 .5rem;font-size:.78rem;letter-spacing:.08em;color:var(--mute);
 text-transform:uppercase}.hcols h3:not(:first-child){margin-top:1rem}
+.hlane{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,20rem),1fr));gap:0 .6rem}
 .hcard,.cpc{display:block;background:var(--panel);border:1px solid var(--line);border-left:.3rem solid var(--unknown);
 border-radius:.6rem;padding:.65rem .75rem;margin:0 0 .6rem;text-decoration:none}
 .hcard.ok,.hcard.warn,.hcard.fail,.hcard.unknown,.hcard.stale,.cpc.ok,.cpc.warn,.cpc.fail,.cpc.unknown,.cpc.stale{color:inherit}

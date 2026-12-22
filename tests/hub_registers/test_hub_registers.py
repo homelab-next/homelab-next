@@ -9,6 +9,7 @@ import json
 import os
 import re
 import threading
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -16,7 +17,7 @@ from reg_helpers import AUTHORIZED, ROOT, T0, VIEWS, front_door, request
 
 from homelabnext.registers.schema import RegisterError, validate_invariants
 from homelabnext.registry.model import load
-from homelabnext.status import build_status, load_views, views_problems
+from homelabnext.status import build_status, cli, load_views, views_problems
 from homelabnext.status import registers as reg
 from homelabnext.status.agents import ActivityStore
 from homelabnext.status.agents.pages import AgentSite
@@ -450,6 +451,20 @@ def test_a_card_gives_its_reason_in_words_and_keeps_the_query_under_how_it_is_ch
     assert len(why) == 160 and why.endswith("...")
 
 
+def test_a_check_with_a_seat_route_belongs_to_a_seat_and_any_other_to_nobody(regs):
+    register = yaml.safe_load((regs / "invariants.yml").read_text())
+    crit = {c["id"]: c for c in register["criteria"]}
+    crit["A-01"].update(route="seat", seat="desk-two")
+    crit["A-02"].update(route="seat")
+    crit["A-03"].update(route="phone")
+    _dump(regs / "invariants.yml", register)
+    assert _site(regs).criterion_seats() == {"A-01": "desk-two", "A-02": "seat"}
+    # the running hub hands the register's words and seats to its pages
+    names = cli._names(SimpleNamespace(hosts={}), None, _site(regs))
+    assert names.seats() == _site(regs).criterion_seats()
+    assert names.broken() == _site(regs).criterion_broken()
+
+
 def _criteria_cards(html):
     """``(state class, id)`` of every criterion card, in page order."""
     return re.findall(r'<div class="hcard (\w+)" id="([^"]+)">', html)
@@ -497,6 +512,7 @@ def test_criterion_titles_of_an_unreadable_register_are_empty(tmp_path):
     root = tmp_path / "none"
     root.mkdir()
     assert _site(root).criterion_titles() == {} == _site(root).criterion_broken()
+    assert _site(root).criterion_seats() == {}
     (root / "invariants.yml").write_text("{not yaml: [")
     assert _site(root).criterion_titles() == {}
 
@@ -1151,3 +1167,26 @@ def test_the_words_of_a_broken_criterion_hold_one_number(regs, broken, ok):
     except RegisterError as exc:
         said = str(exc)
     assert ("`broken` is a text with one {n}" in said) is not ok
+
+
+@pytest.mark.parametrize(
+    "said, ok",
+    [
+        ({"route": "seat"}, True),
+        ({"route": "seat", "seat": "desk-two"}, True),
+        ({"route": "phone", "seat": "desk-two"}, False),
+        ({"seat": "desk-two"}, False),
+        ({"route": "seat", "seat": "Desk two"}, False),
+    ],
+)
+def test_a_criterions_seat_is_a_name_and_needs_the_seat_route(regs, said, ok):
+    doc = yaml.safe_load((regs / "invariants.yml").read_text())
+    for c in doc["criteria"]:
+        c.setdefault("remediation", "restart the thing by hand")
+    doc["criteria"][0].update(said)
+    try:
+        validate_invariants(doc)
+        problems = ""
+    except RegisterError as exc:
+        problems = str(exc)
+    assert ("`seat` names the seat of a check" in problems) is not ok
