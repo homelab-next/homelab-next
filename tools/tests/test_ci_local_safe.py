@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from tests import suite_policy
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -243,8 +245,12 @@ def _running(pid: int) -> bool:
     ],
 )
 def test_a_stopped_run_leaves_no_process(tmp_path, how, signum):
-    if how == "netns" and not ci_local.Host._probe_netns():
-        pytest.skip("sudo -n unshare --net is not available")
+    if how == "netns":
+        suite_policy.require_tool(
+            "unshare",
+            available=ci_local.Host._probe_netns,
+            unusable="sudo -n unshare --net makes no network namespace (not available)",
+        )
     pids = tmp_path / "pids"
     (tmp_path / "test_sleeps.py").write_text(textwrap.dedent(SLEEPER.format(pids=str(pids))))
     (tmp_path / "tools").mkdir()
