@@ -173,9 +173,13 @@ groups:
 {% endraw %}
       # A module slice (hw_slice_*, hardware_metrics collector slices) that the kernel throttles at its MemoryHigh,
       # or that waits on memory: its program cannot use the memory it was given, and nothing is OOM-killed, so no
-      # other rule sees it (LL-735: a lake engine at "free" memory, memory.events high at 6.5 million).
+      # other rule sees it (LL-735: a lake engine at "free" memory, memory.events high at 6.5 million). A touch of
+      # MemoryHigh alone is not that: a program that maps its files reaches it with reclaimable file cache and waits for
+      # nothing, so the throttle alert also wants the slice to have waited for memory.
       - alert: SliceMemoryThrottled
-        expr: increase(hw_slice_memory_high_events_total[10m]) > 0
+        expr: >-
+          increase(hw_slice_memory_high_events_total[10m]) > 0
+          and hw_slice_memory_pressure_some_avg300 > 1
         for: 10m
         labels:
           severity: warning

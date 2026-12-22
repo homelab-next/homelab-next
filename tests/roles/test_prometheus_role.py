@@ -2464,12 +2464,18 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: a, mountpoint: /data, fstype: ext4}
             exp_annotations: {summary: "a /data is filling at its recent rate and will be full within 24 h (-740B projected)"}
-  - name: a module slice the kernel keeps throttling at its MemoryHigh fires; a flat counter and one throttled only once do not (LL-735)
+  - name: a module slice the kernel keeps throttling at its MemoryHigh fires; a flat counter, one throttled only once and one that waits for nothing do not (LL-735)
     interval: 1m
     input_series:
       - {series: 'hw_slice_memory_high_events_total{instance="a", slice="hnx_m-server"}', values: '0+100x40'}
       - {series: 'hw_slice_memory_high_events_total{instance="b", slice="hnx_m-server"}', values: '6500000x40'}
       - {series: 'hw_slice_memory_high_events_total{instance="c", slice="hnx_m-server"}', values: '0x5 50x35'}
+      # d: touches MemoryHigh all the time and never waits (reclaimed file cache)
+      - {series: 'hw_slice_memory_high_events_total{instance="d", slice="hnx_m-server"}', values: '0+100x40'}
+      - {series: 'hw_slice_memory_pressure_some_avg300{instance="a", slice="hnx_m-server"}', values: '4x40'}
+      - {series: 'hw_slice_memory_pressure_some_avg300{instance="b", slice="hnx_m-server"}', values: '4x40'}
+      - {series: 'hw_slice_memory_pressure_some_avg300{instance="c", slice="hnx_m-server"}', values: '4x40'}
+      - {series: 'hw_slice_memory_pressure_some_avg300{instance="d", slice="hnx_m-server"}', values: '0x40'}
     alert_rule_test:
       - eval_time: 30m
         alertname: SliceMemoryThrottled
