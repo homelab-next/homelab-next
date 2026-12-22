@@ -91,6 +91,11 @@
       ansible.builtin.command:
         argv: ["{{ suricata_enroll_suricatasc_cli }}", -c, reload-rules]
       changed_when: true
+      # a sensor that is still starting has no socket yet: wait for it, but not for any other error
+      register: groups_reloaded
+      until: groups_reloaded.rc == 0 or 'Unable to connect' not in groups_reloaded.stderr
+      retries: "{{ hnx_sensor_socket_retries | default(12) }}"
+      delay: "{{ hnx_sensor_socket_delay | default(5) }}"
     - name: Clear the pending reload
       ansible.builtin.file:
         path: "{{ suricata_enroll_config_dir }}/{{ suricata_enroll_pending_file }}"

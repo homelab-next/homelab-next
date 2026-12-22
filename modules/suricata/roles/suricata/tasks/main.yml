@@ -299,6 +299,15 @@
         name: suricata.service
         state: restarted
       when: suricata_conf is changed and (suricata_was_active.rc | default(1)) == 0
+    # suricata_enroll's marker: the sensor just (re)started read the groups, and a reload sent now
+    # would find no socket yet
+    - name: A fresh start read the address groups, so no reload of them is pending
+      ansible.builtin.file:
+        path: >-
+          {{ suricata_config_dir }}/{{ (lookup('ansible.builtin.file', role_path ~ '/../../../../ansible/roles/suricata_enroll/vars/main.yml')
+              | from_yaml).suricata_enroll_pending_file }}
+        state: absent
+      when: suricata_conf is changed or (suricata_was_active.rc | default(1)) != 0
 
 # Changed thresholds or local rules alone are applied with a rule reload (no capture gap). A start or restart above
 # already loaded them. The marker makes a failed or skipped reload retry on the next run.
@@ -314,6 +323,11 @@
       ansible.builtin.command:
         argv: ["{{ suricata_suricatasc_cli }}", -c, reload-rules]
       changed_when: true
+      # as in suricata_enroll: wait for the socket of a sensor that is still starting
+      register: suricata_reloaded
+      until: suricata_reloaded.rc == 0 or 'Unable to connect' not in suricata_reloaded.stderr
+      retries: "{{ hnx_sensor_socket_retries | default(12) }}"
+      delay: "{{ hnx_sensor_socket_delay | default(5) }}"
       when:
         - suricata_service_manage | bool
         - suricata_reload | bool

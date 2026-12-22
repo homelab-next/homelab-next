@@ -22,6 +22,7 @@ TASKS = next(
 )
 ROLE = TASKS.parents[1]
 PFX = ROLE.name
+ENROLL = ROOT / "ansible" / "roles" / (PFX + "_enroll")
 DEFAULTS = yaml.safe_load((ROLE / "defaults" / "main.yml").read_text())
 SPECS = yaml.safe_load((ROLE / "meta" / "argument_specs.yml").read_text())["argument_specs"]
 # the stream events that fire per packet once a flow is desynchronised (bounded by default) and the
@@ -197,3 +198,119 @@ def test_a_malformed_entry_is_refused_before_anything_is_written(tmp_path, bad):
     r = _run(tmp_path, bad, conf)
     assert r.returncode != 0
     assert not (conf / "threshold.config").exists()
+
+
+FRESH = "A fresh start read the address groups, so no reload of them is pending"
+
+
+def _service_block():
+    (svc,) = [t for t in _doc() if t.get("name", "").startswith("Start the sensor")]
+    return svc["block"]
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize(
+    ("changed", "active_rc", "cleared"),
+    [(True, 0, True), (False, 3, True), (False, 0, False)],
+    ids=["restarted", "started", "kept running"],
+)
+def test_a_restart_or_start_clears_the_pending_address_group_reload(
+    tmp_path, changed, active_rc, cleared
+):
+    """A sensor that was just (re)started has read the groups: a reload sent right after would
+    find no socket yet and fail the run. A sensor that kept running still owes the reload."""
+    block = _service_block()
+    names = [t["name"] for t in block]
+    assert names.index(FRESH) > next(i for i, n in enumerate(names) if n.startswith("Restart"))
+    enroll = ENROLL / "vars" / "main.yml"
+    marker = tmp_path / yaml.safe_load(enroll.read_text())[PFX + "_enroll_pending_file"]
+    marker.write_text("owed\n")
+    play = [
+        {
+            "hosts": "localhost",
+            "connection": "local",
+            "gather_facts": False,
+            "vars": {
+                "role_path": str(ROLE),
+                PFX + "_config_dir": str(tmp_path),
+                PFX + "_conf": {"changed": changed},
+                PFX + "_was_active": {"rc": active_rc},
+            },
+            "tasks": [block[names.index(FRESH)]],
+        }
+    ]
+    (tmp_path / "p.yml").write_text(yaml.safe_dump(play))
+    r = subprocess.run(
+        [
+            "ansible-playbook",
+            "-i",
+            "localhost,",
+            "-e",
+            "ansible_python_interpreter=auto_silent",
+            str(tmp_path / "p.yml"),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={"PATH": __import__("os").environ["PATH"], "HOME": str(tmp_path)},
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert marker.exists() is not cleared
+
+
+# a client whose socket refuses the first UP_AFTER calls, as a sensor that is still starting does
+STARTING = """#!/bin/sh
+echo "$@" >> LOG
+[ "$(wc -l < LOG)" -gt UP_AFTER ] && exit 0
+echo "Unable to connect to socket /run/x.socket: [Errno 111] Connection refused" >&2
+exit 1
+"""
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize(("up_after", "ok"), [(2, True), (99, False)], ids=["starting", "down"])
+def test_the_address_group_reload_waits_for_the_socket_for_a_limited_time(tmp_path, up_after, ok):
+    """A starting sensor is waited for; one that is down still fails, and the reload stays owed."""
+    doc = yaml.safe_load((ENROLL / "tasks" / "main.yml").read_text())
+    tasks = [t for t in doc if t.get("name", "").endswith(("still pending", "is pending"))]
+    assert len(tasks) == 2
+    calls, client = tmp_path / "calls", tmp_path / "client"
+    client.write_text(STARTING.replace("LOG", str(calls)).replace("UP_AFTER", str(up_after)))
+    client.chmod(0o755)
+    marker = tmp_path / "pending"
+    marker.write_text("owed\n")
+    play = [
+        {
+            "hosts": "localhost",
+            "connection": "local",
+            "gather_facts": False,
+            "vars": {
+                PFX + "_enroll_config_dir": str(tmp_path),
+                PFX + "_enroll_pending_file": marker.name,
+                PFX + "_enroll_" + PFX + "sc_cli": str(client),
+                PFX + "_enroll_reload": True,
+                "hnx_sensor_socket_retries": 2,
+                "hnx_sensor_socket_delay": 0,
+            },
+            "tasks": tasks,
+        }
+    ]
+    (tmp_path / "p.yml").write_text(yaml.safe_dump(play))
+    r = subprocess.run(
+        [
+            "ansible-playbook",
+            "-i",
+            "localhost,",
+            "-e",
+            "ansible_python_interpreter=auto_silent",
+            str(tmp_path / "p.yml"),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={"PATH": __import__("os").environ["PATH"], "HOME": str(tmp_path)},
+    )
+    assert (r.returncode == 0) is ok, r.stdout + r.stderr
+    # down: the first call and at most the retries, then the failure
+    assert len(calls.read_text().splitlines()) == 3
+    assert marker.exists() is not ok
