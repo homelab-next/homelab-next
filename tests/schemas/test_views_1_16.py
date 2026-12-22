@@ -44,7 +44,7 @@ def test_what_to_do_a_runbook_and_a_link_are_accepted():
         {"open": {**OPEN, "path": "https://elsewhere.example/"}},
         {"open": {**OPEN, "path": '/x" onclick="y'}},
         {"open": {"service": "case-store", "title": "Open it there"}},
-        {"open": {**OPEN, "address": "192.0.2.1"}},
+        {"open": {**OPEN, "address": "node-a.example"}},
     ],
 )
 def test_anything_else_is_refused(said):
