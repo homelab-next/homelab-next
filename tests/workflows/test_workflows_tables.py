@@ -12,6 +12,7 @@ that look one up, and the ``notify.page`` handler they call.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import subprocess
@@ -268,3 +269,9 @@ def test_an_expired_results_document_is_no_table():
     for bad in ("2001-01-01T00:00:00+00:00", "2001-01-01T00:00:00", "soon"):
         with pytest.raises(TableError):
             invariants_rows({**doc, "valid_until": bad}, keys)
+    # the clock is the caller's to give: the same document before and at its end
+    until = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+    timed = {**doc, "valid_until": until.isoformat()}
+    assert invariants_rows(timed, keys, now=until - dt.timedelta(seconds=1))["k"]["ok"]
+    with pytest.raises(TableError):
+        invariants_rows(timed, keys, now=until)

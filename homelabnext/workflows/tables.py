@@ -110,7 +110,7 @@ def read_table(
 
 
 def invariants_rows(
-    doc: Any, keys: Any, *, where: str = "the results document"
+    doc: Any, keys: Any, *, where: str = "the results document", now: dt.datetime | None = None
 ) -> dict[str, dict[str, Any]]:
     """The ``invariants-results`` rows: for each key the binding declares, the verdict over its
     criteria in the invariants runner's results document.  A row is ``ok`` only when every one of
@@ -129,7 +129,7 @@ def invariants_rows(
     if "valid_until" in doc:
         try:
             until = dt.datetime.fromisoformat(str(doc["valid_until"]))
-            expired = dt.datetime.now(dt.UTC) >= until
+            expired = (now or dt.datetime.now(dt.UTC)) >= until
         except (ValueError, TypeError):
             raise TableError(f"{where}: bad valid_until") from None
         if expired:
