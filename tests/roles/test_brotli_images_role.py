@@ -285,13 +285,22 @@ def test_upgrade_records_a_derived_target_and_loads_its_archive(m, tmp_path):
     }
 
 
+def test_upgrade_to_an_own_image_that_is_nowhere_is_refused_before_the_stop(m, tmp_path):
+    r = upgrade(m, tmp_path, m.derived)
+    assert r.returncode != 0 and "_image_archive (not set)" in r.stdout, r.stdout + r.stderr
+    assert loads(tmp_path) == [] and pending(tmp_path) is None
+
+
 @pytest.mark.parametrize("to", ["derived", "upstream"])
 def test_upgrade_from_a_derived_pin_compares_the_applications_version(m, tmp_path, to):
     repo, suffix = (m.own_repo, f"-brotli{BROTLI}") if to == "derived" else (m.upstream_repo, "")
     pin = {m.image_var: m.derived}
+    (tmp_path / "present").write_text(f"{m.own_repo}@{DIGEST}\n")
     older = m.older
     r = upgrade(m, tmp_path, f"{repo}:{older}{suffix}@{DIGEST}", **pin)
-    assert r.returncode != 0 and re.search("equal to or newer than|is older than", r.stdout), r.stdout
+    assert r.returncode != 0 and re.search("equal to or newer than|is older than", r.stdout), (
+        r.stdout
+    )
     assert pending(tmp_path) is None
     for version in (m.app_version, m.newer):
         r = upgrade(m, tmp_path, f"{repo}:{version}{suffix}@{DIGEST}", **pin)

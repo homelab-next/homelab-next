@@ -56,6 +56,7 @@
         fail_msg: "intelowl: the application migrates its database forward on first start and cannot go back; {{ intelowl_up_app }} is older than {{ intelowl_version }}"
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
+    # without an archive too: an image that is nowhere is refused here, before anything is stopped
     - name: Load the target image when it is the lab's own and the daemon lacks it
       ansible.builtin.include_tasks:
         file: image.yml
@@ -63,7 +64,7 @@
           tags: [upgrade]
       vars:
         intelowl_image: "{{ intelowl_up_app }}"
-      when: intelowl_image_archive != '' and intelowl_up_app.split('@')[0].rsplit(':', 1)[0] in intelowl_build_repositories
+      when: intelowl_up_app.split('@')[0].rsplit(':', 1)[0] in intelowl_build_repositories
     - name: Build the application spec
       ansible.builtin.include_tasks: app.yml
     - name: Validate and record the bump (compose_app upgrade), the application first

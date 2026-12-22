@@ -24,6 +24,7 @@
           start and cannot go back)
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
+    # without an archive too: an image that is nowhere is refused here, before anything is stopped
     - name: Load the target image when it is the lab's own and the daemon lacks it
       ansible.builtin.include_tasks:
         file: image.yml
@@ -31,7 +32,7 @@
           tags: [upgrade]
       vars:
         research_image: "{{ research_target_image }}"
-      when: research_image_archive != '' and research_target_image.split('@')[0].rsplit(':', 1)[0] in research_build_repositories
+      when: research_target_image.split('@')[0].rsplit(':', 1)[0] in research_build_repositories
     - name: Build the application spec
       ansible.builtin.include_tasks: app.yml
     - name: Validate and record the bump (compose_app upgrade)

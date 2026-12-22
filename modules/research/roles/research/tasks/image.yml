@@ -26,7 +26,8 @@
           - research_archive.stat.exists and research_archive.stat.isreg
           - research_archive.stat.checksum | default('') == research_image_archive_sha256
         fail_msg: >-
-          research: {{ research_image_archive }} is not a regular file whose sha256 is research_image_archive_sha256
+          research: the daemon lacks the pinned image, and {{ research_image_archive | default('research_image_archive (not set)', true) }}
+          is not a regular file whose sha256 is research_image_archive_sha256
     - name: Load the image
       ansible.builtin.command:
         argv: [docker, load, -i, "{{ research_image_archive }}"]

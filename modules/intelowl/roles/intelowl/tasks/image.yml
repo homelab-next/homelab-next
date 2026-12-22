@@ -26,7 +26,8 @@
           - intelowl_archive.stat.exists and intelowl_archive.stat.isreg
           - intelowl_archive.stat.checksum | default('') == intelowl_image_archive_sha256
         fail_msg: >-
-          intelowl: {{ intelowl_image_archive }} is not a regular file whose sha256 is intelowl_image_archive_sha256
+          intelowl: the daemon lacks the pinned image, and {{ intelowl_image_archive | default('intelowl_image_archive (not set)', true) }}
+          is not a regular file whose sha256 is intelowl_image_archive_sha256
     - name: Load the image
       ansible.builtin.command:
         argv: [docker, load, -i, "{{ intelowl_image_archive }}"]
