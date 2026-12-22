@@ -103,7 +103,7 @@ Nothing here names a real host, address, VM id, account or domain; those live in
 
 The upstream image's PHP is older than the fix for CVE-2026-109618. `image/Dockerfile` builds the
 same upstream image (same reference and digest) with only Debian's `php8.4` packages upgraded to one
-exact version. The application, user, entrypoint, command and ports are the upstream's. Using it is
+exact version, and its Brotli library to the one with the fix for CVE-2026-111497. The application, user, entrypoint, command and ports are the upstream's. Using it is
 optional: with the upstream pin the role works as before.
 
 **Build** (a checkout of this repository, on a machine with the network and the containerd image store):
