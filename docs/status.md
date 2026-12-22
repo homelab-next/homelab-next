@@ -714,6 +714,33 @@ needs the person first. "Nothing to show" is never one word; it is one of three 
 - "No fresh data since 14:02Z (3h 10m ago)": it was read and has gone quiet;
 - "Connected, but no data yet": it answers and lists nothing (or what that means: "No alarm is firing").
 
+**When, where, how often.** Under each reading that is not OK stands when it happened, on which
+machine and which source says so; its name leads to the page of that one reading
+(`/hud/list?source=...&item=...`): the facts, what to do, the check's or the runbook's entry, the link
+into the product, and the raw text of the source last. Within one state the newest stands first. The
+time is the event's own where the source delivers one, else since when the reading is in its state. A
+source delivers them through `mapping.details` (service schema 2.19, declarative selectors):
+
+```yaml
+mapping:
+  items: $.data[*]
+  item: title
+  state: severity
+  summary: description
+  details:
+    last: [event_time, created]      # the first selector that finds something
+    first: first_seen
+    count: events                    # default 1
+    host: machine                    # also address, account, process, domain, rule, level, ref
+    id: id                           # for the link into the product
+```
+
+Entries with the same `item` then are one reading: the worst state, the newest entry's words, the first
+and last time, and the count. A time that cannot be read is left out, never guessed, and an event that
+brings no facts says "no details delivered". Details can name people and machines, so the hub keeps
+them beside the observation and never in the status document: no public page, export or `status.json`
+can carry one.
+
 Everything no source feeds yet (sources never read, and home page sections, steps and cards without a
 source) stands together under the last heading of the all-modules view, with what each one needs.
 
@@ -721,7 +748,9 @@ The words are the lab's data: the optional `words:` block of `views.yml` (views 
 `modules.<module>` gives the `title` and `what` of a card; `sources.<source id>` gives a `title`,
 `needs` (what is missing while it was never read), `empty` (what an answer with no readings means;
 such an answer then counts as OK) and `means` (what each reading says, for a source whose own text is
-only a title). `hnx status views check` refuses a module or source that is not registered; one without
+only a title). Views 1.16 adds `do` (what a person does about it), `runbook` (its id) and `open` (the
+product that holds the event: a registry service, a path in which `{id}` is the event's own id, and
+the words of the link, which say who can open it from where). `hnx status views check` refuses a module or source that is not registered; one without
 words is named from its id. Ids inside a reading get their name from files the hub already has
 (`homelabnext.status.names`): a guest number from `--guests`, a host address from the registry, a
 criterion id from the invariants register. Neither block ever enters the status document, so no
