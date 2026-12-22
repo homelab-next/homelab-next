@@ -167,6 +167,9 @@ suite_shared_budgets = [
   # 2026-12-20 (#1078, Code Mode unfrozen): the Code Mode golden suite's module fixture builds the fence fake's whole report in
   # process; out of the experimental job it is shared setup of tests/golden, 15.8-20.7 s per shard on the pool (1.1 s before)
   "tests/golden = 40",
+  # 2026-12-22: the browser width test's module fixture opens a real browser; a hosted shard spent up to 26.6 s
+  # setting it up beside xdist workers; 40 is 1.5x that
+  "tests/browser = 40",
 ]
 suite_budgets = [
   # 2026-11-23 (operator, "I dont care about limits ... the end goal is things getting done"; GATE EDIT):
