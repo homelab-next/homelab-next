@@ -15,10 +15,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 REG = sc.build_registry(ROOT)
 CURRENT = json.loads((ROOT / "schemas/status/views.schema.json").read_text())
-FROZEN = {
-    v: json.loads((ROOT / f"schemas/_frozen/{v}/status/views.schema.json").read_text())
-    for v in ("1.17", "1.18")
-}
+# 1.18 shipped in one change with 1.19, so only 1.17 is frozen before the live schema
+BEFORE = json.loads((ROOT / "schemas/_frozen/1.17/status/views.schema.json").read_text())
 DOC = yaml.safe_load((ROOT / "examples/status/views.yml").read_text())
 WAITS = {
     "name": "store-log",
@@ -36,9 +34,8 @@ def _errors(*, seats=None, **said):
     return sc.errors_for(CURRENT, doc, REG)
 
 
-def test_1_18_is_frozen_and_additive():
-    assert sc.is_additive(FROZEN["1.17"], FROZEN["1.18"]) == []
-    assert sc.is_additive(FROZEN["1.18"], CURRENT) == []
+def test_1_18_is_additive():
+    assert sc.is_additive(BEFORE, CURRENT) == []
 
 
 def test_a_seat_and_what_waits_for_the_person():
