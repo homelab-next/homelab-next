@@ -89,6 +89,14 @@ prometheus_heartbeat_allow_unresolved: false
 # title, counts in the body) and, while that set is not empty, POSTs the webhook a fixed body
 # {"event":"<name>"} with the bearer token: no alert text ever reaches the webhook.
 prometheus_alert_routes: []
+# Held alerts (README "Held alerts"): kept out of the post to prometheus_notify_topic until they have
+# fired for for_seconds (1-86400); one that ends before that posts nothing. Each entry is {match:
+# {alertname_in: [..]} or {label_regex: {label: regex}}, for_seconds: <n>}; every label_regex of an
+# entry must match; the first entry that matches wins. Routes and alert events are not held.
+prometheus_alert_hold: []
+# The host exporter's textfile directory on this guest: with it the forwarder writes the gauge
+# hnx_alerts_held there. Empty (default): no gauge.
+prometheus_alert_hold_textfile_dir: ""
 # Alert events (README "Alert events"), off by default. With prometheus_event_intake_url set (the
 # events intake's POST URL, path /v1/events) the forwarder publishes one homelabnext.ops.alert.firing
 # event per firing episode of an alert, so that a StackStorm rule (pack alert-diagnose) can start a
