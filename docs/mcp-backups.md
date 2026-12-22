@@ -40,7 +40,8 @@ result. So:
   `namespaces`, a map of Proxmox VE node name to namespace (`{node-a: ns-a}`); the server lists the
   backup groups of every datastore it discovers in every mapped namespace. A group of type `vm` or
   `ct` with a numeric `backup-id` stands for that guest on that node, and its `last-backup` (the
-  newest *finished* snapshot; a backup still running is not yet one) is the recovery point; the
+  newest snapshot, counted only when its `files` hold the manifest: a backup still running is not
+  yet a recovery point, in this tool or in `list_recovery_points`) is the recovery point; the
   newest per guest wins and each guest row's `copies` lists the newest per datastore. Groups, not
   snapshots: a snapshot listing opens every snapshot of the namespace, which on a slow datastore
   that is being written to takes longer than a caller waits.

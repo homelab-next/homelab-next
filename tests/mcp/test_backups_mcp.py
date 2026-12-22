@@ -690,8 +690,13 @@ def test_help_usage_and_check_exit_codes(tmp_path, pve, pbs, capsys):
 # ---- recovery points come from the backup server; an audit token cannot list PVE backup volumes
 
 
-def snap(kind, vmid, ago_h):
-    return {"backup-type": kind, "backup-id": str(vmid), "backup-time": NOW_S - ago_h * H}
+def snap(kind, vmid, ago_h, finished=True):
+    return {
+        "backup-type": kind,
+        "backup-id": str(vmid),
+        "backup-time": NOW_S - ago_h * H,
+        "files": [{"filename": "index.json.blob"}] if finished else [{"filename": "a.img.fidx"}],
+    }
 
 
 PBS_SNAPS = "/api2/json/admin/datastore/main/snapshots"
@@ -716,8 +721,9 @@ def hidden_pve(storages, perms=None, jobs=None, **over):
     return routes
 
 
-def group(kind, vmid, ago_h, count=1):
+def group(kind, vmid, ago_h, count=1, finished=True):
     return {
+        "files": ["index.json.blob"] if finished else [],
         "backup-type": kind,
         "backup-id": str(vmid),
         "last-backup": 0 if ago_h is None else NOW_S - ago_h * H,
@@ -1203,14 +1209,40 @@ def test_a_group_listing_over_the_timeout_is_could_not_measure_never_empty(tmp_p
         stop(*servers)
 
 
-def test_a_group_with_no_finished_snapshot_is_no_recovery_point(tmp_path):
+@pytest.mark.parametrize("ago_h", [None, 1])  # 0, or the only snapshot's own time
+def test_a_group_with_no_finished_snapshot_is_no_recovery_point(tmp_path, ago_h):
     pve_r = hidden_pve([{"storage": "pbs", "type": "pbs"}])
     b, _, _, servers = both(
-        tmp_path, pve_r, pbs_routes(**{PBS_GROUPS: [group("vm", 100, None, count=1)]})
+        tmp_path, pve_r, pbs_routes(**{PBS_GROUPS: [group("vm", 100, ago_h, finished=False)]})
     )
     try:
         out = call(b, "backup_outcomes")[1]
         assert verdicts(out)[100] == "never"
         assert out["backup_servers"][0]["namespaces"][0]["snapshots"] == 1
+    finally:
+        stop(*servers)
+
+
+def test_recovery_points_leave_out_an_unfinished_snapshot(tmp_path):
+    pve_r = hidden_pve([{"storage": "pbs", "type": "pbs"}])
+    listing = [snap("vm", 100, 1, finished=False), snap("vm", 100, 30)]
+    b, _, _, servers = both(tmp_path, pve_r, pbs_routes(**{PBS_SNAPS: listing}))
+    try:
+        out = call(b, "list_recovery_points", {"node": "alpha", "vmid": 100})[1]
+        assert [p["created"] for p in out["recovery_points"]] == ["2027-01-09T06:00:00Z"]
+    finally:
+        stop(*servers)
+
+
+@pytest.mark.parametrize("missing", ["last-backup", "files"])
+def test_a_group_row_that_cannot_be_read_is_could_not_measure(tmp_path, missing):
+    pve_r = hidden_pve([{"storage": "pbs", "type": "pbs"}])
+    row = group("vm", 100, 5)
+    del row[missing]
+    b, _, _, servers = both(tmp_path, pve_r, pbs_routes(**{PBS_GROUPS: [row]}))
+    try:
+        out = call(b, "backup_outcomes")[1]
+        assert set(verdicts(out).values()) == {"unknown"}
+        assert out["measurement"]["complete"] is False
     finally:
         stop(*servers)

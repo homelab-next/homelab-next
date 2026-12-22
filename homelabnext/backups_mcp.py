@@ -519,6 +519,9 @@ def _applies(
     return pbs_ids is None or bool(dest & pbs_ids)  # "pbs"
 
 
+_MANIFEST = "index.json.blob"
+
+
 class BackupOutcomes:
     """Hypervisors and backup servers read through their own APIs, one bounded GET at a time.
     Nothing a tool call carries picks the address, the path, the method or the token."""
@@ -853,9 +856,17 @@ class BackupOutcomes:
             if not isinstance(r, dict) or r.get("backup-type") not in ("vm", "ct"):
                 continue
             guest, when = _vmid(r.get("backup-id")), _num(r.get("backup-time"))
-            if guest and when and _iso(when):
+            if guest and when and _iso(when) and self._finished(e, r):
                 out.append((r["backup-type"], guest, float(when)))
         return out
+
+    def _finished(self, e: Endpoint, row: Mapping[str, Any]) -> bool:
+        """Whether a listed snapshot (or a group's newest one) has its manifest, which is written
+        last: without it the backup is running or broken. A row without ``files`` is unreadable."""
+        files = row.get("files")
+        if not isinstance(files, list):
+            raise ToolError(f"{e.name}: a listing row has no files list")
+        return any((f.get("filename") if isinstance(f, dict) else f) == _MANIFEST for f in files)
 
     def _groups(self, e: Endpoint, store: str, ns: str) -> list[tuple[int, float | None, int]]:
         """One namespace's guest groups as ``(vmid, newest finished snapshot, snapshot count)``.
@@ -867,10 +878,13 @@ class BackupOutcomes:
             if not isinstance(r, dict) or r.get("backup-type") not in ("vm", "ct"):
                 continue
             guest, when = _vmid(r.get("backup-id")), _num(r.get("last-backup"))
-            if guest:
-                # 0 is the API's "no finished snapshot": a group with only a running backup
-                newest = float(when) if when and _iso(when) else None
-                out.append((guest, newest, int(_num(r.get("backup-count")) or 0)))
+            if not guest:
+                continue
+            if when is None:
+                raise ToolError(f"{e.name}: a group has no last-backup")
+            # a group with one snapshot reports its time even while it is unfinished
+            newest = float(when) if self._finished(e, r) and when and _iso(when) else None
+            out.append((guest, newest, int(_num(r.get("backup-count")) or 0)))
         return out
 
     def _read_namespaces(
