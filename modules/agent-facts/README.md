@@ -27,6 +27,9 @@ judge: the server changes nothing (tasking changes go through [`hnx tasking mcp`
 - the secret `agent-facts/read-token`, and its sha256 in the controller's tokens file as a caller of scope
   `read` and no other;
 - the vault folders above must be in the snapshot: some vault lane has to read them;
+- optional: `agent_facts_board_file` (the kanban register, needed by `board_summary`) and
+  `agent_facts_names_file` (`aliases: {short: full}`, `replaced: [name]`; a replaced agent's verdicts
+  count for nobody), both paths in the repository;
 - for each agent that uses it: a controller MCP catalog kind (url and address) and a grant in its profile.
 
 ## Health

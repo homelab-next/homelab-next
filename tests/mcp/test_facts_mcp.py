@@ -51,6 +51,7 @@ BOARD = """cards:
 - {ref: C-2, column: blocked, date: '2027-01-01', title: old open}
 - {ref: C-3, column: done, closed: '2027-01-09', title: just closed, result: shipped}
 - {ref: C-4, column: done, closed: '2026-12-01', title: closed long ago}
+- {ref: C-5, column: done, title: done with no date}
 - id: PRJ-001
   column: partial
   title: a project
@@ -58,6 +59,7 @@ BOARD = """cards:
   - {n: 1, status: done, date: '2027-01-10', text: built it}
   - {n: 2, status: done, date: '2026-12-01', text: long ago}
   - {n: 3, status: todo, text: later}
+  - {n: 4, status: done, text: undated}
 """
 
 QUEUE = """# Tasking queue
@@ -458,7 +460,7 @@ def test_board_summary_is_open_cards_and_recent_changes(tmp_path, doc):
     got = facts.board_summary({})
     assert got["since"] == "2027-01-09" and got["columns"] == {
         "blocked": 1,
-        "done": 2,
+        "done": 3,
         "partial": 1,
         "todo": 1,
     }
@@ -467,6 +469,9 @@ def test_board_summary_is_open_cards_and_recent_changes(tmp_path, doc):
     assert [c["ref"] for c in got["added_since"]["items"]] == ["C-1"]
     assert [(c["ref"], c["result"]) for c in got["closed_since"]["items"]] == [("C-3", "shipped")]
     assert "body" not in got["open"]["items"][0]
+    assert got["done_without_closed_date"] == 1 and got["steps_done_without_date"] == 1
+    # an offset is turned into the UTC date the board is written in
+    assert facts.board_summary({"since": "2027-01-10T02:00:00+05:00"})["since"] == "2027-01-09"
 
 
 def test_board_summary_without_a_board_is_not_measured(tmp_path, doc):
@@ -495,3 +500,10 @@ def test_names_file_counts_aliases_and_drops_replaced_agents(tmp_path, doc, snap
 
     assert scored({}) == ({"STALE": 1}, 0)
     assert scored({"names_file": "lab/names.yml"}) == ({"CONTRADICTED": 1}, 1)
+    # a short name of a replaced agent is replaced too, not the current agent its slug begins with
+    (adj / "b.md").write_text(note({"verdict": "STALE", "proposal": "2027-01-09-lead-old-x.md"}))
+    (adj / "c.md").write_text(note({"verdict": "STALE", "proposal": "2027-01-09-ld-old-x.md"}))
+    committed(
+        doc, {"lab/names.yml": "aliases: {ld: lead, ld-old: lead-old}\nreplaced: [lead-old]\n"}
+    )
+    assert scored({"names_file": "lab/names.yml"}) == ({"CONTRADICTED": 1}, 2)
