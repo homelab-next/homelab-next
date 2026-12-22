@@ -62,10 +62,13 @@ updates:
     cooldown:
       default-days: 14
     open-pull-requests-limit: 5
+    # One weekly pull request for all of them: each pull request is a full CI run, and five single ones blocked the runners on
+    # 2026-12-22.  Version updates only (a group's default), so a security update still comes at once, on its own.  A bump that
+    # must wait holds the group: take it out of the pull request by hand or ignore that version here.  pydantic pins
+    # pydantic-core exactly, so the two have to move together, which one group does.
     groups:
-      # pydantic pins pydantic-core exactly, so a core bump on its own can never install.
-      pydantic:
-        patterns: ["pydantic", "pydantic-core"]
+      python:
+        patterns: ["*"]
     commit-message:
       prefix: "deps"
 
@@ -123,11 +126,24 @@ updates:
     commit-message:
       prefix: "deps"
 
-  # The speech module's image (modules/tts) is built FROM a Python 3.11 slim base: its wheels are
-  # cp311 and hash-locked (image/requirements-*.txt), so patch releases only; a new Python is a
-  # re-lock and a re-test of the voice, done by hand.
+  # The modules' own images, one entry so their patch releases come as one pull request.  Patch releases only, for each:
+  # - modules/tts and modules/context are built FROM a Python 3.11 slim base: their wheels are cp311 and hash-locked
+  #   (image/requirements*.txt), so a new Python is a re-lock and a re-test, done by hand.
+  # - modules/strata: both bases are pinned by digest and the CUDA minor is part of the pin.
+  # - the lab's orchestrator image and modules/gateway are built FROM the Go toolchain image: the module's go.mod names the
+  #   toolchain (GOTOOLCHAIN=local), and a minor bump moves both.
+  # - modules/{research,intelowl} (rebuilt with a fixed Brotli), modules/freshrss (a newer PHP) and modules/media-automation
+  #   (a newer Chromium): FROM is the role's own pin, and a test fails a bump of one without the other, so finish it by hand.
   - package-ecosystem: docker
     directories:
+      - "/compose/lab-in-a-box/orchestrator"
+      - "/modules/context/image"
+      - "/modules/freshrss/image"
+      - "/modules/gateway/image"
+      - "/modules/intelowl/image"
+      - "/modules/media-automation/image"
+      - "/modules/research/image"
+      - "/modules/strata/image"
       - "/modules/tts/image"
     schedule:
       interval: weekly
@@ -136,79 +152,15 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      module-images:
+        patterns: ["*"]
     commit-message:
       prefix: "deps"
 
-  # The Strata module's image (sm_80, built by the lab from a pinned release): both bases are pinned by
-  # digest and the CUDA minor is part of the pin, so patch releases only.
+  # MISP is rebuilt like freshrss above, but it is updated only by plan: its own entry, never in a group.
   - package-ecosystem: docker
     directories:
-      - "/modules/strata/image"
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 14
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
-    commit-message:
-      prefix: "deps"
-
-  # The context module's image (modules/context) is built FROM the same Python 3.11 slim base: its
-  # wheels are cp311 and hash-locked (image/requirements.txt), so patch releases only.
-  - package-ecosystem: docker
-    directories:
-      - "/modules/context/image"
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 14
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
-    commit-message:
-      prefix: "deps"
-
-  # The lab's orchestrator image and the gateway module's image are built FROM the Go toolchain
-  # image: patch releases only, since the module's go.mod names the toolchain (GOTOOLCHAIN=local)
-  # and a minor bump moves both.
-  - package-ecosystem: docker
-    directories:
-      - "/compose/lab-in-a-box/orchestrator"
-      - "/modules/gateway/image"
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 14
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
-    commit-message:
-      prefix: "deps"
-
-  # The application images the lab rebuilds with a fixed Brotli (modules/{research,intelowl}/image):
-  # FROM is the role's own pin, and a test fails a bump of one without the other, so finish it by hand.
-  - package-ecosystem: docker
-    directories:
-      - "/modules/research/image"
-      - "/modules/intelowl/image"
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 14
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
-    commit-message:
-      prefix: "deps"
-
-  # The application images the lab rebuilds with a newer PHP (modules/{misp,freshrss}/image) or Chromium
-  # (modules/media-automation/image): FROM is the role's own pin, and a test fails a bump of one without
-  # the other, so finish it by hand.
-  - package-ecosystem: docker
-    directories:
-      - "/modules/freshrss/image"
-      - "/modules/media-automation/image"
       - "/modules/misp/image"
     schedule:
       interval: weekly
