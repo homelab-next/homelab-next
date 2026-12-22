@@ -93,7 +93,8 @@ and generated-docs checks (`docs facts`, systems and capability pages, the scrip
 `scripts reality`), the allowlist, product-name, copy-paste and `tools/experimental.yml` ratchets
 against the base, the review tier and swap gate, register ids, `shared_helpers_lint`, the leak,
 private-overlay and hygiene scans, `no_raw_endpoints`, `product_name_lint`, `role_lint`, SPDX,
-the changelog check, the invariants register's fast criteria, and the `static` pytest rules. It
+the changelog check, the invariants register's fast criteria, gofmt, vet and staticcheck when `orchestrator/`
+changed and Go is installed, and the `static` pytest rules. It
 ends with `precheck: OK in Ns`, or `precheck: FAILED in Ns: <targets>` naming each failed target
 (each target's output is grouped above). The base is the merge base with `origin/main` (fetch
 first); `BASE=<rev>` overrides it, and with no `origin/main` the ratchets are skipped and it says

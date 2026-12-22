@@ -81,7 +81,17 @@ precheck-run: agent-lint prompts-lint injection-check workflows scripts-check de
 precheck-run: ids-check conform-check spdx leak-scan changelog-check docs-site gateway-check bindings-check
 precheck-run: mcp-check contracts private-overlay-check licence-check helpers-lint dup-check tls-lint
 precheck-run: caddy-lint workstation-lint keyring-check run-output-lint invariants hygiene ratchets
-precheck-run: static-tests
+precheck-run: static-tests go-lint
+
+# gofmt, vet and the pinned staticcheck of CI's `go` job, before the push: only when the change touches a
+# Go module, and not in CI, where that job runs them.  Without a Go toolchain it says so and passes.
+.PHONY: go-lint
+go-lint:
+	@if [ -n "$$CI" ]; then echo "go-lint: left to CI's go job"; \
+	elif [ -z "$(BASE)" ] || git diff --quiet $(BASE) -- orchestrator; then echo "go-lint: no change under orchestrator/"; \
+	elif ! command -v go >/dev/null; then echo "go-lint: SKIPPED, no go here: CI's go job runs gofmt, vet and staticcheck"; \
+	else cd orchestrator && bad=$$(gofmt -l .) && if [ -n "$$bad" ]; then echo "not gofmt-formatted: $$bad"; exit 1; fi \
+	  && go vet ./... && go tool -modfile=tools/go.mod staticcheck ./... && echo "go-lint: ok"; fi
 
 # once per clone or worktree: `make precheck` as the git pre-push hook (git push --no-verify skips it)
 .PHONY: prepush-hook
