@@ -258,9 +258,14 @@ def test_converge_is_idempotent(tmp_path):
 @pytest.mark.static
 def test_main_runs_validate_then_dirs_then_credentials_then_settings_then_the_unit():
     steps = yaml.safe_load((Path(ROLE) / "tasks" / "main.yml").read_text())
-    assert [t["ansible.builtin.include_tasks"] for t in steps] == [
+    assert [t["ansible.builtin.include_tasks"] for t in steps[:-1]] == [
         "validate.yml", "dirs.yml", "credentials.yml", "config.yml", "units.yml",
     ]  # fmt: skip
+    # after them, the nightly copy of the ledger (off unless risk_score_db_dump)
+    assert steps[-1]["ansible.builtin.include_role"] == {
+        "name": "compose_app",
+        "tasks_from": "export_timer",
+    }
 
 
 @pytest.mark.static

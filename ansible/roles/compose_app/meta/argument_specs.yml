@@ -212,6 +212,16 @@ argument_specs:
         type: path
         description: Where the role writes the dump script's manifest (the jobs, the export directory).
         default: "{{ compose_app_dir }}/export-manifest.json"
+      compose_app_export_job_suffix:
+        type: str
+        description: >-
+          Appended to the job id of the dump's last-run record, so two applications on one guest keep
+          their own record.
+        default: ""
+      compose_app_export_low_priority:
+        type: bool
+        description: The dump runs at nice 19, idle I/O class and CPU weight 1.
+        default: false
       compose_app_export_last_run_dir:
         type: path
         description: The directory of the timer's last-run record (role last_run).

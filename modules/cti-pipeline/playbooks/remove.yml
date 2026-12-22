@@ -37,6 +37,19 @@
       loop:
         - "{{ cti_pipeline_unit_dir | default('/etc/systemd/system') }}/hnx-{{ cti_pipeline_logical_id }}@.service"
         - "{{ cti_pipeline_config_dir | default('/etc/hnx/' ~ cti_pipeline_logical_id) }}/credentials"
+    - name: Stop the nightly database copy (a no-op when it was never on)
+      ansible.builtin.command:
+        argv: ["systemctl", disable, --now, "hnx-export-{{ cti_pipeline_logical_id }}.timer"]
+      changed_when: true
+      failed_when: false
+    - name: Delete its units
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ cti_pipeline_unit_dir | default('/etc/systemd/system') }}/hnx-export-{{ cti_pipeline_logical_id }}.timer"
+        - "{{ cti_pipeline_unit_dir | default('/etc/systemd/system') }}/hnx-export-{{ cti_pipeline_logical_id }}.service"
+        - "{{ cti_pipeline_config_dir | default('/etc/hnx/' ~ cti_pipeline_logical_id) }}/db-dump.json"
     - name: Reload systemd
       ansible.builtin.command:
         argv: [systemctl, daemon-reload]

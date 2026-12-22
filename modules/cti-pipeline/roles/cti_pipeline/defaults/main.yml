@@ -167,3 +167,9 @@ cti_pipeline_quiesce_wait_s: 3600
 # a quiesce marker older than this was left by an export or restore that died: an install unmasks
 # its lane (a fresh one means one is running now, and its masks are left alone)
 cti_pipeline_quiesce_marker_max_age_s: 21600
+
+# the nightly copy of the SQLite database (role compose_app's export timer): SQLite's online backup
+# while the module runs, integrity_check on the copy, one previous copy kept, into
+# <data root>/export/db, where the guest's image backup and the restore drill read it
+cti_pipeline_db_dump: false
+cti_pipeline_db_dump_calendar: "*-*-* 08:10:00 UTC"

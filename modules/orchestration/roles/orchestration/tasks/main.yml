@@ -44,3 +44,25 @@
 
 - name: Remove the releases past the ones kept
   ansible.builtin.include_tasks: cleanup.yml
+
+# no compose application: the dump timer alone, over the database file (orchestration_db_dump off removes it)
+- name: The nightly copy of the database
+  ansible.builtin.include_role:
+    name: compose_app
+    tasks_from: export_timer
+  vars:
+    compose_app_name: "orchestration"
+    compose_app_spec: {}
+    compose_app_export_files: >-
+      {{ [{'name': 'controller', 'kind': 'sqlite', 'glob': orchestration_db_path}] if orchestration_db_dump | bool else [] }}
+    compose_app_export_dir: "{{ orchestration_export_dir }}"
+    compose_app_export_manifest: "{{ orchestration_config_dir }}/db-dump.json"
+    compose_app_export_calendar: "{{ orchestration_db_dump_calendar }}"
+    compose_app_export_job_suffix: "-orchestration"
+    compose_app_export_low_priority: true
+    compose_app_owner: "{{ orchestration_owner }}"
+    compose_app_group: "{{ orchestration_owner_group }}"
+    compose_app_root_owner: "{{ orchestration_owner }}"
+    compose_app_root_group: "{{ orchestration_owner_group }}"
+    compose_app_unit_dir: "{{ orchestration_systemd_dir }}"
+    compose_app_systemctl_cli: "{{ orchestration_systemctl_cli }}"

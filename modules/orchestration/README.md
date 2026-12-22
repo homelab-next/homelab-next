@@ -429,6 +429,10 @@ a kept store; delete it yourself when you no longer need it), then the copy is r
 reconciles: a job that was `running` becomes `failed` (never run a second time), `admitted` becomes
 `queued`. The export holds task text and answers: it is owner-only, like the database.
 
+`orchestration_db_dump: true` copies `controller.db` every night (`orchestration_db_dump_calendar`, 08:10 UTC) with SQLite's online
+backup while the module runs: `integrity_check` on the copy, one previous copy, mode 0600, lowest CPU and
+I/O priority, into `<export>/db/`, with its own last-run record. Off by default.
+
 ## Upgrade
 
 Build the new binary, then `playbooks/upgrade.yml -e orchestration_binary=<new> -e

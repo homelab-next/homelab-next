@@ -64,3 +64,7 @@ score exactly as it would be without this. The expected lines are stored and sta
 `readiness` (the runtime carries `hnx risk`; the credential is set), `backup` (declares the export),
 `export`/`restore` (a consistent SQLite copy with its sha256; restore never over a ledger that holds
 runs), `upgrade` (records the runtime release).
+
+`risk_score_db_dump: true` copies the ledger every night (`risk_score_db_dump_calendar`, 08:10 UTC) with SQLite's online
+backup while the module runs: `integrity_check` on the copy, one previous copy, mode 0600, lowest CPU and
+I/O priority, into `<export>/db/`, with its own last-run record. Off by default.

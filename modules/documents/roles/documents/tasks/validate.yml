@@ -2,6 +2,8 @@
 - name: Validate the settings
   ansible.builtin.assert:
     that:
+      # the copy runs from compose_app's export timer: alone, the module's switch would do nothing and say nothing
+      - not (documents_db_dump | bool) or (compose_app_export_timer | default(false) | bool)
       - documents_logical_id is match('^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z')
       - documents_image is match(documents_pinned_ref_pattern)
       - documents_tag is match(documents_version_tag_pattern)

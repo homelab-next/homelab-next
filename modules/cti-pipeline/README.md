@@ -258,6 +258,10 @@ Moving in from another host: run `cti_state.py export <its working tree> <dest> 
 --include state --include podcast` there (the same layout as a lane root), copy `<dest>` to the
 guest and restore it with the source's counts.
 
+`cti_pipeline_db_dump: true` copies the real lane's `data/cti.db` (not the shadow lane's) every night (`cti_pipeline_db_dump_calendar`, 08:10 UTC) with SQLite's online
+backup while the module runs: `integrity_check` on the copy, one previous copy, mode 0600, lowest CPU and
+I/O priority, into `<export>/db/`, with its own last-run record. Off by default.
+
 ## The app contract (what the app must read)
 
 - its lake schema from `cti_pipeline_lake_schema_env` and its publish mode from

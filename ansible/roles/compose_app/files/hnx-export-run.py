@@ -655,7 +655,13 @@ def main(argv=None):
                 failed.append(job["service"])
                 print(f"hnx-export-run: {job['service']}: FAILED: {exc}", file=sys.stderr)
                 continue
-            publish(export_fd, stage, job["service"])
+            try:
+                publish(export_fd, stage, job["service"])
+            except OSError as exc:
+                # a full or read-only target: the last good dump stays where it is
+                failed.append(job["service"])
+                print(f"hnx-export-run: {job['service']}: FAILED: {exc}", file=sys.stderr)
+                continue
             results[job["service"]] = {"engine": job["engine"], "files": files, "dumps": dumps}
             print(f"hnx-export-run: {job['service']}: {len(files)} dump(s) verified")
         if results:
