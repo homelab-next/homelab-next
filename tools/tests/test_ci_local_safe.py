@@ -340,3 +340,18 @@ def test_a_part_that_was_never_held_to_its_floor_blocks_the_push():
     results = [R("test", "ok"), R("coverage", "HOST"), R("coverage-floor", "SKIPPED")]
     assert ci_local.verdict(results, 3, True).startswith("ci-local: INCOMPLETE ")
     assert not ci_local.hook_allows(results)
+
+
+def test_base_runs_with_the_same_path_as_head_but_its_own_venv(monkeypatch):
+    monkeypatch.setattr(ci_local.Host, "_probe_netns", staticmethod(lambda: True))
+    host = ci_local.Host("/repo/.venv-ci/bin/python")
+
+    def path_of(env):
+        argv, _ = host.wrap(["pytest"], env, True)
+        (entry,) = [a for a in argv if a.startswith("PATH=")]
+        return entry.removeprefix("PATH=").split(":")
+
+    base = path_of({"PATH": "/base/venv/bin:/home/someone/bin", "VIRTUAL_ENV": "/base/venv"})
+    head = path_of({})
+    assert head[0] == "/repo/.venv-ci/bin" and base[0] == "/base/venv/bin"
+    assert head[1:] == base[1:] and "/home/someone/bin" not in base

@@ -86,18 +86,27 @@ def fw_name(g: Guest) -> str:
     return f"{g.vmid}.fw"
 
 
+#: a guest with this tag is held to its own addresses and has its refused egress logged
+IP_FILTER_TAG = "ip-filter"
+
+
 def guest_file(fleet: Fleet, g: Guest) -> str:
+    filtered = IP_FILTER_TAG in g.tags
     L = [
         f"# {HEADER}",
         f"# {g.id} on {g.node}",
         "[OPTIONS]",
         "enable: 1",
+        *(["ipfilter: 1"] if filtered else []),
         "policy_in: DROP",
         f"policy_out: {g.policy_out}",
         "log_level_in: nolog",
     ]
     if g.policy_out != "ACCEPT":
-        L.append("log_level_out: nolog")
+        L.append(f"log_level_out: {'info' if filtered else 'nolog'}")
+    if filtered:
+        L += ["", "[IPSET ipfilter-net0]"]
+        L += [checked(a, f"address of {g.id}") for a in g.addresses]
     L += ["", "[RULES]"]
     L += [line for r in g.firewall_rules for line in _rule_lines(fleet, dict(r), "IN")]
     L += [line for r in g.outbound_rules for line in _rule_lines(fleet, dict(r), "OUT")]

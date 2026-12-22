@@ -257,6 +257,25 @@ def test_rule_order_follows_the_file(good):
     ]
 
 
+def test_ip_filter_tag_holds_the_guest_to_its_own_address_and_logs_refused_egress(tmp_path):
+    def edit(doc):
+        doc["tags"] = ["ip-filter"]
+        doc["firewall_rules"]["policy_out"] = "DROP"
+
+    d = fleet_dir(tmp_path, "lake-core", edit)
+    fleet = load_fleet(d, STUB)
+    address = yaml.safe_load((d / "lake-core.yml").read_text())["network"]["ip"]
+    lines = render(fleet, "firewall-rules")["firewall/140.fw"].splitlines()
+    assert "ipfilter: 1" in lines and "log_level_out: info" in lines
+    assert lines[lines.index("[IPSET ipfilter-net0]") + 1] == address
+    assert lines.index("[IPSET ipfilter-net0]") < lines.index("[RULES]")
+
+
+def test_guest_without_the_ip_filter_tag_is_unchanged(good):
+    text = render(good, "firewall-rules")["firewall/140.fw"]
+    assert "ipfilter" not in text and "[IPSET" not in text
+
+
 def test_guest_without_rules_gets_drop_and_nothing_else(good):
     text = render(good, "firewall-rules")["firewall/130.fw"]
     assert "policy_in: DROP" in text and "IN ACCEPT" not in text

@@ -12,6 +12,8 @@
 # Environment:
 #   PY              the interpreter (default python3)
 #   PRECHECK_JOBS   make's job count (default: the CPU count)
+#   PRECHECK_PART   all (default: everything), or gates: everything but static-tests and invariants,
+#                   which CI runs as jobs of their own (precheck-parts)
 #   BASE            the commit the ratchets compare with; when unset, CI's event base
 #                   (HNX_PR_BASE / HNX_PUSH_BEFORE through homelabnext.gitbase) in CI, otherwise
 #                   the merge base with origin/main; with neither, the ratchets are skipped (said so)
@@ -22,18 +24,25 @@
 #   purpose: Run every static gate (lint, schemas, docs facts, catalogs, ratchets, leak and hygiene scans, invariants' fast criteria, the static pytest rules) in one parallel make run and name what failed.
 #   owner: maintainers
 #   trigger: [make:precheck]
-#   inputs: PY, PRECHECK_JOBS, BASE, HNX_PR_BASE, HNX_PUSH_BEFORE; the working tree
+#   inputs: PY, PRECHECK_JOBS, PRECHECK_PART, BASE, HNX_PR_BASE, HNX_PUSH_BEFORE; the working tree
 #   outputs: each gate's output, grouped per make target; the failed targets and the elapsed time
 #   exit:
 #     "0": every gate passed
 #     "1": some gate failed (the targets are named)
-#     "2": the base could not be decided in CI
+#     "2": the base could not be decided in CI, or PRECHECK_PART names no part
 set -uo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo" || exit 2
 PY=${PY:-python3}
 jobs=${PRECHECK_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
+
+# CI's jobs together run all of precheck-run (tests/gates/test_precheck_parts.py)
+case "${PRECHECK_PART:-all}" in
+  all) goal=(precheck-run) ;;
+  gates) goal=(-o static-tests -o invariants precheck-run) ;;
+  *) echo "precheck: no part named $PRECHECK_PART" >&2; exit 2 ;;
+esac
 
 base=${BASE:-}
 if [ -z "$base" ]; then
@@ -53,7 +62,7 @@ fi
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 start=$(date +%s)
-make -k -j"$jobs" --output-sync=target --no-print-directory precheck-run PY="$PY" \
+make -k -j"$jobs" --output-sync=target --no-print-directory "${goal[@]}" PY="$PY" \
   ${base:+BASE="$base"} 2>&1 | tee "$log"
 rc=${PIPESTATUS[0]}
 took=$(($(date +%s) - start))

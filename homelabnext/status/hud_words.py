@@ -5,9 +5,9 @@ Pure functions over plain rows, no I/O.  A reading is never a bare number (W1): 
 it is, the value with its unit, a state word with a shape (colour is never the only signal), and
 what the value means against its limit.  A unit comes from two places only: the mapper kind (the
 age mappers and ``job-last-run`` count seconds) or the lab's ``hud.units`` entry for that source.
-A reading whose unit is unknown shows no figure of its own (it shows the mapper's own sentence and
-"unit not declared"), and a thing with no source says ``not connected yet`` and reads NOT CONNECTED,
-never a number and never OK.
+A reading whose unit is unknown shows no figure of its own (it is told as the side of its limit it
+stands on), and a thing with no source says ``not connected yet`` and reads NOT CONNECTED, never a
+number and never OK.
 
 The limits are the ones the source's registry mapping already holds (``warn_after_s`` and
 ``fail_after_s`` for the age mappers, ``thresholds`` for a Prometheus query), read at serve time.
@@ -199,7 +199,7 @@ def meaning(state: str, value: Any, limit: Limit) -> str:
     unit, warn, fail = limit.unit, limit.warn, limit.fail
     v = _num(value)
     if limit.rule:
-        return limit.rule
+        return limit.rule if v else ""  # nothing waits: a rule for the oldest says nothing
     if v is None:  # nothing was measured: "under the warning line" would be a false comparison
         return ""
     if unit is None or unit in YES_NO or (warn is None and fail is None):
@@ -240,6 +240,18 @@ def meaning(state: str, value: Any, limit: Limit) -> str:
     return ""
 
 
+def _against(state: str, limit: Limit) -> str:
+    """:func:`meaning` for a value whose unit nobody declared: the side of its limit, no number."""
+    if limit.warn is None and limit.fail is None:
+        return ""
+    where, past = ("above", "at or below") if limit.below else ("under", "at or over")
+    if state == "ok":
+        return f"{where} its {'warning' if limit.warn is not None else 'fail'} limit"
+    if state == "warn":
+        return f"{past} its warning limit"
+    return f"{past} its limit" if state == "fail" else ""
+
+
 def limit_text(limit: Limit) -> str:
     """The limit as one phrase for the 'limit' line of a reading's body; empty when none is known
     (nothing is then said about limits)."""
@@ -275,6 +287,55 @@ def _bare(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", text.lower())
 
 
+_TIMER = re.compile(r"timer:([\w.-]+)/([\w.-]+)@([\w.-]+)")
+_OWN = re.compile(r"^(?:shadow:|hnx-)|\.(?:timer|service)$")
+
+
+def _joined(role: list[str], unit: list[str]) -> list[str]:
+    """The words of a role and of its unit, none said twice: ``status hub`` and ``hub pull`` make
+    ``status hub pull``."""
+    for big, small in ((role, unit), (unit, role)):
+        if any(big[i : i + len(small)] == small for i in range(len(big))):
+            return big
+    same = (k for k in range(min(len(role), len(unit)), 0, -1) if role[-k:] == unit[:k])
+    return role + unit[next(same, 0) :]
+
+
+_ACRONYMS = {
+    "acme",
+    "api",
+    "ci",
+    "cti",
+    "cve",
+    "dns",
+    "gpu",
+    "ids",
+    "llm",
+    "nut",
+    "siem",
+    "ups",
+    "vm",
+}
+
+
+def _spoken(words: Sequence[str]) -> str:
+    """The words of an id as one phrase, its known acronyms in capitals."""
+    return humanize(" ".join(w.upper() if w in _ACRONYMS else w for w in words))
+
+
+def item_words(item: str) -> str:
+    """An item's id as words, for the ids this project's own tools make: a scheduled job with its
+    host (``timer:disk_scan/run@host-a`` -> ``Disk scan run on host-a``), a rule on trial and a
+    timer's unit.  Any other id stays as it is, without the digest that tells two series apart."""
+    bare = _DIGEST.sub("", item)
+    if m := _TIMER.fullmatch(bare) or _TIMER.fullmatch(item):
+        role, unit = (re.split(r"[-_]+", x) for x in (m[1], _OWN.sub("", _OWN.sub("", m[2]))))
+        return f"{_spoken(_joined(role, unit))} on {m[3]}"
+    if item.startswith("shadow:") or item.endswith(".timer"):
+        return _spoken(re.split(r"[-_]+", _OWN.sub("", _OWN.sub("", bare))))
+    return bare
+
+
 def heading(title: str) -> str:
     """A title without its full stop: a colon and a sentence follow it in the lines."""
     return re.sub(r"(?<=[^.\s])\.$", "", title.strip())
@@ -305,12 +366,15 @@ def name_of(
     if label and builtin in _LABELLED:
         return _LABELLED[builtin].format(label=label, item=item)
     if builtin in _NAMES:
-        return _NAMES[builtin].format(item=item)
+        return _NAMES[builtin].format(item=item_words(item))
     if builtin and builtin.endswith("-alerts"):  # an alert list: the item is rule:target
         return alert_name(label or item)
     if titled := _titled(row):
         return titled
-    return f"{title}: {label or item}" if title else f"{row.get('module', '')} / {label or item}"
+    if title and not label and spec is not None and item == spec.id:
+        return title  # a source of one reading, which carries the source's own id
+    said = label or item_words(item)
+    return f"{title}: {said}" if title else f"{row.get('module', '')} / {said}"
 
 
 #: the texts the standing checks' own tools write (a query, an address or JSON, then the finding)
@@ -355,11 +419,19 @@ def _plain_check(text: str) -> str:
         return f"{found} found, {expected} expected"
     if m := _ANSWERED.fullmatch(text):
         return f"the answer was HTTP {m.group(1)}"
+    if text.startswith("cannot measure: the query returned no series"):
+        return "not measured: nothing delivers this figure yet, or it has stopped"
     if text.endswith(": connected") and " " not in text[:-11]:
         return "it accepts connections"
     if text.startswith(("{", "[")) and _is_json(text):
         return "the result stands in the technical text"
     return text
+
+
+#: a count written as "3 job(s)" or "3 failed job(s)"; a word that takes another plural stays
+_PLURAL = re.compile(r"\b(\d+)((?: \w+){0,1} \w+(?<![sy]))\(s\)")
+#: the limit a query's summary ends with, in figures (:func:`.products.threshold_state`)
+_NOTE = re.compile(r" \((?:warn|fail) at or (?:above|below) [^()]*\)$")
 
 
 def plain_reason(summary: str, item: str) -> str:
@@ -368,6 +440,7 @@ def plain_reason(summary: str, item: str) -> str:
     query with its number becomes a sentence; the page of the reading keeps the raw text."""
     text = _SEVERITY.sub("", _EXIT.sub("", _VERDICT.sub("", summary)))
     text = re.sub(rf"^(?:pass|fail|error)\s+{re.escape(item)}\s+", "", text, flags=re.IGNORECASE)
+    text = _PLURAL.sub(lambda m: f"{m[1]}{m[2]}" + ("" if m[1] == "1" else "s"), text)
     return _plain_check(text.strip()) or summary
 
 
@@ -408,10 +481,8 @@ def clock_text(text: str) -> str:
 
 
 def since_text(now: float, text: str) -> str:
-    """``since 14:02Z (3h 10m ago)``."""
-    if not text or _ts(text) is None:
-        return "since an unknown time"
-    return f"since {clock_text(text)} ({ago(now, text)} ago)"
+    """``since 14:02Z (3h 10m ago)``, dated as :func:`stamp_text`."""
+    return f"since {stamp_text(now, text)}"
 
 
 def stamp_text(now: float, text: str) -> str:
@@ -465,19 +536,26 @@ def reading(
         mean = meaning(state, row.get("value"), limit)
         sentence = f"{vt}, {mean}" if mean else vt
         fail_or_warn = limit.fail if limit.fail is not None else limit.warn
-        if fail_or_warn is not None and not limit.rule:
-            short = f"{vt} \u00b7 limit {value_text(fail_or_warn, limit.unit)}"
+        if limit.unit in YES_NO:  # "passed" says it; a limit in words would say nothing
+            short = vt
+        elif fail_or_warn is not None and not limit.rule:
+            short = f"now {vt}, limit {value_text(fail_or_warn, limit.unit)}"
         else:
-            short = f"reads {vt}"
+            short = f"now {vt}"
     elif limit.rule or limit.unit is not None:
         mean = meaning(state, row.get("value"), limit)
-        sentence = "; ".join(x for x in (summary, mean) if x) or WORD[state].title()
-        short = WORD[state].title() if not summary else summary[:40]
+        sentence = "; ".join(x for x in (summary, mean) if x) or WORD[state]
+        short = WORD[state] if not summary else summary[:40]
     else:
-        has_bounds = limit.warn is not None or limit.fail is not None
-        mean = "unit not declared" if has_bounds else ""
-        sentence = (f"{summary} ({mean})" if mean else summary) if summary else WORD[state].title()
-        short = WORD[state].title()
+        # a number nobody gave a unit says nothing; on which side of its limit it stands does
+        mean = _against(state, limit) if v is not None else ""
+        said = _NOTE.sub("", summary) if mean else summary
+        if v is not None and mean and (not said or said.endswith(_plain(v))):
+            sentence = mean
+        else:
+            sentence = " ".join(x for x in (said, mean and state != "ok" and f"({mean})") if x)
+            sentence = sentence or WORD[state]
+        short = WORD[state]
     return Reading(
         key=f"{row.get('source')}/{row.get('module')}/{row.get('item')}",
         source=str(row.get("source", "")),
@@ -507,7 +585,23 @@ def line_of(r: Reading) -> str:
     return f"{name}: {r.sentence.rstrip('.')}" if adds(r) else name
 
 
+def alone(r: Reading) -> str:
+    """:func:`line_of` for a reading that is all there is to tell: its state stands in for a
+    sentence that would add nothing (``AI gateway: OK``)."""
+    return line_of(r) if adds(r) else f"{line_of(r)}: {WORD[r.state]}"
+
+
 # ---------------------------------------------------------------- a group (W6, W9)
+def attention(bad: int, n: int, noun: str) -> str:
+    """``1 of 3 tables needs attention``."""
+    return f"{bad} of {n} {noun} need{'s' if bad == 1 else ''} attention".replace("  ", " ")
+
+
+def all_ok(n: int, noun: str) -> str:
+    """``Both tables are OK``, ``All 3 tables are OK``."""
+    return f"{'Both' if n == 2 else f'All {n}'} {noun} are OK"
+
+
 def names_text(names: Sequence[str], cap: int = 4) -> str:
     """``a, b and 3 more``."""
     shown = ", ".join(names[:cap])
@@ -557,7 +651,7 @@ def group_words(
     if silent:
         parts = silence_words(silent, now)
         if bad:
-            parts.append(f"{len(bad)} of {n} {noun} need attention")
+            parts.append(attention(len(bad), n, noun))
         elif n:
             parts.append(f"The other {n} {noun} are OK" if n > 1 else "The other reading is OK")
         never = sum(1 for _, last in silent if last == "")
@@ -573,12 +667,12 @@ def group_words(
         return said + tail + ".", "nothing listed" if empty else "no data yet"
     if bad:
         top = sorted(bad, key=lambda r: (-SEVERITY[r.state], r.name))[0]
-        s = f"{len(bad)} of {n} {noun} need attention. Worst: {line_of(top)}"
-        return s + tail + ".", f"{len(bad)} of {n} need attention"
+        s = f"{attention(len(bad), n, noun)}. Worst: {line_of(top)}" if n > 1 else line_of(top)
+        return s + tail + ".", attention(len(bad), n, "")
     if n == 1:
         r = readings[0]
-        return line_of(r) + tail + ".", r.short
-    s = f"All {n} {noun} are OK"
+        return alone(r) + tail + ".", r.short
+    s = all_ok(n, noun)
     ranked = [r for r in readings if r.ratio is not None]
     if ranked:
         top = max(ranked, key=lambda r: (r.ratio or 0.0, r.name))

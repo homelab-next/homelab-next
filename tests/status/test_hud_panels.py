@@ -117,9 +117,13 @@ def test_a_card_has_a_title_one_line_and_the_failing_readings_with_their_reason(
     card = cards(view(page(_filled(lab)), "modules"))["Metrics and alarms"]
     assert card.startswith("fail") and "■ ACT" in card
     assert "Watches every machine and service" in card
-    assert "1 of 2 readings needs attention." in card
+    # "node-b" is an alert that fires by design: in the list, in no count
+    assert "1 of 1 reading needs attention." in card and "1 OK" not in card
     assert re.search(rf"<b>[^<]*{SECRETS[0]}[^<]*</b></a>: [^<]*{SECRETS[1]}", card)
-    assert "1 OK" in card and "node-b" not in card
+    assert "node-b" not in card
+    lab.rec("invariants", d("X-01", "ok", "pass: holds"), d("X-02", "fail", "fail: broken"))
+    checks = cards(view(page(lab), "modules"))["Standing checks"]
+    assert "1 of 2 readings needs attention." in checks and "1 OK" in checks
 
 
 def test_the_cards_put_first_what_needs_the_person_and_last_what_is_not_connected(lab):

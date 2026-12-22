@@ -607,16 +607,16 @@ def nifi(status: Any, board: Any, mapping: Mapping[str, Any], fallback_item: str
         ),
     ]
     for item, key, noun in (
-        ("invalid", "invalidCount", "invalid component"),
-        ("stopped", "stoppedCount", "stopped component"),
-        ("disabled", "disabledCount", "disabled component"),
-        ("sync-failure", "syncFailureCount", "versioned group that failed to sync"),
+        ("invalid", "invalidCount", "invalid component{s}"),
+        ("stopped", "stoppedCount", "stopped component{s}"),
+        ("disabled", "disabledCount", "disabled component{s}"),
+        ("sync-failure", "syncFailureCount", "versioned group{s} that failed to sync"),
     ):
         n = _count(cs, key)
         if n is None:
             continue  # syncFailureCount is null without flow registry clients
         state = table.get(item, "unknown") if n else "ok"
-        out.append(Draft(item, state, f"{n} {noun}" + ("" if n == 1 else "s"), value=n))
+        out.append(Draft(item, state, f"{n} {noun.format(s='' if n == 1 else 's')}", value=n))
     bulletins = _mapping(
         _mapping(board, "nifi bulletin board").get("bulletinBoard"), "bulletinBoard"
     )

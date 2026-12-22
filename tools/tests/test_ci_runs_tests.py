@@ -252,7 +252,11 @@ def shard_problems(doc, run: str) -> list[str]:
         out.append(f"test: the suite's step runs exactly when `{SHARD_IF}`")
     for st in test.get("steps") or []:
         want = {None, SHARD_IF, f"matrix.python.go && {SHARD_IF}", f"always() && {SHARD_IF}"}
-        if st.get("if") not in want:
+        # the upload's second try (tests/gates/test_ci_upload_retry.py): an upload, nothing that runs
+        retry = st.get("uses", "").startswith("actions/upload-artifact@") and (
+            st.get("if") == "always() && steps.report.outcome == 'failure'"
+        )
+        if st.get("if") not in want and not retry:
             out.append(f"test: a step's only condition is `{SHARD_IF}`: {st.get('if')!r}")
     ok = jobs.get("test-ok") or {}
     needs = ok.get("needs")
@@ -278,6 +282,7 @@ def shard_problems(doc, run: str) -> list[str]:
         "TEST": "${{ needs.test.result }}",
         "DOCS_TESTS": "${{ needs.docs-tests.result }}",
         "PRECHECK": "${{ needs.precheck.result }}",
+        "PARTS": "${{ needs.precheck-parts.result }}",
         "DOCS_ONLY": "${{ needs.lane.outputs.docs_only }}",
     }
     if (merge.get("env") or {}) != want_env:
@@ -294,10 +299,10 @@ def shard_problems(doc, run: str) -> list[str]:
     ]
     want = [
         'if [ "$DOCS_ONLY" = true ]; then',
-        '[ "$PRECHECK" = success ] && [ "$TEST" = skipped ] && [ "$DOCS_TESTS" = success ]',
+        '[ "$PARTS" = success ] && [ "$PRECHECK" = success ] && [ "$TEST" = skipped ] && [ "$DOCS_TESTS" = success ]',
         "else",
         f'python3 -m tests.shard_report --groups {",".join(versions)} "$RUNNER_TEMP/shards"',
-        '[ "$PRECHECK" = success ] && [ "$TEST" = success ] && [ "$DOCS_TESTS" = skipped ]',
+        '[ "$PARTS" = success ] && [ "$PRECHECK" = success ] && [ "$TEST" = success ] && [ "$DOCS_TESTS" = skipped ]',
         "fi",
     ]
     if lines != want:

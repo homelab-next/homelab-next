@@ -344,6 +344,27 @@ def deciding_line(evidence: str, status: str) -> str:
     return lines[0] if lines else ""
 
 
+#: a line of evidence about one named part, as the source census writes it: "[MISSING] name: why"
+_PART = re.compile(r"\[([A-Z][A-Z-]*)\] (.+?)(?:: .*)?")
+#: the marks of a part that is at fault (homelabnext.lake.census.FAILING; a test compares them)
+_AT_FAULT = ("STALE", "MISSING", "LEARNING-STALE")
+
+
+def named_parts(evidence: str, room: int) -> str:
+    """The names of the parts a failed check's evidence lists after its verdict, as many as fit in
+    ``room`` characters: ``"3 flagged"`` alone sends the reader to another machine to ask which."""
+    found = (_PART.fullmatch(x.strip()) for x in evidence.splitlines()[1:])
+    names = [m[2] for m in found if m and m[1] in _AT_FAULT]
+    said = ""
+    for n, name in enumerate(names):
+        rest = len(names) - n - 1
+        more = f"{', ' if n else ': '}{name}"
+        if len(said) + len(more) + (len(f" and {rest} more") if rest else 0) > room:
+            return said + (f" and {len(names) - n} more" if n else "")
+        said += more
+    return said
+
+
 def invariants_results(payload: Any, mapping: Mapping[str, Any], now: float) -> list[Draft]:
     if not isinstance(payload, Mapping) or not str(payload.get("schema", "")).startswith(
         "homelabnext.invariants.results/"
@@ -365,7 +386,10 @@ def invariants_results(payload: Any, mapping: Mapping[str, Any], now: float) -> 
     for cid in sorted(results):
         r = results[cid] if isinstance(results[cid], Mapping) else {}
         status = raw_text(r.get("status"))
-        why = deciding_line(str(r.get("evidence") or status), status)
+        evidence = str(r.get("evidence") or status)
+        said = f"{status}{f' at {ran}' if ran else ''}: {deciding_line(evidence, status)}"
+        if status == "fail":
+            said += named_parts(evidence, MAX_SUMMARY - len(said))
         out.append(
             Draft(
                 item=clean_item(cid, "criterion"),
@@ -373,7 +397,7 @@ def invariants_results(payload: Any, mapping: Mapping[str, Any], now: float) -> 
                 summary=clean_summary(
                     f"not measured: the last run was {ran or 'at an unknown time'} ({status})"
                     if expired
-                    else f"{status}{f' at {ran}' if ran else ''}: {why}"
+                    else said
                 ),
                 link=f"inv:{cid}",
             )

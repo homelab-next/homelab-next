@@ -286,7 +286,7 @@ def test_a_section_with_a_failing_source_reads_in_words(lab):
     lab.rec("orchestrator-queues", d("queued", "warn", "1 job", value=1, work=True))
     lab.rec("orchestrator-runs", d("runs", "ok", "fine"))
     chip = section(lab.root(), "Agents and LLM")
-    assert "1 of 2 queues need attention" in chip and "WATCH" in chip
+    assert "1 of 2 queues needs attention" in chip and "WATCH" in chip
 
 
 # ---------------------------------------------------------------- cards
@@ -381,7 +381,7 @@ def test_a_partly_connected_station_says_so_without_a_hover_text(lab):
     dot = r'<span class="dot ([a-z]+)">([^<]*)</span><b>Checks</b><span>([^<]*)</span>'
     assert re.search(dot, lab.root()).groups() == ("unknown", "", "2 of 2 OK, partly connected")
     lab.rec("invariants", d("N-01", "fail", "no"), d("N-02", "ok", "holds"))
-    assert re.search(dot, lab.root()).groups() == ("fail", "!", "1 of 2 need attention")
+    assert re.search(dot, lab.root()).groups() == ("fail", "!", "1 of 2 needs attention")
 
 
 def test_the_middle_never_says_nothing_needs_you_while_requests_wait(lab):
@@ -566,8 +566,37 @@ def test_more_than_five_items_of_one_source_become_one_card(lab):
     mine = [i for i in H.items(lab.ctx()) if "dataflow-status" in i.key]
     assert len(mine) == 1 and mine[0].kind == "group" and mine[0].folded == 7
     assert mine[0].sentence.count(";") == 5 and "and 2 more" in mine[0].sentence
+    title = lab.ctx().source_title("dataflow-status")
+    assert mine[0].title == f"{title}: 7 need attention"
+    assert 'href="/hud/list?source=dataflow-status">see all 7</a>' in lab.root()
     lab.rec("dataflow-status", *[d(f"flow-{n}", "fail", "down", value=n) for n in range(5)])
     assert len([i for i in H.items(lab.ctx()) if "dataflow-status" in i.key]) == 5
+
+
+def test_the_alert_that_fires_by_design_is_listed_and_is_no_news(lab):
+    """The always-firing alert shows that the rules are evaluated; an alarms card that says "OK" and
+    then names a firing alert contradicts itself."""
+    assert str(lab.site.specs["metrics-alerts"].mapping["builtin"]).endswith("-alerts")
+    lab.views["words"] = {"sources": {"metrics-alerts": {"title": "Alarms", "empty": "No alarm"}}}
+    standing = d("Heartbeat", "ok", "none: always firing")
+    lab.rec("metrics-alerts", standing)
+    assert "No alarm." in section(lab.root(), "Alarms") and "\u25cf OK" in section(
+        lab.root(), "Alarms"
+    )
+    listed = text_of(lab.list("source=metrics-alerts"))
+    assert "No alarm." in listed and "Heartbeat" in listed
+    # a real alarm is told by itself, not as "1 of 2"
+    lab.rec("metrics-alerts", standing, d("DiskFull", "fail", "critical: the disk is full"))
+    chip = section(lab.root(), "Alarms")
+    assert (
+        "Disk full: the disk is full." in chip and "Heartbeat" not in chip and "1 of 2" not in chip
+    )
+    code, _, body, _ = lab.site.panels(lab.doc())
+    assert code == 200 and "1 of 1 reading needs attention" in text_of(body.decode())
+    # a lab that has no words for an empty list still sees what there is
+    lab.views["words"] = {}
+    lab.rec("metrics-alerts", standing)
+    assert "Heartbeat" in section(lab.root(), "Alarms")
 
 
 def test_now_is_sorted_worst_then_oldest(lab):
