@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: The service group
+  ansible.builtin.group:
+    name: "{{ daily_brief_group }}"
+    system: true
+
+- name: The service user (no login, no home)
+  ansible.builtin.user:
+    name: "{{ daily_brief_user }}"
+    group: "{{ daily_brief_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+# Shared by every module on the host: the service user must be able to pass through it.
+- name: The modules' settings parent can be passed through
+  ansible.builtin.file:
+    path: "{{ daily_brief_config_dir | dirname }}"
+    state: directory
+    mode: "0755"
+
+# The briefs are readable by the reader group (set-group-ID, so each new file carries it); without
+# one, by the service user alone.
+- name: The directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ daily_brief_root }}", owner: "{{ daily_brief_root_owner }}", group: "{{ daily_brief_group }}", mode: "0755"}
+    - path: "{{ daily_brief_briefs_dir }}"
+      owner: "{{ daily_brief_user }}"
+      group: "{{ daily_brief_reader_group or daily_brief_group }}"
+      mode: "2750"
+    - {path: "{{ daily_brief_config_dir }}", owner: "{{ daily_brief_root_owner }}", group: "{{ daily_brief_group }}", mode: "0755"}
+    - {path: "{{ daily_brief_cred_dir }}", owner: "{{ daily_brief_user }}", group: "{{ daily_brief_group }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"

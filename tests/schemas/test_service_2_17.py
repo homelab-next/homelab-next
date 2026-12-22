@@ -38,10 +38,11 @@ EDGE = {
 }
 
 
-def test_version_is_2_17_frozen_and_additive():
+def test_version_2_17_is_frozen_and_additive():
     assert FROZEN_217["$id"].endswith("/platform/service/2.17")
     assert sc.is_additive(FROZEN_217, CURRENT) == []
     assert sc.is_additive(FROZEN_216, CURRENT) == []
+    assert sc.is_additive(FROZEN_216, FROZEN_217) == []
 
 
 def _row(doc, capability):

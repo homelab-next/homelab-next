@@ -16,6 +16,7 @@
 #     - timer:clamav/scan
 #     - timer:compose_app/export
 #     - timer:context/reindex
+#     - timer:daily_brief/daily-brief-run
 #     - timer:drift_check/hnx-drift-check
 #     - timer:garage/hnx-garage-scrub-metrics
 #     - timer:ghidra/hnx-ghidra-analyze

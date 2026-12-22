@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upgrade: the job is code in the runtime release, so this proves the installed release answers it,
+# then converges the settings and the units.
+#   ansible-playbook -i <inventory> modules/daily-brief/playbooks/upgrade.yml
+- name: Upgrade the daily brief
+  hosts: mod_daily_brief_writer
+  become: true
+  tasks:
+    - name: Prove the release
+      ansible.builtin.include_role:
+        name: daily_brief
+        tasks_from: upgrade
+    - name: Export the briefs first
+      ansible.builtin.include_role:
+        name: daily_brief
+        tasks_from: export
+    - name: Converge
+      ansible.builtin.include_role:
+        name: daily_brief

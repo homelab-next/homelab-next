@@ -216,6 +216,9 @@ class Observation:
     #: the item's raw flags (a NUT ``ups.status``), kept beside the observation in the hub's
     #: store, never in the observation document (the summary is for people, not for parsing)
     flags: tuple[str, ...] | None = None
+    #: when, where and how often (``mapping.details``), kept like the flags and handed only to the
+    #: signed-in pages (:meth:`homelabnext.status.hub.StatusHub.details`)
+    details: Mapping[str, Any] | None = None
 
     @property
     def key(self) -> str:

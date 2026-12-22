@@ -4,6 +4,7 @@ against the repository's own example data."""
 
 from __future__ import annotations
 
+import ast
 import json
 
 import pytest
@@ -11,6 +12,7 @@ from status_helpers import ROOT, T0, spec
 
 from homelabnext.status import CollectContext, MappingError, apply_mapping, select_pairs
 from homelabnext.status.collectors import COLLECTORS, CollectError
+from homelabnext.status.mapping import _holds, deciding_line
 from homelabnext.status.model import parse_iso
 
 ALERTS = {
@@ -103,6 +105,68 @@ def test_invariants_results_builtin_on_the_example_register():
     assert all(d.state == "ok" for k, d in drafts.items() if not k.startswith("X-9"))
     with pytest.raises(MappingError):
         _map({"results": {}}, {"builtin": "invariants-results"})
+
+
+@pytest.mark.static
+@pytest.mark.parametrize(
+    "status, evidence, said",
+    [
+        # two measurements: the first holds, the second is why the check failed
+        ("fail", "[exit 1] count(up) = 23030 (want min 1)\ncount(down) = 1 (want eq 0)",
+         "count(down) = 1 (want eq 0)"),
+        ("fail", "[exit 1] a = 5 (want max 4)\nb = 1 (want eq 0)", "[exit 1] a = 5 (want max 4)"),
+        ("fail", "[exit 1] a = 1e+3 (want eq 1000)\nb = 2 (want min 3)", "b = 2 (want min 3)"),
+        ("fail", "[exit 1] https://node-a.example/x: HTTP 200\nnode-a.example:22: connected\njob: never ran",
+         "job: never ran"),
+        ("fail", "[exit 1] https://node-a.example/x: HTTP 500, wanted [200]\nmore",
+         "[exit 1] https://node-a.example/x: HTTP 500, wanted [200]"),
+        ("fail", "[exit 1] last post succeeded 3 s ago\nstorm self-test failed", "storm self-test failed"),
+        ("fail", "[exit 1] node-a.example: www.example.com A -> node-b\njob: last run failure (exit 1)",
+         "job: last run failure (exit 1)"),
+        # every line reads as fine: the last one is the nearest to the failure
+        ("fail", "[exit 1] a = 1 (want min 1)\nb = 0 (want eq 0)", "b = 0 (want eq 0)"),
+        # nothing more in it than one line
+        ("fail", "[exit 1] a = 1 (want min 1)", "[exit 1] a = 1 (want min 1)"),
+        ("fail", "[exit 1] a = 1.2.3 (want eq 0)\nmore", "[exit 1] a = 1.2.3 (want eq 0)"),
+        ("fail", "", ""),
+        # a check that holds is told by its first line
+        ("pass", "a = 1 (want min 1)\nb = 0 (want eq 0)", "a = 1 (want min 1)"),
+        ("error", "a = 1 (want min 1)\nno answer", "a = 1 (want min 1)"),
+    ],
+)  # fmt: skip
+def test_a_failed_check_is_explained_by_the_line_that_does_not_hold(status, evidence, said):
+    assert deciding_line(evidence, status) == said
+
+
+@pytest.mark.static
+def test_every_way_the_lab_probe_says_fine_or_failed_is_told_apart():
+    """The sentences of ``hnx-lab-probe``, read from its source: a new one must be known here."""
+    probe = ROOT / "modules/lab-checks/roles/lab_checks/files/hnx-lab-probe"
+    source = probe.read_text(encoding="utf-8")
+    #: what stands for each placeholder: a value of the kind the probe puts there
+    values = {"status": "200", "e.code": "403", "r.status": "500", "url": "https://node-a.example/x",
+              "qtype": "AAAA", "age": "-2"}  # fmt: skip
+    said = {"PASS": [], "FAIL": [], "CANT": []}
+    other = []
+    for call in ast.walk(ast.parse(source)):
+        if not (isinstance(call, ast.Call) and getattr(call.func, "id", "") == "_out"):
+            continue
+        verdict = ast.unparse(call.args[0])
+        text = call.args[1]
+        parts = text.values if isinstance(text, ast.JoinedStr) else [text]
+        line = "".join(
+            str(p.value)
+            if isinstance(p, ast.Constant)
+            else values.get(ast.unparse(getattr(p, "value", p)), "7")
+            for p in parts
+        )
+        said[verdict].append(line) if verdict in said else other.append(verdict)
+    # the one call that decides by the value is the measurement, whose sentence is judged itself
+    assert other == ["PASS if ok else FAIL"]
+    assert len(said["PASS"]) >= 9 and len(said["FAIL"]) >= 9
+    assert "notify refused the canary: HTTP 403" in said["FAIL"]
+    assert [line for line in said["PASS"] if not _holds(f"[exit 1] {line}")] == []
+    assert [line for line in said["FAIL"] + said["CANT"] if _holds(line)] == []
 
 
 @pytest.mark.static

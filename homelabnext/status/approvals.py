@@ -94,6 +94,8 @@ import hmac
 import json
 import os
 import re
+import sys
+import threading
 import time
 import urllib.parse
 from collections.abc import Callable, Mapping
@@ -121,6 +123,9 @@ HTML = "text/html; charset=utf-8"
 PAGE = "/approvals"
 DECIDE = "/approvals/decide"
 TOKEN_TTL_S = 1800
+#: how long one count of the waiting requests serves the other pages, and how long it may take
+COUNT_TTL_S = 30
+COUNT_TIMEOUT_S = 3.0
 MAX_NOTE = approval_note_max()  # the approval schema's limit: one source
 MAX_MODIFIED = modified_text_max()  # likewise the schema's, in UTF-8 bytes
 #: the largest form: a note, the ids and a token, and the edited text with every byte percent-encoded
@@ -790,7 +795,10 @@ class ApprovalsSite:
         *,
         clock: Callable[[], float] = time.time,
         key: bytes | None = None,
+        count_client: Any = None,
     ) -> None:
+        """``count_client``: the client :meth:`waiting` asks, when it is not ``client`` (one that
+        gives up sooner)."""
         self.client = client
         self.settings = settings
         self.front_door = front_door
@@ -803,6 +811,9 @@ class ApprovalsSite:
         #: then survive a restart and verify on every hub instance given the same key
         self.persistent_key = key is not None or settings.csrf_key is not None
         self._key = key if key is not None else (settings.csrf_key or os.urandom(32))
+        self._count_client = count_client if count_client is not None else client
+        self._count_lock = threading.Lock()
+        self._count: tuple[float, int | None] | None = None  # (asked at, the answer)
 
     @classmethod
     def from_settings(
@@ -810,9 +821,33 @@ class ApprovalsSite:
     ) -> ApprovalsSite:
         from homelabnext.broker.client import BrokerClient
 
+        kw.setdefault(
+            "count_client",
+            BrokerClient(settings.socket, timeout_s=min(COUNT_TIMEOUT_S, settings.timeout_s)),
+        )
         return cls(
             BrokerClient(settings.socket, timeout_s=settings.timeout_s), settings, front_door, **kw
         )
+
+    # ---------------------------------------------------------------- the count
+    def waiting(self) -> int | None:
+        """How many requests wait for a decision: the rows the page lists, without those that are
+        approved and only not yet run.  None when the broker did not answer, never 0.  An answer,
+        or its absence, counts for :data:`COUNT_TTL_S`, so a page that reloads neither floods the
+        broker nor waits for a silent one each time."""
+        with self._count_lock:
+            now = self.clock()
+            if self._count is None or not 0 <= now - self._count[0] < COUNT_TTL_S:
+                try:
+                    rows = self._count_client.pending()
+                    n: int | None = sum(1 for r in rows if not approval_valid(r))
+                except Exception as exc:  # down, refused or not understood: not measured
+                    print(
+                        f"hnx status serve: approvals count: {type(exc).__name__}", file=sys.stderr
+                    )
+                    n = None
+                self._count = (now, n)
+            return self._count[1]
 
     # ---------------------------------------------------------------- who
     def _viewer(self, client: str | None, headers: Any) -> Decision:

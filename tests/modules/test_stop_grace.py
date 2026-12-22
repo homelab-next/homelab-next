@@ -24,7 +24,6 @@ DATABASE_IMAGES = frozenset(
 )  # fmt: skip
 # handled outside this test, each with its reason
 EXEMPT = {
-    ("misp", "db"): "its module sets it in a change of its own (remove this line once that is in)",
     ("misp", "redis"): "not set yet: left to that module's change",
 }
 # services whose image the defaults and vars do not spell out: an application's own image, never a database.

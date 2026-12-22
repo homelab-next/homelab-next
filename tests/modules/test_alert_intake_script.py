@@ -382,3 +382,14 @@ def test_a_malformed_origin_is_refused(tmp_path, origin):
     with pytest.raises(ai.Refused) as exc:
         intake.handle(event(origin=origin))
     assert exc.value.status == 400
+
+
+def test_two_rules_under_one_detection_are_two_alerts_and_two_devices_too(parts):
+    intake, store, _, _ = parts
+    intake.handle(event("a", origin={"rule": "r-outage"}))
+    intake.handle(event("b", origin={"rule": "r-conflict"}))
+    intake.handle(event("c", origin={"rule": "r-conflict"}))
+    intake.handle(
+        event("d", origin={"rule": "r-conflict"}, entities=[{"kind": "host", "value": "ap-2"}])
+    )
+    assert sorted(a.count for a in store.list_alerts()) == [1, 1, 2]

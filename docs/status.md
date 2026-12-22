@@ -694,7 +694,14 @@ groups, and every visitor when no HUD or front door is configured. `/index.html`
 grant with **the named view** (below); `/status.json` stays the public view for everyone. The
 signed-in left menu links its panels to the named view and starts with a Home link.
 
-The HUD reads the built status document only (a request never calls a source). Layout: a top row
+The HUD reads the built status document only (a request never calls a source), with one exception:
+the number of requests that wait on this hub's own Approvals page. The `decisions` section, the
+Approvals card and every station with `page: approvals` that select no source take that number: green
+for none, "2 requests are waiting for a decision" as WATCH, and "Could not measure" when the broker
+does not answer, never 0. Requests already approved and only not yet run are not counted. It is the
+page's own call to the broker, so it needs no further right; one answer (or its absence) serves every
+page for 30 seconds, and a silent broker costs a page three seconds at most. The count is never part
+of the status document. Layout: a top row
 of eight sections (Alarms, Decisions waiting, Cases, Findings, Agents and LLM, Data flowing,
 Hardware, Safety net); under it three columns: **Control plane** cards (every menu grid view with a
 `select`, plus the pages named in `hud.cards`) and Pinned; **Needs you now** and **What is running
@@ -714,6 +721,43 @@ needs the person first. "Nothing to show" is never one word; it is one of three 
 - "No fresh data since 14:02Z (3h 10m ago)": it was read and has gone quiet;
 - "Connected, but no data yet": it answers and lists nothing (or what that means: "No alarm is firing").
 
+A section or station whose `missing` names a part nothing reads yet is `◐ PARTLY CONNECTED`, grey, as
+long as the rest is fine, and says "Not counted here yet: ...": an OK would speak for that part too.
+A reading that is not OK keeps its own state and colour.
+
+**When, where, how often.** Under each reading that is not OK stands when it happened, on which
+machine and which source says so; its name leads to the page of that one reading
+(`/hud/list?source=...&item=...`): the facts, what to do, the check's or the runbook's entry, the link
+into the product, and the raw text of the source last. Within one state the newest stands first. The
+time is the event's own where the source delivers one, else since when the reading is in its state. A
+source delivers them through `mapping.details` (service schema 2.19, declarative selectors):
+
+```yaml
+mapping:
+  items: $.data[*]
+  item: title
+  state: severity
+  summary: description
+  details:
+    last: [event_time, created]      # the first selector that finds something
+    first: first_seen
+    count: events                    # default 1
+    host: machine                    # also address, account, process, domain, rule, level, ref
+    id: id                           # for the link into the product
+```
+
+Entries with the same `item` then are one reading in the worst state among them. Its words, facts, first
+and last time and count come only from the entries in that state, so a red line never shows the words of
+one that is fine; the newest speaks (without times the first the product lists), and machines or accounts
+that differ are all named. Titles that differ but make the same id are both named. A time that cannot
+be read is left out, never guessed, and an event that brings no facts says "no details delivered". Only
+declarative selectors deliver details; a built-in mapper ignores them. Details can name people and machines, so the hub keeps
+them beside the observation and never in the status document: no public page, export or `status.json`
+can carry one.
+
+A failed check of several parts is explained by the line of its evidence that does not hold ("1 found,
+none expected"), not by the first one, which may be a part that is fine.
+
 Everything no source feeds yet (sources never read, and home page sections, steps and cards without a
 source) stands together under the last heading of the all-modules view, with what each one needs.
 
@@ -721,7 +765,10 @@ The words are the lab's data: the optional `words:` block of `views.yml` (views 
 `modules.<module>` gives the `title` and `what` of a card; `sources.<source id>` gives a `title`,
 `needs` (what is missing while it was never read), `empty` (what an answer with no readings means;
 such an answer then counts as OK) and `means` (what each reading says, for a source whose own text is
-only a title). `hnx status views check` refuses a module or source that is not registered; one without
+only a title). Views 1.16 adds `items` (a title for each item that the source names only by an id, such
+as a module's own check), `do` (what a person does about it), `runbook` (its id) and `open` (the
+product that holds the event: a registry service, a path in which `{id}` is the event's own id, and
+the words of the link, which say who can open it from where). `hnx status views check` refuses a module or source that is not registered; one without
 words is named from its id. Ids inside a reading get their name from files the hub already has
 (`homelabnext.status.names`): a guest number from `--guests`, a host address from the registry, a
 criterion id from the invariants register. Neither block ever enters the status document, so no
@@ -941,6 +988,8 @@ type="application/json">` with `<`, `>` and `&` written as JSON escapes, and the
 the DOM with `textContent` only (a test refuses the HTML-parsing sinks and `eval`). The cards,
 rows and a **table view** (guests, zones, host flows, the zone flow matrix; the dataflow's flows
 and transports) are server-rendered, so the page reads without script.
+`tests/browser/test_phone_width.py` checks that no page is wider than a phone's window (400 px), in
+headless Chromium where one is installed and by the page's structure everywhere.
 `tests/browser/test_maps_browser.py` drives both pages in headless Chromium (Playwright for Node;
 skipped when it is not installed), with hostile names, and fails on any console error or CSP
 violation.

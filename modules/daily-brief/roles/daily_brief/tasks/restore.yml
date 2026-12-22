@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# Restore the briefs from a directory of exported files. A date that already has a file is kept.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: A source is named
+      ansible.builtin.assert:
+        that: daily_brief_restore_source is match(daily_brief_path_pattern)
+        fail_msg: "daily-brief: daily_brief_restore_source is an absolute path"
+    - name: The exported briefs
+      ansible.builtin.find:
+        paths: "{{ daily_brief_restore_source }}/briefs"
+        patterns: "????-??-??.json"
+      register: daily_brief_found
+    - name: There is something to restore
+      ansible.builtin.assert:
+        that: daily_brief_found.matched > 0
+        fail_msg: >-
+          daily-brief: no dated brief in {{ daily_brief_restore_source }}/briefs (name the export
+          directory itself, not its briefs folder)
+    - name: Copy the ones that are not there
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ daily_brief_briefs_dir }}/{{ item | basename }}"
+        remote_src: true
+        force: false
+        owner: "{{ daily_brief_user }}"
+        mode: "0640"
+      loop: "{{ daily_brief_found.files | map(attribute='path') | sort }}"
+  tags: [restore]

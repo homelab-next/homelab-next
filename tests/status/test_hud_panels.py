@@ -118,7 +118,7 @@ def test_a_card_has_a_title_one_line_and_the_failing_readings_with_their_reason(
     assert card.startswith("fail") and "■ ACT" in card
     assert "Watches every machine and service" in card
     assert "1 of 2 readings needs attention." in card
-    assert re.search(rf"<b>[^<]*{SECRETS[0]}[^<]*</b>: [^<]*{SECRETS[1]}", card)
+    assert re.search(rf"<b>[^<]*{SECRETS[0]}[^<]*</b></a>: [^<]*{SECRETS[1]}", card)
     assert "1 OK" in card and "node-b" not in card
 
 
@@ -282,6 +282,17 @@ def test_hostile_text_in_a_reading_is_escaped(lab):
 
 
 # ---------------------------------------------------------------- names for ids
+def test_an_item_the_source_names_only_by_id_gets_the_labs_title(lab):
+    lab.rec("invariants", d("some-module/one-check", "fail", "2 open"), d("X-02", "fail", "3 open"))
+    assert "check some-module/one-check" in text_of(view(page(lab), "modules"))
+    said = lab.views["words"]["sources"].setdefault("invariants", {"title": "Checks"})
+    said["items"] = {"some-module/one-check": "Every door is shut"}
+    lab.site.names = Names(criteria=lambda: {"X-02": "From the register"})
+    text = text_of(view(page(lab), "modules"))
+    assert "Every door is shut (some-module/one-check)" in text
+    assert "check some-module/one-check" not in text and "From the register (X-02)" in text
+
+
 def test_names_replace_only_what_they_know():
     names = Names(
         guests={101: "web-01"},
@@ -341,8 +352,8 @@ def test_an_item_that_is_its_own_text_as_an_id_is_shown_as_the_text(lab):
     item = re.sub(r"[^A-Za-z0-9._:/@-]+", "-", text)
     lab.rec("metrics-targets", d(item, "fail", text))
     part = view(page(lab), "modules")
-    assert "<b>Two devices use the address node-a, check both.</b>" in part
-    assert "Two-devices-use" not in part
+    assert "<b>Two devices use the address node-a, check both</b>" in part
+    assert "Two-devices-use" not in text_of(part)
 
 
 def test_a_shortened_line_never_names_another_host():
@@ -362,8 +373,8 @@ def test_a_guest_a_host_and_a_criterion_are_named_on_the_page(lab):
     lab.rec("invariants", d("X-01", "fail", "fail at 2026-01-01T00:00:00Z: 30 h old"))
     lab.rec("metrics-alerts", d(f"DiskFull:{NET}.10:9100@0a1b2c3d", "fail", "critical: full"))
     part = view(page(lab), "modules")
-    assert "<b>Backups are fresh (X-01)</b>: 30 h old" in part
-    assert NET not in part
+    assert "<b>Backups are fresh (X-01)</b></a>: 30 h old" in part
+    assert NET not in text_of(part)  # a link keeps the item's id
 
 
 @pytest.mark.parametrize(
@@ -398,5 +409,6 @@ def test_two_sources_that_report_the_same_thing_say_which_one(lab):
                   None, W.Limit(None), now=ctx.now)
         for s in ("metrics-alerts", "job-runs")
     ]  # fmt: skip
-    said = P._reasons(ctx, twin)
-    assert "[Alarms firing now]" in said and "[Scheduled jobs]" in said
+    one, two = P._reasons(ctx, twin).split("</li>")[:2]
+    assert "Alarms firing now</div>" in one + two and "Scheduled jobs</div>" in one + two
+    assert "source=metrics-alerts&amp;" in one and "source=job-runs&amp;" in two

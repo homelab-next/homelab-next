@@ -273,7 +273,13 @@ def test_a_declared_missing_part_is_named_in_the_sentence(lab):
     lab.rec("invariants", d("N-01", "ok", "holds"))
     lab.rec("job-runs", d("timer:x", "ok", "ran"))
     chip = section(lab.root(), "Safety net")
-    assert "; restore drill: not connected yet." in chip
+    assert "Not counted here yet: restore drill." in chip
+    # fine as far as the hub can see is not an OK for the part it cannot
+    assert "◐ PARTLY CONNECTED" in chip and "● OK" not in chip
+    assert '<a class="hchip unknown"' in chip
+    lab.rec("invariants", d("N-01", "fail", "does not hold"))
+    chip = section(lab.root(), "Safety net")
+    assert "■ ACT" in chip and "PARTLY" not in chip and '<a class="hchip fail"' in chip
 
 
 def test_a_section_with_a_failing_source_reads_in_words(lab):
@@ -321,6 +327,92 @@ def test_a_named_page_card_links_to_its_page_and_says_not_connected_without_a_se
 
 
 # ---------------------------------------------------------------- stations and links
+@pytest.mark.parametrize(
+    "count, state, sentence, tag",
+    [
+        (0, "ok", "No request is waiting for a decision.", "● OK"),
+        (1, "warn", "1 request is waiting for a decision.", "▲ WATCH"),
+        (12, "warn", "12 requests are waiting for a decision.", "▲ WATCH"),
+        (None, "unknown", "Could not measure: the approval service did not answer.", "? UNKNOWN"),
+    ],
+)
+def test_what_opens_the_approvals_page_says_how_many_requests_wait(
+    lab, count, state, sentence, tag
+):
+    lab.views["hud"]["sections"]["decisions"] = {"page": "approvals"}
+    lab.views["hud"]["cards"]["approvals"] = {}
+    lab.views["hud"]["lines"] = [
+        {"id": "work", "title": "Work", "stations": [
+            {"title": "Proposals", "page": "approvals", "needs": "a count"},
+            {"title": "Other", "needs": "a source"},
+        ]}
+    ]  # fmt: skip
+    lab.site.waiting = lambda: count
+    ctx, menu = lab.ctx(), lab.site._menu(lab.doc())
+    ((_, _, (proposals, other)),) = lab.site.lines(ctx, menu)
+    decisions = next(g for g in lab.site.sections(ctx, menu) if g.id == "decisions")
+    card = next(g for g in lab.site.cards(ctx, lab.doc(), menu) if g.id == "approvals")
+    for g in (decisions, card, proposals):
+        assert (g.state, g.sentence, g.href) == (state, sentence, "/approvals")
+        assert tag in g.tag and g.mapped
+    assert not other.mapped and other.sentence == "Not connected yet: a source."
+    page = lab.root()
+    assert page.count(sentence) >= 3
+    if count is None:
+        assert "No request is waiting" not in page
+    # the public document never learns of it
+    assert "waiting for a decision" not in json.dumps(lab.doc())
+
+
+def test_a_count_with_a_part_that_is_not_counted_is_partly_connected(lab):
+    lab.views["hud"]["sections"]["decisions"] = {"page": "approvals", "missing": ["other queues"]}
+    lab.site.waiting = lambda: 0
+    chip = section(lab.root(), "Decisions waiting")
+    assert "◐ PARTLY CONNECTED" in chip and "● OK" not in chip
+    assert "No request is waiting for a decision. Not counted here yet: other queues." in chip
+
+
+def test_a_partly_connected_station_says_so_without_a_hover_text(lab):
+    lab.views["hud"]["lines"] = [
+        {"id": "work", "title": "Work", "stations": [
+            {"title": "Checks", "select": {"sources": ["invariants"]}, "missing": ["the rest"]}]}
+    ]  # fmt: skip
+    lab.rec("invariants", d("N-01", "ok", "holds"), d("N-02", "ok", "holds"))
+    dot = r'<span class="dot ([a-z]+)">([^<]*)</span><b>Checks</b><span>([^<]*)</span>'
+    assert re.search(dot, lab.root()).groups() == ("unknown", "", "2 of 2 OK, partly connected")
+    lab.rec("invariants", d("N-01", "fail", "no"), d("N-02", "ok", "holds"))
+    assert re.search(dot, lab.root()).groups() == ("fail", "!", "1 of 2 need attention")
+
+
+def test_the_middle_never_says_nothing_needs_you_while_requests_wait(lab):
+    lab.views["hud"]["sections"]["decisions"] = {"page": "approvals"}
+    for source in lab.specs:
+        lab.rec(source.id, d("x", "ok", "fine"))
+    lab.site.waiting = lambda: 0
+    assert "Nothing needs you right now." in lab.root()
+    lab.site.waiting = lambda: 2
+    page = lab.root()
+    assert "Nothing needs you right now." not in page
+    said = "No reading needs you right now. Decisions: 2 requests are waiting for a decision."
+    assert said in page
+    lab.site.waiting = lambda: None  # not measured is not "nothing" either
+    page = lab.root()
+    assert "Nothing needs you right now." not in page and "Decisions: Could not measure" in page
+
+
+def test_without_an_approvals_page_nothing_claims_a_count(lab):
+    lab.views["hud"]["sections"]["decisions"] = {"page": "approvals"}
+    lab.site.waiting = lambda: 3
+    doc = lab.doc()
+    for m in doc["menu"]:
+        if m["id"] == "approvals":
+            m["available"] = False
+    decisions = next(
+        g for g in lab.site.sections(lab.ctx(), lab.site._menu(doc)) if g.id == "decisions"
+    )
+    assert not decisions.mapped and decisions.sentence.startswith("Not connected yet")
+
+
 def _internal_hrefs(lab, page):
     doc = lab.doc()
     menu = {m.get("href") for m in doc["menu"] if m.get("href")}
@@ -825,6 +917,15 @@ def test_a_pin_with_no_reading_yet_is_unknown_and_says_never_read(tmp_path):
     block = _pinned_block(lab.root())
     assert block.count('class="hpin unknown"') == 2 and "Never read." in block
     assert "? UNKNOWN" in block
+
+
+def test_a_pin_with_no_reading_keeps_the_labs_title(tmp_path):
+    lab = Lab(tmp_path, history=True)
+    pin = lab.views["hud"]["pins"][0]
+    said = lab.views["words"]["sources"].setdefault(pin["source"], {"title": "Some source"})
+    assert "Every door is shut" not in _pinned_block(lab.root())
+    said["items"] = {pin["item"]: "Every door is shut"}
+    assert "Every door is shut" in _pinned_block(lab.root())
 
 
 def test_a_pin_naming_an_unknown_source_is_refused_by_the_views_check():

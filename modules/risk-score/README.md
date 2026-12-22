@@ -16,7 +16,7 @@ service and one timer. It reads the lake only: it sends nothing, publishes no ev
 findings as hourly buckets into a small SQLite ledger, proves which expected hosts can be seen,
 scores each visible host over 24 and 168 hours, stores the scores and prunes. A run whose intake
 failed or is behind stores **no** score and exits 1 (the unit fails; nothing is paged). Read it with
-`hnx risk top`, `explain HOST` and `coverage` (these read the ledger, never the lake);
+`hnx risk top`, `explain HOST`, `coverage` and `pairs` (these read the ledger, never the lake);
 `hnx risk backfill --hours N` reads history once and stores a snapshot for every past hour that has a
 full window behind it.
 
@@ -57,6 +57,22 @@ score exactly as it would be without this. The expected lines are stored and sta
 * Limit: any identical change on two or more hosts that were both rolled out to shortly before looks
   like the rollout, whether or not it went through the deploy path, so it is treated as expected. That
   is why the lines stay visible in `explain`.
+
+## Process pairs (optional, off by default)
+
+With `risk_score_process_pairs_enabled: true` a run also reads each closed UTC day once (two hours
+after it ends) and keeps, per host, which program started which, as base names with version numbers,
+ids and temporary names taken out. `hnx risk pairs --config FILE [--days N] [--host H]` lists what was
+new after the first `risk_score_process_pairs_learn_days` (7) days; it reads the ledger alone, scores
+nothing and pages nobody.
+
+* A Linux host is measured only when an audit rule on the execve call has one of
+  `risk_score_process_pairs_keys`. The baseline holds only what that rule records: one limited to login
+  sessions leaves out everything a service starts. A Windows host needs Sysmon process creation (or 4688 with the parent name). Every
+  other host is listed as `not measured`.
+* Starts inside an apply of the same host (the applies file above) are not new.
+* The first runs read `risk_score_process_pairs_backfill_days` (14) days, two a run. A day that cannot
+  be read fails the run (the scores are stored first) and is read again.
 
 ## Hooks
 

@@ -135,6 +135,33 @@ argument_specs:
         type: float
         description: The lag, in minutes, that condition 1 uses for a live path (more than 0, at most lag_hours).
         default: 15
+      risk_score_process_pairs_enabled:
+        type: bool
+        description: Keep the baseline of which parent starts which child, per host, and report new pairs.
+        default: false
+      risk_score_process_pairs_keys:
+        type: list
+        elements: str
+        description: Keys of audit rules on the execve call; only their records count on a Linux host.
+        default:
+        - user_exec
+        - privileged_exec
+      risk_score_process_pairs_learn_days:
+        type: int
+        description: Days with process starts that are the baseline before anything is called new.
+        default: 7
+      risk_score_process_pairs_max_per_host:
+        type: int
+        description: The most pairs kept for one host.
+        default: 5000
+      risk_score_process_pairs_backfill_days:
+        type: int
+        description: How many closed days the first runs read.
+        default: 14
+      risk_score_process_pairs_max_rows:
+        type: int
+        description: The most grouped rows of one day; a larger day is not read and the run fails.
+        default: 100000
       risk_score_expected_change_never_paths:
         type: list
         description: 'Absolute path prefixes (whole components) whose changes are never expected. authorized_keys and

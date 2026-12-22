@@ -37,7 +37,7 @@ class Lake:
         self.fake = FakeLake(
             [
                 load_schemas()["detection_finding"],
-                fixture_schema("raw_archive", ("agent_name",), "time"),
+                fixture_schema("raw_archive", ("agent_name", "decoder_name", "raw"), "time"),
                 schema_from_json(json.loads(FILE_ACTIVITY.read_text())),
             ]
         )
@@ -130,11 +130,19 @@ class Lake:
             )
         self.fake.write_batch("detection_finding", rows, idempotency_key=f"n{self.n}")
 
-    def archive(self, host, when):
+    def archive(self, host, when, raw=None, decoder="auditd"):
         self.n += 1
         self.fake.write_batch(
             "raw_archive",
-            [{"uid": f"r{self.n}", "time": when, "agent_name": host}],
+            [
+                {
+                    "uid": f"r{self.n}",
+                    "time": when,
+                    "agent_name": host,
+                    "decoder_name": decoder,
+                    **({} if raw is None else {"raw": raw}),
+                }
+            ],
             idempotency_key=f"r{self.n}",
         )
 

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: export the briefs (export_first), stop and disable the timer, delete the units, the settings
+# and the credential. The data root (the briefs and the export) is kept.
+- name: Remove the daily brief
+  hosts: mod_daily_brief_writer
+  become: true
+  tasks:
+    - name: Export the briefs first
+      ansible.builtin.include_role:
+        name: daily_brief
+        tasks_from: export
+    - name: Stop and disable the timer (a no-op when there never was one)
+      ansible.builtin.systemd_service:
+        name: hnx-daily-brief-run.timer
+        state: stopped
+        enabled: false
+      failed_when: false
+    - name: Remove the units, the settings and the credential
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/hnx-daily-brief-run.timer
+        - /etc/systemd/system/hnx-daily-brief-run.service
+        - /etc/hnx-modules/daily-brief/brief.yml
+        - /etc/hnx-modules/daily-brief/brief.env
+        - /etc/hnx-modules/daily-brief/credentials
+    - name: Reload systemd
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      changed_when: true

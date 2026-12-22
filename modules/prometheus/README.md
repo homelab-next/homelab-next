@@ -176,6 +176,44 @@ prometheus_alert_routes:
   `/etc/homelabnext/prometheus-route-<name>.auth` (0600) from the store, and removed when the route
   loses its webhook. The deploy's `--test` never calls a webhook.
 
+## Held alerts
+
+Every firing alert is posted to `prometheus_notify_topic`, which in most labs rings a phone. A
+**held alert** is kept out of that one post at first and is posted only when it still fires after a
+set time. Off by default (`prometheus_alert_hold: []`).
+
+```yaml
+prometheus_alert_hold:
+  - match: {label_regex: {alertname: "SystemdUnitFailed$", name: "(?!.*backup)"}}
+    for_seconds: 14400
+  - match: {label_regex: {alertname: "JobLastRunFailed$", unit: "(?!.*backup)"}}
+    for_seconds: 14400
+prometheus_alert_hold_textfile_dir: /var/lib/homelabnext-textfile  # optional, for the gauge
+```
+
+- **`match`** is `alertname_in` or `label_regex`, one of the two. Every `label_regex` entry must
+  match its label from the start (`re.match`; a missing label is the empty string), so end a name
+  with `$`. To leave some out of a hold, use a lookahead, as for the backup units above, on a label
+  that the rule really has (a unit rule has `name`, a job rule `unit` and `exported_job`; on a
+  missing label the lookahead passes and the alert is held). **The first entry that matches
+  wins.**
+- **The time** counts from the alert's start as the metrics service gives it, or from the
+  forwarder's first sight of it, whichever is earlier. The first sight is kept in
+  `<state dir>/hold-state.json`, so a restart or a reboot does not start it again. An alert that
+  is missing for less than 15 minutes keeps its first sight (a restarted metrics service has its
+  rules pending again for a while).
+- An alert that **ends while held posts nothing**, neither firing nor resolved. One that lasts is
+  posted once, with `(firing since <time>, held back until now)`, and its `RESOLVED` as usual. An
+  alert already posted is never taken back. One that ends and starts again 15 minutes or more later
+  is held anew, so one that flaps with such gaps, faster than its hold, is never posted.
+- **Any doubt posts at once:** an entry that does not compile (nothing is held and the run exits 2),
+  a hold state that cannot be read or written, a clock that stepped back, a start in the future.
+- Only the post to the alert topic is held. **Alert routes and alert events see the alert at once**,
+  and the heartbeat is never held. Whoever should see a held alert early reads the metrics
+  service's `/api/v1/alerts`, a route, or the events.
+- With `prometheus_alert_hold_textfile_dir` set to the host exporter's textfile directory on this
+  guest, the gauge `hnx_alerts_held` says how many are held right now.
+
 ## Alert events
 
 Off by default. With **`prometheus_event_intake_url`** set (the events intake's POST URL, path
