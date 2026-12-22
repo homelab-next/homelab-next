@@ -27,6 +27,7 @@
       register: gateway_health
       changed_when: false
     - name: No usage record has been dropped
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - gateway_health.json.status | default('') == 'ok'
@@ -74,6 +75,7 @@
       changed_when: false
       no_log: true
     - name: The served aliases are exactly the configured role aliases
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - (gateway_models.json.data | map(attribute='id') | sort | list) == ((gateway_installed.content | b64decode | from_json).roles.keys() | sort | list)

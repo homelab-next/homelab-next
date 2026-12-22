@@ -26,6 +26,7 @@
       changed_when: false
       failed_when: false
     - name: The receiver runs and the timers are armed
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: honeypot_active.rc == 0
         fail_msg: "honeypot: the receiver or a timer is not active ({{ honeypot_active.stdout_lines | join(', ') }})"
@@ -83,6 +84,7 @@
       changed_when: false
       failed_when: false
     - name: The table's columns are exactly the contract
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: honeypot_schema.rc == 0
         fail_msg: "honeypot: the events table is missing or differs from the contract: {{ honeypot_schema.stdout | default('') | truncate(400) }} {{ honeypot_schema.stderr | default('') | truncate(300) }}"
@@ -99,5 +101,5 @@
       ansible.builtin.assert:
         that: honeypot_fresh.rc == 0
         fail_msg: "honeypot: the events table is stale or empty: {{ honeypot_fresh.stdout | default('') | truncate(400) }}"
-      when: honeypot_freshness_max_age_h | int > 0
+      when: [not ansible_check_mode, honeypot_freshness_max_age_h | int > 0]
   tags: [health]

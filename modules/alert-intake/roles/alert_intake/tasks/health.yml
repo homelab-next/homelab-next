@@ -23,6 +23,7 @@
       changed_when: false
       failed_when: false
     - name: The unit is active
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: alert_intake_active.rc == 0
         fail_msg: "alert-intake: the unit {{ alert_intake_unit }} is not active ({{ alert_intake_active.stdout }})"

@@ -46,6 +46,7 @@
       register: documents_member_types
       changed_when: false
     - name: Refuse an archive that leaves its directory, holds a link or a special file, or has no manifest
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - documents_members.stdout_lines | select('match', '^/') | list | length == 0
@@ -65,6 +66,7 @@
       register: documents_state
       changed_when: false
     - name: Refuse a library that already holds a document or an account (the import is not a merge)
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - documents_state.stdout_lines | select('match', '^HNX-STATE 0 0$') | list | length == 1
@@ -108,6 +110,7 @@
           register: documents_staged_links
           changed_when: false
         - name: Refuse links
+          when: not ansible_check_mode
           ansible.builtin.assert:
             that: documents_staged_links.stdout_lines | length == 0
             fail_msg: "documents: the extracted export holds a link; nothing was imported"

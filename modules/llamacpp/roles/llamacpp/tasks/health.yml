@@ -95,6 +95,7 @@
       register: llamacpp_served
       changed_when: false
     - name: It serves the role's model id with the context each slot was given
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - llamacpp_served.json is mapping and llamacpp_served.json.data is defined

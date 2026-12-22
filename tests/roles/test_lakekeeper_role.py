@@ -320,6 +320,48 @@ def test_a_warehouse_with_a_key_prefix_is_refused_and_left_as_it_is(tmp_path):
     assert [c for c in api.calls if c[0] == "POST"] == []  # nothing was changed
 
 
+def _dry_run(tmp_path, api=None):
+    """The whole role under --check, against ``api`` or (None) a port nothing listens on."""
+    with socket.socket() as free:
+        free.bind((LOOPBACK, 0))
+        port = free.getsockname()[1]
+    if api:
+        threading.Thread(target=api.serve_forever, daemon=True).start()
+        port = api.server_address[1]
+    v = role_vars(tmp_path, lakekeeper_start=True, lakekeeper_bind=LOOPBACK, lakekeeper_port=port)
+    env = {**SECRETS, **_docker(tmp_path, True)}
+    try:
+        return run_role(tmp_path, ROLE, "main", v, env=env, check=True)
+    finally:
+        if api:
+            api.shutdown()
+
+
+def test_a_dry_run_of_a_first_install_ends_with_no_catalog_to_ask(tmp_path):
+    r = _dry_run(tmp_path)
+    assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
+    assert "Bootstrap the catalog (once)" in r.stdout
+
+
+def test_a_dry_run_reads_the_running_catalog_and_writes_nothing(tmp_path):
+    api = _Api()
+    r = _dry_run(tmp_path, api)
+    assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
+    assert [path for _, path, _ in api.calls] == [
+        "/management/v1/info",
+        "/management/v1/warehouse",
+        "/management/v1/warehouse",
+    ]
+    assert [c for c in api.calls if c[0] == "POST"] == []
+
+
+def test_a_dry_run_still_refuses_a_warehouse_that_differs(tmp_path):
+    api = _Api(bootstrapped=True, warehouses=[{"name": "lake", "storage-profile": {"type": "gcs"}}])
+    r = _dry_run(tmp_path, api)
+    assert r.returncode != 0
+    assert "differs from the module's settings" in r.stdout + r.stderr
+
+
 # ----------------------------------------------------------------------------- backup and restore
 
 

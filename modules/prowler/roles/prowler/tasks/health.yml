@@ -28,6 +28,7 @@
       changed_when: false
       failed_when: false
     - name: It is the pinned version
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: prowler_version in (prowler_version_out.stdout | default('')) or prowler_version in (prowler_version_out.stderr | default(''))
         fail_msg: "prowler: the installed scanner is not {{ prowler_version }} ({{ (prowler_version_out.stdout | default('')) | truncate(120) }}): run the upgrade"
@@ -41,7 +42,7 @@
       ansible.builtin.assert:
         that: prowler_active.rc == 0
         fail_msg: "prowler: the scan timer is not active ({{ prowler_active.stdout | default('') }})"
-      when: prowler_held_reason == ''
+      when: [not ansible_check_mode, prowler_held_reason == '']
     - name: Report the owner hold
       ansible.builtin.debug:
         msg: "prowler held: {{ prowler_held_reason }}"

@@ -73,6 +73,7 @@
         - {ref: "{{ orchestration_metrics_ref }}", status: 200}
         - {ref: "{{ orchestration_jobs_ref }}", status: 403}
     - name: The metrics are the controller's
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: "'hnx_orchestrator_' in orchestration_metrics_reads.results[0].content"
         fail_msg: "orchestration: /metrics does not carry the hnx_orchestrator_ series"
@@ -137,5 +138,5 @@
           orchestration: the health job {{ orchestration_health_submit.json.run_id | default('') }}
           ended {{ orchestration_health_job_state.json.state | default('unknown') }}
           ({{ orchestration_health_job_state.json.local_failed_reason | default('no reason given') }})
-      when: orchestration_health_job_on | bool
+      when: [not ansible_check_mode, orchestration_health_job_on | bool]
   tags: [health]

@@ -19,6 +19,7 @@
       register: openwebui_config
       changed_when: false
     - name: It is a deployed instance with the policy this module sets
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - openwebui_config.json.onboarding is not defined
@@ -61,6 +62,7 @@
       changed_when: false
       no_log: true
     - name: The running connection is the rendered one
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - openwebui_running.json.OPENAI_API_BASE_URLS == [(open_webui_connection_url | default('')) if (open_webui_connection_url | default('')) | length > 0 else lookup('hnx_registry', openwebui_gateway_id, field='url') ~ '/v1']

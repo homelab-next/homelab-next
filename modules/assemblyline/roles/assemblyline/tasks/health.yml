@@ -54,6 +54,7 @@
         assemblyline_exec_hide: false
         assemblyline_exec_env: {HNX_MODE: report}
     - name: CAPE is enabled exactly when a backend is configured, and the configured services are installed
+      when: not ansible_check_mode
       vars:
         assemblyline_enabled: "{{ (assemblyline_exec_out.stdout | regex_search('HNX-SERVICES (.*)', '\\1') | first) | from_json }}"
       ansible.builtin.assert:

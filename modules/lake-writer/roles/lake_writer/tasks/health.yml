@@ -26,6 +26,7 @@
       changed_when: false
       failed_when: false
     - name: Every table's timer is armed
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: lake_writer_active.rc == 0
         fail_msg: "lake-writer: a timer is not active ({{ lake_writer_active.stdout_lines | join(', ') }})"
@@ -38,6 +39,7 @@
       changed_when: false
       failed_when: false
     - name: The tables are the contract's
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: lake_writer_schema.rc == 0
         fail_msg: "lake-writer: a soc table is missing or differs from its pinned columns: {{ lake_writer_schema.stdout | default('') | truncate(500) }} {{ lake_writer_schema.stderr | default('') | truncate(300) }}"
@@ -58,6 +60,7 @@
       changed_when: false
       failed_when: false
     - name: Every table ran lately, succeeded and has no backlog
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: lake_writer_status.rc == 0
         fail_msg: "lake-writer: {{ lake_writer_status.stderr | default('') | truncate(800) }} (journalctl -u 'hnx-{{ lake_writer_logical_id }}@*')"

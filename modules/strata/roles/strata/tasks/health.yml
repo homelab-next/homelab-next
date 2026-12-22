@@ -88,6 +88,7 @@
       register: strata_served
       changed_when: false
     - name: It serves exactly one model, with a context of at most strata_context_size tokens
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - strata_served.json is mapping and strata_served.json.data is defined

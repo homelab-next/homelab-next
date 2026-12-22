@@ -9,11 +9,22 @@ needs an evaluation, so every such wait writes ``ansible_check_mode or (...)``, 
 task before ``until`` is read (measured with ansible-core 2.19.14 and 2.22.1; the last test here
 holds that).
 
+The same skip breaks a LATER task that uses what was not read: a ``uri`` result has no ``json`` or
+``status`` at all, a command's ``stdout`` is empty (lakekeeper's bootstrap, 2026-12-22).  A task that
+reads ``.json``, ``.content``, ``.stdout``, ``.stdout_lines``, ``.status``, ``.rc`` or the ``.results`` of a
+loop of such a result has
+``not ansible_check_mode`` in its ``when``, starts its ``when`` with ``<result> is not skipped``, or
+reads a ``uri`` result through ``| default(...)`` (a skipped command has its keys, so a default does
+nothing there); or the read itself carries ``check_mode: false``.  The reads that
+did this before the check are listed in ``check_mode_reads_left.txt`` beside it: that list only
+shrinks.  Looked at: each module role's task files and each module's playbooks.
+
 Not covered: a wait that does run under --check (``check_mode: false``, ``slurp``, ``stat``,
 ``find``) can still use every retry on a first install, where no earlier task made what it waits
 for."""
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -23,6 +34,7 @@ import yaml
 from jinja2 import nodes
 
 ROOT = Path(__file__).resolve().parents[2]
+READS_LEFT = Path(__file__).with_name("check_mode_reads_left.txt")
 # parse only: nothing is ever rendered
 _ENV = jinja2.Environment(autoescape=jinja2.select_autoescape(default_for_string=False))
 #: not skipped under --check (they read the host), or (uri) skipped without reaching ``until``
@@ -63,27 +75,106 @@ def _passes_in_check_mode(node) -> bool:
     return _is_check_mode(node.left) or _passes_in_check_mode(node.left)
 
 
-def unguarded(doc, check_mode=None, excluded=False) -> list[str]:
-    """The names of the tasks in ``doc`` whose ``until`` reads a skipped result unguarded."""
+def _conditions(task) -> list[str]:
+    when = task.get("when", [])
+    return [c for c in (when if isinstance(when, list) else [when]) if isinstance(c, str)]
+
+
+def _tasks(doc, check_mode=None, excluded=False, conditions=()):
+    """``(task, its check_mode, never runs under --check, its conditions)`` for every task."""
     if isinstance(doc, list):
-        return [name for item in doc for name in unguarded(item, check_mode, excluded)]
+        for item in doc:
+            yield from _tasks(item, check_mode, excluded, conditions)
+        return
     if not isinstance(doc, dict):
-        return []
+        return
     check_mode = doc.get("check_mode", check_mode)
-    when = doc.get("when", [])
-    excluded = excluded or any(
-        isinstance(c, str) and _excludes_check_mode(_expression(c))
-        for c in (when if isinstance(when, list) else [when])
-    )
+    mine = _conditions(doc)
+    excluded = excluded or any(_excludes_check_mode(_expression(c)) for c in mine)
+    conditions = (*conditions, *mine)
     nested = [doc[key] for key in NESTED if isinstance(doc.get(key), list)]
     if nested:
-        return unguarded(nested, check_mode, excluded)
-    until = doc.get("until")
-    if until is None or excluded or check_mode is False or NO_SKIPPED_RESULT & doc.keys():
-        return []
-    if isinstance(until, str) and _passes_in_check_mode(_expression(until)):
-        return []
-    return [doc.get("name", "?")]
+        yield from _tasks(nested, check_mode, excluded, conditions)
+    else:
+        yield doc, check_mode, excluded, conditions
+
+
+def unguarded(doc) -> list[str]:
+    """The names of the tasks in ``doc`` whose ``until`` reads a skipped result unguarded."""
+    bad = []
+    for task, check_mode, excluded, _ in _tasks(doc):
+        until = task.get("until")
+        if until is None or excluded or check_mode is False or NO_SKIPPED_RESULT & task.keys():
+            continue
+        if not (isinstance(until, str) and _passes_in_check_mode(_expression(until))):
+            bad.append(task.get("name", "?"))
+    return bad
+
+
+#: modules whose result a later task cannot rely on under --check
+SKIPPED_READS = {
+    f"{prefix}{name}" for prefix in ("", "ansible.builtin.") for name in ("command", "shell", "uri")
+}
+#: not evaluated on a skipped task, or not a use of another task's result
+NOT_A_USE = {"name", "register", "changed_when", "failed_when", "until", "retries", "delay"}
+
+
+def unread(files) -> list[tuple]:
+    """``(file, task name)`` for each task of one role (``{file: its documents}``) that uses a result
+    --check skips."""
+    tasks = [
+        (file, *found) for file, docs in files.items() for doc in docs for found in _tasks(doc)
+    ]
+    skipped = {}  # result name: every read behind it is a uri
+    for _, task, check_mode, excluded, _ in tasks:
+        modules = SKIPPED_READS & task.keys()
+        if "register" in task and modules and not excluded and check_mode is not False:
+            uri = all(m.endswith("uri") for m in modules)
+            skipped[task["register"]] = uri and skipped.get(task["register"], True)
+    bad = []
+    for file, task, _, excluded, conditions in tasks:
+        if excluded:
+            continue
+        body = yaml.safe_dump({k: v for k, v in task.items() if k not in NOT_A_USE}, width=10**6)
+        for result, uri in skipped.items():
+            if conditions and conditions[0].startswith(f"{result} is not skipped"):
+                continue
+            # a default helps only where the key is absent: a skipped command has rc 0 and stdout ''
+            default = r"(?!\s*\|\s*default\()" if uri else ""
+            one = rf"\b{result}\.(?:content|json|stdout_lines|stdout|status|rc)\b{default}"
+            many = rf"\b{result}(?:\.results|\[['\"]results['\"]\])"
+            if re.search(one, body) or re.search(many, body):
+                bad.append((file, task.get("name", "?")))
+                break
+    return bad
+
+
+def _roles():
+    """``{directory: task files}``: each module role, and each module's playbooks."""
+    found = {}
+    for pattern in ("*/roles/*/tasks/**/*.yml", "*/roles/*/handlers/*.yml", "*/playbooks/*.yml"):
+        for path in sorted((ROOT / "modules").glob(pattern)):
+            parts = path.relative_to(ROOT).parts
+            key = parts[:4] if parts[2] == "roles" else parts[:3]
+            found.setdefault(key, []).append(path)
+    return found
+
+
+@pytest.mark.static
+def test_no_task_uses_a_result_a_dry_run_skips():
+    bad = []
+    for paths in _roles().values():
+        files = {p: list(yaml.safe_load_all(p.read_text(encoding="utf-8"))) for p in paths}
+        # a templated part of a name is dropped from the key (it names the variable, often a product)
+        bad += [
+            (f"{p.name}: {re.sub(r' *[(]?{{.*?}}[)]?', '', name)}", str(p.relative_to(ROOT)))
+            for p, name in unread(files)
+        ]
+    left = READS_LEFT.read_text(encoding="utf-8").splitlines()
+    assert sorted(key for key, _ in bad) == sorted(x for x in left if x and x[0] != "#"), (
+        "give the task `when: not ansible_check_mode`, or the read `check_mode: false` "
+        f"(or drop a line of {READS_LEFT.name} that is fixed): {bad}"
+    )
 
 
 @pytest.mark.static
@@ -142,6 +233,48 @@ def test_the_check_is_red_for_an_unguarded_wait(doc):
 )
 def test_the_check_passes_a_guarded_wait(doc):
     assert unguarded(doc) == []
+
+
+_READ = {"name": "read", "ansible.builtin.uri": {}, "register": "r"}
+
+
+def _use(**keys):
+    return {"name": "use", "ansible.builtin.assert": {"that": "r.json.ok"}, **keys}
+
+
+@pytest.mark.static
+@pytest.mark.parametrize(
+    "docs",
+    [
+        [_READ, _use()],
+        [_READ, _use(when="x")],
+        [_READ, {"name": "use", "x": "{{ r.content | from_json }}"}],
+        [_READ, {"name": "use", "x": "{{ r.results | map(attribute='status') }}"}],
+        [
+            {**_READ, "ansible.builtin.command": {}},
+            {"name": "use", "x": "{{ r.stdout | default(1) }}"},
+        ],
+        [_READ, {"name": "use", "ansible.builtin.uri": {}, "when": "not r.json.done"}],
+        [{**_READ, "ansible.builtin.command": {}}, {"name": "use", "x": "{{ r.stdout }}"}],
+    ],
+)
+def test_the_check_is_red_for_a_use_of_a_skipped_result(docs):
+    assert unread({"f": [docs]}) == [("f", "use")]
+
+
+@pytest.mark.static
+@pytest.mark.parametrize(
+    "docs",
+    [
+        [_READ, _use(when="not ansible_check_mode")],
+        [_READ, _use(when=["r is not skipped", "x"])],
+        [{**_READ, "check_mode": False}, _use()],
+        [{**_READ, "when": "not ansible_check_mode"}, _use()],
+        [_READ, {"name": "use", "x": "{{ r.json | default({}) }}"}],
+    ],
+)
+def test_the_check_passes_a_guarded_use(docs):
+    assert unread({"f": [docs]}) == []
 
 
 @pytest.mark.requires_tool("ansible-playbook")

@@ -24,6 +24,7 @@
       changed_when: false
       failed_when: false
     - name: The unit is active
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: audit_trail_active.rc == 0
         fail_msg: "audit-trail: the unit {{ audit_trail_unit }} is not active ({{ audit_trail_active.stdout }})"

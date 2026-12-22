@@ -29,6 +29,7 @@
       register: lakekeeper_health
       changed_when: false
     - name: The catalog and its secret store are ok
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - lakekeeper_health.json.health == 'ok'
@@ -44,10 +45,12 @@
       register: lakekeeper_asked
       changed_when: false
     - name: The catalog is bootstrapped and the warehouse is as the module states it
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: lakekeeper_asked.results[0].json.bootstrapped | bool
         fail_msg: "lakekeeper: the catalog is not bootstrapped"
     - name: The warehouse is as configured
+      when: not ansible_check_mode
       ansible.builtin.include_tasks: warehouse_check.yml
       vars:
         lakekeeper_warehouses: "{{ lakekeeper_asked.results[1] }}"

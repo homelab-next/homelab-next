@@ -29,6 +29,7 @@
       register: synapse_cortex_restore_check
       changed_when: false
     - name: Refuse a source of another version (the storage migrates forward only)
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - (synapse_cortex_restore_check.stdout | from_json).version is match(synapse_cortex_version_tag_pattern)
@@ -43,6 +44,7 @@
       changed_when: false
       failed_when: false
     - name: Refuse to restore under a running service
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: synapse_cortex_running.stdout | trim | length == 0
         fail_msg: "synapse-cortex: the service is running; stop it (deploy with synapse_cortex_start false) before a restore"
@@ -90,6 +92,7 @@
     - name: Count the nodes by form
       ansible.builtin.include_tasks: count.yml
     - name: Every form's count equals the backup's, and the graph is not empty
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - synapse_cortex_counts == (synapse_cortex_restore_check.stdout | from_json).counts_after

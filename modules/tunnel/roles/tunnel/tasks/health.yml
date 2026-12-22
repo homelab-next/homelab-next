@@ -45,6 +45,7 @@
           register: tunnel_ready
           changed_when: false
         - name: It holds at least the least number of ready connections
+          when: not ansible_check_mode
           ansible.builtin.assert:
             that:
               - (tunnel_ready.content | from_json).readyConnections | default(0) | int >= tunnel_min_connections | int

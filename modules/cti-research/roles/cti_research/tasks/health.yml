@@ -34,6 +34,7 @@
       failed_when: false
       loop: "{{ cti_research_lanes }}"
     - name: Every job's last run ended ok within its max age, with no failed alert
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: item.rc == 0
         fail_msg: >-

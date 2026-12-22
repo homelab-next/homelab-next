@@ -27,6 +27,7 @@
       register: tts_health
       changed_when: false
     - name: It answers in the shape the old service did
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - tts_health.json.status | default('') == 'ok'
@@ -42,6 +43,7 @@
       register: tts_gates
       changed_when: false
     - name: The voice files, the model's listing and the power cap all hold
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - tts_gates.status == 200
@@ -72,6 +74,7 @@
       changed_when: false
       failed_when: false
     - name: The synthesis passed
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - tts_check.rc == 0

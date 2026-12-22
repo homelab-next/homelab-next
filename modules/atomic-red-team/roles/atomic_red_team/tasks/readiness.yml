@@ -19,6 +19,7 @@
       changed_when: false
       failed_when: false
     - name: They are
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: atomic_red_team_py_probe.rc == 0
         fail_msg: "atomic-red-team: python3 with yaml and git is not usable on the host (exit {{ atomic_red_team_py_probe.rc }})"

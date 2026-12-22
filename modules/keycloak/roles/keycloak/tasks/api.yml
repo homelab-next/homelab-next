@@ -32,6 +32,7 @@
   failed_when: false
 
 - name: The IdP's admin API answered ({{ keycloak_api_mode }})
+  when: not ansible_check_mode
   ansible.builtin.assert:
     that: keycloak_api_run.rc == 0
     fail_msg: "{{ keycloak_api_run.stderr | default('') | regex_replace('(?s)\\n.*', '') }}"

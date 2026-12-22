@@ -24,6 +24,7 @@
       changed_when: false
       failed_when: false
     - name: The timer is armed
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that: lab_checks_active.rc == 0
         fail_msg: "lab-checks: the timer {{ lab_checks_timer }} is not active ({{ lab_checks_active.stdout }})"
