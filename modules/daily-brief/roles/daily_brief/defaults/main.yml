@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+daily_brief_user: hnx-daily-brief
+daily_brief_group: hnx-daily-brief
+daily_brief_hnx_bin: /opt/hnx/bin/hnx
+# the lake-query reader (the domain, the warehouse and the engine's catalog name are the site's: no
+# defaults): its engine password is a secret read by name, written to an owner-only file
+daily_brief_lake_namespace: soc
+daily_brief_lake_user: daily-brief
+daily_brief_lake_ca_file: ""
+daily_brief_reader_cred: secret:daily-brief/reader-password
+# the brief covers the 24 hours ending at this hour (UTC)
+daily_brief_window_end_hour: 12
+daily_brief_bar: 3
+daily_brief_max_rows: 20000
+daily_brief_stale_hours: 6
+daily_brief_max_names: 2000
+# no event from any sender for this long before the window ends is shown as stale
+daily_brief_sender_stale_hours: 2
+# hosts whose findings are counted and named but whose titles are never copied into a brief
+daily_brief_private_hosts: []
+# the operator's own "not covered" lines, shown as theirs
+daily_brief_not_covered: []
+# a group that may read the briefs (the status hub's user), empty: only the service user
+daily_brief_reader_group: ""
+daily_brief_export_dir: /var/lib/hnx-modules/daily-brief/export
+daily_brief_restore_source: ""
+# on the calendar, never an interval; half an hour after the window ends so late rows land
+daily_brief_oncalendar: "*-*-* 12:30:00 UTC"
+daily_brief_lake_query_id: lake-query
+daily_brief_lake_catalog_id: lake-catalog
+daily_brief_unit_dir: /etc/systemd/system
+daily_brief_systemctl_cli: systemctl
+# the unit reports its runs to the shared last-run record (role last_run)
+daily_brief_last_run_dir: /var/lib/homelabnext/last-run
+daily_brief_last_run_group: root
+daily_brief_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+# how the health hook runs the command AS the service user (a role test sets an empty list)
+daily_brief_as_service_user: [runuser, -u, "{{ daily_brief_user }}", --]

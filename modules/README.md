@@ -37,6 +37,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [vulnerability-intake](vulnerability-intake/README.md) | host vulnerability scans (Trivy) into the lake's vulnerability_finding table |
 | [source-census](source-census/README.md) | flags log sources that went silent |
 | [risk-score](risk-score/README.md) | scores each visible host from its findings; a host it cannot see has no score |
+| [daily-brief](daily-brief/README.md) | writes one dated brief a day from the lake, for the status hub to show |
 | [retro-hunt](retro-hunt/README.md) | searches the lake's history once a day for newly known indicators; a hit is found later, never an alert |
 | [honeypot](honeypot/README.md) | ingests honeypot events and writes a daily intel report |
 | [velociraptor](velociraptor/README.md) | endpoint forensics |

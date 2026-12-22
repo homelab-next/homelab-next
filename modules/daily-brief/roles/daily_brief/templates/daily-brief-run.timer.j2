@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module daily-brief): once a day, on the calendar, never an interval.
+[Unit]
+Description=Daily brief, once a day
+
+[Timer]
+OnCalendar={{ daily_brief_oncalendar }}
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target
