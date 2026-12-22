@@ -89,11 +89,18 @@ def svg(map_id: str, width: int, height: int, title: str, desc: str, body: Itera
 
 
 def table(caption: str, head: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
-    """The table alternative of a map; ``rows`` hold already-escaped cell HTML."""
+    """The table alternative of a map; ``rows`` hold already-escaped cell HTML.  Each cell knows its
+    column's name: on a narrow screen a row is drawn as a list of ``name: value`` lines."""
     if not rows:
         return f'<p class="muted">{e(caption)}: nothing to show</p>'
     th = "".join(f'<th scope="col">{e(h)}</th>' for h in head)
-    body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
+    names = [e(h) for h in head]
+    body = "".join(
+        "<tr>"
+        + "".join(f'<td data-h="{h}">{c}</td>' for h, c in zip(names, r, strict=True))
+        + "</tr>"
+        for r in rows
+    )
     return (
         f'<table class="maptable"><caption>{e(caption)}</caption><thead><tr>{th}</tr></thead>'
         f"<tbody>{body}</tbody></table>"
