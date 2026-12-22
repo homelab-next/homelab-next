@@ -96,7 +96,7 @@
               BASE_URL: "{{ misp_effective_url }}"
               ADMIN_EMAIL: "{{ misp_admin_email }}"
               ADMIN_ORG: "{{ misp_admin_org }}"
-              CORE_RUNNING_TAG: "{{ misp_core_tag }}"
+              CORE_RUNNING_TAG: "{{ misp_core_version_tag }}"
               MYSQL_HOST: db
               MYSQL_USER: misp
               MYSQL_DATABASE: misp

@@ -9,6 +9,13 @@
   ansible.builtin.include_tasks: opml_check.yml
   when: freshrss_opml_src | length > 0
 
+- name: Load the lab's own image from the local archive when the daemon lacks it
+  ansible.builtin.include_tasks: image.yml
+  when: freshrss_image_archive != '' and freshrss_repository in freshrss_build_repositories
+
+- name: Refuse to replace the application's container by an image with an older PHP
+  ansible.builtin.include_tasks: php_guard.yml
+
 - name: Build the application spec
   ansible.builtin.include_tasks: app.yml
 

@@ -99,6 +99,53 @@ Nothing here names a real host, address, VM id, account or domain; those live in
 | `restore` | checks an export, then imports each account into an **empty** account and compares counts |
 | `upgrade` | validates a pinned bump (same repository, tag and digest, the same or a newer version) and records it |
 
+## Own image with a newer PHP
+
+The upstream image's PHP is older than the fix for CVE-2026-109618. `image/Dockerfile` builds the
+same upstream image (same reference and digest) with only Debian's `php8.4` packages upgraded to one
+exact version. The application, user, entrypoint, command and ports are the upstream's. Using it is
+optional: with the upstream pin the role works as before.
+
+**Build** (a checkout of this repository, on a machine with the network and the containerd image store):
+
+```bash
+docker build --provenance=false --sbom=false -t localhost/hnx-freshrss:1.30.4-php8.4.29 modules/freshrss/image
+docker run --rm --network none --entrypoint php localhost/hnx-freshrss:1.30.4-php8.4.29 -v
+docker image inspect --format '{{.Id}}' localhost/hnx-freshrss:1.30.4-php8.4.29      # sha256:<digest>, the pin
+docker save -o hnx-freshrss-1.30.4-php8.4.29.tar localhost/hnx-freshrss:1.30.4-php8.4.29
+sha256sum hnx-freshrss-1.30.4-php8.4.29.tar
+```
+
+The build stops if a PHP package or `php -v` ends up older than wanted, or if any other package
+changes. The Debian security archive keeps only its newest version: when `ARG PHP_VERSION` is gone
+from it, set the version it then holds. A rebuild need not give the same digest; the pin is the one
+you built and saved.
+
+**Pin** (copy the archive to the guest first):
+
+```yaml
+freshrss_image: localhost/hnx-freshrss:1.30.4-php8.4.29@sha256:<digest>
+freshrss_image_archive: /var/lib/hnx-images/hnx-freshrss-1.30.4-php8.4.29.tar
+freshrss_image_archive_sha256: <sha256>
+```
+
+The role takes the `<version>-php<php version>` tag only from `freshrss_build_repositories`. It loads the
+archive when the daemon lacks the digest, after checking the sha256.
+
+**Roll out:** converge the module as usual (or run the upgrade playbook with the reference as its
+target). Before it writes the new pin the role compares `php -v` in the application's container with
+`php -v` of the pinned image and refuses an older one, also with `freshrss_start=false`, since a later
+start uses what was written. This refuses a converge on the upstream pin when PHP was upgraded by
+hand inside the container, since recreating it would undo that. A first install has no container and
+nothing to compare. A container whose PHP cannot be read (stopped, restarting) is not guessed at:
+the role refuses the upstream pin and says which state it is in (`-e freshrss_allow_older_php=true` goes
+on). It lets the lab's own image replace it and says the PHP could not be read, so a PHP upgraded
+inside that container beyond the image's would be lost.
+
+**Go back:** pin the previous reference and converge. If its PHP is older (the upstream image), the
+role refuses; `-e freshrss_allow_older_php=true` for that one run accepts it, and brings the old PHP's
+holes back with it.
+
 ## Backup and restore
 
 The data root is the unit of backup: the guest's backup copies it while the service runs. The

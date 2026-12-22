@@ -64,6 +64,15 @@ OPML = """<?xml version="1.0" encoding="UTF-8"?>
 OPML_FEEDS = 3  # the distinct addresses in OPML
 
 
+@pytest.fixture(autouse=True)
+def _never_this_machines_docker(tmp_path_factory, monkeypatch):
+    """A converge asks docker for the application's container (the PHP guard): a fake with none,
+    ahead of any docker of this machine; a test's own fake goes ahead of it."""
+    bindir = tmp_path_factory.mktemp("quiet-docker")
+    fake(bindir / "docker", "")
+    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+
+
 def dv(tmp_path: Path, **kw) -> dict:
     """The role's variables for a test: ``kw`` names the role's own variables without their prefix
     (``hnx_`` and ``ansible_`` ones as they are)."""
@@ -270,7 +279,9 @@ def read(name, default):
     p = {str(tmp_path)!r} + "/" + name
     return open(p).read() if os.path.exists(p) else default
 env = os.environ
-if "ps" in a:
+if a[0] == "ps":
+    pass  # no container before this converge (the PHP guard: test_php_fixed_images_role)
+elif "ps" in a:
     sys.stdout.write({rows!r})
 elif "exec" in a:
     code = a[-1]
