@@ -57,6 +57,9 @@ vector_route_siem_alerts: vector/siem-alerts
 vector_route_siem_archives: vector/siem-archives
 # rule id (as the manager names it) -> logical detection id (det:...); an alert no entry names is det:siem-unmapped
 vector_detection_ids: {}
+# address (IPv4 or IPv6) -> host name, filled into a row's src_endpoint and dst_endpoint when the source named none
+# (exact address only; empty: nothing is filled). A change restarts the sidecar.
+vector_endpoint_names: {}
 # the staging bucket and prefix the lake writer reads (the object store's registry id; its url is
 # resolved from the registry unless vector_s3_url is set: scheme://host:port)
 vector_s3_bucket: soc-staging

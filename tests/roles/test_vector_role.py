@@ -160,6 +160,8 @@ def test_main_renders_the_project_and_everything_the_sidecar_runs(first):
         "except": ["detection_finding"],
     }
     assert enrich["detection_ids"] == {"5712": "det:ssh-auth-failure-burst"}
+    named = json.loads((data / "tables" / "endpoints.json").read_text())
+    assert named == {"schema": "hnx-vector.endpoints/v1", "names": {}}
     # ownership: the containers' user owns what it writes, root's files are group readable only
     assert oct((data / "state").stat().st_mode & 0o777) == "0o700"
     assert oct((data / "run").stat().st_mode & 0o777) == "0o700"
@@ -182,6 +184,9 @@ def _first_main_refuses_bad_inputs_and_credentials(tmp_path, over, env):
         ({"vector_image": "docker.io/timberio/vector:latest"}, {}),
         ({"vector_sidecar_image": "docker.io/library/python:3"}, {}),
         ({"ansible_host": "0.0.0.0"}, {}),
+        ({"vector_endpoint_names": ["a-list"]}, {}),
+        ({"vector_endpoint_names": {GUEST + "/32": "host-a"}}, {}),
+        ({"vector_endpoint_names": {GUEST: "two words"}}, {}),
         ({"ansible_host": "pipeline.example.internal"}, {}),
         ({"vector_siem_syslog_port": 514}, {}),  # the manager's input is not the listener's port
         ({"vector_siem_syslog_protocol": "icmp"}, {}),
@@ -216,6 +221,26 @@ def test_main_refuses_bad_inputs_and_credentials(first, over, env):
     assert not (tmp_path / "app" / "docker-compose.yml").exists()
     assert not (tmp_path / "data" / "tls" / "key.pem").exists()
     assert KEY_ID not in r.stdout and SIGNING not in r.stdout
+
+
+def _first_main_writes_the_endpoint_names(tmp_path):
+    v = vector_vars(tmp_path, vector_endpoint_names={GUEST: "log-host.example.test"})
+    return {"role": ROLE, "tasks_from": "main", "extra_vars": v, "env": SECRETS, "setup": {"v": v}}
+
+
+@first_run(_first_main_writes_the_endpoint_names)
+def test_main_writes_the_endpoint_names_the_sidecar_loads(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    named = json.loads((tmp_path / "data" / "tables" / "endpoints.json").read_text())
+    assert named["names"] == {GUEST: "log-host.example.test"}
+
+
+def test_a_changed_endpoint_names_file_restarts_the_sidecar():
+    tasks = yaml.safe_load((MODULE / "roles/vector/tasks/main.yml").read_text())
+    [restart] = [t for t in tasks if t["name"].startswith("Restart the sidecar")]
+    assert "vector_endpoint_names_written.changed" in restart["when"]
+    assert restart["ansible.builtin.command"]["argv"][-1] == "sidecar"
 
 
 def _first_a_table_of_the_wrong_schema_is_refused_before_anything_is_written(tmp_path):

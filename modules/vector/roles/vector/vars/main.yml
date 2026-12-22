@@ -10,6 +10,9 @@ vector_pin_pattern: '^[^@:]+(/[^@:]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:
 vector_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
 # an allowed sender: an IPv4 or IPv6 address or CIDR (a /0 would allow everyone and is refused separately)
 vector_sender_pattern: '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}(/([0-9]|[12][0-9]|3[0-2]))?|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*(/([0-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))?)\Z'
+# a key and a value of vector_endpoint_names: one address (no prefix length), one host name
+vector_address_pattern: '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*)\Z'
+vector_host_name_pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,252}\Z'
 # the same list as CIDRs (a bare address is a host route)
 vector_allowed_cidrs: >-
   {{ vector_siem_syslog_allowed_senders | map('regex_replace', '^([0-9.]+)$', '\1/32')
