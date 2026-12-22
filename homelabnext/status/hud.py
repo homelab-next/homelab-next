@@ -202,6 +202,7 @@ class Ctx:
         by_src = {s["id"]: s for s in self.sources}
         limits = self.limits
         self.criteria = self.names.criteria()
+        broken = self.names.broken()
         for row in self.obs:
             sid = row.get("source", "")
             if sid not in limits:
@@ -215,6 +216,8 @@ class Ctx:
                 label=self.item_title(sid, str(row.get("item", ""))),
                 means=str(self.source_words(sid).get("means") or ""),
                 title=str(self.source_words(sid).get("title") or ""),
+                place=str(self.source_words(sid).get("place") or ""),
+                broken=broken.get(str(row.get("item", "")), ""),
                 text=self.names.text,
             )
             if title := (self.details.get(r.key) or {}).get("title"):
@@ -274,13 +277,16 @@ class Ctx:
         return [(w, self.names.text(str(d[k]))) for k, w in FACT_WORDS.items() if d.get(k)]
 
     def where(self, r: Reading, *, source: bool = True) -> str:
-        """The machine and account the event names, and (``source``) the source that reports it."""
+        """The machine and account the event names, and (``source``) the source that reports it.
+        Not where the sentence is what every reading of the source ``means``: it has said it."""
         d = self.details.get(r.key) or {}
         parts = [self.names.text(str(d[k])) for k in ("host", "address") if d.get(k)][:1]
         parts += [f"account {d['account']}"] if d.get("account") else []
         if self.expects_details(r) and not self.facts(r):
             parts.append("no details delivered")
-        parts += [self.source_title(r.source)] if source else []
+        means = str(self.source_words(r.source).get("means") or "")
+        if source and not (means and means.casefold() in r.sentence.casefold()):
+            parts.append(self.source_title(r.source))
         return " \u00b7 ".join(parts)
 
     def load_history(self, keys: Sequence[str]) -> None:
@@ -982,7 +988,7 @@ class HudSite:
         r = ctx.readings.get(i.key) if i.kind == "status" else None
         trend = ctx.trend(r) if r is not None else ""
         if r is not None:
-            when = f"{ctx.when(r)} \u00b7 {ctx.where(r)}"
+            when = " \u00b7 ".join(x for x in (ctx.when(r), ctx.where(r)) if x)
             more += f'<p><a href="{esc(reading_href(r))}">details</a></p>'
         return (
             f'<div class="hcard {W.clean_state(i.state)}"><div class="k">{_KIND_WORD.get(i.kind, "Reading")} '

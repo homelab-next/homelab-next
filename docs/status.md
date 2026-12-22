@@ -763,7 +763,12 @@ them beside the observation and never in the status document: no public page, ex
 can carry one.
 
 A failed check of several parts is explained by the line of its evidence that does not hold ("1 found,
-none expected"), not by the first one, which may be a part that is fine.
+none expected"), not by the first one, which may be a part that is fine. A check is named by what is
+true when all is well ("Every disk has a spare"), so a red one leads with what is wrong and names the
+check behind it: "3 disks without a spare. Check: Every disk has a spare (X-01)". What is wrong is the
+criterion's `broken` text in the invariants register ([registers](registers.md)) with the number the
+check counted, or the verdict its own tool printed (`FAIL  <id>  <text>`). With neither it says "Check
+failed:", the name and the reason.
 
 Everything no source feeds yet (sources never read, and home page sections, steps and cards without a
 source) stands together under the last heading of the all-modules view, with what each one needs.
@@ -775,8 +780,11 @@ such an answer then counts as OK) and `means` (what each reading says, for a sou
 only a title). Views 1.16 adds `items` (a title for each item that the source names only by an id, such
 as a module's own check), `do` (what a person does about it), `runbook` (its id) and `open` (the
 product that holds the event: a registry service, a path in which `{id}` is the event's own id, and
-the words of the link, which say who can open it from where). `hnx status views check` refuses a module or source that is not registered; one without
-words is named from its id. Ids inside a reading get their name from files the hub already has
+the words of the link, which say who can open it from where). Views 1.17 adds `place`: where the things
+of this source are, said when a declared backup is missing there ("no backup copy exists yet on the
+second store"). A source with `means` is not named again behind each of its readings, and on the
+all-modules view neither is the only source of a card. `hnx status views check` refuses a module or
+source that is not registered; one without words is named from its id. Ids inside a reading get their name from files the hub already has
 (`homelabnext.status.names`): a guest number from `--guests`, a host address from the registry, a
 criterion id from the invariants register. Neither block ever enters the status document, so no
 public page or export can carry one.

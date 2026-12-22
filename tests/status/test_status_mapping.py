@@ -13,6 +13,7 @@ from status_helpers import ROOT, T0, spec
 from homelabnext.lake.census import FAILING
 from homelabnext.status import CollectContext, MappingError, apply_mapping, select_pairs
 from homelabnext.status.collectors import COLLECTORS, CollectError
+from homelabnext.status.hud_words import broken_words
 from homelabnext.status.mapping import (
     _AT_FAULT,
     MAX_SUMMARY,
@@ -168,6 +169,11 @@ def test_a_failed_check_names_the_parts_its_evidence_lists():
     assert "feed-a" not in summary("pass", evidence)
     many = "[exit 1] 90 flagged\n" + "\n".join(f"  [MISSING] feed-{n:03}: gone" for n in range(90))
     assert len(summary("fail", many)) <= MAX_SUMMARY and summary("fail", many).endswith(" more")
+    # a long query is cut before its result: the number found is what the line is read for
+    query = f"count({' and '.join(f'part_{n}' for n in range(60))}) = 3 (want eq 0)"
+    cut = summary("fail", query)
+    assert len(cut) == MAX_SUMMARY and cut.endswith("... = 3 (want eq 0)")
+    assert broken_words("{n} door(s) open", cut) == "3 doors open"
 
 
 @pytest.mark.static
