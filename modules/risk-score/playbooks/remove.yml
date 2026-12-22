@@ -27,6 +27,19 @@
         - /etc/hnx-modules/risk-score/expected.yml
         - /etc/hnx-modules/risk-score/risk.env
         - /etc/hnx-modules/risk-score/credentials
+    - name: Stop the nightly database copy (a no-op when it was never on)
+      ansible.builtin.command:
+        argv: ["systemctl", disable, --now, "hnx-export-risk-score.timer"]
+      changed_when: true
+      failed_when: false
+    - name: Delete its units
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/etc/systemd/system/hnx-export-risk-score.timer"
+        - "/etc/systemd/system/hnx-export-risk-score.service"
+        - "/etc/hnx-modules/risk-score/db-dump.json"
     - name: Reload systemd
       ansible.builtin.command:
         argv: [systemctl, daemon-reload]

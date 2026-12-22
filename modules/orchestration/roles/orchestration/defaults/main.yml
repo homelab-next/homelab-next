@@ -263,3 +263,9 @@ orchestration_health_timeout: 10
 # command is never started by a health check); yes and no force it
 orchestration_health_job: auto
 orchestration_health_job_wait_seconds: 60
+
+# the nightly copy of the SQLite database (role compose_app's export timer): SQLite's online backup
+# while the module runs, integrity_check on the copy, one previous copy kept, into
+# <data root>/export/db, where the guest's image backup and the restore drill read it
+orchestration_db_dump: false
+orchestration_db_dump_calendar: "*-*-* 08:10:00 UTC"

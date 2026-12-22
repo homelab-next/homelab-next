@@ -107,6 +107,11 @@ consistently, which a copy of the files and the database would not guarantee. **
 account's password hash and any mail account's password in plain text**: it is written 0600 into a 0700
 directory, and a copy of it leaves the host only through the backup job.
 
+`documents_db_dump: true` copies `data/db.sqlite3` every night (`documents_db_dump_calendar`, 08:10 UTC) with SQLite's online
+backup while the module runs: `integrity_check` on the copy, one previous copy, mode 0600, lowest CPU and
+I/O priority, into `<export>/db/`, with its own last-run record. Off by default.
+It needs `compose_app_export_timer: true` as well.
+
 ## Migrating in: `tools/migrate/documents.py`
 
 The tool dumps a running instance over ssh with the product's exporter, streams the result into a

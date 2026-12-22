@@ -65,3 +65,9 @@ risk_score_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
 # WAL mode: opened by root, it would leave files the service user can no longer open); a role test
 # runs unprivileged and sets this to an empty list
 risk_score_as_service_user: [runuser, -u, "{{ risk_score_user }}", --]
+
+# the nightly copy of the SQLite database (role compose_app's export timer): SQLite's online backup
+# while the module runs, integrity_check on the copy, one previous copy kept, into
+# <data root>/export/db, where the guest's image backup and the restore drill read it
+risk_score_db_dump: false
+risk_score_db_dump_calendar: "*-*-* 08:10:00 UTC"

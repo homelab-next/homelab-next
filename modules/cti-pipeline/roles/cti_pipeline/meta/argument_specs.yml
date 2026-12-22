@@ -3,6 +3,14 @@ argument_specs:
   main:
     short_description: Install the pipeline's pinned app artefact as a release with its offline venv, and render its job units (a template, one drop-in and one spec per job and lane) for the orchestration dispatcher.
     options: &opts
+      cti_pipeline_db_dump:
+        type: bool
+        description: "Copy the SQLite database nightly into the export directory (role compose_app export timer)."
+        default: false
+      cti_pipeline_db_dump_calendar:
+        type: str
+        description: "OnCalendar of that copy (up to 15 minutes later)."
+        default: "*-*-* 08:10:00 UTC"
       cti_pipeline_logical_id:
         type: str
         description: The instance id (a slug of up to 24 characters), also the unit set's name (hnx-<id>@.service; the orchestration_job_units entry naming it).

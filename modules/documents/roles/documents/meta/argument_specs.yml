@@ -4,6 +4,14 @@ argument_specs:
     short_description: Run the document library as two compose_app containers (application and broker)
       with local accounts, an inbox and no public route.
     options:
+      documents_db_dump:
+        type: bool
+        description: "Copy the SQLite database nightly into the export directory (role compose_app export timer)."
+        default: false
+      documents_db_dump_calendar:
+        type: str
+        description: "OnCalendar of that copy (up to 15 minutes later)."
+        default: "*-*-* 08:10:00 UTC"
       documents_logical_id:
         type: str
         description: The instance's registry id (the service row the site binds, e.g. documents).

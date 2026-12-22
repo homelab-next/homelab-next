@@ -10,6 +10,9 @@
       compose_app_dir: "{{ documents_dir }}"
       compose_app_data_dir: "{{ documents_data_root }}"
       compose_app_export_dir: "{{ documents_data_root }}/export"
+      # the scheduled copy (documents_db_dump, with compose_app_export_timer): the library database through SQLite's online backup
+      compose_app_export_files:
+        - {name: library-db, kind: sqlite, glob: "{{ documents_data_root }}/data/db.sqlite3"}
       compose_app_owner: "{{ documents_owner }}"
       compose_app_group: "{{ documents_group }}"
       compose_app_start: "{{ documents_start }}"
