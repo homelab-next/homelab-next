@@ -2516,6 +2516,14 @@ def scanner_vars(tmp_path, role, **kw):
         f"{role}_systemctl_cli": logging_fake(tmp_path, "systemctl"),
         **last_run_vars(tmp_path, role),
     }
+    if role == "trivy":
+        # the role's other fixed paths: an empty trivy_intake_url removes the sender and its configuration, and the
+        # package comparison is copied to its path, so the defaults would reach a real machine's files
+        d.update(
+            trivy_delta_script=str(tmp_path / "bin" / "sbom-delta"),
+            trivy_intake_script=str(tmp_path / "bin" / "intake-send"),
+            trivy_intake_config=str(tmp_path / "etc" / "trivy-intake.conf"),
+        )
     (tmp_path / "units").mkdir(exist_ok=True)
     d.update(kw)
     return d
@@ -2990,16 +2998,21 @@ def _first(tmp_path):
         "role": "trivy",
         "tasks_from": "config",
         "base_vars": v,
+        # the role's vars/ paths outrank the play's variables but not a case's: a refusal that stops working must not
+        # write to the machine's own scripts
         "overrides": [
-            {"trivy_severity": "high"},
-            {"trivy_version": "0.60"},
-            # pinned only: an empty version (the repository's newest) is refused for every profile
-            {"trivy_version": ""},
-            {"trivy_db_repository": "mirror db"},
-            {"trivy_release_url": "http://mirror.example.internal/trivy"},
-            # a version moved without its sums, and a sum that is not one
-            {"trivy_version": "0.78.0"},
-            {"trivy_checksums": {"x86_64": "abc", "aarch64": "0" * 64}},
+            {**v, **over}
+            for over in (
+                {"trivy_severity": "high"},
+                {"trivy_version": "0.60"},
+                # pinned only: an empty version (the repository's newest) is refused for every profile
+                {"trivy_version": ""},
+                {"trivy_db_repository": "mirror db"},
+                {"trivy_release_url": "http://mirror.example.internal/trivy"},
+                # a version moved without its sums, and a sum that is not one
+                {"trivy_version": "0.78.0"},
+                {"trivy_checksums": {"x86_64": "abc", "aarch64": "0" * 64}},
+            )
         ],
     }
 
