@@ -5,8 +5,8 @@ summary_of: outline:sha256:b36c3acd5b49e2a6
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: registry rows
 
-> Part of [the module manifest](../modules.md) ([[modules]]), the draft for operator review
-> ([ADR-0027](../adr/0027-feature-and-provider-modules.md), proposed); the selection that binds
+> Part of [the module manifest](../modules.md) ([[modules]])
+> ([ADR-0027](../adr/0027-feature-and-provider-modules.md), accepted); the selection that binds
 > the rows is on [site selection](selection.md).
 
 ## Registry rows: checked, not generated

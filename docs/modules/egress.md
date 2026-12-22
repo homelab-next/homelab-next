@@ -5,8 +5,8 @@ summary_of: outline:sha256:d03b3a3866e41707
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: egress and publishing
 
-> Part of [the module manifest](../modules.md) ([[modules]]), the draft for operator review
-> ([ADR-0027](../adr/0027-feature-and-provider-modules.md), proposed).
+> Part of [the module manifest](../modules.md) ([[modules]])
+> ([ADR-0027](../adr/0027-feature-and-provider-modules.md), accepted).
 
 ## Egress and publishing
 

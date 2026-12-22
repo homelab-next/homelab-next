@@ -4,7 +4,7 @@ summary_of: outline:sha256:4cbb20ef8744cc85
 ---
 # Behavioural novelty baselines
 
-[ADR-0036](adr/0036-behavioural-novelty-baselines-are-deterministic-and-advisory.md) (proposed).
+[ADR-0036](adr/0036-behavioural-novelty-baselines-are-deterministic-and-advisory.md) (accepted 2026-12-18).
 Detections ([detections](detections.md)) answer "does this event match a known-bad shape?".
 The novelty analyzer (`homelabnext.novelty`) answers "has *this entity* had *this value*
 before?": a host and a destination port, a user and a source address, a client and a DNS name.
