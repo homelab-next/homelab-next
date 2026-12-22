@@ -568,24 +568,32 @@ def test_a_note_file_name_has_a_length_cap():
     assert check_filename(name, {}) == [f"filename is longer than {MAX_FILENAME_BYTES} bytes"]
 
 
-def _open_fds():
-    """Descriptors this process holds: /proc/self/fd on Linux, else /dev/fd."""
-    for d in ("/proc/self/fd", "/dev/fd"):
-        if os.path.isdir(d):
-            return len(os.listdir(d))
-    pytest.skip("no /proc/self/fd or /dev/fd to count descriptors with")
+def _open_fds(under):
+    """How many descriptors this process holds of files below ``under``, by /proc/self/fd (its
+    links name the files; /dev/fd's do not everywhere).  Only those: a count of every descriptor
+    also moves when the runner closes or opens one of its own mid-test."""
+    if not os.path.isdir("/proc/self/fd"):
+        pytest.skip("no /proc/self/fd to read descriptors with")
+    root, n = str(under.resolve()) + os.sep, 0
+    for fd in os.listdir("/proc/self/fd"):
+        try:
+            target = os.readlink(f"/proc/self/fd/{fd}")
+        except OSError:
+            continue  # closed between the listing and the read
+        n += target.startswith(root)
+    return n
 
 
 def test_rereading_a_note_releases_the_earlier_reads_descriptor(rec, tree):
     p = _propose(rec)
     d = _decider(tree)
-    before = _open_fds()
+    before = _open_fds(tree)
     for _ in range(20):
         last = d.read("inbox", p.name)
-    assert _open_fds() == before + 1  # only the last read is held
+    assert _open_fds(tree) == before + 1  # only the last read is held
     assert len(d._held) == 1
     assert d.approve(p.name).exists()  # and it is the one a following approve files
-    assert _open_fds() == before
+    assert _open_fds(tree) == before
     assert last.name == p.name
 
 
@@ -596,10 +604,10 @@ def test_a_refused_complete_releases_what_its_preflight_loaded(rec, tree):
     d.approve(b.name)
     (tree / "decided" / "completed" / b.name).write_text("in the way\n")
     req = rec.completion_request([a.name, b.name], "Done.", agent="triage")
-    before = _open_fds()
+    before = _open_fds(tree)
     with pytest.raises(FileExistsError):
         d.complete(req.name)
-    assert _open_fds() == before
+    assert _open_fds(tree) == before
     assert d._held == {} and d._loaded == {}
 
 

@@ -11,6 +11,7 @@ import json
 import os
 import re
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -622,13 +623,39 @@ def test_a_symlinked_directory_in_the_path_is_not_walked(tmp_path):
     assert found == ["var/backups/compose/db-app/export/db/manifest.json"]
 
 
+def _open_below(root):
+    """What this process holds a descriptor of at or below ``root``.  Only those: a count of every
+    descriptor also moves when the runner closes or opens one of its own mid-test."""
+    root, held = str(Path(root).resolve()), []
+    for fd in os.listdir("/proc/self/fd"):
+        try:
+            target = os.readlink(f"/proc/self/fd/{fd}")
+        except OSError:
+            continue  # closed between the listing and the read
+        if target == root or target.startswith(root + os.sep):
+            held.append(target)
+    return held
+
+
 @pytest.mark.parametrize("present", ["", "var", "var/lib", "var/backups", "var/lib/hnx-modules"])
 def test_the_search_for_exports_leaves_no_directory_open(tmp_path, present):
     """One open directory keeps the image busy: it can then be neither unmounted nor detached."""
     (tmp_path / "img" / present).mkdir(parents=True)
-    before = os.listdir("/proc/self/fd")
     assert load().find_exports(str(tmp_path / "img")) == []
-    assert len(os.listdir("/proc/self/fd")) == len(before)
+    assert _open_below(tmp_path / "img") == []
+
+
+def test_a_search_that_leaves_a_directory_open_is_seen(tmp_path, monkeypatch):
+    (tmp_path / "img/var").mkdir(parents=True)
+    mod, kept = load(), []
+    # the script's own ``os``, whose close keeps every descriptor open
+    monkeypatch.setattr(mod, "os", types.SimpleNamespace(**{**vars(os), "close": kept.append}))
+    try:
+        mod.find_exports(str(tmp_path / "img"))
+        assert str((tmp_path / "img/var").resolve()) in _open_below(tmp_path / "img")
+    finally:
+        for fd in kept:
+            os.close(fd)
 
 
 def test_an_oversized_manifest_is_refused(tmp_path):
