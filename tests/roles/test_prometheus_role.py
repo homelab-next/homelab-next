@@ -2377,34 +2377,68 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: a, slice: hnx_m-server}
             exp_annotations: {summary: "a slice hnx_m-server spent 25% of the last five minutes waiting for memory"}
-  - name: a lake table committing more slowly than rows arrive fires after 30 minutes; one that keeps up, or within the estimate's slack, does not (LL-661)
+  - name: a lake table falling behind with a growing backlog fires; a writer that only commits in steps does not (LL-661)
     interval: 1m
     input_series:
-      # a: 60 rows a minute arrive, 10 a minute leave
-      - {series: 'hnx_lake_writer_rows_staged_total{instance="a", table="t"}', values: '0+60x120'}
-      - {series: 'hnx_lake_writer_rows_committed_total{instance="a", table="t"}', values: '0+10x120'}
-      - {series: 'hnx_lake_writer_rows_rejected_total{instance="a", table="t"}', values: '0x120'}
-      # b: keeps up
-      - {series: 'hnx_lake_writer_rows_staged_total{instance="b", table="t"}', values: '0+60x120'}
-      - {series: 'hnx_lake_writer_rows_committed_total{instance="b", table="t"}', values: '0+60x120'}
-      - {series: 'hnx_lake_writer_rows_rejected_total{instance="b", table="t"}', values: '0x120'}
-      # c: 57 committed and 3 refused of every 60 that arrive; the refused rows left the queue too
-      - {series: 'hnx_lake_writer_rows_staged_total{instance="c", table="t"}', values: '0+60x120'}
-      - {series: 'hnx_lake_writer_rows_committed_total{instance="c", table="t"}', values: '0+57x120'}
-      - {series: 'hnx_lake_writer_rows_rejected_total{instance="c", table="t"}', values: '0+3x120'}
-      # d: nothing arrives and nothing leaves
-      - {series: 'hnx_lake_writer_rows_staged_total{instance="d", table="t"}', values: '5x120'}
-      - {series: 'hnx_lake_writer_rows_committed_total{instance="d", table="t"}', values: '5x120'}
-      - {series: 'hnx_lake_writer_rows_rejected_total{instance="d", table="t"}', values: '0x120'}
+      # a: the LL-661 lag: 60 rows a minute arrive, 10 leave, the queue grows
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="a", table="t"}', values: '0+60x150'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="a", table="t"}', values: '0+10x150'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="a", table="t"}', values: '0x150'}
+      - {series: 'hnx_lake_writer_pending_objects{instance="a", table="t"}', values: '1400+1x150'}
+      # b: keeps up; c: within the estimate's slack with the refused rows; d: nothing arrives, a flat queue
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="b", table="t"}', values: '0+60x150'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="b", table="t"}', values: '0+60x150'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="b", table="t"}', values: '0x150'}
+      - {series: 'hnx_lake_writer_pending_objects{instance="b", table="t"}', values: '1+1x150'}
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="c", table="t"}', values: '0+60x150'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="c", table="t"}', values: '0+57x150'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="c", table="t"}', values: '0+3x150'}
+      - {series: 'hnx_lake_writer_pending_objects{instance="c", table="t"}', values: '1+1x150'}
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="d", table="t"}', values: '5x150'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="d", table="t"}', values: '5x150'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="d", table="t"}', values: '0x150'}
+      - {series: 'hnx_lake_writer_pending_objects{instance="d", table="t"}', values: '5x150'}
+      # e: seen 2026-12-22: 143.5 rows/s staged, 125.7 committed, 12 objects waiting at most an hour
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="e", table="t"}', values: '0+8610x150'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="e", table="t"}', values: '0+7542x150'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="e", table="t"}', values: '0x150'}
+      - {series: 'hnx_lake_writer_pending_objects{instance="e", table="t"}', values: '12x150'}
+      - {series: 'hnx_lake_writer_oldest_pending_age_seconds{instance="e", table="t"}', values: '3601x150'}
+      - {series: 'hnx_lake_writer_oldest_pending_limit_seconds{instance="e", table="t"}', values: '21600x150'}
+      # f: seen the same day: 6.40 staged, 5.32 committed, one object
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="f", table="t"}', values: '0+384x150'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="f", table="t"}', values: '0+319x150'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="f", table="t"}', values: '0x150'}
+      - {series: 'hnx_lake_writer_pending_objects{instance="f", table="t"}', values: '1x150'}
+      - {series: 'hnx_lake_writer_oldest_pending_age_seconds{instance="f", table="t"}', values: '300x150'}
+      - {series: 'hnx_lake_writer_oldest_pending_limit_seconds{instance="f", table="t"}', values: '21600x150'}
+      # g: a stopped writer: no counter moves, the queue grows
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="g", table="t"}', values: '900x150'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="g", table="t"}', values: '900x150'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="g", table="t"}', values: '0x150'}
+      - {series: 'hnx_lake_writer_pending_objects{instance="g", table="t"}', values: '1+1x150'}
+      - {series: 'hnx_lake_writer_oldest_pending_age_seconds{instance="g", table="t"}', values: '0+60x150'}
+      - {series: 'hnx_lake_writer_oldest_pending_limit_seconds{instance="g", table="t"}', values: '21600x150'}
+      # h: big objects: the count stays flat while the oldest ages past half its limit
+      - {series: 'hnx_lake_writer_rows_staged_total{instance="h", table="t"}', values: '0+60x150'}
+      - {series: 'hnx_lake_writer_rows_committed_total{instance="h", table="t"}', values: '0+10x150'}
+      - {series: 'hnx_lake_writer_rows_rejected_total{instance="h", table="t"}', values: '0x150'}
+      - {series: 'hnx_lake_writer_pending_objects{instance="h", table="t"}', values: '40x150'}
+      - {series: 'hnx_lake_writer_oldest_pending_age_seconds{instance="h", table="t"}', values: '12000x150'}
+      - {series: 'hnx_lake_writer_oldest_pending_limit_seconds{instance="h", table="t"}', values: '21600x150'}
     alert_rule_test:
       - eval_time: 20m
         alertname: LakeWriterCommitSlowerThanStaging
         exp_alerts: []
-      - eval_time: 90m
+      - eval_time: 100m
         alertname: LakeWriterCommitSlowerThanStaging
         exp_alerts:
           - exp_labels: {severity: warning, instance: a, table: t}
-            exp_annotations: {summary: "a lake table t: rows are being committed more slowly than they arrive (0.2 rows/s committed) for 30 minutes: a backlog is forming (hnx-lake-writer status; journalctl -u 'hnx-lake-writer@t')"}
+            exp_annotations: {summary: "a lake table t: rows are committed more slowly than they arrive, or not at all (0.2 rows/s), for 30 minutes and the backlog is growing (hnx-lake-writer status; journalctl -u 'hnx-lake-writer@t')"}
+          - exp_labels: {severity: warning, instance: g, table: t}
+            exp_annotations: {summary: "g lake table t: rows are committed more slowly than they arrive, or not at all (0.0 rows/s), for 30 minutes and the backlog is growing (hnx-lake-writer status; journalctl -u 'hnx-lake-writer@t')"}
+          - exp_labels: {severity: warning, instance: h, table: t}
+            exp_annotations: {summary: "h lake table t: rows are committed more slowly than they arrive, or not at all (0.2 rows/s), for 30 minutes and the backlog is growing (hnx-lake-writer status; journalctl -u 'hnx-lake-writer@t')"}
 """
 
 CERT_TESTS = """\
