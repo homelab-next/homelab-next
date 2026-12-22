@@ -5,4 +5,4 @@
 
 - name: Fail unless a new sign-in gets through the loaded ruleset
   ansible.builtin.wait_for_connection:
-    timeout: 30
+    timeout: "{{ nftables_host_signin_timeout }}"

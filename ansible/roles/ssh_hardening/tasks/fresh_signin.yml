@@ -5,4 +5,4 @@
 
 - name: Fail unless a new sign-in gets through the reloaded sshd
   ansible.builtin.wait_for_connection:
-    timeout: 30
+    timeout: "{{ ssh_hardening_signin_timeout }}"

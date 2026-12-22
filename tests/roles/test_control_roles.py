@@ -1369,10 +1369,85 @@ def test_a_role_that_can_lock_out_ssh_signs_in_anew(role, applies, signs_in, cle
     assert tasks[signin]["ansible.builtin.include_tasks"] == "fresh_signin.yml"
     reset, wait = yaml.safe_load((tasks_dir / "fresh_signin.yml").read_text())
     assert reset["ansible.builtin.meta"] == "reset_connection"
-    assert 0 < wait["ansible.builtin.wait_for_connection"]["timeout"] <= 60
+    assert wait["ansible.builtin.wait_for_connection"] == {
+        "timeout": f"{{{{ {role}_signin_timeout }}}}"
+    }
     # a refused sign-in has to end the run: nothing may turn it into a pass
     assert set(wait) == {"name", "ansible.builtin.wait_for_connection"}
     assert not {"ignore_errors", "failed_when"} & set(tasks[signin])
+
+
+# A fake ssh with connection reuse: the first sign-in opens a master, which later commands use and
+# "-O stop" ends. REFUSE names a text in calls.log after which no new sign-in is accepted.
+SSH = r"""
+import os, subprocess, sys
+args, logged, master = sys.argv[1:], LOG, BASE + "/master"
+at = args.index("guest.test")
+if "-O" in args:
+    what = args[args.index("-O") + 1]
+    known = os.path.exists(master)
+    if known and what == "stop":
+        os.remove(master)
+    sys.exit(0 if known else 255)
+if not os.path.exists(master):
+    done = open(logged).read() if os.path.exists(logged) else ""
+    refused = bool(REFUSE) and REFUSE in done
+    open(logged, "a").write(("refused " if refused else "sign-in ") + " ".join(args[:at]) + "\n")
+    if refused:
+        sys.exit(print("Permission denied (publickey).", file=sys.stderr) or 255)
+    open(master, "w").close()
+sys.exit(subprocess.run(" ".join(args[at + 1 :]), shell=True).returncode)
+"""
+
+
+def over_ssh(tmp_path, refuse=""):
+    """Connection variables for a guest on another port behind a jump host, through the fake ssh."""
+    body = SSH.replace("LOG", repr(str(tmp_path / "calls.log"))).replace(
+        "BASE", repr(str(tmp_path))
+    )
+    return {
+        "ansible_connection": "ssh",
+        "ansible_host": "guest.test",
+        "ansible_user": "deployer",
+        "ansible_port": 2222,
+        "ansible_ssh_common_args": "-J jump.example.com",
+        "ansible_ssh_executable": fake(tmp_path / "ssh", body.replace("REFUSE", repr(refuse))),
+        "ansible_ssh_transfer_method": "piped",
+        "ansible_remote_tmp": str(tmp_path / "remote"),
+        "ssh_hardening_signin_timeout": 2,
+        "nftables_host_signin_timeout": 2,
+    }
+
+
+LOCKOUT_ROLES = {
+    "ssh_hardening": (lambda tmp: ssh_setup(tmp), "systemctl reload ssh", "reload-pending"),
+    "nftables_host": (lambda tmp: nft_vars(tmp), "nft -f", "load-pending"),
+}
+
+
+@pytest.mark.parametrize("role", LOCKOUT_ROLES)
+def test_the_new_sign_in_takes_the_same_way_and_a_refused_one_fails_the_run(tmp_path, role):
+    """The guest is reached on another port through a jump host, as the deploy user, whatever a
+    Match block says about some other account. Without the reset, the open master would hide a
+    refusal; with it the run fails and the step stays owed."""
+    setup, applied, owed = LOCKOUT_ROLES[role]
+    for case, refuse in (("open", ""), ("locked", applied)):
+        tmp = tmp_path / case
+        tmp.mkdir()
+        v = {**setup(tmp), **over_ssh(tmp, refuse)}
+        if role == "ssh_hardening":
+            block = "Match User svc-relay\n  PermitTTY no\n  ForceCommand /bin/false\n"
+            (tmp / "sshd_config.d" / "50-svc-relay.conf").write_text(block)
+        r = run_role(tmp, role, "config", v)
+        log = calls(tmp)
+        step = next(i for i, c in enumerate(log) if c.startswith(applied))
+        before = [c for c in log[:step] if c.startswith("sign-in ")]
+        after = [c for c in log[step:] if c.startswith(("sign-in ", "refused "))]
+        assert len(before) == 1 and after, log  # reused up to the step, then a new one
+        for c in (*before, *after):
+            assert "Port=2222" in c and "-J jump.example.com" in c and 'User="deployer"' in c, c
+        assert (r.returncode == 0) is (case == "open"), r.stdout + r.stderr
+        assert (tmp / "state" / owed).exists() is (case == "locked")
 
 
 def test_nftables_host_signs_in_anew_only_after_a_real_load(tmp_path):

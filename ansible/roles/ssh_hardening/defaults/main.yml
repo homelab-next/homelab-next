@@ -43,4 +43,5 @@ ssh_hardening_getent_cli: getent
 ssh_hardening_systemctl_cli: systemctl
 ssh_hardening_service: ssh
 ssh_hardening_reload: true
+ssh_hardening_signin_timeout: 30
 ssh_hardening_state_dir: /var/lib/homelabnext/ssh-hardening
