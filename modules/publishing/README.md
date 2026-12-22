@@ -81,7 +81,8 @@ writes `metrics/publishing.prom`, linked into the node exporter's textfile direc
 | `hnx_publishing_last_success_timestamp_seconds` | the last run without a technical failure; 0: none yet |
 | `hnx_publishing_refusing_since_timestamp_seconds` | since when every run has had a refused item; 0: none. A new build that replaces a refused one and is refused too does not restart it, and a failed run does not end it |
 | `hnx_publishing_items_refused`, `..._by_rule{rule}` | items refused in the last run, in all and by rule |
-| `hnx_publishing_items_failed` | items or sources that failed for a technical reason |
+| `hnx_publishing_items_failed` | items or sources that failed for a technical reason (an item unreadable through our own fault, such as permissions or a full disk, is both refused and failed) |
+| `hnx_publishing_sources_absent` | configured source directories that were not there; such a run does not end a refusal |
 | `hnx_publishing_notice_send_failed`, `..._failures_total` | a notice could not be sent |
 
 ## What the gate reads, and what it is

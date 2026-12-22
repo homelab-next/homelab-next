@@ -610,7 +610,10 @@ def test_the_run_has_a_textfile_the_exporter_reads_through_a_link(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     doc = json.loads((tmp_path / "etc" / "publishing.json").read_text())
     target = tmp_path / "var" / "metrics" / "publishing.prom"
-    assert doc["metrics_file"] == str(target) and target.read_text() == ""
+    assert doc["metrics_file"] == str(target)
+    seeded = target.read_text()
+    assert "hnx_publishing_last_run_timestamp_seconds 0\n" in seeded
+    assert "hnx_publishing_last_success_timestamp_seconds 0\n" in seeded
     link = tmp_path / "textfile" / "hnx_publishing.prom"
     assert link.is_symlink() and link.resolve() == target.resolve()
     # a second apply keeps what the last run wrote
@@ -626,3 +629,13 @@ def test_an_empty_textfile_directory_turns_the_counts_off(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert "metrics_file" not in json.loads((tmp_path / "etc" / "publishing.json").read_text())
     assert not (tmp_path / "textfile").exists()
+
+
+def test_an_emptied_notify_credential_takes_its_file_away(tmp_path):
+    creds = tmp_path / "etc" / "credentials"
+    creds.mkdir(parents=True)
+    (creds / "notify-token").write_text("old\n")
+    v = {**good(tmp_path), "publishing_gate_credentials": []}
+    r = run_role(tmp_path, ROLE, "credentials", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (creds / "notify-token").exists()

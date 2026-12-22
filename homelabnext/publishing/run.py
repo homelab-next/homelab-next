@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import errno
 import json
 import os
 import sys
@@ -38,6 +39,27 @@ PROBLEM = "Publishing: an item was blocked by the gate"
 RECOVERY = "Publishing: the gate passes every item again"
 NOTIFY_KEY = "publishing-gate"
 EXIT_FAILED, EXIT_REFUSED = 1, 3
+# an unreadable item with one of these is our fault (permissions, a full or broken disk), not the
+# item's: it stays refused and is a failure as well.  A link or a missing file is the item's.
+_FAULTS = frozenset(
+    getattr(errno, n)
+    for n in (
+        "EACCES",
+        "EPERM",
+        "EIO",
+        "ENOSPC",
+        "EDQUOT",
+        "EROFS",
+        "ENOMEM",
+        "EMFILE",
+        "ENFILE",
+        "ESTALE",
+    )
+)
+
+
+def _is_fault(exc: BaseException) -> bool:
+    return any(getattr(e, "errno", None) in _FAULTS for e in (exc, exc.__cause__))
 
 
 @dataclass
@@ -50,6 +72,7 @@ class Report:
 
     refused_rules: dict[str, set[str]] = field(default_factory=dict)  # item -> gate rule names
     notice_failed: bool = False
+    absent: int = 0  # configured sources whose directory is not there: nothing in them was judged
 
     def refuse(self, item: str, *rules: str) -> None:
         self.blocked.append(item)
@@ -172,6 +195,8 @@ def _gate_source(
             verdict = gt.evaluate(item, policy)
         except (gt.GateError, OSError) as exc:
             report.refuse(tag(root.name), "item-unreadable")
+            if _is_fault(exc):
+                report.failed.append(tag(root.name))
             log(
                 {
                     "ts": clock(),
@@ -265,6 +290,7 @@ def run(
             live_entries = discover(cfg.live_source.dir)
         except FileNotFoundError:
             live_entries = []
+            report.absent += 1
         except OSError as exc:
             live_entries = None
             report.failed.append("live:unreadable")
@@ -303,6 +329,7 @@ def run(
             )  # absent: nothing handed off yet.  Anything else is reported, never silent
             lane_entries = discover(src.dir)
         except FileNotFoundError:
+            report.absent += 1
             continue
         except OSError as exc:  # no read access yet (the read group), a file in its place, ...
             report.failed.append(f"{src.lane}:unreadable")
@@ -337,8 +364,9 @@ def run(
         )
     # stage mode makes no network call at all, a notification included; and a notification that
     # cannot be sent never takes the run down (the verdicts are already logged and returned)
-    if notifier is not None and cfg.mode != "stage":
-        bad = report.blocked
+    bad = report.blocked
+    # a run that failed somewhere may not have judged everything: it never says "passes again"
+    if notifier is not None and cfg.mode != "stage" and (bad or not report.failed):
         try:
             notifier.report(
                 NOTIFY_KEY,
@@ -518,6 +546,7 @@ def main(argv: list[str] | None = None) -> int:
                 now=time.time(),
                 refused=rep.refused_rules,
                 failed=len(rep.failed),
+                absent=rep.absent,
                 notice_failed=rep.notice_failed,
             )
         except OSError as exc:  # the run's result stands; the stale file is what shows this

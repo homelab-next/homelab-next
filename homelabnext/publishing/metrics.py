@@ -51,16 +51,18 @@ def write(
     refused: Mapping[str, Set[str]],
     failed: int,
     notice_failed: bool,
+    absent: int = 0,
 ) -> None:
     """``refused``: item -> the names of the gate rules that refused it in this run."""
     state_path = state_dir / STATE_FILE
     state = _previous(state_path)
     if not failed:
         state["last_success"] = now
-    # a run with a technical failure may not have judged everything: it never ends a refusal
+    # a run with a technical failure or an absent source may not have judged everything: it never
+    # ends a refusal
     if refused:
         state["refusing_since"] = state["refusing_since"] or now
-    elif not failed:
+    elif not failed and not absent:
         state["refusing_since"] = 0.0
     state["notice_send_failures"] += int(notice_failed)
     by_rule = Counter(_LABEL.sub("-", rule) for rules in refused.values() for rule in rules)
@@ -107,6 +109,12 @@ def write(
         "gauge",
         "Items or sources the last run could not handle for a technical reason.",
         [("", failed)],
+    )
+    metric(
+        "hnx_publishing_sources_absent",
+        "gauge",
+        "Configured source directories that were not there in the last run.",
+        [("", absent)],
     )
     metric(
         "hnx_publishing_notice_send_failed",
