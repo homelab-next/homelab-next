@@ -73,7 +73,9 @@
     - name: The judge is off because its fitted threshold was refused
       ansible.builtin.debug:
         msg: "WARNING: {{ (context_check.stdout | from_json).judge.refused }}"
-      when: (context_check.stdout | from_json).judge.refused | default('') != ''
+      when:
+        - not ansible_check_mode
+        - (context_check.stdout | from_json).judge.refused | default('') != ''
     - name: The reindex timer is enabled
       ansible.builtin.command:
         argv: ["{{ context_systemctl_cli }}", is-enabled, "{{ context_reindex_unit }}.timer"]
