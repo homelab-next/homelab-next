@@ -45,13 +45,13 @@
     compose_app_secret_env: "{{ vector_secret_env }}"
   no_log: true
 
-# A changed file the running containers read at start (the code, the config, the certificate) needs
+# A changed file the running containers read at start (the code, the endpoint names, the config, the certificate) needs
 # its container restarted; the label tables reload by themselves. Nothing restarts on a first run
 # (compose_app has just started both) or a run that changed none of them.
-- name: Restart the sidecar when its code changed
+- name: Restart the sidecar when its code or the endpoint names changed
   ansible.builtin.command:
     argv: [docker, compose, -f, "{{ vector_dir }}/docker-compose.yml", restart, sidecar]
-  when: vector_start | bool and (vector_sidecar_files.changed or vector_sidecar_files_1.changed or vector_sidecar_files_2.changed)
+  when: vector_start | bool and (vector_sidecar_files.changed or vector_sidecar_files_1.changed or vector_sidecar_files_2.changed or vector_endpoint_names_written.changed)
   changed_when: true
 
 - name: Restart the aggregator when its configuration or certificate changed
