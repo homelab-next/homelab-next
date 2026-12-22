@@ -13,6 +13,26 @@
   loop_control:
     label: "{{ item.path }}"
 
+- name: The textfile directory exists (the host exporter serves the .prom files in it)
+  ansible.builtin.file:
+    path: "{{ intel_ingest_textfile_dir }}"
+    state: directory
+    owner: "{{ intel_ingest_owner }}"
+    group: "{{ intel_ingest_owner_group }}"
+    mode: "0755"
+  when: intel_ingest_textfile_dir | length > 0
+
+- name: The metrics file in it is the job's (it writes it while it runs; the directory stays root's)
+  ansible.builtin.file:
+    path: "{{ intel_ingest_metrics_file }}"
+    state: touch
+    owner: "{{ intel_ingest_user }}"
+    group: "{{ intel_ingest_group }}"
+    mode: "0644"
+    access_time: preserve
+    modification_time: preserve
+  when: intel_ingest_textfile_dir | length > 0 and not ansible_check_mode
+
 - name: Install the script
   ansible.builtin.copy:
     src: hnx_intel_ingest.py
@@ -89,7 +109,7 @@
   no_log: true
 
 # create-only: a live state is never replaced by a seed (restore is the explicit way to replace it)
-- name: Look for the walk's state
+- name: Look for the earlier job's state
   ansible.builtin.stat:
     path: "{{ intel_ingest_state_file }}"
   register: intel_ingest_state_stat
@@ -106,7 +126,7 @@
     intel_ingest_state_text: "{{ intel_ingest_seed.content | b64decode }}"
   when: intel_ingest_state_seed_file != '' and not intel_ingest_state_stat.stat.exists
 
-- name: Install the seed as the walk's state
+- name: Install the seed as the earlier job's state
   ansible.builtin.copy:
     content: "{{ intel_ingest_seed.content | b64decode | trim }}\n"
     dest: "{{ intel_ingest_state_file }}"

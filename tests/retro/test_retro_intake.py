@@ -9,6 +9,7 @@ import pytest
 from retro_rig import NOW, SHA, Clock, FakeEngine, FakeIntel, addr, write_settings
 
 from homelabnext.retro import intake as intake_mod
+from homelabnext.retro.intel import IntelError
 from homelabnext.retro.model import RetroError
 from homelabnext.retro.run import State, run_once
 from homelabnext.retro.settings import load_settings
@@ -286,3 +287,76 @@ def test_a_lost_state_with_stored_indicators_is_refused(tmp_path):
     fresh.mkdir()
     s2 = load_settings(write_settings(fresh))
     assert _go(s2, FakeEngine(), FakeIntel()).status == "ok"
+
+
+def test_the_starting_watermark_is_the_highest_id_not_the_lowest(tmp_path):
+    intel = FakeIntel()
+    for i in (3, 8, 5):
+        intel.add("domain", i, f"n{i}.example.com")
+    assert intel.highest_id("domain") == 8 and intel.highest_id("url") == 0
+    intel.add("url", 4, "https://c.example.com/p")
+    assert intel.highest_id("url") == 4
+    assert [a.id for a in intel.page("domain", 1)] == [8, 5, 3]
+
+
+def test_a_platform_that_ignores_the_order_is_refused_and_nothing_moves(tmp_path):
+    s, eng, intel = _setup(tmp_path)
+    intel.add("domain", 1, "old.example.com")
+    _go(s, eng, intel)
+    intel.add("domain", 2, "a.example.com")
+    intel.ignore_order = True
+    with pytest.raises(
+        IntelError, match=r"domain: asked for Attribute.id desc.*id 1 followed by id 2"
+    ):
+        _go(s, eng, intel)
+    assert State(s.state_dir).doc["types"]["domain"] == {"watermark_id": 1, "in_progress": None}
+    assert eng.rows("indicator") == []
+
+
+def test_an_id_twice_in_a_page_is_refused():
+    intel = FakeIntel()
+    intel.add("domain", 2, "a.example.com")
+    intel.add("domain", 2, "b.example.com")
+    with pytest.raises(IntelError, match="id 2 followed by id 2"):
+        intel.page("domain", 1)
+
+
+def test_watermarks_from_before_the_order_are_replaced_once_by_the_highest_id(tmp_path, capsys):
+    s, eng, intel = _setup(tmp_path)
+    for i in range(1, 8):
+        intel.add("domain", i, f"n{i}.example.com")
+    st = State(s.state_dir)
+    st.dir.mkdir(parents=True, exist_ok=True)
+    st.doc["types"]["domain"] = {"watermark_id": 1, "in_progress": {"page": 3, "newest_id": 1}}
+    st.save()
+    out = _go(s, eng, intel)
+    assert out.intake["started_at_id"]["domain"] == 7 and out.intake["read"] == 0
+    assert "watermark 1 is from before the search was ordered" in capsys.readouterr().err
+    doc = State(s.state_dir).doc
+    assert doc["types"]["domain"] == {"watermark_id": 7, "in_progress": None} and doc["marks"] == 2
+    intel.add("domain", 9, "new.example.com")
+    assert _go(s, eng, intel).intake["read"] == 1
+    assert "replaced once" not in capsys.readouterr().err
+
+
+def test_a_starting_id_from_an_answer_in_the_wrong_order_is_refused():
+    intel = FakeIntel()
+    intel.add("domain", 1, "a.example.com")
+    intel.add("domain", 2, "b.example.com")
+    intel.ignore_order = True
+    with pytest.raises(IntelError, match="id 1 followed by id 2"):
+        intel.highest_id("domain")
+
+
+def test_every_search_over_a_type_may_take_minutes():
+    intel, waits = FakeIntel(), []
+    answer = intel._open
+
+    def open_(req, timeout=None):
+        waits.append(timeout)
+        return answer(req, timeout)
+
+    intel._open = open_
+    intel.highest_id("domain")
+    intel.page("domain", 1)
+    assert waits == [900, 900]

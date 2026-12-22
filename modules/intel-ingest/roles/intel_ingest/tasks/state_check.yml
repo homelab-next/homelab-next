@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# Refuse a walk state that is not this module's form before it is installed anywhere: a JSON object
-# whose keys are attribute types the script walks and whose values are either a legacy watermark
+# Refuse a state.json (the earlier page-walking job's) that is not its form before it is installed anywhere: a JSON object
+# whose keys are attribute types the script reads and whose values are either a legacy watermark
 # (an integer) or {watermark_id: integer, in_progress: null or {page: integer >= 1, newest_id:
 # integer}}. An empty object, an unknown type or a wrong shape is an error, never a quiet cold start.
 # Input: intel_ingest_state_text (the file's text).
@@ -24,13 +24,14 @@
       - intel_ingest_state_doc | length > 0
       - intel_ingest_state_doc.keys() | difference(intel_ingest_types) | length == 0
       - intel_ingest_state_other | reject('integer') | list | length == 0
+      - intel_ingest_state_maps | map('list') | flatten | difference(['watermark_id', 'in_progress']) | length == 0
       - intel_ingest_state_other | select('lt', 0) | list | length == 0
       - intel_ingest_state_maps | map(attribute='watermark_id', default=-1) | map('int', -1) | select('lt', 0) | list | length == 0
       - intel_ingest_state_open | reject('mapping') | list | length == 0
       - intel_ingest_state_open | select('mapping') | map(attribute='page', default=0) | map('int', 0) | select('lt', 1) | list | length == 0
       - intel_ingest_state_open | select('mapping') | map(attribute='newest_id', default=-1) | map('int', -1) | select('lt', 0) | list | length == 0
     fail_msg: >-
-      intel-ingest: the state is not this module's form: a JSON object keyed by the walked types
+      intel-ingest: the state is not this module's form: a JSON object keyed by the attribute types
       ({{ intel_ingest_types | join(', ') }}) whose values are a watermark or {watermark_id,
       in_progress: null or {page >= 1, newest_id}}
   no_log: true

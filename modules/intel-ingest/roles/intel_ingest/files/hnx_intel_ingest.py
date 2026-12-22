@@ -3,101 +3,85 @@
 # hnx-script:
 #   id: intel-ingest
 #   kind: job
-#   purpose: Pull the threat-intel platform's actionable indicators per type and write them as graph nodes, resuming from an atomically saved per-page checkpoint.
+#   purpose: Read the threat-intel platform's new and changed events and write their actionable indicators as graph nodes, keeping one record per event.
 #   owner: operator
 #   trigger: [timer:intel_ingest/intel-ingest, role:intel_ingest]
-#   inputs: the platform's attribute search and the graph store's query API over HTTPS (credentials and URLs from the environment), the state file
-#   outputs: graph nodes, the state file, and journal lines
+#   inputs: the platform's event index and attribute search and the graph store's query API over HTTPS (credentials and URLs from the environment), the state files
+#   outputs: graph nodes, events.json and in_hand, backlog metrics (textfile), and journal lines
 #   installs_to: /usr/local/libexec/homelabnext/hnx-intel-ingest
 #   exit:
-#     "0": walked every type to the end
-#     "1": a type failed (its checkpoint is saved; the next run resumes)
-#     "2": paused at the wall-clock cap or on a signal (progress, not failure)
-"""Pulls actionable MISP indicators (attributes with to_ids=1) and ingests
-them into Synapse Cortex (the graph store of the module's site) as real Storm graph nodes, tagged #rep.misp -- the first leg
-of making Cortex an actual CTI system of record instead of an empty graph.
-A second leg (Wazuh alerts, via Trino/Iceberg) is tracked separately -- see
-generate_topology.py's DATAFLOWS.
+#     "0": nothing is left to read (single failed events are counted in the metrics and retried), or another run holds the lock
+#     "1": the run failed (event list, state not understood, low disk, or 5 events failing in a row for the first time)
+#     "2": paused at the wall-clock cap, on a signal, or because a service stayed away (progress, not failure)
+"""Pulls actionable MISP indicators (attributes with to_ids=1) and writes them into Synapse Cortex
+(the graph store of the module's site) as Storm graph nodes tagged #rep.misp.
 
-Run by the intel-ingest module's daily timer (modules/intel-ingest). Incremental via a per-type
-"highest attribute id already ingested" state file (STATE_FILE) -- NOT a
-`last:Xh` time-window filter. Confirmed live (2026-07-18) that several
-feeds (fixed_event + delta_merge:false, e.g. Blocklist.de/URLhaus/
-firehol_level1) re-touch every one of their attributes' `timestamp` on
-MISP's own daily feed refetch even when the value hasn't changed at all --
-a `last`-based filter would therefore re-match the ENTIRE historical feed
-set every single day forever (confirmed: unpaginated single-type pulls for
-"url"/"md5"/"sha256" alone returned 100-300MB each and OOM-killed this
-script before pagination was added; even paginated, a `last`-based version
-of this script took ~40+ minutes on its very first run and would keep
-paying that cost daily). MISP's attribute `id` is a genuine immutable
-auto-increment primary key, so instead: page through each type sorted
-`id desc` and stop as soon as an id <= the last-seen state value is hit --
-only genuinely NEW attribute rows ever get fetched on subsequent runs.
+The job walks events, not pages of attributes.  Each run lists every event (id, timestamp,
+attribute_count, published: the signature), reads each new or changed event once per type with
+restSearch ``eventid`` (no ``limit``, no ``order``: the platform then pages by id itself), writes the
+rows that are new or changed, and only then records the event.  A search not narrowed to an event
+counts every row of the type first (50 to 200 s a page, measured 2026-12), which is why there is no
+type-wide search here; nor are there offsets, so a deletion cannot move an unread row out of sight.
 
-RESUMABILITY + CPU CAP + WATERMARK (LL-504, 2026-10-15). The id-desc +
-hit_known_territory shape above is correct for warm steady-state (next-day
-runs do one page per type and stop). It is NOT cheap when state.json has
-no entry for a type -- a cold walk pages id-desc through the entire table,
-and MISP's restSearch translates `page=N, limit=1000` to a MariaDB
-`LIMIT 1000 OFFSET N*1000`, which rescans N*1000 rows per page. For the
-'domain' type (315k rows) that regresses to O(N^2) scan work and pins the
-MISP MariaDB container at 100% of a core for hours. The fix is three-layer
-and all three are needed:
-  (1) Minimal-payload restSearch body: MISP_LEAN_PARAMS below drops the
-      AttributeTag + Event JOIN and other per-row context nested fetches
-      wherever restSearch lets us, so each returned page costs the DB less.
-  (2) Per-page intra-type checkpoint + atomic state write. A SIGTERM, DB
-      restart, or deadline mid-walk now saves `in_progress.page` /
-      `in_progress.newest_id` after each page's successful Cortex ingest,
-      and the next invocation resumes at the saved page instead of
-      re-paging from 1.
-  (3) A per-run wall-clock cap (INGEST_MAX_RUNTIME_SECONDS, default 7200)
-      so a pathological run pauses cleanly at deadline and the next
-      schedule continues -- a runaway can never pin the DB indefinitely.
-Plus a hard CPU cgroup cap on misp-docker-db-1 itself in the
-misp_core role (cpus=2, cpu_shares=512) so this script's worst case still
-cannot starve the fleet. LL-504 records the three-layer control.
+Which rows of an event are written:
+  * never read: all of them;
+  * read before: id above the highest id of the type seen in that event, or attribute timestamp at or
+    past the event's recorded timestamp (a row flagged later gets a new one).  An unchanged event
+    read again writes only timestamps past it.
+Writing a node twice is a no-op in the graph, so repeating work is safe.
 
-Talks to both MISP's REST API and Cortex's Storm HTTP API via stdlib only
-(urllib) -- no pymisp/requests, matching this repo's other scheduled
-scripts (see roles/vuln_core/files/export_openvas_findings.py), which is
-also where the STATE_FILE pattern itself is borrowed from.
+State: ``events.json`` (one record per event) and ``in_hand`` (the event being read).  The earlier,
+page-walking job's ``state.json`` beside them is neither read nor written: its offset walk could skip
+rows for good, so it says nothing about what was written, and a rollback finds it as it left it.
+
+Stdlib only (urllib), like this repository's other scheduled scripts.
 """
 
+from __future__ import annotations
+
 import argparse
+import fcntl
+import http.client
 import json
 import os
+import shutil
 import signal
 import ssl
 import sys
 import time
 import urllib.error
 import urllib.request
+from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
 # MISP attribute type -> Synapse node form. Anything not in this map is
 # skipped -- deliberately conservative, only types with an obvious 1:1
-# Synapse core-model form.
+# Synapse core-model form.  Each is asked for in its own request, per event.
 TYPE_MAP = {
     "ip-src": "inet:ipv4",
     "ip-dst": "inet:ipv4",
     "domain": "inet:fqdn",
     "hostname": "inet:fqdn",
     "url": "inet:url",
+    "email-src": "inet:email",
+    "email-dst": "inet:email",
     "md5": "hash:md5",
     "sha1": "hash:sha1",
     "sha256": "hash:sha256",
-    "email-src": "inet:email",
-    "email-dst": "inet:email",
 }
 
-STATE_FILE = Path(
-    os.environ.get("INGEST_STATE_FILE", "/var/lib/hnx-modules/intel-ingest/state/state.json")
-)
-PAGE_SIZE = 1000  # bounds how much verbose per-attribute JSON (nested Event/Tag/Object data) is ever held in memory at once
+STATE_DIR = Path(os.environ.get("INGEST_STATE_DIR", "/var/lib/hnx-modules/intel-ingest/state"))
+EVENTS_VERSION = 1
+LIST_PAGE = 5000  # events per index page
+SAVE_EVERY_S = 5  # events.json is rewritten after an event, but not more often than this
+FAILED_IN_A_ROW = 5  # this many events failing one after another ends the run
+DEFAULT_REREAD_S = 600  # the safety net's share of an idle run
+DEFAULT_OUTAGE_WAIT_S = 600  # how long a run waits for a service that is away
+DEFAULT_MIN_FREE_GB = 0  # free space under the state directory below this ends the run (0: off)
+PROBE_EVERY_S = 15  # while a service is away
+PROGRESS_EVERY_S = 600  # the journal line and the metrics during a run
 
 # Chained `[...]` edit statements per Storm ingest call. Confirmed live
 # (2026-07-18) Cortex's own "Maximum Storm pipeline depth exceeded" ceiling
@@ -107,8 +91,8 @@ PAGE_SIZE = 1000  # bounds how much verbose per-attribute JSON (nested Event/Tag
 # per-call 180s HardTimeout under contention with Cortex's own background
 # work, even though the same query ran in ~5-28s standalone. 100 both widens
 # the margin below the recursion ceiling and divides each page's Cortex wait
-# into shorter checkpointable chunks, so a slow Cortex pauses the walk at a
-# page-boundary within one HardTimeout window.
+# into shorter chunks, so a signal takes effect at a
+# batch boundary within one HardTimeout window.
 BATCH_SIZE = 100
 
 # Retry policy for the HTTP calls below. 5xx and connection/timeout errors
@@ -119,19 +103,12 @@ BATCH_SIZE = 100
 MAX_RETRIES = 3
 RETRY_BACKOFF_BASE_S = 10
 
-# Per-run wall-clock cap. Checked between pages and between types; the
-# current page is always allowed to finish so the resume checkpoint lines
-# up with a real page boundary. 2h matches the OnCalendar=*:0/N granularity
-# the timer could land on -- a run that cannot finish in 2h is a resync in
-# progress, not a steady-state tick, and should pause for the next schedule
-# rather than keep the DB pinned.
+# Per-run wall-clock cap, checked between events: the event in hand is finished.  A run that
+# reaches it pauses and the next one carries on.
 DEFAULT_MAX_RUNTIME_S = 7200
 
 # MISP restSearch body knobs that drop joins and extra per-row context
-# fetches whenever MISP lets us. Each one measurably reduces the "Sending
-# data" wait per page (confirmed live on 2026-10-15 against the live MISP:
-# the 'domain' page time with these flags set drops from ~34s to <5s). We
-# only need (type, value, id) -- no Event info, no AttributeTag, no
+# fetches whenever MISP lets us. We only need (id, event_id, timestamp, value) -- no Event info, no AttributeTag, no
 # correlations, no decay scoring, no sightings, no analyst metadata, no
 # attachments. Set every known switch explicitly so a future MISP default
 # flip (any of these turning ON upstream) does not silently re-break this.
@@ -208,7 +185,7 @@ def hard_timeout(seconds: int, what: str):
 
 # ---------------------------------------------------------------------------
 # Graceful-exit + deadline tracking. SIGTERM/SIGINT request shutdown; the
-# main loop checks `shutdown_requested()` between pages and types and bails
+# main loop checks `shutdown_requested()` between events and bails
 # cleanly with state saved. This replaces the previous behaviour where a
 # `systemctl stop` or a DB-restart-driven kill dropped the whole run.
 # ---------------------------------------------------------------------------
@@ -227,47 +204,88 @@ def shutdown_requested() -> bool:
 
 
 # ---------------------------------------------------------------------------
-# State I/O. The schema is nested per-type to carry the in-progress cursor;
-# a legacy flat `{"<type>": <int watermark>}` state file (written by the
-# pre-LL-504 script) is migrated transparently in `_normalise_state`.
-# Writes are atomic (tmp + rename) so a kill mid-write cannot corrupt the
-# file -- the state is now written O(pages) times per run, not O(types),
-# so the previous `write_text` approach was no longer safe.
+# State.  events.json: {"version": 1, "events": {event id: {"sig": [timestamp, attribute_count,
+# published], "max": {type: id}, "read": epoch}}, "pending": {event id: {"since": epoch, "runs": n}},
+# "failed": [event id], "first_pass_done": bool, "last_finished": epoch or null, "last_recorded":
+# epoch}.  A file this script does not understand is refused and left alone, never replaced.
 # ---------------------------------------------------------------------------
-def load_state() -> dict:
-    if not STATE_FILE.exists():
-        return {}
+class StateError(RuntimeError):
+    pass
+
+
+def _whole(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _fresh() -> dict:
+    return {
+        "version": EVENTS_VERSION,
+        "events": {},
+        "pending": {},
+        "failed": [],
+        "first_pass_done": False,
+        "last_finished": None,
+        "last_recorded": int(time.time()),  # until a first event is: when the job began
+    }
+
+
+def _understood(doc) -> bool:
     try:
-        return json.loads(STATE_FILE.read_text())
-    except json.JSONDecodeError:
-        corrupt = STATE_FILE.with_suffix(".json.corrupt")
-        STATE_FILE.rename(corrupt)
-        print(f"[!] state file was corrupt, moved to {corrupt}; starting fresh", file=sys.stderr)
-        return {}
+        return (
+            set(doc) == set(_fresh())
+            and doc["version"] == EVENTS_VERSION
+            and isinstance(doc["failed"], list)
+            and all(isinstance(e, str) for e in doc["failed"])
+            and isinstance(doc["first_pass_done"], bool)
+            and (doc["last_finished"] is None or _whole(doc["last_finished"]))
+            and _whole(doc["last_recorded"])
+            and all(_whole(p["since"]) and _whole(p["runs"]) for p in doc["pending"].values())
+            and all(
+                len(r["sig"]) == 3
+                and _whole(r["sig"][0])
+                and _whole(r["read"])
+                and all(_whole(v) for v in r["max"].values())
+                for r in doc["events"].values()
+            )
+        )
+    except (AttributeError, KeyError, TypeError):
+        return False
 
 
-def save_state(state: dict) -> None:
-    tmp = STATE_FILE.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(state, indent=2, sort_keys=True))
-    tmp.replace(STATE_FILE)
+def read_events(path: Path) -> dict:
+    """The records in ``path``, or StateError.  The role's hooks check a file with this too."""
+    try:
+        doc = json.loads(path.read_text())
+    except ValueError:
+        raise StateError(f"{path} is not JSON; refusing to start over") from None
+    if not _understood(doc):
+        raise StateError(f"{path} is not a form this script understands; refusing to start over")
+    return doc
 
 
-def _normalise_state(state: dict) -> dict:
-    """Accept both legacy (`{type: int}`) and new (`{type: {watermark_id, in_progress}}`) shapes
-    and return the new shape. Pure function, no I/O, so main() and the tests share it."""
-    out: dict = {}
-    for t, v in state.items():
-        if isinstance(v, int):
-            out[t] = {"watermark_id": v, "in_progress": None}
-        elif isinstance(v, dict):
-            out[t] = {
-                "watermark_id": int(v.get("watermark_id") or 0),
-                "in_progress": v.get("in_progress") or None,
-            }
-        else:
-            # Unknown shape -- drop rather than crash; worst case is a cold walk for this type.
-            out[t] = {"watermark_id": 0, "in_progress": None}
-    return out
+def write_atomic(path: Path, text: str) -> None:
+    """Replace ``path`` so that it holds the old or the new text, also after a power loss."""
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("w") as out:
+        out.write(text)
+        out.flush()
+        os.fsync(out.fileno())
+    tmp.replace(path)
+    folder = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
+class Saver:
+    def __init__(self, doc: dict):
+        self.doc, self.at = doc, None
+
+    def save(self, *, force: bool = False) -> None:
+        if force or self.at is None or time.monotonic() - self.at >= SAVE_EVERY_S:
+            write_atomic(STATE_DIR / "events.json", json.dumps(self.doc, separators=(",", ":")))
+            self.at = time.monotonic()
 
 
 # ---------------------------------------------------------------------------
@@ -304,7 +322,7 @@ def _request_with_retry(fn, *, what: str):
     raise last_err if last_err else RuntimeError(f"{what}: retry loop ended abnormally")
 
 
-def http_json(url: str, headers: dict, body: dict) -> dict:
+def http_json(url: str, headers: dict, body: dict, object_hook=None):
     def _one():
         req = urllib.request.Request(
             url,
@@ -317,7 +335,8 @@ def http_json(url: str, headers: dict, body: dict) -> dict:
                 hard_timeout(180, f"POST {url}"),
                 urllib.request.urlopen(req, context=_pinned_ctx_for(url), timeout=120) as resp,
             ):
-                return json.loads(resp.read())
+                # decoded first, so the bytes are freed before the objects are built
+                return json.loads(resp.read().decode(), object_hook=object_hook)
         except urllib.error.HTTPError as e:
             # 5xx is retryable; 4xx is a hard error -- surface the body for diagnosis then stop.
             if 500 <= e.code < 600:
@@ -331,30 +350,63 @@ def http_json(url: str, headers: dict, body: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Fetch + Cortex ingest.
 # ---------------------------------------------------------------------------
-def fetch_page(misp_url: str, authkey: str, misp_type: str, page: int) -> list:
-    """Fetch ONE page of ONE type with the lean body. Returns the raw Attribute list
-    (empty when the page is past the end). restSearch per-type (not list of types) because
-    MISP's own controller 500s whenever `url` + any hash type share one `type` filter
-    array (confirmed live) -- isolated per type is the sidestep."""
-    headers = {
+def _headers(authkey: str) -> dict:
+    return {
         "Authorization": authkey,
         "Accept": "application/json",
         "Content-Type": "application/json",
     }
+
+
+def list_events(misp_url: str, authkey: str) -> dict[str, list]:
+    """Every event the key may see: id -> [timestamp, attribute_count, published].  Pages are asked
+    for until an EMPTY one: the platform drops protected events after cutting a page, so a short
+    page need not be the last.  A page that brings nothing new means ``page`` was not applied."""
+    events: dict[str, list] = {}
+    page = 1
+    while True:
+        rows = http_json(
+            f"{misp_url}/events/index",
+            _headers(authkey),
+            {"limit": LIST_PAGE, "page": page, "sort": "id", "direction": "asc"},
+        )
+        if not isinstance(rows, list):
+            raise RuntimeError("the event index did not answer with a list")
+        if not rows:
+            return events
+        before = len(events)
+        for e in rows:
+            events[str(int(e["id"]))] = [
+                int(e["timestamp"]),
+                int(e["attribute_count"]),
+                e["published"] in (True, 1, "1"),
+            ]
+        if len(events) == before:
+            raise RuntimeError(f"page {page} of the event index repeats events already listed")
+        page += 1
+
+
+def _slim(obj: dict):
+    """Keep four fields of an attribute as it is parsed: an event can hold half a million."""
+    if "value" in obj and "event_id" in obj and "id" in obj:
+        event_id = sys.intern(str(obj["event_id"]))  # one string, not one per row
+        return (int(obj["id"]), int(obj["timestamp"]), event_id, obj["value"])
+    return obj
+
+
+def fetch_event(misp_url: str, authkey: str, event_id: str, misp_type: str) -> list:
+    """The actionable attributes of ONE type of ONE event, as (id, timestamp, event id, value).
+    One type a request: the platform 500s when ``url`` and a hash type share a filter.  No
+    ``limit`` and no ``order``: the platform then pages through the event by id itself."""
     body = dict(MISP_LEAN_PARAMS)
-    body.update(
-        {
-            "returnFormat": "json",
-            "to_ids": 1,
-            "type": misp_type,
-            "limit": PAGE_SIZE,
-            "page": page,
-            "sort": "id",
-            "direction": "desc",
-        }
+    body.update({"returnFormat": "json", "to_ids": 1, "type": misp_type, "eventid": event_id})
+    data = http_json(
+        f"{misp_url}/attributes/restSearch", _headers(authkey), body, object_hook=_slim
     )
-    data = http_json(f"{misp_url}/attributes/restSearch", headers, body)
-    return data.get("response", {}).get("Attribute", [])
+    rows = data["response"]["Attribute"]  # no list is a failed read, never an empty event
+    if any(not isinstance(r, tuple) or r[2] != event_id for r in rows):
+        raise RuntimeError(f"asked for event {event_id}, got rows that are not its attributes")
+    return rows
 
 
 def storm_quote(value: str) -> str:
@@ -391,8 +443,8 @@ def attribute_to_form(misp_type: str, value: str) -> str | None:
 def _shape_ok(form: str, value: str) -> bool:
     """Whether a feed value can be a node of ``form`` at all.  Values come from public feeds (the
     lab treats them as untrusted) and ONE the graph store rejects, or a NUL that fails the parse,
-    would abort the whole chained batch and, as the walk's checkpoint is never reached, every later
-    run would fetch the same page and fail at the same value."""
+    would abort the whole chained batch and, as the event is then never recorded, every later run
+    would fail at the same value."""
     if not value or any((ord(c) < 32 and c not in "\t") or c == "\x7f" for c in value):
         return False
     if form == "inet:url":
@@ -409,14 +461,13 @@ def attribute_to_storm_line(misp_type: str, value: str) -> str | None:
     return f"[{form}={storm_quote(value)} +#rep.misp]"
 
 
-# Kept for test backward compatibility.
-def ipv4_or_ipv6(value: str) -> str:
-    return "inet:ipv6" if ":" in value else "inet:ipv4"
-
-
 def chunked(items: list, size: int):
     for i in range(0, len(items), size):
         yield items[i : i + size]
+
+
+class BadValue(RuntimeError):
+    """The graph store takes writes, but one value in this one cannot be a node of its form."""
 
 
 def cortex_storm_ingest(cortex_url: str, user: str, password: str, query: str) -> None:
@@ -458,13 +509,20 @@ def cortex_storm_ingest(cortex_url: str, user: str, password: str, query: str) -
                     req, context=_pinned_ctx_for(cortex_url), timeout=120
                 ) as resp,
             ):
+                last = None
                 for line in resp:
                     line = line.strip()
                     if not line:
                         continue
                     msg = json.loads(line)
-                    if msg[0] == "err":
-                        raise RuntimeError(f"Cortex storm ingest failed: {msg[1]}")
+                    last = msg[0]
+                    if last == "err":
+                        # its own name for a value that does not fit; anything else (IsReadOnly,
+                        # AuthDeny, NoSuchForm) says that nothing of this kind is being written
+                        kind = BadValue if msg[1][0] == "BadTypeValu" else RuntimeError
+                        raise kind(f"the graph store refused a write: {msg[1]}")
+                if last != "fini":  # a store that stops mid-answer has not taken the batch
+                    raise ConnectionError("the graph store's answer ended before its end")
         except urllib.error.HTTPError as e:
             if 500 <= e.code < 600:
                 raise
@@ -477,201 +535,461 @@ def cortex_storm_ingest(cortex_url: str, user: str, password: str, query: str) -
 
 
 # ---------------------------------------------------------------------------
-# Per-type walk with intra-type checkpointing. Returns (ingested_count, complete)
-# where `complete` is False iff we bailed early (deadline or signal).
+# A service that is away, as against one event it cannot answer.
 # ---------------------------------------------------------------------------
-def walk_type(
-    misp_url: str,
-    misp_authkey: str,
-    misp_type: str,
-    cortex_url: str,
-    cortex_user: str,
-    cortex_password: str,
-    state: dict,
-    *,
-    fetch_page_fn=fetch_page,
-    cortex_ingest_fn=cortex_storm_ingest,
-    save_state_fn=save_state,
-) -> tuple[int, bool]:
-    """Walk one type id-desc, ingesting each page to Cortex immediately and checkpointing
-    after each successful page ingest. On restart, resume from the saved in_progress page.
-    Watermark advances only when the walk reaches known territory (end of fetch).
+class Outage(Exception):
+    """A service stayed away: the run pauses, and no event is blamed."""
 
-    The injected `fetch_page_fn` / `cortex_ingest_fn` / `save_state_fn` arguments are the
-    seam the tests substitute to drive this against a fake MISP + a fake Cortex + an
-    in-memory state dict, without touching the network or the real STATE_FILE path.
-    """
-    entry = state.get(misp_type) or {"watermark_id": 0, "in_progress": None}
-    watermark_id = int(entry.get("watermark_id") or 0)
-    in_progress = entry.get("in_progress") or {}
-    page = int(in_progress.get("page") or 1)
-    newest_id_seen = int(in_progress.get("newest_id") or watermark_id)
-    total_this_type = 0
 
-    if page > 1:
-        print(
-            f"[+] {misp_type}: resuming at page {page} (watermark={watermark_id}, "
-            f"in_progress.newest_id={newest_id_seen})",
-            file=sys.stderr,
-        )
+def _maybe_away(error: Exception) -> bool:
+    """Whether a failed read could be the service rather than the event."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500
+    gone = (urllib.error.URLError, ConnectionError, TimeoutError, HardTimeout)
+    return isinstance(error, (*gone, http.client.HTTPException))
 
-    while True:
-        if shutdown_requested():
-            state[misp_type] = {
-                "watermark_id": watermark_id,
-                "in_progress": {"page": page, "newest_id": newest_id_seen},
-            }
-            save_state_fn(state)
-            why = "deadline" if (_deadline_t and time.monotonic() >= _deadline_t) else "signal"
+
+def _answers(url: str, headers: dict, body: dict | None = None) -> bool:
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, headers=headers)
+    try:
+        with (
+            hard_timeout(60, url),
+            urllib.request.urlopen(req, context=_pinned_ctx_for(url), timeout=30) as resp,
+        ):
+            resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code < 500
+    except (OSError, http.client.HTTPException, HardTimeout):
+        return False
+    return True
+
+
+def services_up(platform: tuple, graph: tuple) -> bool:
+    index = f"{platform[0]}/events/index"
+    return _answers(index, _headers(platform[1]), {"limit": 1, "page": 1}) and _answers(
+        f"{graph[0]}/api/v1/active", {}
+    )
+
+
+# ---------------------------------------------------------------------------
+# One event.
+# ---------------------------------------------------------------------------
+class Stopped(Exception):
+    """A signal, or the run's limit, part way through an event: it is not recorded and is read again."""
+
+
+def _check_signal() -> None:
+    if _exit_requested:
+        raise Stopped
+
+
+def write_values(misp_type: str, values: list, graph: tuple, label: str) -> int:
+    """Write the values as nodes in batches; returns how many were sent."""
+    written = 0
+    for batch in chunked(values, BATCH_SIZE):
+        if shutdown_requested():  # the limit too: a big event's writes take half an hour
+            raise Stopped
+        lines = [attribute_to_storm_line(misp_type, v) for v in batch]
+        lines = [ln for ln in lines if ln is not None]
+        if not lines:
+            continue
+        try:
+            cortex_storm_ingest(*graph, "\n".join(lines))
+        except BadValue:
+            # a value the store refuses fails its whole batch; land the rest one by one
+            for ln in lines:
+                try:
+                    cortex_storm_ingest(*graph, ln)
+                except BadValue as one:
+                    print(f"[!] {label}: one value refused, skipped: {one}", file=sys.stderr)
+        written += len(lines)
+    return written
+
+
+def read_event(
+    platform: tuple, graph: tuple, event_id: str, sig: list, record: dict | None
+) -> tuple[dict, int]:
+    """Read every type of one event and write what is due.  Returns the event's new record and
+    the number of rows written.  ``sig`` was listed before the rows are read, so a change made
+    during the read shows as a new signature next run."""
+    seen = dict(record["max"]) if record else {}
+    since = record["sig"][0] if record else 0
+    if record and record["sig"] == sig:
+        since += 1  # unchanged: only what is newer than the event itself
+    written = 0
+    for misp_type in TYPE_MAP:
+        _check_signal()
+        if not sig[1]:
+            break  # the index says the event holds no attribute
+        rows = fetch_event(*platform, event_id, misp_type)
+        if not rows:
+            continue
+        mark = seen.get(misp_type, 0)  # 0 in an event never read: every row
+        due = [v for i, ts, _e, v in rows if v and (i > mark or (record and ts >= since))]
+        seen[misp_type] = max(seen.get(misp_type, 0), max(r[0] for r in rows))
+        del rows  # only the values to write are held while they are written
+        written += write_values(misp_type, due, graph, f"event {event_id} {misp_type}")
+        del due
+    return {"sig": sig, "max": seen, "read": int(time.time())}, written
+
+
+# ---------------------------------------------------------------------------
+# One run.
+# ---------------------------------------------------------------------------
+def needs_read(doc: dict, event_id: str, sig: list, failed: set) -> bool:
+    record = doc["events"].get(event_id)
+    return record is None or record["sig"] != sig or event_id in failed
+
+
+class Run:
+    def __init__(self, platform: tuple, graph: tuple, doc: dict, events: dict, limits: dict):
+        self.platform, self.graph, self.doc, self.events = platform, graph, doc, events
+        self.outage_wait_s = limits["outage_wait_s"]
+        self.min_free_gb = limits["min_free_gb"]
+        self.paused = False  # a service stayed away
+        self.low_disk = ""
+        self.told: float | None = None
+        self.saver = Saver(doc)
+        self.failed = set(doc["failed"]) & set(events)
+        self.failed_now: set[str] = set()
+        self.error = ""
+        self.in_a_row = 0
+        self.written = 0
+        self.reread_found = 0
+        self.done: set[str] = set()  # read in this run
+        # an id still in hand: the process was killed while it read that event
+        in_hand = STATE_DIR / "in_hand"
+        left = in_hand.read_text().strip() if in_hand.exists() else ""
+        if left in events:
+            print(f"[!] event {left}: the last run was killed while reading it", file=sys.stderr)
+            self.failed.add(left)
+            self.failed_now.add(left)
+        self.failed_before = frozenset(self.failed)
+        doc["failed"] = sorted(self.failed)
+        now = int(time.time())
+        doc["pending"] = {
+            e: doc["pending"].get(e) or {"since": now, "runs": 0}
+            for e, sig in events.items()
+            if needs_read(doc, e, sig, self.failed)
+        }
+        self.saver.save(force=True)
+        in_hand.unlink(missing_ok=True)
+
+    def away(self) -> bool:
+        """After a read that failed: False when both services answer now.  Otherwise wait for
+        them and say True, or raise Outage when they stay away."""
+        if services_up(self.platform, self.graph):
+            return False
+        print(f"[!] a service is away; waiting up to {self.outage_wait_s}s", file=sys.stderr)
+        until = time.monotonic() + self.outage_wait_s
+        while not services_up(self.platform, self.graph):
+            _check_signal()
+            if time.monotonic() >= until or shutdown_requested():
+                raise Outage
+            time.sleep(PROBE_EVERY_S)
+        return True
+
+    def read(self, event_id: str) -> tuple[dict, int]:
+        """read_event, repeated when a service was away, and once when it may just have been."""
+        tries = 0
+        while True:
+            try:
+                return read_event(
+                    self.platform,
+                    self.graph,
+                    event_id,
+                    self.events[event_id],
+                    self.doc["events"].get(event_id),
+                )
+            except Stopped:
+                raise
+            except Exception as e:
+                if not _maybe_away(e):
+                    raise
+                if self.away():
+                    if tries >= 3:
+                        raise Outage from e  # it keeps going away: not this event's doing
+                elif tries > 0:
+                    raise
+                tries += 1
+
+    def one(self, event_id: str) -> int:
+        """Read one event; a failure is counted and leaves its record as it was."""
+        in_hand = STATE_DIR / "in_hand"
+        in_hand.write_text(event_id)  # it outlives a killed process, which is all it is for
+        try:
+            record, n = self.read(event_id)
+        except Stopped:
+            why = "a signal" if _exit_requested else "the run's limit"
+            short = "" if _exit_requested or self.done else "; no run this short can finish it"
             print(
-                f"[!] {misp_type}: paused on page {page} due to {why}; state saved for resume",
+                f"[!] event {event_id}: {why} stopped it part way; it is not recorded and is read "
+                f"again{short}",
                 file=sys.stderr,
             )
-            return total_this_type, False
+            raise
+        except Outage:
+            raise  # not the event's doing: it is read again, and not as one that failed
+        except Exception as e:
+            self.failed.add(event_id)
+            self.failed_now.add(event_id)
+            self.error = str(e)
+            # an event known to fail says nothing about the platform: not counted in a row
+            if event_id not in self.failed_before:
+                print(f"[!] event {event_id}: {e}", file=sys.stderr)
+                self.in_a_row += 1
+            return 0
+        else:
+            self.failed.discard(event_id)
+            self.done.add(event_id)
+            self.doc["events"][event_id] = record
+            self.doc["pending"].pop(event_id, None)
+            self.doc["last_recorded"] = record["read"]
+            self.in_a_row = 0
+            self.written += n
+            return n
+        finally:
+            self.doc["failed"] = sorted(self.failed)
+            self.saver.save()
+            in_hand.unlink(missing_ok=True)
 
-        batch = fetch_page_fn(misp_url, misp_authkey, misp_type, page)
-        if not batch:
-            break
+    def progress(self) -> None:
+        """Every ten minutes, the position: one journal line, and the metrics."""
+        if self.told is not None and time.monotonic() - self.told < PROGRESS_EVERY_S:
+            return
+        self.told = time.monotonic()
+        done = len(self.events) - len(self.doc["pending"])
+        last = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.doc["last_recorded"]))
+        print(
+            f"[+] {done} of {len(self.events)} events done, {self.written} row(s) written, "
+            f"last recorded {last}",
+            file=sys.stderr,
+        )
+        write_metrics(metrics_text(self, int(time.time())))
 
-        pairs: list[tuple[str, str]] = []
-        hit_known_territory = False
-        for attr in batch:
-            attr_id = int(attr["id"])
-            if attr_id <= watermark_id:
-                hit_known_territory = True
-                break
-            if attr.get("value"):
-                pairs.append((misp_type, attr["value"]))
-            newest_id_seen = max(newest_id_seen, attr_id)
+    def stop(self) -> bool:
+        """Asked between two events."""
+        self.progress()
+        free = shutil.disk_usage(STATE_DIR).free
+        if free < self.min_free_gb * 10**9:
+            self.low_disk = (
+                f"only {free / 10**9:.1f} GB free under {STATE_DIR}, below the "
+                f"{self.min_free_gb} GB floor; ending the run"
+            )
+        return shutdown_requested() or self.in_a_row >= FAILED_IN_A_ROW or bool(self.low_disk)
 
-        if pairs:
-            batches = list(chunked(pairs, BATCH_SIZE))
-            n_batches = len(batches)
-            for i, b in enumerate(batches, 1):
-                lines = [attribute_to_storm_line(t, v) for t, v in b]
-                lines = [ln for ln in lines if ln is not None]
-                if not lines:
-                    continue
-                query = "\n".join(lines)
-                try:
-                    cortex_ingest_fn(cortex_url, cortex_user, cortex_password, query)
-                except RuntimeError as exc:
-                    if "storm ingest failed" not in str(exc):
-                        raise
-                    # a value the store refuses fails its whole batch; land the rest one by one and
-                    # skip only the refused value, so the page still checkpoints
-                    for ln in lines:
-                        try:
-                            cortex_ingest_fn(cortex_url, cortex_user, cortex_password, ln)
-                        except RuntimeError as one:
-                            if "storm ingest failed" not in str(one):
-                                raise
-                            print(
-                                f"[!] {misp_type}: one value refused, skipped: {one}",
-                                file=sys.stderr,
-                            )
-                print(
-                    f"[.] {misp_type}: page {page}, batch {i}/{n_batches} ingested ({len(lines)}/{len(b)} rows this batch, {len(pairs)} total this page)",
-                    file=sys.stderr,
+    def backlog(self) -> None:
+        """Never-read events newest first, changed ones longest pending first.  Whichever of the
+        two has had less of this run's time goes next, so a big event that changes every day cannot
+        starve the events waiting for their first read.  Events that failed before are tried last."""
+        todo = [e for e, sig in self.events.items() if needs_read(self.doc, e, sig, self.failed)]
+        todo.sort(key=lambda e: (-self.events[e][0], -int(e)))
+        retry = deque(e for e in todo if e in self.failed_before)
+        fresh = [e for e in todo if e not in self.failed_before]
+        since = self.doc["pending"]
+        queues = {
+            "changed": deque(
+                sorted(
+                    (e for e in fresh if e in self.doc["events"]), key=lambda e: since[e]["since"]
                 )
-            total_this_type += len(pairs)
-
-        # Intra-type checkpoint: next invocation resumes at page+1 if we die here.
-        state[misp_type] = {
-            "watermark_id": watermark_id,
-            "in_progress": {"page": page + 1, "newest_id": newest_id_seen},
+            ),
+            "new": deque(e for e in fresh if e not in self.doc["events"]),
         }
-        save_state_fn(state)
+        spent = dict.fromkeys(queues, 0.0)
+        print(
+            f"[+] {len(self.events)} events: {len(queues['new'])} never read, "
+            f"{len(queues['changed'])} changed, {len(retry)} failed before",
+            file=sys.stderr,
+        )
+        while any(queues.values()) and not self.stop():
+            name = min((q for q in queues if queues[q]), key=spent.__getitem__)
+            start = time.monotonic()
+            self.one(queues[name].popleft())
+            spent[name] += time.monotonic() - start
+        while retry and not self.stop():
+            self.one(retry.popleft())
+        again = sorted(self.failed & self.failed_now & self.failed_before, key=int)
+        if again:
+            print(
+                f"[!] {len(again)} event(s) failed again: {', '.join(again[:20])} "
+                f"(last error: {self.error})",
+                file=sys.stderr,
+            )
 
-        if hit_known_territory or len(batch) < PAGE_SIZE:
-            break
-        page += 1
+    def reread(self, seconds: int) -> None:
+        """The safety net: with nothing left, read again the events read longest ago, in case rows
+        changed without the signature changing."""
+        until = time.monotonic() + seconds
+        records = self.doc["events"]
+        older = (
+            e
+            for e, sig in self.events.items()
+            if sig[1] and e in records and e not in self.done and e not in self.failed
+        )
+        for event_id in sorted(older, key=lambda e: records[e]["read"]):
+            if time.monotonic() >= until or self.stop():
+                break
+            self.reread_found += self.one(event_id)
 
-    # Walk complete for this type: advance watermark, clear in_progress.
-    state[misp_type] = {
-        "watermark_id": max(watermark_id, newest_id_seen),
-        "in_progress": None,
-    }
-    save_state_fn(state)
-    return total_this_type, True
+    def finish(self) -> list:
+        """Book what is still pending.  Returns the pending event ids."""
+        now = int(time.time())
+        doc = self.doc
+        pending = [e for e, sig in self.events.items() if needs_read(doc, e, sig, self.failed)]
+        # nothing read while something waits is no finished run, unless all that waits is known to
+        # fail and was tried again
+        read_nothing = (
+            pending and not self.done and not set(pending) <= self.failed_before & self.failed_now
+        )
+        cut = _exit_requested or self.paused or self.low_disk
+        finished = not (cut or self.in_a_row >= FAILED_IN_A_ROW or read_nothing)
+        old, doc["pending"] = doc["pending"], {}
+        for event_id in pending:
+            entry = old.get(event_id) or {"since": now, "runs": 0}
+            # runs are counted only after the first pass over all events is over
+            if finished and doc["first_pass_done"]:
+                entry["runs"] += 1
+            doc["pending"][event_id] = entry
+        if all(e in doc["events"] or e in self.failed for e in self.events):
+            doc["first_pass_done"] = True
+        if finished:
+            doc["last_finished"] = now
+        self.saver.save(force=True)
+        write_metrics(metrics_text(self, now))
+        return pending
+
+
+def metrics_text(run: Run, now: int) -> str:
+    doc = run.doc
+    waiting = doc["pending"].values()
+    gauges = [
+        ("events_total", len(run.events), "Events the platform listed."),
+        ("events_done", len(run.events) - len(waiting), "Events listed that nothing waits for."),
+        ("events_pending", len(waiting), "Events new or changed that are not read yet."),
+        (
+            "oldest_pending_age_seconds",
+            now - min((p["since"] for p in waiting), default=now),
+            "How long the longest-waiting event had been pending when the run ended.",
+        ),
+        (
+            "events_stale",
+            sum(p["runs"] > 2 for p in waiting),
+            "Events pending at the end of more than two finished runs after the first pass.",
+        ),
+        ("events_failed", len(run.failed_now), "Events that failed in the last run."),
+        ("rows_written_last_run", run.written, "Rows written by the last run."),
+        ("reread_rows_last_run", run.reread_found, "Rows the safety-net re-read found."),
+        ("first_pass_done", int(doc["first_pass_done"]), "1: every event has been tried."),
+        (
+            "last_recorded_timestamp_seconds",
+            doc["last_recorded"],
+            "When an event was last read and recorded (before the first one: when the job began).",
+        ),
+    ]
+    if doc["last_finished"]:
+        gauges.append(
+            (
+                "last_finished_timestamp_seconds",
+                doc["last_finished"],
+                "End of the last finished run.",
+            )
+        )
+    lines = []
+    for name, value, text in gauges:
+        metric = f"hnx_intel_ingest_{name}"
+        lines += [f"# HELP {metric} {text}", f"# TYPE {metric} gauge", f"{metric} {value}"]
+    return "\n".join(lines) + "\n"
+
+
+def write_metrics(text: str) -> None:
+    """Into the textfile the role made for the job (INGEST_METRICS_FILE).  In place: the file is
+    the job's to write, its directory is not."""
+    path = Path(os.environ.get("INGEST_METRICS_FILE") or STATE_DIR / "metrics.prom")
+    try:
+        path.write_text(text)
+    except OSError as e:
+        print(f"[!] the metrics could not be written: {e}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------
 # Entrypoint.
 # ---------------------------------------------------------------------------
 def main(argv: list | None = None) -> int:
-    global _deadline_t
     parser = argparse.ArgumentParser(description="MISP -> Synapse Cortex indicator ingest")
     parser.add_argument(
         "--full-resync",
         action="store_true",
-        help="Discard existing state.json and walk every type from id=0. Default is incremental.",
+        help="Forget every event and write all of them again. Default is incremental.",
+    )
+    parser.add_argument(
+        "--check-events",
+        metavar="FILE",
+        help="Only say whether FILE is an events.json this script understands, and exit.",
     )
     args = parser.parse_args(argv)
+    if args.check_events:
+        read_events(Path(args.check_events))
+        return 0
+    # the timer's run and one started by hand must not both write the records
+    with (STATE_DIR / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("[!] another run of the ingest holds the lock; nothing done", file=sys.stderr)
+            return 0
+        return ingest(args.full_resync)
 
-    misp_url = os.environ["INGEST_SOURCE_URL"]
-    misp_authkey = os.environ["INGEST_SOURCE_KEY"]
-    cortex_url = os.environ["INGEST_GRAPH_URL"]
-    cortex_user = os.environ["INGEST_GRAPH_USER"]
-    cortex_password = os.environ["INGEST_GRAPH_PASSWORD"]
 
+def ingest(full_resync: bool) -> int:
+    global _deadline_t
+
+    platform = (os.environ["INGEST_SOURCE_URL"], os.environ["INGEST_SOURCE_KEY"])
+    graph = (
+        os.environ["INGEST_GRAPH_URL"],
+        os.environ["INGEST_GRAPH_USER"],
+        os.environ["INGEST_GRAPH_PASSWORD"],
+    )
     max_runtime = int(os.environ.get("INGEST_MAX_RUNTIME_SECONDS", DEFAULT_MAX_RUNTIME_S))
-    _deadline_t = time.monotonic() + max_runtime
+    first_pass = int(os.environ.get("INGEST_FIRST_PASS_MAX_RUNTIME_SECONDS") or max_runtime)
+    limits = {
+        "outage_wait_s": int(os.environ.get("INGEST_OUTAGE_WAIT_SECONDS", DEFAULT_OUTAGE_WAIT_S)),
+        "min_free_gb": int(os.environ.get("INGEST_MIN_FREE_GB", DEFAULT_MIN_FREE_GB)),
+    }
+    reread_s = int(os.environ.get("INGEST_REREAD_SECONDS", DEFAULT_REREAD_S))
 
     signal.signal(signal.SIGTERM, _request_graceful_exit)
     signal.signal(signal.SIGINT, _request_graceful_exit)
 
-    if args.full_resync:
-        print("[!] --full-resync: discarding existing state", file=sys.stderr)
-        if STATE_FILE.exists():
-            STATE_FILE.unlink()
+    # before anything else: a state not understood stops here
+    path = STATE_DIR / "events.json"
+    doc = _fresh() if full_resync or not path.exists() else read_events(path)
+    _deadline_t = time.monotonic() + (max_runtime if doc["first_pass_done"] else first_pass)
+    events = list_events(*platform)
+    if not events and doc["events"]:
+        raise RuntimeError("the platform listed no event, yet events were ingested before")
+    run = Run(platform, graph, doc, events, limits)
+    try:
+        run.backlog()
+        if not run.stop() and reread_s > 0:
+            run.reread(reread_s)
+    except Stopped:
+        pass  # said where it happened
+    except Outage:
+        run.paused = True
+        print("[!] a service stayed away; the run pauses and the next one goes on", file=sys.stderr)
+    finally:
+        pending = run.finish()
 
-    state = _normalise_state(load_state())
-    total = 0
-    failed_type = None
-    bailed_early = False
-    t_start = time.monotonic()
-
-    for misp_type in TYPE_MAP:
-        if shutdown_requested():
-            bailed_early = True
-            break
-        try:
-            n, complete = walk_type(
-                misp_url,
-                misp_authkey,
-                misp_type,
-                cortex_url,
-                cortex_user,
-                cortex_password,
-                state,
-            )
-            total += n
-            if n:
-                print(
-                    f"[+] {misp_type}: ingested {n} node(s), watermark -> {state[misp_type]['watermark_id']}"
-                )
-            if not complete:
-                bailed_early = True
-                break
-        except Exception as e:
-            # Keep going on remaining types -- same blast-radius discipline as LL-059.
-            print(f"[!] {misp_type}: {e}", file=sys.stderr)
-            failed_type = failed_type or misp_type
-            continue
-
-    duration = time.monotonic() - t_start
-    if bailed_early:
-        print(
-            f"[+] ingested {total} new node(s) in {duration:.1f}s; paused for next invocation (deadline or signal)"
-        )
+    print(
+        f"[+] wrote {run.written} row(s); {len(pending)} event(s) pending, {len(run.failed_now)} failed"
+    )
+    if run.low_disk:
+        raise RuntimeError(run.low_disk)
+    if run.in_a_row >= FAILED_IN_A_ROW:
+        raise RuntimeError(f"{run.in_a_row} events failed in a row; ending the run")
+    if run.paused or (shutdown_requested() and set(pending) - run.failed):
         return 2
-    if failed_type:
-        raise RuntimeError(
-            f"ingested {total} node(s) in {duration:.1f}s; at least one type failed (first: {failed_type}). "
-            "Per-page checkpoints were saved, so the next run resumes rather than restarting."
-        )
-    print(f"[+] ingested {total} new node(s) into Cortex in {duration:.1f}s")
     return 0
 
 
@@ -680,5 +998,5 @@ if __name__ == "__main__":
         rc = main()
         sys.exit(rc)
     except Exception as e:
-        print(f"misp-cortex-ingest failed: {e}", file=sys.stderr)
+        print(f"intel-ingest: failed: {e}", file=sys.stderr)
         sys.exit(1)

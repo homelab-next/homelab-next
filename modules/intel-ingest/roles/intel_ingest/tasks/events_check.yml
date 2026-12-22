@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Refuse an events.json the job would refuse, before it is installed or exported. The rules are the
+# script's own (--check-events), run from the role's copy, so there is no second list of them here.
+# Input: intel_ingest_events_path (the file, on the host).
+- name: The event records are a form the job understands
+  ansible.builtin.script:
+    cmd: "hnx_intel_ingest.py --check-events {{ intel_ingest_events_path | quote }}"
+    executable: /usr/bin/python3
+  changed_when: false
+  check_mode: false

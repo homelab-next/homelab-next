@@ -17,4 +17,13 @@
       vars:
         intel_ingest_state_text: "{{ intel_ingest_upgrade_state.content | b64decode }}"
       when: intel_ingest_upgrade_state.content is defined
+    - name: Look for the event records
+      ansible.builtin.stat:
+        path: "{{ intel_ingest_events_file }}"
+      register: intel_ingest_upgrade_events
+    - name: The event records, when there are some, are this module's form
+      ansible.builtin.include_tasks: events_check.yml
+      vars:
+        intel_ingest_events_path: "{{ intel_ingest_events_file }}"
+      when: intel_ingest_upgrade_events.stat.exists
   tags: [upgrade]

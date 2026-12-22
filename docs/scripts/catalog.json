@@ -1759,19 +1759,19 @@
     },
     {
       "exit": {
-        "0": "walked every type to the end",
-        "1": "a type failed (its checkpoint is saved; the next run resumes)",
-        "2": "paused at the wall-clock cap or on a signal (progress, not failure)"
+        "0": "nothing is left to read (single failed events are counted in the metrics and retried), or another run holds the lock",
+        "1": "the run failed (event list, state not understood, low disk, or 5 events failing in a row for the first time)",
+        "2": "paused at the wall-clock cap, on a signal, or because a service stayed away (progress, not failure)"
       },
       "id": "intel-ingest",
-      "inputs": "the platform's attribute search and the graph store's query API over HTTPS (credentials and URLs from the environment), the state file",
+      "inputs": "the platform's event index and attribute search and the graph store's query API over HTTPS (credentials and URLs from the environment), the state files",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-intel-ingest",
       "kind": "job",
       "language": "python",
-      "outputs": "graph nodes, the state file, and journal lines",
+      "outputs": "graph nodes, events.json and in_hand, backlog metrics (textfile), and journal lines",
       "owner": "operator",
       "path": "modules/intel-ingest/roles/intel_ingest/files/hnx_intel_ingest.py",
-      "purpose": "Pull the threat-intel platform's actionable indicators per type and write them as graph nodes, resuming from an atomically saved per-page checkpoint.",
+      "purpose": "Read the threat-intel platform's new and changed events and write their actionable indicators as graph nodes, keeping one record per event.",
       "status": "active",
       "trigger": [
         "timer:intel_ingest/intel-ingest",
