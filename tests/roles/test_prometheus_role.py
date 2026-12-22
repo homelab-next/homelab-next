@@ -24,7 +24,6 @@ import pwd
 import shutil
 import subprocess
 import sys
-import threading
 from pathlib import Path
 
 import pytest
@@ -891,23 +890,27 @@ def test_an_unfinished_or_malformed_record_fails_health(tmp_path, finished):
 def test_a_read_during_a_run_is_repeated_until_the_run_has_ended(tmp_path):
     """The record of a run under way has no finish time: health reads again, no false red."""
     d = _record(tmp_path, None)
-    record = d / "timer%3Aprometheus%2Falerts.json"
     finished = {"job": "timer:prometheus/alerts", "finished_at": _ago(0), "running": False}
-
-    def finish():
-        # the first read has happened once the play is running; the writer replaces atomically
-        tmp = d / ".next"
-        tmp.write_text(json.dumps(finished))
-        tmp.replace(record)
-
-    timer = threading.Timer(5, finish)
-    timer.start()
-    try:
-        r = _forwarder(tmp_path, d, retries=30)
-    finally:
-        timer.cancel()
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert "FAILED - RETRYING" in r.stdout, "the run ended before the first read: nothing was shown"
+    values = {
+        "prometheus_last_run_dir": str(d),
+        "prometheus_forwarder_read_retries": 30,
+        "prometheus_forwarder_read_delay": 1,
+    }
+    cmd, env = _invocation(tmp_path, ROLE, "forwarder", values)
+    out = []
+    with subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        env={**env, "PYTHONUNBUFFERED": "1"}, cwd=tmp_path,
+    ) as play:  # fmt: skip
+        for line in play.stdout:
+            out.append(line)
+            # the run "ends" only after a read has found it unfinished, however slow this machine is
+            if "FAILED - RETRYING" in line and not (d / ".ended").exists():
+                (d / ".ended").write_text(json.dumps(finished))
+                shutil.copy(d / ".ended", d / ".next")
+                (d / ".next").replace(d / "timer%3Aprometheus%2Falerts.json")
+    assert play.returncode == 0, "".join(out)
+    assert (d / ".ended").exists(), "no read was repeated: nothing was shown"
 
 
 def test_a_stale_record_fails_health(tmp_path):
