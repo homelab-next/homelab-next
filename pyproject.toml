@@ -166,7 +166,8 @@ suite_shared_budgets = [
   "tests/packaging = 40",
   # 2026-12-20 (#1078, Code Mode unfrozen): the Code Mode golden suite's module fixture builds the fence fake's whole report in
   # process; out of the experimental job it is shared setup of tests/golden, 15.8-20.7 s per shard on the pool (1.1 s before)
-  "tests/golden = 40",
+  # 2026-12-22: a merge group spent 44.2 s against 40 (the largest of the last two runs); 65 is 1.5x that
+  "tests/golden = 65",
   # 2026-12-22: the browser width test's module fixture opens a real browser; a hosted shard spent up to 26.6 s
   # setting it up beside xdist workers; 40 is 1.5x that
   "tests/browser = 40",
@@ -177,7 +178,8 @@ suite_budgets = [
   # noise alone (roles 10181-10543 s against 10000 with no test changed; 8111-9927 s on the green ones; one runner's
   # speed swings a suite by 25%), and the self-hosted pool's cores run a suite about 27% slower than a hosted one.
   # Each figure below is at least 1.4x the largest total seen across recent runs (2026-11-23: main, pull requests and the pool's 3.11 shards),
-  # so a slower pool shard still passes, and a suite that doubles still fails.
+  # so a slower pool shard still passes.  Since 2026-12-22 a figure is where a warning starts and only twice it is red
+  # (tests/shard_report.py FAIL_AT): a suite that doubles is warned about, one that triples fails.
   # runs ansible-playbook against localhost (skipped where ansible is absent); 900 since the
   # baseline-control roles (21 roles, each config hook run end to end against fake daemons), 1080
   # since the serving roles (model store, vLLM, Open WebUI): about 0.85s a playbook start and 0.35s

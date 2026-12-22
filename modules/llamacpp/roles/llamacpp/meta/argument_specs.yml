@@ -157,6 +157,14 @@ argument_specs:
         type: str
         description: The journal reader the start-log check runs (a read only).
         default: journalctl
+      llamacpp_decision_state_chars: &a_decision_state_chars
+        type: int
+        description: 'Decision mode: the unit''s ExecStartPost posts a state of this many characters and fails the start unless it is answered; 0 turns the check off.'
+        default: 20000
+      llamacpp_longcheck_bin: &a_longcheck_bin
+        type: path
+        description: Where the long-state check is installed (decision mode, llamacpp_decision_state_chars above 0).
+        default: /usr/local/libexec/homelabnext/hnx-llamacpp-longcheck
       llamacpp_start_timeout_s: &a_start_timeout_s
         type: int
         description: 'The unit''s start timeout in seconds: it reads every byte of the weights first.'
@@ -227,6 +235,8 @@ argument_specs:
       llamacpp_startcheck_bin: *a_startcheck_bin
       llamacpp_startcheck_config: *a_startcheck_config
       llamacpp_journalctl_cli: *a_journalctl_cli
+      llamacpp_decision_state_chars: *a_decision_state_chars
+      llamacpp_longcheck_bin: *a_longcheck_bin
       llamacpp_start: *a_start
       llamacpp_validate_with_docker: *a_validate_with_docker
       llamacpp_health_timeout: *a_health_timeout
@@ -275,6 +285,8 @@ argument_specs:
       llamacpp_startcheck_bin: *a_startcheck_bin
       llamacpp_startcheck_config: *a_startcheck_config
       llamacpp_journalctl_cli: *a_journalctl_cli
+      llamacpp_decision_state_chars: *a_decision_state_chars
+      llamacpp_longcheck_bin: *a_longcheck_bin
       llamacpp_start: *a_start
       llamacpp_validate_with_docker: *a_validate_with_docker
       llamacpp_health_timeout: *a_health_timeout
@@ -332,6 +344,8 @@ argument_specs:
       llamacpp_startcheck_bin: *a_startcheck_bin
       llamacpp_startcheck_config: *a_startcheck_config
       llamacpp_journalctl_cli: *a_journalctl_cli
+      llamacpp_decision_state_chars: *a_decision_state_chars
+      llamacpp_longcheck_bin: *a_longcheck_bin
       llamacpp_start: *a_start
       llamacpp_validate_with_docker: *a_validate_with_docker
       llamacpp_health_timeout: *a_health_timeout

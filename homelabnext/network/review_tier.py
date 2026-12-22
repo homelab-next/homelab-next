@@ -148,6 +148,8 @@ TRUST_PATHS = {
     "lab/model-serving/model_store.json": "the model store: what a swap's rebind vouches for",
     "lab/model_roles.eval.json": "the evaluation report a rebind's live canary must pass",
     "lab/model-evals/": "the evaluation reports that vouch for a model a swap rebinds to",
+    "lab/golden-suites/": "the overlay's own golden suites: what a role name of its own is "
+    "evaluated by",
 }
 #: the overlay's service registry, relative to its root (one of :data:`TRUST_PATHS`)
 REGISTRY = "lab/services.yml"

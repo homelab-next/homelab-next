@@ -166,6 +166,18 @@ def report(
     }
 
 
+#: a suite over this share of its budget is named in a warning
+WARN_AT = 0.85
+#: and fails the run only over this multiple of it: every test passed, so the budget alone turns nothing red until
+#: the suite is a runaway (hosted runners differ by a quarter and more, 2026-12-22)
+FAIL_AT = 2.0
+
+
+def warning(msg: str) -> str:
+    """The line a warning is printed as; on GitHub Actions it also shows on the run and the pull request."""
+    return ("::warning::" if os.environ.get("GITHUB_ACTIONS") == "true" else "WARNING: ") + msg
+
+
 def load_shared_limits(pyproject: Path) -> tuple[float, dict[str, float]]:
     """The shared-fixture setup budgets the merge enforces, read from ``pyproject.toml`` here and
     not from the shard reports (a shard cannot loosen its own limit): ``(default, per suite)``."""
@@ -250,18 +262,25 @@ def _check_group(
                 limit: float | None = shared_limits[1].get(suite, shared_limits[0])
             else:
                 limit = (r.get("shared_budgets") or {}).get(suite, r.get("shared_budget"))
-            if limit is not None and not secs <= limit:
+            if limit is not None and WARN_AT * limit < secs <= FAIL_AT * limit:
+                print(
+                    warning(
+                        f"{group}: {suite}: shard {r['shard']}/{n} spent {secs:.1f}s setting up shared fixtures, "
+                        f"{secs / limit:.0%} of the {limit:.1f}s per shard budget"
+                    )
+                )
+            if limit is not None and not secs <= FAIL_AT * limit:
                 problems.append(
                     f"{group}: {suite}: shard {r['shard']}/{n} spent {secs:.1f}s setting up "
-                    f"module/session fixtures > {limit:.1f}s per shard "
+                    f"module/session fixtures > {FAIL_AT:g} x {limit:.1f}s per shard "
                     "(suite_shared_budget_default / suite_shared_budgets in pyproject.toml)"
                 )
     budgets, default = reports[0]["budgets"], reports[0]["default_budget"]
     for suite, secs in sorted(totals.items()):
         budget = budgets.get(suite, default)
-        if not secs <= budget:  # a NaN is over too
+        if not secs <= FAIL_AT * budget:  # a NaN is over too
             problems.append(
-                f"{group}: {suite}: {secs:.1f}s over all shards > budget {budget:.1f}s "
+                f"{group}: {suite}: {secs:.1f}s over all shards > {FAIL_AT:g} x budget {budget:.1f}s "
                 "(suite_budgets in pyproject.toml)"
             )
     return problems, totals
@@ -301,6 +320,13 @@ def merge(
                 f"  (+ {shared:.1f}s shared fixture setup; setup {phases['setup']:.0f}s,"
                 f" call {phases['call']:.0f}s, teardown {phases['teardown']:.0f}s)"
             )
+            if budget * WARN_AT < secs <= budget * FAIL_AT:  # never red
+                print(
+                    warning(
+                        f"{group}: {suite} takes {secs:.0f}s, {secs / budget:.0%} of its "
+                        f"{budget:.0f}s budget (suite_budgets in pyproject.toml)"
+                    )
+                )
     return problems
 
 

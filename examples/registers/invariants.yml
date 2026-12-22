@@ -58,8 +58,8 @@ criteria:
   evidence: auto
   observable: python3 tools/leak_scan.py --groups secret --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf . && echo no secrets found
   expected: >-
-    exit 0: no secret in the tracked tree. The full history is scanned by CI's pinned gitleaks
-    (`gitleaks git`, every fetched ref) and the commits of a change by `make leak-scan-history`;
+    exit 0: no secret in the tracked tree. History is scanned by CI's pinned gitleaks
+    (`gitleaks git`: a change's own commits, the whole of main on a push to it) and the commits of a change by `make leak-scan-history`;
     files on hosts are F-24 (SERVER)
   expect_regex: no secrets found
   slow: true
@@ -466,8 +466,8 @@ criteria:
     python3 -c 'import pytest, yaml' 2>/dev/null || exit 100;
     python3 -m pytest -q -p no:cacheprovider tests/gates/test_suite_policy.py
   expected: >-
-    exit 0 with every selected test passed and none skipped (a suite over its budget fails the
-    session, an unregistered or reasonless skip fails, and a quarantine needs an owner and an
+    exit 0 with every selected test passed and none skipped (a suite over twice its budget fails
+    the session, an unregistered or reasonless skip fails, and a quarantine needs an owner and an
     unexpired date); exit 100 when a test dependency is not installed, which is could-not-measure
   expect_regex: '\b\d+ passed(, \d+ deselected)?(, \d+ warnings?)? in '
   slow: true

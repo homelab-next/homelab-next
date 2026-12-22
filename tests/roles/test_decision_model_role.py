@@ -16,6 +16,8 @@ import http.server
 import json
 import os
 import socket
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -52,6 +54,7 @@ def vs(tmp: Path, **over) -> dict:
         "store_root": str(tmp / "models"),
         "models_gid": GID,
         "precheck_bin": PRECHECK,
+        "longcheck_bin": str(tmp / "libexec" / "longcheck"),
         "unit_dir": str(tmp / "units"),
         "systemctl_cli": str(tmp / "bin" / "systemctl"),
         "start": False,
@@ -90,7 +93,7 @@ def test_generate_mode_starts_without_batch_flags(tmp_path):
 
 @pytest.mark.parametrize("ctx", [4096, 8192])
 def test_decision_mode_raises_both_batch_sizes_to_the_slot_context(tmp_path, ctx):
-    cmd = _compose_command(tmp_path, mode="decision", context_size=ctx)
+    cmd = _compose_command(tmp_path, mode="decision", context_size=ctx, decision_state_chars=4000)
     assert _flag(cmd, "-b") == str(ctx) and _flag(cmd, "-ub") == str(ctx)
     assert _flag(cmd, "-c") == str(ctx * 2)
 
@@ -181,6 +184,8 @@ def _health(tmp: Path, server: _Server, **over):
     state = json.dumps({"Service": ROLE_DIR.name, "State": "running", "Health": "healthy"})
     fake(bindir / "docker", f"import sys\nsys.stdout.write({state + chr(10)!r})\n")
     (tmp / "models" / "gguf" / "ggml-org" / "Clef-GGUF").mkdir(parents=True, exist_ok=True)
+    # no unit is rendered here; the start check would refuse these tiny contexts
+    over.setdefault("decision_state_chars", 0)
     env = {"PATH": f"{bindir}:{os.environ['PATH']}"}
     return run_role(tmp, ROLE, "health", vs(tmp, port=server.port, **over), env=env)
 
@@ -281,3 +286,92 @@ def test_decision_health_accepts_the_edges_of_the_range(tmp_path, p):
     ) as s:
         r = _health(tmp_path, s, mode="decision")
     assert r.returncode == 0, r.stdout[-1500:]
+
+
+# ------------------------------------------------------------------ the long-state start check
+LONGCHECK = str(ROLE_DIR / "files" / f"hnx-{ROLE_DIR.name}-longcheck")
+
+
+def _unit(tmp: Path, **over) -> str:
+    _compose_command(tmp, **over)
+    return next((tmp / "units").glob("*.service")).read_text()
+
+
+def test_decision_mode_unit_posts_the_longest_caller_state_before_it_serves(tmp_path):
+    from homelabnext.registry.models import DECISION_STATE_MAX_CHARS
+
+    unit = _unit(tmp_path, mode="decision", context_size=16384)
+    post = [ln for ln in unit.splitlines() if ln.startswith("ExecStartPost=")]
+    assert len(post) == 1, unit
+    assert "StartLimitBurst=3" in unit
+    # the server's check and the callers' cap are one number
+    assert f"--chars {DECISION_STATE_MAX_CHARS} " in post[0]
+    assert (tmp_path / "libexec" / "longcheck").stat().st_mode & 0o111
+
+
+def test_a_context_too_small_for_the_longest_state_is_refused_before_the_unit_is_written(tmp_path):
+    v = vs(tmp_path, mode="decision", context_size=8192)
+    r = run_role(tmp_path, ROLE, "validate", v)
+    assert r.returncode != 0, r.stdout[-1500:]
+
+
+@pytest.mark.parametrize("over", [{}, {"mode": "decision", "decision_state_chars": 0}])
+def test_no_long_state_check_in_generate_mode_or_at_zero(tmp_path, over):
+    assert "longcheck" not in _unit(tmp_path, **over)
+
+
+def _capped(limit_chars):
+    """A server whose batch holds ``limit_chars`` characters and refuses past it, as -ub does."""
+
+    def answer(state, body):
+        if len(state) > limit_chars:
+            return 400, {"error": {"code": 400, "message": "input is too large to process"}}
+        qid = next(iter(body["questions"]))
+        return 200, {"answers": {qid: {"type": "noul", "noul": 0.5}}}
+
+    return answer
+
+
+def _longcheck(port: int, *extra: str):
+    return subprocess.run(
+        [sys.executable, LONGCHECK, "--url", f"http://{LOOP}:{port}", "--model", "clef",
+         "--chars", "20000", "--ready-timeout", "5", "--poll", "0.05", *extra],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )  # fmt: skip
+
+
+def test_long_state_check_passes_a_server_that_holds_the_longest_state(tmp_path):
+    with _Server(systemone=_capped(20000)) as s:
+        r = _longcheck(s.port)
+    assert r.returncode == 0, r.stderr
+    assert [len(b["state"]) for _, b in s.seen] == [20000]
+
+
+def test_long_state_check_refuses_a_server_whose_batch_is_too_small(tmp_path):
+    with _Server(systemone=_capped(19999)) as s:
+        r = _longcheck(s.port)
+    assert r.returncode == 1 and "too large" in r.stderr
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (200, {}),
+        (200, {"answers": {}}),
+        (200, {"answers": {"hnx-long": {"type": "noul", "noul": True}}}),
+    ],
+)
+def test_long_state_check_refuses_a_reply_with_no_probability(tmp_path, answer):
+    with _Server(systemone=lambda st, b: answer) as s:
+        r = _longcheck(s.port)
+    assert r.returncode == 1, r.stderr
+
+
+def test_long_state_check_refuses_when_nothing_listens(tmp_path):
+    with socket.socket() as sock:
+        sock.bind((LOOP, 0))
+        port = sock.getsockname()[1]
+    r = _longcheck(port, "--ready-timeout", "0.2")
+    assert r.returncode == 1 and "not healthy" in r.stderr

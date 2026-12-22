@@ -318,3 +318,85 @@ def test_a_bare_name_elsewhere_is_no_consumer(tmp_path, capsys, rel, text):
     _write(root, f"{LAB_SWAPS}/fast-classifier.json", _remove_record(empty))
     rc, out = _gate(root, capsys)
     assert (rc, out["problems"]) == (0, []), out
+
+
+# ----------------------------------------------- a role name of the overlay's own (LL-637)
+
+SUITE_DIR = "lab/golden-suites"
+OWN_ROLE = "example-notes"
+OWN = {
+    "version": 1,
+    "roles": {OWN_ROLE: {**ADDED["roles"]["fast-classifier"], "kind": "chat"}},
+}
+
+
+def _suite_text(name: str = "example-notes-smoke") -> str:
+    return (
+        f"suite: {name}\n"
+        f"role: {OWN_ROLE}\n"
+        "tasks:\n"
+        "  - id: greeting-short\n"
+        '    prompt: "Say hello in one word."\n'
+        "    expect: {scorer: max_length, max_chars: 20}\n"
+    )
+
+
+def _own_landing(tmp_path: Path, suite_on_base: str | None) -> Path:
+    """The add of :data:`OWN` with its record; the report was made with the declared suite."""
+    suite = tmp_path / "example-notes.yml"
+    suite.write_text(suite_on_base or _suite_text(), encoding="utf-8")
+    report = gp.run_eval(
+        RoleTable.from_dict(OWN),
+        [*gp.DEFAULT_SUITES, suite],
+        gp.fake_factory,
+        model_name="fake-golden",
+        canary_factory=lambda r, b: (benign_model, "live"),
+    )
+    root = _overlay(tmp_path, EMPTY, OWN, report)
+    if suite_on_base is not None:
+        _git(root, "stash", "-q")
+        (root / SUITE_DIR).mkdir()
+        (root / SUITE_DIR / suite.name).write_text(suite_on_base, encoding="utf-8")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-qm", "suite")
+        _git(root, "stash", "pop", "-q")
+    record = _add_record(report)
+    record["model_roles"][0]["role"] = f"mdl:{OWN_ROLE}"
+    record["model_role_changes"] = [f"mdl:{OWN_ROLE}"]
+    _write(root, f"{LAB_SWAPS}/{OWN_ROLE}.json", record)
+    return root
+
+
+def test_a_new_role_name_is_judged_through_the_suite_declared_on_the_base(tmp_path, capsys):
+    rc, out = _gate(_own_landing(tmp_path, _suite_text()), capsys)
+    assert (rc, out["problems"]) == (0, []), out
+
+
+def test_a_suite_that_is_not_on_the_base_does_not_evaluate_the_role(tmp_path, capsys):
+    root = _own_landing(tmp_path, None)
+    (root / SUITE_DIR).mkdir()
+    (root / SUITE_DIR / "example-notes.yml").write_text(_suite_text(), encoding="utf-8")
+    rc, out = _gate(root, capsys)
+    assert rc == 1
+    assert any(f"mdl:{OWN_ROLE} is pinned but nothing evaluates it" in p for p in out["problems"])
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        (_suite_text("classifier-smoke"), "more than one suite is named"),
+        ("suite: [", "lab/golden-suites at "),
+    ],
+)
+def test_a_declared_suite_that_shadows_a_shipped_one_or_does_not_load_is_refused(
+    tmp_path, capsys, text, said
+):
+    root = _overlay(tmp_path, EMPTY, ADDED)
+    _git(root, "stash", "-q")
+    (root / SUITE_DIR).mkdir()
+    (root / SUITE_DIR / "extra.yml").write_text(text, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "suite")
+    _git(root, "stash", "pop", "-q")
+    assert mcli.main(["swap-gate", "--overlay", str(root), "--base", "HEAD"]) == 2
+    assert said in capsys.readouterr().err

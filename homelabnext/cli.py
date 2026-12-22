@@ -189,7 +189,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         _ids,
     ),
     "decide": (
-        "decision specs and cascade: eval|scan|lint|safety|questions",
+        "decision specs and cascade: eval|scan|lint|safety|questions|audit",
         lambda a: importlib.import_module("homelabnext.decide.cli").main(a),
     ),
     "models": (
@@ -459,7 +459,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.drift.cli").main(a),
     ),
     "exercise": (
-        "the attack-the-lab loop: check-targets (who would pass the target guard)",
+        "the attack-the-lab loop: check-targets (who would pass the target guard), check (one "
+        "harmless technique on a listed test guest), report",
         lambda a: importlib.import_module("homelabnext.exercise.cli").main(a),
     ),
     "governance": (

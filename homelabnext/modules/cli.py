@@ -89,7 +89,8 @@ checks").
     checkout (``DIR`` is the git root): the role table, the store, the reports and the swap
     records are the overlay's ``lab/model_roles.json``, ``lab/model-serving/model_store.json``,
     ``lab/model_roles.eval.json`` + ``lab/model-evals/`` and ``lab/swaps/``, with the same
-    guarantees; the golden suites are the installed package's.  It refuses ``--root`` and
+    guarantees; the golden suites are the installed package's and the base's
+    ``lab/golden-suites/*.yml`` (a role name of the overlay's own).  It refuses ``--root`` and
     ``--roles`` (the layout is fixed).
 
 For ``check`` and ``render``, defaults follow the overlay layout: with ``--overlay DIR`` the site

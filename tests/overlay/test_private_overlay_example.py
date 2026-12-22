@@ -973,6 +973,7 @@ def test_codeowners_guards_the_workflows_and_the_deploy_tools():
         "/lab/model-serving/model_store.json",
         "/lab/model_roles.eval.json",
         "/lab/model-evals/",
+        "/lab/golden-suites/",
         # which hosts the deploy reaches and how, the host keys it trusts, and tasks a hook adds
         "/ansible/inventory/",
         "/ansible/known_hosts",

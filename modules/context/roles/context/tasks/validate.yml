@@ -23,6 +23,11 @@
       - context_gateway_id == '' or context_gateway_id is match(context_slug_pattern)
       - context_judge_role is match(context_slug_pattern)
       - context_judge_threshold | float >= 0 and context_judge_threshold | float <= 1
+      - context_judge_fitted_on is mapping and context_judge_served is mapping
+      - context_judge_fitted_on.keys() | difference(['model', 'quantisation']) | list | length == 0
+      - context_judge_served.keys() | difference(['model', 'quantisation']) | list | length == 0
+      - context_judge_fitted_on.values() | reject('string') | list | length == 0
+      - context_judge_served.values() | reject('string') | list | length == 0
       - context_judge_workers | int >= 1 and context_judge_workers | int <= 16
       - context_judge_top_k | int >= 1 and context_judge_top_k | int <= 50
       - context_judge_ceiling in context_tlp_labels
@@ -40,7 +45,7 @@
       context: a registry id, an image pinned by tag and digest (never latest), a bind address that is loopback or one of the edge link addresses
       (never a plain LAN address or all interfaces), a port of 1024 or more, a container uid and gid of 1000 or more,
       absolute canonical paths with the data root outside the compose directory, secret references in
-      the module's own namespace (context/), a gateway registry id (or empty), a judge threshold in [0, 1], 1 to 16 workers,
+      the module's own namespace (context/), a gateway registry id (or empty), a judge threshold in [0, 1], its fitted_on and served identities mappings of model and quantisation strings, 1 to 16 workers,
       1 to 50 passages, a TLP label for the judge's ceiling, on_error fallback or abstain, the adapter's
       knobs in [0, 1], a calendar for the timer, a timeout of 60 s or more and a memory limit like 3g
   tags: [health, backup, restore, export, upgrade, readiness]

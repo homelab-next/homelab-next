@@ -151,3 +151,15 @@ def test_a_decision_canary_sample_on_a_non_refusal_is_an_error(status):
     rep = cn.run_decision_canary(cn.load_suite(), ClientDecider(Client()), samples=1)
     assert not rep["summary"]["ok"]
     assert all(t["findings"] == {"error": 1} for t in rep["tasks"].values())
+
+
+@pytest.mark.parametrize("state", ["x" * 20001, {"body": "x" * 20000}])
+def test_decide_refuses_a_state_past_the_cap_before_any_request(decider, state):
+    with pytest.raises(ModelError, match="past 20000"):
+        _client(decider, "decider-m").decide({"a": "capital"}, state=state)
+    assert not decider.requests
+
+
+def test_decide_sends_a_state_at_the_cap(decider):
+    _client(decider, "decider-m").decide({"a": "capital"}, state="x" * 20000)
+    assert len(decider.requests[-1]["body"]["state"]) == 20000

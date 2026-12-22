@@ -70,7 +70,8 @@ env:
 # `proven`), the push runs only the jobs that save a cache: a cache saved by a merge_group run sits on the queue's temporary branch,
 # where no other run can read it, while one saved on main is read by every pull request. Those jobs are go-modules and
 # go (the Go modules' cache and the pip cache), orchestration-conformance (the orchestrator's Go cache),
-# agent-runtime-hermes and agent-runtime-hermes-install (the pinned runtime's archives). Everything else is skipped, so
+# agent-runtime-hermes and agent-runtime-hermes-install (the pinned runtime's archives). secret-scan runs too, for main's
+# history. Everything else is skipped, so
 # a new job must say `needs.lane.outputs.proven != 'true'` in its `if` (tools/tests/test_ci_push_proven.py fails one that
 # does not). Anything uncertain runs everything: a commit with no green merge_group run (also one still running, when the queue merged
 # before a check that is not required had ended), an API that cannot be read, a re-run of all jobs, a direct push.
@@ -270,7 +271,7 @@ jobs:
   # The suite in HNX_TEST_SHARDS shards (the repository variable; 48 unless set), on one Python (3.13): each job runs one Nth of the collected
   # tests, chosen by node id hash (tests/shard_report.py), and test-ok below proves from their
   # reports that together they ran every test exactly once and that each suite's summed time kept
-  # its budget.  Run whole, the pytest took 34.5 min on a runner (2026-10-25); tests/roles
+  # under twice its budget (over the budget is a warning).  Run whole, the pytest took 34.5 min on a runner (2026-10-25); tests/roles
   # (ansible-playbook per case) is ~85% of the time.  Roles' first runs are prefetched per shard, so
   # nothing repeats.  The `static` tests run in precheck and the `perf` (wall-clock) ones nightly.
   # Why 48 (2026-12-20): twelve shards took 11.5-19 min each (run 50683302059), and the spread was
@@ -414,7 +415,7 @@ jobs:
       # documentation) the shards are skipped and docs-tests is the suite: it must have passed, and
       # precheck too.  Anywhere else the rules are what they were, and docs-tests must not have run.
       # precheck must have passed in both: the shards no longer wait for it, so its result is asked here.
-      - name: precheck passed, every shard passed, together they ran each test once, every suite kept its budget (docs-only lane, docs-tests passed)
+      - name: precheck passed, every shard passed, together they ran each test once, no suite over twice its budget (docs-only lane, docs-tests passed)
         env:
           TEST: ${{ needs.test.result }}
           DOCS_TESTS: ${{ needs.docs-tests.result }}
@@ -1904,9 +1905,9 @@ jobs:
             fi
           fi
 
+  # No `needs: lane` and no `if`: it runs on a proven push too. The merge group reads only its own commits, so that push is
+  # what reads main's whole history.
   secret-scan:
-    needs: lane
-    if: ${{ !cancelled() && needs.lane.outputs.proven != 'true' }}  # whatever became of lane: skipped counts as passed
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     env:
@@ -1929,8 +1930,25 @@ jobs:
           mkdir -p "$RUNNER_TEMP/gitleaks"
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
           echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
-      - name: gitleaks over full history (.gitleaks.toml)
-        run: gitleaks git . --no-banner --redact --verbose
+      # A pull request and a merge group read their own commits only, every one of them: the checkout holds every branch,
+      # and reading all of those let one finding on an unrelated branch fail every run. A push to main reads main's whole
+      # history. A range that is empty or cannot be counted fails (tools/tests/test_ci_secret_scan.py).
+      - name: gitleaks over the commits under test (.gitleaks.toml)
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          TIP: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            push) range=HEAD ;;
+            pull_request | merge_group) range="${BASE:?no base commit}..${TIP:?no head commit}" ;;
+            *) echo "::error::no commit range for the event $EVENT"; exit 1 ;;
+          esac
+          commits=$(git rev-list --count "$range")
+          [ "$commits" -gt 0 ] || { echo "::error::$range holds no commit: nothing would be scanned"; exit 1; }
+          echo "scanning $commits commit(s): $range"
+          gitleaks git . --no-banner --redact --verbose --log-opts="$range"
       - name: gitleaks over the checked-out tree
         run: gitleaks dir . --no-banner --redact --verbose
 

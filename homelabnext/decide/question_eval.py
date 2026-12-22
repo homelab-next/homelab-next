@@ -35,7 +35,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from homelabnext.registry.models import ModelError, Transport, authorized
+from homelabnext.registry.models import (
+    DECISION_STATE_MAX_CHARS,
+    ModelError,
+    Transport,
+    authorized,
+    state_chars,
+)
 
 from .questions import Question
 
@@ -166,6 +172,8 @@ def make_asker(
         raise ValueError(f"unknown backend {backend!r}")
 
     def ask(state: Any) -> Answer:
+        if backend == "systemone" and state_chars(state) > DECISION_STATE_MAX_CHARS:
+            return Answer(None, error="state-too-long")
         t0 = clock()
         try:
             status, doc = send("POST", base + path, body(state), timeout)

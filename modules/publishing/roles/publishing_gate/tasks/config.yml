@@ -43,3 +43,5 @@
         src: "{{ publishing_gate_metrics_file }}"
         dest: "{{ publishing_gate_textfile_link }}"
         state: link
+        # a first --check has not created the source yet; a real run still refuses a missing one
+        force: "{{ ansible_check_mode }}"

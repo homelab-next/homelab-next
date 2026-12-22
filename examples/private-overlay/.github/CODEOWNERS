@@ -45,6 +45,7 @@
 /lab/model-serving/model_store.json  @lab-owner-fake
 /lab/model_roles.eval.json    @lab-owner-fake
 /lab/model-evals/             @lab-owner-fake
+/lab/golden-suites/           @lab-owner-fake
 # hooks and profiles that add tasks to a role's run
 /lab/customizations/          @lab-owner-fake
 # who may sign in over SSH: the certificate roles, their principals, TTLs and groups

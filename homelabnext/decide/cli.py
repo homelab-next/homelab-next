@@ -2,13 +2,15 @@
 """``hnx decide``: eval (synthetic gold set), scan (impact keywords), lint (decision specs),
 safety (the required safety specs pass their cases), questions (the decision-question registry:
 check it, evaluate a question against an endpoint, have a teacher label a set, or make, freeze and
-check its gold set; ADR-0055)."""
+check its gold set; ADR-0055), audit (silent: a gate that answered nothing; agreement: the stored
+sample agreement with the main reasoner)."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .evalset import EXAMPLES, demo_cascade, generate_gold_set
@@ -16,7 +18,7 @@ from .impact_scan import ImpactScanner
 from .replay import gate, replay
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], now: datetime | None = None) -> int:
     ap = argparse.ArgumentParser(prog="hnx decide", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     ev = sub.add_parser("eval", help="replay the synthetic gold set through the demo cascade")
@@ -64,7 +66,29 @@ def main(argv: list[str]) -> int:
     qs.add_argument("--workers", type=int, default=1)
     qs.add_argument("--timeout", type=float, default=30.0)
     qs.add_argument("--out", type=Path, help="label: write the labelled set here")
+    au = sub.add_parser("audit", help="the fast tier's live answers: a silent or disagreeing gate")
+    au.add_argument(
+        "action",
+        choices=("silent", "agreement"),
+        help="exit 0 pass, 1 a gate is silent or below the level, 100 could not measure",
+    )
+    au.add_argument(
+        "--gate",
+        action="append",
+        required=True,
+        help="a gate (the gateway key's name); silent takes NAME or NAME:HOURS; repeatable",
+    )
+    au.add_argument("--usage", type=Path, help="silent: the gateway's usage.jsonl")
+    au.add_argument("--hours", type=float, default=24.0, help="silent: the default window")
+    au.add_argument("--report", type=Path, help="agreement: the sample records (JSONL)")
+    au.add_argument(
+        "--min", type=float, default=0.8, help="agreement: the lowest level that passes"
+    )
+    au.add_argument("--min-asked", type=int, default=10, help="agreement: fewer: not measured")
+    au.add_argument("--days", type=float, default=7.0, help="agreement: the records summed")
     args = ap.parse_args(argv)
+    if args.cmd == "audit":
+        return _audit(args, now)
     if args.cmd == "questions":
         return _questions(args)
     if args.cmd == "safety":
@@ -81,6 +105,53 @@ def main(argv: list[str]) -> int:
     g = gate(rep)
     print(json.dumps({"report": rep.to_dict(), "gate": g.to_dict()}, indent=2, sort_keys=True))
     return 0 if g.passed else 1
+
+
+def _audit(args: argparse.Namespace, now: datetime | None) -> int:
+    """Counts and gate names only: the first lines say what failed (a page shows the first ones)."""
+    from .audit import CANNOT_MEASURE, agreement, silent_gates
+
+    path = args.usage if args.action == "silent" else args.report
+    if path is None:
+        flag = "--usage" if args.action == "silent" else "--report"
+        print(f"decide audit: {args.action} needs {flag}", file=sys.stderr)
+        return 2
+    now = now or datetime.now(UTC)
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            if args.action == "silent":
+                gates = {}
+                for g in args.gate:
+                    name, _, hours = g.partition(":")
+                    gates[name] = float(hours) if hours else args.hours
+                answered, silent, unknown = silent_gates(fh, gates, now)
+                for g in silent:
+                    print(f"silent: {g} answered nothing in {gates[g]:g} h")
+                for g in unknown:
+                    print(f"not measured: {g}: the usage log does not cover {gates[g]:g} h")
+                for g, n in answered.items():
+                    print(f"{g}: {n} answered in {gates[g]:g} h")
+                return 1 if silent else CANNOT_MEASURE if unknown else 0
+            lines = fh.readlines()
+    except ValueError:
+        print("decide audit: a --gate window is not a number", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"not measured: cannot read {path}: {type(exc).__name__}")
+        return CANNOT_MEASURE
+    low = few = False
+    for g in args.gate:
+        asked, agreed = agreement(lines, g, args.days, now)
+        if asked < args.min_asked:
+            few = True
+            print(f"not measured: {g}: {asked} compared in {args.days:g} d, needs {args.min_asked}")
+            continue
+        level = agreed / asked
+        below = level < args.min
+        low = low or below
+        word = "below the level" if below else "ok"
+        print(f"{g}: agreement {agreed}/{asked} ({level:.0%}, level {args.min:.0%}): {word}")
+    return 1 if low else CANNOT_MEASURE if few else 0
 
 
 def _lint(paths: list[Path], root: Path | None) -> int:

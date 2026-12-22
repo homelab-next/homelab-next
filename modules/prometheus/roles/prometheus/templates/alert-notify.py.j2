@@ -24,8 +24,9 @@ in an error.
 
 Held alerts (prometheus_alert_hold, none by default) are kept out of the post to the alert topic
 until they have fired for the time their entry names; one that ends before that posts nothing.
-Only that post: the routes and the events see every alert at once.  Every doubt posts at once (an
-entry that does not compile, a hold state that cannot be read or written, a clock that stepped).
+A route with `hold` keeps them out of its own post too; every other route, every webhook and the
+events see each alert at once.  Every doubt posts at once (an entry that does not compile, a hold
+state that cannot be read or written, a clock that stepped).
 
 Alert routes (prometheus_alert_routes) are additive, the role-level equivalent of an Alertmanager
 receiver: each route picks the firing alerts it matches (alertname in `alertname_in`, OR every
@@ -83,6 +84,7 @@ ROUTES = [
         "label_regex": {{ (r.match.label_regex | default({})) | to_json }},
         "topic": {{ r.topic | to_json }},
         "priority": {{ r.priority | int }},
+        "hold": {{ 'True' if r.hold | default(false) else 'False' }},
         "webhook_url": {{ (r.webhook_url | default('')) | to_json }},
         "webhook_every": {{ (r.webhook_every_minutes | default(30) | int) * 60 }},
     },
@@ -504,9 +506,10 @@ def route_matcher(route):
     return matches
 
 
-def route_message(route, firing, alerted):
+def route_message(route, firing, alerted, waiting=0):
     """A STABLE title (LL-208: a count in a title makes every change look like a new incident to
-    whatever groups by title; the counts are the body's last line), the body and the priority."""
+    whatever groups by title; the counts are the body's last line), the body and the priority.
+    `waiting`: how many of the route's alerts are held back."""
     new = sorted(set(firing) - set(alerted))
     gone = sorted(set(alerted) - set(firing))
     if firing:
@@ -514,7 +517,9 @@ def route_message(route, firing, alerted):
     else:
         title, priority = f"{route['name']} alerts cleared on {LAB}", CLEARED_PRIORITY
     counts = f"firing now: {len(firing)}, new: {len(new)}, resolved: {len(gone)}"
-    items = [("new", f"FIRING {firing[k]}") for k in new]
+    counts += f", held back: {waiting}" if waiting else ""
+    items = [("head", f"{waiting} held alert(s) still firing, not posted yet.")] if waiting and not firing else []
+    items += [("new", f"FIRING {firing[k]}") for k in new]
     items += [("gone", f"RESOLVED {alerted[k]}") for k in gone]
     items += [("still", firing[k]) for k in sorted(set(firing) & set(alerted))]
     body = fit(items, BODY_MAX - len(counts.encode("utf-8")) - 1)
@@ -534,10 +539,11 @@ def call_webhook(route):
             raise ValueError(f"the webhook answered HTTP {resp.status}")
 
 
-def run_route(route, firing, labelled, now):
+def run_route(route, firing, labelled, held, now):
     """One route: post its topic when the set it matches changed (a failed post stays owed), and
-    call its webhook while that set is not empty, at most every `webhook_every`.  Returns 0, or 2
-    when something could not be sent (owed to the next run)."""
+    call its webhook while that set is not empty, at most every `webhook_every`.  A route with
+    `hold` leaves the held alerts out of its post, except one it has already posted; the webhook is
+    never held.  Returns 0, or 2 when something could not be sent (owed to the next run)."""
     path = os.path.join(STATE_DIR, f"route-{route['name']}.json")
     try:
         with open(path, encoding="utf-8") as fh:
@@ -556,12 +562,13 @@ def run_route(route, firing, labelled, now):
         print(f"route {route['name']}: a label_regex does not compile ({exc})", file=sys.stderr)
         return 2
     mine = {k: firing[k][1] for k in firing if matches(labelled.get(k, {}))}
+    shown = {k: v for k, v in mine.items() if k in alerted or not (route["hold"] and k in held)}
     rc = 0
-    if set(mine) != set(alerted):
-        title, body, priority = route_message(route, mine, alerted)
+    if set(shown) != set(alerted):
+        title, body, priority = route_message(route, shown, alerted, len(mine) - len(shown))
         try:
             send(title, body, priority, topic=route["topic"], tags=f"homelabnext,prometheus,{route['name']}")
-            alerted = mine
+            alerted = shown
         except Exception as exc:  # the route's alert stays owed
             print(f"route {route['name']}: alert not sent: {describe(exc)}", file=sys.stderr)
             rc = 2
@@ -576,10 +583,10 @@ def run_route(route, firing, labelled, now):
     return rc
 
 
-def run_routes(firing, labelled):
+def run_routes(firing, labelled, held):
     """Every alert route, each on its own state; 0, or 2 when one owes a post or a call."""
     now = time.time()
-    return max([run_route(route, firing, labelled, now) for route in ROUTES], default=0)
+    return max([run_route(route, firing, labelled, held, now) for route in ROUTES], default=0)
 
 
 def ignored(name):
@@ -722,8 +729,8 @@ def main():
             rc = 2
     write_private(STATE, {"alerted": alerted, "misses": 0, "unreachable_posted": unreachable_posted})
     # the routes are additive: they run whatever the main post did, and never change it, and they
-    # see every firing alert, held or not
-    routes_rc = run_routes(firing, labelled)
+    # get every firing alert and, for those with `hold`, which of them are held back
+    routes_rc = run_routes(firing, labelled, held)
     # a failing alert post (rc 2) skips the heartbeat on purpose: the notify path is broken, so the
     # heartbeat could not be delivered either, and the watch's silence is then the honest signal
     heartbeat_rc = 0 if rc else heartbeat(watchdog)

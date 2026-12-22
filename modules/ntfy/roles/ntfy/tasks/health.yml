@@ -130,6 +130,19 @@
         timeout: "{{ ntfy_health_timeout | int }}"
       changed_when: false
       no_log: true
+    - name: The publisher's second token publishes to the scratch topic
+      ansible.builtin.uri:
+        url: "http://{{ ntfy_bind }}:{{ ntfy_port | int }}/{{ ntfy_health_topic }}"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ lookup('hnx_secret', ntfy_publisher_next_key_ref) }}"
+          Title: hnx health
+        body: "hnx health: second token"
+        status_code: 200
+        timeout: "{{ ntfy_health_timeout | int }}"
+      when: ntfy_publisher_next_key_ref | length > 0
+      changed_when: false
+      no_log: true
     - name: The publisher's token reads the message back from the cache
       ansible.builtin.uri:
         url: "http://{{ ntfy_bind }}:{{ ntfy_port | int }}/{{ ntfy_health_topic }}/json?poll=1&since=all"

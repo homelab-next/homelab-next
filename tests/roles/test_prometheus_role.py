@@ -917,9 +917,8 @@ def _route(**over):
 
 
 def test_a_well_formed_alert_route_is_accepted(tmp_path):
-    r = run_steps(
-        tmp_path, RENDER, pvars(tmp_path, prometheus_alert_routes=[_route()]), ROUTE_SECRETS
-    )
+    routes = [_route(), _route(name="held", hold=True)]
+    r = run_steps(tmp_path, RENDER, pvars(tmp_path, prometheus_alert_routes=routes), ROUTE_SECRETS)
     assert r.returncode == 0, r.stdout + r.stderr
 
 
@@ -951,6 +950,7 @@ def test_a_well_formed_alert_route_is_accepted(tmp_path):
         [_route(webhook_auth_ref="plain-token-value")],
         [_route(webhook_every_minutes=0)],
         [_route(unknown_key=1)],
+        [_route(hold="yes")],
     ],
     ids=lambda r: json.dumps(r)[:60],
 )

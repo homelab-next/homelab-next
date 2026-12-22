@@ -130,6 +130,11 @@ def store_factory(fail: list[bool] | None = None):
     return build
 
 
+#: the judge's threshold is used only with the identity it was fitted on equal to the served one
+ID = {"model": "test-decider", "quantisation": "q4_k_m"}
+FITTED = {"fitted_on": ID, "served": ID}
+
+
 def service(tmp, repo, judge=None, fail=None, **kw) -> ContextService:
     cfg = config.parse(cfg_raw(tmp, repo, **kw))
     return ContextService(cfg, env={}, store_factory=store_factory(fail), judge=judge)
@@ -561,7 +566,12 @@ class _Judge:
 @needs_git
 def test_the_judge_gates_without_reordering_at_the_requests_label(tmp_path):
     repo = make_repo(tmp_path)
-    judge_cfg = {"url": "https://gw.example.internal", "key_env": "GW_KEY", "ceiling": "green"}
+    judge_cfg = {
+        "url": "https://gw.example.internal",
+        "key_env": "GW_KEY",
+        "ceiling": "green",
+        **FITTED,
+    }
     yes = _Judge(0.9)
     s = ContextService(config.parse(cfg_raw(tmp_path, repo, judge=judge_cfg)), env={},
                        store_factory=store_factory(), judge=yes)  # fmt: skip
@@ -587,7 +597,7 @@ def test_a_request_above_the_judges_ceiling_is_never_sent(tmp_path, on_error, ab
     """An amber read carries an amber question: above the judge's green ceiling, even for a
     green passage.  The judge is not asked; on_error decides."""
     repo = make_repo(tmp_path)
-    judge_cfg = {"url": "https://gw.example.internal", "key_env": "GW_KEY", "ceiling": "green",
+    judge_cfg = {"url": "https://gw.example.internal", "key_env": "GW_KEY", "ceiling": "green", **FITTED,
                  "on_error": on_error}  # fmt: skip
     j = _Judge(0.9)
     s = ContextService(config.parse(cfg_raw(tmp_path, repo, judge=judge_cfg)), env={},
@@ -611,7 +621,7 @@ def test_the_gateway_judge_asks_the_decision_role_with_its_key(tmp_path):
         api_keys=[key],
         decision_rules={"Does this passage": 0.9},
     ) as gw:
-        judge_cfg = {"url": gw.url, "key_env": "GW_KEY", "allow_plaintext": True}
+        judge_cfg = {"url": gw.url, "key_env": "GW_KEY", "allow_plaintext": True, **FITTED}
         cfg = config.parse(cfg_raw(tmp_path, repo, judge=judge_cfg, allow_plain_http=True))
         with pytest.raises(ValueError, match="key is not set"):
             make_judge(cfg, {})
@@ -644,7 +654,7 @@ def test_the_gateway_receives_the_requests_ceiling_as_the_label(tmp_path):
     key = "k" * 24
     with _RecordingGateway(decision_models=["fast-classifier"], api_keys=[key],
                            decision_rules={"Does this passage": 0.9}) as gw:  # fmt: skip
-        judge_cfg = {"url": gw.url, "key_env": "GW_KEY", "allow_plaintext": True,
+        judge_cfg = {"url": gw.url, "key_env": "GW_KEY", "allow_plaintext": True, **FITTED,
                      "ceiling": "amber"}  # fmt: skip
         cfg = config.parse(cfg_raw(tmp_path, repo, judge=judge_cfg, allow_plain_http=True))
         s = ContextService(cfg, env={"GW_KEY": key}, store_factory=store_factory())
@@ -832,3 +842,55 @@ def test_a_heading_line_followed_by_a_long_whitespace_run_is_linear():
     assert got == "a"  # the line is cut at 1,000 characters first
     assert _heading("intro\n\n#   The Title  \nbody\n") == "The Title"
     assert _heading("#nospace\nbody") is None and _heading("# \n#\t\n") is None
+
+
+@pytest.mark.parametrize(
+    ("identity", "says"),
+    [
+        ({"fitted_on": ID, "served": ID}, None),
+        (
+            {"fitted_on": ID, "served": {"model": "TEST-Decider", "quantisation": "Q4_K_M"}},
+            None,
+        ),
+        ({"fitted_on": ID, "served": {**ID, "model": "next-decider"}}, "fitted on model"),
+        ({"fitted_on": ID, "served": {**ID, "quantisation": "q8_0"}}, "fitted on quantisation"),
+        ({}, "does not record the model and quantisation"),
+        ({"fitted_on": {"model": "test-decider"}, "served": ID}, "does not record"),
+        ({"fitted_on": ID}, "served model and quantisation are not declared"),
+        ({"fitted_on": ID, "served": {}}, "not declared"),
+    ],
+)
+def test_a_fitted_threshold_holds_only_for_the_model_it_was_fitted_on(
+    tmp_path, capsys, identity, says
+):
+    repo = make_repo(tmp_path)
+    judge_cfg = {"url": "https://gw.example.internal", "key_env": "GW_KEY", "ceiling": "green"}
+    cfg = config.parse(cfg_raw(tmp_path, repo, judge={**judge_cfg, **identity}))
+    no = _Judge(0.0)
+    s = ContextService(cfg, env={}, store_factory=store_factory(), judge=no)
+    assert s.reindex()["ok"]
+    out = s.query(q("dashboard blank build"), tlp.Label.GREEN)[0]
+    if says is None:
+        assert s.judge_on and no.calls and out == [] and "judge_refused" not in s.ready()
+        return
+    # off: the index's own ranking, the judge never asked, and every answer says why
+    assert out and not no.calls and not s.judge_on and not s.judged_at(tlp.Label.GREEN)
+    for got in (s.ready()["judge_refused"], s.check()["judge"]["refused"]):
+        assert says in got and "Re-fit:" in got
+    assert s.check()["ok"] and says in capsys.readouterr().err
+    assert make_judge(cfg, {}) is None  # no key is needed for a judge that stays off
+    status, doc = _call(
+        Routes(s, {"CONTEXT_ADMIN_TOKEN": ADMIN}),
+        "/v1/query",
+        READER,
+        {"text": "dashboard", "allowed": ALL},
+    )
+    assert status == 200 and doc["judged"] is False and says in doc["judge_refused"]
+
+
+def test_a_malformed_fit_identity_is_a_config_error(tmp_path):
+    repo = make_repo(tmp_path)
+    base = {"url": "https://gw.example.internal", "key_env": "GW_KEY"}
+    for bad in ("q4_k_m", {"quant": "q4_k_m"}, {"model": 2}):
+        with pytest.raises(config.ConfigError, match=r"judge\.served"):
+            config.parse(cfg_raw(tmp_path, repo, judge={**base, "served": bad}))

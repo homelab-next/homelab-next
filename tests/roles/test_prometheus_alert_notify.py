@@ -1191,6 +1191,71 @@ def test_routes_and_events_see_a_held_alert_at_once(tmp_path, env, servers):
     assert len(intake.posts) == 1
 
 
+def held_route(**over):
+    return gpu_route(hold=True, match={"alertname_in": ["GpuLost", "GpuDriverError"]}, **over)
+
+
+def test_a_route_with_hold_posts_a_held_alert_only_after_its_time(tmp_path, env, servers):
+    hook, alerts = servers(), [started("GpuLost")]
+    metrics, notify = servers(alerts=alerts), servers()
+    holds = {"prometheus_alert_hold": [hold(3600, "GpuLost")]}
+    script = routed(tmp_path, metrics, notify, env, [held_route(hook=hook)], **holds)
+    assert run(script).returncode == 0
+    assert bodies(notify) == [] and on(notify, "gpu-critical") == []
+    assert len(hook.posts) == 1  # the webhook starts an agent: it is called at once
+    metrics.alerts = [started("GpuLost", age=3700)]
+    for _ in range(2):
+        assert run(script).returncode == 0
+    assert len(bodies(notify)) == 1 and len(on(notify, "gpu-critical")) == 1  # once each
+
+
+def test_a_held_alert_that_ends_in_time_posts_nothing_on_a_route_with_hold(tmp_path, env, servers):
+    metrics, notify = servers(alerts=[started("GpuLost")]), servers()
+    holds = {"prometheus_alert_hold": [hold(3600, "GpuLost")]}
+    script = routed(tmp_path, metrics, notify, env, [held_route()], **holds)
+    assert run(script).returncode == 0
+    metrics.alerts = []
+    assert run(script).returncode == 0
+    assert notify.posts == []
+
+
+def test_a_route_with_hold_posts_what_no_hold_matches_at_once_and_counts_the_rest(
+    tmp_path, env, servers
+):
+    metrics, notify = servers(alerts=[started("GpuLost"), started("GpuDriverError")]), servers()
+    holds = {"prometheus_alert_hold": [hold(3600, "GpuLost")]}
+    script = routed(tmp_path, metrics, notify, env, [held_route()], **holds)
+    assert run(script).returncode == 0
+    metrics.alerts = metrics.alerts[:1]
+    assert run(script).returncode == 0
+    first, cleared = (body for _, _, _, body in on(notify, "gpu-critical"))
+    assert "FIRING GpuDriverError" in first and "GpuLost" not in first
+    assert first.endswith("firing now: 1, new: 1, resolved: 0, held back: 1")
+    assert cleared.startswith(
+        "1 held alert(s) still firing, not posted yet.\nRESOLVED GpuDriverError"
+    )
+    assert cleared.endswith("firing now: 0, new: 0, resolved: 1, held back: 1")
+
+
+def test_an_alert_a_route_has_posted_is_not_taken_back_by_a_new_hold(tmp_path, env, servers):
+    metrics, notify = servers(alerts=[started("GpuLost")]), servers()
+    assert run(routed(tmp_path, metrics, notify, env, [held_route()])).returncode == 0
+    # the main post is not known to have gone out
+    (tmp_path / "state" / "alert-state.json").unlink()
+    holds = {"prometheus_alert_hold": [hold(3600, "GpuLost")]}
+    assert run(routed(tmp_path, metrics, notify, env, [held_route()], **holds)).returncode == 0
+    assert len(on(notify, "gpu-critical")) == 1  # no "cleared" for an alert that still fires
+
+
+def test_a_route_with_hold_posts_at_once_when_the_hold_state_is_in_doubt(tmp_path, env, servers):
+    metrics, notify = servers(alerts=[started("GpuLost")]), servers()
+    (tmp_path / "state").mkdir(exist_ok=True)
+    hold_state(tmp_path).write_text("not json")
+    holds = {"prometheus_alert_hold": [hold(3600, "GpuLost")]}
+    assert run(routed(tmp_path, metrics, notify, env, [held_route()], **holds)).returncode == 0
+    assert len(on(notify, "gpu-critical")) == 1
+
+
 def test_the_heartbeat_and_the_watchdog_are_never_held(tmp_path, env, servers):
     _, notify, script = held_env(
         tmp_path,

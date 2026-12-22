@@ -49,7 +49,8 @@ which run beside the compose project, and the disk is this module's own choice: 
   the module adds no ingestion path.
 * **Credentials** (`cap:secrets`, read by name, never printed): the administrator
   (`assemblyline_admin_login_ref`, used to create the first account on an empty datastore and by the
-  health sign-in), the datastore superuser, the filestore root and the service-API key. They are
+  health sign-in; with `assemblyline_admin_set_from_store: true` an apply also sets the existing
+  account to it, the value on stdin), the datastore superuser, the filestore root and the service-API key. They are
   written only to per-container env files (0600), never into the compose file or the configuration.
 * **Services.** `assemblyline_services` is a list of `{name, image}`; the default is a small static
   set that needs no external account (Extract, Characterize, PE, ELF, Oletools, PDFId, FrankenStrings,

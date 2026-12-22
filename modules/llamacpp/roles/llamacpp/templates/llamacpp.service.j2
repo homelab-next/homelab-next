@@ -9,6 +9,12 @@ Description=llama-server {{ llamacpp_logical_id }} ({{ llamacpp_served_model_nam
 Requires=docker.service
 After=docker.service network-online.target
 Wants=network-online.target
+{% if llamacpp_mode == 'decision' and llamacpp_decision_state_chars > 0 %}
+# A refused long state fails the same way every time: three starts and the unit stays failed, instead of
+# reading the weights and loading the card again every RestartSec.
+StartLimitIntervalSec={{ 3 * llamacpp_start_timeout_s | int }}
+StartLimitBurst=3
+{% endif %}
 
 [Service]
 Type=simple
@@ -20,6 +26,11 @@ ExecStart=/usr/bin/docker compose -f {{ llamacpp_dir }}/docker-compose.yml up --
 # The server's own start log is read once it is running: the start fails (and the unit stops) unless
 # every configured line appears and every occurrence matches (llamacpp_startup_log_checks).
 ExecStartPost={{ llamacpp_startcheck_bin }} --config {{ llamacpp_startcheck_config }}
+{% endif %}
+{% if llamacpp_mode == 'decision' and llamacpp_decision_state_chars > 0 %}
+# The longest state a caller sends is posted once the server is healthy: the start fails (and the unit
+# stops) unless it is answered (llamacpp_decision_state_chars).
+ExecStartPost={{ llamacpp_longcheck_bin }} --url http://{{ llamacpp_bind }}:{{ llamacpp_port | int }} --model {{ llamacpp_served_model_name }} --chars {{ llamacpp_decision_state_chars }} --ready-timeout {{ llamacpp_load_timeout | int }}
 {% endif %}
 ExecStop=/usr/bin/docker compose -f {{ llamacpp_dir }}/docker-compose.yml stop --timeout 30
 Restart=on-failure
