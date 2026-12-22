@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Refuse an events.json that is not this module's form before it is installed or exported: version 1,
+# the floors, the per-event records and the bookkeeping the script keeps (it refuses the same).
+# Input: intel_ingest_events_text (the file's text).
+- name: Parse the event records
+  ansible.builtin.set_fact:
+    intel_ingest_events_doc: "{{ intel_ingest_events_text | from_json }}"
+  no_log: true
+
+- name: The event records are this module's form
+  ansible.builtin.assert:
+    that:
+      - intel_ingest_events_doc is mapping
+      - intel_ingest_events_doc.keys() | sort == ['events', 'failed', 'first_pass_done', 'floors', 'last_finished', 'pending', 'version']
+      - intel_ingest_events_doc.version == 1
+      - intel_ingest_events_doc.floors is mapping
+      - intel_ingest_events_doc.events is mapping
+      - intel_ingest_events_doc.pending is mapping
+    fail_msg: "intel-ingest: events.json is not this module's form (version 1: floors, events, pending, failed)"
+  no_log: true

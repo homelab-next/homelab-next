@@ -107,9 +107,10 @@ def test_main_installs_the_job_with_no_secret_in_any_world_readable_file(first):
     assert "SuccessExitStatus=2" in service and "KillSignal=SIGTERM" in service
     assert "NoNewPrivileges=yes" in service and "CapabilityBoundingSet=\n" in service
     assert f"ReadWritePaths={tmp_path}/data/state" in service
+    assert "INGEST_REREAD_SECONDS=600" in env
     assert f"EnvironmentFile={logins}" in service
     publish = (
-        "ExecStopPost=+/usr/local/libexec/homelabnext/hnx-intel-ingest --publish-metrics "
+        "ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-intel-ingest --publish-metrics "
         f"{tmp_path}/textfile/hnx_intel_ingest.prom"
     )
     assert publish in service and (tmp_path / "textfile").is_dir()
@@ -145,6 +146,7 @@ def test_a_second_run_changes_nothing_and_a_seed_never_replaces_a_live_state(tmp
         {"md5": {"watermark_id": 1, "in_progress": {"page": 0, "newest_id": 3}}},
         {"md5": {"watermark_id": 1, "in_progress": "page 3"}},
         {"md5": {"watermark_id": 1, "in_progress": {"page": 2, "newest_id": -1}}},
+        {"md5": {"watermark_id": 1, "in_progress": None, "more": 1}},
     ],
 )
 def test_a_seed_that_is_not_this_modules_form_is_refused_and_installs_nothing(tmp_path, doc):
@@ -246,7 +248,7 @@ def test_health_passes_when_everything_is_there_and_the_timer_is_active(tmp_path
     assert ok.returncode == 0, ok.stdout + ok.stderr
 
 
-@pytest.mark.parametrize("what", ["timer", "script", "logins", "state"])
+@pytest.mark.parametrize("what", ["timer", "script", "logins", "state", "events"])
 def test_health_fails_on_an_inactive_timer_a_missing_file_and_a_bad_state(tmp_path, what):
     v = _installed(tmp_path, state_seed_file=str(_seed(tmp_path)))
     env = {**SECRETS, **_systemctl(tmp_path, active=what != "timer")}
@@ -256,6 +258,8 @@ def test_health_fails_on_an_inactive_timer_a_missing_file_and_a_bad_state(tmp_pa
         (tmp_path / "etc" / "credentials" / "login.env").unlink()
     if what == "state":
         (tmp_path / "data" / "state" / "state.json").write_text('{"not-a-type": 1}')
+    if what == "events":
+        (tmp_path / "data" / "state" / "events.json").write_text('{"version": 2}')
     bad = run_role(tmp_path, ROLE, "health", v, env=env)
     assert bad.returncode != 0
     assert "intel-ingest:" in bad.stdout + bad.stderr
@@ -295,6 +299,37 @@ def test_restore_replaces_the_state_and_refuses_a_bad_source(tmp_path):
         inside.returncode != 0
         and "outside the live state directory" in inside.stdout + inside.stderr
     )
+
+
+EVENTS = {
+    "version": 1, "floors": {"md5": 41}, "events": {}, "pending": {}, "failed": [],
+    "first_pass_done": False, "last_finished": None,
+}  # fmt: skip
+
+
+def test_the_event_records_are_exported_and_restored_and_an_old_export_removes_them(tmp_path):
+    v = _installed(tmp_path, state_seed_file=str(_seed(tmp_path)))
+    live = tmp_path / "data" / "state" / "events.json"
+    live.write_text(json.dumps(EVENTS))
+    r = run_role(tmp_path, ROLE, "export", v, env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    [out] = [p for p in (tmp_path / "data" / "export").iterdir() if not p.name.startswith(".")]
+    assert json.loads((out / "events.json").read_text()) == EVENTS
+    src = tmp_path / "src" / "x"
+    src.mkdir(parents=True)
+    newer = {**EVENTS, "floors": {"md5": 99}}
+    (src / "events.json").write_text(json.dumps(newer))  # a new install has no state.json
+    r = run_role(tmp_path, ROLE, "restore", {**v, P + "restore_source": str(src)}, env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert json.loads(live.read_text()) == newer
+    (src / "events.json").write_text('{"version": 1}')
+    bad = run_role(tmp_path, ROLE, "restore", {**v, P + "restore_source": str(src)}, env=SECRETS)
+    assert bad.returncode != 0 and json.loads(live.read_text()) == newer
+    (src / "events.json").unlink()
+    (src / "state.json").write_text(json.dumps(STATE))
+    r = run_role(tmp_path, ROLE, "restore", {**v, P + "restore_source": str(src)}, env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not live.exists()
 
 
 @pytest.mark.static

@@ -14,50 +14,58 @@ It is the old lab's `misp-cortex-ingest`, ported with its walk unchanged.
 | Config secrets | the dedicated platform key, the graph account's password, the lab CA (names in `module.yml`) |
 | Egress | none declared: both services are slots the module requires |
 
-## The walk (LL-504)
+## How it reads
 
-A type's first walk reads everything, oldest first. Every later walk reads newest first and stops at the
-watermark. Types are walked in this order: `ip-src`, `ip-dst`, `domain`, `hostname`, `url`, `email-src`,
-`email-dst`, `md5`, `sha1`, `sha256`. The platform orders its reply only by the `order` parameter, and
-the job checks each reply's order: a wrong one fails that type and leaves its state where it was.
+The job walks events, not pages of attributes: a search that is not narrowed to an event counts every
+row of the type first (50 to 200 s a page, measured 2026-12 on a 40 million attribute platform).
 
-Per attribute type, page by page (1000 rows), each page is written to the graph store in
-chained batches of 100 and then **checkpointed atomically** (`tmp` + rename) before the next page.
-The state is `{type: {watermark_id, in_progress: null | {page, newest_id, low_id}}}`: every attribute up
-to the watermark is taken; `in_progress` is where a stopped walk resumes. When a walk ends, the
-watermark becomes the highest id the first walk saw, or the highest id on the first page of a later
-walk, so rows that arrive during it are taken by the next one. Re-ingesting a value is a
-no-op in the graph (set semantics), so a crash between a write and its checkpoint only repeats a page.
+1. List every event (id, timestamp, attribute count, published: its signature), 5000 a page.
+2. Read each new or changed event, one request per type, with no `limit` and no `order`, and write
+   the rows that are due to the graph store in batches of 100. Due: in an event never read, ids above
+   the type's floor; in one read before, ids above the highest seen in it, or an attribute timestamp at
+   or past the event's recorded one (an attribute flagged later gets a new timestamp).
+3. Record the event (its signature as listed before the read, the highest id per type, the time). An
+   event is recorded only when all its types are written, so a stop or a failure repeats it.
+4. With nothing left, read again the events read longest ago, for up to `intel_ingest_reread_s`, in
+   case rows changed without the signature changing.
 
-Pages are offsets, so rows deleted on the platform can move unread rows into an earlier page. Before
-using a page after the first, the job reads the one row in front of it and steps back a page if the
-walk has not covered that row. (A deletion together with as many new rows, both between those two
-requests, would not be seen.) A row that only becomes actionable after the watermark passed its id is
-not picked up.
+Changed events and never-read ones are each taken newest first, and whichever has had less of the run
+goes next, so a big event that changes every day cannot starve the backlog. A failed event is counted,
+named in the journal and retried by the next run; five failures in a row end the run as failed.
+Writing a value twice is a no-op in the graph.
 
-The walk pages by offset, so a cold type is expensive (that is what the checkpoint and the cap are
-for, and why this state is worth keeping). **Do not start a cold walk of the big types on a
-guest that is also importing**: the platform's database is the shared bottleneck.
+Not seen: a row that changes without its event's signature and without a newer attribute timestamp or
+id; an event whose listed attribute count is 0 is recorded without being read. A feed that touches
+every attribute's timestamp each day makes its events be written again in full each day.
+
+## State
+
+`state/events.json` holds the floors and one record per event, rewritten at most every 5 s and at exit.
+The floors come once from the earlier page-walking job's `state.json` (`{type: {watermark_id,
+in_progress}}`): the watermark, or, for a first walk stopped part way, the highest id it had seen (that
+walk went in ascending id order). `state.json` is never written, so a rollback to the earlier script
+finds it unchanged. A state file the job does not understand fails the run; it never starts over
+(`--full-resync` is the explicit way).
 
 ## How long a run is
 
-- One run is bounded by time only: `intel_ingest_max_runtime_s` (default 7200 seconds). It is checked
-  before each page, so the page in hand finishes. Each page is up to 1000 rows, written in batches of
-  100 (both fixed in the script).
-- A stopped run keeps its place: the state is saved after every page, and the next run (the timer,
-  `intel_ingest_oncalendar`, daily) resumes there. A large backlog is taken over several runs.
-- For shorter or longer runs, a site sets `intel_ingest_max_runtime_s` (at least 60). For more runs a
-  day, it sets `intel_ingest_oncalendar`.
+- `intel_ingest_max_runtime_s` (default 7200 seconds) bounds a run. It is checked between events: the
+  event in hand is finished. A signal (SIGTERM) stops at the next batch of 100 and repeats that event.
+- The next run (the timer, `intel_ingest_oncalendar`, daily) carries on. The first pass over all
+  events takes several runs.
+- For shorter or longer runs a site sets `intel_ingest_max_runtime_s` (at least 60); for more runs a
+  day, `intel_ingest_oncalendar`. `intel_ingest_reread_s` (600; 0: none) is the idle re-read's share.
 
 ## Backlog metrics
 
-After each run the job writes gauges per `type` to `hnx_intel_ingest.prom` in
-`intel_ingest_textfile_dir` (empty: none): `hnx_intel_ingest_rows_last_run` (absent for a failed type),
-`_watermark_id`, `_newest_id` (asked of the platform before the walk), `_walk_unfinished`,
-`_walk_unfinished_since_timestamp_seconds` and `_behind_runs`. The guest's exporter serves them when the
-site sets `node_exporter_textfile_dir` to that directory. The two alerts are in
-[`modules/prometheus`](../prometheus/README.md). The counters are in `state/backlog.json`, which is not
-exported: after a restore they start again.
+After each run the job writes `hnx_intel_ingest.prom` in `intel_ingest_textfile_dir` (empty: none),
+each gauge prefixed `hnx_intel_ingest_`: `events_pending`, `oldest_pending_age_seconds`,
+`events_stale` (pending after more than two finished runs past the first full pass), `events_failed`,
+`rows_written_last_run`, `reread_rows_last_run`, `first_pass_done` and
+`last_finished_timestamp_seconds`. The guest's exporter serves them when the site sets
+`node_exporter_textfile_dir` to that directory. The alerts are in
+[`modules/prometheus`](../prometheus/README.md); a site running this module sets
+`prometheus_alert_intel_ingest_expected: true` there.
 
 ## TLS: ordinary verification, both services
 
@@ -84,26 +92,23 @@ reference) is the site's, ideally with only the permissions to add nodes and run
    host, so exactly one walker writes the graph. The old state then stops changing.
 2. Copy the old state file (read-only) to the new guest, for example
    `/var/lib/hnx-modules/<id>/import/state.json`, and set `intel_ingest_state_seed_file` to it.
-3. Install. The state is **checked** (this module's form: known types, integer watermarks, pages of 1
-   or more; empty or foreign shapes are refused) and installed **create-only**: a live state is never
-   replaced by the seed. `restore` (with `intel_ingest_restore_source`) is the explicit way to
-   replace it.
-4. Prerequisite for the seed to mean anything: the new platform's attribute **ids are the old
-   ones** (it was restored from the old database, ids preserved). Compare the counts and the highest
-   id per type before the first run; if the ids differ, do not seed (a watermark above the new ids
-   skips them): start cold, or re-derive the watermarks.
-5. Run once by hand (`systemctl start hnx-<id>.service`) and read: the journal says `resuming at
-   page N` for each in-progress type, the state's `in_progress.page` advances, new nodes appear.
+3. Install. The state is **checked** (known types, integer watermarks, pages of 1 or more; empty or
+   foreign shapes are refused) and installed **create-only**: a live state is never replaced by the
+   seed. `restore` (with `intel_ingest_restore_source`) is the explicit way to replace it.
+4. Prerequisite for the seed to mean anything: the new platform's attribute **ids are the old ones**.
+   If they differ, do not seed (a floor above the new ids skips them).
+5. Run once by hand (`systemctl start hnx-<id>.service`) and read: the journal says how many events
+   were never read and how many changed, and new nodes appear.
 
 ## Hooks
 
 | Hook | What it checks or does |
 |---|---|
 | `readiness` (the module's preflight) | systemd and python3, the inputs, and every secret in its form (a reference with no value is **named**) |
-| `main` | validates, writes the script, the CA bundle, the environment (no secret), the root-only logins file and the units; seeds the state create-only; arms the timer |
-| `health` | the script, the environment, the logins and the CA bundle exist, the timer is active, the live state is this module's form. Nothing is written and neither service is called |
-| `export` / `backup` | the state under `export/<stamp>/state.json`, built beside and renamed into place |
-| `restore` | checks the source, stops the timer, waits for a running job, **replaces** the state, arms the timer |
+| `main` | validates, writes the script, the CA bundle, the environment (no secret), the root-only logins file and the units; seeds `state.json` create-only; arms the timer |
+| `health` | the script, the environment, the logins and the CA bundle exist, the timer is active, the live state files are this module's form. Nothing is written and neither service is called |
+| `export` / `backup` | `events.json` and `state.json` (those there are) under `export/<stamp>/`, built beside and renamed into place |
+| `restore` | checks the source, stops the timer, waits for a running job, **replaces** the state (an export with no `events.json` removes the live one), arms the timer |
 | `upgrade` | no pinned artefact: validates and refuses a live state of another shape; the converge is the install |
 
 ## Notes

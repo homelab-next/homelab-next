@@ -98,7 +98,7 @@
   no_log: true
 
 # create-only: a live state is never replaced by a seed (restore is the explicit way to replace it)
-- name: Look for the walk's state
+- name: Look for the earlier job's state
   ansible.builtin.stat:
     path: "{{ intel_ingest_state_file }}"
   register: intel_ingest_state_stat
@@ -115,7 +115,7 @@
     intel_ingest_state_text: "{{ intel_ingest_seed.content | b64decode }}"
   when: intel_ingest_state_seed_file != '' and not intel_ingest_state_stat.stat.exists
 
-- name: Install the seed as the walk's state
+- name: Install the seed as the earlier job's state
   ansible.builtin.copy:
     content: "{{ intel_ingest_seed.content | b64decode | trim }}\n"
     dest: "{{ intel_ingest_state_file }}"

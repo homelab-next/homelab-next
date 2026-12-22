@@ -3,73 +3,42 @@
 # hnx-script:
 #   id: intel-ingest
 #   kind: job
-#   purpose: Pull the threat-intel platform's actionable indicators per type and write them as graph nodes, resuming from an atomically saved per-page checkpoint.
+#   purpose: Read the threat-intel platform's new and changed events and write their actionable indicators as graph nodes, keeping one record per event.
 #   owner: operator
 #   trigger: [timer:intel_ingest/intel-ingest, role:intel_ingest]
-#   inputs: the platform's attribute search and the graph store's query API over HTTPS (credentials and URLs from the environment), the state file
-#   outputs: graph nodes, the state file, per-type backlog metrics (textfile), and journal lines
+#   inputs: the platform's event index and attribute search and the graph store's query API over HTTPS (credentials and URLs from the environment), the state files
+#   outputs: graph nodes, events.json, backlog metrics (textfile), and journal lines
 #   installs_to: /usr/local/libexec/homelabnext/hnx-intel-ingest
 #   exit:
-#     "0": walked every type to the end
-#     "1": a type failed (its checkpoint is saved; the next run resumes)
+#     "0": nothing is left to read (single failed events are counted in the metrics and retried)
+#     "1": the run failed (event list, state not understood, or 5 events in a row)
 #     "2": paused at the wall-clock cap or on a signal (progress, not failure)
-"""Pulls actionable MISP indicators (attributes with to_ids=1) and ingests
-them into Synapse Cortex (the graph store of the module's site) as real Storm graph nodes, tagged #rep.misp -- the first leg
-of making Cortex an actual CTI system of record instead of an empty graph.
-A second leg (Wazuh alerts, via Trino/Iceberg) is tracked separately -- see
-generate_topology.py's DATAFLOWS.
+"""Pulls actionable MISP indicators (attributes with to_ids=1) and writes them into Synapse Cortex
+(the graph store of the module's site) as Storm graph nodes tagged #rep.misp.
 
-Run by the intel-ingest module's daily timer (modules/intel-ingest). Incremental via a per-type
-"highest attribute id already ingested" state file (STATE_FILE) -- NOT a
-`last:Xh` time-window filter. Confirmed live (2026-07-18) that several
-feeds (fixed_event + delta_merge:false, e.g. Blocklist.de/URLhaus/
-firehol_level1) re-touch every one of their attributes' `timestamp` on
-MISP's own daily feed refetch even when the value hasn't changed at all --
-a `last`-based filter would therefore re-match the ENTIRE historical feed
-set every single day forever (confirmed: unpaginated single-type pulls for
-"url"/"md5"/"sha256" alone returned 100-300MB each and OOM-killed this
-script before pagination was added; even paginated, a `last`-based version
-of this script took ~40+ minutes on its very first run and would keep
-paying that cost daily). MISP's attribute `id` is a genuine immutable
-auto-increment primary key, so instead: a type's first walk reads all of it in
-`id asc` order, and every later walk reads `id desc` and stops as soon as an id
-<= the watermark is hit -- only new attribute rows are fetched on later runs.
-restSearch takes its order from the `order` parameter only (it ignores `sort` and
-`direction`, and without `order` answers oldest first), so each reply's order is
-checked and a wrong one fails the type.
+The job walks events, not pages of attributes.  Each run lists every event (id, timestamp,
+attribute_count, published: the signature), reads each new or changed event once per type with
+restSearch ``eventid`` (no ``limit``, no ``order``: the platform then pages by id itself), writes the
+rows that are new or changed, and only then records the event.  A search not narrowed to an event
+counts every row of the type first (50 to 200 s a page, measured 2026-12), which is why there is no
+type-wide search here; nor are there offsets, so a deletion cannot move an unread row out of sight.
 
-RESUMABILITY + CPU CAP + WATERMARK (LL-504, 2026-10-15). The id-desc +
-hit_known_territory shape above is correct for warm steady-state (next-day
-runs do one page per type and stop). It is NOT cheap when state.json has
-no entry for a type -- a cold walk pages through the entire table,
-and MISP's restSearch translates `page=N, limit=1000` to a MariaDB
-`LIMIT 1000 OFFSET N*1000`, which rescans N*1000 rows per page. For the
-'domain' type (315k rows) that regresses to O(N^2) scan work and pins the
-MISP MariaDB container at 100% of a core for hours. The fix is three-layer
-and all three are needed:
-  (1) Minimal-payload restSearch body: MISP_LEAN_PARAMS below drops the
-      AttributeTag + Event JOIN and other per-row context nested fetches
-      wherever restSearch lets us, so each returned page costs the DB less.
-  (2) Per-page intra-type checkpoint + atomic state write. A SIGTERM, DB
-      restart, or deadline mid-walk now saves `in_progress.page` /
-      `in_progress.newest_id` after each page's successful Cortex ingest,
-      and the next invocation resumes at the saved page instead of
-      re-paging from 1.
-  (3) A per-run wall-clock cap (INGEST_MAX_RUNTIME_SECONDS, default 7200)
-      so a pathological run pauses cleanly at deadline and the next
-      schedule continues -- a runaway can never pin the DB indefinitely.
-Plus a hard CPU cgroup cap on misp-docker-db-1 itself in the
-misp_core role (cpus=2, cpu_shares=512) so this script's worst case still
-cannot starve the fleet. LL-504 records the three-layer control.
+Which rows of an event are written:
+  * never read: id above the type's floor (what the earlier, page-walking job had already written);
+  * read before: id above the highest id of the type seen in that event, or attribute timestamp at or
+    past the event's recorded timestamp (a row flagged later gets a new one).  An unchanged event
+    read again writes only timestamps past it.
+Writing a node twice is a no-op in the graph, so repeating work is safe.
 
-Talks to both MISP's REST API and Cortex's Storm HTTP API via stdlib only
-(urllib) -- no pymisp/requests, matching this repo's other scheduled
-scripts (see roles/vuln_core/files/export_openvas_findings.py), which is
-also where the STATE_FILE pattern itself is borrowed from.
+State: ``events.json`` beside the old ``state.json``.  The old file is read once, for the floors, and
+never written, so a rollback to the earlier script finds it as it left it.
+
+Stdlib only (urllib), like this repository's other scheduled scripts.
 """
 
+from __future__ import annotations
+
 import argparse
-import itertools
 import json
 import os
 import signal
@@ -79,14 +48,14 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
 # MISP attribute type -> Synapse node form. Anything not in this map is
 # skipped -- deliberately conservative, only types with an obvious 1:1
-# Synapse core-model form.  The order is the order of the walk: the small and short-lived types
-# first, so a run that stops at its time cap has not left them waiting behind the big hash types.
+# Synapse core-model form.  Each is asked for in its own request, per event.
 TYPE_MAP = {
     "ip-src": "inet:ipv4",
     "ip-dst": "inet:ipv4",
@@ -103,7 +72,11 @@ TYPE_MAP = {
 STATE_FILE = Path(
     os.environ.get("INGEST_STATE_FILE", "/var/lib/hnx-modules/intel-ingest/state/state.json")
 )
-PAGE_SIZE = 1000  # bounds how much verbose per-attribute JSON (nested Event/Tag/Object data) is ever held in memory at once
+EVENTS_VERSION = 1
+LIST_PAGE = 5000  # events per index page
+SAVE_EVERY_S = 5  # events.json is rewritten after an event, but not more often than this
+FAILED_IN_A_ROW = 5  # this many events failing one after another ends the run
+DEFAULT_REREAD_S = 600  # the safety net's share of an idle run
 
 # Chained `[...]` edit statements per Storm ingest call. Confirmed live
 # (2026-07-18) Cortex's own "Maximum Storm pipeline depth exceeded" ceiling
@@ -113,8 +86,8 @@ PAGE_SIZE = 1000  # bounds how much verbose per-attribute JSON (nested Event/Tag
 # per-call 180s HardTimeout under contention with Cortex's own background
 # work, even though the same query ran in ~5-28s standalone. 100 both widens
 # the margin below the recursion ceiling and divides each page's Cortex wait
-# into shorter checkpointable chunks, so a slow Cortex pauses the walk at a
-# page-boundary within one HardTimeout window.
+# into shorter chunks, so a signal takes effect at a
+# batch boundary within one HardTimeout window.
 BATCH_SIZE = 100
 
 # Retry policy for the HTTP calls below. 5xx and connection/timeout errors
@@ -125,19 +98,12 @@ BATCH_SIZE = 100
 MAX_RETRIES = 3
 RETRY_BACKOFF_BASE_S = 10
 
-# Per-run wall-clock cap. Checked between pages and between types; the
-# current page is always allowed to finish so the resume checkpoint lines
-# up with a real page boundary. 2h matches the OnCalendar=*:0/N granularity
-# the timer could land on -- a run that cannot finish in 2h is a resync in
-# progress, not a steady-state tick, and should pause for the next schedule
-# rather than keep the DB pinned.
+# Per-run wall-clock cap, checked between events: the event in hand is finished.  A run that
+# reaches it pauses and the next one carries on.
 DEFAULT_MAX_RUNTIME_S = 7200
 
 # MISP restSearch body knobs that drop joins and extra per-row context
-# fetches whenever MISP lets us. Each one measurably reduces the "Sending
-# data" wait per page (confirmed live on 2026-10-15 against the live MISP:
-# the 'domain' page time with these flags set drops from ~34s to <5s). We
-# only need (type, value, id) -- no Event info, no AttributeTag, no
+# fetches whenever MISP lets us. We only need (id, event_id, timestamp, value) -- no Event info, no AttributeTag, no
 # correlations, no decay scoring, no sightings, no analyst metadata, no
 # attachments. Set every known switch explicitly so a future MISP default
 # flip (any of these turning ON upstream) does not silently re-break this.
@@ -214,7 +180,7 @@ def hard_timeout(seconds: int, what: str):
 
 # ---------------------------------------------------------------------------
 # Graceful-exit + deadline tracking. SIGTERM/SIGINT request shutdown; the
-# main loop checks `shutdown_requested()` between pages and types and bails
+# main loop checks `shutdown_requested()` between events and bails
 # cleanly with state saved. This replaces the previous behaviour where a
 # `systemctl stop` or a DB-restart-driven kill dropped the whole run.
 # ---------------------------------------------------------------------------
@@ -233,47 +199,108 @@ def shutdown_requested() -> bool:
 
 
 # ---------------------------------------------------------------------------
-# State I/O. The schema is nested per-type to carry the in-progress cursor;
-# a legacy flat `{"<type>": <int watermark>}` state file (written by the
-# pre-LL-504 script) is migrated transparently in `_normalise_state`.
-# Writes are atomic (tmp + rename) so a kill mid-write cannot corrupt the
-# file -- the state is now written O(pages) times per run, not O(types),
-# so the previous `write_text` approach was no longer safe.
+# State.  events.json: {"version": 1, "floors": {type: id}, "events": {event id: {"sig": [timestamp,
+# attribute_count, published], "max": {type: id}, "read": epoch}}, "pending": {event id: {"since":
+# epoch, "runs": n}}, "failed": [event id], "first_pass_done": bool, "last_finished": epoch or null}.
+# A file this script does not understand is refused and left alone, never replaced by a cold start.
 # ---------------------------------------------------------------------------
-def load_state() -> dict:
-    if not STATE_FILE.exists():
-        return {}
+class StateError(RuntimeError):
+    pass
+
+
+def _whole(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def floors_from_old(doc) -> dict[str, int]:
+    """Per type, the id up to which the page-walking job had written everything, from its
+    ``{type: watermark}`` or ``{type: {watermark_id, in_progress: null | {page, newest_id}}}``.
+    A first walk stopped part way (watermark 0) read in ascending id order, so everything up to the
+    highest id it had seen is written."""
+    refusal = "state.json is not the earlier job's state; refusing to start over"
+    if not isinstance(doc, dict) or not doc or set(doc) - set(TYPE_MAP):
+        raise StateError(refusal)
+    floors = {}
+    for misp_type, entry in doc.items():
+        if _whole(entry):
+            floors[misp_type] = entry
+            continue
+        if not isinstance(entry, dict) or set(entry) - {"watermark_id", "in_progress"}:
+            raise StateError(refusal)
+        mark, walk = entry.get("watermark_id"), entry.get("in_progress")
+        if not _whole(mark) or not (
+            walk is None
+            or (isinstance(walk, dict) and _whole(walk.get("page")) and _whole(walk.get("newest_id")))
+        ):
+            raise StateError(refusal)
+        floors[misp_type] = mark or (walk["newest_id"] if walk and walk["page"] > 1 else 0)
+    return floors
+
+
+def _fresh(floors: dict) -> dict:
+    return {
+        "version": EVENTS_VERSION,
+        "floors": floors,
+        "events": {},
+        "pending": {},
+        "failed": [],
+        "first_pass_done": False,
+        "last_finished": None,
+    }
+
+
+def _understood(doc) -> bool:
+    if not isinstance(doc, dict) or set(doc) != set(_fresh({})):
+        return False
+    if doc["version"] != EVENTS_VERSION or not isinstance(doc["failed"], list):
+        return False
+    if not all(isinstance(doc[k], dict) for k in ("floors", "events", "pending")):
+        return False
+    return all(_whole(v) for v in doc["floors"].values()) and all(
+        isinstance(r, dict)
+        and isinstance(r.get("sig"), list)
+        and len(r["sig"]) == 3
+        and isinstance(r.get("max"), dict)
+        and "read" in r
+        for r in doc["events"].values()
+    )
+
+
+def events_file() -> Path:
+    return STATE_FILE.with_name("events.json")
+
+
+def write_atomic(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
+
+
+def load_events(full_resync: bool = False) -> dict:
+    if full_resync:
+        return _fresh({})
+    path = events_file()
     try:
-        return json.loads(STATE_FILE.read_text())
-    except json.JSONDecodeError:
-        corrupt = STATE_FILE.with_suffix(".json.corrupt")
-        STATE_FILE.rename(corrupt)
-        print(f"[!] state file was corrupt, moved to {corrupt}; starting fresh", file=sys.stderr)
-        return {}
+        if path.exists():
+            doc = json.loads(path.read_text())
+            if not _understood(doc):
+                raise StateError("events.json is not a form this script understands")
+            return doc
+        if STATE_FILE.exists():
+            return _fresh(floors_from_old(json.loads(STATE_FILE.read_text())))
+    except ValueError:
+        raise StateError(f"a state file under {path.parent} is not JSON; refusing to start over") from None
+    return _fresh({})
 
 
-def save_state(state: dict) -> None:
-    tmp = STATE_FILE.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(state, indent=2, sort_keys=True))
-    tmp.replace(STATE_FILE)
+class Saver:
+    def __init__(self, doc: dict):
+        self.doc, self.at = doc, None
 
-
-def _normalise_state(state: dict) -> dict:
-    """Accept both legacy (`{type: int}`) and new (`{type: {watermark_id, in_progress}}`) shapes
-    and return the new shape. Pure function, no I/O, so main() and the tests share it."""
-    out: dict = {}
-    for t, v in state.items():
-        if isinstance(v, int):
-            out[t] = {"watermark_id": v, "in_progress": None}
-        elif isinstance(v, dict):
-            out[t] = {
-                "watermark_id": int(v.get("watermark_id") or 0),
-                "in_progress": v.get("in_progress") or None,
-            }
-        else:
-            # Unknown shape -- drop rather than crash; worst case is a cold walk for this type.
-            out[t] = {"watermark_id": 0, "in_progress": None}
-    return out
+    def save(self, *, force: bool = False) -> None:
+        if force or self.at is None or time.monotonic() - self.at >= SAVE_EVERY_S:
+            write_atomic(events_file(), json.dumps(self.doc, separators=(",", ":")))
+            self.at = time.monotonic()
 
 
 # ---------------------------------------------------------------------------
@@ -310,7 +337,7 @@ def _request_with_retry(fn, *, what: str):
     raise last_err if last_err else RuntimeError(f"{what}: retry loop ended abnormally")
 
 
-def http_json(url: str, headers: dict, body: dict) -> dict:
+def http_json(url: str, headers: dict, body: dict, object_hook=None):
     def _one():
         req = urllib.request.Request(
             url,
@@ -323,7 +350,8 @@ def http_json(url: str, headers: dict, body: dict) -> dict:
                 hard_timeout(180, f"POST {url}"),
                 urllib.request.urlopen(req, context=_pinned_ctx_for(url), timeout=120) as resp,
             ):
-                return json.loads(resp.read())
+                # decoded first, so the bytes are freed before the objects are built
+                return json.loads(resp.read().decode(), object_hook=object_hook)
         except urllib.error.HTTPError as e:
             # 5xx is retryable; 4xx is a hard error -- surface the body for diagnosis then stop.
             if 500 <= e.code < 600:
@@ -337,46 +365,57 @@ def http_json(url: str, headers: dict, body: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Fetch + Cortex ingest.
 # ---------------------------------------------------------------------------
-def fetch_page(
-    misp_url: str,
-    authkey: str,
-    misp_type: str,
-    page: int,
-    *,
-    descending: bool,
-    limit: int | None = None,
-) -> list:
-    """Fetch ONE page of ONE type with the lean body, in attribute id order. Returns the raw
-    Attribute list (empty when the page is past the end), and raises when its ids are not
-    strictly in the order asked for. restSearch per-type (not list of types) because
-    MISP's own controller 500s whenever `url` + any hash type share one `type` filter
-    array (confirmed live) -- isolated per type is the sidestep."""
-    headers = {
-        "Authorization": authkey,
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-    }
+def _headers(authkey: str) -> dict:
+    return {"Authorization": authkey, "Accept": "application/json", "Content-Type": "application/json"}
+
+
+def list_events(misp_url: str, authkey: str) -> dict[str, list]:
+    """Every event the key may see: id -> [timestamp, attribute_count, published].  Pages are asked
+    for until an EMPTY one: the platform drops protected events after cutting a page, so a short
+    page need not be the last.  A page that brings nothing new means ``page`` was not applied."""
+    events: dict[str, list] = {}
+    page = 1
+    while True:
+        rows = http_json(
+            f"{misp_url}/events/index",
+            _headers(authkey),
+            {"limit": LIST_PAGE, "page": page, "sort": "id", "direction": "asc"},
+        )
+        if not isinstance(rows, list):
+            raise RuntimeError("the event index did not answer with a list")
+        if not rows:
+            return events
+        before = len(events)
+        for e in rows:
+            events[str(int(e["id"]))] = [
+                int(e["timestamp"]),
+                int(e["attribute_count"]),
+                e["published"] in (True, 1, "1"),
+            ]
+        if len(events) == before:
+            raise RuntimeError(f"page {page} of the event index repeats events already listed")
+        page += 1
+
+
+def _slim(obj: dict):
+    """Keep four fields of an attribute as it is parsed: an event can hold 200,000 of them."""
+    if "value" in obj and "event_id" in obj and "id" in obj:
+        return (int(obj["id"]), int(obj["timestamp"]), str(obj["event_id"]), obj["value"])
+    return obj
+
+
+def fetch_event(misp_url: str, authkey: str, event_id: str, misp_type: str) -> list:
+    """The actionable attributes of ONE type of ONE event, as (id, timestamp, event id, value).
+    One type a request: the platform 500s when ``url`` and a hash type share a filter.  No
+    ``limit`` and no ``order``: the platform then pages through the event by id itself."""
     body = dict(MISP_LEAN_PARAMS)
-    body.update(
-        {
-            "returnFormat": "json",
-            "to_ids": 1,
-            "type": misp_type,
-            "limit": limit or PAGE_SIZE,
-            "page": page,
-            # `order` is the only ordering restSearch applies; `sort`/`direction` are ignored
-            "order": f"Attribute.id {'desc' if descending else 'asc'}",
-        }
+    body.update({"returnFormat": "json", "to_ids": 1, "type": misp_type, "eventid": event_id})
+    data = http_json(
+        f"{misp_url}/attributes/restSearch", _headers(authkey), body, object_hook=_slim
     )
-    data = http_json(f"{misp_url}/attributes/restSearch", headers, body)
-    rows = data.get("response", {}).get("Attribute", [])
-    ids = [int(r["id"]) for r in rows]
-    for before, after in itertools.pairwise(ids):
-        if before == after or (before < after) == descending:
-            raise RuntimeError(
-                f"{misp_type}: asked for {body['order']}, but page {page} has id {before} "
-                f"followed by id {after}"
-            )
+    rows = data["response"]["Attribute"]  # no list is a failed read, never an empty event
+    if any(not isinstance(r, tuple) or r[2] != event_id for r in rows):
+        raise RuntimeError(f"asked for event {event_id}, got rows that are not its attributes")
     return rows
 
 
@@ -414,8 +453,8 @@ def attribute_to_form(misp_type: str, value: str) -> str | None:
 def _shape_ok(form: str, value: str) -> bool:
     """Whether a feed value can be a node of ``form`` at all.  Values come from public feeds (the
     lab treats them as untrusted) and ONE the graph store rejects, or a NUL that fails the parse,
-    would abort the whole chained batch and, as the walk's checkpoint is never reached, every later
-    run would fetch the same page and fail at the same value."""
+    would abort the whole chained batch and, as the event is then never recorded, every later run
+    would fail at the same value."""
     if not value or any((ord(c) < 32 and c not in "\t") or c == "\x7f" for c in value):
         return False
     if form == "inet:url":
@@ -430,11 +469,6 @@ def attribute_to_storm_line(misp_type: str, value: str) -> str | None:
     if form is None or not _shape_ok(form, value):
         return None
     return f"[{form}={storm_quote(value)} +#rep.misp]"
-
-
-# Kept for test backward compatibility.
-def ipv4_or_ipv6(value: str) -> str:
-    return "inet:ipv6" if ":" in value else "inet:ipv4"
 
 
 def chunked(items: list, size: int):
@@ -500,248 +534,218 @@ def cortex_storm_ingest(cortex_url: str, user: str, password: str, query: str) -
 
 
 # ---------------------------------------------------------------------------
-# Per-type walk with intra-type checkpointing. Returns (ingested_count, complete)
-# where `complete` is False iff we bailed early (deadline or signal).
+# One event.
 # ---------------------------------------------------------------------------
-def walk_type(
-    misp_url: str,
-    misp_authkey: str,
-    misp_type: str,
-    cortex_url: str,
-    cortex_user: str,
-    cortex_password: str,
-    state: dict,
-    *,
-    fetch_page_fn=fetch_page,
-    cortex_ingest_fn=cortex_storm_ingest,
-    save_state_fn=save_state,
-) -> tuple[int, bool]:
-    """Walk one type, ingesting each page to Cortex immediately and checkpointing after each
-    successful page ingest. On restart, resume from the saved in_progress page. A type's first
-    walk (watermark 0) goes oldest first over all of it; later walks go newest first down to the
-    watermark. The watermark advances only when a walk ends, to `newest_id`: the highest id the
-    first walk saw, or the highest id on a later walk's FIRST page (rows that arrive during that
-    walk are above it and are taken by the next one).
+class Stopped(Exception):
+    """A signal arrived part way through an event: it is not recorded and is read again."""
 
-    Pages are offsets, so a row deleted from the part already read moves unread rows back into
-    an earlier page. Before a page after the first is used, the one row in front of it is read:
-    if the walk has not covered that row's id, the walk steps back a page.
 
-    The injected `fetch_page_fn` / `cortex_ingest_fn` / `save_state_fn` arguments are the
-    seam the tests substitute to drive this against a fake MISP + a fake Cortex + an
-    in-memory state dict, without touching the network or the real STATE_FILE path.
-    """
-    entry = state.get(misp_type) or {"watermark_id": 0, "in_progress": None}
-    watermark_id = int(entry.get("watermark_id") or 0)
-    in_progress = entry.get("in_progress") or {}
-    page = int(in_progress.get("page") or 1)
-    newest_id_seen = int(in_progress.get("newest_id") or watermark_id)
-    descending = watermark_id > 0
-    # The lowest id a newest-first walk has read (None: no page yet).  An oldest-first walk needs
-    # no second number: what it has read ends at newest_id.
-    low_id = in_progress.get("low_id")
-    if descending and low_id is None:
-        page = 1  # nothing to check a saved page against: read the walk again from its start
-    total_this_type = 0
+def _check_signal() -> None:
+    if _exit_requested:
+        raise Stopped
 
-    def checkpoint(next_page: int) -> None:
-        cursor = {"page": next_page, "newest_id": newest_id_seen}
-        if low_id is not None:
-            cursor["low_id"] = low_id
-        state[misp_type] = {"watermark_id": watermark_id, "in_progress": cursor}
-        save_state_fn(state)
 
-    if page > 1:
+def write_values(misp_type: str, values: list, graph: tuple, label: str) -> int:
+    """Write the values as nodes in batches; returns how many were sent."""
+    written = 0
+    for batch in chunked(values, BATCH_SIZE):
+        _check_signal()
+        lines = [attribute_to_storm_line(misp_type, v) for v in batch]
+        lines = [ln for ln in lines if ln is not None]
+        if not lines:
+            continue
+        try:
+            cortex_storm_ingest(*graph, "\n".join(lines))
+        except RuntimeError as exc:
+            if "storm ingest failed" not in str(exc):
+                raise
+            # a value the store refuses fails its whole batch; land the rest one by one
+            for ln in lines:
+                try:
+                    cortex_storm_ingest(*graph, ln)
+                except RuntimeError as one:
+                    if "storm ingest failed" not in str(one):
+                        raise
+                    print(f"[!] {label}: one value refused, skipped: {one}", file=sys.stderr)
+        written += len(lines)
+    return written
+
+
+def read_event(
+    platform: tuple, graph: tuple, event_id: str, sig: list, record: dict | None, floors: dict
+) -> tuple[dict, int]:
+    """Read every type of one event and write what is due.  Returns the event's new record and
+    the number of rows written.  ``sig`` was listed before the rows are read, so a change made
+    during the read shows as a new signature next run."""
+    seen = dict(record["max"]) if record else {}
+    since = record["sig"][0] if record else 0
+    if record and record["sig"] == sig:
+        since += 1  # unchanged: only what is newer than the event itself
+    written = 0
+    for misp_type in TYPE_MAP:
+        _check_signal()
+        if not sig[1]:
+            break  # the index says the event holds no attribute
+        rows = fetch_event(*platform, event_id, misp_type)
+        if not rows:
+            continue
+        mark = seen.get(misp_type, 0) if record else floors.get(misp_type, 0)
+        due = [v for i, ts, _e, v in rows if v and (i > mark or (record and ts >= since))]
+        written += write_values(misp_type, due, graph, f"event {event_id} {misp_type}")
+        seen[misp_type] = max(seen.get(misp_type, 0), max(r[0] for r in rows))
+        del rows, due
+    return {"sig": sig, "max": seen, "read": int(time.time())}, written
+
+
+# ---------------------------------------------------------------------------
+# One run.
+# ---------------------------------------------------------------------------
+def needs_read(doc: dict, event_id: str, sig: list, failed: set) -> bool:
+    record = doc["events"].get(event_id)
+    return record is None or record["sig"] != sig or event_id in failed
+
+
+class Run:
+    def __init__(self, platform: tuple, graph: tuple, doc: dict, events: dict):
+        self.platform, self.graph, self.doc, self.events = platform, graph, doc, events
+        self.saver = Saver(doc)
+        self.failed = set(doc["failed"]) & set(events)
+        self.failed_now = 0
+        self.in_a_row = 0
+        self.written = 0
+        self.reread_found = 0
+        self.done: set[str] = set()  # read in this run
+
+    def one(self, event_id: str) -> int:
+        """Read one event; a failure is counted and leaves its record as it was."""
+        try:
+            record, n = read_event(
+                self.platform,
+                self.graph,
+                event_id,
+                self.events[event_id],
+                self.doc["events"].get(event_id),
+                self.doc["floors"],
+            )
+        except Stopped:
+            raise
+        except Exception as e:
+            print(f"[!] event {event_id}: {e}", file=sys.stderr)
+            self.failed.add(event_id)
+            self.failed_now += 1
+            self.in_a_row += 1
+            return 0
+        finally:
+            self.doc["failed"] = sorted(self.failed)
+        self.failed.discard(event_id)
+        self.done.add(event_id)
+        self.doc["failed"] = sorted(self.failed)
+        self.doc["events"][event_id] = record
+        self.in_a_row = 0
+        self.written += n
+        self.saver.save()
+        return n
+
+    def stop(self) -> bool:
+        return shutdown_requested() or self.in_a_row >= FAILED_IN_A_ROW
+
+    def backlog(self) -> None:
+        """Changed events and never-read ones, each newest first (events that failed last time at
+        the back).  Whichever of the two has had less of this run's time goes next, so a big event
+        that changes every day cannot starve the events still waiting for their first read."""
+        todo = [e for e, sig in self.events.items() if needs_read(self.doc, e, sig, self.failed)]
+        todo.sort(key=lambda e: (e in self.failed, -self.events[e][0], -int(e)))
+        queues = {
+            "changed": deque(e for e in todo if e in self.doc["events"]),
+            "new": deque(e for e in todo if e not in self.doc["events"]),
+        }
+        spent = dict.fromkeys(queues, 0.0)
         print(
-            f"[+] {misp_type}: resuming at page {page} (watermark={watermark_id}, "
-            f"in_progress.newest_id={newest_id_seen})",
+            f"[+] {len(self.events)} events: {len(queues['new'])} never read, "
+            f"{len(queues['changed'])} changed",
             file=sys.stderr,
         )
+        while any(queues.values()) and not self.stop():
+            name = min((q for q in queues if queues[q]), key=spent.__getitem__)
+            start = time.monotonic()
+            self.one(queues[name].popleft())
+            spent[name] += time.monotonic() - start
 
-    while True:
-        if shutdown_requested():
-            checkpoint(page)
-            why = "deadline" if (_deadline_t and time.monotonic() >= _deadline_t) else "signal"
-            print(
-                f"[!] {misp_type}: paused on page {page} due to {why}; state saved for resume",
-                file=sys.stderr,
-            )
-            return total_this_type, False
-
-        batch = fetch_page_fn(misp_url, misp_authkey, misp_type, page, descending=descending)
-        if page > 1:
-            # read after the page, so a deletion between the two reads is seen as well
-            front = fetch_page_fn(
-                misp_url,
-                misp_authkey,
-                misp_type,
-                (page - 1) * PAGE_SIZE,
-                descending=descending,
-                limit=1,
-            )
-            front_id = int(front[0]["id"]) if front else None
-            if front_id is None or (front_id < low_id if descending else front_id > newest_id_seen):
-                print(
-                    f"[.] {misp_type}: rows left the part already read; back to page {page - 1}",
-                    file=sys.stderr,
-                )
-                page -= 1
-                checkpoint(page)
-                continue
-        if not batch:
-            break
-        if descending and low_id is None:
-            newest_id_seen = max(watermark_id, int(batch[0]["id"]))
-
-        pairs: list[tuple[str, str]] = []
-        hit_known_territory = False
-        for attr in batch:
-            attr_id = int(attr["id"])
-            if attr_id <= watermark_id:
-                hit_known_territory = True
+    def reread(self, seconds: int) -> None:
+        """The safety net: with nothing left, read again the events read longest ago, in case rows
+        changed without the signature changing."""
+        until = time.monotonic() + seconds
+        records = self.doc["events"]
+        older = (
+            e
+            for e, sig in self.events.items()
+            if sig[1] and e in records and e not in self.done and e not in self.failed
+        )
+        for event_id in sorted(older, key=lambda e: records[e]["read"]):
+            if time.monotonic() >= until or self.stop():
                 break
-            if attr.get("value"):
-                pairs.append((misp_type, attr["value"]))
-            if not descending:
-                newest_id_seen = max(newest_id_seen, attr_id)
+            self.reread_found += self.one(event_id)
 
-        if pairs:
-            batches = list(chunked(pairs, BATCH_SIZE))
-            n_batches = len(batches)
-            for i, b in enumerate(batches, 1):
-                lines = [attribute_to_storm_line(t, v) for t, v in b]
-                lines = [ln for ln in lines if ln is not None]
-                if not lines:
-                    continue
-                query = "\n".join(lines)
-                try:
-                    cortex_ingest_fn(cortex_url, cortex_user, cortex_password, query)
-                except RuntimeError as exc:
-                    if "storm ingest failed" not in str(exc):
-                        raise
-                    # a value the store refuses fails its whole batch; land the rest one by one and
-                    # skip only the refused value, so the page still checkpoints
-                    for ln in lines:
-                        try:
-                            cortex_ingest_fn(cortex_url, cortex_user, cortex_password, ln)
-                        except RuntimeError as one:
-                            if "storm ingest failed" not in str(one):
-                                raise
-                            print(
-                                f"[!] {misp_type}: one value refused, skipped: {one}",
-                                file=sys.stderr,
-                            )
-                print(
-                    f"[.] {misp_type}: page {page}, batch {i}/{n_batches} ingested ({len(lines)}/{len(b)} rows this batch, {len(pairs)} total this page)",
-                    file=sys.stderr,
-                )
-            total_this_type += len(pairs)
-
-        # Intra-type checkpoint: next invocation resumes at page+1 if we die here.
-        if descending:
-            lowest = int(batch[-1]["id"])
-            low_id = lowest if low_id is None else min(low_id, lowest)
-        checkpoint(page + 1)
-
-        if hit_known_territory or len(batch) < PAGE_SIZE:
-            break
-        page += 1
-
-    # Walk complete for this type: advance watermark, clear in_progress.
-    state[misp_type] = {
-        "watermark_id": max(watermark_id, newest_id_seen),
-        "in_progress": None,
-    }
-    save_state_fn(state)
-    return total_this_type, True
+    def finish(self) -> list:
+        """Book what is still pending.  Returns the pending event ids."""
+        now = int(time.time())
+        finished = not (_exit_requested or self.in_a_row >= FAILED_IN_A_ROW)
+        doc = self.doc
+        pending = [e for e, sig in self.events.items() if needs_read(doc, e, sig, self.failed)]
+        old, doc["pending"] = doc["pending"], {}
+        for event_id in pending:
+            entry = old.get(event_id) or {"since": now, "runs": 0}
+            # runs are counted only after the first pass over all events is over
+            if finished and doc["first_pass_done"]:
+                entry["runs"] += 1
+            doc["pending"][event_id] = entry
+        if all(e in doc["events"] or e in self.failed for e in self.events):
+            doc["first_pass_done"] = True
+        if finished:
+            doc["last_finished"] = now
+        self.saver.save(force=True)
+        write_atomic(STATE_FILE.with_name("metrics.prom"), metrics_text(self, now))
+        return pending
 
 
-# ---------------------------------------------------------------------------
-# Backlog metrics: a walk that ends green while rows pile up above its watermark must show.
-# ---------------------------------------------------------------------------
-def newest_id(misp_url: str, authkey: str, misp_type: str) -> int:
-    """The platform's highest attribute id of the type (0 when it has none): one call, one row."""
-    rows = fetch_page(misp_url, authkey, misp_type, 1, descending=True, limit=1)
-    return int(rows[0]["id"]) if rows else 0
-
-
-def backlog_update(
-    previous: dict, state: dict, newest: dict, rows: dict, finished: set, now: int
-) -> dict:
-    """Per type: what this run knows.  ``behind_runs`` counts finished walks in a row that left
-    the platform's newest id (asked before the walk) above the watermark; a run that did not
-    finish the type's walk leaves the count alone, and an unfinished walk resets it."""
-    out: dict = {}
-    for t in TYPE_MAP:
-        entry = state.get(t) or {}
-        before = previous.get(t) or {}
-        unfinished = bool(entry.get("in_progress"))
-        rec = {
-            "watermark_id": int(entry.get("watermark_id") or 0),
-            "unfinished": unfinished,
-            "unfinished_since": (before.get("unfinished_since") or now) if unfinished else None,
-            "behind_runs": int(before.get("behind_runs") or 0),
-            "newest_id": newest.get(t),
-            "rows": rows.get(t),
-        }
-        if unfinished:
-            rec["behind_runs"] = 0
-        elif t in finished and t in newest:
-            rec["behind_runs"] = rec["behind_runs"] + 1 if newest[t] > rec["watermark_id"] else 0
-        out[t] = rec
-    return out
-
-
-_GAUGES = (
-    ("rows_last_run", "rows", "Attribute rows taken by the last run."),
-    ("watermark_id", "watermark_id", "Every attribute up to this id is taken."),
-    ("newest_id", "newest_id", "The platform's highest attribute id, asked before the walk."),
-    ("walk_unfinished", "unfinished", "1: a walk is stopped part way."),
-    (
-        "walk_unfinished_since_timestamp_seconds",
-        "unfinished_since",
-        "End of the first run that left the present walk unfinished.",
-    ),
-    ("behind_runs", "behind_runs", "Finished walks in a row that left newer rows behind."),
-)
-
-
-def metrics_text(backlog: dict) -> str:
+def metrics_text(run: Run, now: int) -> str:
+    doc = run.doc
+    waiting = doc["pending"].values()
+    gauges = [
+        ("events_pending", len(waiting), "Events new or changed that are not read yet."),
+        (
+            "oldest_pending_age_seconds",
+            now - min((p["since"] for p in waiting), default=now),
+            "How long the longest-waiting event had been pending when the run ended.",
+        ),
+        (
+            "events_stale",
+            sum(p["runs"] > 2 for p in waiting),
+            "Events pending at the end of more than two finished runs after the first pass.",
+        ),
+        ("events_failed", run.failed_now, "Events that failed in the last run."),
+        ("rows_written_last_run", run.written, "Rows written by the last run."),
+        ("reread_rows_last_run", run.reread_found, "Rows the safety-net re-read found."),
+        ("first_pass_done", int(doc["first_pass_done"]), "1: every event has been tried."),
+    ]
+    if doc["last_finished"]:
+        gauges.append(
+            ("last_finished_timestamp_seconds", doc["last_finished"], "End of the last finished run.")
+        )
     lines = []
-    for name, key, text in _GAUGES:
+    for name, value, text in gauges:
         metric = f"hnx_intel_ingest_{name}"
-        lines += [f"# HELP {metric} {text}", f"# TYPE {metric} gauge"]
-        # a value the run does not know has no series
-        lines += [
-            f'{metric}{{type="{t}"}} {int(r[key])}'
-            for t, r in backlog.items()
-            if r[key] is not None
-        ]
+        lines += [f"# HELP {metric} {text}", f"# TYPE {metric} gauge", f"{metric} {value}"]
     return "\n".join(lines) + "\n"
-
-
-def write_backlog(state: dict, newest: dict, rows: dict, finished: set) -> None:
-    path = STATE_FILE.with_name("backlog.json")
-    try:
-        previous = json.loads(path.read_text())
-    except (FileNotFoundError, json.JSONDecodeError):
-        previous = {}  # only the two counters are carried over, and they start again
-    backlog = backlog_update(previous, state, newest, rows, finished, int(time.time()))
-    for target, content in (
-        (path, json.dumps(backlog, indent=2, sort_keys=True)),
-        (STATE_FILE.with_name("metrics.prom"), metrics_text(backlog)),
-    ):
-        tmp = target.with_name(target.name + ".tmp")
-        tmp.write_text(content)
-        tmp.replace(target)
 
 
 def publish_metrics(destination: Path) -> int:
     """Copy the last run's metrics into the host exporter's textfile directory.  The unit runs
     this step privileged (the job's account cannot write there), so the source, which that
-    account can replace, is opened without following a link and must be a plain file."""
+    account can replace, is opened without following a link or waiting for a FIFO's writer, and
+    must be a plain file."""
     try:
-        fd = os.open(STATE_FILE.with_name("metrics.prom"), os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(STATE_FILE.with_name("metrics.prom"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return 0  # no run has finished yet
     with os.fdopen(fd, "rb") as source:
@@ -765,7 +769,7 @@ def main(argv: list | None = None) -> int:
     parser.add_argument(
         "--full-resync",
         action="store_true",
-        help="Discard existing state.json and walk every type from id=0. Default is incremental.",
+        help="Forget every event and floor and write all of them again. Default is incremental.",
     )
     parser.add_argument(
         "--publish-metrics",
@@ -776,87 +780,41 @@ def main(argv: list | None = None) -> int:
     if args.publish_metrics:
         return publish_metrics(Path(args.publish_metrics))
 
-    misp_url = os.environ["INGEST_SOURCE_URL"]
-    misp_authkey = os.environ["INGEST_SOURCE_KEY"]
-    cortex_url = os.environ["INGEST_GRAPH_URL"]
-    cortex_user = os.environ["INGEST_GRAPH_USER"]
-    cortex_password = os.environ["INGEST_GRAPH_PASSWORD"]
-
+    platform = (os.environ["INGEST_SOURCE_URL"], os.environ["INGEST_SOURCE_KEY"])
+    graph = (
+        os.environ["INGEST_GRAPH_URL"],
+        os.environ["INGEST_GRAPH_USER"],
+        os.environ["INGEST_GRAPH_PASSWORD"],
+    )
     max_runtime = int(os.environ.get("INGEST_MAX_RUNTIME_SECONDS", DEFAULT_MAX_RUNTIME_S))
+    reread_s = int(os.environ.get("INGEST_REREAD_SECONDS", DEFAULT_REREAD_S))
     _deadline_t = time.monotonic() + max_runtime
 
     signal.signal(signal.SIGTERM, _request_graceful_exit)
     signal.signal(signal.SIGINT, _request_graceful_exit)
 
-    if args.full_resync:
-        print("[!] --full-resync: discarding existing state", file=sys.stderr)
-        if STATE_FILE.exists():
-            STATE_FILE.unlink()
+    doc = load_events(args.full_resync)  # before anything else: a state not understood stops here
+    events = list_events(*platform)
+    if not events and any(doc["floors"].values()):
+        raise RuntimeError("the platform listed no event, yet events were ingested before")
+    run = Run(platform, graph, doc, events)
+    run.saver.save(force=True)  # the floors are fixed from the old state once
+    try:
+        run.backlog()
+        if not run.stop() and reread_s > 0:
+            run.reread(reread_s)
+    except Stopped:
+        print("[!] stopped part way through an event; it is read again next run", file=sys.stderr)
+    finally:
+        pending = run.finish()
 
-    state = _normalise_state(load_state())
-    total = 0
-    failed_type = None
-    bailed_early = False
-    t_start = time.monotonic()
-    newest: dict[str, int] = {}
-    rows = dict.fromkeys(TYPE_MAP, 0)
-    finished: set[str] = set()
-
-    # asked before any walk, so a healthy walk always ends at or above it
-    for misp_type in TYPE_MAP:
-        if shutdown_requested():
-            break
-        try:
-            newest[misp_type] = newest_id(misp_url, misp_authkey, misp_type)
-        except Exception as e:
-            print(f"[!] {misp_type}: {e}", file=sys.stderr)
-            failed_type = failed_type or misp_type
-
-    for misp_type in TYPE_MAP:
-        if shutdown_requested():
-            bailed_early = True
-            break
-        try:
-            n, complete = walk_type(
-                misp_url,
-                misp_authkey,
-                misp_type,
-                cortex_url,
-                cortex_user,
-                cortex_password,
-                state,
-            )
-            total += n
-            rows[misp_type] = n
-            if complete:
-                finished.add(misp_type)
-            if n:
-                print(
-                    f"[+] {misp_type}: ingested {n} node(s), watermark -> {state[misp_type]['watermark_id']}"
-                )
-            if not complete:
-                bailed_early = True
-                break
-        except Exception as e:
-            # Keep going on remaining types -- same blast-radius discipline as LL-059.
-            print(f"[!] {misp_type}: {e}", file=sys.stderr)
-            failed_type = failed_type or misp_type
-            del rows[misp_type]  # not known for a walk that failed part way
-            continue
-
-    write_backlog(state, newest, rows, finished)
-    duration = time.monotonic() - t_start
-    if bailed_early:
-        print(
-            f"[+] ingested {total} new node(s) in {duration:.1f}s; paused for next invocation (deadline or signal)"
-        )
+    print(
+        f"[+] wrote {run.written} row(s); {len(pending)} event(s) pending, {run.failed_now} failed"
+    )
+    if run.in_a_row >= FAILED_IN_A_ROW:
+        raise RuntimeError(f"{run.in_a_row} events failed in a row; ending the run")
+    if shutdown_requested() and set(pending) - run.failed:
         return 2
-    if failed_type:
-        raise RuntimeError(
-            f"ingested {total} node(s) in {duration:.1f}s; at least one type failed (first: {failed_type}). "
-            "Per-page checkpoints were saved, so the next run resumes rather than restarting."
-        )
-    print(f"[+] ingested {total} new node(s) into Cortex in {duration:.1f}s")
     return 0
 
 

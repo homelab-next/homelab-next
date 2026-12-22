@@ -258,25 +258,27 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} SIEM alert delivery is not measured (no siem_alert_outbox_files series): a stall would be silent; check the SIEM guest's liveness timer and its textfile"
 {% endraw %}
-  # Threat-intel ingest backlog (module intel-ingest, textfile metrics hnx_intel_ingest_*): the job can end
-  # green while rows wait. A host without the job exposes none of these.
+  # Threat-intel ingest (module intel-ingest, textfile metrics hnx_intel_ingest_*): the job can end green while
+  # events wait, and a job that never ran says nothing at all{% if not prometheus_alert_intel_ingest_expected | bool %} (absence pages only in a site that sets
+  # prometheus_alert_intel_ingest_expected){% endif %}.
   - name: hnx-intel-ingest
     rules:
       - alert: IntelIngestBehind
-        expr: hnx_intel_ingest_behind_runs >= 2
+        expr: hnx_intel_ingest_events_stale > 0
         labels:
           severity: warning
         annotations:
 {% raw %}
-          summary: "{{ $labels.instance }} indicator ingest of {{ $labels.type }}: its last {{ $value }} finished runs left newer rows behind the watermark"
+          summary: "{{ $labels.instance }} indicator ingest: {{ $value }} event(s) still unread after more than two finished runs"
 {% endraw %}
-      - alert: IntelIngestWalkUnfinished
-        expr: time() - hnx_intel_ingest_walk_unfinished_since_timestamp_seconds > 14 * 86400
+      - alert: IntelIngestStale
+        expr: time() - hnx_intel_ingest_last_finished_timestamp_seconds > 2 * 86400{{ ' or absent(hnx_intel_ingest_last_finished_timestamp_seconds)' if prometheus_alert_intel_ingest_expected | bool else '' }}
+        for: 1h
         labels:
           severity: warning
         annotations:
 {% raw %}
-          summary: "{{ $labels.instance }} indicator ingest of {{ $labels.type }}: one walk has been unfinished for over 14 days"
+          summary: "{{ $labels.instance }} indicator ingest: no finished run in two days, or no metrics at all (the unit's journal; node_exporter's textfile directory)"
 {% endraw %}
   # Hardware (README "Hardware alerts"): the host exporter's own temperature sensors, and the families the
   # hardware-metrics control writes (pools, the board's sensors and event log, GPUs, the hypervisor's guests).

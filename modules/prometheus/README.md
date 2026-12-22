@@ -211,12 +211,12 @@ the forwarder behaves exactly as before.
 ## Indicator ingest alerts
 
 Rule group `hnx-intel-ingest`, on the textfile gauges of module `intel-ingest` (its README, "Backlog
-metrics"); a host without the job never fires them.
+metrics"). A host without the job never fires them, unless the site says it expects the job.
 
 | Alert | Fires when | For | Severity |
 |---|---|---|---|
-| `IntelIngestBehind` | a type's last two finished walks left the platform's newest id above the watermark | 0 | warning |
-| `IntelIngestWalkUnfinished` | one walk of a type has been unfinished for over 14 days | 0 | warning |
+| `IntelIngestBehind` | an event is still unread after more than two finished runs past the first full pass | 0 | warning |
+| `IntelIngestStale` | no finished run in two days; with `prometheus_alert_intel_ingest_expected: true`, also no series at all | 1h | warning |
 
 ## Hardware alerts
 

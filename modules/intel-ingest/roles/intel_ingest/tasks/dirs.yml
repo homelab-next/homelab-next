@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The account, then the directories, one owner each: the data root is root's, read by the module's
-# group; state/ is the module's user's (the job writes its checkpoints there); export/ is root's
+# group; state/ is the module's user's (the job writes its records there); export/ is root's
 # (the export, backup and restore hooks run as root). The configuration directory is root's; the
 # credentials directory is root-only.
 - name: Create the module's group

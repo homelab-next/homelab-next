@@ -642,28 +642,28 @@ tests:
       - eval_time: 10m
         alertname: UpsUnreadable
         exp_alerts: []
-  - name: an ingest type behind for two finished runs fires, one behind for one does not
+  - name: stale ingest events fire, none do not
     interval: 1m
     input_series:
-      - {series: 'hnx_intel_ingest_behind_runs{instance="a", type="ip-dst"}', values: '2x10'}
-      - {series: 'hnx_intel_ingest_behind_runs{instance="a", type="url"}', values: '1x10'}
+      - {series: 'hnx_intel_ingest_events_stale{instance="a"}', values: '2x10'}
+      - {series: 'hnx_intel_ingest_events_stale{instance="b"}', values: '0x10'}
     alert_rule_test:
       - eval_time: 5m
         alertname: IntelIngestBehind
         exp_alerts:
-          - exp_labels: {severity: warning, instance: a, type: ip-dst}
-            exp_annotations: {summary: "a indicator ingest of ip-dst: its last 2 finished runs left newer rows behind the watermark"}
-  - name: a walk unfinished for over 14 days fires, a younger one does not
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations: {summary: "a indicator ingest: 2 event(s) still unread after more than two finished runs"}
+  - name: an ingest that last finished over two days ago fires, a younger one does not
     interval: 1h
     input_series:
-      - {series: 'hnx_intel_ingest_walk_unfinished_since_timestamp_seconds{instance="a", type="sha256"}', values: '0x400'}
-      - {series: 'hnx_intel_ingest_walk_unfinished_since_timestamp_seconds{instance="a", type="sha1"}', values: '864000x400'}
+      - {series: 'hnx_intel_ingest_last_finished_timestamp_seconds{instance="a"}', values: '0x80'}
+      - {series: 'hnx_intel_ingest_last_finished_timestamp_seconds{instance="b"}', values: '172800x80'}
     alert_rule_test:
-      - eval_time: 15d
-        alertname: IntelIngestWalkUnfinished
+      - eval_time: 60h
+        alertname: IntelIngestStale
         exp_alerts:
-          - exp_labels: {severity: warning, instance: a, type: sha256}
-            exp_annotations: {summary: "a indicator ingest of sha256: one walk has been unfinished for over 14 days"}
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations: {summary: "a indicator ingest: no finished run in two days, or no metrics at all (the unit's journal; node_exporter's textfile directory)"}
   - name: a reboot pending for over the window fires, a cleared one does not, and a host that flipped back to 0 recently does not
     interval: 1m
     input_series:
@@ -2887,3 +2887,20 @@ DOWN  - name: a drain still in place after 24h warns
 
 def test_the_gateway_backend_rules_fire_and_clear_on_what_they_should(tmp_path):
     _rule_unit_test(tmp_path, GATEWAY_BACKEND_TESTS, **_gw_on(tmp_path))
+
+
+def test_a_site_that_expects_the_ingest_is_also_paged_when_it_says_nothing(tmp_path):
+    def expr(**over):
+        assert render(tmp_path, **over).returncode == 0
+        rules = yaml.safe_load((tmp_path / "data/config/rules.yml").read_text())
+        return next(
+            x["expr"]
+            for g in rules["groups"]
+            for x in g["rules"]
+            if x.get("alert") == "IntelIngestStale"
+        )
+
+    assert "absent" not in expr()
+    assert "or absent(hnx_intel_ingest_last_finished_timestamp_seconds)" in expr(
+        prometheus_alert_intel_ingest_expected=True
+    )

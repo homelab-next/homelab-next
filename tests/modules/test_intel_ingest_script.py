@@ -1,26 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Unit tests for the intel-ingest script (modules/intel-ingest/roles/intel_ingest/files).
+"""Unit tests for the intel-ingest script (modules/intel-ingest/roles/intel_ingest/files), and its
+TLS rules: a CA file, hostname checking, never unverified.
 
-Ported from the old lab's job's own tests (the walk's state machine is unchanged), plus the module's
-TLS rules: a pin per host or a CA file, never unverified.
-
-The tests put a fake MISP (FakeMisp) behind `http_json` and inject a fake Cortex (FakeCortex) via the
-`cortex_ingest_fn` / `save_state_fn` seams on walk_type, so
-there is no network, no filesystem, and the real STATE_FILE path is never
-touched. The point of these tests is the state machine: watermark advancement,
-in_progress checkpointing, resume-from-saved-page, and that Cortex sees the
-right (type, value) pairs.
+``Platform`` stands behind ``urllib.request.urlopen``, so the script builds each request and parses
+each reply itself.  It answers as the platform does: the event index in pages, and an attribute
+search narrowed to one event and one type, in ascending id order.  The graph store is a fake of
+``cortex_storm_ingest``.  Nothing touches the network.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import io
+import json
+import os
 import pathlib
 import socket
 import ssl
 import subprocess
 import sys
 import threading
+import urllib.error
 
 import pytest
 import yaml
@@ -38,229 +38,470 @@ SPEC.loader.exec_module(mod)  # type: ignore[union-attr]
 # ---------------------------------------------------------------------------
 # Fakes.
 # ---------------------------------------------------------------------------
-class FakeMisp:
-    """The platform behind ``http_json``, so the real ``fetch_page`` builds the request and reads
-    the reply.  It answers as the platform's attribute search does: ordered by ``order`` alone
-    (ascending id without it; ``sort`` and ``direction`` mean nothing)."""
+class Platform:
+    def __init__(self):
+        self.events: dict[int, dict] = {}
+        self.searches: list[tuple[int, str]] = []
+        self.pages: list[int] = []
+        self.broken: dict[int, str] = {}  # event id -> "500", "json", "timeout"
+        self.dropped_from_index: set[int] = set()  # cut after the limit, like protected ones
+        self.ignore_page = False
+        self.wrong_event = False
+        self.on_search = None  # called with (event id, type) before the answer is built
+        self.next_id = 1
 
-    def __init__(self, monkeypatch, per_type: dict[str, list[tuple[int, str]]]):
-        self.per_type = per_type
-        self.calls: list[tuple[str, int]] = []  # pages
-        self.probes: list[tuple[str, int]] = []  # one-row requests
-        self.ignore_order = None  # or "asc" / "desc": what it answers whatever is asked
-        self.hidden: set[int] = set()  # ids the one-row request shows and the pages do not
-        monkeypatch.setattr(mod, "http_json", self.http_json)
+    def event(self, event_id: int, ts: int, **by_type) -> None:
+        """An event stamped ``ts`` with ``type=[ids]`` attributes from just before it."""
+        self.events[event_id] = {"ts": ts, "published": True, "attrs": {}}
+        for misp_type, ids in by_type.items():
+            for i in ids:
+                self.put(event_id, misp_type.replace("_", "-"), i, ts - 1)
 
-    def http_json(self, url, headers, body):
-        misp_type, limit, page = body["type"], body["limit"], body["page"]
-        (self.probes if limit == 1 else self.calls).append((misp_type, page))
-        order = self.ignore_order or body.get("order", "").rpartition(" ")[2]
-        rows = sorted(self.per_type.get(misp_type, []), reverse=order == "desc")
-        if limit != 1:
-            rows = [r for r in rows if r[0] not in self.hidden]
-        rows = rows[(page - 1) * limit : page * limit]
-        return {"response": {"Attribute": [{"id": str(i), "value": v} for i, v in rows]}}
+    def put(self, event_id: int, misp_type: str, attr_id: int, ts: int) -> None:
+        self.events[event_id]["attrs"][attr_id] = (misp_type, ts)
 
-    def add(self, misp_type: str, *ids: int) -> None:
-        self.per_type.setdefault(misp_type, []).extend((i, f"d{i}.example.com") for i in ids)
+    def add(self, event_id: int, misp_type: str, attr_id: int, ts: int) -> None:
+        """A change the platform notices: the row, and the event's timestamp with it."""
+        self.put(event_id, misp_type, attr_id, ts)
+        self.events[event_id]["ts"] = ts
 
-    def delete(self, misp_type: str, *ids: int) -> None:
-        self.per_type[misp_type] = [r for r in self.per_type[misp_type] if r[0] not in ids]
+    def urlopen(self, req, context=None, timeout=None):
+        body = json.loads(req.data)
+        if req.full_url.endswith("/events/index"):
+            return self._index(body)
+        assert req.full_url.endswith("/attributes/restSearch")
+        return self._search(req, body)
+
+    def _index(self, body):
+        limit, page = body["limit"], 1 if self.ignore_page else body["page"]
+        self.pages.append(body["page"])
+        rows = sorted(self.events)[(page - 1) * limit : page * limit]
+        return io.BytesIO(
+            json.dumps(
+                [
+                    {
+                        "id": str(i),
+                        "timestamp": str(self.events[i]["ts"]),
+                        "attribute_count": str(len(self.events[i]["attrs"])),
+                        "published": self.events[i]["published"],
+                    }
+                    for i in rows
+                    if i not in self.dropped_from_index
+                ]
+            ).encode()
+        )
+
+    def _search(self, req, body):
+        assert not {"limit", "page", "order", "sort", "direction"} & set(body), body
+        event_id, misp_type = int(body["eventid"]), body["type"]
+        self.searches.append((event_id, misp_type))
+        if self.on_search:
+            self.on_search(event_id, misp_type)
+        how = self.broken.get(event_id)
+        if how == "500":
+            raise urllib.error.HTTPError(req.full_url, 500, "boom", {}, None)
+        if how == "timeout":
+            raise TimeoutError("timed out")
+        if how == "json":
+            return io.BytesIO(b'{"response": {"Attribute": [')
+        rows = [
+            {
+                "id": str(i),
+                "event_id": str(event_id + self.wrong_event),
+                "type": t,
+                "timestamp": str(ts),
+                "value": f"d{i}.example.com",
+                "Event": {"id": str(event_id), "org_id": "1"},
+            }
+            for i, (t, ts) in sorted(self.events[event_id]["attrs"].items())
+            if t == misp_type
+        ]
+        return io.BytesIO(json.dumps({"response": {"Attribute": rows}}).encode())
 
 
 class FakeCortex:
-    """Records every Storm query that would have been sent; no SSL, no handshake."""
+    """Records every Storm query that would have been sent."""
 
     def __init__(self):
         self.queries: list[str] = []
-        self.fail_next = 0
+        self.after = None  # called after each write
 
     def ingest(self, cortex_url, user, password, query: str):
-        if self.fail_next > 0:
-            self.fail_next -= 1
-            raise RuntimeError("simulated Cortex transient")
         self.queries.append(query)
+        if self.after:
+            self.after()
 
-    def all_values(self) -> list[str]:
-        """Return every `[inet:... = "value" +#rep.misp]` value seen, in call order."""
-        out = []
-        for q in self.queries:
-            for line in q.split("\n"):
-                # [inet:fqdn="example.com" +#rep.misp]
-                if '="' in line:
-                    val = line.split('="', 1)[1].rsplit('"', 1)[0]
-                    out.append(val)
-        return out
+    def take(self) -> list[int]:
+        """The attribute ids written since the last call."""
+        ids = [
+            int(line.split('="d', 1)[1].split(".")[0])
+            for q in self.queries
+            for line in q.split("\n")
+        ]
+        self.queries.clear()
+        return sorted(ids)
 
 
-def _in_memory_saver(dest: dict) -> callable:
-    def _save(state: dict) -> None:
-        dest.clear()
-        dest.update({k: dict(v) if isinstance(v, dict) else v for k, v in state.items()})
+class Job:
+    def __init__(self, tmp_path, monkeypatch):
+        self.dir, self.patch = tmp_path, monkeypatch
+        self.platform, self.cortex = Platform(), FakeCortex()
+        monkeypatch.setattr(mod, "STATE_FILE", tmp_path / "state.json")
+        monkeypatch.setattr(mod, "RETRY_BACKOFF_BASE_S", 0)
+        monkeypatch.setattr(mod, "_exit_requested", False)
+        monkeypatch.setattr(mod, "_deadline_t", None)
+        monkeypatch.setattr(mod.signal, "signal", lambda *a: None)
+        monkeypatch.setattr(mod, "_pinned_ctx_for", lambda url: None)
+        monkeypatch.setattr(mod.urllib.request, "urlopen", self.platform.urlopen)
+        monkeypatch.setattr(mod, "cortex_storm_ingest", self.cortex.ingest)
+        for name in ("SOURCE_URL", "SOURCE_KEY", "GRAPH_URL", "GRAPH_USER", "GRAPH_PASSWORD"):
+            monkeypatch.setenv(f"INGEST_{name}", "https://x.example")
+        monkeypatch.delenv("INGEST_REREAD_SECONDS", raising=False)
+        monkeypatch.delenv("INGEST_MAX_RUNTIME_SECONDS", raising=False)
 
-    return _save
+    def run(self, *args) -> int:
+        self.patch.setattr(mod, "_exit_requested", False)
+        return mod.main(list(args))
+
+    def state(self) -> dict:
+        return json.loads((self.dir / "events.json").read_text())
+
+    def metrics(self) -> dict:
+        lines = (self.dir / "metrics.prom").read_text().splitlines()
+        return {
+            n.removeprefix("hnx_intel_ingest_"): int(v)
+            for n, v in (ln.split(" ") for ln in lines if not ln.startswith("#"))
+        }
+
+
+@pytest.fixture
+def job(tmp_path, monkeypatch):
+    return Job(tmp_path, monkeypatch)
 
 
 # ---------------------------------------------------------------------------
-# Tests.
+# The state.
 # ---------------------------------------------------------------------------
-def test_cold_walk_ingests_all_and_advances_watermark(monkeypatch):
-    monkeypatch.setattr(mod, "PAGE_SIZE", 5)
-    monkeypatch.setattr(mod, "BATCH_SIZE", 3)
-    FakeMisp(
-        monkeypatch,
-        {"domain": [(i, f"d{i}.example.com") for i in range(1, 13)]},  # 12 rows, pages of 5
-    )
-    cortex = FakeCortex()
-    state = {}
-    saved: dict = {}
-    n, complete = mod.walk_type(
-        "https://misp",
-        "k",
-        "domain",
-        "https://cortex",
-        "u",
-        "p",
-        state,
-        cortex_ingest_fn=cortex.ingest,
-        save_state_fn=_in_memory_saver(saved),
-    )
-    assert complete is True
-    assert n == 12
-    assert state["domain"]["watermark_id"] == 12
-    assert state["domain"]["in_progress"] is None
-    # Every (type, value) pair was sent to Cortex. We don't care about order here, just completeness.
-    assert sorted(cortex.all_values()) == sorted(f"d{i}.example.com" for i in range(1, 13))
+#: the shape of the earlier job's state on a running site, stopped inside its first sha256 walk
+OLD = {
+    "ip-src": {"watermark_id": 100, "in_progress": None},
+    "ip-dst": {"watermark_id": 200, "in_progress": {"page": 1, "newest_id": 200}},
+    "domain": 300,
+    "sha256": {"watermark_id": 0, "in_progress": {"page": 3713, "newest_id": 26389243}},
+}
 
 
-def test_warm_walk_fetches_only_one_page(monkeypatch):
-    monkeypatch.setattr(mod, "PAGE_SIZE", 5)
-    monkeypatch.setattr(mod, "BATCH_SIZE", 3)
-    misp = FakeMisp(monkeypatch, {"domain": [(i, f"d{i}.example.com") for i in range(1, 13)]})
-    cortex = FakeCortex()
-    state = {"domain": {"watermark_id": 12, "in_progress": None}}
-    saved: dict = {}
-    n, complete = mod.walk_type(
-        "https://misp",
-        "k",
-        "domain",
-        "https://cortex",
-        "u",
-        "p",
-        state,
-        cortex_ingest_fn=cortex.ingest,
-        save_state_fn=_in_memory_saver(saved),
-    )
-    assert complete is True
-    assert n == 0
-    assert cortex.queries == []
-    # One page fetched, immediately hit_known_territory on id=12.
-    assert misp.calls == [("domain", 1)]
-    assert state["domain"]["watermark_id"] == 12
+def test_the_old_state_gives_the_floors_and_is_left_as_it_was(job):
+    text = json.dumps(OLD, indent=2, sort_keys=True)
+    (job.dir / "state.json").write_text(text)
+    job.platform.event(
+        1, 1000, ip_src=[99, 101], ip_dst=[199, 201], domain=[300, 301],
+        sha256=[26389242, 26389243, 26389244], md5=[5],
+    )  # fmt: skip
+    assert job.run() == 0
+    assert job.cortex.take() == [5, 101, 201, 301, 26389244]
+    assert job.state()["floors"] == {
+        "ip-src": 100, "ip-dst": 200, "domain": 300, "sha256": 26389243,
+    }  # fmt: skip
+    assert (job.dir / "state.json").read_text() == text
 
 
-def test_resume_from_saved_page(monkeypatch):
-    monkeypatch.setattr(mod, "PAGE_SIZE", 5)
-    monkeypatch.setattr(mod, "BATCH_SIZE", 3)
-    misp = FakeMisp(monkeypatch, {"domain": [(i, f"d{i}.example.com") for i in range(1, 13)]})
-    cortex = FakeCortex()
-    # Pretend pages 1 (ids 1..5) and 2 (ids 6..10) were already done last run.
-    state = {"domain": {"watermark_id": 0, "in_progress": {"page": 3, "newest_id": 10}}}
-    saved: dict = {}
-    n, complete = mod.walk_type(
-        "https://misp",
-        "k",
-        "domain",
-        "https://cortex",
-        "u",
-        "p",
-        state,
-        cortex_ingest_fn=cortex.ingest,
-        save_state_fn=_in_memory_saver(saved),
-    )
-    assert complete is True
-    # Resumed at page 3, which has ids 11 and 12 (the last two). So n == 2, not 12.
-    assert n == 2
-    assert misp.calls == [("domain", 3)]
-    assert state["domain"]["watermark_id"] == 12
-    assert state["domain"]["in_progress"] is None
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{",
+        "{}",
+        "[]",
+        '{"not-a-type": 1}',
+        '{"domain": "7"}',
+        '{"domain": {"in_progress": null}}',
+        '{"domain": {"watermark_id": 1, "in_progress": {"page": 2}}}',
+        '{"domain": {"watermark_id": 1, "in_progress": null, "more": 1}}',
+    ],
+)
+def test_an_old_state_not_understood_stops_the_run_before_the_platform_is_asked(job, text):
+    (job.dir / "state.json").write_text(text)
+    job.platform.event(1, 1000, domain=[1])
+    with pytest.raises(mod.StateError):
+        job.run()
+    assert job.platform.pages == [] and not (job.dir / "events.json").exists()
+    assert (job.dir / "state.json").read_text() == text
 
 
-def test_deadline_pauses_walk_and_saves_state(monkeypatch):
-    """A deadline that fires mid-walk pauses cleanly and saves in_progress."""
-    monkeypatch.setattr(mod, "PAGE_SIZE", 5)
-    monkeypatch.setattr(mod, "BATCH_SIZE", 3)
-    FakeMisp(monkeypatch, {"domain": [(i, f"d{i}.example.com") for i in range(1, 13)]})
-    cortex = FakeCortex()
-    state = {}
-    saved: dict = {}
+@pytest.mark.parametrize("text", ["{", "{}", '{"version": 2}', '{"domain": 4}'])
+def test_event_records_not_understood_are_refused_and_left_alone(job, text):
+    (job.dir / "events.json").write_text(text)
+    with pytest.raises(mod.StateError):
+        job.run()
+    assert (job.dir / "events.json").read_text() == text and job.platform.pages == []
 
-    # Fire the "shutdown requested" flag after one page's ingest completes.
-    original_ingest = cortex.ingest
-    call_count = {"n": 0}
 
-    def ingest_then_signal(*a, **k):
-        original_ingest(*a, **k)
-        call_count["n"] += 1
-        if call_count["n"] >= 2:  # after 2 batches (page 1 ingested)
-            mod._exit_requested = True
+def test_full_resync_writes_everything_again_and_leaves_the_old_state(job):
+    (job.dir / "state.json").write_text('{"domain": 5}')
+    job.platform.event(1, 1000, domain=[4, 6])
+    job.run()
+    assert job.cortex.take() == [6]
+    job.run("--full-resync")
+    assert job.cortex.take() == [4, 6]
+    assert (job.dir / "state.json").read_text() == '{"domain": 5}'
 
-    try:
-        mod._exit_requested = False
-        n, complete = mod.walk_type(
-            "https://misp",
-            "k",
-            "domain",
-            "https://cortex",
-            "u",
-            "p",
-            state,
-            cortex_ingest_fn=ingest_then_signal,
-            save_state_fn=_in_memory_saver(saved),
+
+# ---------------------------------------------------------------------------
+# What is read and written.
+# ---------------------------------------------------------------------------
+def test_two_runs_without_a_change_write_nothing_the_second_time(job, monkeypatch):
+    job.platform.event(1, 1000, ip_dst=[1, 2], hostname=[3])
+    job.platform.event(2, 1001, sha1=[4])
+    job.platform.event(3, 1002)  # holds nothing: recorded, not searched
+    assert job.run() == 0
+    assert job.cortex.take() == [1, 2, 3, 4]
+    assert {e for e, _t in job.platform.searches} == {1, 2}
+    assert job.run() == 0  # the safety net reads again and finds nothing
+    assert job.cortex.take() == [] and job.metrics()["reread_rows_last_run"] == 0
+    job.platform.searches.clear()
+    monkeypatch.setenv("INGEST_REREAD_SECONDS", "0")
+    assert job.run() == 0
+    assert job.platform.searches == [] and job.cortex.take() == []
+    assert job.metrics()["rows_written_last_run"] == 0 and job.metrics()["events_pending"] == 0
+
+
+def test_each_type_has_a_request_of_its_own(job):
+    job.platform.event(1, 1000, url=[1], md5=[2])
+    job.run()
+    assert job.platform.searches == [(1, t) for t in mod.TYPE_MAP]
+
+
+def test_new_rows_in_an_event_read_before(job):
+    job.platform.event(1, 1000, domain=[10, 11])
+    job.run()
+    job.cortex.take()
+    job.platform.add(1, "domain", 12, 2000)
+    job.platform.put(1, "ip-dst", 9, 500)  # a type the event did not have, with an old stamp
+    job.run()
+    assert job.cortex.take() == [9, 12]
+
+
+def test_a_row_flagged_later_is_written(job):
+    job.platform.event(1, 1000, domain=[10, 20])
+    job.run()
+    job.cortex.take()
+    job.platform.add(1, "domain", 15, 2000)  # an old id, now actionable, with a new stamp
+    job.run()
+    assert job.cortex.take() == [15]
+
+
+def test_a_changed_event_rewrites_the_rows_stamped_at_its_recorded_time(job):
+    job.platform.event(1, 1000, domain=[10])
+    job.platform.put(1, "domain", 11, 1000)
+    job.run()
+    job.cortex.take()
+    job.platform.add(1, "domain", 12, 2000)
+    job.run()
+    assert job.cortex.take() == [11, 12]  # "at or past": writing a node twice changes nothing
+
+
+def test_the_safety_net_finds_a_change_the_signature_does_not_show(job):
+    job.platform.event(1, 1000, domain=[10, 20])
+    job.run()
+    job.cortex.take()
+    del job.platform.events[1]["attrs"][10]
+    job.platform.put(1, "domain", 30, 900)
+    job.run()
+    assert job.cortex.take() == [30] and job.metrics()["reread_rows_last_run"] == 1
+
+
+def test_a_deletion_while_an_event_is_read_skips_no_surviving_row(job):
+    job.platform.event(1, 1000, ip_src=[1, 2], domain=[3, 4, 5], sha256=[6, 7])
+
+    def delete(event_id, misp_type):
+        if misp_type == "domain":
+            for gone in (1, 3, 6):
+                job.platform.events[1]["attrs"].pop(gone, None)
+
+    job.platform.on_search = delete
+    job.run()
+    assert job.cortex.take() == [1, 2, 4, 5, 7]
+
+
+def test_a_stop_in_the_middle_of_an_event_repeats_that_event(job, monkeypatch):
+    monkeypatch.setattr(mod, "BATCH_SIZE", 2)
+    job.platform.event(2, 2000, domain=[1, 2])
+    job.platform.event(1, 1000, domain=[3, 4, 5, 6])
+
+    def signal_after_the_second_write():
+        if len(job.cortex.queries) == 2:
+            monkeypatch.setattr(mod, "_exit_requested", True)
+
+    job.cortex.after = signal_after_the_second_write
+    assert job.run() == 2
+    assert job.cortex.take() == [1, 2, 3, 4]
+    assert list(job.state()["events"]) == ["2"] and job.metrics()["events_pending"] == 1
+    assert "last_finished_timestamp_seconds" not in job.metrics()
+    job.cortex.after = None
+    assert job.run() == 0
+    assert job.cortex.take() == [3, 4, 5, 6]
+
+
+def test_the_deadline_stops_between_events(job, monkeypatch):
+    job.platform.event(2, 2000, domain=[1])
+    job.platform.event(1, 1000, domain=[2])
+    job.cortex.after = lambda: monkeypatch.setattr(mod, "_deadline_t", 0.0)
+    assert job.run() == 2
+    assert job.cortex.take() == [1] and job.metrics()["events_pending"] == 1
+    assert job.metrics()["last_finished_timestamp_seconds"] > 0
+
+
+@pytest.mark.parametrize("how", ["500", "json", "timeout"])
+def test_a_failing_event_is_counted_and_retried_and_stops_no_other(job, how, capsys):
+    for i in (1, 2, 3):
+        job.platform.event(i, 1000 + i, domain=[i])
+    job.platform.broken[2] = how
+    assert job.run() == 0
+    assert job.cortex.take() == [1, 3] and "event 2:" in capsys.readouterr().err
+    m = job.metrics()
+    assert (m["events_failed"], m["events_pending"], m["first_pass_done"]) == (1, 1, 1)
+    job.platform.broken.clear()
+    assert job.run() == 0
+    assert job.cortex.take() == [2] and job.metrics()["events_pending"] == 0
+
+
+def test_five_failures_in_a_row_end_the_run_and_go_to_the_back_of_the_next(job):
+    for i in range(1, 9):
+        job.platform.event(i, 1000 + i, domain=[i])
+    job.platform.broken = dict.fromkeys((4, 5, 6, 7, 8), "json")  # the newest five
+    with pytest.raises(RuntimeError, match="5 events failed in a row"):
+        job.run()
+    assert job.cortex.take() == [] and job.metrics()["events_failed"] == 5
+    with pytest.raises(RuntimeError, match="in a row"):
+        job.run()
+    assert job.cortex.take() == [1, 2, 3]
+
+
+@pytest.mark.parametrize("answer", ["wrong event", "no list"])
+def test_an_answer_that_is_not_the_events_rows_records_nothing(job, answer, monkeypatch):
+    job.platform.event(1, 1000, domain=[1])
+    if answer == "wrong event":
+        job.platform.wrong_event = True
+    else:
+        real = job.platform.urlopen
+        monkeypatch.setattr(
+            mod.urllib.request,
+            "urlopen",
+            lambda req, **kw: (
+                io.BytesIO(b"{}") if "restSearch" in req.full_url else real(req, **kw)
+            ),
         )
-    finally:
-        mod._exit_requested = False
-
-    assert complete is False
-    # Page 1 was ingested (5 pairs), then paused BEFORE page 2's fetch.
-    assert n == 5
-    # State recorded in_progress so next run resumes at page 2.
-    assert state["domain"]["watermark_id"] == 0
-    assert state["domain"]["in_progress"] is not None
-    assert state["domain"]["in_progress"]["page"] == 2
+    job.run()
+    assert job.cortex.take() == [] and job.state()["events"] == {}
+    assert job.metrics()["events_failed"] == 1
 
 
-def test_normalise_state_migrates_legacy_flat_schema():
-    legacy = {"ip-src": 6051196, "domain": 999, "url": {"watermark_id": 42, "in_progress": None}}
-    out = mod._normalise_state(legacy)
-    assert out["ip-src"] == {"watermark_id": 6051196, "in_progress": None}
-    assert out["domain"] == {"watermark_id": 999, "in_progress": None}
-    assert out["url"] == {"watermark_id": 42, "in_progress": None}
+def test_6400_events_over_a_page_boundary(job, monkeypatch):
+    monkeypatch.setenv("INGEST_REREAD_SECONDS", "0")
+    for i in range(1, 6401):
+        job.platform.event(i, 1000 + i, ip_dst=[i])
+    job.platform.dropped_from_index = {17}  # a full page that looks short
+    assert job.run() == 0
+    assert job.platform.pages == [1, 2, 3]
+    assert job.cortex.take() == [i for i in range(1, 6401) if i != 17]
+    job.platform.searches.clear()
+    assert job.run() == 0 and job.platform.searches == []
 
 
-def test_normalise_state_preserves_in_progress():
-    nested = {"domain": {"watermark_id": 5, "in_progress": {"page": 7, "newest_id": 99}}}
-    out = mod._normalise_state(nested)
-    assert out["domain"]["in_progress"] == {"page": 7, "newest_id": 99}
+def test_an_index_that_repeats_a_page_fails_the_run(job, monkeypatch):
+    monkeypatch.setattr(mod, "LIST_PAGE", 2)
+    for i in (1, 2, 3):
+        job.platform.event(i, 1000, domain=[i])
+    job.platform.ignore_page = True
+    with pytest.raises(RuntimeError, match="repeats events"):
+        job.run()
+    assert job.platform.searches == []
 
 
-def test_lean_params_present_in_fetch_page_body(monkeypatch):
-    """Guard against a future refactor dropping the lean MISP params -- without them
-    the DB-side cost of each page regresses. We verify by inspecting the body http_json
-    would be given."""
-    captured_body = {}
+def test_an_empty_index_after_events_were_ingested_fails_the_run(job):
+    (job.dir / "state.json").write_text('{"domain": 5}')
+    with pytest.raises(RuntimeError, match="listed no event"):
+        job.run()
 
-    def _fake_http_json(url, headers, body):
-        captured_body.update(body)
-        return {"response": {"Attribute": []}}
 
-    monkeypatch.setattr(mod, "http_json", _fake_http_json)
-    mod.fetch_page("https://misp", "k", "domain", 1, descending=True)
-    for key in mod.MISP_LEAN_PARAMS:
-        assert key in captured_body, f"lean param {key!r} missing from restSearch body"
-        assert captured_body[key] == 0, (
-            f"lean param {key!r} should be 0, got {captured_body[key]!r}"
-        )
+def test_events_that_change_every_time_do_not_starve_those_never_read(job, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(mod.time, "monotonic", lambda: clock[0])
+    big, waiting = range(101, 131), range(1, 31)
+    for i in big:
+        job.platform.event(i, 5000, domain=[i])
+    assert job.run() == 0
+    job.cortex.take()
+    for i in waiting:
+        job.platform.event(i, 1000, domain=[i])
+    for i in big:
+        job.platform.add(i, "domain", 1000 + i, 6000)
+
+    def cost(event_id, misp_type):
+        if misp_type == "domain":
+            clock[0] += 10 if event_id in big else 1
+
+    job.platform.on_search = cost
+    monkeypatch.setenv("INGEST_MAX_RUNTIME_SECONDS", "80")
+    assert job.run() == 2
+    read = {int(e) for e in job.state()["events"]}
+    assert set(waiting) <= read  # newest first alone would have spent the run on the big ones
+    assert sum(i > 1000 for i in job.cortex.take()) >= 3
+
+
+# ---------------------------------------------------------------------------
+# Metrics.
+# ---------------------------------------------------------------------------
+def test_events_still_pending_after_two_finished_runs_past_the_first_pass_are_stale(job):
+    job.platform.event(1, 1000, domain=[1])
+    job.platform.event(2, 1001, domain=[2])
+    job.platform.broken[1] = "json"
+    seen = []
+    for _ in range(4):
+        job.run()
+        seen.append(job.metrics()["events_stale"])
+    assert seen == [0, 0, 0, 1]
+    assert job.metrics()["oldest_pending_age_seconds"] >= 0
+    job.platform.broken.clear()
+    job.run()
+    assert job.metrics()["events_stale"] == 0 and job.state()["pending"] == {}
+
+
+def test_publishing_copies_the_metrics_and_refuses_a_link_or_a_fifo(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "STATE_FILE", tmp_path / "state.json")
+    out = tmp_path / "textfile" / "hnx_intel_ingest.prom"
+    out.parent.mkdir()
+    source = tmp_path / "metrics.prom"
+    assert mod.main(["--publish-metrics", str(out)]) == 0 and not out.exists()  # no run yet
+    source.write_text("a 1\n")
+    assert mod.main(["--publish-metrics", str(out)]) == 0
+    assert out.read_text() == "a 1\n" and out.stat().st_mode & 0o777 == 0o644
+    (tmp_path / "secret").write_text("not for the exporter\n")
+    source.unlink()
+    source.symlink_to(tmp_path / "secret")
+    with pytest.raises(OSError):
+        mod.main(["--publish-metrics", str(out)])
+    source.unlink()
+    os.mkfifo(source)  # nobody writes to it: opening must not wait
+    with pytest.raises(RuntimeError, match="not a plain file"):
+        mod.main(["--publish-metrics", str(out)])
+    assert out.read_text() == "a 1\n"
+
+
+def test_the_search_is_lean(job):
+    bodies = []
+    job.platform.event(1, 1000, domain=[1])
+    real = job.platform.urlopen
+
+    def keep(req, **kw):
+        bodies.append(json.loads(req.data))
+        return real(req, **kw)
+
+    job.patch.setattr(mod.urllib.request, "urlopen", keep)
+    job.run()
+    search = next(b for b in bodies if "eventid" in b)
+    assert {k: search[k] for k in mod.MISP_LEAN_PARAMS} == dict.fromkeys(mod.MISP_LEAN_PARAMS, 0)
+    assert search["to_ids"] == 1
 
 
 def test_storm_quote_escapes_double_quotes_and_backslashes():
@@ -287,23 +528,6 @@ def test_storm_quote_escapes_newlines_too():
     and corrupt it; collapse CR/LF to a space so the batch stays one Storm pipeline."""
     assert "\n" not in mod.storm_quote("a\nb")
     assert "\r" not in mod.storm_quote("a\rb")
-
-
-def test_full_resync_flag_deletes_state_before_run(tmp_path, monkeypatch):
-    monkeypatch.setattr(mod, "STATE_FILE", tmp_path / "state.json")
-    mod.STATE_FILE.write_text('{"domain": 999}')
-    assert mod.STATE_FILE.exists()
-    # Bypass env-var and the actual MISP/Cortex calls: patch main to short-circuit
-    # once state is cleared.
-    monkeypatch.setenv("INGEST_SOURCE_URL", "https://misp")
-    monkeypatch.setenv("INGEST_SOURCE_KEY", "k")
-    monkeypatch.setenv("INGEST_GRAPH_URL", "https://cortex")
-    monkeypatch.setenv("INGEST_GRAPH_USER", "u")
-    monkeypatch.setenv("INGEST_GRAPH_PASSWORD", "p")
-    monkeypatch.setattr(mod, "TYPE_MAP", {})  # no types -> main exits cleanly
-    rc = mod.main(["--full-resync"])
-    assert rc == 0
-    assert not mod.STATE_FILE.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -438,270 +662,15 @@ def test_a_value_that_cannot_be_a_node_is_skipped_not_batched():
     assert mod.attribute_to_storm_line("email-src", "a@x.example").startswith("[inet:email=")
 
 
-def test_a_value_the_store_refuses_fails_only_itself_and_the_page_still_checkpoints(monkeypatch):
-    monkeypatch.setattr(mod, "PAGE_SIZE", 5)
-    monkeypatch.setattr(mod, "BATCH_SIZE", 10)
-    FakeMisp(monkeypatch, {"domain": [(i, f"d{i}.example.com") for i in range(1, 6)]})
+def test_a_value_the_store_refuses_fails_only_itself_and_the_event_is_recorded(job, monkeypatch):
+    job.platform.event(1, 1000, domain=[1, 2, 3])
+    real = job.cortex.ingest
 
-    class Picky(FakeCortex):
-        def ingest(self, cortex_url, user, password, query):
-            if "d3.example.com" in query:
-                raise RuntimeError("Cortex storm ingest failed: BadTypeValu")
-            super().ingest(cortex_url, user, password, query)
+    def picky(url, user, password, query):
+        if "d2.example.com" in query:
+            raise RuntimeError("Cortex storm ingest failed: BadTypeValu")
+        real(url, user, password, query)
 
-    cortex, saved = Picky(), {}
-    _n, complete = mod.walk_type(
-        "https://misp", "k", "domain", "https://cortex", "u", "p", {},
-        cortex_ingest_fn=cortex.ingest,
-        save_state_fn=_in_memory_saver(saved),
-    )  # fmt: skip
-    assert complete is True and saved["domain"]["watermark_id"] == 5
-    assert sorted(cortex.all_values()) == sorted(f"d{i}.example.com" for i in (1, 2, 4, 5))
-
-
-# ---------------------------------------------------------------------------
-# Order, deletions and arrivals under the walk, and the backlog gauges.
-# ---------------------------------------------------------------------------
-def _walk(state, cortex, ingest=None, misp_type="domain"):
-    return mod.walk_type(
-        "https://misp", "k", misp_type, "https://cortex", "u", "p", state,
-        cortex_ingest_fn=ingest or cortex.ingest, save_state_fn=_in_memory_saver({}),
-    )  # fmt: skip
-
-
-def _pause_after(monkeypatch, state, cortex, batches=1):
-    """Walk until ``batches`` batches are written, then stop as on a signal."""
-    seen = []
-
-    def ingest(*a):
-        cortex.ingest(*a)
-        seen.append(1)
-        if len(seen) >= batches:
-            monkeypatch.setattr(mod, "_exit_requested", True)
-
-    monkeypatch.setattr(mod, "_exit_requested", False)
-    _n, complete = _walk(state, cortex, ingest)
-    monkeypatch.setattr(mod, "_exit_requested", False)
-    assert complete is False
-
-
-def _ids(cortex):
-    return {int(v.split(".")[0][1:]) for v in cortex.all_values()}
-
-
-@pytest.fixture
-def small(monkeypatch):
-    monkeypatch.setattr(mod, "PAGE_SIZE", 5)
-    monkeypatch.setattr(mod, "BATCH_SIZE", 10)
-    return monkeypatch
-
-
-def test_a_later_run_takes_only_the_new_rows(small):
-    misp, cortex, state = FakeMisp(small, {}), FakeCortex(), {}
-    misp.add("domain", *range(1, 13))
-    _walk(state, cortex)
-    misp.add("domain", *range(13, 20))
-    cortex.queries.clear()
-    assert _walk(state, cortex) == (7, True)
-    assert _ids(cortex) == set(range(13, 20))
-    assert state["domain"] == {"watermark_id": 19, "in_progress": None}
-
-
-def test_the_first_walk_resumes_at_its_saved_page_in_ascending_order(small):
-    misp, cortex = FakeMisp(small, {}), FakeCortex()
-    misp.add("sha256", *range(1, 18))
-    state = {"sha256": {"watermark_id": 0, "in_progress": {"page": 3, "newest_id": 10}}}
-    assert _walk(state, cortex, misp_type="sha256") == (7, True)
-    assert _ids(cortex) == set(range(11, 18))
-    assert misp.calls == [("sha256", 3), ("sha256", 4)]
-    assert state["sha256"]["watermark_id"] == 17
-
-
-def test_rows_that_arrive_during_a_later_walk_are_taken_by_the_next_one(small):
-    misp, cortex, state = FakeMisp(small, {}), FakeCortex(), {"domain": {"watermark_id": 2}}
-    misp.add("domain", *range(1, 21))
-    _pause_after(small, state, cortex)
-    assert state["domain"]["in_progress"] == {"page": 2, "newest_id": 20, "low_id": 16}
-    misp.add("domain", *range(21, 33))  # more than two pages of them
-    _walk(state, cortex)
-    assert set(range(3, 21)) <= _ids(cortex)
-    assert state["domain"] == {"watermark_id": 20, "in_progress": None}
-    _walk(state, cortex)
-    assert set(range(3, 33)) == _ids(cortex)
-    assert state["domain"]["watermark_id"] == 32
-
-
-@pytest.mark.parametrize("gone", [(20,), (20, 19, 18), tuple(range(9, 21))])
-def test_no_row_is_skipped_when_read_rows_are_deleted_under_a_later_walk(small, gone):
-    misp, cortex, state = FakeMisp(small, {}), FakeCortex(), {"domain": {"watermark_id": 2}}
-    misp.add("domain", *range(1, 21))
-    _pause_after(small, state, cortex, batches=2)  # ids 20..11 read
-    misp.delete("domain", *gone)
-    assert _walk(state, cortex)[1] is True
-    assert set(range(3, 21)) - set(gone) <= _ids(cortex)
-    assert state["domain"] == {"watermark_id": 20, "in_progress": None}
-
-
-@pytest.mark.parametrize("gone", [(1,), (1, 2, 3), tuple(range(1, 10))])
-def test_no_row_is_skipped_when_read_rows_are_deleted_under_the_first_walk(small, gone):
-    misp, cortex, state = FakeMisp(small, {}), FakeCortex(), {}
-    misp.add("domain", *range(1, 13))
-    _pause_after(small, state, cortex, batches=2)  # ids 1..10 read
-    misp.delete("domain", *gone)  # the last case leaves the saved page empty
-    assert _walk(state, cortex)[1] is True
-    assert set(range(1, 13)) - set(gone) <= _ids(cortex)
-    assert state["domain"] == {"watermark_id": 12, "in_progress": None}
-
-
-def test_a_saved_later_walk_with_nothing_to_check_it_against_starts_over(small):
-    misp, cortex = FakeMisp(small, {}), FakeCortex()
-    misp.add("domain", *range(1, 13))
-    state = {"domain": {"watermark_id": 2, "in_progress": {"page": 2, "newest_id": 2}}}
-    _walk(state, cortex)
-    assert _ids(cortex) == set(range(3, 13)) and state["domain"]["watermark_id"] == 12
-
-
-@pytest.mark.parametrize(
-    ("watermark", "answers"), [(2, "asc"), (0, "desc")], ids=["later walk", "first walk"]
-)
-def test_a_platform_that_ignores_the_order_is_refused_and_the_state_stays(
-    small, watermark, answers
-):
-    misp, cortex = FakeMisp(small, {}), FakeCortex()
-    misp.add("domain", *range(1, 13))
-    misp.ignore_order = answers
-    state = {"domain": {"watermark_id": watermark, "in_progress": None}}
-    with pytest.raises(
-        RuntimeError, match=r"domain: asked for Attribute.id (asc|desc), but page 1 has id"
-    ):
-        _walk(state, cortex)
-    assert state == {"domain": {"watermark_id": watermark, "in_progress": None}}
-    assert cortex.queries == []
-
-
-def test_an_id_twice_in_a_page_is_refused(small):
-    misp = FakeMisp(small, {"domain": [(4, "a.example.com"), (4, "b.example.com")]})
-    with pytest.raises(RuntimeError, match="id 4 followed by id 4"):
-        mod.fetch_page("https://misp", "k", "domain", 1, descending=True)
-    assert misp.calls
-
-
-@pytest.mark.parametrize("watermark", [0, 5])
-@pytest.mark.parametrize("rows", [[], [7]])
-def test_a_type_with_zero_or_one_row(small, watermark, rows):
-    misp, cortex = FakeMisp(small, {}), FakeCortex()
-    misp.add("domain", *rows)
-    state = {"domain": {"watermark_id": watermark, "in_progress": None}}
-    assert _walk(state, cortex) == (len(rows), True)
-    assert state["domain"] == {"watermark_id": max([watermark, *rows]), "in_progress": None}
-
-
-def test_the_small_types_are_walked_before_the_big_hash_types():
-    assert list(mod.TYPE_MAP) == [
-        "ip-src", "ip-dst", "domain", "hostname", "url", "email-src", "email-dst",
-        "md5", "sha1", "sha256",
-    ]  # fmt: skip
-
-
-def _job(tmp_path, monkeypatch):
-    """The whole job over the fake platform, with its state under ``tmp_path``."""
-    monkeypatch.setattr(mod, "STATE_FILE", tmp_path / "state.json")
-    monkeypatch.setattr(mod, "PAGE_SIZE", 5)
-    monkeypatch.setattr(mod, "_exit_requested", False)
-    monkeypatch.setattr(mod.signal, "signal", lambda *a: None)
-    cortex = FakeCortex()
-    monkeypatch.setitem(mod.walk_type.__kwdefaults__, "cortex_ingest_fn", cortex.ingest)
-    for name in ("SOURCE_URL", "SOURCE_KEY", "GRAPH_URL", "GRAPH_USER", "GRAPH_PASSWORD"):
-        monkeypatch.setenv(f"INGEST_{name}", "https://x.example")
-    return FakeMisp(monkeypatch, {}), cortex
-
-
-def _gauges(tmp_path, misp_type="domain"):
-    out = {}
-    for line in (tmp_path / "metrics.prom").read_text().splitlines():
-        if f'{{type="{misp_type}"}}' in line and not line.startswith("#"):
-            name, value = line.split(" ")
-            out[name.split("{")[0].removeprefix("hnx_intel_ingest_")] = int(value)
-    return out
-
-
-def test_a_run_publishes_what_it_knows_per_type(tmp_path, monkeypatch):
-    misp, _cortex = _job(tmp_path, monkeypatch)
-    misp.add("domain", *range(1, 8))
-    assert mod.main([]) == 0
-    assert _gauges(tmp_path) == {
-        "rows_last_run": 7, "watermark_id": 7, "newest_id": 7,
-        "walk_unfinished": 0, "behind_runs": 0,
-    }  # fmt: skip
-    assert _gauges(tmp_path, "sha256")["newest_id"] == 0
-
-
-def test_runs_that_end_with_newer_rows_left_behind_are_counted(tmp_path, monkeypatch):
-    misp, _cortex = _job(tmp_path, monkeypatch)
-    misp.add("domain", *range(1, 8))
-    mod.main([])
-    misp.add("domain", 8, 9)
-    misp.hidden = {8, 9}  # the walk ends green and never sees them
-    mod.main([])
-    assert _gauges(tmp_path)["behind_runs"] == 1
-    mod.main([])
-    assert _gauges(tmp_path)["behind_runs"] == 2
-    misp.hidden = set()
-    mod.main([])
-    assert _gauges(tmp_path)["behind_runs"] == 0
-
-
-def test_an_unfinished_walk_keeps_the_time_it_was_first_left(tmp_path, monkeypatch):
-    misp, cortex = _job(tmp_path, monkeypatch)
-    misp.add("ip-src", *range(1, 13))
-    monkeypatch.setitem(
-        mod.walk_type.__kwdefaults__,
-        "cortex_ingest_fn",
-        lambda *a: monkeypatch.setattr(mod, "_exit_requested", True),
-    )
-    since = []
-    for now in (1000, 2000):
-        monkeypatch.setattr(mod, "_exit_requested", False)
-        monkeypatch.setattr(mod.time, "time", lambda now=now: now)
-        assert mod.main([]) == 2
-        since.append(_gauges(tmp_path, "ip-src")["walk_unfinished_since_timestamp_seconds"])
-        assert _gauges(tmp_path, "ip-src")["walk_unfinished"] == 1
-    assert since == [1000, 1000]
-    monkeypatch.setitem(mod.walk_type.__kwdefaults__, "cortex_ingest_fn", cortex.ingest)
-    monkeypatch.setattr(mod, "_exit_requested", False)
-    assert mod.main([]) == 0
-    assert "walk_unfinished_since_timestamp_seconds" not in _gauges(tmp_path, "ip-src")
-
-
-def test_a_refused_type_fails_the_run_and_the_other_types_still_run(tmp_path, monkeypatch):
-    misp, cortex = _job(tmp_path, monkeypatch)
-    misp.add("ip-src", 1, 2)
-    misp.add("domain", 3)
-    real = misp.http_json
-
-    def ignores_order_for_ip_src(url, headers, body):
-        misp.ignore_order = "desc" if body["type"] == "ip-src" else None
-        return real(url, headers, body)
-
-    monkeypatch.setattr(mod, "http_json", ignores_order_for_ip_src)
-    with pytest.raises(RuntimeError, match="first: ip-src"):
-        mod.main([])
-    assert _ids(cortex) == {3}
-    assert "ip-src" not in mod.load_state()
-    assert "rows_last_run" not in _gauges(tmp_path, "ip-src")
-
-
-def test_publishing_copies_the_metrics_and_refuses_a_link(tmp_path, monkeypatch):
-    monkeypatch.setattr(mod, "STATE_FILE", tmp_path / "state.json")
-    out = tmp_path / "textfile" / "hnx_intel_ingest.prom"
-    out.parent.mkdir()
-    assert mod.main(["--publish-metrics", str(out)]) == 0 and not out.exists()  # no run yet
-    (tmp_path / "metrics.prom").write_text("a 1\n")
-    assert mod.main(["--publish-metrics", str(out)]) == 0
-    assert out.read_text() == "a 1\n" and out.stat().st_mode & 0o777 == 0o644
-    (tmp_path / "secret").write_text("not for the exporter\n")
-    (tmp_path / "metrics.prom").unlink()
-    (tmp_path / "metrics.prom").symlink_to(tmp_path / "secret")
-    with pytest.raises(OSError):
-        mod.main(["--publish-metrics", str(out)])
-    assert out.read_text() == "a 1\n"
+    monkeypatch.setattr(mod, "cortex_storm_ingest", picky)
+    assert job.run() == 0
+    assert job.cortex.take() == [1, 3] and list(job.state()["events"]) == ["1"]

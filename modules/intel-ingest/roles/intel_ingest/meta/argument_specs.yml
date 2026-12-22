@@ -74,21 +74,25 @@ argument_specs:
         default: '*-*-* 13:00:00 UTC'
       intel_ingest_max_runtime_s:
         type: int
-        description: Per-run wall-clock cap in seconds; a run that cannot finish pauses on its checkpoint
-          and the next run resumes.
+        description: Per-run wall-clock cap in seconds; a run that cannot finish pauses between events and
+          the next run carries on.
         default: 7200
+      intel_ingest_reread_s:
+        type: int
+        description: Seconds an idle run spends reading again the events read longest ago (0 means never).
+        default: 600
       intel_ingest_textfile_dir:
         type: str
         description: The host exporter's textfile directory for the backlog gauges (empty means no metrics).
         default: /var/lib/homelabnext-textfile
       intel_ingest_state_seed_file:
         type: str
-        description: 'A walk state installed ONLY when the state directory holds none (create-only); empty:
+        description: 'The earlier job''s state.json, installed ONLY when the state directory holds none (create-only); empty:
           none.'
         default: ''
       intel_ingest_restore_source:
         type: str
-        description: The directory a prior export wrote (state.json); the restore hook REPLACES the live state
+        description: The directory a prior export wrote (events.json, state.json); the restore hook REPLACES the live state
           with it.
         default: ''
       intel_ingest_start:
@@ -134,7 +138,7 @@ argument_specs:
         description: Seconds a health probe may wait.
         default: 10
   health:
-    short_description: Fail unless the script, the credentials, the timer and the walk's state are healthy now.
+    short_description: Fail unless the script, the credentials, the timer and the state files are healthy now.
     options: *opts
   readiness:
     short_description: Fail unless every dependency is there before anything is written.
@@ -143,11 +147,11 @@ argument_specs:
     short_description: Declare what a backup must capture.
     options: *opts
   restore:
-    short_description: Restore the walk's state from an export.
+    short_description: Restore the job's state from an export.
     options: *opts
   upgrade:
     short_description: Validate the module's own re-converge (no pinned artefact).
     options: *opts
   export:
-    short_description: Write the open-format exit copy of the walk's state.
+    short_description: Write the open-format exit copy of the job's state.
     options: *opts
