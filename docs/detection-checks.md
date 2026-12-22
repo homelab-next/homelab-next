@@ -13,7 +13,7 @@ Does the SIEM alert when a known technique happens on a machine we own? `hnx exe
 ```yaml
 schema: hnx-detection-checks/v1
 targets: []                      # empty: every run is refused
-# - {name: range-a, address: 192.0.2.10}
+# - {name: range-a, address: 192.0.2.10}  # no-raw-endpoint: allow RFC 5737 documentation address
 expect:                          # the engine rule ids the site claims for each check
   cron-file: ["100001"]
   dns-reserved: []               # claims none: must come out "missed" (the negative control)

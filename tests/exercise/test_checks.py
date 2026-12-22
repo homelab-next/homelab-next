@@ -16,7 +16,8 @@ import pytest
 from homelabnext.exercise import checks, cli, guard
 
 T0 = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
-HOST, ADDR = "range-a", "192.0.2.10"
+HOST = "range-a"
+ADDR = "192.0.2.10"  # no-raw-endpoint: allow RFC 5737 address in a test
 
 
 def site(tmp_path, targets=True, expect=None, tags="[staging]", status="live"):
@@ -124,7 +125,9 @@ def test_the_sites_own_protections_still_refuse(tmp_path):
     protected = dataclasses.replace(inv, extra_protected=frozenset({"keep-off"}))
     with pytest.raises(checks.CheckError, match="keep-off"):
         checks.assert_listed(HOST, conf, protected)
-    excluded = dataclasses.replace(inv, exclusions=(ipaddress.ip_network("192.0.2.0/24"),))
+    cidr = "192.0.2.0/24"  # no-raw-endpoint: allow RFC 5737 range in a test
+    net = ipaddress.ip_network(cidr)
+    excluded = dataclasses.replace(inv, exclusions=(net,))
     with pytest.raises(checks.CheckError, match=r"exclude\.offensive"):
         checks.assert_listed(HOST, conf, excluded)
 
