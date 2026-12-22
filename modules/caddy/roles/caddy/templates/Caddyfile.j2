@@ -14,7 +14,7 @@
 	persist_config off
 	grace_period 10s
 	servers {
-		protocols h1 h2
+		protocols h1 h2{{ caddy_trusted_proxies_block }}
 	}
 	# media-server clients put credentials in query strings and headers, and Caddy logs the whole
 	# request (also in warnings such as an aborted upstream response): redact them in the default

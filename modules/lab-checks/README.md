@@ -8,6 +8,15 @@ notify slot. A standing red is never re-paged; a page that could not be delivere
 ([ADR-0049](../../docs/adr/0049-the-soc-data-plane-and-the-lab-checks-move-as-modules.md) decision 7, the runner's
 `page_changes`).
 
+**Who hears it (`route`).** A criterion may set `route: phone` (the default) or `route: seat`. A `seat`
+criterion is never put into a message of the runner: not when it turns red, not when it could not be measured,
+not when it recovers, and not in the standing digest. It still runs and stays in the results, which the hub
+reads, so something else has to read them for it. `route` covers only the runner: a status hub that was given
+a notify topic (`status_hub_notify_topic`, empty by default) pages every failing result it reads, `seat` ones
+too. Any other value is refused when the register is loaded. A runner
+from before this field ignores it and pages every criterion: update the runtime on the runner host before
+installing a register that uses it.
+
 **Standing reds.** A red that stays red is paged once and then never again, which is how one gets ignored.
 Set `lab_checks_standing_after_h: N` (0 = off, the default) and the run also sends, at most once a day, an
 "Invariants still red" page: every criterion red for N hours or more, oldest first, with its age and statement.
@@ -18,7 +27,7 @@ A page says what broke in words: for each newly red criterion its id, status and
 first plain lines of its evidence (up to four; lines of a serialized object are skipped), within 3000 bytes
 so the notify service's message limit never refuses it; when many break at once the later ones keep their
 statement, then only their id. A check that covers several things should therefore print what failed first,
-one line each, before any status object: evidence over 700 characters keeps its start and its end.
+one line each, before any status object: evidence over 4000 characters keeps its start and its end.
 
 
 The register is the **site's** (the overlay's `lab/registers/invariants.yml`: real names, owners, thresholds). The

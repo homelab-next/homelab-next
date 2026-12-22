@@ -11,9 +11,16 @@ ConditionPathExists={{ compose_app_dir }}/docker-compose.yml
 [Service]
 Type=oneshot
 # the job's last-run record (role last_run); a writer problem never changes the job's own result
-ExecStartPre=-/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ compose_app_export_last_run_dir }} --group {{ compose_app_export_last_run_group }} --job timer:compose_app/export --unit %n --calendar "{{ compose_app_export_calendar }}" --delay 900
+ExecStartPre=-/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ compose_app_export_last_run_dir }} --group {{ compose_app_export_last_run_group }} --job timer:compose_app/export{{compose_app_export_job_suffix}} --unit %n --calendar "{{ compose_app_export_calendar }}" --delay 900
 # the path is literal (what the script catalog checks); compose_app_export_script is where the role installs it
 ExecStart=/usr/local/libexec/homelabnext/hnx-export-run --manifest {{ compose_app_export_manifest }}
 TimeoutStartSec=2h
+{% if compose_app_export_low_priority | bool %}
+Nice=19
+# the I/O class is honoured by the bfq scheduler only; the CPU weight by any
+IOSchedulingClass=idle
+CPUWeight=1
+{% else %}
 Nice=10
-ExecStopPost=-/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ compose_app_export_last_run_dir }} --group {{ compose_app_export_last_run_group }} --job timer:compose_app/export --unit %n --calendar "{{ compose_app_export_calendar }}" --delay 900
+{% endif %}
+ExecStopPost=-/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ compose_app_export_last_run_dir }} --group {{ compose_app_export_last_run_group }} --job timer:compose_app/export{{compose_app_export_job_suffix}} --unit %n --calendar "{{ compose_app_export_calendar }}" --delay 900

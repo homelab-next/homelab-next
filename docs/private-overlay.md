@@ -688,6 +688,13 @@ open a pull request in the private repository that changes only `locks/hnx-ref` 
 that release's notes say the overlay must change with it), let `checks` run against the new pin,
 and merge it. The next dispatched deploy runs that commit.
 
+**A site may follow `main` instead.** The reference deployment dropped the pin (operator,
+2026-12-21): it has no `locks/hnx-ref`, and its checks and deploys run the newest commit of
+homelab-next's `main` whose CI run is green, proved on `main` in the same way. That gives up what
+the pin gives: no overlay change records or reviews the move, so whatever lands green on `main`
+runs with the deploy's credentials. The template in `examples/private-overlay/` keeps the pin,
+which remains the default.
+
 ## The leak checks, both directions
 
 | Where | Command | Fails on |

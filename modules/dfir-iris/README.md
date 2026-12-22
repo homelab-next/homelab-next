@@ -287,3 +287,10 @@ OpenProject's own footprint nearly fills); and a restore of either does not touc
 guest is to be saved, `agents-host` (8 vCPU, 32 GB) has the room and is where the consumers
 (triage agents) run, at the price of the evidence and the case database sharing a guest with the
 agents. Firewall: 8443 from `agents-host` and the analysts' addresses; no outbound.
+
+## Time to stop
+
+`db` and `broker` have 120 s to stop (`stop_grace_period`); the runtime's own 10 s can kill a service that is still
+writing out. A platform installed before this has containers that are still killed after 10 s, and the converge that
+recreates them (once) stops them with that old value. Before that one converge, on the guest, in `dfir_iris_dir`:
+`sudo docker compose stop --timeout 120`. The converge starts the services again.

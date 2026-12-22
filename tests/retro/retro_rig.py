@@ -20,7 +20,7 @@ from homelabnext.lake import FakeLake, load_schemas
 from homelabnext.lake.errors import LakeError
 from homelabnext.lake.tables import schema_from_json
 from homelabnext.retro import tables
-from homelabnext.retro.intel import Attribute
+from homelabnext.retro.intel import Attribute, IntelReader
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = ROOT / "modules/lake-writer/roles/lake_writer/files/schemas"
@@ -132,25 +132,54 @@ class FakeEngine:
         )
 
 
-class FakeIntel:
-    """The platform's reader: attributes per type (any order), a call log, newest first."""
+class _Reply:
+    def __init__(self, doc):
+        self.body = json.dumps(doc).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, n=-1):
+        return self.body
+
+
+class FakeIntel(IntelReader):
+    """The real reader over a fake platform that answers its request body as the platform's
+    attribute search does: ordered by ``order`` alone (ascending id without it; ``sort`` and
+    ``direction`` mean nothing).  Holds attributes per type and logs the calls."""
 
     def __init__(self, page_size: int = 1000):
+        super().__init__("https://intel.example.com", "k", "ca", opener=self._platform)
         self.attrs: dict[str, list[Attribute]] = {}
         self.calls: list[tuple] = []
         self.page_size = page_size
+        self.ignore_order = False
 
     def add(self, type_: str, id_: int, value: str, warning: str | None = None) -> None:
         self.attrs.setdefault(type_, []).append(Attribute(id_, type_, value, warning))
 
-    def highest_id(self, type_):
-        self.calls.append(("highest", type_))
-        return max((a.id for a in self.attrs.get(type_, [])), default=0)
-
-    def page(self, type_, page):
-        self.calls.append(("page", type_, page))
-        rows = sorted(self.attrs.get(type_, []), key=lambda a: -a.id)
-        return rows[(page - 1) * self.page_size : page * self.page_size]
+    def _platform(self, req, timeout=None):
+        body = json.loads(req.data)
+        type_, limit, page = body["type"], body["limit"], body["page"]
+        self.calls.append(("highest", type_) if limit == 2 else ("page", type_, page))
+        order = "" if self.ignore_order else body.get("order", "")
+        rows = sorted(
+            self.attrs.get(type_, []), key=lambda a: a.id, reverse=order.endswith(" desc")
+        )
+        per = min(limit, self.page_size)
+        return _Reply(
+            {
+                "response": {
+                    "Attribute": [
+                        {"id": str(a.id), "type": a.type, "value": a.value}
+                        for a in rows[(page - 1) * per : page * per]
+                    ]
+                }
+            }
+        )
 
 
 def write_settings(tmp_path: Path, *, retro: dict | None = None, **over) -> str:

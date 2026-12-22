@@ -189,6 +189,7 @@ class Backend:
     port: int = 0
     scheme: str = "http"
     api_key: str | None = None  # secret: reference
+    context_tokens: int = 0  # the window it serves, 0: not declared
 
     @property
     def base_url(self) -> str:
@@ -555,6 +556,10 @@ def spec_from_dict(
             problems.append(f"{where}: locality must be one of {LOCALITIES}")
             continue
         key = _secret(f"{where}.api_key", b["api_key"], problems) if "api_key" in b else None
+        window = b.get("context_tokens", 0)
+        if "context_tokens" in b and (type(window) is not int or window < 1):
+            problems.append(f"{where}: context_tokens must be a whole number of tokens, at least 1")
+            continue
         if loc == "cloud":
             prov = b.get("provider")
             if prov not in CLOUD_PROVIDERS:
@@ -562,7 +567,9 @@ def spec_from_dict(
                 continue
             if key is None:
                 problems.append(f"{where}: a cloud backend needs api_key (a secret: reference)")
-            backends[name] = Backend(name, loc, provider=str(prov), api_key=key)
+            backends[name] = Backend(
+                name, loc, provider=str(prov), api_key=key, context_tokens=window
+            )
             continue
         svc = registry.services.get(name) if registry else None
         other = registry.row(name, "eval", "retiring", "legacy") if registry else None
@@ -632,7 +639,9 @@ def spec_from_dict(
         if not HOST_RE.match(host) or scheme not in ("http", "https"):
             problems.append(f"{where}: host must be a DNS name and scheme http or https")
             continue
-        backends[name] = Backend(name, loc, host=host, port=port, scheme=scheme, api_key=key)
+        backends[name] = Backend(
+            name, loc, host=host, port=port, scheme=scheme, api_key=key, context_tokens=window
+        )
 
     for rname, role in sorted(table.roles.items()):
         if role.limits:
@@ -1315,6 +1324,8 @@ def _neutral_doc(spec: Spec) -> dict[str, Any]:
             }
             if b.priority >= 1:  # only a role that sets priorities (all or none): else unchanged
                 dep["priority"] = b.priority
+            if be.context_tokens:  # only a backend that declares it: else unchanged
+                dep["max_context_tokens"] = be.context_tokens
             deployments.append(dep)
         lim = role.limits
         roles[rname] = {
@@ -1742,10 +1753,10 @@ def _neutral_spec_problems(doc: Mapping[str, Any], spec: Spec) -> list[str]:
             )
         for i, (d, wd) in enumerate(zip(deps, w["deployments"], strict=False)):
             d = d if isinstance(d, Mapping) else {}
-            for name in NEUTRAL_DEPLOYMENT:
-                if not _same(d.get(name), wd[name]):
+            for name in (*NEUTRAL_DEPLOYMENT, "max_context_tokens"):
+                if not _same(d.get(name), wd.get(name)):
                     problems.append(
-                        f"role {role} deployments[{i}]: {name} must be {json.dumps(wd[name])}, "
+                        f"role {role} deployments[{i}]: {name} must be {json.dumps(wd.get(name))}, "
                         "what the spec's binding renders"
                     )
     want_keys = {k["alias"]: k for k in want["keys"]}

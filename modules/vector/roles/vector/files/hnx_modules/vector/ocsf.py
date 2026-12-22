@@ -11,7 +11,7 @@
 #     "0": imported
 """The OCSF remap: one labelled event in, the rows of its OCSF classes out (standard library only).
 
-``map_event(event, kind, uid_seed, now)`` returns ``[(table, row), ...]``.  The event is what the
+``map_event(event, kind, route, now, ids, names)`` returns ``[(table, row), ...]``.  The event is what the
 enrichment stage produced: its ``labels`` hold the pipeline's labels (``hnx_tlp``,
 ``hnx_runtime``), which every row keeps so the lake writer can set the row's ``tlp`` column from
 ``labels.hnx_tlp`` (``homelabnext.lake.rows.row_from_event``) and never from the event's own word.
@@ -35,15 +35,21 @@ network_activity, vulnerability_finding) are written in exactly the columns of t
 compliance_finding, file_activity, http_activity and process_activity are pinned by the lake writer
 (its schemas directory): their rows follow the same flat conventions (docs/modules vector README,
 "OCSF classes") and are staged under their own table names for the lake writer to take.
+
+Endpoint names.  ``names`` maps an address to the site's name for it.  An endpoint the source named
+no host for gets that name when its address is in the map (the same address, never a subnet or a
+guess).  It is put on the finished row, so no ``uid`` depends on it.
 """
 
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any
 
 OCSF_VERSION = "1.3.0"
@@ -353,6 +359,49 @@ def _direction(ext: Mapping[str, str]) -> str:
 
 def _drop_none(row: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in row.items() if v is not None}
+
+
+# ------------------------------------------------------------------------- endpoint names
+ENDPOINT_NAMES_SCHEMA = "hnx-vector.endpoints/v1"
+
+
+def endpoint_names(doc: Any) -> dict[str, str]:
+    """The address to name map of an ``endpoints.json`` document, each address in its canonical
+    spelling.  A document with anything wrong in it is refused whole (``ValueError``)."""
+    if not isinstance(doc, Mapping) or doc.get("schema") != ENDPOINT_NAMES_SCHEMA:
+        raise ValueError(f"schema is not {ENDPOINT_NAMES_SCHEMA}")
+    names = doc.get("names")
+    if not isinstance(names, Mapping):
+        raise ValueError("names is not an object")
+    out: dict[str, str] = {}
+    for address, name in names.items():
+        if not isinstance(name, str) or not name or len(name) > DNS_NAME_MAX:
+            raise ValueError("a name is not 1 to 253 characters of text")
+        key = ipaddress.ip_address(address).compressed
+        if out.setdefault(key, name) != name:
+            raise ValueError("two names for one address")
+    return out
+
+
+@lru_cache(maxsize=4096)
+def _ipv6_spelling(value: str) -> str:
+    """The canonical spelling of an IPv6 address (the map's keys); any other text as it is."""
+    try:
+        return ipaddress.ip_address(value).compressed
+    except ValueError:
+        return value
+
+
+def _name_endpoints(rows: list[tuple[str, dict[str, Any]]], names: Mapping[str, str]) -> None:
+    for _, row in rows:
+        for key in ("src_endpoint", "dst_endpoint"):
+            end = row.get(key)
+            if not end or "hostname" in end or "ip" not in end:
+                continue
+            ip = end["ip"]
+            name = names.get(_ipv6_spelling(ip) if ":" in ip else ip)
+            if name:
+                end["hostname"] = name
 
 
 # ------------------------------------------------------------------------------- the mappers
@@ -990,6 +1039,7 @@ def map_event(
     route: str,
     now: datetime,
     ids: Mapping[str, str] | None = None,
+    names: Mapping[str, str] | None = None,
 ) -> list[tuple[str, dict[str, Any]]]:
     """The rows (table, row) for one enriched event of ``kind``.  The raw archive row comes
     first; a mapper that fails on an odd record never costs the raw row (the caller counts it)."""
@@ -1016,4 +1066,6 @@ def map_event(
     })  # fmt: skip
     rows = [(RAW_TABLE, raw)]
     rows += MAPPERS[kind](ev, seed, now, ids or {})
+    if names:
+        _name_endpoints(rows, names)
     return rows

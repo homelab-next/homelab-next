@@ -174,3 +174,10 @@ logins, a live export, an offline export, and a restore of a sealed backup into 
 node count of every form equalled the backup's, with the service's certificate carried over. CI runs
 the role against fakes. The first use on the real guest should still be an empty-graph install, a
 health run, an export and a restore drill, before the old lab's graph is brought over.
+
+## Time to stop
+
+`app` has 120 s to stop (`stop_grace_period`); the runtime's own 10 s can kill a service that is still writing out.
+A platform installed before this has containers that are still killed after 10 s, and the converge that recreates
+them (once) stops them with that old value. Before that one converge, on the guest, in `synapse_cortex_dir`: `sudo
+docker compose stop --timeout 120`. The converge starts the services again.

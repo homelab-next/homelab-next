@@ -1,17 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # The threat-intel -> graph-store indicator ingest as one module role (modules/intel-ingest): a
 # stdlib script and a daily timer. It pulls the actionable indicators (to_ids attributes) of the
-# threat-intel platform per type, id-descending and page by page, and writes them as graph nodes
-# tagged by their source; its state is a per-type watermark plus an in-progress page checkpoint,
-# written atomically after every page, so a run that is stopped (the wall-clock cap, a signal, a
-# restart of either service) resumes where it stopped instead of re-paging a 41-million-row table.
-# Nothing here is a lab value: the two services' URLs, every secret reference and the guest are the
-# site's.
+# threat-intel platform event by event, and writes them as graph nodes
+# tagged by their source; its state is one record per event (signature, highest ids read), so a run
+# that is stopped (the wall-clock cap, a signal, a restart of either service) loses at most the event
+# in hand. Nothing here is a lab value: the two services' URLs, every secret reference and the guest
+# are the site's.
 # intel_ingest_logical_id (required): the instance id, e.g. intel-ingest
 # intel_ingest_threat_intel_url (required): https base URL of the threat-intel platform
 # intel_ingest_graph_url (required): https base URL of the graph store's HTTPS API
 intel_ingest_config_dir: "/etc/hnx/{{ intel_ingest_logical_id }}"
-# the module's data root (docs/modules/data.md): state/ (the walk's state), export/
+# the module's data root (docs/modules/data.md): state/ (the job's records), export/
 intel_ingest_data_root: "/var/lib/hnx-modules/{{ intel_ingest_logical_id }}"
 # where the script is installed (a fixed path the unit's ExecStart names)
 intel_ingest_bin_dir: /usr/local/libexec/homelabnext
@@ -34,11 +33,27 @@ intel_ingest_graph_login_ref: secret:intel-ingest/graph-login
 intel_ingest_graph_ca_ref: secret:intel-ingest/graph-ca
 
 # the daily run (a calendar, never an interval) and the per-run wall-clock cap in seconds: a run that
-# cannot finish pauses on its checkpoint (the script exits 2, which the unit accepts) and the next
-# run resumes
+# cannot finish pauses between events (the script exits 2, which the unit accepts) and the next run
+# carries on
 intel_ingest_oncalendar: "*-*-* 13:00:00 UTC"
 intel_ingest_max_runtime_s: 7200
-# an existing walk state (the old lab's state.json, or an export's) installed ONLY when the state
+# the unit's memory limit (systemd MemoryMax): an event's rows of one type are held at once, and the
+# largest seen live took 755 MB
+intel_ingest_memory_max: 2G
+# the cap while the first pass over all events is not complete (chosen when a run starts); raise it
+# for the first days, and it ends by itself
+intel_ingest_first_pass_max_runtime_s: "{{ intel_ingest_max_runtime_s }}"
+# how long a run waits for the platform or the graph store when one is away, before it pauses
+intel_ingest_outage_wait_s: 600
+# a run ends with an error when the state directory's file system has less than this free (0: off).
+# Set it where the graph store is on the same host: the store grows with every run
+intel_ingest_min_free_gb: 0
+# when nothing is left, up to this long is spent reading again the events read longest ago (0: never)
+intel_ingest_reread_s: 600
+# the host exporter's textfile directory for the backlog gauges (empty: none); the guest's
+# exporter reads it when the site sets node_exporter_textfile_dir to the same directory
+intel_ingest_textfile_dir: /var/lib/homelabnext-textfile
+# the earlier page-walking job's state.json (kept for a rollback; the job does not read it), installed ONLY when the state
 # directory holds none: create-only, never replaces a live state. It must be this module's form.
 intel_ingest_state_seed_file: ""
 # restore: the directory a prior export wrote (state.json)

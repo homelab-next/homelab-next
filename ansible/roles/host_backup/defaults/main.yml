@@ -21,6 +21,10 @@ host_backup_client_keyring_url: ""
 host_backup_client_keyring_sha256: ""
 host_backup_client_keyring_file: /usr/share/keyrings/hnx-backup-client-archive-keyring.gpg
 host_backup_client_sources_file: /etc/apt/sources.list.d/hnx-backup-client.sources
+# Priority of the scheduled run, for a host whose own work must win (a packet capture, say): the nice level, and a
+# CPUWeight below systemd's 100 when the run must yield whenever the CPUs are busy (0 = leave CPUWeight unset).
+host_backup_nice: 10
+host_backup_cpu_weight: 0
 host_backup_excludes: []
 host_backup_pbs_port: 8007
 # the backup id inside the namespace: the host's own short name unless the caller names another

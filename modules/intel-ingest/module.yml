@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The indicator ingest between the threat-intel platform and the graph store as a feature module
 # (docs/modules.md; README.md beside this file): a daily job that pulls the platform's actionable
-# indicators per type and writes them as graph nodes, with a resumable, atomically checkpointed walk.
+# indicators per type and writes them as graph nodes, event by event, with one record per event.
 # It names the two slots, and the script's own source is the one place that names the two products
 # (the product-names allowlist says so). Every real value (the guest, the two URLs, the account, the
 # secret values, the name its certificate carries) is the site's: the overlay's lab/modules.yml,
@@ -10,7 +10,7 @@ manifest_version: "1.0"
 id: intel-ingest
 kind: feature
 title: Threat-intel indicators into the graph store
-description: Runs a daily job that pulls the threat-intel platform's actionable indicators per type and writes them as graph nodes, with a resumable walk (a per-type watermark and an in-progress page, saved atomically after every page); both services are verified, never unverified.
+description: Runs a daily job that pulls the threat-intel platform's actionable indicators per type and writes them as graph nodes, reading only new and changed events (one atomically saved record per event); both services are verified, never unverified.
 owner: operator
 author: agent:claude
 status: draft
@@ -33,11 +33,11 @@ requires:
   hosts:
     - role: job
       kind: vm
-      footprint: {cpu: 1, memory_mb: 1024, disk_gb: 5}
+      footprint: {cpu: 1, memory_mb: 2048, disk_gb: 5}
       guest:
         baselines: [base]
       roles: [role:intel_ingest]
-      purpose: runs the daily job and holds its checkpoint; place it where both services answer (on the guest that holds them, or beside it)
+      purpose: runs the daily job and holds its records; place it where both services answer (on the guest that holds them, or beside it)
 egress: none
 contributes:
   roles:
@@ -49,7 +49,7 @@ contributes:
 data:
   - id: state
     kind: state
-    description: "The walk's checkpoint (state.json, per type the highest attribute id ingested and the in-progress page), exported under export/<stamp>/. Without it a restored job re-pages the whole attribute table; the indicators are the two services' own data."
+    description: "The job's records (events.json, one per event read; state.json where the earlier job left one), exported under export/<stamp>/. Without them a restored job reads and writes every event again; the indicators are the two services' own data."
     export: {formats: [object-tree], via: role:intel_ingest}
     import: {formats: [object-tree], via: role:intel_ingest}
     retention: {keep: forever}
@@ -75,7 +75,7 @@ config:
     default: secret:intel-ingest/ca
     overlay: optional
 lifecycle:
-  install: {playbook: playbooks/install.yml, note: "the old job's state is installed once (intel_ingest_state_seed_file, create-only) so the walk resumes; the old job must be stopped first (README, Cutover)"}
+  install: {playbook: playbooks/install.yml, note: "the old job's state is installed once (intel_ingest_state_seed_file, create-only) for a rollback; the new job does not read it and writes every event once; the old job must be stopped first (README, Cutover)"}
   upgrade: {playbook: playbooks/upgrade.yml, note: "no pinned artefact: a validated re-converge that first checks the live state is this module's form"}
   remove:
     playbook: playbooks/remove.yml

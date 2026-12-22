@@ -70,6 +70,17 @@
   ansible.builtin.include_tasks: security_apply.yml
   when: wazuh_start | bool and not ansible_check_mode and wazuh_users_written is changed and wazuh_installed.stat.exists
 
+# Only after the accounts are in the security index: a run that stops before this remakes them next time.
+- name: Record the fingerprint
+  ansible.builtin.copy:
+    content: "{{ wazuh_users_fp }}\n"
+    dest: "{{ wazuh_data_root }}/config/internal_users.sha256"
+    owner: "{{ wazuh_owner }}"
+    group: "{{ wazuh_group }}"
+    mode: "0600"
+  when: wazuh_users_remake | default(false) | bool and (wazuh_start | bool or not wazuh_installed.stat.exists)
+  no_log: true
+
 - name: Wait for the manager's API to accept its account
   ansible.builtin.include_tasks: probe.yml
   vars:
@@ -167,3 +178,6 @@
 - name: Write the liveness metrics timer (which daemons are live, how old the alert stream is)
   ansible.builtin.include_tasks: liveness.yml
   when: wazuh_textfile_dir | length > 0
+
+- name: The software inventory metrics of the named agents (off when none is named)
+  ansible.builtin.include_tasks: software.yml

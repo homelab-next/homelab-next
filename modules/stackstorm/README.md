@@ -276,3 +276,10 @@ in the same change as this module (each would have stopped the pack registering 
 `pack.yaml` had no `email`; a `nexists`/`exists` rule criterion had no `pattern`; the config's secret
 key carried `| decrypt_kv` (StackStorm refuses it on a `secret: true` value); and the pack's actions
 could not import on the images' Python 3.10 (above).
+
+## Time to stop
+
+`mongo` and `rabbitmq` have 120 s to stop (`stop_grace_period`); the runtime's own 10 s can kill a service that is
+still writing out. A platform installed before this has containers that are still killed after 10 s, and the
+converge that recreates them (once) stops them with that old value. Before that one converge, on the guest, in
+`stackstorm_dir`: `sudo docker compose stop --timeout 120`. The converge starts the services again.

@@ -296,3 +296,47 @@ def test_ulimits_refuse_anything_but_memlock_minus_one_or_a_number(tmp_path, bad
     r, _ = _boot(tmp_path, compose_app_spec=_ulimit_spec(**bad))
     assert r.returncode != 0
     assert not (tmp_path / "app" / "docker-compose.yml").exists()
+
+
+def test_a_stop_grace_period_renders_and_nothing_without_the_key(tmp_path):
+    spec = _ulimit_spec()
+    spec["services"]["web"]["stop_grace_period"] = "600s"
+    r, _ = _boot(tmp_path, compose_app_spec=spec)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (
+        '    stop_grace_period: "600s"\n' in (tmp_path / "app" / "docker-compose.yml").read_text()
+    )
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    r, _ = _boot(plain, compose_app_spec=_ulimit_spec())
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "stop_grace_period" not in (plain / "app" / "docker-compose.yml").read_text()
+
+
+@pytest.mark.parametrize(
+    "bad", [600, "600", "0s", "-5s", "ten minutes", "1s\nprivileged: true", ["600s"]]
+)
+def test_a_stop_grace_period_is_a_duration_with_its_unit(tmp_path, bad):
+    spec = _ulimit_spec()
+    spec["services"]["web"]["stop_grace_period"] = bad
+    r, _ = _boot(tmp_path, compose_app_spec=spec)
+    assert r.returncode != 0
+    assert not (tmp_path / "app" / "docker-compose.yml").exists()
+
+
+def _driver_spec(driver):
+    spec = _ulimit_spec()
+    spec["services"]["web"]["log_driver"] = driver
+    return spec
+
+
+def test_a_service_may_log_to_the_journal_and_only_there_or_to_its_file(tmp_path):
+    r, _ = _boot(tmp_path, compose_app_spec=_driver_spec("journald"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    text = (tmp_path / "app" / "docker-compose.yml").read_text()
+    assert "driver: journald\n" in text and "max-size" not in text
+    other = tmp_path / "other"
+    other.mkdir()
+    r, _ = _boot(other, compose_app_spec=_driver_spec("syslog"))
+    assert r.returncode != 0
+    assert not (other / "app" / "docker-compose.yml").exists()

@@ -13,7 +13,9 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import socket
+import subprocess
 import sys
 import threading
 from datetime import UTC, datetime
@@ -60,6 +62,7 @@ def role_vars(tmp_path: Path, **more) -> dict:
         "trivy_systemctl_cli": logging_fake(tmp_path, "systemctl"),
         "trivy_severity": "HIGH",
         "trivy_intake_script": str(tmp_path / "bin" / "intake-send"),
+        "trivy_delta_script": str(tmp_path / "bin" / "sbom-delta"),
         "trivy_intake_config": str(tmp_path / "etc" / "trivy-intake.conf"),
         **last_run_vars(tmp_path, "trivy"),
     }
@@ -76,7 +79,7 @@ def test_the_sender_is_off_by_default_no_script_no_file_no_unit_line(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert not (tmp_path / "bin" / "intake-send").exists()
     assert not (tmp_path / "etc" / "trivy-intake.conf").exists()
-    assert "ExecStartPost" not in (tmp_path / "units" / "hnx-trivy.service").read_text()
+    assert "intake-send" not in (tmp_path / "units" / "hnx-trivy.service").read_text()
 
 
 def test_set_it_installs_the_sender_a_root_only_file_and_the_unit_line_without_the_key_in_them(
@@ -112,7 +115,7 @@ def test_a_second_run_changes_nothing_and_turning_it_off_removes_the_sender(tmp_
     assert off.returncode == 0, off.stdout + off.stderr
     assert not (tmp_path / "bin" / "intake-send").exists()
     assert not (tmp_path / "etc" / "trivy-intake.conf").exists()
-    assert "ExecStartPost" not in (tmp_path / "units" / "hnx-trivy.service").read_text()
+    assert "intake-send" not in (tmp_path / "units" / "hnx-trivy.service").read_text()
 
 
 @pytest.mark.parametrize(
@@ -454,8 +457,6 @@ def test_a_timeout_that_is_not_a_go_duration_is_refused(tmp_path, value):
 
 
 def test_a_failed_rootfs_scan_is_written_to_the_failed_list_but_a_failed_sbom_is_not(tmp_path):
-    import subprocess
-
     fake_cli = tmp_path / "trivy-cli"
     fake_cli.write_text(
         '#!/bin/sh\ncase "$*" in *cyclonedx*) exit 4;; *--scanners*) [ -e "$FAIL_ROOTFS" ] && exit 5;; esac\n'
@@ -476,3 +477,52 @@ def test_a_failed_rootfs_scan_is_written_to_the_failed_list_but_a_failed_sbom_is
     subprocess.run(["sh", str(tmp_path / "bin" / "scan")], check=True, capture_output=True, env=env)
     assert (state / "images" / "failed").read_text().splitlines() == ["rootfs"]
     assert (state / "rootfs.json").read_text() == '{"old": true}'  # still the old report on disk
+
+
+def run_unit(unit: str, env: dict, installed: dict[str, str]) -> tuple[list[str], bool]:
+    """The unit's ExecStart=/ExecStartPost= lines as systemd runs a oneshot's: in order, stopping at the first
+    failure of a line without the ``-`` prefix.  ``installed`` maps the unit's fixed program paths to the test's
+    copies.  Returns the programs that ran and whether the unit failed."""
+    ran = []
+    for line in unit.splitlines():
+        m = re.match(r"ExecStart(?:Post)?=(-?)(.*)", line)
+        if not m:
+            continue
+        argv = shlex.split(m.group(2))
+        argv[0] = installed.get(argv[0], argv[0])
+        ran.append(Path(argv[0]).name)
+        if subprocess.run(argv, env=env, capture_output=True).returncode != 0 and not m.group(1):
+            return ran, True
+    return ran, False
+
+
+@pytest.mark.parametrize(("scanner_exit", "unit_fails"), [(0, False), (1, True)])
+def test_a_failed_scan_fails_the_job_after_the_files_are_written_and_sent(
+    tmp_path, scanner_exit, unit_fails
+):
+    fake_cli = tmp_path / "trivy-cli"
+    fake_cli.write_text(
+        '#!/bin/sh\nout=""; while [ $# -gt 0 ]; do [ "$1" = --output ] && out="$2"; shift; done\n'
+        f'[ -n "$out" ] && echo \'{{}}\' > "$out"; exit {scanner_exit}\n'
+    )
+    fake_cli.chmod(0o755)
+    v = role_vars(tmp_path, trivy_cli=str(fake_cli), trivy_skip_db_update=True, **ON)
+    assert run_role(tmp_path, "trivy", "config", v, env=SECRET).returncode == 0
+    # stands in for the installed sender: what matters here is that the unit still runs it
+    (tmp_path / "bin" / "intake-send").write_text("#!/bin/sh\nexit 0\n")
+    unit = (tmp_path / "units" / "hnx-trivy.service").read_text()
+    installed = {"/usr/local/libexec/homelabnext/trivy-scan": str(tmp_path / "bin" / "scan")}
+    ran, failed = run_unit(unit, dict(os.environ), installed)
+    assert failed is unit_fails
+    assert ran == ["scan", "sbom-delta", "intake-send", "grep"]  # both get a partial scan too
+    assert (tmp_path / "state" / "last-run").read_text().strip() == str(scanner_exit)
+    assert (tmp_path / "state" / "rootfs.json").exists()
+
+
+def test_a_last_run_that_cannot_be_written_fails_the_scan_script(tmp_path):
+    """A full disk would otherwise leave the previous run's 0 for the unit to read."""
+    v = role_vars(tmp_path, trivy_cli="true", trivy_skip_db_update=True)
+    assert run_role(tmp_path, "trivy", "config", v, env=SECRET).returncode == 0
+    (tmp_path / "state" / "last-run.tmp").mkdir(parents=True)  # the write is refused
+    r = subprocess.run(["sh", str(tmp_path / "bin" / "scan")], capture_output=True)
+    assert r.returncode == 1

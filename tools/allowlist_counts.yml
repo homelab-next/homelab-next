@@ -7,31 +7,31 @@
 # digests: the sha256 of each entry list's sorted entries, so an entry edited in place (a glob
 # widened, a path swapped) changes this file too; `make allowlist-counts` records it.
 counts:
-  product-names-allow: 135
-  no-raw-endpoints-allow: 85
+  product-names-allow: 138
+  no-raw-endpoints-allow: 88
   scripts-allow: 39
   caddy-lint-allow: 4
   credential-headers-allow: 1
   identifier-names-allow: 26
   run-output-lint-allow: 0
-  shared-helpers-allow: 26
+  shared-helpers-allow: 27
   staging-proof-allow: 48
   table-name-allow: 7
   tls-verify-allow: 0
   workstation-refs-allow: 2
   yaml-loader-allow: 52
-  scrub-allow-markers: 78
-  no-raw-endpoint-markers: 406
+  scrub-allow-markers: 95
+  no-raw-endpoint-markers: 425
   rl009-floating-markers: 7
 digests:
-  product-names-allow: sha256:637f5827f9648886701c30960cf2d71bc110ef883faac2ff2df020b4ce1ae4f7
-  no-raw-endpoints-allow: sha256:b88a4abd7931b762103528959f27922c9c8196fcaf7e2c44035588fee9b1606d
+  product-names-allow: sha256:af772eb2a0f78c64451d6ce6bd7b85d48d5af65ce4f9f1e38fff405df5b390ec
+  no-raw-endpoints-allow: sha256:192dc7a2f7726f1a4e13b0bad153a6e893af3bd062ef592c9707fb4c0879a985
   scripts-allow: sha256:0824d48a9c174d2002098b981bf389812dd9c1a5fd0b2b1866484fc2fe773953
   caddy-lint-allow: sha256:b14357e3e396abaf43255c870a43e23f4acedbdb85692c67777de507fe0740c8
   credential-headers-allow: sha256:741f0c84795e4d682d16a229a223a75fc3080304ad8d56716be9730c2524c230
   identifier-names-allow: sha256:47fe264edbe007c21413926344e627ac399f86e8dd819f540197d04de6642a56
   run-output-lint-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-  shared-helpers-allow: sha256:e8425cf6998b521569263238e3e5bb66b17b853b6053c17052fa9a00aae77f65
+  shared-helpers-allow: sha256:dadb711651e44fa5c75a44ac1c555f041a4445a9b3f10c87aa036e68e777d851
   staging-proof-allow: sha256:f1fea2010c0307c39babbfd2baa9c5cb469c49f485fabb43a465f3069845cade
   table-name-allow: sha256:501c50ee95daa111e37eccd0481f6b5e2a7393042d397035b06360b999b32907
   tls-verify-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855

@@ -46,6 +46,9 @@ keycloak_ca_ref: secret:keycloak/ca
 keycloak_reserved_usernames: [operator-one]
 keycloak_mem_limit: 1536m
 keycloak_db_mem_limit: 512m
+# sign-ins and admin changes as journal lines (the container logs to the host journal, successes
+# included, so the guest's log collection carries them; README, "Sign-in events")
+keycloak_event_log: true
 keycloak_start: true
 keycloak_validate_with_docker: true
 keycloak_health_timeout: 15

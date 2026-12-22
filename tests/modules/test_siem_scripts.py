@@ -481,3 +481,16 @@ def test_the_webhook_script_runs_on_the_products_python_3_10():
     # the manager's own interpreter is 3.10: no datetime.UTC (a formatter's "modernise" breaks it)
     source = (FILES / "custom-hnx-alert.py").read_text()
     assert "import UTC" not in source and "datetime.UTC" not in source
+
+
+def test_the_origin_names_the_record_and_never_the_command():
+    raw = {
+        "id": "1.2",
+        "rule": {"id": "40101", "level": 12, "description": "d"},
+        "data": {"win": {"eventdata": {"user": "HOST\\someone", "commandLine": "tool -p secret"}}},
+        "full_log": "COMMAND=/bin/x",
+    }
+    event = alert.build(raw, {"source": "svc:siem"})
+    assert event["data"]["origin"] == {"rule": "40101", "level": 12, "account": "HOST\\someone"}
+    assert "secret" not in json.dumps(event) and "COMMAND" not in json.dumps(event)
+    assert "origin" not in alert.build({"id": "1.2"}, {"source": "svc:siem"})["data"]

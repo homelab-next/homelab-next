@@ -3,10 +3,20 @@
 # in the container), and every upstream TLS file the sites name (edge-tls/, mounted read-only at
 # the generator's directory), written from the secret store by reference, owned by the container's
 # user with the mode the generator gives (a key 0600). A file the sites no longer name is removed.
+- name: With a trusted proxy, every site can be told to drop the client's X-Forwarded-*
+  ansible.builtin.assert:
+    that: caddy_sites_text | regex_findall(caddy_site_log_pattern) | length == caddy_acme_domains | length
+    fail_msg: >-
+      caddy: a generated site does not end in `log hnx_access`, so the client's X-Forwarded-*
+      could reach its upstream with caddy_trusted_proxies set; nothing was written
+  when: caddy_trusted_proxies | length > 0
+
 - name: Install the generated sites
   ansible.builtin.copy:
     dest: "{{ caddy_data_root }}/config/sites.caddy"
-    content: "{{ caddy_sites_text }}"
+    content: >-
+      {{ caddy_sites_text if caddy_trusted_proxies | length == 0 else
+         caddy_sites_text | regex_replace(caddy_site_log_pattern, caddy_site_forwarded_strip) }}
     owner: "{{ caddy_owner }}"
     group: "{{ caddy_gid | int }}"
     mode: "0640"

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import time
+
 from conformance.fakes.event_bus import (
     BrokenDlqEventBus,
     CrashLoopEventBus,
@@ -10,6 +12,7 @@ from conformance.fakes.event_bus import (
     FakeEventBus,
     InMemoryDlqEventBus,
     LosesUnsettledEventBus,
+    NackDiscardsEventBus,
     ReplayingEventBus,
     RestartsAtTailEventBus,
     SettledNackRequeuesEventBus,
@@ -26,12 +29,31 @@ SUITE = Suite(
     "events",
     "publish/consume with acknowledgement, bounded redelivery and dead letters",
     "conformance.protocols.events:EventBus",
-    version="1.0.0",
+    version="1.0.1",
 )
 
 
 def _subject(bus, leaf="a"):
     return f"conf.{uniq('t').replace('-', '')}.{leaf}"
+
+
+#: how long a check waits for a delivery the bus owes it.  A fetch returns what is deliverable
+#: now, and a product may acknowledge a publish before its consumers can be handed the message
+#: (NATS JetStream does), so one empty fetch right after a publish proves nothing.  It must stay
+#: below the redelivery lease of the bus under test (the lab's ``ack_wait`` is 3 s): a longer wait
+#: takes the lease running out for the redelivery a nack or a reopen asks for.
+ARRIVAL_S = 1.0
+
+
+def _receive(c, n=1, want=1):
+    """Up to ``n`` deliveries: fetch until ``want`` have arrived, or ``ARRIVAL_S`` has passed.
+    ``want=0`` is one fetch."""
+    deadline = time.monotonic() + ARRIVAL_S
+    got = list(c.fetch(n))
+    while len(got) < want and time.monotonic() < deadline:
+        time.sleep(0.01)
+        got += c.fetch(n - len(got))
+    return got
 
 
 @SUITE.check("delivers-in-publish-order", "one consumer sees messages in the order published")
@@ -40,7 +62,7 @@ def _(bus):
     c = bus.consumer(uniq("c"), s)
     for i in range(5):
         bus.publish(s, f"m{i}".encode())
-    got = [d.data for d in c.fetch(10)]
+    got = [d.data for d in _receive(c, 10, want=5)]
     assert got == [f"m{i}".encode() for i in range(5)], f"got {got}"
 
 
@@ -55,7 +77,7 @@ def _(bus):
     s = _subject(bus)
     c = bus.consumer(uniq("c"), s)
     bus.publish(s, b"x")
-    (d,) = c.fetch(1)
+    (d,) = _receive(c)
     d.ack()
     assert list(c.fetch(5)) == [], "acked message was redelivered"
 
@@ -65,10 +87,12 @@ def _(bus):
     s = _subject(bus)
     c = bus.consumer(uniq("c"), s, max_deliver=3)
     bus.publish(s, b"x")
-    (d1,) = c.fetch(1)
+    (d1,) = _receive(c)
     assert d1.attempt == 1, f"first attempt is {d1.attempt}"
     d1.nack()
-    (d2,) = c.fetch(1)
+    back = _receive(c)
+    assert back, f"a nacked message did not come back within {ARRIVAL_S} s"
+    (d2,) = back
     assert d2.data == b"x" and d2.attempt == 2, f"redelivery attempt {d2.attempt}"
 
 
@@ -80,7 +104,7 @@ def _(bus):
     c = bus.consumer(uniq("c"), s, max_deliver=2)
     bus.publish(s, b"poison")
     for _ in range(2):
-        (d,) = c.fetch(1)
+        (d,) = _receive(c)
         d.nack()
     assert list(c.fetch(5)) == [], "message delivered beyond max_deliver"
     dead = c.dead_letters()
@@ -92,7 +116,7 @@ def _(bus):
     s = _subject(bus)
     c = bus.consumer(uniq("c"), s, max_deliver=5)
     bus.publish(s, b"bad")
-    (d,) = c.fetch(1)
+    (d,) = _receive(c)
     d.term()
     assert list(c.fetch(5)) == []
     assert [x.data for x in c.dead_letters()] == [b"bad"]
@@ -106,7 +130,7 @@ def _(bus):
     s, name = _subject(bus), uniq("c")
     c = bus.consumer(name, s, max_deliver=5)
     bus.publish(s, b"bad")
-    (d,) = c.fetch(1)
+    (d,) = _receive(c)
     d.term()
     assert [x.data for x in c.dead_letters()] == [b"bad"], "term did not dead-letter"
     c = bus.consumer(name, s, max_deliver=5)
@@ -126,7 +150,7 @@ def _(bus):
     bus.publish(s, b"poison")
     attempts = []
     for _ in range(5):  # the process dies holding the message, five times
-        got = list(c.fetch(1))
+        got = _receive(c, want=1 if len(attempts) < 3 else 0)
         if not got:
             break
         attempts.append(got[0].attempt)
@@ -143,7 +167,7 @@ def _(bus):
     first = bus.publish(s, b"x", msg_id=mid)
     second = bus.publish(s, b"x", msg_id=mid)
     assert first == second, f"sequence differs for a repeat: {first} vs {second}"
-    assert len(list(c.fetch(10))) == 1, "duplicate msg_id delivered twice"
+    assert len(_receive(c, 10)) == 1, "duplicate msg_id delivered twice"
 
 
 @SUITE.check(
@@ -154,10 +178,10 @@ def _(bus):
     s = _subject(bus)
     c1, c2 = bus.consumer(uniq("c"), s), bus.consumer(uniq("c"), s)
     bus.publish(s, b"x")
-    got = list(c1.fetch(5))
+    got = _receive(c1, 5)
     assert len(got) == 1, f"the first durable got {len(got)} messages"
     got[0].ack()  # settled by one durable: still undelivered to the other (no work-queue retention)
-    assert [d.data for d in c2.fetch(5)] == [b"x"], (
+    assert [d.data for d in _receive(c2, 5)] == [b"x"], (
         "a message one durable acked is gone for another"
     )
 
@@ -168,7 +192,7 @@ def _(bus):
     c = bus.consumer(uniq("c"), base + ".a")
     bus.publish(base + ".b", b"other")
     bus.publish(base + ".a", b"mine")
-    assert [d.data for d in c.fetch(10)] == [b"mine"]
+    assert [d.data for d in _receive(c, 10)] == [b"mine"]
 
 
 @SUITE.check(
@@ -179,9 +203,9 @@ def _(bus):
     s, name = _subject(bus), uniq("c")
     c = bus.consumer(name, s)
     bus.publish(s, b"x")
-    (d1,) = c.fetch(1)  # the process "crashes" here: no ack, nack or term
+    (d1,) = _receive(c)  # the process "crashes" here: no ack, nack or term
     c = bus.consumer(name, s)
-    got = list(c.fetch(5))
+    got = _receive(c, 5)
     assert [d.data for d in got] == [b"x"], f"after restart got {[d.data for d in got]}"
     assert got[0].attempt == d1.attempt + 1, f"redelivery attempt {got[0].attempt}"
     got[0].ack()
@@ -197,11 +221,11 @@ def _(bus):
     c = bus.consumer(name, s)
     for i in range(4):
         bus.publish(s, f"m{i}".encode())
-    for d in c.fetch(2):
+    for d in _receive(c, 2, want=2):
         d.ack()
     bus.publish(s, b"m4")
     c = bus.consumer(name, s)
-    got = [d.data for d in c.fetch(10)]
+    got = [d.data for d in _receive(c, 10, want=3)]
     assert got == [b"m2", b"m3", b"m4"], f"after reopen got {got}"
 
 
@@ -213,15 +237,15 @@ def _(bus):
     s = _subject(bus)
     c = bus.consumer(uniq("c"), s, max_deliver=5)
     bus.publish(s, b"acked")
-    (d,) = c.fetch(1)
+    (d,) = _receive(c)
     d.ack()
     d.nack()
     assert list(c.fetch(5)) == [], "a nack after an ack redelivered the message"
     bus.publish(s, b"nacked")
-    (e,) = c.fetch(1)
+    (e,) = _receive(c)
     e.nack()
     e.nack()
-    first = list(c.fetch(5))
+    first = _receive(c, 5)
     assert [x.data for x in first] == [b"nacked"], f"got {[x.data for x in first]}"
     first[0].ack()
     assert list(c.fetch(5)) == [], "a second nack queued the message twice"
@@ -245,9 +269,9 @@ def _(bus):
         s, name = _subject(bus), uniq("c")
         c = bus.consumer(name, s, max_deliver=5)
         bus.publish(s, b"reopened")
-        (old,) = c.fetch(1)
+        (old,) = _receive(c)
         c = bus.consumer(name, s, max_deliver=5)
-        (live,) = c.fetch(1)
+        (live,) = _receive(c)
         if live_first:
             live.ack()  # done: a stale settlement must neither requeue nor dead-letter it
             settle(old, how_stale)
@@ -258,7 +282,7 @@ def _(bus):
 
     for how in SETTLE:
         c = reopened(how, live_first=False)
-        got = [d.data for d in c.fetch(5)]
+        got = [d.data for d in _receive(c, 5)]
         assert got == [b"reopened"], f"a stale {how} settled the live delivery: redelivered {got}"
         assert list(c.dead_letters()) == [], f"a stale {how} dead-lettered the live delivery"
         c = reopened(how, live_first=True)
@@ -270,12 +294,12 @@ def _(bus):
         s = _subject(bus)
         c = bus.consumer(uniq("c"), s, max_deliver=5)
         bus.publish(s, b"again")
-        (first,) = c.fetch(1)
+        (first,) = _receive(c)
         first.nack()
-        (second,) = c.fetch(1)
+        (second,) = _receive(c)
         settle(first, how)  # settled already: must not count, and must not touch ``second``
         second.nack()
-        got = [d.data for d in c.fetch(5)]
+        got = [d.data for d in _receive(c, 5)]
         assert got == [b"again"], f"a second {how} settled the redelivery: redelivered {got}"
         assert list(c.dead_letters()) == [], f"a second {how} dead-lettered the redelivery"
 
@@ -289,7 +313,7 @@ def _(bus):
     bus.publish(s, b"before")
     c = bus.consumer(uniq("c"), s)
     bus.publish(s, b"after")
-    got = [d.data for d in c.fetch(10)]
+    got = [d.data for d in _receive(c, 10)]
     assert got == [b"after"], f"a new consumer was handed {got}"
 
 
@@ -304,7 +328,7 @@ def _(bus):
     c = bus.consumer(uniq("c"), base + ".*")
     bus.publish(base + ".a", b"1")
     bus.publish(base + ".a.deep", b"2")
-    assert [d.data for d in c.fetch(10)] == [b"1"]
+    assert [d.data for d in _receive(c, 10)] == [b"1"]
 
 
 def make_fake():
@@ -312,6 +336,11 @@ def make_fake():
 
 
 MUTANTS = {
+    "nack-discards": Mutant(
+        NackDiscardsEventBus,
+        "nack-redelivers-with-attempt-count",
+        "a nacked message is dropped: no redelivery and no dead letter",
+    ),
     "dlq-drops-messages": Mutant(
         BrokenDlqEventBus,
         "dlq-after-max-deliver",

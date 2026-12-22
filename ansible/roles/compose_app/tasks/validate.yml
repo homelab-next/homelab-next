@@ -83,6 +83,9 @@
       - item.value.cap_add | default([]) | reject('match', '^[A-Z][A-Z_]*\Z') | list | length == 0
       - item.value.cap_add | default([]) | map('regex_replace', '^CAP_', '') | intersect(compose_app_dangerous_caps | difference(['NET_ADMIN'] if compose_app_allow_net_admin | bool else [])) | length == 0 or compose_app_allow_privileged | bool
       - item.value.init is not defined or item.value.init is boolean
+      # how long a stop or recreate waits before the runtime kills: a duration with its unit
+      - item.value.stop_grace_period is not defined or (item.value.stop_grace_period is string and item.value.stop_grace_period is match('^[1-9][0-9]*(s|m|h)\Z'))
+      - item.value.log_driver is not defined or item.value.log_driver in ['json-file', 'journald']
       # an entrypoint is a list of words (never one string a shell would split), each a non-empty string
       - item.value.entrypoint is not defined or (item.value.entrypoint is sequence and item.value.entrypoint is not string and item.value.entrypoint is not mapping and item.value.entrypoint | length > 0 and item.value.entrypoint | reject('string') | list | length == 0)
       - item.value.user is not defined or (item.value.user | string) is match('^[A-Za-z0-9_][A-Za-z0-9_.-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]*)?\Z')
@@ -123,7 +126,7 @@
       any way) needs compose_app_allow_root, and the root group compose_app_allow_root_group; mem_limit looks like 256m;
       env_file is a list of canonical paths without `$` or a leading `~`; devices is a list of DRM render
       nodes (/dev/dri/renderDNNN) or CDI GPU names (nvidia.com/gpu=N or =all) and group_add a list of
-      group numbers other than 0; ulimits only memlock, -1 or a number; hostname is one lower-case label, and not
+      group numbers other than 0; log_driver is json-file or journald; ulimits only memlock, -1 or a number; stop_grace_period a duration with its unit (600s, 10m, 1h); hostname is one lower-case label, and not
       beside network_mode
   loop: "{{ compose_app_spec.services | dict2items }}"
   loop_control:

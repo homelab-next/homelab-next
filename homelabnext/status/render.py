@@ -17,7 +17,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import html
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +52,11 @@ th,td{border-bottom:1px solid var(--line);padding:.4rem .5rem;text-align:left;ve
 .fail{color:var(--fail);border-left-color:var(--fail)}
 .unknown{color:var(--unknown);border-left-color:var(--unknown)}
 .stale{color:var(--stale);border-left-color:var(--stale)}
+.lead{font-size:1.05rem;margin:0 0 .75rem}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,21rem),1fr));gap:0 .75rem;align-items:start}
+.mh{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:.15rem .6rem}
+.what{color:var(--mute);font-size:.88rem}.why{margin:.35rem 0;padding-left:1rem;font-size:.88rem;overflow-wrap:anywhere}
+.full{display:block}.why li{margin:.2rem 0}
 .tile.ok,.tile.warn,.tile.fail,.tile.unknown,.tile.stale{color:inherit}
 code{font-size:.85em}
 .md h1,.md h2,.md h3,.md h4{margin:.9rem 0 .3rem;font-size:1rem}.md h1{font-size:1.1rem}
@@ -196,14 +201,6 @@ padding:0 .35rem;margin-right:.3rem;text-decoration:none}
 border:1px solid var(--line);border-left:.35rem solid var(--unknown);border-radius:.4rem;padding:.4rem .6rem;color:inherit}
 .prow.ok{border-left-color:var(--ok)}.prow.warn{border-left-color:var(--warn)}.prow.fail{border-left-color:var(--fail)}
 .prow>div:first-child a{color:inherit;text-decoration:none}
-.cells{display:flex;flex-wrap:wrap;gap:.25rem}
-.cell{min-width:2.6rem;text-align:center;font:600 .72rem ui-monospace,monospace;padding:.1rem .25rem;border:1px solid currentColor;
-border-radius:.25rem;text-decoration:none}
-.cell.pass{color:var(--ok)}.cell.fail{color:var(--bg);background:var(--fail);border-color:var(--fail)}
-.cell.error{color:var(--warn)}.cell.untested{color:var(--unknown);border-style:dashed}.cell.deferred{color:var(--mute);border-style:dotted}
-.cell.on{outline:2px solid var(--ink);outline-offset:1px}
-.cell.pass::before{content:"\\2713 "}.cell.fail::before{content:"\\2715 "}.cell.error::before{content:"! "}
-.cell.untested::before{content:"? "}.cell.deferred::before{content:"\\2013 "}
 .rsteps{padding-left:1.4rem}.rsteps li{margin:.25rem 0}
 .hudp{display:block}.hudp nav{width:auto;border-right:0;border-bottom:1px solid var(--line);display:flex;
 flex-wrap:wrap;gap:.25rem .5rem;align-items:center;padding:.5rem .9rem}.hudp nav h1{margin:0 .5rem 0 0}
@@ -225,6 +222,8 @@ border-radius:.6rem;padding:.65rem .75rem;margin:0 0 .6rem;text-decoration:none}
 .hcard .k,.cpc .h{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.25rem;font-size:.72rem;
 letter-spacing:.07em;text-transform:uppercase;color:var(--mute)}.cpc .h i{font-style:normal}
 .hcard .meta{color:var(--mute);font-size:.78rem}.hcard details{margin-top:.35rem;font-size:.8rem;color:var(--mute)}
+.hcard.ok,.cpc.ok,.hchip.ok{border-left-color:var(--ok)}.hcard.warn,.cpc.warn,.hchip.warn{border-left-color:var(--warn)}
+.hcard.fail,.cpc.fail,.hchip.fail{border-left-color:var(--fail)}.hcard.stale,.cpc.stale,.hchip.stale{border-left-color:var(--stale)}
 .cpc:hover,.hchip:hover,.stn:hover b{text-decoration:underline}
 .calm{color:var(--mute);padding:.8rem;border:1px dashed var(--line);border-radius:.6rem;margin:0 0 .6rem}
 .lrow{display:grid;grid-template-columns:7.5rem minmax(0,1fr);gap:.5rem;align-items:start;padding:.7rem 0;
@@ -486,17 +485,22 @@ def render_html(
     live: bool = False,
     private: bool = False,
     panels: str | None = None,
+    draw: Mapping[str, Callable[[str, Mapping[str, Any]], str]] | None = None,
 ) -> str:
-    """The page for one status document (deterministic)."""
+    """The page for one status document (deterministic).  ``draw``: the named view's own drawing
+    of a panel kind, called with the view id and its payload (:mod:`homelabnext.status.hud_panels`,
+    for a signed-in viewer only); the public page has none."""
     sections = []
     titles = {m["id"]: m["title"] for m in doc["menu"]}
     order = sorted(doc["views"], key=lambda v: (v == doc["main"], list(titles).index(v)))
     for vid in order:
         p = doc["views"][vid]
         cls = "view main" if vid == doc["main"] else "view"
+        own = (draw or {}).get(p["panel"])
+        body = own(vid, p) if own else _PANELS[p["panel"]](p, docs_base)
         sections.append(
             f'<section id="view-{_e(vid)}" class="{cls}" data-panel="{_e(p["panel"])}">'
-            f"<h2>{_e(titles[vid])}</h2>{_PANELS[p['panel']](p, docs_base)}</section>"
+            f"<h2>{_e(titles[vid])}</h2>{body}</section>"
         )
     nav = nav_html(doc, live=live, private=private, panels=panels)
     return shell_html(doc, doc["title"], "".join(sections), nav=nav)

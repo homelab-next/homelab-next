@@ -173,7 +173,7 @@ imports its package lazily). Current names, in that order: `registry`, `new`, `g
 `golden`,
 `site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
 `recovery`, `scripts`, `events`, `status`, `publishing`, `graph`, `mcp`, `broker`, `codemode`, `modules`, `custom`,
-`ssh-ca`, `lake`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `retro`, `github-usage`, `drift`, `exercise`, `governance`.
+`ssh-ca`, `lake`, `brief`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `retro`, `github-usage`, `drift`, `exercise`, `governance`.
 `parity` is a library only (the swap runner calls it; no sub-command).
 Exit codes everywhere: `0` ok, `1` a check failed, `2` misconfiguration or bad input, `>=100` the
 check itself could not measure.
@@ -533,7 +533,7 @@ change until its ADR is accepted):
 | `events/agent.job.finished` | 1.2 | `schemas/events/agent.job.finished.schema.json` | stable |
 | `events/agent.job.rejected` | 1.0 | `schemas/events/agent.job.rejected.schema.json` | stable |
 | `events/agent.job.started` | 1.0 | `schemas/events/agent.job.started.schema.json` | stable |
-| `events/alert.created` | 1.3 | `schemas/events/alert.created.schema.json` | stable |
+| `events/alert.created` | 1.4 | `schemas/events/alert.created.schema.json` | stable |
 | `events/case.opened` | 1.2 | `schemas/events/case.opened.schema.json` | stable |
 | `events/decision.requested` | 1.2 | `schemas/events/decision.requested.schema.json` | stable |
 | `events/decision.returned` | 1.3 | `schemas/events/decision.returned.schema.json` | stable |
@@ -580,7 +580,7 @@ change until its ADR is accepted):
 | `platform/orchestrator_profile` | 1.0 | `schemas/platform/orchestrator_profile.schema.json` | draft |
 | `platform/role_interface` | 1.0 | `schemas/platform/role_interface.schema.json` | stable |
 | `platform/script_header` | 1.0 | `schemas/platform/script_header.schema.json` | stable |
-| `platform/service` | 2.17 | `schemas/platform/service.json` | stable |
+| `platform/service` | 2.18 | `schemas/platform/service.json` | stable |
 | `platform/site` | 1.6 | `schemas/platform/site.schema.json` | stable |
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |
 | `platform/swap_record` | 1.2 | `schemas/platform/swap_record.schema.json` | stable |
@@ -600,11 +600,12 @@ change until its ADR is accepted):
 | `status/agent_activity` | 1.0 | `schemas/status/agent_activity.schema.json` | stable |
 | `status/agent_activity_detail` | 1.0 | `schemas/status/agent_activity_detail.schema.json` | stable |
 | `status/agents` | 1.4 | `schemas/status/agents.schema.json` | stable |
+| `status/brief` | 1.0 | `schemas/status/brief.schema.json` | draft |
 | `status/last_run` | 1.0 | `schemas/status/last_run.schema.json` | stable |
 | `status/observation` | 1.0 | `schemas/status/observation.schema.json` | stable |
 | `status/orchestration_export` | 1.2 | `schemas/status/orchestration_export.schema.json` | stable |
 | `status/roster` | 1.0 | `schemas/status/roster.schema.json` | stable |
-| `status/views` | 1.13 | `schemas/status/views.schema.json` | stable |
+| `status/views` | 1.14 | `schemas/status/views.schema.json` | stable |
 | `strategy/doctrine` | 1.1 | `schemas/strategy/doctrine.schema.json` | stable |
 | `strategy/measure` | 2.0 | `schemas/strategy/measure.schema.json` | stable |
 | `strategy/objective` | 2.0 | `schemas/strategy/objective.schema.json` | stable |

@@ -10,6 +10,7 @@ lake_writer_known_tables:
   - detection_finding
   - dns_activity
   - file_activity
+  - github_audit
   - http_activity
   - network_activity
   - process_activity

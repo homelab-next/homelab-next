@@ -1,0 +1,14 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role wazuh); local changes are overwritten.
+[Unit]
+Description=homelabnext SIEM software inventory metrics (role wazuh)
+After=docker.service
+
+[Service]
+Type=oneshot
+# the timer's runs are reported to the shared last-run record (the writer runs privileged: +)
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ wazuh_last_run_dir }} --group {{ wazuh_last_run_group }} --job timer:wazuh/hnx-wazuh-software --unit %n --calendar "{{ wazuh_software_inventory_interval }}" --delay 0
+ExecStart=/usr/local/libexec/homelabnext/hnx-wazuh-software --compose-file {{ wazuh_dir }}/docker-compose.yml --out {{ wazuh_textfile_dir }}/siem_software.prom --owner {{ wazuh_textfile_owner }}{% for a in wazuh_software_inventory_agents %} --agent {{ a }}{% endfor %}
+
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ wazuh_last_run_dir }} --group {{ wazuh_last_run_group }} --job timer:wazuh/hnx-wazuh-software --unit %n --calendar "{{ wazuh_software_inventory_interval }}" --delay 0
+Nice=10

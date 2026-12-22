@@ -17,7 +17,8 @@ Its refusals follow the gateway's wire format:
 - ``403 run_budget_exhausted`` names ``budget``, ``limit`` and ``used`` (ADR-0047 decision 7) and
   is recorded.
 
-``lag_s`` delays when a record becomes visible, and ``dropped_records`` stands for the gateway's
+``lag_s`` delays when a record becomes visible (a step's ``frozen_s`` and ``judged_s`` set it
+while a call is held, so a check decides when a launcher's stall timer runs, not the host's speed), and ``dropped_records`` stands for the gateway's
 ``usage_records_dropped``, which is cumulative since the gateway started: the launcher counts only
 what was dropped after a run began. The run token travels in ``RUN_TOKEN_HEADER``
 (:mod:`homelabnext.orchestration.trace`), the one name ADR-0051 decision 13 fixes.
@@ -51,6 +52,8 @@ from conformance.fakes.runner_mcp_reply import mcp_reply
 from homelabnext.orchestration.trace import RUN_TOKEN_HEADER
 
 _IDS = itertools.count(1)
+#: a record lag no launcher's gateway wait covers: its records cannot be judged
+STALE_LAG_S = 300.0
 
 
 def offered_name(body: bytes, server: str, name: str) -> str:
@@ -156,12 +159,18 @@ class FakeGateway(_Fake):
     - ``{"content": text}``, a final answer, sized unless ``"usage": False``;
     - ``{"tool": [server, name]}``, a reply asking for one tool call;
     - ``{"status": 400 | 429 | 403, ...}``, a refusal (403 takes ``budget``);
-    - ``{"hang": seconds}``, which answers only after that long."""
+    - ``{"hang": seconds}``, which answers only after that long.
+
+    Any step may also hold its call before answering it: ``"frozen_s"`` with the records too late
+    to judge, then ``"judged_s"`` with them current. After a ``judged_s`` hold they are too late
+    again until the next one, so the time the body takes between calls is not judged."""
 
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
         self.usage: list[dict[str, Any]] = []
         self.lag_s = 0.0
+        #: until this time the records are current whatever ``lag_s`` says (a ``judged_s`` hold)
+        self._judged_until = 0.0
         self.dropped_records = 0
         #: the reasoning_effort levels the "model" takes, or None for any (and none)
         self.accepted_efforts: frozenset[str] | None = None
@@ -183,7 +192,8 @@ class FakeGateway(_Fake):
         return self.dropped_records
 
     def watermark(self) -> float:
-        return time.time() - self.lag_s
+        now = time.time()
+        return now if now < self._judged_until else now - self.lag_s
 
     # -- the same view over HTTP, for a launcher in another process: the gateway's GET /healthz
     # and GET /v1/usage, the fields runner/agent's HTTPGateway reads ---------------------------
@@ -224,6 +234,15 @@ class FakeGateway(_Fake):
         if "hang" in step:
             time.sleep(step["hang"])
             step = {"content": "late"}
+        if "frozen_s" in step:
+            self.lag_s = STALE_LAG_S
+            time.sleep(step["frozen_s"])
+        if "judged_s" in step:
+            # the window closes by the clock, not by this thread waking: after a pause of the whole
+            # process the launcher must not find the records still current
+            self.lag_s = STALE_LAG_S
+            self._judged_until = time.time() + step["judged_s"]
+            time.sleep(step["judged_s"])
         trace_id = tp.split("-")[1] if tp.count("-") == 3 else None
 
         def record(status: int, code: str | None, tokens: tuple[int, int] | None) -> None:

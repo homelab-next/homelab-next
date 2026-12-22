@@ -14,3 +14,19 @@
       ansible.builtin.command:
         argv: [docker, compose, -f, "{{ documents_dir | default('/opt/compose/documents') }}/docker-compose.yml", down]
       changed_when: true
+    - name: Stop the nightly database copy (a no-op when it was never on)
+      ansible.builtin.command:
+        argv: ["systemctl", disable, --now, "hnx-export-documents.timer"]
+      changed_when: true
+      failed_when: false
+    - name: Delete its units
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/etc/systemd/system/hnx-export-documents.timer"
+        - "/etc/systemd/system/hnx-export-documents.service"
+    - name: Reload systemd
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      changed_when: true

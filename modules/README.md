@@ -33,6 +33,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [zeek](zeek/README.md) | network sensor (traffic logs), one container per capture interface |
 | [alert-intake](alert-intake/README.md) | turns SIEM alerts into deduplicated alert records |
 | [audit-trail](audit-trail/README.md) | AI-agent audit events with ATT&CK tags into the lake |
+| [github-audit](github-audit/README.md) | the organization's GitHub audit log into the lake (ships switched off) |
 | [vulnerability-intake](vulnerability-intake/README.md) | host vulnerability scans (Trivy) into the lake's vulnerability_finding table |
 | [source-census](source-census/README.md) | flags log sources that went silent |
 | [risk-score](risk-score/README.md) | scores each visible host from its findings; a host it cannot see has no score |

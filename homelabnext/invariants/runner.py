@@ -34,7 +34,7 @@ import pathlib
 import re
 import subprocess
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 
 from .api import ERROR, FAIL, PASS, SKIP, Context, Registry
 
@@ -56,8 +56,8 @@ __all__ = [
 
 EXIT_PASS, EXIT_FAIL, EXIT_COULD_NOT_MEASURE = 0, 1, 100
 RESULTS_SCHEMA = "homelabnext.invariants.results/1"
-EVIDENCE_MAX = 700
-EVIDENCE_HEAD = 400
+EVIDENCE_MAX = 4000
+EVIDENCE_HEAD = 3200
 DEFAULT_TIMEOUT = 120
 RED = (FAIL, ERROR)
 #: a page's body in bytes: well under the 4 KiB at which a notify service refuses a plain message
@@ -343,6 +343,7 @@ def page_changes(
     standing_after_s: int | None = None,
     standing_every_s: int = 86400,
     now: dt.datetime | None = None,
+    seat: Collection[str] = (),
 ) -> tuple[list[str], list[str]]:
     """Send at most one 'newly broken' and one 'recovered' message, then persist state.
 
@@ -357,6 +358,10 @@ def page_changes(
     ``standing_after_s`` (off when None) adds one more page, "Invariants still red", at most once
     per ``standing_every_s``: every criterion red for at least that long, with its age, oldest
     first.  The time each was first seen red is kept beside the state file (``<state>.standing``).
+
+    ``seat`` holds the ids of the criteria with ``route: seat``: they are left out of all three
+    messages.  Their status is still kept in the state and the standing file, and the return value
+    still lists them.
     """
     prev = load_state(state_path)
     newly, rec = diff_state(prev, results_doc)
@@ -381,12 +386,15 @@ def page_changes(
         digest_due = last is None or (clock - last).total_seconds() >= standing_every_s
     if not baseline:
         res = results_doc["results"]
-        if newly:
-            sender("Invariant newly broken", page_body(newly, res, statements))
-        if rec:
-            sender("Invariant recovered", "\n".join(f"{i} recovered" for i in rec))
+        said_new = [i for i in newly if i not in seat]
+        said_rec = [i for i in rec if i not in seat]
+        if said_new:
+            sender("Invariant newly broken", page_body(said_new, res, statements))
+        if said_rec:
+            sender("Invariant recovered", "\n".join(f"{i} recovered" for i in said_rec))
         if standing is not None and digest_due:
             rows = standing_rows(results_doc, standing[_SINCE_KEY], clock, standing_after_s)
+            rows = [row for row in rows if row[0] not in seat]
             if rows:
                 sender(STANDING_TITLE, standing_body(rows, statements))
                 standing[_DIGEST_KEY] = clock.isoformat()

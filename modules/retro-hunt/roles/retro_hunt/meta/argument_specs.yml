@@ -23,6 +23,30 @@ argument_specs:
         type: str
         description: The threat-intel platform's base URL (https).
         required: true
+      retro_hunt_baseline_enabled:
+        type: bool
+        description: Also run the derived feeds (inbound pairs, rare domains) after the daily run.
+        default: false
+      retro_hunt_baseline_inside:
+        type: list
+        description: The site's own networks, IPv4 /8, /16 or /24; a source in none of them is outside.
+        default: []
+      retro_hunt_baseline_learning_days:
+        type: int
+        description: Days of network history before a pair or a domain can be called new.
+        default: 14
+      retro_hunt_baseline_history_days:
+        type: int
+        description: A pair or a domain not seen in this many days is new again.
+        default: 30
+      retro_hunt_baseline_max_hosts:
+        type: int
+        description: The most sources a domain may have on its first day to count as rare.
+        default: 2
+      retro_hunt_baseline_max_rows_per_day:
+        type: int
+        description: The most rare-domain rows kept for one day (the number found is in the run's summary).
+        default: 500
       retro_hunt_user:
         type: str
         description: The system user the run uses.

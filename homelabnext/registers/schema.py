@@ -848,6 +848,8 @@ def validate_invariants(data) -> dict:
                     problems.append(
                         f"{who}: `{k}` is a field of the module form of id (<module>/<slug>)"
                     )
+        if "route" in e and e["route"] not in ("phone", "seat"):
+            problems.append(f"{who}: `route` must be phone|seat")
         if "expect_regex" in e:
             try:
                 re.compile(e["expect_regex"])

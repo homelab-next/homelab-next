@@ -15,10 +15,13 @@ Statuses of one source:
                        ``min_silence_hours``); fails.
 ``MISSING``            a *declared* source (``expected``) with no row in the window; fails.
 ``LEARNING``           less history than the window: passes, but the criterion reads ``warn`` and the
-                       evidence names it, so a young lake is visible rather than silently green.
-``LEARNING-STALE``     still learning, but it had arrived ``learning_min_arrivals`` times and is now
-                       silent past the absolute floor (``floor_hours``): fails, so the cutover
-                       period is not blind.
+                       evidence counts it, so a young lake is visible rather than silently green.
+``LEARNING-STALE``     still learning, but it had arrived in ``learning_min_arrivals`` separate hours
+                       and is now silent past the absolute floor (``floor_hours``) and past
+                       ``multiple`` times its learned cadence: fails, so the cutover period is
+                       not blind.  A burst inside one or two clock hours is no rhythm.
+``ON-EVENT``           declared as arriving only when something happens (``event_driven``: a match
+                       and a reason): counted, never judged for silence.
 ``ACKNOWLEDGED``       would fail, and an acknowledgement (owner, reason, expiry) covers it; an
                        expired one covers nothing and the evidence says so.
 
@@ -54,6 +57,7 @@ __all__ = [
     "CensusConfig",
     "CensusError",
     "Expected",
+    "OnEvent",
     "Report",
     "SourceResult",
     "census",
@@ -63,6 +67,8 @@ __all__ = [
 ]
 
 HOUR = timedelta(hours=1)
+# under the invariants runner's EVIDENCE_HEAD, with room for the verdict it puts in front
+EVIDENCE_DETAIL_MAX = 3000
 FAILING = ("STALE", "MISSING", "LEARNING-STALE")
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 _OPS = ("equals", "prefix", "suffix", "contains")
@@ -81,6 +87,15 @@ class Expected:
     match: Mapping[str, Any]
     cadence_hours: float
     grace: float
+
+
+@dataclass(frozen=True)
+class OnEvent:
+    """Sources (``match`` on source columns) that arrive only when something happens, such as an
+    error log: no silence is wrong for them.  ``reason`` says why."""
+
+    match: Mapping[str, Any]
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -108,6 +123,7 @@ class CensusConfig:
     max_groups: int = 100_000
     expected: tuple[Expected, ...] = ()
     acknowledged: tuple[Ack, ...] = ()
+    event_driven: tuple[OnEvent, ...] = ()
 
     def __post_init__(self) -> None:
         for name in (self.table, self.time_column, *self.source_columns):
@@ -125,6 +141,10 @@ class CensusConfig:
             _check_match(e.match, self.source_columns, f"expected {e.name!r}")
             if e.cadence_hours <= 0 or e.grace <= 0:
                 raise CensusError(f"expected {e.name!r}: cadence_hours and grace are positive")
+        for o in self.event_driven:
+            _check_match(o.match, self.source_columns, "event_driven")
+            if not isinstance(o.reason, str) or not o.reason.strip():
+                raise CensusError("an event_driven entry carries a reason")
         for a in self.acknowledged:
             if (a.name is None) == (a.match is None):
                 raise CensusError("an acknowledgement names a declared source or a match, not both")
@@ -157,11 +177,13 @@ def config_from(doc: Mapping[str, Any]) -> CensusConfig:
     allowed = {
         "table", "source_columns", "time_column", "window_days", "multiple", "min_silence_hours",
         "floor_hours", "learning_min_arrivals", "max_groups", "expected", "acknowledged",
+        "event_driven",
     }  # fmt: skip
     unknown = sorted(set(doc) - allowed)
     if unknown:
         raise CensusError(f"unknown census setting(s): {', '.join(unknown)}")
-    kw: dict[str, Any] = {k: v for k, v in doc.items() if k not in ("expected", "acknowledged")}
+    lists = ("expected", "acknowledged", "event_driven")
+    kw: dict[str, Any] = {k: v for k, v in doc.items() if k not in lists}
     if "source_columns" in kw:
         kw["source_columns"] = tuple(kw["source_columns"])
     try:
@@ -175,6 +197,9 @@ def config_from(doc: Mapping[str, Any]) -> CensusConfig:
             exp = exp if isinstance(exp, date) else date.fromisoformat(str(exp))
             acks.append(Ack(a["owner"], a["reason"], exp, a.get("name"), a.get("match")))
         kw["acknowledged"] = tuple(acks)
+        kw["event_driven"] = tuple(
+            OnEvent(o["match"], o["reason"]) for o in doc.get("event_driven", [])
+        )
     except (KeyError, TypeError, ValueError) as exc:
         raise CensusError(f"census settings: {type(exc).__name__}: {exc}") from None
     return CensusConfig(**kw)
@@ -222,25 +247,31 @@ class Report:
             return "fail"
         return "warn" if self.learning else "pass"
 
-    def evidence(self, limit: int = 12) -> str:
+    def evidence(self) -> str:
+        """The counts, then every flagged source, then the acknowledged ones.  Sources still
+        learning are a number only.  Past ``EVIDENCE_DETAIL_MAX`` characters the flagged ones are
+        names only and the acknowledged ones a number, so that no flagged name is pushed out."""
         if not self.results:
             return f"no source arrived in the last {self.window_days} days"
-        ok = sum(1 for r in self.results if not r.failing)
-        head = f"{ok}/{len(self.results)} sources within their own cadence"
+        on_event = sum(1 for r in self.results if r.status == "ON-EVENT")
+        judged = len(self.results) - on_event
+        head = f"{judged - len(self.flagged)}/{judged} sources within their own cadence"
         if self.flagged:
             head += f", {len(self.flagged)} flagged"
         if self.learning:
             head += f", {len(self.learning)} still learning (history shorter than {self.window_days} days)"
+        if on_event:
+            head += f", {on_event} on events only (not judged)"
+        acked = [r for r in self.results if r.status == "ACKNOWLEDGED"]
         lines = [head]
-        for r in self.flagged[:limit]:
-            lines.append(f"  [{r.status}] {r.name}: {r.detail}")
-        if len(self.flagged) > limit:
-            lines.append(f"  ... and {len(self.flagged) - limit} more")
-        for r in self.learning[:limit]:
-            lines.append(f"  [LEARNING] {r.name}: {r.detail}")
-        for r in self.results:
-            if r.status == "ACKNOWLEDGED":
-                lines.append(f"  [ACKNOWLEDGED] {r.name}: {r.detail}")
+        lines += [f"  [{r.status}] {r.name}: {r.detail}" for r in self.flagged]
+        lines += [f"  [ACKNOWLEDGED] {r.name}: {r.detail}" for r in acked]
+        text = "\n".join(lines)
+        if len(text) <= EVIDENCE_DETAIL_MAX:
+            return text
+        lines = [head, *(f"  [{r.status}] {r.name}" for r in self.flagged)]
+        if acked:
+            lines.append(f"  and {len(acked)} acknowledged")
         return "\n".join(lines)
 
 
@@ -434,10 +465,18 @@ def classify(rows: Sequence[Mapping[str, Any]], cfg: CensusConfig, *, now: datet
         keymap = dict(zip(cfg.source_columns, key, strict=True))
         name = _label(keymap)
         n, first, last, cadence, silence = _facts(sources[key], now)
+        on_event = next((o for o in cfg.event_driven if _matches(o.match, keymap)), None)
+        if on_event:
+            detail = f"silent {silence:.1f}h; arrives only on events: {on_event.reason}"
+            finish(name, "ON-EVENT", n, first, last, None, silence, detail)
+            continue
         slack = max(HOUR, timedelta(hours=cadence or 1.0))
         learning = first > window_start + slack
         if learning:
-            if n >= cfg.learning_min_arrivals and silence > cfg.floor_hours:
+            # its own rhythm so far: enough separate hours, and the cadence they show
+            hours = len(sources[key])
+            threshold = max(cfg.floor_hours, cfg.multiple * (cadence or 0.0))
+            if hours >= cfg.learning_min_arrivals and silence > threshold:
                 finish(
                     name,
                     "LEARNING-STALE",
@@ -446,7 +485,7 @@ def classify(rows: Sequence[Mapping[str, Any]], cfg: CensusConfig, *, now: datet
                     last,
                     cadence,
                     silence,
-                    f"{n} arrivals, silent {silence:.1f}h (floor {cfg.floor_hours:.0f}h) while learning",
+                    f"silent {silence:.1f}h while learning, flagged past {threshold:.0f}h",
                     ack_key=keymap,
                 )
             else:

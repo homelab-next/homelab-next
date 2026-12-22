@@ -51,6 +51,7 @@ class State:
             "queue": doc.get("queue") or [],
             "day": doc.get("day") or {},
             "self_test": doc.get("self_test") or {},
+            "marks": doc.get("marks"),
         }
 
     def save(self) -> None:

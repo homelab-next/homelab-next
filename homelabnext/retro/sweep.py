@@ -57,6 +57,7 @@ class Hunt(NamedTuple):
     entity: tuple[str, ...]
     entity_kind: str
     fold: bool  # compare lower case, with and without a trailing dot
+    url: bool = False  # compare without the scheme, a path-only row joined to its host name
 
 
 _SRC = ("src_endpoint", "ip")
@@ -69,8 +70,37 @@ HUNTS: tuple[Hunt, ...] = (
     Hunt("ip", "http_activity", _DST, _SRC, "src_ip", False),
     Hunt("ip", "http_activity", _SRC, _DST, "dst_ip", False),
     Hunt("sha256", "file_activity", ("file_hash_sha256",), ("host_name",), "host_name", True),
-    Hunt("url", "http_activity", ("url",), _SRC, "src_ip", False),
+    Hunt("url", "http_activity", ("url",), _SRC, "src_ip", False, url=True),
 )
+
+
+def bare_url(expr: str) -> str:
+    """The text expression ``expr`` without an ``http://`` or ``https://`` in front, in a form
+    every engine has."""
+    return (
+        f"CASE WHEN lower(substr({expr}, 1, 7)) = 'http://' THEN substr({expr}, 8) "
+        f"WHEN lower(substr({expr}, 1, 8)) = 'https://' THEN substr({expr}, 9) "
+        f"ELSE {expr} END"
+    )
+
+
+def url_column(dialect: str, path: Sequence[str]) -> str:
+    """The URL of an event without its scheme.  A sensor commonly stores only the path in ``url``
+    and the host in ``host_name``; such a row is compared as host and path together."""
+    url = field_expr(dialect, path)
+    host = f"lower({field_expr(dialect, ['host_name'])})"
+    return (
+        f"CASE WHEN substr({url}, 1, 1) = '/' THEN coalesce({host}, '') || {url} "
+        f"ELSE {bare_url(url)} END"
+    )
+
+
+def match_key(hunt: Hunt, value: str) -> str:
+    """``value`` as the hunt's column expression would show it."""
+    if not hunt.url:
+        return value
+    scheme, sep, rest = value.partition("://")
+    return rest if sep and scheme.lower() in ("http", "https") else value
 
 
 def check_days(days: int, *, maximum: int = MAX_LOOKBACK_DAYS) -> int:
@@ -116,7 +146,7 @@ def sweep_sql(
     if type(count) is not int or count < 1:
         raise RetroError("a statement holds at least one indicator")
     t = field_expr(d, ["time"])
-    col = field_expr(d, hunt.match)
+    col = url_column(d, hunt.match) if hunt.url else field_expr(d, hunt.match)
     ent = field_expr(d, hunt.entity)
     m = f"lower({col})" if hunt.fold else col
     slots = count * 2 if hunt.fold else count
@@ -143,7 +173,7 @@ def window_sql(table: str, *, lake: Any, catalog: str, namespace: str = "soc") -
 def _params(hunt: Hunt, chunk: Sequence[Indicator], since: datetime, until: datetime) -> dict:
     values: list[str] = []
     for ind in chunk:
-        values.append(ind.value)
+        values.append(match_key(hunt, ind.value))
         if hunt.fold:
             values.append(ind.value + ".")
     out: dict[str, Any] = {f"v{i}": v for i, v in enumerate(values)}
@@ -232,10 +262,14 @@ def sweep(
         res.tables[table] = totals
     for hunt in hunts:
         pool = by_kind[hunt.kind]
-        by_value = {i.value: i for i in pool}
         for since, until in spans:
             for k in range(0, len(pool), batch_size):
                 chunk = pool[k : k + batch_size]
+                # an http and an https URL share one key.  Only this chunk's indicators are
+                # credited: the other scheme's own chunk reads the same rows again
+                by_key: dict[str, list[Indicator]] = {}
+                for i in chunk:
+                    by_key.setdefault(match_key(hunt, i.value), []).append(i)
                 sql = sweep_sql(
                     hunt, len(chunk), lake=lake, catalog=catalog, max_rows=max_rows,
                     namespace=namespace,
@@ -249,22 +283,21 @@ def sweep(
                     )
                 for r in rows:
                     value = str(r["value"]).rstrip(".") if hunt.fold else str(r["value"])
-                    if (
-                        value not in by_value
-                    ):  # never trust the engine to return only what was asked
-                        continue
                     ent = str(r.get("entity") or "") or "(unknown)"
-                    key = (by_value[value].indicator_id, hunt.table, ".".join(hunt.match), ent)
                     first, last = _time(r["first_event"]), _time(r["last_event"])
-                    cur = merged.get(key)
-                    if cur is None:
-                        merged[key] = {
-                            "ind": by_value[value], "hunt": hunt, "entity": ent,
-                            "events": int(r["events"]), "first": first, "last": last,
-                        }  # fmt: skip
-                    else:
-                        cur["events"] += int(r["events"])
-                        cur["first"], cur["last"] = min(cur["first"], first), max(cur["last"], last)
+                    # never trust the engine to return only what was asked
+                    for ind in by_key.get(value, ()):
+                        key = (ind.indicator_id, hunt.table, ".".join(hunt.match), ent)
+                        cur = merged.get(key)
+                        if cur is None:
+                            merged[key] = {
+                                "ind": ind, "hunt": hunt, "entity": ent,
+                                "events": int(r["events"]), "first": first, "last": last,
+                            }  # fmt: skip
+                        else:
+                            cur["events"] += int(r["events"])
+                            cur["first"] = min(cur["first"], first)
+                            cur["last"] = max(cur["last"], last)
     for cur in merged.values():
         ind, hunt = cur["ind"], cur["hunt"]
         res.sightings.append(

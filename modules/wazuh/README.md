@@ -72,6 +72,9 @@ one else to this port.
 
 ### The alert webhook
 
+Since schema 1.4 the event also carries `data.origin`: the rule number, its level and, for a Windows event, the account, so that a
+person can find the record again. It never holds a command line or log text, and routing and dedup never read it.
+
 **Target: the alert-intake module** (`POST /v1/alerts` on its port, 8480 by default; its README is the
 other half of this contract). Set `wazuh_alert_forward_url` to the intake's **edge URL**,
 `https://<intake public hostname>/v1/alerts` (the overlay's value; the role refuses a plain `http://` URL,
@@ -114,7 +117,7 @@ Authorization: <the whole value of the forwarder-auth secret>
   "time": "2026-11-22T10:00:00Z",
   "severity": "high",                                  (info | low | medium | high | critical)
   "datacontenttype": "application/json",
-  "dataschema": "https://schemas.example.internal/homelabnext/events/alert.created/1.3",
+  "dataschema": "https://schemas.example.internal/homelabnext/events/alert.created/1.4",
   "tlp": "red",                                        (the source's declaration, wazuh_alert_tlp; never taken from the event)
   "data": {
     "alert_id": "1700000000.123456",                   (the manager's alert id)
@@ -280,6 +283,19 @@ read exports **none** of the three, never zeros. The monitoring module's `SiemAl
 the manager image's OS bundle: the product's own Python has no trust store, so without it every https delivery
 fails and is held.
 
+## Software inventory
+
+`wazuh_software_inventory_agents` (default none: off) names SIEM agents whose inventory is made usable outside
+the SIEM. A timer (`hnx-wazuh-software.timer`, hourly, role task `software.yml`) runs `hnx_wazuh_software.py`,
+which reads the manager's per-agent syscollector database read-only and writes `siem_software.prom` into
+`wazuh_textfile_dir`: `siem_software_info{agent,product,version}` (the operating system is one of the products),
+`siem_browser_extension_info{agent,browser,extension_id,name,version,enabled}` (the manager and the agent
+have to be 4.14 or newer for extensions), `siem_software_inventory_read_timestamp_seconds{agent}` and
+`siem_software_inventory_agent_seen_timestamp_seconds{agent}`. No user, profile or path column is read. Name
+only agents whose software list may be seen by everyone who can query the metrics. A failed read leaves the
+previous file in place, so a reader that needs current figures filters on the two timestamps.
+The defence graph can read these series ([lake](../../homelabnext/lake/README.md), `software_inventory`).
+
 ## Export and restore
 
 `export` writes `export/{manager-state.tar, index/<name>.jsonl, version.txt, listing.jsonl}` (key,
@@ -307,3 +323,10 @@ dashboard; and group variables (`wazuh_logical_id`, `wazuh_syslog_allowed_ips`, 
 records it; the playbook exports first, then converges. The three images are one release: set all
 three in the overlay. `remove` exports first, stops and removes the containers and deletes the
 env_files; the data root and the export stay for the operator.
+
+## Time to stop
+
+`indexer` has 120 s to stop (`stop_grace_period`); the runtime's own 10 s can kill a service that is still writing
+out. A platform installed before this has containers that are still killed after 10 s, and the converge that
+recreates them (once) stops them with that old value. Before that one converge, on the guest, in `wazuh_dir`: `sudo
+docker compose stop --timeout 120`. The converge starts the services again.

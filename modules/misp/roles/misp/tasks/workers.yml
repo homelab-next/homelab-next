@@ -31,3 +31,4 @@
 
 - name: Every worker is running
   ansible.builtin.include_tasks: workers_check.yml
+  when: not ansible_check_mode  # a dry run starts none, and they are stopped after any restart

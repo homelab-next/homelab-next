@@ -95,7 +95,7 @@ Built-in mappers for sources this repository has:
 | `prometheus-alerts` | Prometheus `GET /api/v1/alerts` (`poll-prometheus` only, section 7) | one per firing alert, by severity |
 | `job-last-run` | a directory of last-run records (`poll-file`, below), or one record, or a list of them | one per job and host, `<job id>@<host>`: fail when the run failed, warn when the next one is overdue |
 | `table-snapshot-age` | a lake catalog's REST `LoadTableResult` for one table (`poll-http-json`; registry 2.12) | one item (`mapping.item`): the age of the newest snapshot against `warn_after_s` and `fail_after_s`; no snapshot is warn |
-| `backup-snapshot-age` | a backup server datastore's snapshot list, `GET /api2/json/admin/datastore/<store>/snapshots` (`poll-http-json`; registry 2.12) | one per backup group, `<type>/<id>`: the newest snapshot's age against the same limits; a failed verification is fail; an empty datastore is fail |
+| `backup-snapshot-age` | a backup server datastore's snapshot list, `GET /api2/json/admin/datastore/<store>/snapshots` (`poll-http-json`; registry 2.12) | one per backup group, `<type>/<id>`: the newest snapshot's age against the same limits; a failed verification is fail; an empty datastore is fail. With `mapping.expected` (2.18, the groups the guest records declare) a declared group with no snapshot is fail, and an undeclared group is shown as a leftover with no backup policy, not red |
 | `drill-records` | the role `restore_drill` records file (`drills.json`; [ADR-0042](adr/0042-restores-are-tested-and-the-lab-can-cold-start.md); `poll-file`) | one per guest (`<guest id>`) and per exported application (`export:<app>`): the age of the last verified drill against two limits (warn/fail, default 30 d / 90 d). A record whose `last_failure` is newer than `last_verified`, or one that never verified and carries a failure, is fail; a record that never verified and has no failure is unknown, so an empty file does not read green |
 
 ### Scheduled jobs: last-run records (`job-last-run`, registry 2.6)
@@ -328,7 +328,7 @@ the `private` group ([TLP ceilings and release transforms](#tlp-ceilings-and-rel
 script, no CDN; the menu switches views with `#view-<id>` anchors and CSS `:target`) and
 `status.json`. The same input renders the same bytes. `hnx status serve` answers the same two
 documents live (`/`, `/index.html`, `/status.json`; with a `hud:` block and a front door, `/`
-answers by the viewer's grant, see [the HUD](#the-hud-the-signed-in-home-page)), **GET and HEAD only** (every other method is
+and `/index.html` answer by the viewer's grant, see [the HUD](#the-hud-the-signed-in-home-page)), **GET and HEAD only** (every other method is
 405), building each response from the state file only, so no source can stall it (O-07). One
 build is reused while its input files (the state file, the activity store and its `-wal`) are
 unchanged and for at most 15 seconds (`homelabnext.status.serve.DocumentMemo`), so a burst of
@@ -365,15 +365,15 @@ hub's own pages read, and it is **not** what leaves as the public view (below):
 | `observations` | every observation (`schemas/status/observation.schema.json`) with `state` effective, `reported_state` as recorded, and `history` (`[[time, state], ...]`) |
 
 That is the document the hub builds, and what its own pages read. What leaves as `/status.json`,
-the static `status.json` and the page (`/`, `index.html`) is its **public view**: only the fields
+the static `status.json` and the public page (`/`, `index.html`) is its **public view**: only the fields
 the `status-public` release transform keeps (next section). A consumer of `status.json` reads the
 public view, so it cannot rely on a withdrawn key being present.
 
 ### TLP ceilings and release transforms
 
-`/` is the one route with two readers: the public page (`clear`) and, for a signed-in viewer of a
-hub with a `hud:` block, the HUD (`red`). `/index.html` and `/status.json` are never the HUD, so
-a front-door grant still raises no public ceiling.
+`/` and `/index.html` are the two routes with two readers: the public page (`clear`) and, for a
+signed-in viewer of a hub with a `hud:` block, the HUD and its named view (`red`). `/status.json`
+and the exports have one reader, so a front-door grant still raises no public ceiling.
 
 The hub's data is the lab's own, so it is `red` ([ADR-0033](adr/0033-data-carries-tlp-every-reader-has-a-ceiling.md)
 decision 2). Every view and export is a reader with a TLP ceiling (decision 6), declared in
@@ -690,9 +690,9 @@ grant ([ADR-0013](adr/0013-status-hub.md) decision 1). A request that passes the
 door and holds a viewer group is granted `red` and gets the HUD. **Every other request gets
 today's public page, byte for byte**: not a 403, not a redirect, not a hint. That includes a
 forged identity header (stripped before the route sees it), a signed-in person outside the viewer
-groups, and every visitor when no HUD or front door is configured. `/index.html` and
-`/status.json` stay the public view for everyone, so a signed-in person still reaches the old
-page at `/index.html`. The signed-in left menu links its panels there and starts with a Home link.
+groups, and every visitor when no HUD or front door is configured. `/index.html` answers by the same
+grant with **the named view** (below); `/status.json` stays the public view for everyone. The
+signed-in left menu links its panels to the named view and starts with a Home link.
 
 The HUD reads the built status document only (a request never calls a source). Layout: a top row
 of eight sections (Alarms, Decisions waiting, Cases, Findings, Agents and LLM, Data flowing,
@@ -704,9 +704,33 @@ source the hub cannot read is one item that stands for its readings. Its worded 
 `/hud/list` (a withheld route: `403` without the front door, access-logged), and every link on the
 page goes to a page that exists.
 
-The `hud:` block (views schema 1.13) names, per lab: `sections` (the eight ids; `select`, `opens`
-or `page`, `noun`, `missing`), `cards`, `units` (source id to `seconds`, `count`, `percent`,
-`celsius`, `watts` or `bytes`, for values whose unit the hub cannot know), `pins` (at most 12 default
+**The named view** (`homelabnext.status.hud_panels`, at `/index.html` and `/hud/panels` for the same
+viewers) is the panels of the menu in the style of the home page's cards. A card has a title, one
+line saying what that part of the lab does, the state word with its shape and colour, and, when it is
+not OK, the readings that are the reason, by name and with why. The cards are in the order of what
+needs the person first. "Nothing to show" is never one word; it is one of three facts:
+
+- `○ NOT CONNECTED`, "Not connected yet: ...": the hub has never read the source, and what is missing;
+- "No fresh data since 14:02Z (3h 10m ago)": it was read and has gone quiet;
+- "Connected, but no data yet": it answers and lists nothing (or what that means: "No alarm is firing").
+
+Everything no source feeds yet (sources never read, and home page sections, steps and cards without a
+source) stands together under the last heading of the all-modules view, with what each one needs.
+
+The words are the lab's data: the optional `words:` block of `views.yml` (views schema 1.14).
+`modules.<module>` gives the `title` and `what` of a card; `sources.<source id>` gives a `title`,
+`needs` (what is missing while it was never read), `empty` (what an answer with no readings means;
+such an answer then counts as OK) and `means` (what each reading says, for a source whose own text is
+only a title). `hnx status views check` refuses a module or source that is not registered; one without
+words is named from its id. Ids inside a reading get their name from files the hub already has
+(`homelabnext.status.names`): a guest number from `--guests`, a host address from the registry, a
+criterion id from the invariants register. Neither block ever enters the status document, so no
+public page or export can carry one.
+
+The `hud:` block (views schema 1.14) names, per lab: `sections` (the eight ids; `select`, `opens`
+or `page`, `noun`, `missing`, and `needs`: what is missing while nothing feeds it), `cards`, `units`
+(source id to `seconds`, `count`, `percent`, `celsius`, `watts`, `bytes`, or for a yes-or-no value
+`up` or `passed`, for values whose unit the hub cannot know), `pins` (at most 12 default
 pinned readings, each a source id and one of its items) and `lines` (at most 8
 lines of at most 10 stations: `title`, `select` with optional `item_prefix`, `opens` or `page`).
 `hnx status views check` refuses an unknown source, module, view or page. A link follows this
@@ -717,7 +741,8 @@ Every figure is written in words (`homelabnext.status.hud_words`): what it is, t
 unit, a state word with a shape (OK ●, WATCH ▲, ACT ■, UNKNOWN ?), and what it means against its
 limit, which is the one the source's registry mapping already holds (`warn_after_s`,
 `fail_after_s`, `thresholds`). A value with no known unit shows no figure ("unit not declared").
-A section, card or station no source feeds says `no source yet` and reads UNKNOWN, never a number.
+A section, card or station no source feeds says `Not connected yet` and what is missing, never a
+number.
 The page reloads every 60 s with a meta refresh and has no script, form or `style=` attribute.
 
 **Pinned readings and trend lines.** The Pinned column shows one block per entry of `hud.pins`: the
@@ -739,7 +764,7 @@ yet". The same trend and range show on each reading of the HUD's lists and on th
 Needs you now and Incoming. In the `status_hub` role, `status_hub_hud_history` (a path under the
 state directory; empty: off) is given to both the collector and the hub.
 
-Access log: the signed-in HUD view at `/` is written at most once per person per hour (per
+Access log: the signed-in views at `/` and `/index.html` are each written at most once per person per hour (per
 process: `AccessLog.append_throttled`; a restart may log one extra line), because the page reloads
 itself. Refusals, the HUD's list pages, and every Approvals decision are logged every time.
 
@@ -760,7 +785,7 @@ register is edited in its repository, the hub only shows a snapshot of it.
 | `lessons.yml` | `/lessons` | per lesson: symptom, contributing factors, root cause, corrective action, preventive control, verification, status, recurrences, systems. The default view is the work still to do: `open` and `partial` lessons of the default scope, with a header answering *Needs work* (counts, and how many bitten more than once), *New* (dated in the last 7 days) and *Register* (every lesson is kept, counted per scope); stat tiles for open, partial, controlled and retired; `?status=all` shows every status, `?scope=all` every scope, and `?id=` always opens its lesson (with the scope and why). A search with no hit in the view says how many hits are elsewhere. Sorted open, partial, the rest; most recurrences first, then newest |
 | `scopes.yml` (optional) | `/lessons`, `/runbooks` | scope rules for the Lessons page (below). Missing: nothing is scoped. Malformed: a banner, and every record is shown |
 | `runbooks.yml` | `/runbooks` | a header line (how many runbooks of each kind) and one tile per kind (`?status=<kind>`, with its checklist-step count); per runbook, a coloured kind badge, step count and how many lessons apply (how many of them open), then summary, access, **gotchas** (the register's `gotchas` list, shown before the checklist), a checklist whose every step carries its own verify, key files, rollback, and every lesson sharing a systems tag (tags compared with `_` and `-` equal). 20 runbooks a page, so a page stays under 400 kB |
-| `invariants.yml`, `invariants.results.json` | `/invariants` | a header (*Now*, *Criteria*, *Checked*, *Worst pillar*) over a grid with one row per pillar and one cell per criterion: pass is an outlined tick, fail a filled cross, error `!`, untested a dashed `?`, deferred a dotted dash (never colour alone), with `hold/live` per pillar. A cell links to `?id=<criterion>`, the drill-down: statement, why it matters, observable, expected, last result (status, `checked_at`, `last_seen`, evidence), check, and what to do (or a loud "No remediation recorded" on a red); the grid stays above it. Below the grid the list is sorted fail, error, untested, pass, deferred and every row is collapsed: a non-pass row shows the first line of its evidence, and a red with no remediation says so. An `auto` criterion with no result is `untested`; without the results file the page says so (a banner) and shows no red cells |
+| `invariants.yml`, `invariants.results.json` | `/invariants` | a header (*Now*, *Criteria*, *Checked*, *Worst pillar*) over one row per pillar (how many hold, fail, were never run) and one card per criterion, sorted broken, could not measure, never run, not checked yet, holding, on hold. A card shows the id with the criterion's `title` (without one: the first sentence of its statement), the verdict as a word and a colour, the statement, when it was measured and, for one that does not hold, the first line of its evidence; how it is checked and what to do fold away. A result's `checked_at` moves only when its verdict or evidence changes, so the card says "last run ..., the same result since ...". `?id=<criterion>` is the drill-down: statement, why it matters, observable, expected, last result, check, and what to do (or a loud "No remediation recorded" on a red). An `auto` criterion the last run brought no result for is `never-run`; without the results file the hub cannot tell, so it is `untested` and a banner says so |
 | `rfi-feed.json` (optional) | `/kanban` | the board's first column, `rfi` ("Open RFIs/Tasks"): the vault's open tasks (soonest LTOV first) and approved items (oldest first), the count in the column head (below). Cards written by hand in that column are not shown |
 | `meta.json` | every page | `{"commit", "fetched_at"}`: the git commit the files are a snapshot of and when they were fetched |
 

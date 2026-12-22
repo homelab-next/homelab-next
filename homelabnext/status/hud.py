@@ -4,21 +4,23 @@
 **The tier rule.**  ``GET /`` answers by the viewer's grant (ADR-0013 decision 1, ADR-0033
 decision 6).  A request that passes the trusted front door and holds a viewer group is granted
 ``red`` and receives this page; every other request receives the public page, byte for byte as
-before, not refused and not redirected.  ``/index.html`` and ``/status.json`` stay the public view
+before, not refused and not redirected.  ``/index.html`` answers by the same grant: the named view
+(:mod:`homelabnext.status.hud_panels`), or the public page.  ``/status.json`` stays the public view
 for every viewer.  The tier is decided in :mod:`homelabnext.status.serve`, with the front-door
 call that already ran on that line; this module only draws.  Its own lists live under ``/hud``, a
 withheld route (``red``, front door required, access-logged).
 
 **What it reads.**  The built status document only (the hub's state file, through the same
-memoised build every page uses) and the lab's optional ``hud:`` block of ``views.yml``: which
+memoised build every page uses), the plain names of :mod:`homelabnext.status.names`, and the lab's
+optional ``words:`` and ``hud:`` blocks of ``views.yml``: what each part is called and does, which
 sources feed which of the eight top sections, which menu views become Control plane cards, which
 stations make up the lines of "What is running now", and the unit of any value the hub cannot know.
-The block never goes into the status document, so the public release cannot be touched by it.
+Those blocks (``hud:`` and ``words:``) never go into the status document, so the public release cannot be touched by it.
 A request never calls a source.
 
 **How it writes.**  Every figure goes through :mod:`homelabnext.status.hud_words`: a name, the value
 with its unit, a state word with a shape, and what the value means against its limit.  A thing no
-source feeds says ``no source yet`` and reads UNKNOWN, never a number and never OK.  Every link
+source feeds says ``not connected yet`` and what is missing, never a number and never OK.  Every link
 goes to a page that exists (a hub page, a menu view's worded list, or the list filtered to the
 station's own sources); a class name never comes from data.
 
@@ -38,8 +40,9 @@ from typing import Any
 
 from . import hud_words as W
 from .hud_history import HudHistory
-from .hud_words import NO_SOURCE, Limit, Reading, esc, state_html
+from .hud_words import Limit, Reading, esc, not_connected_html, state_html
 from .model import SEVERITY, SourceSpec, parse_iso
+from .names import Names
 from .render import render_html, shell_html
 from .views import HUD_SECTIONS, PAGE_PANELS, _selected
 
@@ -99,14 +102,21 @@ class Group:
 
     id: str
     title: str
-    mapped: bool  # False: "no source yet"
+    mapped: bool  # False: "not connected yet"
     state: str  # "unknown" when not mapped
     sentence: str  # W6
     short: str  # W9
     href: str  # never empty
     readings: tuple[Reading, ...] = ()
     feed: str = ""  # what would feed it, said on its list page when it is not mapped
-    silent: tuple[tuple[str, str], ...] = ()  # (source id, last read) of each unreadable source
+    #: (source id, last read) of each unreadable source; "" and None as in W.silence_words
+    silent: tuple[tuple[str, str | None], ...] = ()
+    connected: bool = False  # a selected source was tried and is not :func:`never_read`
+
+    @property
+    def tag(self) -> str:
+        """The state word with its shape, or NOT CONNECTED."""
+        return state_html(self.state) if self.connected else not_connected_html()
 
 
 @dataclass(frozen=True)
@@ -131,6 +141,17 @@ def item_id(kind: str, key: str) -> str:
     return hashlib.sha256(f"{kind}\n{key}".encode()).hexdigest()[:16]
 
 
+def never_read(s: Mapping[str, Any]) -> bool:
+    """Whether a source is not connected: no try ever succeeded.  A liveness probe (``on_error:
+    fail``) whose tries fail IS connected: that it cannot be reached is its reading."""
+    return not s.get("last_ok") and not (s.get("on_error") == "fail" and s.get("error"))
+
+
+def last_read(s: Mapping[str, Any]) -> str | None:
+    """When a source was last read, ``""`` when never, None for a probe that never answered."""
+    return str(s.get("last_ok") or "") or ("" if never_read(s) else None)
+
+
 @dataclass
 class Ctx:
     """Everything a build reads, made once per request."""
@@ -143,19 +164,44 @@ class Ctx:
     readings: dict[str, Reading] = field(default_factory=dict)
     sources_href: str = ""  # the menu's sources list, where a folded source card points
     history: HudHistory | None = None  # the value history, when the lab keeps one
+    words: Mapping[str, Any] = field(default_factory=dict)  # views.yml ``words:``
+    names: Names = field(default_factory=Names)
     limits: dict[str, Limit] = field(default_factory=dict)
     _series: dict[str, list[tuple[int, float]]] = field(default_factory=dict)
     _normals: dict[str, tuple[float, float]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # the hub calls a source without one good read "unknown"; a probe that only ever failed is
+        # a failure, not a thing to connect
+        self.sources = [
+            s if s.get("last_ok") or never_read(s) else {**s, "state": "fail"} for s in self.sources
+        ]
         by_src = {s["id"]: s for s in self.sources}
         limits = self.limits
+        criteria = self.names.criteria()
         for row in self.obs:
             sid = row.get("source", "")
             if sid not in limits:
                 limits[sid] = W.limit_of(self.specs.get(sid), self.units)
-            r = W.reading(row, self.specs.get(sid), limits[sid], by_src.get(sid), now=self.now)
+            r = W.reading(
+                row,
+                self.specs.get(sid),
+                limits[sid],
+                by_src.get(sid),
+                now=self.now,
+                label=self.names.label(str(row.get("item", "")), criteria),
+                means=str(self.source_words(sid).get("means") or ""),
+                title=str(self.source_words(sid).get("title") or ""),
+                text=self.names.text,
+            )
             self.readings[r.key] = r
+
+    def source_words(self, sid: str) -> Mapping[str, Any]:
+        return (self.words.get("sources") or {}).get(sid) or {}
+
+    def source_title(self, sid: str) -> str:
+        """The source's title in the lab's words, else its id."""
+        return str(self.source_words(sid).get("title") or sid)
 
     def of(self, row: Mapping[str, Any]) -> Reading:
         return self.readings[f"{row.get('source')}/{row.get('module')}/{row.get('item')}"]
@@ -230,19 +276,52 @@ def make_group(
     noun: str = _NOUN,
     missing: Sequence[str] = (),
     feed: str = "",
+    needs: str = "",
 ) -> Group:
     """W6: one sentence for a section, a card or a station."""
     if select is None:
-        sentence, short = W.unmapped_words()
-        return Group(gid, title, False, "unknown", sentence, short, href, feed=feed)
+        sentence, short = W.unmapped_words(needs)
+        return Group(gid, title, False, "unknown", sentence, short, href, feed=needs or feed)
     rows, silent, srcs = pick(select, ctx.obs, ctx.sources)
     readings = tuple(ctx.of(r) for r in rows)
-    quiet = tuple((s["id"], str(s.get("last_ok") or "")) for s in silent)
+    quiet = tuple((s["id"], last_read(s)) for s in silent)
+    # an answer with nothing in it is good news only where the lab's words say what it means, and
+    # only when the answer itself is empty: a filter that matches none of its readings says nothing
+    empties = [str(ctx.source_words(s["id"]).get("empty") or "") for s in srcs]
+    ids = {s["id"] for s in srcs}
+    listed = any(r.get("source") in ids for r in ctx.obs)
+    empty = " ".join(dict.fromkeys(empties)) if all(empties) and srcs and not listed else ""
     sentence, short = W.group_words(
-        readings, quiet, n_sources=len(srcs), noun=noun, missing=missing, now=ctx.now
+        readings,
+        [(ctx.source_title(sid), last) for sid, last in quiet],
+        n_sources=len(srcs),
+        noun=noun,
+        missing=missing,
+        now=ctx.now,
+        empty=empty,
     )
     state = W.worst_state([r.state for r in readings] + [s["state"] for s in silent])
-    return Group(gid, title, True, state, sentence, short, href, readings, feed, quiet)
+    if empty and not rows and not silent and all(s["state"] == "ok" for s in srcs):
+        state = "ok"
+    connected = bool(readings) or any(not never_read(s) for s in srcs)
+    return Group(gid, title, True, state, sentence, short, href, readings, feed, quiet, connected)
+
+
+def module_words(ctx: Ctx, module: str) -> tuple[str, str]:
+    """``(title, what it does)`` of a module: the lab's words, else its id made readable and what
+    its one source says it reports."""
+    words = (ctx.words.get("modules") or {}).get(module) or {}
+    title = str(words.get("title") or W.humanize(module))
+    what = str(words.get("what") or "")
+    if not what:
+        mine = [s for s in ctx.specs.values() if s.module == module]
+        if len(mine) == 1:
+            what = mine[0].what
+        elif mine:
+            what = "What the hub reads here: " + W.names_text(
+                [ctx.source_title(s.id) for s in mine]
+            )
+    return title, what
 
 
 def _names(ids: Sequence[str]) -> str:
@@ -254,8 +333,14 @@ def _one_source(ctx: Ctx, sid: str, s: Mapping[str, Any], n: int) -> Item:
     state = W.clean_state(s["state"])
     last = str(s.get("last_ok") or "")
     why = str(s.get("error") or "").strip()
-    head = f"The hub cannot read source {sid}"
-    head += f"; it was last read {W.ago(ctx.now, last)} ago" if last else "; it has never been read"
+    name = ctx.source_title(sid)
+    if last:
+        head = f"No fresh data from {name} since {W.stamp_text(ctx.now, last)}"
+    elif not never_read(s):
+        head = f"No answer yet from {name}, every try has failed"
+    else:
+        head = f"{name} is not connected yet"
+        why = str(ctx.source_words(sid).get("needs") or why).rstrip(".")
     tail = (
         f" {n} reading{'' if n == 1 else 's'} from it {'is' if n == 1 else 'are'} folded into this card."
         if n
@@ -267,7 +352,7 @@ def _one_source(ctx: Ctx, sid: str, s: Mapping[str, Any], n: int) -> Item:
         key=f"{sid}/_source",
         state=state,
         lane=LANE.get(state, "incoming"),
-        title=f"Source {sid}",
+        title=name if name != sid else f"Source {sid}",
         sentence=head + (f": {why}." if why else ".") + tail,
         since=last,
         observed_at=str(s.get("last_attempt") or ""),
@@ -285,7 +370,7 @@ def _folded_sources(
     n = len(ids)
     state = W.worst_state([pool[i]["state"] for i in ids])
     if kind == "never":
-        title, state = f"{n} sources have never been read", "unknown"
+        title, state = f"{n} sources are not connected yet", "unknown"
     else:
         title = f"{n} sources cannot be read now"
     folded = sum(readings[i] for i in ids)
@@ -301,7 +386,7 @@ def _folded_sources(
         state=state,
         lane=LANE.get(state, "incoming"),
         title=title,
-        sentence=f"{_names(ids)}.{tail}",
+        sentence=f"{_names([ctx.source_title(i) for i in ids])}.{tail}",
         since=min(str(pool[i].get("last_ok") or "") for i in ids),
         observed_at=min(str(pool[i].get("last_attempt") or "") for i in ids),
         what="",
@@ -322,8 +407,8 @@ def items(ctx: Ctx) -> list[Item]:
     for row in ctx.obs:
         if row.get("source") in silent:
             folded[row["source"]] += 1
-    never = {sid: s for sid, s in silent.items() if not s.get("last_ok")}
-    went = {sid: s for sid, s in silent.items() if s.get("last_ok")}
+    never = {sid: s for sid, s in silent.items() if never_read(s)}
+    went = {sid: s for sid, s in silent.items() if not never_read(s)}
     for kind, pool in (("never", never), ("went", went)):
         if len(pool) > 1:
             out.append(_folded_sources(ctx, kind, pool, folded))
@@ -436,8 +521,10 @@ class HudSite:
         *,
         clock: Any,
         history: HudHistory | None = None,
+        names: Names | None = None,
     ):
         self.history = history
+        self.names = names or Names()
         self.views = views
         self.cfg: Mapping[str, Any] = views.get("hud") or {}
         self.specs = {s.id: s for s in specs}
@@ -470,7 +557,7 @@ class HudSite:
 
     # -- the groups -------------------------------------------------------
     def sections(self, ctx: Ctx, menu) -> list[Group]:
-        """Always eight, in display order; one nobody feeds is ``no source yet``."""
+        """Always eight, in display order; one nobody feeds is ``not connected yet``."""
         out = []
         confs = self.cfg.get("sections") or {}
         for sid in HUD_SECTIONS:
@@ -487,6 +574,7 @@ class HudSite:
                     noun=cfg.get("noun") or _NOUN,
                     missing=cfg.get("missing") or (),
                     feed=FEED_WORDS[sid],
+                    needs=cfg.get("needs") or "",
                 )
             )
         return out
@@ -537,6 +625,7 @@ class HudSite:
                         noun=st.get("noun") or _NOUN,
                         missing=st.get("missing") or (),
                         feed="a registered source this station would read",
+                        needs=st.get("needs") or "",
                     )
                 )
             out.append((line["title"], line.get("note") or "", stations))
@@ -559,6 +648,8 @@ class HudSite:
             self.clock(),
             sources_href=listing,
             history=self.history,
+            words=self.views.get("words") or {},
+            names=self.names,
         )
 
     # -- the home page ----------------------------------------------------
@@ -581,8 +672,8 @@ class HudSite:
     def _banner(self, doc: Mapping[str, Any], exc: Exception) -> Response:
         main = (
             '<p class="calm"><span class="s fail">■ ACT</span> This page could not be built '
-            f"({esc(type(exc).__name__)}). The public page is at "
-            '<a href="/index.html">/index.html</a>.</p>'
+            f"({esc(type(exc).__name__)}). The home page is at "
+            '<a href="/">/</a>, the raw status at <a href="/status.json">/status.json</a>.</p>'
         )
         html = shell_html({}, "Status", main, nav="<nav><h1>Status</h1></nav>", body_class="hudp")
         return 200, HTML, html.encode("utf-8"), {}
@@ -697,14 +788,14 @@ class HudSite:
         return (
             f'<a class="hchip {W.clean_state(g.state)}" href="{esc(g.href)}" '
             f'title="Open the list behind this reading"><h4><span>{esc(g.title)}</span>'
-            f'{state_html(g.state)}</h4><div class="v">{esc(g.sentence)}</div>'
+            f'{g.tag}</h4><div class="v">{esc(g.sentence)}</div>'
             f'<div class="l">Watches: {esc(watches)}.</div></a>'
         )
 
     def _cpc(self, g: Group) -> str:
         return (
             f'<a class="cpc {W.clean_state(g.state)}" href="{esc(g.href)}" title="{esc(g.sentence)}">'
-            f'<div class="h"><i>{esc(g.title)}</i>{state_html(g.state)}</div><p>{esc(g.sentence)}</p></a>'
+            f'<div class="h"><i>{esc(g.title)}</i>{g.tag}</div><p>{esc(g.sentence)}</p></a>'
         )
 
     def _lane(self, ctx: Ctx, rows: Sequence[Item], cap: int, lane: str, calm: str) -> str:
@@ -754,19 +845,28 @@ class HudSite:
             f'<span class="dot {s}">{mark}</span><b>{esc(g.title)}</b><span>{esc(g.short)}</span></a>'
         )
 
+    # -- the named view ---------------------------------------------------
+    def panels(self, doc: Mapping[str, Any], *, at: str = PANELS) -> Response:
+        """The named view (LL-633): Overview, the module cards and the sources from the full
+        document, for a viewer the front door admitted.  ``at``: the address it is served at (its
+        menu links stay on it)."""
+        from .hud_panels import drawers
+
+        try:
+            ctx = self._context(doc)
+            html = render_html(
+                doc, live=True, private=True, panels=at, draw=drawers(self, ctx, doc)
+            )
+        except Exception as exc:
+            return self._banner(doc, exc)
+        return 200, HTML, html.encode("utf-8"), {}
+
     # -- the lists --------------------------------------------------------
     def handle(
         self, route: str, query: str, doc: Mapping[str, Any], *, user: str = ""
     ) -> Response | None:
         if route == PANELS:
-            # the named view (LL-633): the panels from the full document, never the public one
-            try:
-                html = render_html(
-                    doc, docs_base=self.docs_base, live=True, private=True, panels=PANELS
-                )
-            except Exception as exc:
-                return self._banner(doc, exc)
-            return 200, HTML, html.encode("utf-8"), {}
+            return self.panels(doc)
         if route != LIST:
             return None
         try:
@@ -810,16 +910,22 @@ class HudSite:
                         noun=st.get("noun") or _NOUN,
                         missing=st.get("missing") or (),
                         feed="a registered source this station would read",
+                        needs=st.get("needs") or "",
                     )
                     return f"{ln['title']}: {st['title']}", g, None, ""
         source = q.get("source", "")
         if source in self.specs:
+            title = ctx.source_title(source)
             return (
-                f"Source {source}",
-                make_group(ctx, source, source, {"sources": [source]}, LIST),
+                title if title != source else f"Source {source}",
+                make_group(ctx, source, title, {"sources": [source]}, LIST),
                 None,
                 "",
             )
+        module = q.get("module", "")
+        if _ID.fullmatch(module) and any(s.module == module for s in self.specs.values()):
+            title = module_words(ctx, module)[0]
+            return title, make_group(ctx, module, title, {"modules": [module]}, LIST), None, ""
         lane = q.get("lane", "")
         if lane in ("now", "incoming"):
             return (
@@ -847,13 +953,13 @@ class HudSite:
             )
             return f"{head}{body}{more}</div>"
         assert g is not None
-        out = [head, f'<p class="lead">{state_html(g.state)} {esc(g.sentence)}</p>']
+        out = [head, f'<p class="lead">{g.tag} {esc(g.sentence)}</p>']
         if tile:
             out.append(f'<p><a href="{esc(tile)}">tile view</a></p>')
         if not g.mapped:
             out.append(
-                f"<p>{esc(NO_SOURCE)}: nothing in this lab's views file feeds it yet"
-                + (f"; it would be fed by {esc(g.feed)}" if g.feed else "")
+                "<p>Nothing in this lab's views file feeds it yet"
+                + (f". What is missing: {esc(g.feed.rstrip('.'))}" if g.feed else "")
                 + ".</p></div>"
             )
             return "".join(out)
@@ -886,9 +992,17 @@ class HudSite:
                 f'<p class="muted">{len(bad) + len(good) - LIST_CAP} more are not drawn.</p>'
             )
         for sid, last in g.silent:
+            needs = str(ctx.source_words(sid).get("needs") or "").rstrip(".")
+            said = (
+                f"no fresh data since {W.stamp_text(ctx.now, last)}"
+                if last
+                else "no answer yet, every try has failed"
+                if last is None
+                else "not connected yet" + (f": {needs}" if needs else "")
+            )
             out.append(
-                f'<p class="calm">Source <code>{esc(sid)}</code>: the hub cannot read it'
-                f"{'; last read ' + esc(W.ago(ctx.now, last)) + ' ago' if last else '; never read'}.</p>"
+                f'<p class="calm">{esc(ctx.source_title(sid))} (source <code>{esc(sid)}</code>): '
+                f"{esc(said)}.</p>"
             )
         out.append("</div>")
         return "".join(out)

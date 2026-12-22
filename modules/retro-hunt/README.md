@@ -23,6 +23,12 @@ table that a planted indicator is found; the unit cannot skip that.
   and the others; each has a hard ceiling in the command, and a value above it stops the deploy),
   `retro_hunt_ignore_domains`, `retro_hunt_ignore_networks`, `retro_hunt_oncalendar`.
 
+## Derived feeds (off by default)
+
+`retro_hunt_baseline_enabled` with `retro_hunt_baseline_inside` (the site's networks) adds `hnx retro
+baseline run` after the daily run: inbound pairs and rare domains (docs/retro.md). The login then also
+needs `SELECT` on `cti.nrd`.
+
 ## Lake grants (the site applies them)
 
 The login `retro-hunt` may `SELECT` on `soc.dns_activity`, `soc.http_activity`,

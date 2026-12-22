@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import http.client
 import json
+import sys
+import time
 import urllib.parse
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -26,6 +29,19 @@ from homelabnext.publishing.transport import Request, Response, Transport
 
 FEED_KEY = "feed.xml"
 FEED_TYPE = "application/rss+xml; charset=utf-8"
+#: the pauses before a read (GET, HEAD) is asked again: one dropped connection in the hundreds of
+#: reads of a run must not fail the run.  A write is never repeated here.
+READ_RETRY_DELAYS_S = (2, 5, 10)
+#: the time one run may lose to failed reads and pauses before it stops asking again: with a store
+#: that is down, many items times their retries would run into the unit's start timeout
+READ_RETRY_BUDGET_S = 180
+
+
+@dataclass
+class RetryBudget:
+    """Shared by every client of one run."""
+
+    left_s: float = READ_RETRY_BUDGET_S
 
 
 class R2Error(RuntimeError):
@@ -110,6 +126,38 @@ class R2Client:
     key_id: str = field(repr=False)
     secret: str = field(repr=False)
     transport: Transport = field(repr=False)
+    sleep: Callable[[float], None] = field(default=time.sleep, repr=False)
+    budget: RetryBudget = field(default_factory=RetryBudget, repr=False)
+    monotonic: Callable[[], float] = time.monotonic
+
+    def _send(self, request: Request) -> Response:
+        """Send; a read that the network or the server (429, 5xx) failed is asked again."""
+        delays = READ_RETRY_DELAYS_S if request.method in ("GET", "HEAD") else ()
+        attempt = 0
+        while True:
+            started = self.monotonic()
+            failure: Exception | None = None
+            try:
+                r = self.transport.send(request)
+            except (OSError, http.client.HTTPException) as exc:
+                failure, why = exc, f"{type(exc).__name__}: {exc}"
+            else:
+                if not (r.status == 429 or r.status >= 500):
+                    return r
+                why = f"HTTP {r.status}"
+            if delays:
+                self.budget.left_s -= self.monotonic() - started
+            if attempt >= len(delays) or self.budget.left_s <= 0:
+                if failure is not None:
+                    raise R2Error(f"{request.method} failed: {why}") from failure
+                return r
+            print(
+                f"publishing: {request.method} failed ({why[:200]}); retry in {delays[attempt]} s",
+                file=sys.stderr,
+            )
+            self.budget.left_s -= delays[attempt]
+            self.sleep(delays[attempt])
+            attempt += 1
 
     def _call(
         self,
@@ -137,7 +185,7 @@ class R2Client:
             service="s3",
             now=now or datetime.now(UTC),
         )
-        return self.transport.send(Request(method, url, h, body))
+        return self._send(Request(method, url, h, body))
 
     def list(self, prefix: str) -> dict[str, int]:
         """``{key: size}`` under ``prefix`` (every page)."""

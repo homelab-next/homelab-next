@@ -137,6 +137,10 @@ argument_specs:
         type: dict
         description: 'Map of manager rule id to logical detection id (det:<slug>); an alert no entry names is det:siem-unmapped.'
         default: {}
+      vector_endpoint_names:
+        type: dict
+        description: 'Map of an IPv4 or IPv6 address to the host name rows carry in src_endpoint.hostname and dst_endpoint.hostname when the source gave none (exact match).'
+        default: {}
       vector_s3_bucket:
         type: str
         description: 'The staging bucket the lake writer reads.'

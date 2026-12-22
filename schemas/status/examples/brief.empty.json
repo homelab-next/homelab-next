@@ -1,0 +1,72 @@
+{
+  "schema": "homelabnext.brief/1",
+  "date": "2026-03-10",
+  "window": {
+    "start": "2026-03-09T12:00:00Z",
+    "end": "2026-03-10T12:00:00Z",
+    "history_days": 8
+  },
+  "generated_at": "2026-03-10T12:30:00Z",
+  "producer": {
+    "name": "hnx brief",
+    "release": "0.1.0"
+  },
+  "tlp": "red",
+  "summary": {
+    "text": "No finding at all reached the lake in the last 24 hours. That is not the same as a quiet day. No sender reported anything in the last 24 hours. 4 sections have no source yet.",
+    "written_by": {
+      "source": "code",
+      "producer": "hnx.brief",
+      "why": []
+    }
+  },
+  "needs_you": [
+    {
+      "kind": "section-empty",
+      "text": "The source of \u201cWhat fired\u201d holds nothing for the last 24 hours.",
+      "page": ""
+    },
+    {
+      "kind": "section-empty",
+      "text": "The source of \u201cBlind spots\u201d holds nothing for the last 24 hours.",
+      "page": ""
+    }
+  ],
+  "sections": {
+    "fired": {
+      "status": "empty",
+      "error": "",
+      "newest": "",
+      "rows": [],
+      "more": 0,
+      "new": 0,
+      "left_out": 0,
+      "bar": 3,
+      "history_days": 0,
+      "new_high": 0
+    },
+    "wild": {
+      "status": "no_source"
+    },
+    "cases": {
+      "status": "no_source"
+    },
+    "honeypot": {
+      "status": "no_source"
+    },
+    "agents": {
+      "status": "no_source"
+    },
+    "blind_spots": {
+      "status": "empty",
+      "error": "",
+      "newest": "",
+      "seen_24h": 0,
+      "seen_week": 0,
+      "unnamed": 0,
+      "silent": [],
+      "silent_more": 0,
+      "not_covered": []
+    }
+  }
+}

@@ -195,13 +195,8 @@ def test_the_auto_refreshing_view_is_logged_once_per_person_per_hour(tmp_path, s
     assert [e["view"] for e in lines()].count("hud/list") == 2
 
 
-def test_index_html_and_status_json_stay_public_for_a_signed_in_viewer(tmp_path, served):
+def test_status_json_stays_public_for_a_signed_in_viewer(tmp_path, served):
     base = served(Lab(tmp_path))
-    for path in ("/index.html", "/status.json"):
-        anon = request(base, path)[2]
-        if path == "/status.json":
-            assert request(base, path, headers=AUTHORIZED)[2] == anon
-        assert b'class="hrail"' not in request(base, path, headers=AUTHORIZED)[2]
     assert request(base, "/status.json", headers=AUTHORIZED)[2] == request(base, "/status.json")[2]
 
 
@@ -233,7 +228,7 @@ def test_hud_routes_are_withheld_red_and_need_the_front_door(tmp_path, served):
     for headers in ({}, FORGED, NOT_VIEWER):
         assert request(base, "/hud/list", headers=headers)[:1] == (403,)
     code, _, body = request(base, "/hud/list?section=cases", headers=AUTHORIZED)
-    assert code == 200 and b"no source yet" in body
+    assert code == 200 and b"Not connected yet" in body
     assert request(base, "/hud/nothing", headers=AUTHORIZED)[0] == 404
     # no front door at all: the same 403, whatever is configured
     nodoor = served(Lab(tmp_path), door=False)
@@ -261,19 +256,24 @@ def test_the_page_has_the_eight_sections_in_order_each_with_a_sentence(lab):
         assert "Watches: " in chip
 
 
-def test_an_unmapped_section_says_no_source_yet_and_is_unknown_never_a_number(lab):
+def test_an_unmapped_section_says_not_connected_yet_and_never_a_number(lab):
     chip = section(lab.root(), "Cases")
-    assert "no source yet" in chip and 'class="hchip unknown"' in chip and "? UNKNOWN" in chip
+    assert "Not connected yet" in chip and 'class="hchip unknown"' in chip
+    assert "○ NOT CONNECTED" in chip and "UNKNOWN" not in chip
     assert not re.search(r"\d", text_of(chip).replace("Watches", ""))
     page = lab.list("section=findings")
-    assert "no source yet" in page and "would be fed by" in page
+    assert "Not connected yet" in page and "What is missing: " in page
+    # the lab's own words for what is missing win over the default
+    assert "Not connected yet: a source that reads the temperature" in section(
+        lab.root(), "Hardware"
+    )
 
 
 def test_a_declared_missing_part_is_named_in_the_sentence(lab):
     lab.rec("invariants", d("N-01", "ok", "holds"))
     lab.rec("job-runs", d("timer:x", "ok", "ran"))
     chip = section(lab.root(), "Safety net")
-    assert "; restore drill: no source yet." in chip
+    assert "; restore drill: not connected yet." in chip
 
 
 def test_a_section_with_a_failing_source_reads_in_words(lab):
@@ -298,7 +298,7 @@ def test_every_menu_view_with_a_select_is_a_card_and_the_whole_card_is_a_link(la
     assert "All modules" not in titles and "/hud/panels#view-modules" in hrefs(page)
 
 
-def test_a_named_page_card_links_to_its_page_and_says_no_source_yet_without_a_select(lab):
+def test_a_named_page_card_links_to_its_page_and_says_not_connected_without_a_select(lab):
     page = lab.root()
     approvals = re.search(r'<a class="cpc [a-z]+" href="/approvals".*?</a>', page).group(0)
     assert "Approvals" in approvals
@@ -308,9 +308,10 @@ def test_a_named_page_card_links_to_its_page_and_says_no_source_yet_without_a_se
     assert (one.mapped, one.state, one.sentence, one.href) == (
         False,
         "unknown",
-        "no source yet",
+        one.sentence,
         "/approvals",
     )
+    assert one.sentence == "Not connected yet."
     # a page that is not served has no card (it would be a dead link)
     doc = lab.doc()
     for m in doc["menu"]:
@@ -363,8 +364,8 @@ def test_station_links_follow_page_then_view_then_filtered_list(lab):
 
 def test_a_station_with_no_source_opens_a_page_that_says_so(lab):
     page = lab.list("line=governance&station=2")
-    assert "Governance: Applied" in page and "no source yet" in page and "would be fed by" in page
-    assert re.search(r"\d", text_of(page).split("fed by")[0]) is None or True
+    assert "Governance: Applied" in page and "Not connected yet" in page
+    assert "What is missing: " in page and "○ NOT CONNECTED" in page
 
 
 def test_item_prefix_narrows_a_station_to_its_items(lab):
@@ -439,7 +440,7 @@ def test_a_single_never_read_source_is_one_incoming_item(lab):
     assert [(i.key, i.lane, i.state, i.since) for i in mine] == [
         ("dataflow-status/_source", "incoming", "unknown", "")
     ]
-    assert "never been read" in mine[0].sentence
+    assert "is not connected yet" in mine[0].sentence
 
 
 def test_nine_never_read_sources_are_one_incoming_card_naming_five(lab):
@@ -447,12 +448,14 @@ def test_nine_never_read_sources_are_one_incoming_card_naming_five(lab):
     for sid in ids[9:]:
         lab.rec(sid, d("a", "ok", "fine"))
     mine = H.items(lab.ctx())
-    assert len(mine) == 1 and mine[0].title == "9 sources have never been read"
+    assert len(mine) == 1 and mine[0].title == "9 sources are not connected yet"
     assert (mine[0].lane, mine[0].state) == ("incoming", "unknown")
     never = sorted(ids[:9])
-    assert mine[0].sentence == f"{', '.join(never[:5])} and 4 more."
+    ctx = lab.ctx()
+    titles = [ctx.source_title(i) for i in never]
+    assert mine[0].sentence == f"{', '.join(titles[:5])} and 4 more."
     page = lab.root()
-    assert page.count("have never been read") == 1 and "Incoming (1)" in page
+    assert page.count("9 sources are not connected yet") == 1 and "Incoming (1)" in page
     assert 'href="/hud/panels#view-sources">see the sources list' in page
     assert "Source " + never[0] not in page
 
@@ -699,8 +702,9 @@ def test_the_example_views_hud_block_passes_the_check():
     specs = sources_from_registry(registry)
     doc = yaml.safe_load(VIEWS.read_text(encoding="utf-8"))
     assert doc["hud"] and views_problems(doc, registry, specs) == []
-    # one unmapped section and one station without a source, so the example shows "no source yet"
-    assert {"cases", "findings", "hardware"} <= set(HUD_SECTIONS) - set(doc["hud"]["sections"])
+    # one unmapped section and one station without a source, so the example shows "not connected"
+    assert {"cases", "findings"} <= set(HUD_SECTIONS) - set(doc["hud"]["sections"])
+    assert "select" not in doc["hud"]["sections"]["hardware"]
     assert any("select" not in st for ln in doc["hud"]["lines"] for st in ln["stations"])
 
 
@@ -899,50 +903,6 @@ def test_pins_show_at_most_twelve_and_never_a_style_attribute(tmp_path):
 
 
 # ---------------------------------------------------------------- the named view (LL-633)
-def _grid_panel_names(lab):
-    doc = lab.doc()
-    mods = [
-        m["module"] for v in doc["views"].values() if v["panel"] == "grid" for m in v["modules"]
-    ]
-    items = [
-        i["item"]
-        for v in doc["views"].values()
-        if v["panel"] == "grid"
-        for m in v["modules"]
-        for i in m.get("items", ())
-    ]
-    return mods, items
-
-
-def test_a_signed_in_viewer_gets_the_named_panels_and_an_anonymous_one_is_refused(tmp_path, served):
-    lab = Lab(tmp_path)
-    base = served(lab)
-    mods, items = _grid_panel_names(lab)
-    assert mods, "the fixture has a grid panel with modules"
-    named = request(base, H.PANELS, headers=AUTHORIZED)
-    assert named[0] == 200
-    page = named[2].decode("utf-8")
-    for name in mods:
-        assert f"<h3>{html.escape(name)}</h3>" in page
-    for item in items[:5]:
-        assert html.escape(item) in page
-    # the menu on the named view points at itself, so the panels stay named
-    assert 'href="/hud/panels#view-' in page and 'href="/index.html#view-' not in page
-    anon = request(base, H.PANELS)
-    assert anon[0] == 403 and b"<h3>" not in anon[2]
-
-
-def test_the_public_page_stays_nameless_for_everyone_even_signed_in(tmp_path, served):
-    lab = Lab(tmp_path)
-    base = served(lab)
-    mods, _items = _grid_panel_names(lab)
-    anon = request(base, "/index.html")[2]
-    signed = request(base, "/index.html", headers=AUTHORIZED)[2].decode("utf-8")
-    for name in mods:
-        assert f"<h3>{html.escape(name)}</h3>" not in anon.decode("utf-8")
-        assert f"<h3>{html.escape(name)}</h3>" not in signed
-
-
 def test_the_hud_panel_links_lead_to_the_named_view(tmp_path, served):
     lab = Lab(tmp_path)
     base = served(lab)

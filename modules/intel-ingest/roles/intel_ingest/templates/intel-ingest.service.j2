@@ -1,6 +1,6 @@
 {# SPDX-License-Identifier: Apache-2.0 -#}
 # {{ intel_ingest_marker }}, instance {{ intel_ingest_logical_id }}); local changes are overwritten.
-# One incremental run: per type, page by page, each page checkpointed atomically before the next.
+# One incremental run over the platform's new and changed events, each recorded once it is written.
 [Unit]
 Description=intel-ingest {{ intel_ingest_logical_id }}: threat-intel indicators into the graph store
 After=network-online.target
@@ -15,7 +15,7 @@ EnvironmentFile={{ intel_ingest_login_env_file }}
 # the timer's runs are reported to the shared last-run record (the writer runs privileged: +)
 ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ intel_ingest_last_run_dir }} --group {{ intel_ingest_last_run_group }} --job timer:intel_ingest/intel-ingest --unit %n --calendar "{{ intel_ingest_oncalendar }}" --delay 0
 ExecStart=/usr/local/libexec/homelabnext/hnx-intel-ingest
-# the script saves its checkpoint on SIGTERM and exits cleanly; give it time to finish the current page
+# on SIGTERM the script stops at the next batch, saves its records and exits cleanly
 KillSignal=SIGTERM
 TimeoutStopSec=5min
 # exit 2 is the script's DELIBERATE "paused at the cap or on a signal, resume next time": progress, not failure
@@ -48,4 +48,9 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6
 ReadWritePaths={{ intel_ingest_state_dir }}
-MemoryMax=1G
+{% if intel_ingest_textfile_dir | length > 0 %}
+# this one file of the exporter's directory, made for the job by the role
+ReadWritePaths=-{{ intel_ingest_metrics_file }}
+{% endif %}
+# the largest event seen live (465,386 rows of one type) took 755 MB to fetch
+MemoryMax={{ intel_ingest_memory_max }}

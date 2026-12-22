@@ -1,0 +1,1 @@
+- The `backup-snapshot-age` status mapping takes `expected` (platform/service 2.18): a declared guest with no snapshot is red, and a snapshot group without a backup policy is shown as a leftover instead of failing for its age.

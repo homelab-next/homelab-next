@@ -88,7 +88,7 @@ def test_a_blocked_lane_item_is_named_with_its_lane_and_in_the_gate_log(tmp_path
     base, _pub, dirs, cfg = _lab(tmp_path)
     make_item(dirs["shadow"], "site", "s1", {"index.html": "<p>TLP:AMBER</p>"})
     rep = rn.run(cfg)
-    assert rep.code == 1 and rep.blocked == ["shadow:s1"]
+    assert rep.code == 3 and rep.blocked == ["shadow:s1"]
     rows = [json.loads(x) for x in (base / "state" / "gate.jsonl").read_text().splitlines()]
     assert rows[-1]["lane"] == "shadow" and rows[-1]["ok"] is False
     assert not list((base / "staging" / "lane-shadow").glob("site/*"))

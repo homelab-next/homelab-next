@@ -295,7 +295,9 @@ and an entry that no longer excuses anything fails the lint.
   modules, reruns the key-order check (`test-role-keyorder`) for the same files only, and runs
   the coverage floor only for the units the change touches. Anything else (`homelabnext/`,
   `tools/`, a `conftest.py` or test helper, `pyproject.toml`, the workflows, a path nobody
-  placed) runs everything, and so do the `full-ci` label, every push to main and the nightly.
+  placed) runs everything, and so do the `full-ci` label, the merge queue and the nightly. A push to
+  main runs everything only when the queue did not run every one of its commits green; else it just saves the
+  caches (`.github/workflows/ci.yml`, the comment above `jobs:`).
   `tools/test_selection.py` holds the rules and their limits; CI runs main's copy
   (`python tools/test_selection.py --repo . --shards 96 --keyorder-shards 40 --coverage-parts 17 PATH...`
   shows what a change would select). What a selection wrongly leaves out is found by the full

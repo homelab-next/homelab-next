@@ -91,8 +91,8 @@ NVIDIA_LOST = (
 )
 KERNEL = (
     "NVRM: GPU at PCI:0000:03:00: GPU-0000\n"
-    "NVRM: Xid (PCI:0000:03:00): 79, GPU has fallen off the bus.\n"
-    "NVRM: Xid (PCI:0000:01:00): 154, GPU recovery action changed\n"
+    "NVRM: Xid (PCI:0000:03:00): 31, Ch 00000008, MMU Fault\n"
+    "NVRM: Xid (PCI:0000:01:00): 13, Graphics Exception\n"
 )
 SMART_SCAN = (
     "/dev/sda -d scsi # /dev/sda, SCSI device\n/dev/sdf -d scsi # /dev/sdf, SCSI device\n"
@@ -251,7 +251,8 @@ def _collect(tmp_path: Path, collectors, **over) -> tuple[subprocess.CompletedPr
     cfg = {"collectors": collectors, "textfile_dir": str(out), "zpool_cli": f["zpool"],
            "ipmitool_cli": f["ipmitool"], "nvidia_smi_cli": f["smi"], "guests_cli": f["guests"],
            "guest_conf_dirs": f["conf"], "drm_dir": str(_sysfs(tmp_path)), "node": "node1",
-           "pci_dir": f["pci"], "proc_dir": f["proc"], "journal_cli": f["journal"], "smartctl_cli": f["smartctl"]}  # fmt: skip
+           "pci_dir": f["pci"], "proc_dir": f["proc"], "journal_cli": f["journal"], "smartctl_cli": f["smartctl"],
+           "state_dir": str(tmp_path / "state")}  # fmt: skip
     cfg.update(over)
     (tmp_path / "cfg.json").write_text(json.dumps(cfg))
     r = subprocess.run([sys.executable, str(SCRIPT), "--config", str(tmp_path / "cfg.json")],
@@ -421,6 +422,86 @@ def test_a_card_the_tool_cannot_reach_is_counted_lost_and_the_others_still_repor
     assert 'hw_gpu_count{driver="nvidia"} 1' in prom and 'hw_gpu_lost{driver="nvidia"} 1' in prom
     assert 'hw_gpu_temperature_celsius{gpu="0"' in prom
     assert "hw_gpu_processes_expected" not in prom  # not asked for
+
+
+# the kernel's lines for a card that falls off the bus (addresses invented)
+XID_79 = "NVRM: Xid (PCI:0000:01:00): 79, GPU has fallen off the bus.\n"
+XID_154 = "NVRM: Xid (PCI:0000:01:00): 154, GPU recovery action changed from 0x0 (None) to 0x2 (OS Reboot)\n"
+XID_154_NEIGHBOUR = XID_154.replace("0000:01:00", "0000:02:00")
+
+
+def _lost_run(tmp_path, kernel: str, journal_rc: int | None = None):
+    """One run with a given kernel log; -> (result, metrics, whether nvidia-smi was run)."""
+    called = tmp_path / "smi-called"
+    called.unlink(missing_ok=True)
+    smi = fake(tmp_path / "smi-mark", f"open({str(called)!r}, 'w').close()\nprint({NVIDIA!r})\n")
+    body = (f"import re, sys\nlines = [ln for ln in {kernel!r}.splitlines() if re.search(sys.argv[-1], ln)]\n"
+            "print('\\n'.join(lines), end=''); sys.exit(0 if lines else 1)\n")  # fmt: skip
+    if journal_rc is not None:
+        body = f"import sys\nsys.stderr.write('Failed to open journal'); sys.exit({journal_rc})\n"
+    journal = fake(tmp_path / "journal-lost", body)
+    r, prom = _collect(tmp_path, ["nvidia"], nvidia_smi_cli=smi, journal_cli=journal)
+    return r, prom, called.exists()
+
+
+@pytest.mark.parametrize(
+    "kernel", [XID_79, XID_154, "NVRM: GPU 0000:01:00.0: GPU has fallen off the bus.\n"]
+)
+def test_after_a_lost_card_in_the_kernel_log_nvidia_smi_is_not_run(tmp_path, kernel):
+    r, prom, called = _lost_run(tmp_path, kernel)
+    assert r.returncode == 0, r.stderr
+    assert not called
+    assert 'hw_gpu_lost{driver="nvidia"} 1' in prom and 'hw_gpu_count{driver="nvidia"} 2' in prom
+    assert (
+        'hw_gpu_pci_devices{driver="nvidia"} 3' in prom
+        and 'hw_collector_up{collector="nvidia"} 1' in prom
+    )
+    assert "hw_gpu_temperature_celsius" not in prom
+
+
+def test_another_xid_does_not_stop_nvidia_smi(tmp_path):
+    _r, prom, called = _lost_run(tmp_path, "NVRM: Xid (PCI:0000:01:00): 13, Graphics Exception\n")
+    assert called and 'hw_gpu_lost{driver="nvidia"} 0' in prom
+
+
+def test_the_neighbour_named_only_by_xid_154_is_not_counted_lost(tmp_path):
+    _r, prom, _called = _lost_run(tmp_path, XID_79 + XID_154 + XID_154_NEIGHBOUR)
+    assert 'hw_gpu_lost{driver="nvidia"} 1' in prom
+
+
+@pytest.mark.parametrize("journal_rc", [None, 1])
+def test_a_lost_card_is_remembered_when_the_log_no_longer_shows_it(tmp_path, journal_rc):
+    _lost_run(tmp_path, XID_79)
+    r, prom, called = _lost_run(tmp_path, "", journal_rc)  # rotated away, or unreadable
+    assert r.returncode == 0, r.stderr
+    assert not called
+    assert 'hw_gpu_lost{driver="nvidia"} 1' in prom  # the alert's expression still holds
+
+
+def test_an_unreadable_kernel_log_stops_nvidia_smi_and_fails_the_collector(tmp_path):
+    r, prom, called = _lost_run(tmp_path, "", journal_rc=1)
+    assert not called
+    assert 'hw_collector_up{collector="nvidia"} 0' in prom and "kernel log unreadable" in r.stderr
+
+
+def test_a_loss_logged_by_the_first_query_stops_the_second_one(tmp_path):
+    log, calls = tmp_path / "kernel.log", tmp_path / "smi-calls"
+    log.touch()
+    smi = fake(tmp_path / "smi-drops", f"import sys\nopen({str(calls)!r}, 'a').write(sys.argv[1] + '\\n')\n"
+               f"open({str(log)!r}, 'w').write({XID_79!r})\nprint({NVIDIA!r})\n")  # fmt: skip
+    journal = fake(tmp_path / "journal-live", f"import re, sys\ntext = open({str(log)!r}).read()\n"
+                   "lines = [ln for ln in text.splitlines() if re.search(sys.argv[-1], ln)]\n"
+                   "print('\\n'.join(lines), end=''); sys.exit(0 if lines else 1)\n")  # fmt: skip
+    r, prom = _collect(tmp_path, ["nvidia"], nvidia_smi_cli=smi, journal_cli=journal)
+    assert r.returncode == 0, r.stderr
+    assert len(calls.read_text().splitlines()) == 1
+    assert 'hw_gpu_lost{driver="nvidia"} 1' in prom and "hw_gpu_compute_processes" not in prom
+
+
+def test_the_unit_keeps_the_lost_card_record_until_reboot():
+    unit = (SCRIPT.parent.parent / "templates/hnx-hardware-metrics.service.j2").read_text()
+    assert "RuntimeDirectory=homelabnext-hardware-metrics\nRuntimeDirectoryPreserve=yes\n" in unit
+    assert '"/run/homelabnext-hardware-metrics"' in SCRIPT.read_text()
 
 
 def _two_display_functions(tmp_path: Path) -> str:

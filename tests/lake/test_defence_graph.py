@@ -14,7 +14,13 @@ from homelabnext.lake import cli as lcli
 from homelabnext.lake import defence_graph as dg
 from homelabnext.lake.census import CensusConfig
 from homelabnext.lake.defence_cli import run as run_cli
-from homelabnext.lake.defence_probes import check_probes, extract, run_probes
+from homelabnext.lake.defence_probes import (
+    check_inventory,
+    check_probes,
+    extract,
+    run_inventory,
+    run_probes,
+)
 from homelabnext.lake.errors import LakeError
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -640,3 +646,85 @@ def test_same_version_ignores_spelling_but_not_a_different_release(declared, liv
     """Drift lines were raised for 12.1 against 12.1.0 and for '-' against '+' before a build id
     (2026-12-19); a real difference (0.15.1 against 0.15.3) still is drift."""
     assert dg.same_version(declared, live) is same
+
+
+# ----------------------------------------------------------------------------- software inventory
+def _spec_row(**over):
+    return {
+        "asset_id": "apps-01",
+        "item": "chat",
+        "url": "http://metrics.example.internal/api/v1/query?query=x",
+        "product": "name",
+        "version": "version",
+        "key": ["browser", "extension_id"],
+        **over,
+    }
+
+
+def _reply(*labels):
+    result = [{"metric": m, "value": [0, "1"]} for m in labels]
+    return json.dumps({"status": "success", "data": {"resultType": "vector", "result": result}})
+
+
+def _ext(ext_id, version, name="Example Ext"):
+    return {"browser": "chrome", "extension_id": ext_id, "name": name, "version": version}
+
+
+def test_inventory_rows_stand_where_the_versionless_row_stood() -> None:
+    base = {"asset_id": "desk-01", "item": "browsers", "service": "browsers", "reach": "host_local"}
+    inputs = {"exposure": [{**base, "product": "browsers", "agent_input": True}]}
+    spec = _spec_row(asset_id="desk-01", item="browsers")
+    assert check_inventory([spec], inputs["exposure"]) == []
+    body = _reply(_ext("aaaa", "1.2"), _ext("aaaa", "1.3 (7)"), _ext("bbbb", "not-one"))
+    installed, failed = run_inventory([spec], now=NOW, fetch=lambda *a: (body, {}))
+    assert failed == []
+    rows, drift = dg.exposure_rows(inputs, {}, installed)
+    assert drift == []
+    assert [(r["service"], r["version"], r["version_source"]) for r in rows] == [
+        ("browsers/chrome/aaaa@1.2", "1.2", "live:inventory"),
+        ("browsers/chrome/aaaa@1.3", "1.3", "live:inventory"),
+        ("browsers/chrome/bbbb", "", "unknown"),
+    ]
+    assert all(
+        r["item"] == "browsers" and r["agent_input"] and r["reach"] == "host_local" for r in rows
+    )
+
+
+def test_an_inventory_that_does_not_answer_leaves_the_item_unknown() -> None:
+    inputs = {"exposure": [{"asset_id": "desk-01", "item": "browsers", "service": "browsers"}]}
+    spec = _spec_row(asset_id="desk-01", item="browsers")
+    for body in (_reply(), "<html>", '{"status": "error"}', "[]", "null"):
+        installed, failed = run_inventory([spec], now=NOW, fetch=lambda *a, b=body: (b, {}))
+        assert installed == [] and len(failed) == 1
+        rows, _ = dg.exposure_rows(inputs, {}, installed)
+        assert [(r["service"], r["version_source"]) for r in rows] == [("browsers", "unknown")]
+
+
+def test_an_inventory_entry_needs_a_declared_row_and_an_http_url() -> None:
+    exposure = [{"asset_id": "desk-01", "item": "browsers", "service": "browsers"}]
+    bad = check_inventory([_spec_row(url="file:///x"), {"asset_id": "desk-01"}], exposure)
+    assert len(bad) == 3
+    spec = _spec_row(asset_id="desk-01", item="browsers")
+    assert len(check_inventory([{**spec, "url": "http://x.test/?q=a b"}], exposure)) == 1
+    assert check_inventory([{**spec, "item": "other"}], exposure)
+    assert check_inventory({"a": 1}, exposure) == ["software_inventory is a list"]
+
+
+def test_inventory_rows_take_the_most_reachable_declared_row_and_keep_versioned_ones() -> None:
+    def row(service, reach, version="", agent_input=False):
+        return {"asset_id": "desk-01", "item": "browsers", "service": service, "reach": reach,
+                "version": version, "agent_input": agent_input}  # fmt: skip
+
+    inputs = {"exposure": [row("admin", "host_local", "1.0", True), row("browsers", "internet")]}
+    thing = {
+        "asset_id": "desk-01",
+        "item": "browsers",
+        "name": "Ex",
+        "product": "Ex",
+        "version": "2",
+    }
+    rows, _ = dg.exposure_rows(inputs, {}, [thing])
+    assert [(r["service"], r["reach"], r["agent_input"]) for r in rows] == [
+        ("admin", "host_local", True),
+        ("browsers/Ex", "internet", True),
+    ]

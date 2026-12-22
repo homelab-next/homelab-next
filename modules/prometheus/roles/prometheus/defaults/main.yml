@@ -216,6 +216,9 @@ prometheus_alert_container_unhealthy_for: 10m
 # SiemAlertDeliveryStalled (README "SIEM alert delivery"): true in a site that has a SIEM forwarding to a
 # case store, so that no siem_alert_* series at all (the guest, its textfile or its timer gone) pages too.
 prometheus_alert_siem_delivery_expected: false
+# IntelIngestStale (README "Indicator ingest alerts"): true in a site that runs module intel-ingest, so that
+# no hnx_intel_ingest_* series at all (never ran, textfile not served) pages too.
+prometheus_alert_intel_ingest_expected: false
 # a scheduled job whose last run failed (JobLastRunFailed), and one past the next run its own timer's
 # calendar promised (JobNotRunRecently), for this long
 prometheus_alert_job_failed_for: 15m

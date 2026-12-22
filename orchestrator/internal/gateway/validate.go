@@ -142,6 +142,9 @@ func (c *Config) validateRole(p *problems, r *Role) {
 		if d != nil && d.Priority < 0 {
 			p.add("%s: deployment %s: priority must be >= 1", w, d.ID)
 		}
+		if d != nil && d.MaxContextTokens < 0 {
+			p.add("%s: deployment %s: max_context_tokens must be >= 1", w, d.ID)
+		}
 	}
 	if set != 0 && set != len(nonNil(r)) {
 		p.add("%s: some deployments have a priority and some do not; set it on all or on none", w)

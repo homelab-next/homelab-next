@@ -41,6 +41,15 @@ caddy_front_door_refs: []
 # may come from anywhere): the module's own namespace, so a registry row cannot make the edge read
 # and serve another holder's private key
 caddy_edge_tls_key_area: caddy
+# --- proxies in front of the edge -------------------------------------------------------------
+# Addresses or networks (IPv4 /24 or narrower, IPv6 /64 or narrower) whose word about the client
+# the edge takes, for its access log: a tunnel connector on the same host is seen as the gateway of
+# the edge's compose network (README, "A proxy in front of the edge"). Empty: none, the edge is
+# the first proxy. Whoever connects from such an address chooses the address that is logged.
+caddy_trusted_proxies: []
+# the request header in which those proxies give the client's address (read right to left), e.g.
+# Cf-Connecting-Ip behind a Cloudflare tunnel
+caddy_client_ip_header: X-Forwarded-For
 # --- the certificate (ACME, DNS-01, on the host) ---------------------------------------------------
 caddy_acme_server: "https://acme-v02.api.letsencrypt.org/directory"
 caddy_acme_email: ""

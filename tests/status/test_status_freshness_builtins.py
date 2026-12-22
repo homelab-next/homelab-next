@@ -103,6 +103,39 @@ def test_an_empty_datastore_is_a_fail_and_a_wrong_payload_an_error():
     )
 
 
+def _expected(payload, *groups):
+    got = _run(
+        {"data": payload},
+        builtin="backup-snapshot-age",
+        warn_after_s=26 * H,
+        fail_after_s=50 * H,
+        expected=list(groups),
+    )
+    return {d.item: d for d in got}
+
+
+def test_an_expected_group_is_judged_by_its_age():
+    got = _expected(
+        [_snap("vm", "133", 2 * H, "ok"), _snap("vm", "134", 80 * H)], "vm/133", "vm/134"
+    )
+    assert (got["vm/133"].state, got["vm/134"].state) == ("ok", "fail")
+    assert got["vm/133"].value == 2 * H
+
+
+def test_a_group_without_a_backup_policy_is_a_leftover_and_not_red():
+    got = _expected([_snap("vm", "133", H), _snap("vm", "143", 600 * H, "failed")], "vm/133")
+    assert got["vm/143"].state == "ok" and got["vm/143"].value is None
+    assert got["vm/143"].summary.startswith("leftover, no backup policy")
+
+
+def test_an_expected_group_with_no_snapshot_is_red():
+    got = _expected([_snap("vm", "133", H)], "vm/133", "vm/145")
+    assert got["vm/145"].state == "fail" and "no snapshot" in got["vm/145"].summary
+    assert got["vm/145"].value is None
+    # also when the namespace is empty
+    assert _expected([], "vm/145")["vm/145"].state == "fail"
+
+
 # -------------------------------------------------- drill records (ADR-0042 decision 3)
 D = 86400
 

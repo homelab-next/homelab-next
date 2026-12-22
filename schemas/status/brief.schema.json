@@ -1,0 +1,497 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/brief/1.0",
+  "x-draft": "ADR-0061 (proposed): the daily brief's document, written by homelabnext.brief and read by the hub; not frozen until the page has been agreed",
+  "title": "Daily brief",
+  "description": "One dated brief (docs/status.md, \"Daily brief\"): counts, names and titles from the lake, and fixed sentences code writes from them. Every text block says who wrote it (the ai_answer record).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "date",
+    "window",
+    "generated_at",
+    "producer",
+    "tlp",
+    "summary",
+    "needs_you",
+    "sections"
+  ],
+  "properties": {
+    "schema": {
+      "const": "homelabnext.brief/1"
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$(?!\\n)"
+    },
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end",
+        "history_days"
+      ],
+      "properties": {
+        "start": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$(?!\\n)"
+        },
+        "end": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$(?!\\n)"
+        },
+        "history_days": {
+          "const": 8
+        }
+      }
+    },
+    "generated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$(?!\\n)"
+    },
+    "producer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "release"
+      ],
+      "properties": {
+        "name": {
+          "const": "hnx brief"
+        },
+        "release": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "tlp": {
+      "const": "red"
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "written_by"
+      ],
+      "properties": {
+        "text": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "written_by": {
+          "$ref": "#/$defs/written_by"
+        }
+      }
+    },
+    "needs_you": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "text",
+          "page"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "section-failed",
+              "section-stale",
+              "section-empty",
+              "silent-hosts",
+              "new-high"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "page": {
+            "enum": [
+              "",
+              "approvals",
+              "kanban",
+              "invariants"
+            ]
+          }
+        }
+      }
+    },
+    "sections": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fired",
+        "wild",
+        "cases",
+        "honeypot",
+        "agents",
+        "blind_spots"
+      ],
+      "properties": {
+        "fired": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status",
+                "error",
+                "newest",
+                "rows",
+                "more",
+                "new",
+                "new_high",
+                "left_out",
+                "bar",
+                "history_days"
+              ],
+              "properties": {
+                "status": {
+                  "enum": [
+                    "ok",
+                    "stale",
+                    "empty"
+                  ]
+                },
+                "error": {
+                  "const": ""
+                },
+                "newest": {
+                  "type": "string",
+                  "pattern": "^(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z)?$(?!\\n)"
+                },
+                "rows": {
+                  "type": "array",
+                  "maxItems": 50,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "rule",
+                      "title",
+                      "severity_id",
+                      "hosts",
+                      "host",
+                      "count_24h",
+                      "count_8d",
+                      "days_seen",
+                      "first_in_window",
+                      "techniques",
+                      "reading",
+                      "trend"
+                    ],
+                    "properties": {
+                      "rule": {
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      "title": {
+                        "type": "string",
+                        "maxLength": 300
+                      },
+                      "severity_id": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 6
+                      },
+                      "hosts": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "host": {
+                        "type": "string",
+                        "maxLength": 253
+                      },
+                      "count_24h": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "count_8d": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "days_seen": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 8
+                      },
+                      "first_in_window": {
+                        "type": "string",
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$(?!\\n)"
+                      },
+                      "techniques": {
+                        "type": "array",
+                        "maxItems": 5,
+                        "items": {
+                          "type": "string",
+                          "pattern": "^T\\d{4}(\\.\\d{3})?$(?!\\n)"
+                        }
+                      },
+                      "reading": {
+                        "enum": [
+                          "new",
+                          "chronic",
+                          "recurring",
+                          "unknown"
+                        ]
+                      },
+                      "trend": {
+                        "enum": [
+                          "rising",
+                          "steady",
+                          "falling",
+                          ""
+                        ]
+                      }
+                    }
+                  }
+                },
+                "more": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "new": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "left_out": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "bar": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 6
+                },
+                "history_days": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 7
+                },
+                "new_high": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status",
+                "error"
+              ],
+              "properties": {
+                "status": {
+                  "const": "failed"
+                },
+                "error": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "const": "no_source"
+                }
+              }
+            }
+          ]
+        },
+        "wild": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "const": "no_source"
+            }
+          }
+        },
+        "cases": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "const": "no_source"
+            }
+          }
+        },
+        "honeypot": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "const": "no_source"
+            }
+          }
+        },
+        "agents": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "const": "no_source"
+            }
+          }
+        },
+        "blind_spots": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status",
+                "error",
+                "newest",
+                "seen_24h",
+                "seen_week",
+                "unnamed",
+                "silent",
+                "silent_more",
+                "not_covered"
+              ],
+              "properties": {
+                "status": {
+                  "enum": [
+                    "ok",
+                    "stale",
+                    "empty"
+                  ]
+                },
+                "error": {
+                  "const": ""
+                },
+                "newest": {
+                  "type": "string",
+                  "pattern": "^(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z)?$(?!\\n)"
+                },
+                "seen_24h": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "seen_week": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unnamed": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "silent": {
+                  "type": "array",
+                  "maxItems": 50,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "last_seen"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "maxLength": 253
+                      },
+                      "last_seen": {
+                        "type": "string",
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$(?!\\n)"
+                      }
+                    }
+                  }
+                },
+                "silent_more": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "not_covered": {
+                  "type": "array",
+                  "maxItems": 10,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "text",
+                      "written_by"
+                    ],
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "maxLength": 300
+                      },
+                      "written_by": {
+                        "$ref": "#/$defs/written_by"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status",
+                "error"
+              ],
+              "properties": {
+                "status": {
+                  "const": "failed"
+                },
+                "error": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "const": "no_source"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "written_by": {
+      "$ref": "https://schemas.example.internal/homelabnext/platform/ai_answer/1.0"
+    }
+  }
+}

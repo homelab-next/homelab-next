@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import dataclasses
 import hashlib
 import http.server
 import json
@@ -35,6 +36,7 @@ import pytest
 import yaml
 from rolerun import fake, run_cases, run_role
 
+from homelabnext import notevault_mcp, repo_mcp
 from tests.conform.controller_rig import controller_binary
 from tests.suite_policy import require_tool
 
@@ -1389,6 +1391,7 @@ def test_readiness_refuses_a_binary_that_is_not_the_pin_and_passes_a_good_set(tm
 # ------------------------------------------- the deploy's own proofs (LL-705 and LL-707)
 MCP_UNIT = """[Service]
 User=hnx-agent-triage
+Group=hnx-agent-triage
 IPAddressDeny=any
 IPAddressAllow={allow}
 SystemCallFilter=@system-service
@@ -1418,7 +1421,11 @@ class McpStand(http.server.ThreadingHTTPServer):
                 if m == "initialize":
                     res = {"protocolVersion": "2025-03-26", "capabilities": {}}
                 elif m == "tools/list":
-                    res = {"tools": [{"name": "ping", "inputSchema": {"type": "object"}}]}
+                    hint = {"unmarked-tool": None, "writing-tool": {"readOnlyHint": False}}.get(
+                        outer.mode, {"readOnlyHint": True}
+                    )
+                    tool = {"name": "ping", "inputSchema": {"type": "object"}}
+                    res = {"tools": [tool | ({"annotations": hint} if hint else {})]}
                 elif m == "tools/call" and outer.mode == "iserror":
                     res = {
                         "isError": True,
@@ -1478,6 +1485,8 @@ def mcp_site(tmp: Path, servers: dict) -> dict:
         tmp / "systemd-run",
         "import json, subprocess, sys\n"
         f"open({str(log)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "user = [a.split('=', 2)[2] for a in sys.argv[1:] if a.startswith('--property=User=')]\n"
+        f"open({str(tmp / 'run.user')!r}, 'w').write(user[0] if user else 'root')\n"
         "rest = [a for a in sys.argv[1:] if not a.startswith('--')]\n"
         "sys.exit(subprocess.run(rest).returncode)\n",
     )
@@ -1519,7 +1528,9 @@ def test_the_probe_makes_one_tools_call_per_granted_network_server_under_the_uni
         assert f"--property=IPAddressAllow={GUEST} {GUEST}" in argv
         assert "--property=IPAddressDeny=any" in argv
         assert "--property=SystemCallFilter=@system-service" in argv
-        assert not any("MemoryMax" in a or "User=" in a for a in argv)
+        assert "--property=User=hnx-agent-triage" in argv
+        assert "--property=Group=hnx-agent-triage" in argv
+        assert not any("MemoryMax" in a for a in argv)
         assert len((tmp_path / "run.log").read_text().splitlines()) == 1  # one unit for the profile
     finally:
         other.shutdown()
@@ -1534,6 +1545,94 @@ def test_an_error_answer_to_the_tools_call_fails_the_probe_naming_the_server(tmp
     out = r.stdout + r.stderr
     assert r.returncode != 0
     assert "metrics:" in out and "tools/call" in out and "granted network server" in out
+
+
+@contextlib.contextmanager
+def serving(server):
+    """``server`` answering on its own thread; yields its URL's host and port."""
+    threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+    ).start()
+    try:
+        yield f"{LOCALHOST}:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@contextlib.contextmanager
+def identity_servers(tmp: Path, user: str):
+    """The real `hnx repo mcp` and `hnx vault mcp`, each listing only ``user``. The test cannot
+    switch users, so "the owner of the connecting socket" is the user the stand-in systemd-run was
+    told to run the request as (root when it was told none)."""
+    repo = tmp / "mirror"
+    repo.mkdir()
+    git = ["/usr/bin/git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.org"]
+    for args in (
+        ["init", "-q", "--initial-branch=master"],
+        ["commit", "-q", "--allow-empty", "-m", "first"],
+    ):
+        subprocess.run([*git, *args], check=True)
+    notes_root = tmp / "vault"
+    (notes_root / "snapshot").mkdir(parents=True)
+    (notes_root / "outbox").mkdir()
+
+    def user_of(_uid):
+        return (tmp / "run.user").read_text()
+
+    def settings(module, doc):
+        p = tmp / f"{module.__name__}.json"
+        p.write_text(json.dumps({"listen_host": LOOP, "listen_port": 9999, **doc}))
+        return dataclasses.replace(module.load_settings(p), listen_port=0)
+
+    rs = settings(
+        repo_mcp,
+        {"repo": str(repo), "callers": [{"user": user, "agent": "triage", "files": ["a.md"]}]},
+    )
+    lane = {"findings_prefix": "agents/findings/t/", "writable": ["agents/findings/t/"]}
+    vs = settings(
+        notevault_mcp,
+        {"root": str(notes_root), "callers": [{"user": user, "agent": "triage", "lanes": {"real": lane}}]},
+    )  # fmt: skip
+    with (
+        serving(repo_mcp.make_server(rs, repo_mcp.RepoReader(rs, user_of=user_of))) as r,
+        serving(notevault_mcp.make_server(vs, notevault_mcp.Vault(vs, user_of=user_of))) as v,
+    ):
+        yield {
+            "repo-read": http_server(f"http://{r}/mcp", "repo-read"),
+            "vault": http_server(f"http://{v}/mcp", "vault"),
+        }
+
+
+@pytest.mark.parametrize("mcp_stand", ["unmarked-tool", "writing-tool"], indirect=True)
+def test_the_probe_never_calls_a_tool_that_is_not_marked_read_only(tmp_path, mcp_stand):
+    url = f"http://{LOCALHOST}:{mcp_stand.server_port}/mcp"
+    r = run_role(tmp_path, ROLE, "agent_mcp_probe", mcp_site(tmp_path, {"x": http_server(url)}))
+    assert r.returncode != 0 and "no read tool" in r.stdout + r.stderr
+    assert "tools/call" not in mcp_stand.calls()
+
+
+def test_servers_that_know_their_callers_by_user_answer_the_probe_as_the_profiles_user(tmp_path):
+    with identity_servers(tmp_path, "hnx-agent-triage") as servers:
+        r = run_role(tmp_path, ROLE, "agent_mcp_probe", mcp_site(tmp_path, servers))
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+
+
+def test_a_server_that_does_not_list_the_profiles_user_fails_the_probe_with_403(tmp_path):
+    with identity_servers(tmp_path, "someone-else") as servers:
+        r = run_role(tmp_path, ROLE, "agent_mcp_probe", mcp_site(tmp_path, servers))
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "repo-read: RuntimeError: HTTP 403" in out, out
+
+
+def test_a_template_without_a_user_is_refused_rather_than_asked_as_root(tmp_path):
+    v = mcp_site(tmp_path, {"metrics": http_server(f"http://{LOCALHOST}:{free_port()}/mcp")})
+    unit = tmp_path / "units/etc/systemd/system/hnx-agent-triage@.service"
+    unit.write_text(unit.read_text().replace("User=hnx-agent-triage\n", ""))
+    r = run_role(tmp_path, ROLE, "agent_mcp_probe", v)
+    assert r.returncode != 0 and "no single User= line" in r.stdout + r.stderr
+    assert not (tmp_path / "run.log").exists()
 
 
 def test_a_server_the_unit_cannot_reach_fails_the_probe(tmp_path):

@@ -40,6 +40,8 @@ def render(name: str, **over) -> str:
         "host_backup_datastore": "store-a",
         "host_backup_namespace": "sensors",
         "host_backup_backup_id": "",
+        "host_backup_nice": 10,
+        "host_backup_cpu_weight": 0,
         "host_backup_client_cli": "backup-client",
         "host_backup_state_dir": "/state",
         "host_backup_schedule": "*-*-* 09:00:00 UTC",
@@ -146,3 +148,15 @@ def test_units_read_the_secret_from_the_environment_file_and_report_runs():
     assert "EnvironmentFile=/etc/hnx/host-backup.env" in svc
     assert svc.count("--job timer:host_backup/backup") == 2 and "PBS_PASSWORD" not in svc
     assert "OnCalendar=*-*-* 09:00:00 UTC" in timer and "Persistent=true" in timer
+
+
+@pytest.mark.static
+def test_the_run_can_be_given_the_lowest_priority_and_the_default_adds_nothing():
+    default = render("backup.service.j2")
+    assert (
+        "Nice=10\n" in default
+        and "IOSchedulingClass=idle" in default
+        and "CPUWeight" not in default
+    )
+    low = render("backup.service.j2", host_backup_nice=19, host_backup_cpu_weight=1)
+    assert "Nice=19\n" in low and "CPUWeight=1\n" in low

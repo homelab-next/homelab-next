@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+# The server's data check as textfile metrics of the guest's host exporter (README, "The data check").
+# Nothing here touches the container, its data or its configuration.
+- name: Ensure the script's and the textfile directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: ["{{ garage_scrub_metrics_libexec_dir }}", "{{ garage_scrub_metrics_dir }}"]
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ garage_last_run_dir }}"
+    last_run_group: "{{ garage_last_run_group }}"
+    last_run_writer: "{{ garage_last_run_writer }}"
+
+- name: Install the metrics script
+  ansible.builtin.template:
+    src: scrub-metrics.py.j2
+    dest: "{{ garage_scrub_metrics_libexec_dir }}/garage-scrub-metrics"
+    mode: "0755"
+  register: garage_scrub_script
+
+- name: Install the metrics service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ garage_unit_dir }}/{{ item }}"
+    mode: "0644"
+  loop: [hnx-garage-scrub-metrics.service, hnx-garage-scrub-metrics.timer]
+  register: garage_scrub_units
+
+# asked on every run, so that a run that failed after writing the units (or a timer someone disabled) is repaired
+- name: Is the timer enabled and running
+  ansible.builtin.command:
+    argv: ["{{ garage_systemctl_cli }}", "{{ item }}", hnx-garage-scrub-metrics.timer]
+  loop: [is-enabled, is-active]
+  register: garage_scrub_timer_state
+  changed_when: false
+  failed_when: false
+  check_mode: false  # read-only
+
+- name: Reload systemd
+  ansible.builtin.command:
+    argv: ["{{ garage_systemctl_cli }}", daemon-reload]
+  changed_when: true
+  when: garage_scrub_units is changed or garage_scrub_timer_state.results | map(attribute='rc') | sum > 0
+
+- name: Enable and start the timer
+  ansible.builtin.command:
+    argv: ["{{ garage_systemctl_cli }}", "{{ item }}", hnx-garage-scrub-metrics.timer]
+  loop: [enable, restart]
+  changed_when: true
+  when: garage_scrub_units is changed or garage_scrub_timer_state.results | map(attribute='rc') | sum > 0
+
+- name: Measure once now, so that the metrics exist from the start
+  ansible.builtin.command:
+    argv: ["{{ garage_systemctl_cli }}", start, hnx-garage-scrub-metrics.service]
+  changed_when: true
+  when: >-
+    garage_start | bool and (garage_scrub_units is changed or garage_scrub_script is changed
+    or garage_scrub_timer_state.results | map(attribute='rc') | sum > 0)

@@ -40,6 +40,12 @@ retro_hunt_secret_refs:
   - {name: reader-password, ref: "{{ retro_hunt_reader_cred }}"}
   - {name: threat-intel-key, ref: "{{ retro_hunt_threat_intel_key_cred }}"}
   - {name: ca, ref: "{{ retro_hunt_threat_intel_ca_cred }}"}
+retro_hunt_baseline:
+  inside: "{{ retro_hunt_baseline_inside }}"
+  learning_days: "{{ retro_hunt_baseline_learning_days | int }}"
+  history_days: "{{ retro_hunt_baseline_history_days | int }}"
+  max_hosts: "{{ retro_hunt_baseline_max_hosts | int }}"
+  max_rows_per_day: "{{ retro_hunt_baseline_max_rows_per_day | int }}"
 retro_hunt_settings:
   lake:
     domain: "{{ retro_hunt_lake_domain }}"

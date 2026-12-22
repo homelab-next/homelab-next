@@ -10,10 +10,16 @@ intel_ingest_graph_ca_file: "{{ intel_ingest_config_dir }}/graph-ca.pem"
 intel_ingest_ca_bundle_file: "{{ intel_ingest_config_dir }}/ca-bundle.pem"
 intel_ingest_state_dir: "{{ intel_ingest_data_root }}/state"
 intel_ingest_state_file: "{{ intel_ingest_state_dir }}/state.json"
+# the metrics: the job's own file in the exporter's textfile directory, or beside its records
+intel_ingest_metrics_file: >-
+  {{ (intel_ingest_textfile_dir ~ '/hnx_intel_ingest.prom') if intel_ingest_textfile_dir | length > 0
+     else intel_ingest_state_dir ~ '/metrics.prom' }}
+# the job's own records (written by the script); state.json is the earlier job's, kept for a rollback
+intel_ingest_events_file: "{{ intel_ingest_state_dir }}/events.json"
 intel_ingest_export_dir: "{{ intel_ingest_data_root }}/export"
 intel_ingest_unit: "hnx-{{ intel_ingest_logical_id }}.service"
 intel_ingest_timer: "hnx-{{ intel_ingest_logical_id }}.timer"
-# the walk's attribute types (the script's TYPE_MAP keys): a state file may name only these
+# the attribute types (the script's TYPE_MAP keys): a state file may name only these
 intel_ingest_types: [ip-src, ip-dst, domain, hostname, url, md5, sha1, sha256, email-src, email-dst]
 intel_ingest_forms:
   key: '^[A-Za-z0-9]{40}\Z'

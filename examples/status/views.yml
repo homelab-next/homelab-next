@@ -26,6 +26,24 @@ exports:
 # which of its eight sections, which pages are cards, what unit a value has where the hub cannot
 # know it, and the stations of its lines.  Optional; read only by the HUD, never part of the
 # public status document.  A section, card or station with no select reads "no source yet".
+# Plain words for the signed-in pages, never part of the public status document: what each part is
+# called and does, and per source what is missing, what an empty answer or one of its readings means.
+words:
+  modules:
+    invariants:
+      title: Standing checks
+      what: Rules that must always hold, measured on a schedule.
+    metrics:
+      title: Metrics and alarms
+      what: Watches every machine and service and raises an alarm when a limit is crossed.
+  sources:
+    metrics-alerts:
+      title: Alarms firing now
+      empty: No alarm is firing
+    job-runs:
+      title: Scheduled jobs
+      needs: the records of each host's last job run, delivered to the hub
+
 hud:
   sections:
     alarms: {select: {sources: [metrics-alerts]}, opens: fleet}
@@ -33,7 +51,8 @@ hud:
     agents: {select: {sources: [orchestrator-queues, orchestrator-runs]}, noun: queues}
     data: {select: {sources: [dataflow-status]}, noun: flows}
     safety: {select: {sources: [invariants, job-runs]}, noun: checks, missing: [restore drill]}
-    # cases, findings and hardware have no source here: they read "no source yet"
+    # hardware is not fed yet: `needs` says what is missing; cases and findings say the default
+    hardware: {needs: "a source that reads the temperature, power and disk metrics of the nodes"}
   cards:
     approvals: {select: {sources: [approvals]}}
     topology: {}

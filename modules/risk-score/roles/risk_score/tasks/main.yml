@@ -13,3 +13,29 @@
 
 - name: The ten-minute service and timer
   ansible.builtin.include_tasks: units.yml
+
+# no compose application: the dump timer alone, over the database file (risk_score_db_dump off removes it)
+- name: The nightly copy of the database
+  ansible.builtin.include_role:
+    name: compose_app
+    tasks_from: export_timer
+  vars:
+    compose_app_name: "risk-score"
+    compose_app_spec: {}
+    compose_app_export_files: >-
+      {{ [{'name': 'ledger', 'kind': 'sqlite', 'glob': risk_score_state_dir ~ '/ledger.db'}] if risk_score_db_dump | bool else [] }}
+    compose_app_export_dir: "{{ risk_score_export_dir }}"
+    compose_app_export_manifest: "{{ risk_score_config_dir }}/db-dump.json"
+    compose_app_export_calendar: "{{ risk_score_db_dump_calendar }}"
+    compose_app_export_job_suffix: "-risk-score"
+    compose_app_export_low_priority: true
+    # the record directory is the scorer's own: the dump must not reset its owner or write elsewhere
+    compose_app_export_last_run_dir: "{{ risk_score_last_run_dir }}"
+    compose_app_export_last_run_group: "{{ risk_score_last_run_group }}"
+    compose_app_export_last_run_writer: "{{ risk_score_last_run_writer }}"
+    compose_app_owner: "{{ risk_score_root_owner }}"
+    compose_app_group: "{{ risk_score_root_owner }}"
+    compose_app_root_owner: "{{ risk_score_root_owner }}"
+    compose_app_root_group: "{{ risk_score_root_owner }}"
+    compose_app_unit_dir: "{{ risk_score_unit_dir }}"
+    compose_app_systemctl_cli: "{{ risk_score_systemctl_cli }}"

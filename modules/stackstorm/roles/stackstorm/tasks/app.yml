@@ -108,6 +108,8 @@
         services:
           mongo:
             image: "{{ stackstorm_mongo_image.split('@')[0].rsplit(':', 1)[0] }}"
+            # 10 s can kill MongoDB during its final checkpoint: it then replays its journal at the next start
+            stop_grace_period: 120s
             tag: "{{ stackstorm_mongo_image.split('@')[0].rsplit(':', 1)[1] }}"
             digest: "{{ stackstorm_mongo_image.split('@')[1] }}"
             command: [mongod, --bind_ip_all, --auth, --wiredTigerCacheSizeGB, "{{ stackstorm_mongo_cache_gb }}"]
@@ -125,6 +127,9 @@
               start_period: 40s
           rabbitmq:
             image: "{{ stackstorm_rabbitmq_image.split('@')[0].rsplit(':', 1)[0] }}"
+            # 10 s can kill the broker while it still writes its queues and indexes out: a long recovery, or lost
+            # messages, at the next start
+            stop_grace_period: 120s
             tag: "{{ stackstorm_rabbitmq_image.split('@')[0].rsplit(':', 1)[1] }}"
             digest: "{{ stackstorm_rabbitmq_image.split('@')[1] }}"
             user: "{{ stackstorm_rabbitmq_uid | int }}:{{ stackstorm_rabbitmq_gid | int }}"

@@ -3,6 +3,14 @@ argument_specs:
   main:
     short_description: Run the orchestration controller as a hardened systemd unit from a pinned binary, with its token digests, profiles and runner homes rendered.
     options: &opts
+      orchestration_db_dump:
+        type: bool
+        description: "Copy the SQLite database nightly into the export directory (role compose_app export timer)."
+        default: false
+      orchestration_db_dump_calendar:
+        type: str
+        description: "OnCalendar of that copy (up to 15 minutes later)."
+        default: "*-*-* 08:10:00 UTC"
       orchestration_logical_id:
         type: str
         description: The instance's registry id (the service row the site binds, e.g. orchestrator).
@@ -273,7 +281,7 @@ argument_specs:
         default: /usr/bin/python3
       orchestration_agent_probe_mcp_calls:
         type: dict
-        description: The probe's tools/call per granted network MCP server id, {name, arguments}; a server not listed is asked for the first tool its tools/list shows with no required argument (tasks/agent_mcp_probe.yml).
+        description: The probe's tools/call per granted network MCP server id, {name, arguments}; a server not listed is asked for the first read tool its tools/list shows with no required argument; the repo server is asked to list its grants and the vault server's tools/list is enough. The probe unit runs as the template's User= (tasks/agent_mcp_probe.yml).
         default: {}
       orchestration_verdict_notify_timer:
         type: str
