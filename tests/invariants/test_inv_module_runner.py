@@ -7,12 +7,14 @@ from __future__ import annotations
 import datetime as dt
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
 from homelabnext.generators import fleet_units
 from homelabnext.invariants import modules as mods
+from homelabnext.invariants import runner
 from homelabnext.invariants.__main__ import main
 from homelabnext.registers.schema import RegisterError, validate_invariants
 from homelabnext.status.mapping import MappingError, apply_mapping
@@ -286,7 +288,17 @@ def test_two_cadences_never_overwrite_each_other_or_diff_across_each_other(regis
     assert set(json.loads((tmp_path / "state.daily.json").read_text())) == {"demo/daily"}
 
 
-def test_an_unchanged_rerun_keeps_checked_at(register, tmp_path):
+def test_an_unchanged_rerun_keeps_checked_at(register, tmp_path, monkeypatch):
+    now = dt.datetime(2026, 1, 1, 12, tzinfo=dt.UTC)
+
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    clock_dt = SimpleNamespace(datetime=Clock, UTC=dt.UTC, timedelta=dt.timedelta)
+    monkeypatch.setattr(runner, "dt", clock_dt)
+    monkeypatch.setattr(mods, "dt", clock_dt)
     out = tmp_path / "d.json"
     args = [
         "run",
@@ -300,9 +312,15 @@ def test_an_unchanged_rerun_keeps_checked_at(register, tmp_path):
         "--no-notify",
     ]
     main(args)
-    first = out.read_text()
+    first = json.loads(out.read_text())
+    now += dt.timedelta(seconds=90)
     main(args)
-    assert out.read_text() == first
+    second = json.loads(out.read_text())
+    ran = "2026-01-01T12:00:00+00:00"
+    assert {i: r["checked_at"] for i, r in first["results"].items()} == {"demo/daily": ran}
+    assert {i: r["checked_at"] for i, r in second["results"].items()} == {"demo/daily": ran}
+    for key in ("generated_at", "valid_until"):
+        assert parse_iso(second[key]) - parse_iso(first[key]) == 90
 
 
 def test_assemble_reads_a_modules_manifest_and_writes_a_register_that_validates(tmp_path):
