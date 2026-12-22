@@ -3495,6 +3495,24 @@
     },
     {
       "exit": {
+        "0": "always (a problem here never fails the scan; the reason is on stderr)"
+      },
+      "id": "trivy-sbom-delta",
+      "inputs": "the scan's reports (rootfs.json, images/*.json, images/failed, images/unlisted) and the package list the last run kept (packages.json), all under the role's state directory",
+      "installs_to": "/usr/local/libexec/homelabnext/trivy-sbom-delta",
+      "kind": "job",
+      "language": "python",
+      "outputs": "journal lines \"sbom-delta {json}\" (one per compared target, one per changed package), sbom-delta.json and packages.json under the state directory",
+      "owner": "platform",
+      "path": "ansible/roles/trivy/files/trivy-sbom-delta.py",
+      "purpose": "After the nightly Trivy scan, say which packages are new, gone or at another version since the last scan, per host and container image; never fail the scan.",
+      "status": "active",
+      "trigger": [
+        "role:trivy"
+      ]
+    },
+    {
+      "exit": {
         "0": "the run finished (the scanner's own status is in last-run)"
       },
       "id": "trivy-scan",

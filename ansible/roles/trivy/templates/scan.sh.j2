@@ -31,7 +31,10 @@ rm -rf "$STATE/images" && mkdir -p "$STATE/images"
 {% if trivy_scan_containers | bool %}
 for engine in docker podman; do
   command -v "$engine" > /dev/null 2>&1 || continue
-  "$engine" ps --format '{% raw %}{{.Image}}{% endraw %}' 2>/dev/null | sort -u | while read -r image; do
+  # an engine that cannot be asked is not "no images run": say so, the package comparison then keeps its lists
+  running=$("$engine" ps --format '{% raw %}{{.Image}}{% endraw %}' 2>/dev/null) || { echo "$engine" >> "$STATE/images/unlisted"; continue; }
+  printf '%s\n' "$running" | sort -u | while read -r image; do
+    [ -n "$image" ] || continue
     out="$STATE/images/$(printf '%s' "$image" | tr -c 'A-Za-z0-9._-' '_').json"
     # shellcheck disable=SC2086
     {{ trivy_cli | quote }} image $OPTS --scanners vuln --format json --output "$out" "$image" || echo "$image" >> "$STATE/images/failed"

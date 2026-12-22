@@ -142,10 +142,16 @@ services:
       retries: {{ svc.healthcheck.retries | default(3) | int }}
       start_period: {{ q(svc.healthcheck.start_period | default('10s')) }}
     logging:
+{% if svc.log_driver | default('json-file') == 'journald' %}
+      driver: journald
+      options:
+        tag: {{ q(compose_app_name ~ '-' ~ sname) }}
+{% else %}
       driver: json-file
       options:
         max-size: {{ q(compose_app_log_max_size) }}
         max-file: {{ q(compose_app_log_max_file) }}
+{% endif %}
 {% endfor %}
 {% if compose_app_network_subnet | length > 0 %}
 networks:

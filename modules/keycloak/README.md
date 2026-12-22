@@ -85,7 +85,7 @@ deployment as before. The same option scopes the edge's Caddy output.
   console's URL is the internal name (`KC_HOSTNAME_ADMIN`); `X-Forwarded-*` read only from
   `keycloak_edge_addresses` (`KC_PROXY_TRUSTED_ADDRESSES`); health on the management port inside
   the container (never published); no metrics; impersonation and Kerberos disabled.
-- Both containers: every capability dropped, `no-new-privileges`, a memory limit, bounded logs, a
+- Both containers: every capability dropped, `no-new-privileges`, a memory limit, bounded logs (the IdP's are in the host journal when `keycloak_event_log` is on), a
   healthcheck (`pg_isready`; `/health/ready` on the management port).
 
 Then it **imports or converges the realm** through the admin API (`files/keycloak_api.py`, run on
@@ -105,6 +105,17 @@ The break-glass admin (`keycloak_admin_user`, default `hnx-admin`) is the **mast
 created at the first start from `secret:keycloak/admin-password` (ADR-0034 decision 6); the
 master realm keeps Keycloak's built-in flows (password only), which is why the admin console and
 the master realm must never be public (see "The edge").
+
+## Sign-in events
+
+With `keycloak_event_log` (on by default) the IdP's sign-ins, token and grant events and the admin
+changes, successes included, go to the guest's journal under the identifier `keycloak-keycloak`, so
+whatever collects the journal carries them. Each line is `org.keycloak.events` with `type=` (or
+`operationType=` for an admin change), `realmName=`, `clientId=`, `userId=`, `ipAddress=` and the
+event's details; no token and no admin representation. `username=` is whatever was typed, so a
+password typed into that field by mistake is in the line. Look
+with `journalctl -t keycloak-keycloak --since -1h`. The events are not stored in the IdP's database.
+`docker logs` still works.
 
 ## Hooks
 

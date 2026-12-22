@@ -18,6 +18,8 @@ ExecStart=/usr/local/libexec/homelabnext/trivy-scan
 TimeoutStartSec=infinity
 Nice=10
 IOSchedulingClass=idle
+# what is new, gone or changed in the installed packages since the last scan, as "sbom-delta {json}" journal lines
+ExecStartPost=-{{ trivy_delta_script }} --state {{ trivy_state_dir }}
 {% if trivy_intake_url != '' %}
 # the scan's whole result to the vulnerability-intake receiver; the - prefix and the sender itself keep a sender problem from failing the scan
 ExecStartPost=-{{ trivy_intake_script }} --config {{ trivy_intake_config }} --state {{ trivy_state_dir }}
