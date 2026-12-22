@@ -1,0 +1,21 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{# The shared agent.conf of the agent group `default` (tasks/agent_conf.yml). With no channel: the product's own empty form. #}
+{# A changed file goes to EVERY agent of the group, Linux ones too (one merged.mg per group), and each restarts
+   itself once; only the Windows agents read the channels (os="Windows"). #}
+{% if wazuh_windows_event_channels | length > 0 %}
+{{ wazuh_agent_conf_marker }}: wazuh_windows_event_channels; edits here are overwritten. -->
+<agent_config os="Windows">
+{% for channel in wazuh_windows_event_channels %}
+  <localfile>
+    <location>{{ channel }}</location>
+    <log_format>eventchannel</log_format>
+  </localfile>
+{% endfor %}
+</agent_config>
+{% else %}
+<agent_config>
+
+  <!-- Shared agent configuration here -->
+
+</agent_config>
+{% endif %}

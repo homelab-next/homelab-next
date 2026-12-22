@@ -44,6 +44,14 @@ wazuh_login_form: '^[A-Za-z0-9._~-]{16,64}\Z'
 wazuh_enrollment_pattern: '^[A-Za-z0-9._~-]{16,64}\Z'
 # a whole Authorization header value: a scheme and a credential, printable ASCII, no line break
 wazuh_auth_pattern: '^[A-Za-z][A-Za-z0-9-]{0,15} [\x21-\x7e]{16,512}\Z'
+# a Windows event channel's name: nothing XML reads as markup, no space at an end, 128 characters at most
+wazuh_event_channel_pattern: '^[A-Za-z0-9_./()-]([A-Za-z0-9 _./()-]{0,126}[A-Za-z0-9_./()-])?\Z'
+# the shared agent.conf: what marks the module's own file, what counts as an empty one (the product's own
+# placeholder comment removed first; any other comment is somebody's writing), and the manager's service user inside the image (its group is wazuh_manager_gid)
+wazuh_agent_conf_marker: "<!-- Managed by homelabnext (role wazuh)"
+wazuh_agent_conf_placeholder_pattern: '<!--\s*Shared\s+agent\s+configuration\s+here\s*-->'
+wazuh_agent_conf_empty_pattern: '^\s*(<agent_config(\s[^<>]*)?(/>|>\s*</agent_config>)\s*)*\Z'
+wazuh_manager_service_uid: 999
 wazuh_native_file_pattern: '^[a-z0-9][a-z0-9_-]{0,63}\.xml\Z'
 # the names the indexer's certificate carries: its compose service names, localhost (the health
 # hook runs inside the container) and the site's extra names (an IPv4 address is an IP entry)

@@ -181,3 +181,10 @@
 
 - name: The software inventory metrics of the named agents (off when none is named)
   ansible.builtin.include_tasks: software.yml
+
+# Last, so that its refusal (a shared file written by hand) or a file the manager's tool rejects stops nothing
+# else. After the last restart and recreate of the manager: its own tool tests the file in the running
+# container. A restore defers it until the index is loaded back (restore.yml).
+- name: Give the Windows agents of the group default their extra event channels
+  ansible.builtin.include_tasks: agent_conf.yml
+  when: wazuh_start | bool and not ansible_check_mode and not wazuh_agent_conf_deferred | default(false) | bool

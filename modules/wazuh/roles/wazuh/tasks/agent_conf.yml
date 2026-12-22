@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: Apache-2.0
+# The shared agent.conf of the agent group `default`: the extra Windows event channels of
+# wazuh_windows_event_channels. The manager notices the changed file by itself and sends it to the group's
+# agents (remoted.shared_reload, 10 s), so the manager is not restarted here. A changed file goes to EVERY
+# agent of the group, Linux ones too (one merged.mg per group), and each restarts itself once. A file somebody wrote by hand is
+# left alone (no channel) or refused (with channels). A new file is proven by the manager's own
+# verify-agent-conf, as a candidate outside shared/, before it takes the live file's place.
+- name: Look at the shared agent configuration of the group default
+  ansible.builtin.stat:
+    path: "{{ wazuh_data_root }}/manager/etc/shared/default/agent.conf"
+    follow: false
+  register: wazuh_agent_conf_stat
+
+- name: Read it
+  ansible.builtin.slurp:
+    src: "{{ wazuh_data_root }}/manager/etc/shared/default/agent.conf"
+  register: wazuh_agent_conf_file
+  when: wazuh_agent_conf_stat.stat.isreg | default(false)
+
+- name: Remember what it holds and whose it is
+  ansible.builtin.set_fact:
+    wazuh_agent_conf_current: "{{ wazuh_agent_conf_file.content | default('') | b64decode }}"
+    wazuh_agent_conf_managed: "{{ (wazuh_agent_conf_file.content | default('') | b64decode).startswith(wazuh_agent_conf_marker) }}"
+
+- name: Refuse to overwrite a shared agent configuration written by hand
+  ansible.builtin.assert:
+    that:
+      - not wazuh_agent_conf_stat.stat.exists or wazuh_agent_conf_stat.stat.isreg
+      - >-
+        wazuh_agent_conf_managed | bool
+        or wazuh_agent_conf_current | regex_replace(wazuh_agent_conf_placeholder_pattern, '') is match(wazuh_agent_conf_empty_pattern)
+    fail_msg: >-
+      siem: {{ wazuh_data_root }}/manager/etc/shared/default/agent.conf was not written by this module and is
+      not empty (or is no plain file): wazuh_windows_event_channels does not overwrite it. Move its settings
+      elsewhere and empty the file, or set wazuh_windows_event_channels to [] to keep it.
+  when: wazuh_windows_event_channels | length > 0
+
+- name: Write the shared agent configuration (only with channels, or over the module's own file)
+  when: wazuh_windows_event_channels | length > 0 or wazuh_agent_conf_managed | bool
+  vars:
+    wazuh_agent_conf_new: "{{ lookup('ansible.builtin.template', 'agent.conf.j2') }}"
+  block:
+    - name: Put the new file where the manager can test it
+      ansible.builtin.copy:
+        content: "{{ wazuh_agent_conf_new }}"
+        dest: "{{ wazuh_data_root }}/manager/etc/hnx-agent.conf.candidate"
+        owner: "{{ wazuh_manager_service_uid }}"
+        group: "{{ wazuh_manager_gid | int }}"
+        mode: "0660"
+      changed_when: false
+      when: wazuh_agent_conf_new != wazuh_agent_conf_current
+
+    - name: Test it with the manager's own verify-agent-conf
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ wazuh_dir }}/docker-compose.yml", exec, -T, manager,
+               /var/ossec/bin/verify-agent-conf, -f, /var/ossec/etc/hnx-agent.conf.candidate]
+      changed_when: false
+      when: wazuh_agent_conf_new != wazuh_agent_conf_current
+
+    - name: Install the shared agent configuration
+      ansible.builtin.copy:
+        content: "{{ wazuh_agent_conf_new }}"
+        dest: "{{ wazuh_data_root }}/manager/etc/shared/default/agent.conf"
+        owner: "{{ wazuh_manager_service_uid }}"
+        group: "{{ wazuh_manager_gid | int }}"
+        mode: "0660"
+  always:
+    - name: Remove the tested copy
+      ansible.builtin.file:
+        path: "{{ wazuh_data_root }}/manager/etc/hnx-agent.conf.candidate"
+        state: absent
+      changed_when: false
