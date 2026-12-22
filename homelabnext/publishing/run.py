@@ -72,6 +72,7 @@ class Report:
 
     refused_rules: dict[str, set[str]] = field(default_factory=dict)  # item -> gate rule names
     notice_failed: bool = False
+    finished: float = 0.0  # the run's clock when it reached its report
     absent: int = 0  # configured sources whose directory is not there: nothing in them was judged
 
     def refuse(self, item: str, *rules: str) -> None:
@@ -388,6 +389,7 @@ def run(
                 f"publishing: notification not sent ({type(why).__name__}: {str(why)[:200]})",
                 file=sys.stderr,
             )
+    report.finished = clock()
     return report
 
 
@@ -543,7 +545,7 @@ def main(argv: list[str] | None = None) -> int:
             metrics.write(
                 cfg.metrics_file,
                 cfg.state_dir,
-                now=time.time(),
+                now=rep.finished,
                 refused=rep.refused_rules,
                 failed=len(rep.failed),
                 absent=rep.absent,
