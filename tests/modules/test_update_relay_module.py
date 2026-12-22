@@ -155,7 +155,8 @@ def test_the_rules_come_in_one_order_and_each_client_is_paired(tmp_path):
         "http_access deny !update_relay_connect !update_relay_port_80",
         "http_access deny !update_relay_connect !update_relay_plain_http",
         "http_access deny update_relay_ip_literal",
-        "http_access deny update_relay_private_dst",
+        "http_access deny client-alpha-src client-alpha-dst update_relay_private_dst",
+        "http_access deny client-beta-src client-beta-dst update_relay_private_dst",
         "http_access allow client-alpha-src client-alpha-dst",
         "http_access allow client-beta-src client-beta-dst",
         "http_access deny all",
@@ -189,8 +190,9 @@ def test_private_loopback_link_local_and_cgnat_destinations_are_denied_before_an
         assert net in dst, net
     # Squid reads these two spellings as the whole address space: they must not be written
     assert _ip(0, 0, 0, 0, "/8") not in dst and not any(n.startswith("::ffff:") for n in dst)
-    deny = conf.index("http_access deny update_relay_private_dst")
-    assert deny < conf.index("http_access allow") and deny < conf.index("http_access deny all")
+    for name in ("alpha", "beta"):
+        deny = conf.index(f"http_access deny client-{name}-src client-{name}-dst update_relay_private_dst")
+        assert deny < conf.index("http_access allow") and deny < conf.index("http_access deny all")
 
 
 @pytest.mark.requires_tool("ansible-playbook")
@@ -241,8 +243,6 @@ PLAIN = [
     {"name": "alpha", "address": A, "domains": ["deb.example.com"], "plain_http_only": True},
 ]
 _PLAIN_DENIES = [
-    # first, and by name only: the private-destination rule below makes Squid resolve the name, and a lookup carries data out
-    "http_access deny client-alpha-src !client-alpha-dst",
     "http_access deny client-alpha-src update_relay_connect",
     "http_access deny client-alpha-src !update_relay_get_head",
     "http_access deny client-alpha-src update_relay_long_url",
@@ -256,10 +256,12 @@ def test_a_plain_http_client_is_denied_before_any_allow_and_its_neighbour_keeps_
     assert _render(tmp_path, PLAIN).returncode == 0
     lines = _lines((tmp_path / "squid.conf").read_text())
     rules = [ln for ln in lines if ln.startswith("http_access")]
-    resolves = rules.index("http_access deny update_relay_private_dst")
+    resolves = min(i for i, ln in enumerate(rules) if ln.endswith("update_relay_private_dst"))
     assert rules[resolves - len(_PLAIN_DENIES) : resolves] == _PLAIN_DENIES
     assert rules[resolves - len(_PLAIN_DENIES) - 1] == "http_access deny update_relay_ip_literal"
-    assert not [ln for ln in rules if "deny client-beta" in ln]
+    assert [ln for ln in rules if "deny client-beta" in ln] == [
+        "http_access deny client-beta-src client-beta-dst update_relay_private_dst"
+    ]
     assert "http_access allow client-beta-src client-beta-dst" in rules
     assert "acl update_relay_get_head method GET HEAD" in lines
     assert "acl update_relay_has_body req_header Content-Length ^0*[1-9]" in lines
@@ -299,6 +301,19 @@ def test_the_switch_must_be_a_boolean(tmp_path, flag):
 def test_the_url_limit_must_be_a_number_in_range(tmp_path, limit):
     out = _render(tmp_path, PLAIN, update_relay_plain_url_max=limit)
     assert out.returncode != 0 and not (tmp_path / "squid.conf").exists()
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize("clients", [CLIENTS, PLAIN, []], ids=["ordinary", "plain http", "nobody"])
+def test_no_name_is_looked_up_unless_it_is_on_the_asking_clients_list(tmp_path, clients):
+    """A `dst` ACL resolves the name, and a lookup of a name the client chose carries data out: it may only be reached after that
+    client's own address and name list have matched (Squid reads a line's ACLs left to right and stops at the first that fails)."""
+    assert _render(tmp_path, clients).returncode == 0
+    rules = [ln.split()[2:] for ln in _lines((tmp_path / "squid.conf").read_text()) if ln.startswith("http_access")]
+    resolving = [r for r in rules if "update_relay_private_dst" in r]
+    assert sorted(resolving) == sorted(
+        [f"client-{c['name']}-src", f"client-{c['name']}-dst", "update_relay_private_dst"] for c in clients
+    )
 
 
 # ----------------------------------------------------------------------------- refusals

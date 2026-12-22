@@ -4,7 +4,7 @@
 # update_relay_clients: the clients, each {name, address, domains}; empty means the relay refuses everybody
 update_relay_clients: []
 # a client with `plain_http_only: true` gets no CONNECT, GET and HEAD only, no request body and a URL of at most this many characters
-# (after percent-decoding); a name not on its list is refused before any DNS lookup
+# (after percent-decoding)
 update_relay_plain_url_max: 512
 # the official Canonical-maintained squid image (docker.io/ubuntu/squid, a chiselled build run by
 # pebble as a non-root user), pinned by tag and digest
