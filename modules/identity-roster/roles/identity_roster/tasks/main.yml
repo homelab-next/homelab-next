@@ -30,12 +30,20 @@
   loop_control:
     label: "{{ item.path }}"
 
-- name: The textfile directory exists
+# The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+# made only when it is missing, an existing one is never chowned or chmodded.
+- name: Look for the textfile directory
+  ansible.builtin.stat:
+    path: "{{ identity_roster_textfile_dir }}"
+  register: identity_roster_textfile_stat
+  when: identity_roster_textfile_dir | length > 0
+
+- name: Create the textfile directory when it is missing
   ansible.builtin.file:
     path: "{{ identity_roster_textfile_dir }}"
     state: directory
     mode: "0755"
-  when: identity_roster_textfile_dir | length > 0
+  when: identity_roster_textfile_dir | length > 0 and not identity_roster_textfile_stat.stat.exists
 
 - name: The collector
   ansible.builtin.copy:

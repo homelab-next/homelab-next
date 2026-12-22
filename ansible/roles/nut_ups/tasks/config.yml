@@ -8,7 +8,21 @@
     path: "{{ item }}"
     state: directory
     mode: "{{ '0750' if item == nut_ups_state_dir else '0755' }}"
-  loop: ["{{ nut_ups_state_dir }}", "{{ nut_ups_libexec_dir }}", "{{ nut_ups_textfile_dir }}"]
+  loop: ["{{ nut_ups_state_dir }}", "{{ nut_ups_libexec_dir }}"]
+
+# The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+# made only when it is missing, an existing one is never chowned or chmodded.
+- name: Look for the textfile directory
+  ansible.builtin.stat:
+    path: "{{ nut_ups_textfile_dir }}"
+  register: nut_ups_textfile_stat
+
+- name: Create the textfile directory when it is missing
+  ansible.builtin.file:
+    path: "{{ nut_ups_textfile_dir }}"
+    state: directory
+    mode: "0755"
+  when: not nut_ups_textfile_stat.stat.exists
 
 - name: NUT itself (driver, loopback upsd, monitor login and MONITOR line); skipped on a metrics-only host
   when: not nut_ups_metrics_only

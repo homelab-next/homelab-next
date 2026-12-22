@@ -28,13 +28,21 @@
     group: root
     mode: "0755"
 
-- name: The textfile directory exists
+# The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+# made only when it is missing, an existing one is never chowned or chmodded.
+- name: Look for the textfile directory
+  ansible.builtin.stat:
+    path: "{{ vector_textfile_dir }}"
+  register: vector_textfile_stat
+
+- name: Create the textfile directory when it is missing
   ansible.builtin.file:
     path: "{{ vector_textfile_dir }}"
     state: directory
     owner: "{{ vector_owner }}"
     group: "{{ vector_owner }}"
     mode: "0755"
+  when: not vector_textfile_stat.stat.exists
 
 - name: Write the liveness service and timer units
   ansible.builtin.template:

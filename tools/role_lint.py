@@ -57,6 +57,7 @@ RULES = {
     "RL013": "a task or variable turns TLS certificate validation off (validate_certs: false)",
     "RL014": "a privileged container, a container-runtime socket mount or an interpolated bind source appears in defaults/vars/templates",
     "RL015": "a role runs a known database image but declares no <role>_recovery entry (ADR-0042)",
+    "RL016": "a task creates the shared textfile folder without first finding it missing",
     "PB001": "a playbook targets a hostname instead of a capability group",
     "PB002": "a playbook has no hosts: pattern",
 }
@@ -455,15 +456,17 @@ def _certs_off(node: Any) -> bool:
     return False
 
 
-def _check_tasks(role: Path, findings: list[Finding]) -> None:
-    base = role / "tasks"
-    if not base.is_dir():
-        return
-    for f in sorted(base.rglob("*.y*ml")):
+def _task_files(role: Path) -> Iterable[tuple[Path, Any]]:
+    """Every task file of the role with its YAML; one that does not parse is reported elsewhere."""
+    for f in sorted((role / "tasks").rglob("*.y*ml")):
         try:
-            doc = yaml.safe_load(f.read_text(encoding="utf-8"))
+            yield f, yaml.safe_load(f.read_text(encoding="utf-8"))
         except yaml.YAMLError:
-            continue  # reported elsewhere
+            continue
+
+
+def _check_tasks(role: Path, findings: list[Finding]) -> None:
+    for f, doc in _task_files(role):
         for task, quiet in _iter_tasks(doc):
             label = f"{f}: task '{task.get('name', '?')}'"
             module = _module(task)
@@ -582,6 +585,72 @@ def _check_recovery(role: Path, defaults: dict[str, Any], findings: list[Finding
                     )
 
 
+# The node exporter's textfile folder is shared: a chmod on an existing one resets the mask of its ACL
+# and takes the write right from every ACL user. So a role creates it only when it is missing.
+# garage names the same folder garage_scrub_metrics_dir.
+TEXTFILE_VAR = re.compile(r"\b\w+_(?:textfile|scrub_metrics)_dir\b")
+# the folder itself, not a path below it
+TEXTFILE_DIR = re.compile(r"\s*\{\{[^{}]*\}\}/?\s*")
+MISSING = re.compile(r"\bnot\s+(\w+)\.stat\.exists\b")
+
+
+def _textfile_vars(text: str) -> set[str]:
+    return set(TEXTFILE_VAR.findall(text)) if TEXTFILE_DIR.fullmatch(text) else set()
+
+
+def _conditions(tasks: Any, inherited: str = "") -> Iterable[tuple[dict[str, Any], str]]:
+    """Yield (task, the text of its ``when`` and of every enclosing block's)."""
+    if not isinstance(tasks, list):
+        return
+    for t in tasks:
+        if not isinstance(t, dict):
+            continue
+        when = t.get("when", [])
+        text = " and ".join([inherited, *map(str, when if isinstance(when, list) else [when])])
+        if any(k in t for k in ("block", "rescue", "always")):
+            for k in ("block", "rescue", "always"):
+                yield from _conditions(t.get(k), text)
+            continue
+        yield t, text
+
+
+def _check_textfile_dirs(role: Path, findings: list[Finding]) -> None:
+    for f, doc in _task_files(role):
+        tasks = list(_conditions(doc))
+        looked: dict[str, set[str]] = {}  # stat register -> the folders it looked for
+        for task, _when in tasks:
+            module = _module(task)
+            arg = task.get(module) if module else None
+            if module and _short(module) == "stat" and isinstance(arg, dict):
+                looked[str(task.get("register"))] = _textfile_vars(str(arg.get("path", "")))
+        for task, when in tasks:
+            module = _module(task)
+            arg = task.get(module) if module else None
+            if not module or _short(module) != "file" or not isinstance(arg, dict):
+                continue
+            # without a state, mode, owner and group are set on what is there
+            if arg.get("state") != "directory" and not (
+                "state" not in arg and {"mode", "owner", "group"} & arg.keys()
+            ):
+                continue
+            path = str(arg.get("path") or arg.get("dest") or arg.get("name") or "")
+            used = _textfile_vars(path)
+            if "item" in path:
+                loop = [task.get("loop"), *(v for k, v in task.items() if k.startswith("with_"))]
+                for _key, val in _walk_scalars(loop):
+                    used |= _textfile_vars(val)
+            found = set().union(*(looked.get(r, set()) for r in MISSING.findall(when)))
+            for var in sorted(used - found):
+                findings.append(
+                    Finding(
+                        "RL016",
+                        f"{f}: task '{task.get('name', '?')}'",
+                        f"stat {var} first and create it in its own task with "
+                        "when: not <register>.stat.exists (never chmod or chown an existing one)",
+                    )
+                )
+
+
 def lint_role(role: Path) -> list[Finding]:
     findings: list[Finding] = []
     role = Path(role)
@@ -594,6 +663,7 @@ def lint_role(role: Path) -> list[Finding]:
     _check_tasks(role, findings)
     _check_container_escape(role, defaults, findings)
     _check_recovery(role, defaults, findings)
+    _check_textfile_dirs(role, findings)
     return findings
 
 

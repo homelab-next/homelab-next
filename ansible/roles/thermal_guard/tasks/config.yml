@@ -14,7 +14,20 @@
     - {path: "{{ thermal_guard_conf_dir }}"}
     - {path: "{{ thermal_guard_libexec_dir }}", mode: "0755"}
     - {path: "{{ thermal_guard_state_dir }}", mode: "0700"}
-    - {path: "{{ thermal_guard_textfile_dir }}", mode: "0755"}
+
+# The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+# made only when it is missing, an existing one is never chowned or chmodded.
+- name: Look for the textfile directory
+  ansible.builtin.stat:
+    path: "{{ thermal_guard_textfile_dir }}"
+  register: thermal_guard_textfile_stat
+
+- name: Create the textfile directory when it is missing
+  ansible.builtin.file:
+    path: "{{ thermal_guard_textfile_dir }}"
+    state: directory
+    mode: "0755"
+  when: not thermal_guard_textfile_stat.stat.exists
 
 - name: Write the publish token (owner-only)
   when: thermal_guard_notify == 'notify' and thermal_guard_notify_auth_ref != ''

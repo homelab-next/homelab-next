@@ -321,6 +321,7 @@ written before this has none of these fields and is still read.
 | RL013 | `validate_certs: false` |
 | RL014 | privileged container, container-runtime socket (docker, containerd, podman, CRI-O) or a bind source spelled with compose interpolation (`$VAR`, `${VAR:-/}`, `~`) in defaults/vars/templates |
 | RL015 | a role runs a known database image (postgres, mariadb, mysql, opensearch and kin) but declares no non-empty `<role>_recovery` mapping: the entries of the registry row's `recovery` block (service schema 2.17, ADR-0042) |
+| RL016 | a `file` task that makes the shared textfile folder or sets its mode or owner (a `*_textfile_dir` or `*_scrub_metrics_dir` variable, directly or in a loop) without `when: not <stat register>.stat.exists`, the `stat` in the same task file: an existing folder is never chmodded or chowned, which would reset its ACL mask |
 | PB001 | playbook targets a hostname instead of a capability group |
 | PB002 | play without `hosts:` |
 

@@ -5,7 +5,7 @@
 - name: Validate the settings and refuse a module the host does not have
   ansible.builtin.include_tasks: readiness.yml
 
-- name: Ensure the option directory, the configuration, libexec and textfile directories exist
+- name: Ensure the option, configuration and libexec directories exist
   ansible.builtin.file:
     path: "{{ item.path }}"
     state: directory
@@ -16,7 +16,20 @@
     - {path: "{{ kernel_module_options_modprobe_dir }}"}
     - {path: "{{ kernel_module_options_conf_dir }}"}
     - {path: "{{ kernel_module_options_libexec_dir }}", mode: "0755"}
-    - {path: "{{ kernel_module_options_textfile_dir }}", mode: "0755"}
+
+# The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+# made only when it is missing, an existing one is never chowned or chmodded.
+- name: Look for the textfile directory
+  ansible.builtin.stat:
+    path: "{{ kernel_module_options_textfile_dir }}"
+  register: kernel_module_options_textfile_stat
+
+- name: Create the textfile directory when it is missing
+  ansible.builtin.file:
+    path: "{{ kernel_module_options_textfile_dir }}"
+    state: directory
+    mode: "0755"
+  when: not kernel_module_options_textfile_stat.stat.exists
 
 - name: Write the option files
   ansible.builtin.copy:
