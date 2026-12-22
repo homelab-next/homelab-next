@@ -590,6 +590,8 @@ def test_a_typed_comment_survives_a_poll(served, broker, clock):
     assert o["c6_same_node"]  # an expanded card that did not change is not re-rendered
     assert o["cards_after"] == 5 and o["cnt_after"] == "3"  # 2 kept for its text; 5, 1, 6 need one
     assert o["order"][0] == 5 and o["order"].index(1) < o["order"].index(3)
+    # the grounding line sits outside the board and follows the server too (5 cards at first)
+    assert "without a validator answer: 4." in o["grounding"]
 
 
 def test_every_verdict_tints_the_response_pane_in_its_own_colour():

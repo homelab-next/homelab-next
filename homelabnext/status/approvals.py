@@ -72,6 +72,11 @@ server; an expanded card is left as it is until what can be done with it changes
 is re-rendered, new ones arrive and decided ones leave.  A reload erased a
 note being typed.  Only a browser without the script reloads (the ``meta`` is inside ``noscript``).
 
+**The grounding record.**  Each validator response on a waiting card is measured
+(:func:`measure_response`); the page shows the counts, ``GET /approvals/grounding.json`` serves
+them to the same viewers, and :mod:`.grounding_record` keeps them after the card is gone.  A card
+is recorded only if it was waiting when the page or the JSON was read.
+
 **The validator's response.**  When the bridge's header declares ``response marker: <hex>``, the text
 under the line carrying that marker is the proposal-validator's response (:func:`split_review`): the
 card shows it above the proposal, and the edit box and *Approve with changes* never include it.  The
@@ -100,7 +105,7 @@ import time
 import urllib.parse
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from homelabnext import grounding
 from homelabnext._http import content_length
@@ -112,7 +117,7 @@ from homelabnext.broker import (
 )
 from homelabnext.broker.state import is_id
 
-from . import mdsafe
+from . import grounding_record, mdsafe
 from .agents.auth import AccessLog, Decision, authorize
 from .agents.config import ApprovalsSettings, FrontDoor
 from .render import _e, nav_html, shell_html
@@ -122,6 +127,8 @@ Response = tuple[int, str, bytes, dict[str, str]]
 HTML = "text/html; charset=utf-8"
 PAGE = "/approvals"
 DECIDE = "/approvals/decide"
+#: the grounding check of the waiting cards as JSON: counts and request ids, no text
+RECORD = "/approvals/grounding.json"
 TOKEN_TTL_S = 1800
 #: how long one count of the waiting requests serves the other pages, and how long it may take
 COUNT_TTL_S = 30
@@ -246,6 +253,7 @@ _JS = r"""
       var o = q(".aps");
       if (!n || !o) { throw new Error("shape"); }
       o.replaceWith(doc.importNode(n, true));
+      fresh(new DOMParser().parseFromString(t, "text/html"), "#grounding");
       history.replaceState(null, "", to);
     }).catch(function () { location.replace(to); });
   });
@@ -281,6 +289,11 @@ _JS = r"""
     } else if (q("input[name=token]", oc)) {
       gone(oc, "This request was decided elsewhere while you were working on it. What you typed is kept here; nothing was sent.");
     }
+  }
+  // a part outside the board follows the server too: the grounding score counts the cards shown
+  function fresh(nd, id) {
+    var o = q(id), n = nd.querySelector(id);
+    if (o && n) { o.replaceWith(doc.importNode(n, true)); }
   }
   function merge(nd) {
     var n = nd.querySelector(".aps"), o = q(".aps");
@@ -336,8 +349,8 @@ _JS = r"""
     if (!q(".pane", o)) {
       qa("p", n).forEach(function (p) { if (p.parentNode === n) { o.appendChild(doc.importNode(p, true)); } });
     }
-    var orc = q("#recent"), nrc = nd.querySelector("#recent");
-    if (orc && nrc) { orc.replaceWith(doc.importNode(nrc, true)); }
+    fresh(nd, "#recent");
+    fresh(nd, "#grounding");
     var anchor = held && doc.contains(held) ? held : null;
     if (!anchor && anchorId) { qa(".pane", o).forEach(function (c) { if (c.id === anchorId) { anchor = c; } }); }
     if (anchor && window.scrollBy) {
@@ -592,6 +605,63 @@ def _grounding_check(review: str, evidence: str) -> grounding.Result:
     return grounding.check(review, evidence)
 
 
+#: the note the bridge leaves where it cut a long text: what was cut is not measured
+_CUT = "[TRUNCATED at "
+
+
+class Measured(NamedTuple):
+    """One grounding check: counts, and the missing values for the badge's hover text only."""
+
+    outcome: str  # grounded | review | no-claims | error
+    cited: int
+    grounded: int
+    reason: str
+    absent: dict[str, list[str]]  # kind -> values not in the proposal
+    unknown: list[str]  # technique ids outside the pinned table
+
+    def counts(self) -> dict[str, Any]:
+        """What may be recorded and served: no value, no text."""
+        return {
+            "outcome": self.outcome,
+            "cited": self.cited,
+            "grounded": self.grounded,
+            "absent": {k: len(v) for k, v in sorted(self.absent.items())},
+            "unknown_technique": len(self.unknown),
+        }
+
+
+def _not_measured(reason: str) -> Measured:
+    return Measured("error", 0, 0, reason, {}, [])
+
+
+def measure_response(review: str, evidence: str | None) -> Measured:
+    """The grounding check of a validator response against the proposal text.  Never raises.  A
+    text the bridge cut is not measured where the cut could change the answer: a cut response
+    cannot be ``grounded`` (or cite nothing), and a cut proposal cannot show that a value is
+    missing."""
+    evidence = evidence or ""
+    try:
+        if len(review) + len(evidence) > GROUNDING_MAX_CHARS:
+            return _not_measured("too large to check on this page")
+        res = _grounding_check(review, evidence)
+        # an id outside the pinned ATT&CK table is never grounded, even when the proposal has it:
+        # it is listed on its own, never as "not in the proposal"
+        absent: dict[str, list[str]] = {}
+        unknown: list[str] = []
+        for i in res.indicators:
+            if i.status == "unknown-technique":
+                unknown.append(i.value)
+            elif i.status != "grounded":
+                absent.setdefault(i.kind, []).append(i.value)
+        if _CUT in review and res.outcome in ("grounded", "no-claims"):
+            return _not_measured("the response was cut short before it reached the hub")
+        if _CUT in evidence and res.outcome == "review" and absent:
+            return _not_measured("the proposal was cut short before it reached the hub")
+        return Measured(res.outcome, res.cited, res.grounded, res.reason, absent, unknown)
+    except Exception as exc:  # the badge must never break the card or read as a pass
+        return _not_measured(f"check failed: {type(exc).__name__}")
+
+
 def grounding_note(review: str, evidence: str | None) -> str:
     """The grounding badge of a validator response (ADR-0061, observe mode): how many of the
     indicators the response cites are in the proposal text the validator was given
@@ -602,24 +672,9 @@ def grounding_note(review: str, evidence: str | None) -> str:
     checkable is "cites nothing checkable" (not a pass either)."""
     if not review.strip():
         return ""
-    try:
-        if len(review) + len(evidence or "") > GROUNDING_MAX_CHARS:
-            res = grounding.Result("error", reason="too large to check on this page")
-        else:
-            res = _grounding_check(review, evidence or "")
-        out, cited, ok, reason = res.outcome, res.cited, res.grounded, res.reason
-        # an id outside the pinned ATT&CK table is never grounded, even when the proposal has it:
-        # it is listed on its own, never as "not in the proposal"
-        absent: dict[str, list[str]] = {}
-        unknown: list[str] = []
-        for i in res.indicators:
-            if i.status == "unknown-technique":
-                unknown.append(i.value)
-            elif i.status != "grounded":
-                absent.setdefault(i.kind, []).append(i.value)
-    except Exception as exc:  # the badge must never break the card or read as a pass
-        out, cited, ok, reason = "error", 0, 0, f"check failed: {type(exc).__name__}"
-        absent, unknown = {}, []
+    m = measure_response(review, evidence)
+    out, cited, ok, reason = m.outcome, m.cited, m.grounded, m.reason
+    absent, unknown = m.absent, m.unknown
     if out == "grounded":
         return (
             f'<span class="bd gr-ok" title="every indicator the validator response cites is in '
@@ -804,6 +859,9 @@ class ApprovalsSite:
         self.front_door = front_door
         self.clock = clock
         self.access_log = AccessLog(front_door.access_log, clock=clock)
+        self.ledger = grounding_record.Ledger(
+            front_door.access_log.parent / "grounding.jsonl", clock=clock
+        )
         #: a caller who is not let in cannot make one fsynced log line per request: past the
         #: limit its refusals are counted and the count rides on its next logged line
         self._refusals = RefusalLimiter(clock=clock)
@@ -891,11 +949,14 @@ class ApprovalsSite:
         """The ``GET`` response for an approvals route, or None when ``route`` is not one."""
         if route == DECIDE:
             return 405, "text/plain; charset=utf-8", b"POST only\n", {"Allow": "POST"}
-        if route != PAGE:
+        if route not in (PAGE, RECORD):
             return None
         d = self._viewer(client, headers)
         if not d.allowed:
             return _text(403, "forbidden: approvals")
+        if route == RECORD:
+            self.access_log.append_throttled(d.user or "", "approvals-grounding")
+            return self._record_json()
         q = urllib.parse.parse_qs(query)
         only = q.get("request", [None])[0]
         only = only if is_id(only) else None
@@ -948,6 +1009,7 @@ class ApprovalsSite:
                 f"<p>Showing request <code>{_e(only)}</code> &middot; "
                 f'<a href="{PAGE}" data-replace>all</a></p>'
             )
+        parts.append(self._grounding_line(*self._grounding(pending)))
         decided = self._decided_by(rows, recent)
         parts.append(self._board(rows, user, now, can_decide, only, q or {}, decided))
         if only and not rows:
@@ -962,6 +1024,90 @@ class ApprovalsSite:
             "".join(parts),
             refresh_s=int(refresh) if refresh in map(str, _REFRESH) else None,
         )
+
+    # ---------------------------------------------------------------- the grounding record
+    def _grounding(self, pending) -> tuple[list[dict], int, dict[str, Any] | None]:
+        """``(measured, without an answer, recorded totals)`` for the waiting cards, after
+        writing what is new to the record.  Totals are None when the record cannot be read or
+        written: never zeros."""
+        measured: list[dict] = []
+        silent = 0
+        for r in pending:
+            f = _facts(r)
+            review = f.get("review") or ""
+            if not review.strip():
+                silent += 1
+                continue
+            primary = f.get("body")
+            m = measure_response(review, primary[1] if primary else None)
+            measured.append(
+                {
+                    "request_id": str(r.get("request_id", "")),
+                    "digest": str(r.get("digest", "")),
+                    # the hub is given no model name with a validator response
+                    "model": "not recorded",
+                    **m.counts(),
+                }
+            )
+        try:
+            self.ledger.add(measured)
+            totals: dict[str, Any] | None = self.ledger.totals()
+        except Exception as exc:  # the page must still be served, and say the record is missing
+            print(f"hnx status serve: grounding record: {type(exc).__name__}", file=sys.stderr)
+            totals = None
+        return measured, silent, totals
+
+    @staticmethod
+    def _grounding_line(measured, silent: int, totals: Mapping[str, Any] | None) -> str:
+        def words(t: Mapping[str, Any]) -> str:
+            checked = t["grounded"] + t["review"]
+            score = (
+                f"{t['grounded_indicators']} of {t['cited']} cited values checked out"
+                if checked
+                else "no score"
+            )
+            return (
+                f"validator answers: {t['answers']}; {t['grounded']} cite only what is in the "
+                f"proposal, {t['review']} cite something that is not (or an unknown technique id), "
+                f"{t['no-claims']} cite "
+                f"nothing that can be checked, {t['error']} not measured ({score})"
+            )
+
+        now = grounding_record.tally(measured)
+        kept = (
+            "The record could not be read or written, so there are no totals."
+            if totals is None
+            else f"Recorded since {totals['since'][:10]}, one per filed card: {words(totals)}."
+            if totals["answers"]
+            else "Nothing recorded yet."
+        )
+        return (
+            '<p class="muted" id="grounding">Grounding check (watching only, it changes nothing). '
+            "Waiting now: "
+            f"{_e(words(now))}. Cards without a validator answer: {silent}. {_e(kept)} "
+            f'<a href="{RECORD}">as JSON</a></p>'
+        )
+
+    def _record_json(self) -> Response:
+        """The waiting cards' measurements and the record's totals, for a program."""
+        try:
+            pending = self.client.pending()
+        except Exception as exc:
+            body = {"error": f"the broker did not answer ({_reason(exc)})"}
+            return 502, "application/json", json.dumps(body).encode("utf-8"), {}
+        measured, silent, totals = self._grounding(pending)
+        doc = {
+            "schema": "homelabnext.grounding-record/1",
+            "mode": "watching: records and shows, changes no answer and no decision",
+            "waiting": {
+                **grounding_record.tally(measured),
+                "without_answer": silent,
+                "cards": measured,
+            },
+            # null, never zeros, when the record cannot be read or written
+            "recorded": totals,
+        }
+        return 200, "application/json", json.dumps(doc, sort_keys=True).encode("utf-8"), {}
 
     @staticmethod
     def _flash(q: Mapping[str, list[str]]) -> str:
@@ -1203,7 +1349,8 @@ class ApprovalsSite:
         review_html = (
             f'<details class="review {verdict_pane_class(f.get("verdict", ""))}" open>'
             '<summary class="muted">proposal-validator response '
-            f"{verdict_badge(f.get('verdict', ''))} (advisory; not part of the proposal)</summary>"
+            f"{verdict_badge(f.get('verdict', ''))} (advisory; not part of the proposal; "
+            "model: not recorded)</summary>"
             f'<div class="body">{mdsafe.with_raw(review)}</div></details>'
             if review
             else ""
