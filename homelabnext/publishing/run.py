@@ -41,6 +41,7 @@ class Report:
     blocked: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     done: list[dict] = field(default_factory=list)
+    read_retries: r2.RetryBudget = field(default_factory=r2.RetryBudget)  # one per run
 
     @property
     def code(self) -> int:
@@ -181,7 +182,9 @@ def _gate_source(
             report.blocked.append(tag(item.id))
             continue
         try:
-            out = _handle(cfg, item, verdict, net, runner, manifest, clock, policy, lane)
+            out = _handle(
+                cfg, item, verdict, net, runner, manifest, clock, policy, lane, report.read_retries
+            )
             report.done.append(out if lane is None else {**out, "lane": lane, "item": tag(item.id)})
         except r2.FeedBlocked as exc:
             report.blocked.append(tag(item.id))
@@ -336,11 +339,16 @@ def run(
             )
         except Exception as exc:
             _append(gate_log, {"ts": clock(), "notify_failed": type(exc).__name__})
-            print(f"publishing: notification not sent ({type(exc).__name__})", file=sys.stderr)
+            # the cause says why (HTTP status, DNS); neither text carries request headers
+            why = exc.__cause__ or exc
+            print(
+                f"publishing: notification not sent ({type(why).__name__}: {str(why)[:200]})",
+                file=sys.stderr,
+            )
     return report
 
 
-def _handle(cfg, item, verdict, net, runner, manifest, clock, policy, lane=None) -> dict:
+def _handle(cfg, item, verdict, net, runner, manifest, clock, policy, lane, read_retries) -> dict:
     out: dict = {"item": item.id, "kind": item.kind, "mode": cfg.mode}
     digest = gt.tree_digest(item)
     plan: dict
@@ -403,6 +411,7 @@ def _handle(cfg, item, verdict, net, runner, manifest, clock, policy, lane=None)
                 cf.read_credential(cfg.credentials_dir, cf.CRED_R2_KEY_ID),
                 cf.read_credential(cfg.credentials_dir, cf.CRED_R2_SECRET),
                 net,
+                budget=read_retries,
             )
             p = r2.plan_episode(client, item, cfg.feed, policy, cfg.legacy_exceptions)
             plan = {
