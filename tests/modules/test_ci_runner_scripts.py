@@ -573,6 +573,79 @@ def test_also_registrations_are_named_and_counted_per_host():
     assert [n for n, _ in hb.puts if n.startswith("hnx-ci-pmb-ov-")]
 
 
+def test_a_reserve_keeps_slots_the_main_repository_never_takes():
+    labels = ["self-hosted", "ov"]
+
+    def puts(status, queued=0, reserve=2, buffer=2):
+        host = FakeHost(status)
+        extras = [(_OtherForge(queued), labels, "ov")]
+        feeder.Feeder(FakeForge(), host, _args(extras=extras, reserve=reserve, buffer=buffer)).round()  # fmt: skip
+        names = [n for n, _ in host.puts]
+        theirs = [n for n in names if n.startswith("hnx-ci-ov-")]
+        return len(names) - len(theirs), len(theirs)
+
+    assert puts(_status(["waiting"] * 6)) == (4, 0)  # 6 slots less 2, whatever the buffer says
+    assert puts(_status(["waiting"] * 6), reserve=0) == (6, 0)
+    # its spooled registrations and its slots that are not idle count, an unreadable slot too
+    st = _status(["running", "booting", "unknown", "waiting", "waiting", "waiting"])
+    assert puts(st) == (1, 0)
+    assert puts(_status(["waiting"] * 6, spooled=["hnx-ci-t-a", "hnx-ci-t-b", "hnx-ci-t-c"])) == (1, 0)  # fmt: skip
+    # the other repository's do not: it works in its own reserve and leaves the main share alone
+    st = _status(["running", "running", "waiting", "waiting", "waiting", "waiting"])
+    for i in "01":
+        st["slots"][i]["runner"] = f"hnx-ci-ov-{i}"
+    assert puts(st) == (4, 0)
+    assert puts(st, reserve=1, buffer=0) == (4, 0)  # a share of 5, but only 4 slots are idle
+    # the main share is full: the reserve still serves the other repository at once
+    assert puts(_status(["running"] * 4 + ["waiting"] * 2), queued=2) == (0, 2)
+
+
+def test_a_reserve_counts_per_host():
+    extras = [(_OtherForge(0), ["ov"], "ov")]
+    a = _status(["waiting"] * 4)
+    b = _status(["running", "waiting", "waiting", "waiting"])
+    b["slots"]["0"]["runner"] = "hnx-ci-pmb-ov-1"
+    f, _, ha, hb, _ = _two_hosts(a, b, buffer=0, extras=extras, reserve=1)
+    f.round()
+    assert len(ha.puts) == 3 and len(hb.puts) == 3
+
+
+def test_a_host_whose_every_slot_is_reserved_does_not_switch_the_pool_on():
+    now = [0.0]
+    forge, host = FakeForge(), FakeHost(_status(["waiting"] * 2))
+    extras = [(_OtherForge(0), ["ov"], "ov")]
+    f = feeder.Feeder(forge, host, _args(extras=extras, reserve=2), clock=lambda: now[0])
+    f.round()
+    assert "POOL" not in forge.vars and host.puts == []
+    now[0] = 200.0
+    f.round()
+    assert forge.vars["POOL"] == "off"
+
+
+def test_a_main_repository_over_its_share_at_a_restart_gets_no_more_and_loses_no_busy_runner():
+    # 24 slots, 6 reserved: 22 already run its jobs when a new feeder process starts
+    busy = [{"id": i, "name": f"hnx-ci-r{i}", "status": "online", "busy": True} for i in range(22)]
+    forge = _IdleForge(busy)
+    host = FakeHost(_status(["running"] * 22 + ["waiting"] * 2))
+    extras = [(_OtherForge(5), ["ov"], "ov")]
+    f = feeder.Feeder(forge, host, _args(extras=extras, reserve=6, buffer=2, idle_ttl=1.0))
+    f.round()
+    assert host.puts and all(n.startswith("hnx-ci-ov-") for n, _ in host.puts)
+    f.rounds = 100
+    f.round()
+    assert forge.minted == [] and forge.deleted == []
+
+
+def test_reserve_needs_another_repository():
+    base = ["--repo", "o/r", "--host", "h", "--ssh-key", "k"]
+    also = ["--also", "o/ov=hnx-ci-overlay=ov"]
+    assert feeder.parse(base).reserve == 0
+    assert feeder.parse([*base, *also, "--reserve", "6"]).reserve == 6
+    for bad in (["--reserve", "6"], [*also, "--reserve", "-1"], [*also, "--tag", "ov"]):
+        with pytest.raises(SystemExit):
+            feeder.parse(base + bad)
+
+
 def test_idle_runners_are_released_only_from_their_own_host():
     runners = _idle(2, "hnx-ci-pma-") + [
         {"id": 10 + i, "name": f"hnx-ci-pmb-{i}", "status": "online", "busy": False}

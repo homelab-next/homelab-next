@@ -217,6 +217,20 @@ def booting(status: dict, tag: str) -> int:
     )
 
 
+def taken(status: dict, also: list[str]) -> int:
+    """The main repository's share of one host: its spooled registrations and the slots that are not
+    idle, less those named for an ``--also`` repository. A busy slot whose runner is unknown counts
+    here, so a reserve is never given away on a guess."""
+    marks = tuple(f"{PREFIX}{x}-" for x in also)
+    names = [str(x) for x in status.get("spooled", [])]
+    names += [
+        str(s.get("runner") or "")
+        for s in status.get("slots", {}).values()
+        if s.get("state") not in IDLE
+    ]
+    return sum(1 for x in names if not (marks and x.startswith(marks)))
+
+
 def new_name(tag: str) -> str:
     return f"{PREFIX}{tag}-{time.strftime('%m%d%H%M%S', time.gmtime())}-{secrets.token_hex(3)}"
 
@@ -252,6 +266,7 @@ class Feeder:
         self.targets = [Target(t, h, scoped, clock()) for t, h in pairs]
         self.host = self.targets[0].host
         self.extras = list(getattr(args, "extras", []) or [])  # [(Forge, labels, tag)]
+        self.reserve = getattr(args, "reserve", 0)
         self.rounds = 0
         self.routed: str | None = None
 
@@ -274,7 +289,7 @@ class Feeder:
                 print(f"feeder: host {t.tag} status failed: {e}", flush=True)
                 errors.append(e)
                 continue
-            if t.status.get("golden") and t.status.get("slots_total", 0) > 0:
+            if self.answering(t):
                 t.last_live = self.clock()
         # on while any host answers; off only once none has for --down-after
         now = self.clock()
@@ -296,9 +311,11 @@ class Feeder:
         if errors:
             raise RuntimeError("; ".join(f"{type(e).__name__}: {str(e)[:100]}" for e in errors))
 
-    @staticmethod
-    def answering(t: Target) -> bool:
-        return bool(t.status and t.status.get("golden") and t.status.get("slots_total", 0) > 0)
+    def answering(self, t: Target) -> bool:
+        """A golden image, and at least one slot the main repository may use: with every slot in
+        ``--reserve`` its jobs would be routed here and wait for ever."""
+        st = t.status
+        return bool(st and st.get("golden") and st.get("slots_total", 0) > self.reserve)
 
     def feed(self, t: Target) -> None:
         st = t.status
@@ -327,6 +344,10 @@ class Feeder:
                     t.host.put(name, forge.mint(name, labels))
                     st.setdefault("spooled", []).append(name)
                     room = max(0, room - 1)
+            if self.reserve:
+                also = [t.extra_tag(tag) for _, _, tag in self.extras]
+                share = st.get("slots_total", 0) - self.reserve - taken(st, also)
+                room = max(0, min(room, share))
             for _ in range(room):
                 name = new_name(t.tag)
                 t.host.put(name, self.forge.mint(name, self.args.labels))
@@ -434,6 +455,12 @@ def parse(argv: list[str]):
         help="a further repository the same slots serve (repeatable): registrations for it are "
         "minted only against its queued jobs that carry LABELS (comma separated), named with TAG",
     )
+    p.add_argument(
+        "--reserve",
+        type=int,
+        default=0,
+        help="slots of every host the main repository never takes, free for the --also repositories",
+    )
     p.add_argument("--token-command", nargs="+", default=["gh", "auth", "token"])
     p.add_argument("--once", action="store_true")
     a = p.parse_args(argv)
@@ -460,6 +487,12 @@ def parse(argv: list[str]):
             p.error("one of --host or --pool is required")
         a.tag = a.tag or "pool"
         a.pools = [(a.tag, a.host)]
+        if a.tag in [x[2] for x in a.extras]:
+            p.error(
+                "an --also TAG must differ from --tag: runner names tell the repositories apart"
+            )
+    if a.reserve < 0 or (a.reserve and not a.extras):
+        p.error("--reserve is 0 or more, and needs an --also repository to keep slots for")
     if not a.labels or a.buffer < 0 or a.reap_every < 1 or not all(t.isalnum() for t, _ in a.pools):
         p.error("bad --labels, --buffer, --reap-every or --tag")
     return a
