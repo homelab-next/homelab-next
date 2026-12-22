@@ -174,3 +174,102 @@ def test_a_writer_line_with_the_root_prefix_is_read_as_the_writer(tmp_path):
     svc.write_text(f"[Service]\nExecStartPre=+{w} start {a}\nExecStopPost=-+{w} finish {a}\n")
     assert any("must start with -" in p for p in schedule.record_problems(
         tmp_path, rel, "timer:r/u", role, ["hourly"], None))  # fmt: skip
+
+
+def _writer():
+    import importlib.util
+
+    path = ROOT / "ansible" / "roles" / "last_run" / "files" / "hnx-last-run.py"
+    spec = importlib.util.spec_from_file_location("hnx_last_run", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_shared_record_goes_only_when_its_own_units_new_record_is_there(tmp_path):
+    """LL-814: applications move from the shared job id to their own; the old record is removed
+    by the unit that wrote it, once that unit's new record exists, and by no other."""
+    mod = _writer()
+    units = tmp_path.parent / (tmp_path.name + "-units")
+    units.mkdir()
+    for u in ("hnx-export-a.service", "hnx-export-b.service"):
+        (units / u).write_text("")
+    mod.UNIT_DIR = str(units)
+    old = "timer:compose_app/export"
+
+    def run(action, job, unit, *extra):
+        argv = [action, "--dir", str(tmp_path), "--group", GROUP, "--job", job, "--unit", unit,
+                "--calendar", "daily", *extra]  # fmt: skip
+        assert mod.main(argv) == 0
+
+    def names():
+        return sorted(p.name for p in tmp_path.iterdir())
+
+    run("finish", old, "hnx-export-a.service")
+    run("start", old + "-b", "hnx-export-b.service", "--replaces", old)
+    assert names() == ["timer%3Acompose_app%2Fexport-b.json", "timer%3Acompose_app%2Fexport.json"]
+    run("start", old + "-a", "hnx-export-a.service", "--replaces", old)
+    assert names() == ["timer%3Acompose_app%2Fexport-a.json", "timer%3Acompose_app%2Fexport-b.json"]
+    run("finish", old + "-a", "hnx-export-a.service", "--replaces", old + "-a")  # never itself
+    assert len(names()) == 2
+    bad = ["start", "--dir", str(tmp_path), "--group", GROUP, "--job", old + "-a", "--unit", "u",
+           "--calendar", "daily", "--replaces", "../x"]  # fmt: skip
+    assert mod.main(bad) == 2
+    # the application that wrote the shared record last was removed: any successor clears it
+    run("finish", old, "hnx-export-gone.service")
+    run("start", old + "-a", "hnx-export-a.service", "--replaces", old)
+    assert len(names()) == 2
+
+
+def test_the_schedule_row_of_a_per_application_job_shows_each_applications_report():
+    """The export timer's row is timer:compose_app/export; its reports carry the application."""
+    timers = schedule.gather_timers(ROOT, tracked_files(ROOT))
+    (row,) = [t for t in timers if t["id"] == "timer:compose_app/export"]
+    assert row["per_app"] is True
+
+    def seen(app, state):
+        return {"item": f"timer:compose_app/export{app}@node1", "state": state, "source": "jobs",
+                "observed_at": "2026-12-03T06:00:00Z", "value": 60, "summary": "s"}  # fmt: skip
+
+    vm = schedule.build(
+        {
+            "timers": [row],
+            "collectors": [
+                {
+                    "id": "jobs",
+                    "kind": "poll-metrics",
+                    "service": "m",
+                    "interval_s": 300,
+                    "stale_after_s": 900,
+                    "what": "w",
+                    "mapping": "job-last-run",
+                }
+            ],
+        },
+        observations=[seen("-push", "fail"), seen("-media", "ok")],
+    )
+    rows = {r["id"]: r for g in vm["groups"] for r in g["rows"]}
+    got = rows["timer:compose_app/export"]
+    assert (got["state"], got["hosts"], [a["app"] for a in got["attention"]]) == (
+        "fail",
+        1,
+        ["push"],
+    )
+    assert not [i for i in rows if i.startswith("timer:compose_app/export-")]
+    assert "node1 (push): s" in schedule.render(vm)
+
+
+@pytest.mark.static
+def test_a_service_that_runs_as_a_user_writes_its_record_as_root():
+    """The record directory is root's: without ``+`` the writer of a ``User=`` service fails, its
+    ``-`` hides it, and the job reads "never ran" for ever."""
+    bad = set()
+    for rel in tracked_files(ROOT):
+        if rel.endswith((".service", ".service.j2")):
+            lines = (ROOT / rel).read_text(encoding="utf-8").splitlines()
+            user = [x for x in lines if x.startswith("User=") and x != "User=root"]
+            writer = [x for x in lines if x.startswith("Exec") and f"{schedule.WRITER} " in x]
+            sandboxed = any(x.startswith("ReadWritePaths=") and "last_run_dir" in x for x in lines)
+            if user and not sandboxed:
+                bad |= {rel for x in writer if "+" not in x.split("=", 1)[1].split("/", 1)[0]}
+    assert sorted(bad) == []

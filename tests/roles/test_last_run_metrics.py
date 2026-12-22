@@ -2,7 +2,8 @@
 """The ``last_runs`` collector of role ``hardware_metrics``: every record role ``last_run`` leaves
 becomes metrics. The records are written by the real writer where it can write them (success,
 failure, running); corrupt, partial and hostile files are skipped and counted; a host without the
-directory exports nothing; a job that never ran has no record and so no series. The due time comes
+directory and without jobs exports nothing; an enabled timer whose job never ran says so
+(hw_job_never_ran). The due time comes
 from systemd's calendar parser, faked here with the real output's two shapes. The two alert rules
 are read from the rules template.
 """
@@ -295,3 +296,92 @@ def test_the_job_rules_query_the_label_the_metrics_service_gives_the_job_id():
     assert "hw_collector_last_run_timestamp_seconds < 300" in rules["JobNotRunRecently"]
     assert re.search(r"for: \{\{ \w+_alert_job_overdue_for \}\}", rules["JobNotRunRecently"])
     assert "honor_labels" not in SCRAPE_CONFIG.read_text()
+
+
+def installed(tmp_path: Path, name: str, job: str, *, directory=None, enabled=True, since=STARTED,
+              calendar=CAL) -> None:  # fmt: skip
+    """A timer and its service as a role installs them, last touched at ``since``."""
+    units = tmp_path / "units"
+    (units / "timers.target.wants").mkdir(parents=True, exist_ok=True)
+    directory = directory or tmp_path / "last-run"
+    timer(tmp_path, f"{name}.timer", calendar)
+    service = units / f"{name}.service"
+    service.write_text(
+        f"[Service]\nExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {directory} "
+        f'--group root --job {job} --unit %n --calendar "{CAL}" --delay 600\n'
+    )
+    os.utime(units / f"{name}.timer", (since, since))
+    os.utime(service, (since, since))
+    if enabled:
+        link = units / "timers.target.wants" / f"{name}.timer"
+        link.symlink_to(units / f"{name}.timer")
+        os.utime(link, (since, since), follow_symlinks=False)
+
+
+def never(prom: str) -> dict[str, int]:
+    return {
+        m[1]: int(m[2])
+        for m in re.finditer(r'^hw_job_never_ran\{job="([^"]+)",unit="[^"]+"\} (\d+)$', prom, re.M)
+    }
+
+
+@pytest.mark.parametrize("has_records_dir", [True, False])
+def test_an_enabled_job_without_a_record_is_never_ran_after_its_first_due_time(
+    tmp_path, monkeypatch, has_records_dir
+):
+    due = 1796362200 + 600  # what the fake calendar answers, plus the delay
+    installed(tmp_path, "hnx-new", "timer:new/job")
+    installed(tmp_path, "hnx-maint", JOB)
+    installed(tmp_path, "hnx-held", "timer:held/job", enabled=False)
+    installed(tmp_path, "hnx-other", "timer:other/job", directory="/srv/elsewhere")
+    if has_records_dir:
+        put(tmp_path / "last-run", record())  # hnx-maint ran
+    analyze(tmp_path)
+    monkeypatch.setattr(hw.time, "time", lambda: due - 1.0)
+    before = never(collect(tmp_path))
+    monkeypatch.setattr(hw.time, "time", lambda: due + 1.0)
+    after = never(collect(tmp_path))
+    expected = {"timer:new/job"} if has_records_dir else {"timer:new/job", JOB}
+    assert before == dict.fromkeys(expected, 0) and after == dict.fromkeys(expected, 1)
+
+
+def test_the_first_due_time_counts_from_the_newest_of_enable_and_rewrite(tmp_path, monkeypatch):
+    """A job renamed in its service file (LL-814) is not overdue from the old enable date."""
+    installed(tmp_path, "hnx-new", "timer:new/job")
+    os.utime(tmp_path / "units" / "hnx-new.service", (FINISHED, FINISHED))
+    asked = []
+    monkeypatch.setattr(
+        hw, "elapse", lambda cfg, job, cal, base, delay: asked.append((int(base), delay))
+    )
+    assert never(collect(tmp_path)) == {}  # an unreadable schedule is not judged
+    assert asked == [(FINISHED, 600)]
+
+
+def test_a_host_without_records_or_jobs_exports_nothing(tmp_path):
+    with pytest.raises(hw.Skip):
+        collect(tmp_path)
+
+
+def test_the_never_ran_alert_reads_the_series():
+    text = RULES.read_text()
+    rule = text.split("- alert: JobNeverRan", 1)[1].split("- alert:", 1)[0]
+    assert (
+        "expr: last_over_time(hw_job_never_ran[10m]) == 1" in rule
+        and "_alert_job_overdue_for" in rule
+    )
+
+
+def test_a_template_timers_instance_is_judged(tmp_path):
+    units = tmp_path / "units"
+    (units / "timers.target.wants").mkdir(parents=True)
+    (units / "hnx-tables@.timer").write_text(
+        f"[Timer]\nOnCalendar={CAL}\nUnit=hnx-tables@%i.service\n"
+    )
+    (units / "hnx-tables@.service").write_text(
+        f"[Service]\nExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {tmp_path / 'last-run'} "
+        f'--group root --job timer:store/tables --unit %n --calendar "{CAL}" --delay 0\n'
+    )
+    instance = "hnx-tables" + "@" + "one"  # joined: the whole reads as an address
+    (units / "timers.target.wants" / f"{instance}.timer").symlink_to(units / "hnx-tables@.timer")
+    found = hw.expected_jobs({"systemd_dir": str(units)}, str(tmp_path / "last-run"))
+    assert [(j["job"], j["unit"]) for j in found] == [("timer:store/tables", f"{instance}.service")]

@@ -75,8 +75,8 @@ compose_app_export_calendar: "*-*-* 07:30:00 UTC"
 compose_app_export_script: /usr/local/libexec/homelabnext/hnx-export-run
 compose_app_export_manifest: "{{ compose_app_dir }}/export-manifest.json"
 # appended to the dump's job id (timer:compose_app/export): a host keeps one last-run record per job
-# id, so two applications on one guest that must each be reported need their own ("-<name>")
-compose_app_export_job_suffix: ""
+# id, so each application has its own; two that shared one showed only the last run of either
+compose_app_export_job_suffix: "-{{ compose_app_name }}"
 # true: the dump yields to everything else on the guest (nice 19, idle I/O class, CPU weight 1)
 compose_app_export_low_priority: false
 compose_app_export_last_run_dir: /var/lib/homelabnext/last-run

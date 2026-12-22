@@ -201,9 +201,14 @@ def gather_timers(root: Path, files: Sequence[str]) -> list[dict[str, Any]]:
         problems += record_problems(
             root, rel, f"timer:{owner}/{unit}", owner_dir, keys.get("OnCalendar", []), delay_s
         )
+        service = rel.removesuffix(".j2").removesuffix(".timer") + ".service"
+        service = root / (service + (".j2" if rel.endswith(".j2") else ""))
+        # a job id with a suffix variable: each application's report is timer:<role>/<unit>-<name>
+        per_app = service.is_file() and "_job_suffix}}" in service.read_text(encoding="utf-8")
         out.append(
             {
                 "id": f"timer:{owner}/{unit}",
+                "per_app": per_app,
                 "owner": owner,
                 "what": (keys.get("Description") or [""])[-1],
                 "calendars": exprs,
@@ -485,17 +490,26 @@ def build(
     from homelabnext.status.model import worst
 
     reported = _reports(observations)
+    # one job per application of a host (timer:<role>/<unit>-<app>) belongs to the role's row
+    per_app = {t["id"] for t in inputs.get("timers") or () if t.get("per_app")}
+    matched: set[str] = set()
     for row in rows:
         if row["kind"] == "collector":
             continue
-        reps = reported.get(row["id"], [])
+        reps = list(reported.get(row["id"], []))
+        if row["id"] in per_app:
+            for job, found in reported.items():
+                if job.startswith(row["id"] + "-"):
+                    matched.add(job)
+                    app = job.removeprefix(row["id"] + "-")
+                    reps += [{**r, "app": app} for r in found]
         row["last_run"] = max((r["last_run"] for r in reps), default=None)
         row["state"] = worst([r["state"] for r in reps]) if reps else None
-        row["hosts"] = sum(1 for r in reps if r["host"])
+        row["hosts"] = len({r["host"] for r in reps if r["host"]})
         row["attention"] = [r for r in reps if r["state"] != "ok"]
     # jobs a host reports to the hub that no timer, unit or workflow above declares: the
     # job-last-run sources' items, so a host's timer is on the schedule with or without a checkout
-    declared = {r["id"] for r in rows}
+    declared = {r["id"] for r in rows} | matched
     job_sources = {
         s["id"] for s in inputs.get("collectors") or () if s.get("mapping") == _JOB_MAPPING
     }
@@ -551,6 +565,8 @@ def _last(r: Mapping[str, Any]) -> str:
         out += f'<br><span class="muted">{r["hosts"]} host{"" if r["hosts"] == 1 else "s"}</span>'
     for a in r.get("attention") or ():
         who = f"{a['host']}: " if a["host"] else ""
+        if a.get("app"):
+            who = f"{a['host']} ({a['app']}): " if a["host"] else f"{a['app']}: "
         out += (
             f'<br><span class="s {svg.e(a["state"])}">{svg.e(a["state"])}</span> '
             f"{svg.e(who + a['summary'])}"

@@ -601,6 +601,17 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} job {{ $labels.exported_job }} has not run since it was due {{ $value | humanizeDuration }} ago (systemctl list-timers; systemctl status {{ $labels.unit }})"
 {% endraw %}
+      # an enabled job with no last-run record at all (hw_job_never_ran): neither alert above has a
+      # series for it
+      - alert: JobNeverRan
+        expr: last_over_time(hw_job_never_ran[10m]) == 1
+        for: {{ prometheus_alert_job_overdue_for }}
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} job {{ $labels.exported_job }} has never run, although its first run was due (systemctl list-timers; systemctl status {{ $labels.unit }})"
+{% endraw %}
       # Dispatched jobs (README "Dispatched job alerts"): a job the orchestration controller's dispatcher starts
       # leaves no failed unit behind (the dispatcher resets it once it has read the result) and writes no
       # last-run record, so neither SystemdUnitFailed nor JobLastRunFailed sees it. The controller counts the
