@@ -21,7 +21,9 @@
           ntfy_subscriber_user }}:{{ lookup('hnx_secret', ntfy_subscriber_hash_ref) }}:user
         NTFY_AUTH_TOKENS: >-
           {{ ntfy_publisher_user }}:{{ lookup('hnx_secret', ntfy_publisher_key_ref) }}:{{
-          ntfy_logical_id }}-publisher
+          ntfy_logical_id }}-publisher{% if ntfy_publisher_next_key_ref | length > 0 %},{{
+          ntfy_publisher_user }}:{{ lookup('hnx_secret', ntfy_publisher_next_key_ref) }}:{{
+          ntfy_logical_id }}-publisher-next{% endif %}
   no_log: true
 
 - name: Refuse a malformed hash or token before the server sees it (it would not start)

@@ -242,6 +242,11 @@ a source checkout").
 - **One shared publisher token** (`holder: granted`), not one per consumer (`holder: consumers`
   needs bind-time issuing, which no provider has yet). Core services that are not modules (the
   status hub, the node notifier) read it by name; no `grants.secrets` entry can name them.
+- **Replacing the publisher token with no silent gap.** Set `ntfy_publisher_next_key_ref` to the
+  new token's `secret:` reference and apply: both tokens publish (`health` sends with each). Point
+  every sender at the new one and see a message from each. Then make the new reference
+  `ntfy_publisher_key_ref`, empty `ntfy_publisher_next_key_ref` and apply: the old token is refused.
+  A token cannot be told from a sender that was forgotten until that last step.
 - **An ntfy token can manage its own account**: create more tokens for the publisher
   (`POST /v1/account/token`; never a password, an access entry or another account). A token
   minted that way is not provisioned, so neither a restart nor a rotation of

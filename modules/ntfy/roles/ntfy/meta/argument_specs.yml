@@ -63,6 +63,10 @@ argument_specs:
         type: str
         description: "secret:<name> of the publisher's access token (tk_ and 29 more, ntfy token generate)."
         default: secret:ntfy/publisher-token
+      ntfy_publisher_next_key_ref: &pubnext
+        type: str
+        description: "secret:<name> of a second publisher token, accepted beside the first while senders move to it; empty: one token."
+        default: ""
       ntfy_subscriber_user: &sub
         type: str
         description: "The read-only subscriber account's name (the phone app's login)."
@@ -166,6 +170,7 @@ argument_specs:
       ntfy_admin_user: *admin
       ntfy_admin_login_ref: *adminpw
       ntfy_publisher_key_ref: *pubtoken
+      ntfy_publisher_next_key_ref: *pubnext
       ntfy_subscriber_user: *sub
       ntfy_subscriber_login_ref: *subpw
       ntfy_subscriber_topics: *subtopics
@@ -181,6 +186,7 @@ argument_specs:
       ntfy_admin_login_ref: *adminpw
       ntfy_admin_hash_ref: *adminhash
       ntfy_publisher_key_ref: *pubtoken
+      ntfy_publisher_next_key_ref: *pubnext
       ntfy_subscriber_login_ref: *subpw
       ntfy_subscriber_hash_ref: *subhash
   backup:
