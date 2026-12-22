@@ -195,14 +195,15 @@ first on a `compose_app` module's host.
   JSON-quoted, so no value can add YAML of its own. The tag must match
   `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`.
 * Every service gets `security_opt: [no-new-privileges:true]` and `cap_drop: [ALL]`;
-  `cap_add`, `user`, `read_only`, `mem_limit`, `devices` and `group_add` are optional per service.
+  `cap_add`, `user`, `read_only`, `mem_limit`, `pids_limit` (most processes and
+  threads), `devices` and `group_add` are optional per service.
 * `devices` is how a container gets a GPU, and nothing else: each entry is a DRM render node
   (`/dev/dri/renderD128`, the host's path is the container's) or a CDI GPU name
   (`nvidia.com/gpu=0`, `nvidia.com/gpu=all`); a disk, `/dev/mem`, a control node or any other
   device is refused. `group_add` lists supplementary groups by number (the render group's id on
   the host, which does not resolve by name inside an image), never 0. A GPU container still gets
   `cap_drop: [ALL]` and `no-new-privileges`.
-* `ulimits` is optional and accepts only `memlock` (`-1` for unlimited, or a number of bytes; soft and hard are the same), for a model server that pins RAM for its GPU. Output is byte-identical without it.
+* `ulimits` is optional and accepts only `memlock` (for a model server that pins RAM for its GPU) and `core` (0: no core dumps); `-1` for unlimited, or a number of bytes; soft and hard are the same. Output is byte-identical without it.
 * `stop_grace_period` is optional: how long a stop or a recreate waits before the runtime kills the
   service (`600s`, `10m`, `1h`; the runtime's default is 10 s). Set it on a database. Output is
   byte-identical without it.
