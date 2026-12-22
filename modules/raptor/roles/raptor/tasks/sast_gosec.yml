@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install gosec from its pinned upstream release tarball (install-time egress, declared in module.yml).
+# Extracted into {{ raptor_bin }} so the uninstall is clean (remove the data root takes it with it).
+- name: Check whether gosec is already at the pin
+  ansible.builtin.command:
+    argv: ["{{ raptor_bin }}/gosec", "--version"]
+  register: raptor_gosec_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Fetch the gosec release tarball
+  ansible.builtin.unarchive:
+    src: "{{ raptor_gosec_download_url }}"
+    dest: "{{ raptor_bin }}"
+    remote_src: true
+    include: [gosec]
+    owner: root
+    group: root
+    mode: "0755"
+  when: raptor_gosec_check.rc != 0 or raptor_gosec_version not in (raptor_gosec_check.stdout | default(''))

@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 - name: Install the packages the framework and the wrapper need
   ansible.builtin.package:
-    name: [git, python3, python3-venv]
+    # unzip and ca-certificates are for the install-time SAST tool downloads (codeql zip; gosec/snyk
+    # over https from github.com and static.snyk.io); tar/gzip are in base and used by unarchive.
+    name: [git, python3, python3-venv, unzip, ca-certificates]
     state: present
   tags: [readiness]

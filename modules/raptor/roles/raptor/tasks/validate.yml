@@ -9,6 +9,10 @@
       - raptor_source_repository is match('^https://[a-z0-9.-]+(/[A-Za-z0-9_.-]+)+\.git\Z')
       - raptor_python_min is match('^3\.[0-9]{1,2}\Z')
       - raptor_semgrep_version is match(raptor_pypi_version_pattern)
+      - raptor_bandit_version is match(raptor_pypi_version_pattern)
+      - raptor_gosec_version is match(raptor_pypi_version_pattern)
+      - raptor_codeql_version is match(raptor_pypi_version_pattern)
+      - raptor_snyk_version is match(raptor_pypi_version_pattern)
       - raptor_user is match(raptor_account_pattern)
       - raptor_group is match(raptor_account_pattern)
       - raptor_user != 'root'

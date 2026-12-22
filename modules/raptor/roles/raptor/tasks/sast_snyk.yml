@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install the pinned Snyk CLI as a standalone Linux binary from static.snyk.io (install-time egress,
+# declared in module.yml). No Node is installed on this guest; the module forbids provider credentials,
+# so `snyk auth` is explicitly an operator post-install step (see the README, "Tools installed").
+- name: Check whether snyk is already at the pin
+  ansible.builtin.command:
+    argv: ["{{ raptor_bin }}/snyk", "--version"]
+  register: raptor_snyk_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Fetch the Snyk CLI standalone binary
+  ansible.builtin.get_url:
+    url: "{{ raptor_snyk_download_url }}"
+    dest: "{{ raptor_bin }}/snyk"
+    owner: root
+    group: root
+    mode: "0755"
+    force: true
+  when: raptor_snyk_check.rc != 0 or raptor_snyk_version not in (raptor_snyk_check.stdout | default(''))

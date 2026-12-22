@@ -17,6 +17,14 @@
 - name: Build the virtual environment from the pinned requirements
   ansible.builtin.include_tasks: venv.yml
 
+- name: Install the extended SAST toolset (bandit, gosec, codeql, snyk)
+  ansible.builtin.include_tasks: "{{ item }}"
+  loop:
+    - sast_bandit.yml
+    - sast_gosec.yml
+    - sast_codeql.yml
+    - sast_snyk.yml
+
 - name: Write the gateway env file
   ansible.builtin.include_tasks: config.yml
 

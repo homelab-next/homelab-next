@@ -309,6 +309,78 @@ def test_a_grant_of_the_internet_to_the_role_is_listed_not_implied(tmp_path, cap
     assert code == 0, out
 
 
+def test_the_extended_sast_toolset_installs_all_four_additional_tools_at_a_pin():
+    """Bandit, gosec, CodeQL and Snyk are each installed by a task file that uses the pinned
+    variable the defaults/argument_specs own; the top-level task graph includes every one."""
+    main = (ROLE / "tasks" / "main.yml").read_text()
+    for include in ("sast_bandit.yml", "sast_gosec.yml", "sast_codeql.yml", "sast_snyk.yml"):
+        assert include in main, include
+    bandit = (ROLE / "tasks" / "sast_bandit.yml").read_text()
+    assert "bandit=={{ raptor_bandit_version }}" in bandit
+    assert "{{ raptor_venv }}" in bandit  # into the venv, same lane as semgrep
+    gosec = (ROLE / "tasks" / "sast_gosec.yml").read_text()
+    assert "{{ raptor_gosec_download_url }}" in gosec
+    assert "{{ raptor_bin }}" in gosec
+    codeql = (ROLE / "tasks" / "sast_codeql.yml").read_text()
+    assert "{{ raptor_codeql_download_url }}" in codeql
+    assert "{{ raptor_codeql_dir }}" in codeql
+    snyk = (ROLE / "tasks" / "sast_snyk.yml").read_text()
+    assert "{{ raptor_snyk_download_url }}" in snyk
+    assert "{{ raptor_bin }}/snyk" in snyk
+    for key in (
+        "raptor_bandit_version",
+        "raptor_gosec_version",
+        "raptor_codeql_version",
+        "raptor_snyk_version",
+    ):
+        assert key in DEFAULTS, key
+        assert re.fullmatch(VARS["raptor_pypi_version_pattern"], str(DEFAULTS[key])), (
+            key, DEFAULTS[key],
+        )
+        assert SPEC["main"]["options"][key]["default"] == DEFAULTS[key], key
+    health = (ROLE / "tasks" / "health.yml").read_text()
+    for binpath in (
+        "{{ raptor_venv }}/bin/bandit",
+        "{{ raptor_bin }}/gosec",
+        "{{ raptor_codeql_dir }}/codeql/codeql",
+        "{{ raptor_bin }}/snyk",
+    ):
+        assert binpath in health, binpath
+
+
+def test_the_snyk_install_is_a_binary_drop_with_no_credential_seeded():
+    """`snyk auth` is explicitly an operator post-install step (README, 'Snyk is operator-authed');
+    the role fetches only the standalone Linux binary from the upstream CDN and never writes the
+    hosted token. The vars URL is the only install-time egress target for snyk."""
+    snyk = yaml.safe_load((ROLE / "tasks" / "sast_snyk.yml").read_text())
+    assert "SNYK_TOKEN" not in (ROLE / "tasks" / "sast_snyk.yml").read_text()
+    # no actual `snyk auth` command is executed: the task file either downloads the binary or
+    # probes the installed version, nothing more
+    for task in snyk:
+        argv = (task.get("ansible.builtin.command") or {}).get("argv") or []
+        assert "auth" not in argv, task.get("name", "<unnamed>")
+    assert "static.snyk.io" in VARS["raptor_snyk_download_url"]
+    # the install directory is root-owned; the service user only reads/executes it
+    dirs = (ROLE / "tasks" / "dirs.yml").read_text()
+    assert "{{ raptor_bin }}" in dirs and "owner: root" in dirs
+    assert "{{ raptor_codeql_dir }}" in dirs
+
+
+def test_the_sast_install_egress_is_still_declared_as_the_one_optional_internet_grant():
+    """Adding four more SAST tools did not add a second egress entry on the host role; every new
+    download URL is a github.com or static.snyk.io target reached at install/upgrade time only,
+    still covered by the module's single `to: [internet]` optional egress (the manifest keeps the
+    `len(egress) == 1` shape the loader checks)."""
+    egress = MANIFEST["egress"]
+    assert len(egress) == 1
+    purpose = egress[0]["purpose"]
+    assert "install" in purpose and "gateway" in purpose
+    # the purpose mentions (at least some of) the new install sources so a reviewer knows where
+    # the install-time egress actually goes
+    assert "github.com" in purpose or "gosec" in purpose or "codeql" in purpose
+    assert "snyk" in purpose or "static.snyk.io" in purpose
+
+
 # ----------------------------------------------------------------------------- lint
 
 

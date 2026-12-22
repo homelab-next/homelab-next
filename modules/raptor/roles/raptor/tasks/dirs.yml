@@ -30,6 +30,9 @@
     - {path: "{{ raptor_results }}", owner: "{{ raptor_user }}", mode: "0750"}
     - {path: "{{ raptor_export_dir }}", owner: root, mode: "0750"}
     - {path: "{{ raptor_config_dir }}", owner: root, mode: "0750"}
+    # Extended SAST toolset (root-owned; service user reads/executes): operator-run binary tools.
+    - {path: "{{ raptor_bin }}", owner: root, mode: "0755"}
+    - {path: "{{ raptor_codeql_dir }}", owner: root, mode: "0755"}
   loop_control:
     label: "{{ item.path }}"
   tags: [export]

@@ -25,7 +25,7 @@ is secure; the same holds here.
 |---|---|
 | Kind | feature, no slot, no registry row, no public route, no SSO, no reverse proxy, **no timer** |
 | Product release | upstream tag `v3.1.0` (`raptor_version`), its commit pinned too (`raptor_source_commit`) |
-| Licence | MIT (upstream `LICENSE`); Semgrep, CodeQL and other tools it can use keep their own terms (upstream `THIRD_PARTY_NOTICES.md`); this module installs Semgrep only |
+| Licence | MIT (upstream `LICENSE`); the SAST tools this module installs keep their own terms (Semgrep LGPL, Bandit Apache-2.0, gosec Apache-2.0, CodeQL CodeQL-TOS, Snyk CLI Apache-2.0 for the standalone binary) — upstream's `THIRD_PARTY_NOTICES.md` also applies |
 | Host role | `server`: kind `vm`, **exposure `isolated`**, baseline `base`, footprint 8 vCPU, 32 GB, 100 GB |
 | Role | `raptor` (role interface v1), a plain role (no container) |
 | Requires | `cap:secrets` (the gateway key, by name) and `cap:inference` (the gateway) |
@@ -54,11 +54,37 @@ module. The module declares what it needs (below); it does not open it.
   a tag that moved is refused before anything is installed.
 - **Environment.** A virtualenv at `<data root>/venv` built with upstream's own documented
   prerequisites for the standalone CLI: Python 3.13 or newer (checked), the release's pinned
-  `requirements.txt`, and Semgrep at `raptor_semgrep_version` (upstream: "Semgrep is needed for
-  default source scans"). **Claude Code is not installed**, see "Models".
+  `requirements.txt`, Semgrep at `raptor_semgrep_version` (upstream: "Semgrep is needed for
+  default source scans") and Bandit at `raptor_bandit_version`. **Claude Code is not installed**,
+  see "Models".
+- **Extended SAST toolset.** gosec (`raptor_gosec_version`, release tarball → `<data root>/bin/gosec`),
+  CodeQL CLI bundle (`raptor_codeql_version`, release zip → `<data root>/codeql/codeql/`) and the
+  Snyk CLI standalone binary (`raptor_snyk_version` → `<data root>/bin/snyk`). All four pinned,
+  install-time egress only, root-owned, service-user readable — see "Tools installed".
 - **Configuration.** `/etc/hnx-raptor/config.json` (root:group 0640, no secret: the allowlist and the
   paths) and `/etc/hnx-raptor/gateway.env` (the service user's, **0600**, written in a `no_log` task).
 - **The wrapper** `/usr/local/bin/hnx-raptor` (`files/hnx_raptor.py`, standard library only).
+
+## Tools installed
+
+| Tool | Version default | Where | Install source |
+|---|---|---|---|
+| Semgrep | `raptor_semgrep_version` (1.189.0) | `<data root>/venv/bin/semgrep` | pip (upstream's `requirements.txt`) |
+| Bandit | `raptor_bandit_version` (1.8.6) | `<data root>/venv/bin/bandit` | pip |
+| gosec | `raptor_gosec_version` (2.22.5) | `<data root>/bin/gosec` | github.com/securego/gosec release tarball |
+| CodeQL CLI | `raptor_codeql_version` (2.19.4) | `<data root>/codeql/codeql/codeql` | github.com/github/codeql-cli-binaries release zip (~800 MiB extracted) |
+| Snyk CLI | `raptor_snyk_version` (1.1298.1) | `<data root>/bin/snyk` | static.snyk.io/cli standalone Linux binary |
+
+The health hook asserts every one of the five is reachable at its pinned version.
+
+### Snyk is operator-authed, not credential-installed
+
+The module forbids installing any provider credential on the guest (see "Models"). The Snyk CLI runs
+locally without one, but its hosted features (deep SCA, license checks, `snyk test`) need the operator
+to run `sudo -u {{ raptor_user }} snyk auth` once, by hand, after install. The token lands at
+`<data root>/home/.config/configstore/snyk.json` (0600, the service user's), where it is the service
+user's only, not root's, and is never read by the role or exported. The module does not seed, rotate,
+or audit this token; removing the module takes the data root with it.
 
 ## Models: only through the site's gateway
 
@@ -156,9 +182,11 @@ Rotating it is changing the secret and converging: the env file is rewritten.
 
 ## Egress
 
-Install and upgrade need the internet: the pinned clone from github.com and `pip` (the release's
-requirements, Semgrep). That is declared as one **optional** entry (`to: [internet]`); a site that
-lists `internet` under `grants.egress.raptor.server` opts in, and removes the grant after the install.
+Install and upgrade need the internet: the pinned clone from github.com, `pip` (the release's
+requirements, Semgrep, Bandit), the gosec and CodeQL release artifacts on github.com, and the Snyk
+CLI binary on static.snyk.io. That is declared as one **optional** entry (`to: [internet]`); a site
+that lists `internet` under `grants.egress.raptor.server` opts in, and removes the grant after the
+install.
 
 At run time the role reaches **only** the gateway (declared by requiring `cap:inference`) and the
 allowlisted targets: an allowlisted `repo:` URL's git host, an allowlisted `host:` name. A manifest

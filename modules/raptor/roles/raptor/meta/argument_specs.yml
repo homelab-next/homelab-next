@@ -33,6 +33,22 @@ argument_specs:
         type: str
         description: Semgrep, pinned (x.y.z); upstream needs it for source scans.
         default: 1.189.0
+      raptor_bandit_version: &id018
+        type: str
+        description: Bandit (Python SAST), pinned (x.y.z); installed into the raptor venv.
+        default: 1.8.6
+      raptor_gosec_version: &id019
+        type: str
+        description: gosec (Go SAST), pinned (x.y.z); release tarball into raptor_bin.
+        default: 2.22.5
+      raptor_codeql_version: &id020
+        type: str
+        description: CodeQL CLI bundle, pinned (x.y.z); ~800 MiB extracted into raptor_codeql_dir.
+        default: 2.19.4
+      raptor_snyk_version: &id021
+        type: str
+        description: Snyk CLI standalone binary, pinned (x.y.z); `snyk auth` is an operator step.
+        default: 1.1298.1
       raptor_user: &id008
         type: str
         description: The dedicated system user the runs execute as (never root).
@@ -87,6 +103,10 @@ argument_specs:
       raptor_source_repository: *id005
       raptor_python_min: *id006
       raptor_semgrep_version: *id007
+      raptor_bandit_version: *id018
+      raptor_gosec_version: *id019
+      raptor_codeql_version: *id020
+      raptor_snyk_version: *id021
       raptor_user: *id008
       raptor_group: *id009
       raptor_data_root: *id010
@@ -107,6 +127,10 @@ argument_specs:
       raptor_source_repository: *id005
       raptor_python_min: *id006
       raptor_semgrep_version: *id007
+      raptor_bandit_version: *id018
+      raptor_gosec_version: *id019
+      raptor_codeql_version: *id020
+      raptor_snyk_version: *id021
       raptor_user: *id008
       raptor_group: *id009
       raptor_data_root: *id010
@@ -127,6 +151,10 @@ argument_specs:
       raptor_source_repository: *id005
       raptor_python_min: *id006
       raptor_semgrep_version: *id007
+      raptor_bandit_version: *id018
+      raptor_gosec_version: *id019
+      raptor_codeql_version: *id020
+      raptor_snyk_version: *id021
       raptor_user: *id008
       raptor_group: *id009
       raptor_data_root: *id010
@@ -147,6 +175,10 @@ argument_specs:
       raptor_source_repository: *id005
       raptor_python_min: *id006
       raptor_semgrep_version: *id007
+      raptor_bandit_version: *id018
+      raptor_gosec_version: *id019
+      raptor_codeql_version: *id020
+      raptor_snyk_version: *id021
       raptor_user: *id008
       raptor_group: *id009
       raptor_data_root: *id010
@@ -197,6 +229,22 @@ argument_specs:
         type: str
         description: Semgrep, pinned (x.y.z); upstream needs it for source scans.
         default: 1.189.0
+      raptor_bandit_version:
+        type: str
+        description: Bandit (Python SAST), pinned (x.y.z); installed into the raptor venv.
+        default: 1.8.6
+      raptor_gosec_version:
+        type: str
+        description: gosec (Go SAST), pinned (x.y.z); release tarball into raptor_bin.
+        default: 2.22.5
+      raptor_codeql_version:
+        type: str
+        description: CodeQL CLI bundle, pinned (x.y.z); ~800 MiB extracted into raptor_codeql_dir.
+        default: 2.19.4
+      raptor_snyk_version:
+        type: str
+        description: Snyk CLI standalone binary, pinned (x.y.z); `snyk auth` is an operator step.
+        default: 1.1298.1
       raptor_user:
         type: str
         description: The dedicated system user the runs execute as (never root).
@@ -273,6 +321,22 @@ argument_specs:
         type: str
         description: Semgrep, pinned (x.y.z); upstream needs it for source scans.
         default: 1.189.0
+      raptor_bandit_version:
+        type: str
+        description: Bandit (Python SAST), pinned (x.y.z); installed into the raptor venv.
+        default: 1.8.6
+      raptor_gosec_version:
+        type: str
+        description: gosec (Go SAST), pinned (x.y.z); release tarball into raptor_bin.
+        default: 2.22.5
+      raptor_codeql_version:
+        type: str
+        description: CodeQL CLI bundle, pinned (x.y.z); ~800 MiB extracted into raptor_codeql_dir.
+        default: 2.19.4
+      raptor_snyk_version:
+        type: str
+        description: Snyk CLI standalone binary, pinned (x.y.z); `snyk auth` is an operator step.
+        default: 1.1298.1
       raptor_user:
         type: str
         description: The dedicated system user the runs execute as (never root).

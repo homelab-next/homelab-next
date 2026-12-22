@@ -16,3 +16,10 @@ raptor_results: "{{ raptor_data_root }}/results"
 raptor_export_dir: "{{ raptor_data_root }}/export"
 raptor_env_file: "{{ raptor_config_dir }}/gateway.env"
 raptor_config_file: "{{ raptor_config_dir }}/config.json"
+# Extended SAST toolset: bin/ holds the operator-run binary tools (gosec, snyk), codeql/ holds the
+# CodeQL CLI bundle tree. The URLs are install-time only, the purpose is in module.yml egress.
+raptor_bin: "{{ raptor_data_root }}/bin"
+raptor_codeql_dir: "{{ raptor_data_root }}/codeql"
+raptor_gosec_download_url: "https://github.com/securego/gosec/releases/download/v{{ raptor_gosec_version }}/gosec_{{ raptor_gosec_version }}_linux_amd64.tar.gz"
+raptor_codeql_download_url: "https://github.com/github/codeql-cli-binaries/releases/download/v{{ raptor_codeql_version }}/codeql-linux64.zip"
+raptor_snyk_download_url: "https://static.snyk.io/cli/v{{ raptor_snyk_version }}/snyk-linux"
