@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# A reused (multiplexed) SSH connection outlives settings that refuse new ones: drop it and sign in.
+- name: Close the open connection
+  ansible.builtin.meta: reset_connection
+
+- name: Fail unless a new sign-in gets through the reloaded sshd
+  ansible.builtin.wait_for_connection:
+    timeout: "{{ ssh_hardening_signin_timeout }}"

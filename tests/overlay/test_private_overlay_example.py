@@ -1264,6 +1264,30 @@ def test_ansible_cfg_uses_the_client():
 
 
 @pytest.mark.static
+def test_every_ssh_args_line_keeps_connection_reuse():
+    """``ssh_args`` replaces Ansible's defaults: a line without them signs in anew per task."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True
+    )
+    setting = re.compile(r"\s*(?:ssh_args|ansible_ssh_args|ANSIBLE_SSH_ARGS)\s*[=:](.*)")
+    found, bad = [], []
+    for name in filter(None, listed.stdout.split("\0")):
+        path = ROOT / name
+        if not path.is_file():
+            continue
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        for number, line in enumerate(lines, 1):
+            m = setting.match(line)
+            if not m:
+                continue
+            found.append(name)
+            if "ControlMaster=auto" not in m[1] or "ControlPersist=" not in m[1]:
+                bad.append(f"{name}:{number}")
+    assert (SKELETON / "ansible.cfg").relative_to(ROOT).as_posix() in found
+    assert not bad, f"ssh_args without ControlMaster and ControlPersist: {bad}"
+
+
+@pytest.mark.static
 def test_sops_config_recipients_are_marked_fake():
     text = (SKELETON / ".sops.yaml").read_text()
     doc = yaml.safe_load(text)

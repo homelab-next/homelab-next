@@ -277,7 +277,13 @@ def envelopes() -> list[dict]:
 @pytest.mark.parametrize("n", range(5))
 def test_no_row_of_any_source_holds_a_value(n):
     out = rows(envelopes()[n])
-    assert out and VALUE not in json.dumps(out) and "[hidden]" in json.dumps(out)
+    text = json.dumps(out)
+    assert out and VALUE not in text
+    # the masking behind this step (mask.py) withholds a line that does not parse and holds a command
+    if n == 4:
+        assert "BECOME-SUCCESS" not in text and '"decoder_name": "unparsed"' in text
+    else:  # it also writes its own mark over this step's where it knows the name
+        assert "[hidden]" in text or "[REDACTED]" in text
 
 
 def test_the_row_ids_are_those_of_the_cleaned_event_and_a_replay_gives_them_again():

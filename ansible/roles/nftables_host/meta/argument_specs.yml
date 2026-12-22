@@ -45,6 +45,10 @@ argument_specs:
         type: bool
         description: Load a changed ruleset now (false leaves the load owed to a later run).
         default: true
+      nftables_host_signin_timeout: &signin
+        type: int
+        description: Seconds within which a new SSH sign-in must succeed after a load (the run fails otherwise).
+        default: 30
       nftables_host_state_dir: &state
         type: path
         description: Where the role keeps its load-pending marker and hook records.
@@ -62,6 +66,7 @@ argument_specs:
       nftables_host_config_file: *conf
       nftables_host_nft_cli: *nft
       nftables_host_apply: *apply
+      nftables_host_signin_timeout: *signin
       nftables_host_state_dir: *state
   health:
     short_description: Fail unless the table is loaded with an inbound policy of drop (and outbound and forward drop when egress is required).
