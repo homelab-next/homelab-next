@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: Apache-2.0
+# A run with a migration pending failed (migrating.yml). Before the database is migrated: put the
+# configuration back (the link never moved) and start the controller if current names a release that can
+# open the database. After it: only the new release can, so start that. Nothing here may stop the rest, and
+# the final message says only what was looked at.
+- name: Keep the reason of the failure
+  ansible.builtin.set_fact:
+    orchestration_failure: >-
+      task '{{ ansible_failed_task.name }}': {{ [ansible_failed_result.msg | default(''), ansible_failed_result.stderr | default(''),
+      ansible_failed_result.stdout | default('')] | map('trim') | select | join(' ') }}
+    orchestration_config_note: >-
+      {{ "The configuration is the new release's." if orchestration_migrated | bool else
+         'No copy of an older configuration was there to put back.' }}
+
+- name: Put the configuration back as it was
+  when: not orchestration_migrated | bool
+  block:
+    - name: Look for the copy
+      ansible.builtin.stat:
+        path: "{{ orchestration_pre_migration_dir }}"
+      register: orchestration_copy_stat
+    - name: Restore the configuration directory from the copy
+      when: orchestration_copy_stat.stat.exists
+      block:
+        - name: Clear what an earlier restore left
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop: ["{{ orchestration_config_dir }}.restore", "{{ orchestration_config_dir }}.refused"]
+        - name: Copy the old configuration beside the new one
+          ansible.builtin.command:
+            argv: [cp, -a, "{{ orchestration_pre_migration_dir }}", "{{ orchestration_config_dir }}.restore"]
+          changed_when: true
+        - name: Give it the configuration directory's owner and mode
+          ansible.builtin.file:
+            path: "{{ orchestration_config_dir }}.restore"
+            state: directory
+            owner: "{{ orchestration_owner }}"
+            group: "{{ orchestration_group }}"
+            mode: "0750"
+        - name: Swap it into place
+          ansible.builtin.command:
+            argv: [mv, "{{ item.from }}", "{{ item.to }}"]
+          changed_when: true
+          loop:
+            - {from: "{{ orchestration_config_dir }}", to: "{{ orchestration_config_dir }}.refused"}
+            - {from: "{{ orchestration_config_dir }}.restore", to: "{{ orchestration_config_dir }}"}
+        - name: Remove the refused configuration and the copy
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop: ["{{ orchestration_config_dir }}.refused", "{{ orchestration_pre_migration_dir }}"]
+        - name: Note that it is back
+          ansible.builtin.set_fact:
+            orchestration_config_note: The configuration is back as it was before the run.
+  rescue:
+    - name: Note that it could not be put back
+      ansible.builtin.set_fact:
+        orchestration_config_note: >-
+          The configuration could NOT be put back ({{ ansible_failed_result.msg | default('') }}); the copy
+          from before the run is {{ orchestration_pre_migration_dir }}.
+
+- name: Look at what the current link names
+  ansible.builtin.stat:
+    path: "{{ orchestration_install_dir }}/current"
+    follow: false
+  register: orchestration_current_now
+
+- name: Decide whether there is a release to start on
+  ansible.builtin.set_fact:
+    orchestration_now_release: "{{ orchestration_current_now.stat.lnk_source | default('') | basename }}"
+
+- name: Reload systemd for the units written after the migration
+  ansible.builtin.command:
+    argv: ["{{ orchestration_systemctl_cli }}", daemon-reload]
+  changed_when: true
+  failed_when: false
+  when: orchestration_start | bool and orchestration_migrated | bool
+
+# unmigrated, the incoming release cannot start; migrated, no other can
+- name: Start the controller
+  ansible.builtin.command:
+    argv: ["{{ orchestration_systemctl_cli }}", start, "{{ orchestration_unit }}"]
+  register: orchestration_recover_start
+  changed_when: true
+  failed_when: false
+  when: >-
+    orchestration_start | bool and orchestration_now_release != ''
+    and (orchestration_now_release == orchestration_release) == (orchestration_migrated | bool)
+
+- name: Wait for it to answer
+  when: orchestration_recover_start is not skipped and orchestration_recover_start.rc == 0
+  block:
+    - name: Poll the health route
+      ansible.builtin.include_tasks: healthz.yml
+  rescue:
+    - name: Note that it does not answer
+      ansible.builtin.debug:
+        msg: the controller does not answer /healthz
+
+- name: Ask what the service manager says when no start was tried
+  ansible.builtin.command:
+    argv: ["{{ orchestration_systemctl_cli }}", is-active, "{{ orchestration_unit }}"]
+  register: orchestration_recover_active
+  changed_when: false
+  failed_when: false
+  when: orchestration_start | bool and orchestration_recover_start is skipped
+
+- name: Fail with the reason and the state
+  ansible.builtin.fail:
+    msg: >-
+      orchestration: {{ {'configure': 'the run failed before the migration', 'migrate': 'the migration failed',
+      'verify': 'the migration ran, but db-status does not report the database current',
+      'migrated': 'the run failed after the database was migrated'}[orchestration_stage] }} ({{ orchestration_failure }}).
+      {{ {'configure': 'No migration was run.', 'migrate': 'The database is unchanged by design (one transaction).',
+      'verify': 'The backup is in ' ~ orchestration_export_dir ~ '.',
+      'migrated': 'Only the new release opens the database now; its backup is in ' ~ orchestration_export_dir ~ '.'}[orchestration_stage] }}
+      {{ orchestration_config_note }}
+      {% if orchestration_now_release == '' %}There is no current link: there is no release to go back to.
+      {% elif orchestration_now_release == orchestration_release and not orchestration_migrated | bool %}The current link already names
+      the incoming release {{ orchestration_release }} (left by an earlier run that did not finish), which cannot start until the database is migrated.
+      {% else %}The current link names release {{ orchestration_now_release }}.{% endif %}
+      {% if not orchestration_start | bool %}orchestration_start is false: nothing was started.
+      {% elif orchestration_recover_start is skipped %}No start was tried; systemctl is-active says {{ orchestration_recover_active.stdout | default('nothing') | trim }}.
+      {% elif orchestration_recover_start.rc != 0 %}Starting the controller failed: {{ [orchestration_recover_start.msg | default(''),
+      orchestration_recover_start.stderr | default('')] | map('trim') | select | join(' ') }}.
+      {% elif orchestration_up.status | default(0) == 200 %}The controller is up: it answers {{ orchestration_base_url }}/healthz.
+      {% else %}The controller was started but does not answer {{ orchestration_base_url }}/healthz: look at its journal.{% endif %}

@@ -33,6 +33,13 @@ orchestration_data_root: /var/lib/hnx-modules/orchestration
 orchestration_systemd_dir: /etc/systemd/system
 orchestration_systemctl_cli: systemctl
 orchestration_start: true
+# When the incoming controller binary needs a migration of the existing database, a normal run fails
+# before it switches the release (the old controller keeps running). true: stop the unit, migrate behind a
+# new backup in the export directory, start on the new release (README, "Upgrade").
+orchestration_migrate: false
+# A controller from before `db-status` cannot say whether it can open the existing database, and is
+# refused. true: deploy it anyway, unasked (a rollback to such a release; README, "Upgrade").
+orchestration_accept_no_db_status: false
 
 # --- admission and leases, sized by the site ---------------------------------------------------
 # jobs running at once over every backend (one admission pass a second)

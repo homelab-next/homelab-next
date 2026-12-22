@@ -507,6 +507,19 @@ Run only agents whose output you would let read the controller's state.
   too (`TestCheck_TheExamplePasses`, in CI's `go` job), with one fixture for each refusal
   (`TestCheck_EachRefusal`). The go job names no module (`tools/tests/test_go_test_policy.py`), so
   the test, not a job step, carries the check.
+- **`controller db-status (--config FILE | --db PATH)`** answers whether this binary can open the
+  database as it is, and is how a deployment asks before it switches to a new binary. It is
+  read-only (`store.MigrationStatus`: the file is opened `mode=ro`, no instance lock is taken), so
+  it answers while another controller holds the lock, including what that controller has committed
+  to the `-wal`. Beside a cleanly stopped controller's database it creates nothing (it reads with
+  `immutable=1`; `mode=ro` alone would leave a `-wal` and `-shm` there). Beside a `-wal` or journal
+  that a crash left, SQLite may create the `-shm`, so ask as the database's owner. It reads only the
+  database's path (`--db`, or `db_path` of `--config`). Exit status 0 is current (a database that
+  is not there yet counts: `serve` creates it); 3 is a pending migration, its steps on stdout, one
+  a line; 1 is cannot tell (the database or configuration could not be read or judged: not a
+  controller database, a schema this binary cannot migrate, a permission error), the reason on
+  stderr; 2 is a usage error or an unreadable configuration. Anything but 0 must never be read as
+  current.
 - **`controller migrate --config FILE --out FILE`** writes a configuration in the private
   controller's keys in this controller's keys (`config.MigrateWith`) to `--out`. `--out` is a new
   owner-only file and `--config` is never changed. Optional inputs: `--site-renames FILE`,
@@ -521,8 +534,12 @@ Run only agents whose output you would let read the controller's state.
   unchanged; the example unit lists 3 in `RestartPreventExitStatus=`, so it does not crash-loop.
   `--migrate-backup PATH` takes the backup (a new file in an owner-only directory) under the
   instance lock and migrates behind it (`store.BackupForMigration`, then `OpenWith`); with
-  `--migrate-only` it exits once the database is current, without serving, which is the hand
-  migration the unit's comment gives (unit stopped, as the service's user). A database
+  `--migrate-only` it exits once the database is current, without serving (non-zero when a signal
+  stops it before the database is opened), which is the hand
+  migration the unit's comment gives (unit stopped, as the service's user). `--migrate-only` loads
+  the configuration file and opens the store, and needs nothing a serving controller needs: not the
+  events token (a systemd credential that exists only inside the unit), the tokens file, the
+  runner or the profiles; a normal `serve` still refuses a missing events token. A database
   file, or its `-wal`/`-shm`, readable by anyone but its owner is refused with the remedy (`chmod
   0600`). A `lock_path` whose directory anyone but its owner may write is refused before the
   database is opened, whenever a backend uses the interlock. `serve` then enables the event outbox
@@ -1516,6 +1533,16 @@ checked restorable first and protected like the database itself. The store enfor
   is known. A stale or unsafe backup is refused (`ErrBackupMismatch`).
 - The whole migration is one transaction: a refused or failed one (a test injects a failure
   after the rename) leaves the database as it was.
+
+**In a deployment** the orchestration module's role does this (README, "Upgrade"): before it
+switches the `current` link it runs the incoming binary's `db-status --db` as the service user.
+A pending migration with `orchestration_migrate` false fails the run there, with the old controller
+still running on the old release. With it true, the role renders and checks the configuration, stops
+the unit, runs the incoming binary's `serve --migrate-only --migrate-backup` on a new
+`export/migrate-<time>.bak`, asks `db-status` again, and only on 0 moves the link, writes the unit
+and starts it. A failure before the database is migrated puts the configuration directory back from
+an owner-only copy and starts the old controller.
+An answer that is not 0 or 3 fails the run too.
 
 Run both steps under the instance lock, so no controller changes the database in between:
 `lock, _ := store.LockInstance(db)`, then `BackupForMigration`, then

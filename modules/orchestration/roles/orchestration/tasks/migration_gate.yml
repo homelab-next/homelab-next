@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: Apache-2.0
+# Asks, before the current link is switched and before anything restarts, whether the incoming
+# binary can open the database that is there. The question is `controller db-status --db PATH`:
+# read-only, no lock (it answers while the running controller holds the instance lock), run as the
+# service user so that nothing it touches is root's. Its exit status is the answer: 0 current,
+# 3 a migration is pending (the steps on stdout), anything else cannot tell, which fails the play
+# here: never read as "current" (a binary from before db-status is accepted only with
+# orchestration_accept_no_db_status). A pending migration with orchestration_migrate false fails the
+# play with the old controller still running on the old release; with it true, migrating.yml does the
+# run, and the link moves once the database is migrated.
+# It leaves orchestration_migration_pending (the steps, [] when none) and
+# orchestration_previous_release (the release the link names now, '' when none).
+- name: Find the database, the release the link names now and the incoming binary
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+    follow: false
+    checksum_algorithm: sha256
+    get_checksum: "{{ item.sum }}"
+  register: orchestration_gate_stats
+  check_mode: false
+  loop:
+    - {path: "{{ orchestration_db_path }}", sum: false}
+    - {path: "{{ orchestration_install_dir }}/current", sum: false}
+    - {path: "{{ orchestration_release_dir }}/controller", sum: true}
+  loop_control:
+    label: "{{ item.path | basename }}"
+
+- name: Note what the gate has to work with
+  ansible.builtin.set_fact:
+    orchestration_migration_pending: []
+    orchestration_migrated: false
+    orchestration_gate_unasked: false
+    orchestration_as_service: []
+    orchestration_previous_release: "{{ orchestration_gate_stats.results[1].stat.lnk_source | default('') if orchestration_gate_stats.results[1].stat.islnk | default(false) else '' }}"
+    orchestration_gate_db_there: "{{ orchestration_gate_stats.results[0].stat.exists }}"
+    orchestration_gate_can_ask: >-
+      {{ orchestration_gate_stats.results[2].stat.exists
+         and orchestration_gate_stats.results[2].stat.checksum | default('') == orchestration_binary_sha256 }}
+
+# a database that is not there needs no migration: the controller creates it new
+- name: Ask the incoming binary whether it can open the existing database
+  when: orchestration_gate_db_there | bool
+  block:
+    - name: Say that the question cannot be asked yet (check mode, the incoming binary not on the host)
+      ansible.builtin.debug:
+        msg: >-
+          orchestration: check mode: the incoming binary is not on the host yet, so whether the database
+          needs a migration cannot be told; a real run asks before it switches the release
+      when: not orchestration_gate_can_ask | bool
+
+    # in a real run the copy and its hash check (binary.yml) guarantee the binary is there: if it is not, nobody asked
+    - name: Refuse to go on when the question could not be asked
+      ansible.builtin.fail:
+        msg: >-
+          orchestration: the incoming controller ({{ orchestration_release }}) is not on the host as the pinned
+          binary, so whether it can open the existing database could not be asked; nothing was changed
+      when: not ansible_check_mode and not orchestration_gate_can_ask | bool
+
+    - name: Read the service user's ids
+      ansible.builtin.command:
+        argv: [id, "{{ item }}", "{{ orchestration_user }}"]
+      register: orchestration_gate_ids
+      changed_when: false
+      check_mode: false
+      loop: ["-u", "-g"]
+      when: orchestration_gate_can_ask | bool
+
+    - name: Read the user the play runs as
+      ansible.builtin.command:
+        argv: [id, -u]
+      register: orchestration_gate_run_uid
+      changed_when: false
+      check_mode: false
+      when: orchestration_gate_can_ask | bool
+
+    # the prefix that makes a command run as the service user when the play does not (kept for migrate.yml)
+    - name: Work out how to run as the service user
+      ansible.builtin.set_fact:
+        orchestration_as_service: >-
+          {{ [] if (orchestration_gate_run_uid.stdout | trim) == (orchestration_gate_ids.results[0].stdout | trim) else
+             ['setpriv', '--reuid=' ~ (orchestration_gate_ids.results[0].stdout | trim),
+              '--regid=' ~ (orchestration_gate_ids.results[1].stdout | trim), '--clear-groups', '--no-new-privs'] }}
+      when: orchestration_gate_can_ask | bool
+
+    - name: Ask (read-only, as the service user, whatever holds the lock)
+      ansible.builtin.command:
+        argv: "{{ orchestration_as_service + [orchestration_release_dir ~ '/controller', 'db-status', '--db', orchestration_db_path] }}"
+      register: orchestration_dbstatus
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: orchestration_gate_can_ask | bool
+
+    # a release from before db-status says so on stderr and exits 2: told apart from every other failure
+    - name: Note whether the binary does not know the question
+      ansible.builtin.set_fact:
+        orchestration_gate_unasked: >-
+          {{ orchestration_gate_can_ask | bool and orchestration_dbstatus.rc | default(-1) == 2
+             and 'unknown command "db-status"' in orchestration_dbstatus.stderr | default('') }}
+
+    - name: Refuse an answer that is neither "current" nor "a migration is pending"
+      ansible.builtin.fail:
+        msg: >-
+          orchestration: the incoming controller ({{ orchestration_release }}) could not tell whether it can
+          open the existing database (db-status exited {{ orchestration_dbstatus.rc | default('without a status') }}):
+          {{ orchestration_dbstatus.stderr | default('') | trim }} {{ orchestration_dbstatus.msg | default('') | trim }}.
+          This run did not move the current link or restart the controller. A database this binary cannot judge is
+          never treated as current.
+          {% if orchestration_gate_unasked | bool %}This binary does not know db-status (a release from before it):
+          to deploy it anyway, without that answer, set orchestration_accept_no_db_status=true (README, "Upgrade").{% endif %}
+      when: >-
+        orchestration_gate_can_ask | bool and orchestration_dbstatus.rc | default(-1) not in [0, 3]
+        and not (orchestration_gate_unasked | bool and orchestration_accept_no_db_status | bool)
+
+    - name: Say that the database was not asked about
+      ansible.builtin.debug:
+        msg: >-
+          orchestration: the incoming controller ({{ orchestration_release }}) does not know db-status and
+          orchestration_accept_no_db_status is true: whether it can open the existing database was NOT asked
+      when: orchestration_gate_unasked | bool and orchestration_accept_no_db_status | bool
+
+    - name: Record the pending schema changes
+      ansible.builtin.set_fact:
+        orchestration_migration_pending: "{{ orchestration_dbstatus.stdout_lines }}"
+      when: orchestration_gate_can_ask | bool and orchestration_dbstatus.rc == 3
+
+    - name: Say that a migration is pending (check mode changes nothing)
+      ansible.builtin.debug:
+        msg: >-
+          orchestration: check mode: the incoming controller needs a migration of the existing database
+          ({{ orchestration_migration_pending | join('; ') }}); {{ 'a real run migrates it behind a new backup, with the unit stopped' if orchestration_migrate | bool else 'a real run refuses until orchestration_migrate is true' }}
+      when: ansible_check_mode and orchestration_migration_pending | length > 0
+
+    - name: Refuse to switch the release onto a database that needs a migration
+      ansible.builtin.fail:
+        msg: >-
+          orchestration: the incoming controller ({{ orchestration_release }}) needs a migration of the existing
+          database ({{ orchestration_migration_pending | join('; ') }}).
+          {% if orchestration_previous_release | basename == orchestration_release %}The current link already names
+          this release (left by an earlier run that did not finish), so the controller cannot start on it when it is
+          next restarted. This run did not move the link or restart anything.{% else %}Nothing was changed: the current
+          link, the configuration and the running controller are as they were.{% endif %} Run again with orchestration_migrate=true to stop the unit, migrate
+          behind a new backup in {{ orchestration_export_dir }} and start on the new release.
+      when: not ansible_check_mode and orchestration_migration_pending | length > 0 and not orchestration_migrate | bool
