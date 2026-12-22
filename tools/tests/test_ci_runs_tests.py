@@ -20,8 +20,11 @@ ran every test exactly once, and fails unless every shard passed.
 from __future__ import annotations
 
 import copy
+import os
 import re
 import shlex
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -63,6 +66,7 @@ LANE_SKIPPED_JOBS = (
     "test-role-keyorder",
     "external-tools",
     "real-tools",
+    "secret-store-recovery",
     "handler-units",
     "unit-launcher",
     "agent-runtime-hermes-unit",
@@ -1028,3 +1032,81 @@ def test_every_sudo_step_hands_its_hnx_variables_to_env_by_name():
                 if key.startswith("HNX_") and f'"{key}=${key}"' not in run:
                     problems.append(f"{job_name}: {key} is set but not handed to env by name")
     assert problems == []
+
+
+def _recovery_steps():
+    return _ci()["jobs"]["secret-store-recovery"]["steps"]
+
+
+@pytest.mark.parametrize(
+    ("changed", "affected"),
+    [
+        ("ansible/roles/store/defaults/main.yml", "true"),
+        ("ansible/roles/store/tasks/main.yml", "true"),
+        ("tests/roles/test_secret_store_recovery.py", "true"),
+        ("tests/suite_policy.py", "true"),
+        (".github/workflows/ci.yml", "true"),
+        ("ansible/roles/other/defaults/main.yml", "false"),
+        ("tests/suite_policy.pyc", "false"),
+        ("docs/ansible/roles/store/notes.txt", "false"),
+    ],
+)
+def test_the_recovery_rehearsal_runs_when_the_role_the_test_or_the_job_changes(
+    tmp_path, changed, affected
+):
+    """LL-566: the job's own decide script, over a change in a repository of its own."""
+    (decide,) = [s for s in _recovery_steps() if s.get("id") == "decide"]
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path),
+        "PYTHONPATH": str(ROOT),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.com",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.com",
+    }
+    repo = tmp_path / "repo"
+
+    def git(*args):
+        return subprocess.run(
+            ["git", "-C", str(repo), *args], env=env, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    def commit(rel, text):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+        git("add", "-A")
+        git("commit", "-qm", "c")
+
+    repo.mkdir()
+    git("init", "-q")
+    for role, text in (("other", "x: 1\n"), ("store", "store_admin_socket: ''\n")):
+        commit(f"ansible/roles/{role}/defaults/main.yml", text)
+    base = git("rev-parse", "HEAD")
+    commit(changed, "store_admin_socket: ''\n# changed\n" if "store/defaults" in changed else "#\n")
+    out = tmp_path / "out"
+    env |= {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_OUTPUT": str(out),
+        "HNX_PR_BASE": base,
+        "RECOVERY_PATHS": decide["env"]["RECOVERY_PATHS"],
+    }
+    subprocess.run(
+        ["bash", "-c", decide["run"]], cwd=repo, env=env, check=True, capture_output=True
+    )
+    assert out.read_text() == f"affected={affected}\n"
+
+
+def test_the_recovery_rehearsal_fetches_the_roles_pin_and_gates_every_step_on_the_decision():
+    steps = _recovery_steps()
+    (decide,) = [s for s in steps if s.get("id") == "decide"]
+    for step in steps[steps.index(decide) + 1 :]:
+        assert step["if"] == "steps.decide.outputs.affected == 'true'", step
+    fetch = next(s for s in steps if "sha256sum" in s.get("run", ""))["run"]
+    script = fetch.split("<<'PIN'\n", 1)[1].split("\nPIN\n", 1)[0]
+    out = subprocess.run(
+        [sys.executable, "-c", script], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout.split()
+    assert re.fullmatch(r"https://\S+/v([0-9.]+)/[a-z]+_\1_linux_amd64\.tar\.gz", out[0]), out
+    assert re.fullmatch(r"[0-9a-f]{64}", out[1]), out

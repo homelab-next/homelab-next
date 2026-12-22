@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# The platform/lake_table record of soc.github_audit, owned by lake-writer (the sole writer); the github-audit
+# module stages its batches (modules/github-audit).
+id: table:soc.github_audit
+owner: lake-writer
+schema: roles/lake_writer/files/schemas/github_audit.v1.json
+retention_days: 365
+tlp: red
+maintenance:
+  compact: true
+  expire_snapshots_days: 7
+freshness:
+  cadence: batch
+  stale_after_s: 172800

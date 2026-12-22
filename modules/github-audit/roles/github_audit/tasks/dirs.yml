@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# The account, then the directories: the data root is root's, read by the module's group; state/ is
+# the module's user's. The configuration directory is root's; the credentials directory is
+# root-only.
+- name: Create the module's group
+  ansible.builtin.group:
+    name: "{{ github_audit_group }}"
+    system: true
+  when: github_audit_manage_accounts | bool
+
+- name: Create the module's user (no home, no shell)
+  ansible.builtin.user:
+    name: "{{ github_audit_user }}"
+    group: "{{ github_audit_group }}"
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+  when: github_audit_manage_accounts | bool
+
+- name: Create the data directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ github_audit_data_root }}", owner: "{{ github_audit_owner }}", group: "{{ github_audit_group }}", mode: "0750"}
+    - {path: "{{ github_audit_state_dir }}", owner: "{{ github_audit_user }}", group: "{{ github_audit_group }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"

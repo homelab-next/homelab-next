@@ -144,6 +144,18 @@ class BrokenDlqEventBus(FakeEventBus):
     consumer_class = _DroppingConsumer
 
 
+class _NackDiscardingConsumer(FakeConsumer):
+    def _settle(self, msg: _Msg, delivery: Delivery, how: str, token: int) -> None:
+        # a nack is taken as an ack
+        super()._settle(msg, delivery, "ack" if how == "nack" else how, token)
+
+
+class NackDiscardsEventBus(FakeEventBus):
+    """Defect: a nacked message is never redelivered."""
+
+    consumer_class = _NackDiscardingConsumer
+
+
 class _ForgetfulConsumer(FakeConsumer):
     def _reopen(self) -> None:  # unsettled deliveries are lost on restart
         self._in_flight.clear()

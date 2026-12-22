@@ -328,6 +328,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "blue-planner (one case per new threat lead: coverage, a 30-day hunt, a proposal note)",
         lambda a: importlib.import_module("homelabnext.lake.cli").main(a),
     ),
+    "brief": (
+        "the daily brief (docs/brief.md): write (read the lake, write the day's dated document) | check (the "
+        "settings) | show (one stored brief as text); plain code, no model, sends nothing",
+        lambda a: importlib.import_module("homelabnext.brief.cli").main(a),
+    ),
     "risk": (
         "the risk scorer (docs/risk.md): run (read the lake, prove which hosts can be seen, score, remember) | "
         "backfill (history, a snapshot for every hour with a full window) | top (blind hosts first, then hosts by "
@@ -430,7 +435,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "re-check old events for indicators that arrived later (docs/interfaces.md): sweep (read the "
         "lake read-only for a list of domains, addresses, SHA-256 hashes and URLs; prints, stores nothing); "
         "run (the job: self-test first, then new indicators swept against the history, written to its own namespace); "
-        "self-test; check (the settings); status (the last run and the queue)",
+        "self-test; check (the settings); status (the last run and the queue); baseline (derived feeds: inbound pairs, "
+        "rare domains; off by default)",
         lambda a: importlib.import_module("homelabnext.retro.cli").main(a),
     ),
     "github-usage": (

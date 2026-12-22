@@ -21,7 +21,8 @@ lake_writer_user: "hnx-{{ lake_writer_logical_id }}"
 lake_writer_group: "hnx-{{ lake_writer_logical_id }}"
 lake_writer_manage_accounts: true
 
-# the tables this instance writes (a subset splits the writers over guests; each table has one writer)
+# the tables this instance writes (a subset splits the writers over guests; each table has one writer).
+# github_audit is NOT in the default: a site that runs module github-audit adds it here.
 lake_writer_tables:
   - agent_audit
   - authentication

@@ -708,7 +708,8 @@ def _runs(node: Any, role: str, depth: int = 0) -> bool:
         return False
     for k, v in node.items():
         key = str(k)
-        if key in _INCLUDES and isinstance(v, dict) and _is_role(v.get("name"), role):
+        includes = key in _INCLUDES and isinstance(v, dict) and _is_role(v.get("name"), role)
+        if includes and not _timer_only(v, node.get("vars")):
             return True
         if key.startswith(_CONTAINER_MODULES) or key.removeprefix("community.general.") in (
             "docker_container",
@@ -725,6 +726,17 @@ def _runs(node: Any, role: str, depth: int = 0) -> bool:
         if isinstance(v, (list, dict)) and _runs(v, role, depth + 1):
             return True
     return False
+
+
+def _timer_only(include: dict, task_vars: Any) -> bool:
+    """The include takes the dump timer alone (``tasks_from: export_timer``) with a literal empty
+    application spec: it installs a host unit and starts no container, so it says nothing about how the
+    including role runs its service.  Anything else, a templated spec included, is a container include."""
+    return (
+        include.get("tasks_from") == "export_timer"
+        and isinstance(task_vars, dict)
+        and task_vars.get("compose_app_spec") == {}
+    )
 
 
 def _docker_command(v: Any) -> bool:

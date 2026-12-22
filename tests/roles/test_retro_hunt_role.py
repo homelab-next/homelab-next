@@ -16,6 +16,7 @@ import pytest
 import yaml
 from rolerun import calls, logging_fake, run_role
 
+from homelabnext.retro import cli as retro_cli
 from homelabnext.retro.run import State
 from homelabnext.retro.settings import load_settings
 
@@ -384,3 +385,22 @@ def test_the_unit_cannot_skip_the_self_test(tmp_path):
     svc = (tmp_path / "units" / "hnx-retro-hunt-run.service").read_text()
     (line,) = [x for x in svc.splitlines() if x.startswith("ExecStart=")]
     assert line == f"ExecStart=/opt/hnx/bin/hnx retro run --config {tmp_path / 'etc' / 'retro.yml'}"
+
+
+def test_the_derived_feeds_are_written_only_when_on_and_the_command_accepts_them(tmp_path):
+    r = converge(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "baseline" not in yaml.safe_load((tmp_path / "etc/retro.yml").read_text())
+    on = {"retro_hunt_baseline_enabled": True, "retro_hunt_baseline_inside": [NET]}
+    r = converge(tmp_path, **on)
+    assert r.returncode == 0, r.stdout + r.stderr
+    written = yaml.safe_load((tmp_path / "etc/retro.yml").read_text())
+    assert written["baseline"]["inside"] == [NET] and written["baseline"]["learning_days"] == 14
+    assert retro_cli.main(["check", "--config", str(tmp_path / "etc/retro.yml")]) == 0
+
+
+@pytest.mark.parametrize("inside", [[], ["2001:db8::/32"], [NET.replace("/24", "/25")]])
+def test_the_derived_feeds_need_the_site_networks(tmp_path, inside):
+    on = {"retro_hunt_baseline_enabled": True, "retro_hunt_baseline_inside": inside}
+    r = run_role(tmp_path, ROLE, "validate", role_vars(tmp_path, **on))
+    assert r.returncode != 0

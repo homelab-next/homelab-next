@@ -62,4 +62,5 @@ wazuh_enrollment_san: >-
 wazuh_nl: "\n"
 wazuh_bs: "\\"
 wazuh_liveness_interval: "*-*-* *:0/1:00 UTC"
+wazuh_software_inventory_interval: "*-*-* *:17:00 UTC"
 wazuh_unit_dir: /etc/systemd/system

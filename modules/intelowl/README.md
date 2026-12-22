@@ -154,3 +154,10 @@ The front is plain HTTP and carries the API token (a superuser's, non-expiring) 
 (`hnx_edge_bind_problem`; an overlay address of this guest may be listed in `intelowl_edge_link_addresses`).
 The caddy edge serves the TLS and forwards to it; the site's own row adds the edge route (a `public_hostname`,
 `grants.public_routes`, `auth: own`) and consumers use `https://<public hostname>`; set `intelowl_web_domain` to it.
+
+## Time to stop
+
+`postgres` has 120 s to stop (`stop_grace_period`); the runtime's own 10 s can kill a service that is still writing
+out. A platform installed before this has containers that are still killed after 10 s, and the converge that
+recreates them (once) stops them with that old value. Before that one converge, on the guest, in `intelowl_dir`:
+`sudo docker compose stop --timeout 120`. The converge starts the services again.

@@ -210,3 +210,10 @@ installed, a harmless test PDF scored by PDFId with the guest closed again). Sti
   `cape` module's own side (the VM images and routing) are other work.
 * Metrics and kibana; per-service tuning (`min_instances`, classification, safelists); users beyond the first.
 * The footprint's disk is a choice, not upstream's number; size it from the volume of files expected.
+
+## Time to stop
+
+`elasticsearch` has 120 s and `redis` 60 s to stop (`stop_grace_period`); the runtime's own 10 s can kill a service
+that is still writing out. A platform installed before this has containers that are still killed after 10 s, and the
+converge that recreates them (once) stops them with that old value. Before that one converge, on the guest, in
+`assemblyline_dir`: `sudo docker compose stop --timeout 120`. The converge starts the services again.

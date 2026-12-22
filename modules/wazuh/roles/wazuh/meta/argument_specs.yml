@@ -89,6 +89,11 @@ argument_specs:
         type: str
         description: The user that owns the liveness metrics file (mode 0600, read only by it); set it to the user the host exporter runs as.
         default: root
+      wazuh_software_inventory_agents:
+        type: list
+        elements: str
+        description: SIEM agent names whose software and browser extensions a timer writes as textfile metrics; empty is off.
+        default: []
       wazuh_last_run_dir:
         type: path
         description: The shared last-run record directory (role last_run).
@@ -331,6 +336,11 @@ argument_specs:
         type: str
         description: The user that owns the liveness metrics file (mode 0600, read only by it); set it to the user the host exporter runs as.
         default: root
+      wazuh_software_inventory_agents:
+        type: list
+        elements: str
+        description: SIEM agent names whose software and browser extensions a timer writes as textfile metrics; empty is off.
+        default: []
       wazuh_last_run_dir:
         type: path
         description: The shared last-run record directory (role last_run).
@@ -573,6 +583,11 @@ argument_specs:
         type: str
         description: The user that owns the liveness metrics file (mode 0600, read only by it); set it to the user the host exporter runs as.
         default: root
+      wazuh_software_inventory_agents:
+        type: list
+        elements: str
+        description: SIEM agent names whose software and browser extensions a timer writes as textfile metrics; empty is off.
+        default: []
       wazuh_last_run_dir:
         type: path
         description: The shared last-run record directory (role last_run).
@@ -814,6 +829,11 @@ argument_specs:
         type: str
         description: The user that owns the liveness metrics file (mode 0600, read only by it); set it to the user the host exporter runs as.
         default: root
+      wazuh_software_inventory_agents:
+        type: list
+        elements: str
+        description: SIEM agent names whose software and browser extensions a timer writes as textfile metrics; empty is off.
+        default: []
       wazuh_last_run_dir:
         type: path
         description: The shared last-run record directory (role last_run).
@@ -1055,6 +1075,11 @@ argument_specs:
         type: str
         description: The user that owns the liveness metrics file (mode 0600, read only by it); set it to the user the host exporter runs as.
         default: root
+      wazuh_software_inventory_agents:
+        type: list
+        elements: str
+        description: SIEM agent names whose software and browser extensions a timer writes as textfile metrics; empty is off.
+        default: []
       wazuh_last_run_dir:
         type: path
         description: The shared last-run record directory (role last_run).
@@ -1296,6 +1321,11 @@ argument_specs:
         type: str
         description: The user that owns the liveness metrics file (mode 0600, read only by it); set it to the user the host exporter runs as.
         default: root
+      wazuh_software_inventory_agents:
+        type: list
+        elements: str
+        description: SIEM agent names whose software and browser extensions a timer writes as textfile metrics; empty is off.
+        default: []
       wazuh_last_run_dir:
         type: path
         description: The shared last-run record directory (role last_run).
@@ -1541,6 +1571,11 @@ argument_specs:
         type: str
         description: The user that owns the liveness metrics file (mode 0600, read only by it); set it to the user the host exporter runs as.
         default: root
+      wazuh_software_inventory_agents:
+        type: list
+        elements: str
+        description: SIEM agent names whose software and browser extensions a timer writes as textfile metrics; empty is off.
+        default: []
       wazuh_last_run_dir:
         type: path
         description: The shared last-run record directory (role last_run).

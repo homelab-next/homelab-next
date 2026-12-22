@@ -10,6 +10,9 @@
       compose_app_dir: "{{ documents_dir }}"
       compose_app_data_dir: "{{ documents_data_root }}"
       compose_app_export_dir: "{{ documents_data_root }}/export"
+      # the scheduled copy (documents_db_dump, with compose_app_export_timer): the library database through SQLite's online backup
+      compose_app_export_files:
+        - {name: library-db, kind: sqlite, glob: "{{ documents_data_root }}/data/db.sqlite3"}
       compose_app_owner: "{{ documents_owner }}"
       compose_app_group: "{{ documents_group }}"
       compose_app_start: "{{ documents_start }}"
@@ -18,6 +21,9 @@
         services:
           broker:
             image: "{{ documents_broker_repository }}"
+            # the shutdown writes a snapshot of everything in memory; killed at 10 s, what changed since the last
+            # snapshot is gone
+            stop_grace_period: 60s
             tag: "{{ documents_broker_tag }}"
             digest: "{{ documents_broker_digest }}"
             user: "{{ documents_broker_uid | int }}:{{ documents_broker_gid | int }}"
@@ -32,6 +38,8 @@
               start_period: 5s
           app:
             image: "{{ documents_repository }}"
+            # the SQLite database, the search index and a document being consumed are in data/: not killed at 10 s
+            stop_grace_period: 60s
             tag: "{{ documents_tag }}"
             digest: "{{ documents_digest }}"
             user: "{{ documents_app_uid | int }}:{{ documents_app_gid | int }}"

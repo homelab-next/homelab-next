@@ -167,3 +167,10 @@ A pinned image bump, validated and recorded by the `upgrade` hook, exported firs
 converged; the seeder migrates the database for the new app image before the app opens it.
 PostgreSQL moves within its major version only (a major one is a dump and a restore into a new
 cluster). The app moves one minor series at a time, as the product requires.
+
+## Time to stop
+
+`postgres` has 120 s to stop (`stop_grace_period`); the runtime's own 10 s can kill a service that is still writing
+out. A platform installed before this has containers that are still killed after 10 s, and the converge that
+recreates them (once) stops them with that old value. Before that one converge, on the guest, in `openproject_dir`:
+`sudo docker compose stop --timeout 120`. The converge starts the services again.

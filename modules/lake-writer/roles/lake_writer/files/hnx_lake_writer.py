@@ -103,6 +103,7 @@ OWN_TABLES = (
     "agent_audit",
     "compliance_finding",
     "file_activity",
+    "github_audit",
     "http_activity",
     "process_activity",
     "raw_archive",

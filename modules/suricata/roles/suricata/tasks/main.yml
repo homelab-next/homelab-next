@@ -128,11 +128,20 @@
     - name: Enable the rule sources and fetch the rules
       ansible.builtin.include_tasks: rules.yml
 
+    # The enroll role keeps the stock groups in its vars; only EXTERNAL_NET is this module's setting, so the whole mapping is passed
+    # to it with that one value replaced (resolved here: inside the included role, role_path is another role's).
+    - name: The address groups besides HOME_NET, with this sensor's EXTERNAL_NET
+      ansible.builtin.set_fact:
+        suricata_address_groups: >-
+          {{ (lookup('ansible.builtin.file', role_path ~ '/../../../../ansible/roles/suricata_enroll/vars/main.yml')
+              | from_yaml).suricata_enroll_standard_groups | combine({'EXTERNAL_NET': suricata_external_net}) }}
+
     - name: Generate HOME_NET from the enrolled guests (tested with the whole configuration)
       ansible.builtin.include_role:
         name: suricata_enroll
       vars:
         suricata_enroll_guests: "{{ suricata_guests }}"
+        suricata_enroll_standard_groups: "{{ suricata_address_groups }}"
         suricata_enroll_config_dir: "{{ suricata_config_dir }}"
         suricata_enroll_config_file: "{{ suricata_config_file }}"
         suricata_enroll_groups_file: "{{ suricata_groups_file }}"

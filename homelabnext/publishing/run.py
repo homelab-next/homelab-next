@@ -7,13 +7,18 @@
 * ``live``: the gate, then the pushes.  A blocked item is never pushed, and does not stop the others.
 
 Every gate decision is appended to ``gate.jsonl`` in the state directory (rule and file, never the
-matched text); every push to ``published-manifest.jsonl``.  Exit code 0: nothing blocked or failed.
+matched text); every push to ``published-manifest.jsonl``.
+
+Exit code 0: nothing refused or failed.  1: a technical failure (with or without a refusal).  2: the
+configuration cannot be used.  3: the gate refused an item and nothing failed: a decision, not a fault.
+With ``metrics_file`` set the run also leaves counts for the metrics service (:mod:`.metrics`).
 """
 
 from __future__ import annotations
 
 import argparse
 import dataclasses
+import errno
 import json
 import os
 import sys
@@ -25,14 +30,36 @@ from pathlib import Path
 from homelabnext.notify import Message, Notifier, default_sender
 from homelabnext.publishing import config as cf
 from homelabnext.publishing import gate as gt
+from homelabnext.publishing import metrics, r2, snapshots, stage
 from homelabnext.publishing import pages as pg
-from homelabnext.publishing import r2, snapshots, stage
 from homelabnext.publishing.transport import NoNetwork, ReadOnly, Transport, Urllib
 from homelabnext.state import StateStore
 
 PROBLEM = "Publishing: an item was blocked by the gate"
 RECOVERY = "Publishing: the gate passes every item again"
 NOTIFY_KEY = "publishing-gate"
+EXIT_FAILED, EXIT_REFUSED = 1, 3
+# an unreadable item with one of these is our fault (permissions, a full or broken disk), not the
+# item's: it stays refused and is a failure as well.  A link or a missing file is the item's.
+_FAULTS = frozenset(
+    getattr(errno, n)
+    for n in (
+        "EACCES",
+        "EPERM",
+        "EIO",
+        "ENOSPC",
+        "EDQUOT",
+        "EROFS",
+        "ENOMEM",
+        "EMFILE",
+        "ENFILE",
+        "ESTALE",
+    )
+)
+
+
+def _is_fault(exc: BaseException) -> bool:
+    return any(getattr(e, "errno", None) in _FAULTS for e in (exc, exc.__cause__))
 
 
 @dataclass
@@ -41,10 +68,22 @@ class Report:
     blocked: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     done: list[dict] = field(default_factory=list)
+    read_retries: r2.RetryBudget = field(default_factory=r2.RetryBudget)  # one per run
+
+    refused_rules: dict[str, set[str]] = field(default_factory=dict)  # item -> gate rule names
+    notice_failed: bool = False
+    finished: float = 0.0  # the run's clock when it reached its report
+    absent: int = 0  # configured sources whose directory is not there: nothing in them was judged
+
+    def refuse(self, item: str, *rules: str) -> None:
+        self.blocked.append(item)
+        self.refused_rules.setdefault(item, set()).update(rules)
 
     @property
     def code(self) -> int:
-        return 1 if (self.blocked or self.failed) else 0
+        if self.failed:
+            return EXIT_FAILED
+        return EXIT_REFUSED if self.blocked else 0
 
 
 def _append(path: Path, doc: dict) -> None:
@@ -156,7 +195,9 @@ def _gate_source(
             item = gt.snapshot_item(root, kind, snapshots_dir, anchor)
             verdict = gt.evaluate(item, policy)
         except (gt.GateError, OSError) as exc:
-            report.blocked.append(tag(root.name))
+            report.refuse(tag(root.name), "item-unreadable")
+            if _is_fault(exc):
+                report.failed.append(tag(root.name))
             log(
                 {
                     "ts": clock(),
@@ -178,13 +219,15 @@ def _gate_source(
             }
         )
         if not verdict.ok:
-            report.blocked.append(tag(item.id))
+            report.refuse(tag(item.id), *(r.rule for r in verdict.reasons))
             continue
         try:
-            out = _handle(cfg, item, verdict, net, runner, manifest, clock, policy, lane)
+            out = _handle(
+                cfg, item, verdict, net, runner, manifest, clock, policy, lane, report.read_retries
+            )
             report.done.append(out if lane is None else {**out, "lane": lane, "item": tag(item.id)})
         except r2.FeedBlocked as exc:
-            report.blocked.append(tag(item.id))
+            report.refuse(tag(item.id), "feed-blocked")
             log(
                 {
                     "ts": clock(),
@@ -248,6 +291,7 @@ def run(
             live_entries = discover(cfg.live_source.dir)
         except FileNotFoundError:
             live_entries = []
+            report.absent += 1
         except OSError as exc:
             live_entries = None
             report.failed.append("live:unreadable")
@@ -286,6 +330,7 @@ def run(
             )  # absent: nothing handed off yet.  Anything else is reported, never silent
             lane_entries = discover(src.dir)
         except FileNotFoundError:
+            report.absent += 1
             continue
         except OSError as exc:  # no read access yet (the read group), a file in its place, ...
             report.failed.append(f"{src.lane}:unreadable")
@@ -320,8 +365,9 @@ def run(
         )
     # stage mode makes no network call at all, a notification included; and a notification that
     # cannot be sent never takes the run down (the verdicts are already logged and returned)
-    if notifier is not None and cfg.mode != "stage":
-        bad = report.blocked
+    bad = report.blocked
+    # a run that failed somewhere may not have judged everything: it never says "passes again"
+    if notifier is not None and cfg.mode != "stage" and (bad or not report.failed):
         try:
             notifier.report(
                 NOTIFY_KEY,
@@ -335,12 +381,19 @@ def run(
                 ),
             )
         except Exception as exc:
+            report.notice_failed = True
             _append(gate_log, {"ts": clock(), "notify_failed": type(exc).__name__})
-            print(f"publishing: notification not sent ({type(exc).__name__})", file=sys.stderr)
+            # the cause says why (HTTP status, DNS); neither text carries request headers
+            why = exc.__cause__ or exc
+            print(
+                f"publishing: notification not sent ({type(why).__name__}: {str(why)[:200]})",
+                file=sys.stderr,
+            )
+    report.finished = clock()
     return report
 
 
-def _handle(cfg, item, verdict, net, runner, manifest, clock, policy, lane=None) -> dict:
+def _handle(cfg, item, verdict, net, runner, manifest, clock, policy, lane, read_retries) -> dict:
     out: dict = {"item": item.id, "kind": item.kind, "mode": cfg.mode}
     digest = gt.tree_digest(item)
     plan: dict
@@ -403,6 +456,7 @@ def _handle(cfg, item, verdict, net, runner, manifest, clock, policy, lane=None)
                 cf.read_credential(cfg.credentials_dir, cf.CRED_R2_KEY_ID),
                 cf.read_credential(cfg.credentials_dir, cf.CRED_R2_SECRET),
                 net,
+                budget=read_retries,
             )
             p = r2.plan_episode(client, item, cfg.feed, policy, cfg.legacy_exceptions)
             plan = {
@@ -473,15 +527,32 @@ def main(argv: list[str] | None = None) -> int:
     try:
         cfg = cf.load(args.config, args.mode)
         notifier = None
+        notifier_broken = False
         if cfg.mode != "stage":  # stage makes no network call: no notifier is even built
             try:
                 notifier = build_notifier(cfg)
             except Exception as exc:
+                notifier_broken = True
                 print(f"publishing: notifier not built ({type(exc).__name__})", file=sys.stderr)
         rep = run(cfg, notifier=notifier)
+        rep.notice_failed = rep.notice_failed or notifier_broken
     except (cf.ConfigError, gt.GateError, pg.PagesError) as exc:
         print(f"publishing: {exc}", file=sys.stderr)
         return 2
+    # a run by hand in another mode must not speak for the scheduled one
+    if cfg.metrics_file is not None and args.mode is None:
+        try:
+            metrics.write(
+                cfg.metrics_file,
+                cfg.state_dir,
+                now=rep.finished,
+                refused=rep.refused_rules,
+                failed=len(rep.failed),
+                absent=rep.absent,
+                notice_failed=rep.notice_failed,
+            )
+        except OSError as exc:  # the run's result stands; the stale file is what shows this
+            print(f"publishing: metrics not written ({type(exc).__name__})", file=sys.stderr)
     json.dump(
         {"mode": rep.mode, "blocked": rep.blocked, "failed": rep.failed, "done": rep.done},
         sys.stdout,

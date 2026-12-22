@@ -33,6 +33,7 @@
     - {path: "{{ publishing_gate_staging_dir }}", owner: "{{ publishing_gate_user }}", mode: "0750"}
     - {path: "{{ publishing_gate_state_dir }}", owner: "{{ publishing_gate_user }}", mode: "0750"}
     - {path: "{{ publishing_gate_tools_dir }}", owner: "{{ publishing_gate_root_owner }}", mode: "0755"}
+    - {path: "{{ publishing_gate_metrics_dir }}", owner: "{{ publishing_gate_user }}", mode: "0755"}
     - {path: "{{ publishing_gate_export_dir }}", owner: "{{ publishing_gate_user }}", mode: "0750"}
     - {path: "{{ publishing_gate_config_dir }}", owner: "{{ publishing_gate_root_owner }}", mode: "0755"}
     - {path: "{{ publishing_gate_cred_src_dir }}", owner: "{{ publishing_gate_user }}", mode: "0700"}

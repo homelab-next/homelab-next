@@ -3,6 +3,14 @@ argument_specs:
   main:
     short_description: The risk scorer, its settings, its expected list, its credential, its service user and its ten-minute timer.
     options: &opts
+      risk_score_db_dump:
+        type: bool
+        description: "Copy the SQLite database nightly into the export directory (role compose_app export timer)."
+        default: false
+      risk_score_db_dump_calendar:
+        type: str
+        description: "OnCalendar of that copy (up to 15 minutes later)."
+        default: "*-*-* 08:10:00 UTC"
       risk_score_logical_id:
         type: str
         description: The instance's id (the module's selection instance).

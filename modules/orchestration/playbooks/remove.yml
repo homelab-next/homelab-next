@@ -21,6 +21,19 @@
       ansible.builtin.file:
         path: "{{ orchestration_systemd_dir | default('/etc/systemd/system') }}/hnx-{{ orchestration_logical_id }}.service"
         state: absent
+    - name: Stop the nightly database copy (a no-op when it was never on)
+      ansible.builtin.command:
+        argv: ["{{ orchestration_systemctl_cli | default('systemctl') }}", disable, --now, "hnx-export-orchestration.timer"]
+      changed_when: true
+      failed_when: false
+    - name: Delete its units
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ orchestration_systemd_dir | default('/etc/systemd/system') }}/hnx-export-orchestration.timer"
+        - "{{ orchestration_systemd_dir | default('/etc/systemd/system') }}/hnx-export-orchestration.service"
+        - "{{ orchestration_config_dir | default('/etc/hnx/orchestration') }}/db-dump.json"
     - name: Delete the files that hold credentials
       ansible.builtin.file:
         path: "{{ item }}"

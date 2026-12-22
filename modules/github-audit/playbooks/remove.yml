@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: stop and disable the timer, then remove
+# the unit, the credentials and the script, and reload systemd. The data root (the position) is
+# kept; the staged objects and the lake's rows are not touched. The
+# decommission audit (module.yml lifecycle.remove.audit) checks nothing still names the module.
+- name: Remove the GitHub audit log puller
+  hosts: mod_github_audit_server
+  become: true
+  tasks:
+    - name: Stop and disable the timer (a no-op when it is not there)
+      ansible.builtin.systemd_service:
+        name: "hnx-{{ github_audit_logical_id }}.timer"
+        state: stopped
+        enabled: false
+      failed_when: false
+    - name: Remove the units, the credentials, the script and the metrics
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/etc/systemd/system/hnx-{{ github_audit_logical_id }}.service"
+        - "/etc/systemd/system/hnx-{{ github_audit_logical_id }}.timer"
+        - "{{ github_audit_config_dir | default('/etc/hnx/' ~ github_audit_logical_id) }}/credentials"
+        - /usr/local/libexec/homelabnext/hnx-github-audit
+        - /var/lib/homelabnext-textfile/hnx_github_audit.prom
+    - name: Reload systemd
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      changed_when: true

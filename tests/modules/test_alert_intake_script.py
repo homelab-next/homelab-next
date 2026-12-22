@@ -308,3 +308,77 @@ def test_an_event_severity_id_is_used_and_a_bad_one_refused(parts):
     assert intake.handle(event("sid-1", severity_id=5))["severity_id"] == 5
     with pytest.raises(ai.Refused):
         intake.handle(event("sid-2", severity_id=7))
+
+
+class Annotating(FakeCaseStore):
+    def __init__(self):
+        super().__init__()
+        self.seen: list[tuple[str, dict]] = []
+        self.pages_at: list[int] = []
+        self.pages = None
+        self.fail = 0
+
+    def annotate(self, alert_id, details):
+        self.pages_at.append(len(self.pages.sent))
+        if self.fail:
+            self.fail -= 1
+            raise RuntimeError("no")
+        self.seen.append((alert_id, dict(details)))
+
+
+def annotating(tmp_path):
+    store, pages = Annotating(), Pages()
+    store.pages = pages
+    state = ai.State(str(tmp_path / "s.json"))
+    return ai.Intake(store, pages, state, allowed_source=SIEM), store, pages
+
+
+def test_the_case_store_gets_neutral_details_after_the_page(tmp_path):
+    intake, store, _ = annotating(tmp_path)
+    intake.handle(
+        event(
+            observed_at="2026-01-01T01:30:00+01:00",
+            origin={"rule": "40101", "level": 12, "account": "svc-a"},
+            entities=[
+                {"kind": "host", "value": "app-01"},
+                {"kind": "user", "value": "root"},
+                {"kind": "process", "value": "C:\\Program Files\\x\\tool.exe"},
+            ],
+        )
+    )
+    assert store.pages_at == [1]
+    assert store.seen[0][1] == {
+        "time": "2026-01-01T00:30:00Z",
+        "detection": "det:auth-failure-burst",
+        "reference": "siem:2026-01-01:ALT-evt-1",
+        "rule": "40101",
+        "level": "12",
+        "host": "app-01",
+        "user": "svc-a",
+        "process": "tool.exe",
+    }
+
+
+def test_details_that_fail_never_hold_the_event(tmp_path, caplog):
+    intake, store, pages = annotating(tmp_path)
+    store.fail = 1
+    out = intake.handle(event())
+    assert out["paged"] is True and len(pages.sent) == 1 and store.seen == []
+    assert "has no details" in caplog.text
+
+
+def test_a_canary_is_not_annotated(tmp_path):
+    intake, store, _ = annotating(tmp_path)
+    intake.handle(event(detection="det:canary-x"))
+    assert store.seen == []
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [[], {"command": "x"}, {"rule": "a b"}, {"level": "12"}, {"level": 99}, {"account": ""}],
+)
+def test_a_malformed_origin_is_refused(tmp_path, origin):
+    intake, _, _ = annotating(tmp_path)
+    with pytest.raises(ai.Refused) as exc:
+        intake.handle(event(origin=origin))
+    assert exc.value.status == 400

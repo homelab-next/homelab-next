@@ -559,3 +559,36 @@ def test_health_fails_on_a_stale_alert_stream_and_the_timer_is_wired_to_the_text
     assert P + "textfile_dir" in unit and "alerts/alerts.json" in unit
     d = defaults()
     assert d[P + "alerts_max_age_seconds"] >= 120 and d[P + "textfile_dir"].startswith("/")
+
+
+def test_the_fingerprint_is_recorded_only_after_the_accounts_are_applied():
+    """A run that stops between the two must remake and apply the accounts next time."""
+    assert "Record the fingerprint" not in _task_names("tasks", "config.yml")
+    names = _task_names("tasks", "main.yml")
+    assert (
+        names.index("Recreate the services whose mounted configuration changed")
+        < names.index("Apply a changed account password to an initialised indexer")
+        < names.index("Record the fingerprint")
+    )
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize("rewritten", [True, False])
+def test_a_rewritten_accounts_file_takes_a_new_indexer_container(tmp_path, rewritten):
+    """The indexer mounts that one file: without a new container it keeps reading the old one."""
+    pick = next(
+        t for t in yaml.safe_load(role_text("tasks", "config.yml"))
+        if t.get("name") == "Name the services whose mounted configuration changed"
+    )  # fmt: skip
+    same = {"changed": False}
+    play = [{
+        "hosts": "localhost", "connection": "local", "gather_facts": False,
+        "vars": {P + "users_written": {"changed": rewritten}, P + "cfg_files": {"results": []},
+                 P + "authd_file": same, P + "enrollment_san_file": same},
+        "tasks": [pick, {"ansible.builtin.debug": {"msg": "got={{ " + P + "restart_services | join(',') }};"}}],
+    }]  # fmt: skip
+    (tmp_path / "p.yml").write_text(yaml.safe_dump(play))
+    r = subprocess.run(["ansible-playbook", "-i", "localhost,", str(tmp_path / "p.yml")],
+                       capture_output=True, text=True, cwd=tmp_path)  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert ("got=indexer;" if rewritten else "got=;") in r.stdout

@@ -53,6 +53,15 @@
     group: "{{ vector_group }}"
     mode: "0640"
 
+- name: The names of the addresses rows carry (the sidecar reads them once, at start)
+  ansible.builtin.template:
+    src: endpoints.json.j2
+    dest: "{{ vector_data_root }}/tables/endpoints.json"
+    owner: "{{ vector_owner }}"
+    group: "{{ vector_group }}"
+    mode: "0640"
+  register: vector_endpoint_names_written
+
 - name: The listener certificate and key (the key is never rendered into the compose project)
   ansible.builtin.copy:
     content: "{{ lookup('hnx_secret', item.ref) }}\n"

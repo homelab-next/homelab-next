@@ -153,6 +153,10 @@ def test_main_renders_both_containers_with_the_secrets_only_in_the_env_files(tmp
     assert env["KC_HOSTNAME_ADMIN"] == f"https://{SERVER_NAME}:8443"
     assert env["KC_PROXY_TRUSTED_ADDRESSES"] == EDGE
     assert env["KC_BOOTSTRAP_ADMIN_USERNAME"] == ADMIN[0]
+    # sign-ins, successes included, reach the host journal; the database stays on the file driver
+    assert env["KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__SUCCESS_LEVEL"] == "info"
+    assert kc["logging"] == {"driver": "journald", "options": {"tag": "keycloak-keycloak"}}
+    assert db["logging"]["driver"] == "json-file"
     text = (tmp_path / "app" / "docker-compose.yml").read_text()
     assert ADMIN[1] not in text and DB_PASSWORD not in text
     kc_env = (tmp_path / "app" / "secrets" / "keycloak.env").read_text()
@@ -167,6 +171,17 @@ def test_main_renders_both_containers_with_the_secrets_only_in_the_env_files(tmp
     assert key.read_text().strip() == Path(pki["key"]).read_text().strip()
     again = run_role(tmp_path, ROLE, "main", v, env=secrets_env(pki))
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+
+
+def test_the_event_log_can_be_turned_off(tmp_path, pki):
+    v = kc_vars(tmp_path, keycloak_event_log=False)
+    r = run_role(tmp_path, ROLE, "main", v, env=secrets_env(pki))
+    assert r.returncode == 0, r.stdout + r.stderr
+    kc = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())["services"][
+        "keycloak"
+    ]
+    assert kc["logging"]["driver"] == "json-file"
+    assert not [x for x in kc["environment"] if x.startswith("KC_SPI")]
 
 
 def _mutated(tmp_path: Path, mutate) -> str:

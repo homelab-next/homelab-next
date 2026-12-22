@@ -1,6 +1,6 @@
 ---
-summary: "The retro job: what a retro sighting is, its tables, bounds, self-test, run summary and commands, and the retro-hunt module that runs it daily."
-summary_of: outline:sha256:cb3dbd1c035025ec
+summary: "The retro job: sightings, tables, bounds, self-test, commands, the derived feeds (inbound pairs, rare domains) and the retro-hunt module."
+summary_of: outline:sha256:c29a303302805e7f
 ---
 # The retro job
 
@@ -15,6 +15,13 @@ A **retro sighting** says: *this indicator appears in events that are older than
 of it.* It is a thing to look at, never a finding. It is labelled `found_how = retro` and
 `caught_at_the_time = false` (the job can write no other value), TLP red, and it never raises an
 alert, opens a case or tells anyone. A person reads the rows and decides.
+
+A URL is compared without its scheme. An `http_activity` row whose `url` is only a path is compared
+as `host_name` and path together, so an `http` and an `https` indicator for the same address both
+match it. The indicator is compared in the form a request shows: scheme and host in lower case, `/` for
+an empty path, no fragment. A port in the indicator does not match a `host_name` that was stored
+without one, and a path-only row that carries no `host_name` (the IDS sensor's HTTP records, as the
+log pipeline maps them today) cannot match any URL.
 
 It does not say the value was bad at the time, that anything happened, or that nothing else did.
 Subdomains, addresses inside DNS answers, MD5 and SHA-1 are not matched.
@@ -47,12 +54,37 @@ adds optional columns only. The DDL is pinned by golden files in `tests/retro/go
   `entities` is the count (at least that many when it was counted per span), and this is the only
   row for that indicator, table and column.
 
+## The derived feeds: inbound pairs and rare domains
+
+`hnx retro baseline` keeps two views of the lake's own history, in the same namespace. They alert
+nobody; a row is a thing to look at. Off unless `retro_hunt_baseline_enabled` is set.
+
+* `ingress_pair`: every (inside address, port, protocol) reached from outside the site's networks
+  in the last `history_days`, with first seen, last seen and days seen. `ingress_new`: the pairs
+  first seen on a day. Refused or unanswered connections are not counted. Nothing is new until the
+  lake holds `learning_days` of network history.
+* `rare_domain`: registrable domains asked for by at most `max_hosts` sources on a day and by none
+  in the `history_days` before, with the newly-registered list's date and band (`cti.nrd`). The
+  newly registered come first; `max_rows_per_day` bounds the list and the summary says how many
+  there were.
+
+Before switching it on, run `hnx retro baseline sql --config FILE` and run the two statements it
+prints as any lake reader: they return counts per day only. If the new pairs are more than a few a
+day, it is not ready. The login also needs `SELECT` on `cti.nrd`.
+
+The settings file takes a `baseline` section: `inside` (required: IPv4 /8, /16 or /24 networks),
+`learning_days` 14, `history_days` 30, `max_hosts` 2, `max_rows_per_day` 500, `max_rows` 50000,
+`keep_days` 365, `catch_up_days` 3.
+
 ## Never searched
 
 Every value is stored. These are stored with `status = never_searched` and a fixed reason, and are
 never part of a statement: loopback, link-local, multicast, unspecified, "private or documentation
 address", reserved, "on the ignore list", an unstored hash type, a value that is not a domain,
-address, SHA-256 or URL, and "type says X, value reads as Y". The platform's warning lists are **not
+address, SHA-256 or URL, "type says X, value reads as Y", and "a big public resolver" (a short list
+in the code of the addresses and names half the Internet asks; a URL on one of them is still
+searched). Content delivery networks are not listed: add their addresses or names to the ignore
+settings if they make noise; until then one value costs at most one noisy row per table and column. The platform's warning lists are **not
 read yet** (nothing in this repository records how it flags a value): the summary says
 `"warning_lists": "not read yet"` and no value is stored for that reason.
 
@@ -83,7 +115,10 @@ otherwise the settings are refused with the two numbers.
 2. **Self-test** (below). A failure stops the run: exit 3, the platform is not read, nothing moves.
 3. **Intake**, per platform type (`domain`, `hostname`, `ip-src`, `ip-dst`, `sha256`, `url`). A first
    install keeps the highest id as the watermark and takes nothing. Later runs take ids above the
-   watermark, newest first. The watermark moves only when the walk reached the old one.
+   watermark, newest first (asked with the search's `order` parameter; a reply in another order
+   fails the run). The watermark moves only when the walk reached the old one.
+   Watermarks stored before the search was ordered are replaced once by the current highest ids, with
+   a log line; what lies between is left to a person's sweep.
 4. **Sweep**, oldest batch first: per event table and span one joined summary statement, then the
    per-entity detail for values on few entities. Work over a bound waits and is counted.
 5. Write the summary: standard output and `state_dir/last-run.json`.

@@ -16,6 +16,9 @@
   'staging_keep': publishing_gate_staging_keep | int,
   'staging_min_age_s': publishing_gate_staging_min_age_s | int,
 } %}
+{% if publishing_gate_textfile_dir != '' %}
+{% set _ = cfg.update({'metrics_file': publishing_gate_metrics_file}) %}
+{% endif %}
 {% if publishing_gate_lane_sources %}
 {% set _ = cfg.update({'lane_sources': publishing_gate_lane_sources | list}) %}
 {% endif %}

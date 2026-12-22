@@ -356,8 +356,11 @@ orchestration_agent_probe_script: |
   sys.exit(0 if conn.getresponse().status == 200 else 3)
 # The MCP probe (tasks/agent_mcp_probe.yml): standard library only; argv is one JSON list of
 # {id, url, name?, arguments?}. Per server: initialize, then one tools/call (the configured one, or the
-# first tool with no required argument). An error answer (a JSON-RPC error or result.isError) or no
-# answer fails it, naming the server.
+# first tool marked read-only that has no required argument). The unit is a run's own user, so a
+# call here has a run's rights: only reads are picked. `hnx repo mcp` has no such tool and is asked to
+# list everything it grants; `hnx vault mcp` has none unless the lane reads proposals, and no argument is
+# in every caller's scope, so its tools/list (which only a listed caller gets) is the whole check.
+# An error answer (a JSON-RPC error or result.isError) or no answer fails it, naming the server.
 orchestration_agent_probe_mcp_script: |
   import http.client, json, sys, urllib.parse
   def post(url, body, sid):
@@ -394,10 +397,19 @@ orchestration_agent_probe_mcp_script: |
           name, args = s.get("name"), s.get("arguments") or {}
           if not name:
               sid, res = rpc(s["url"], sid, 2, "tools/list", {})
-              free = [t["name"] for t in res.get("tools", []) if not (t.get("inputSchema") or {}).get("required")]
-              if not free:
-                  raise RuntimeError("no tool without a required argument: set orchestration_agent_probe_mcp_calls")
-              name = free[0]
+              tools = res.get("tools", [])
+              free = [t["name"] for t in tools if not (t.get("inputSchema") or {}).get("required")
+                      and (t.get("annotations") or {}).get("readOnlyHint") is True]
+              names = [t["name"] for t in tools]
+              if free:
+                  name = free[0]
+              elif "list_repo_files" in names:
+                  name, args = "list_repo_files", {"prefix": ""}
+              elif "list_vault_files" in names:
+                  print("%s: tools/list ok (no tool can be called without knowing this caller's scope)" % s["id"])
+                  continue
+              else:
+                  raise RuntimeError("no read tool without a required argument: set orchestration_agent_probe_mcp_calls")
           sid, res = rpc(s["url"], sid, 3, "tools/call", {"name": name, "arguments": args})
           if res.get("isError"):
               raise RuntimeError("tools/call %s answered isError: %s" % (name, json.dumps(res.get("content"))[:200]))

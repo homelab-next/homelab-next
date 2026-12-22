@@ -560,3 +560,65 @@ def test_a_real_run_is_not_guarded_and_the_guard_follows_the_repository_in_check
     for hook in ("install", "service"):
         tasks = yaml.safe_load((ANSIBLE / "roles" / ROLE / "tasks" / f"{hook}.yml").read_text())
         assert [t for t in tasks if "docker_engine_would_install" in str(t.get("when", ""))], hook
+
+
+# ---------------------------------------------------------------- time to stop at a guest shutdown
+def stop_vars(tmp, **kw):
+    return base(
+        docker_engine_systemd_dir=str(tmp / "systemd"),
+        docker_engine_state_dir=str(tmp / "state"),
+        docker_engine_systemctl_cli=logging_fake(tmp, "systemctl"),
+        **kw,
+    )
+
+
+def _stop_first(tmp):
+    v = stop_vars(tmp)
+    return {"role": ROLE, "tasks_from": "stop_timeout", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_stop_first)
+def test_the_engine_and_container_scopes_get_the_stop_timeout_without_a_restart(first):
+    r, tmp = first
+    v = first.setup["v"]
+    assert r.returncode == 0, r.stdout + r.stderr
+    for d, section in (("docker.service.d", "Service"), ("docker-.scope.d", "Scope")):
+        text = (tmp / "systemd" / d / "50-homelabnext-stop.conf").read_text()
+        assert f"[{section}]\nTimeoutStopSec=150\n" in text
+    assert calls(tmp) == ["systemctl daemon-reload"]
+    assert not (tmp / "state" / "reload-pending").exists()
+    again = run_role(tmp, ROLE, "stop_timeout", v)
+    assert again.returncode == 0 and CHANGED_0.search(again.stdout), again.stdout
+    assert calls(tmp) == ["systemctl daemon-reload"]
+
+
+@first_run(
+    lambda tmp: {
+        "role": ROLE,
+        "tasks_from": "stop_timeout",
+        "extra_vars": stop_vars(tmp),
+        "check": True,
+    }
+)
+def test_a_dry_run_writes_no_drop_in(first):
+    r, tmp = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not list((tmp / "systemd").rglob("*.conf")) and calls(tmp) == []
+
+
+@pytest.mark.parametrize("bad", [89, 3601, "150s", "infinity"])
+@first_run(
+    lambda tmp, bad: {
+        "role": ROLE,
+        "tasks_from": "validate",
+        "extra_vars": base(docker_engine_stop_timeout_s=bad),
+    }
+)
+def test_a_stop_timeout_outside_90_to_3600_seconds_is_refused(first, bad):
+    r, _ = first
+    assert r.returncode != 0, bad
+
+
+def test_the_main_entry_sets_the_stop_timeout():
+    tasks = _main_and_install_tasks()
+    assert "stop_timeout.yml" in [t.get("ansible.builtin.include_tasks") for t in tasks]

@@ -15,6 +15,7 @@ the queue, and the state is saved after every page.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -24,7 +25,7 @@ from .indicators import Ignore, normalise
 from .intel import PAGE_SIZE, Attribute
 from .model import IndicatorRow, Skipped, digest
 
-__all__ = ["KIND_OF_TYPE", "IntakeResult", "Intel", "intake"]
+__all__ = ["KIND_OF_TYPE", "MARKS", "IntakeResult", "Intel", "intake"]
 
 #: the platform types that are read, and the kind each one is stored as; composite types are left out
 KIND_OF_TYPE = {
@@ -35,6 +36,9 @@ KIND_OF_TYPE = {
     "sha256": "sha256",
     "url": "url",
 }
+#: how the stored watermarks were established.  Unmarked ones were read before the search was asked
+#: with ``order``: the platform answered oldest first, so they are not the highest ids
+MARKS = 2
 SEARCH = "search"
 NEVER = "never_searched"
 _MAX_SHOWN = 200
@@ -118,6 +122,18 @@ def intake(
     res = IntakeResult()
     day = _day(now)
     seen: set[tuple[str, str]] = set()
+    if doc.get("marks") != MARKS:
+        tops = {t: intel.highest_id(t) for t in doc["types"]}  # all of them, or nothing changes
+        for t, top in tops.items():
+            print(
+                f"retro: {t}: watermark {doc['types'][t]['watermark_id']} is from before the search "
+                f"was ordered; replaced once by the highest id {top}",
+                file=sys.stderr,
+            )
+            doc["types"][t] = {"watermark_id": top, "in_progress": None}
+            res.started_at_id[t] = top
+        doc["marks"] = MARKS
+        save()
     for t in types:
         entry = doc["types"].get(t)
         if entry is None:  # first install: the highest id is the watermark; take nothing

@@ -1,61 +1,76 @@
 # SPDX-License-Identifier: Apache-2.0
 # The aggregator's configuration, validated by Vector itself (the pinned image, no network, no
 # healthchecks) before it replaces the one in use: a refused file never reaches the running
-# aggregator.
+# aggregator.  --check writes no candidate, so there is nothing to validate or copy: it renders the
+# same template against the live file instead, to show what would change.
 - name: Resolve the object store's address
   ansible.builtin.include_tasks: endpoint.yml
 
-- name: Render the candidate configuration
+- name: Show how the configuration would change (check mode writes nothing and validates nothing)
   ansible.builtin.template:
     src: vector.yaml.j2
-    dest: "{{ vector_data_root }}/config/vector.yaml.candidate"
-    owner: "{{ vector_owner }}"
-    group: "{{ vector_group }}"
-    mode: "0640"
-  changed_when: false
-
-- name: Vector validates the candidate (the pinned image; the secrets are dummies here)
-  ansible.builtin.command:
-    argv:
-      - docker
-      - run
-      - --rm
-      - --network=none
-      - --cap-drop=ALL
-      - --user
-      - "{{ vector_uid | int }}:{{ vector_gid | int }}"
-      - --env
-      - VECTOR_S3_ACCESS_KEY
-      - --env
-      - VECTOR_S3_SECRET_KEY
-      - --volume
-      - "{{ vector_data_root }}/config/vector.yaml.candidate:/etc/vector/vector.yaml:ro"
-      - --volume
-      - "{{ vector_data_root }}/tls:{{ vector_container_tls_dir }}:ro"
-      - --entrypoint
-      - vector
-      - "{{ vector_image }}"
-      - validate
-      - --no-environment
-      - /etc/vector/vector.yaml
-  environment:
-    VECTOR_S3_ACCESS_KEY: placeholder
-    VECTOR_S3_SECRET_KEY: placeholder
-  changed_when: false
-  when: vector_validate_with_docker | bool
-
-- name: Put the validated configuration in use
-  ansible.builtin.copy:
-    src: "{{ vector_data_root }}/config/vector.yaml.candidate"
     dest: "{{ vector_data_root }}/config/vector.yaml"
-    remote_src: true
     owner: "{{ vector_owner }}"
     group: "{{ vector_group }}"
     mode: "0640"
-  register: vector_config_written
+  when: ansible_check_mode
 
-- name: Remove the candidate
-  ansible.builtin.file:
-    path: "{{ vector_data_root }}/config/vector.yaml.candidate"
-    state: absent
-  changed_when: false
+# the restart in main.yml reads vector_config_written: under --check this block leaves it unchanged,
+# and the restart is a command, which --check skips anyway
+- name: Render the candidate, validate it, then put it in use
+  when: not ansible_check_mode
+  block:
+    - name: Render the candidate configuration
+      ansible.builtin.template:
+        src: vector.yaml.j2
+        dest: "{{ vector_data_root }}/config/vector.yaml.candidate"
+        owner: "{{ vector_owner }}"
+        group: "{{ vector_group }}"
+        mode: "0640"
+      changed_when: false
+
+    - name: Vector validates the candidate (the pinned image; the secrets are dummies here)
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --network=none
+          - --cap-drop=ALL
+          - --user
+          - "{{ vector_uid | int }}:{{ vector_gid | int }}"
+          - --env
+          - VECTOR_S3_ACCESS_KEY
+          - --env
+          - VECTOR_S3_SECRET_KEY
+          - --volume
+          - "{{ vector_data_root }}/config/vector.yaml.candidate:/etc/vector/vector.yaml:ro"
+          - --volume
+          - "{{ vector_data_root }}/tls:{{ vector_container_tls_dir }}:ro"
+          - --entrypoint
+          - vector
+          - "{{ vector_image }}"
+          - validate
+          - --no-environment
+          - /etc/vector/vector.yaml
+      environment:
+        VECTOR_S3_ACCESS_KEY: placeholder
+        VECTOR_S3_SECRET_KEY: placeholder
+      changed_when: false
+      when: vector_validate_with_docker | bool
+
+    - name: Put the validated configuration in use
+      ansible.builtin.copy:
+        src: "{{ vector_data_root }}/config/vector.yaml.candidate"
+        dest: "{{ vector_data_root }}/config/vector.yaml"
+        remote_src: true
+        owner: "{{ vector_owner }}"
+        group: "{{ vector_group }}"
+        mode: "0640"
+      register: vector_config_written
+
+    - name: Remove the candidate
+      ansible.builtin.file:
+        path: "{{ vector_data_root }}/config/vector.yaml.candidate"
+        state: absent
+      changed_when: false

@@ -55,7 +55,14 @@ baseline control binds it. It implements role interface v1
    leaves a restart owed (`<docker_engine_state_dir>/restart-pending`), and only a successful
    restart clears it. A failed restart, or `docker_engine_restart: false`, leaves the restart owed,
    and the next run retries it.
-6. **Enables and starts** the `docker` unit.
+6. **Gives containers time to stop** at a guest shutdown (`tasks/stop_timeout.yml`): systemd kills
+   the engine and each container's scope after 90 s by default, whatever `stop_grace_period` the
+   container has. Two drop-ins (`docker.service.d` and `docker-.scope.d`,
+   `50-homelabnext-stop.conf`) raise that to `docker_engine_stop_timeout_s` (150). A
+   `daemon-reload` applies them: the engine is not restarted and no container is touched. A grace
+   period longer than this setting is still cut short at a shutdown, and so is one longer than the
+   time the hypervisor gives the guest (Proxmox: 180 s unless the VM says otherwise).
+7. **Enables and starts** the `docker` unit.
 
 A second run reports `changed=0`. This was proven on Debian 13 (trixie) against the vendor
 repository: the first run made 10 changes, the second made 0, and readiness and health passed.

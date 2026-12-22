@@ -4,7 +4,8 @@ network connection.
 
 It reads attributes and nothing else: one search path, no method that adds, edits or reports a
 sighting back.  The request is the lean body the ingest uses (every join and extra fetch off, only
-type, value and id wanted), one type per call, newest id first.  The key comes from an owner-only
+type, value and id wanted), one type per call, newest id first (asked with ``order``; restSearch
+ignores ``sort`` and ``direction``, so each page's order is checked).  The key comes from an owner-only
 file and never appears in an error text; the platform is reached over verified https, no redirect
 followed, no proxy.
 
@@ -15,6 +16,7 @@ recorded anywhere in this repository), so :meth:`IntelReader.page` always return
 
 from __future__ import annotations
 
+import itertools
 import json
 import urllib.error
 import urllib.request
@@ -56,6 +58,10 @@ class Attribute(NamedTuple):
     warning: str | None  # the warning list that flags it; always None until that is read
 
 
+#: a search over a whole type takes 50 to 200 s on a large platform
+SEARCH_TIMEOUT_S = 900
+
+
 class IntelReader:
     def __init__(
         self,
@@ -64,7 +70,7 @@ class IntelReader:
         ca_file: str,
         *,
         opener: Callable[..., Any] | None = None,
-        timeout_s: float = 120,
+        timeout_s: float = SEARCH_TIMEOUT_S,
         max_bytes: int = 64 * 1024 * 1024,
     ):
         parts = urlsplit(url)
@@ -84,8 +90,7 @@ class IntelReader:
             "type": type_,
             "limit": limit,
             "page": page,
-            "sort": "id",
-            "direction": "desc",
+            "order": "Attribute.id desc",
         }
         req = urllib.request.Request(
             self._url,
@@ -112,9 +117,14 @@ class IntelReader:
         return rows
 
     def highest_id(self, type_: str) -> int:
-        """The highest attribute id of the type (0 when it has none): one call, one row."""
-        rows = self._search(type_, page=1, limit=1)
-        return max((int(r["id"]) for r in rows), default=0) if rows else 0
+        """The highest attribute id of the type (0 when it has none): one call.  Two rows are asked
+        for, so that a platform answering oldest first shows itself and is refused."""
+        try:
+            ids = [int(r["id"]) for r in self._search(type_, page=1, limit=2)]
+        except (KeyError, TypeError, ValueError):
+            raise IntelError("an attribute in the reply lacks an id") from None
+        _newest_first(type_, 1, ids)
+        return ids[0] if ids else 0
 
     def page(self, type_: str, page: int) -> list[Attribute]:
         out = []
@@ -123,4 +133,14 @@ class IntelReader:
                 out.append(Attribute(int(r["id"]), str(r["type"]), str(r["value"]), None))
             except (KeyError, TypeError, ValueError):
                 raise IntelError("an attribute in the reply lacks an id, type or value") from None
+        _newest_first(type_, page, [a.id for a in out])
         return out
+
+
+def _newest_first(type_: str, page: int, ids: list[int]) -> None:
+    for before, after in itertools.pairwise(ids):
+        if before <= after:
+            raise IntelError(
+                f"{type_}: asked for Attribute.id desc, but page {page} has id {before} "
+                f"followed by id {after}"
+            )

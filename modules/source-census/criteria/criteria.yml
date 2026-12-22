@@ -10,7 +10,7 @@ criteria:
     statement: Every source in the raw-archive table arrived within a multiple of its own cadence, learned from the last 8 days; a source still learning passes with a warning, and a flagged source fails unless an unexpired acknowledgement covers it.
     evidence: auto
     observable: /opt/hnx/bin/hnx lake source-census --config /etc/hnx-modules/source-census/census.yml --criterion sources-flowing --no-notify
-    expected: exit 0; the evidence names every source still learning
+    expected: exit 0; the evidence counts the sources still learning
     timeout: 300
     remediation: >-
       Find out why the named source went quiet: the producer, its agent, the pipeline stage that

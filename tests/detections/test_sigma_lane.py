@@ -8,12 +8,15 @@
 * A raw-line field compiles to one ``<regex type="pcre2">`` whose pattern matches the raw line.
 * ``hnx_source: awaiting-source``: tested and compiled, never in the bundle, never coverage.
 * ``compile --out`` writes the bundle; ``map --base`` starts a new map's numbers.
+* Windows event fields: a backslash and a quote also match the form the decoder stores, in every
+  modifier and in exclusions; fixtures of a Windows rule run in that form too.
 * Engine fixtures: raw lines through the engine's tester, the expected rule from the det map; a
   deployed rule with none fails; a fixture naming its own rule number is refused.
 """
 
 from __future__ import annotations
 
+import importlib
 import json
 import re
 import shutil
@@ -35,7 +38,12 @@ from homelabnext.detections.adapters import (
 )
 from homelabnext.detections.cli import main
 from homelabnext.detections.coverage import report_for
-from homelabnext.detections.runner import compiled_backends, run_all, run_compiled
+from homelabnext.detections.runner import (
+    compiled_backends,
+    run_all,
+    run_compiled,
+    stored_form,
+)
 from homelabnext.detections.sigma import load_rule, load_rules
 
 DET = Path(__file__).resolve().parents[2] / "detections"
@@ -356,3 +364,177 @@ def test_run_engine_needs_the_manager_and_its_credential(tree, monkeypatch, caps
     monkeypatch.delenv("HNX_MANAGER_API_PASSWORD", raising=False)
     assert main(["--root", str(tree), "run", "--engine"]) == 2
     assert "needs --manager-url" in capsys.readouterr().err
+
+
+# ------------------------------------------- Windows fields as the engine stores them
+# the engine's Windows decoder stores every backslash of a win.eventdata value twice and a double
+# quote as backslash-quote
+WIN = {
+    "name": "windows-process-creation",
+    "match": {"product": "windows", "category": "process_creation"},
+    "parent": {"if_group": "sysmon_event1"},
+    "fields": {"Image": "win.eventdata.image", "CommandLine": "win.eventdata.commandLine"},
+}
+WIN_LOGSOURCE = "{product: windows, category: process_creation}"
+
+
+def win_patterns(tmp_path: Path, detection: str, condition: str = "sel") -> list:
+    p = rule_file(tmp_path, "r", WIN_LOGSOURCE, f"{detection}  condition: {condition}\n")
+    return ET.fromstring(BE.compile(load_rule(p), target(WIN)).content).findall("field")
+
+
+@pytest.mark.parametrize(
+    "key,value,hit,miss",
+    [
+        ("contains", r"'Vendor\App'", r"C:\x\Vendor\App\y", r"C:\x\VendorApp"),
+        ("startswith", r"'C:\Program Files\'", r"C:\Program Files\a.exe", r"C:\Program Filesa"),
+        ("endswith", r"'\tool\a.exe'", r"C:\tool\a.exe", r"C:\toola.exe"),
+        ("", r"'C:\tool\a.exe'", r"C:\tool\a.exe", r"C:\tool\a.exe.bak"),
+        ("", r"'C:\*\a?.exe'", r"C:\tool\ab.exe", r"C:tool\ab.exe"),
+        ("contains", r"['\nowhere\x', 'hklm\sam']", r"save hklm\sam c", r"save hklmsam c"),
+        ("contains|all", r"['a\b', 'c\d']", r"a\b c\d", r"a\b cd"),
+        ("contains", "'.js\"'", 'run "a.js" now', "run a.json now"),
+        ("contains", r"""'"C:\x"'""", r'"C:\x" /q', r"C:\x /q"),
+        ("re", r"'Temp\\[a-z]+\\'", r"C:\Temp\ab\c", r"C:\Tempab\c"),
+        ("re", r"'Temp\\+x'", r"C:\Temp\x", r"C:\Tempx"),
+        ("re", r"'Temp[\\/]x'", r"C:\Temp\x", r"C:\Temp-x"),
+        ("re", r"'Temp[\\/]+x'", r"C:/Temp//x", r"C:\Temp-x"),
+        ("re", r"'a[^\\]+\.js\b'", r"C:\a b.js", r"C:\a\b.py"),
+        ("re", '\'-c "[^"]+"\'', 'sh -c "dir"', "sh -c dir"),
+        ("re", r"'[\s]-x'", "a -x", r"a\-x"),
+    ],
+)
+def test_a_windows_field_matches_the_stored_and_the_written_form(tmp_path, key, value, hit, miss):
+    mod = f"|{key}" if key else ""
+    fields = win_patterns(tmp_path, f"  sel:\n    CommandLine{mod}: {value}\n")
+    assert all(f.get("name") == "win.eventdata.commandLine" for f in fields)
+    for form in (str, stored_form):
+        assert all(re.search(f.text, form(hit)) for f in fields), form(hit)
+        assert not all(re.search(f.text, form(miss)) for f in fields), form(miss)
+
+
+@pytest.mark.parametrize(
+    "key,value,hit,miss",
+    [
+        ("contains", r"'\\server\share'", r"copy \\server\share\f", r"copy \server\share"),
+        ("contains", r"'\\'", r"\\server\x", r"C:\Windows\a.exe"),
+        ("startswith", r"'\\'", r"\\server\x", r"\Device\x"),
+        ("re", r"'\\\\srv1'", r"net use \\srv1", r"C:\srv1\a"),
+        ("re", r"'\\\\+srv'", r"\\srv", r"srv"),
+        ("re", r"'[\\/]{2}'", r"\\srv", r"C:\a"),
+    ],
+)
+def test_a_run_of_backslashes_does_not_match_a_single_stored_one(tmp_path, key, value, hit, miss):
+    (f,) = win_patterns(tmp_path, f"  sel:\n    CommandLine|{key}: {value}\n")
+    assert re.search(f.text, stored_form(hit))
+    assert not re.search(f.text, stored_form(miss))
+
+
+@pytest.mark.parametrize("value", [r"'Temp[\\/]+x'", r"'Temp\\+x'", r"'Temp(?:\\|a)+x'"])
+def test_a_quantified_backslash_does_not_backtrack_exponentially(tmp_path, value):
+    (f,) = win_patterns(tmp_path, f"  sel:\n    CommandLine|re: {value}\n")
+    # without atomic groups this search takes longer than the whole suite is allowed
+    assert not re.search(f.text, "Temp" + "\\" * 200 + "y")
+    assert re.search(f.text, stored_form("Temp\\x"))
+
+
+def test_a_windows_exclusion_holds_on_the_stored_form(tmp_path):
+    fields = win_patterns(
+        tmp_path,
+        "  sel:\n    CommandLine|contains: add\n"
+        "  f:\n    Image|startswith: ['C:\\Program Files\\', 'C:\\Program Files (x86)\\']\n",
+        "sel and not f",
+    )
+    (excl,) = [f for f in fields if f.get("negate") == "yes"]
+    for image in (r"C:\Program Files\v\a.exe", r"C:\Program Files (x86)\v\a.exe"):
+        assert re.search(excl.text, image) and re.search(excl.text, stored_form(image))
+    assert not re.search(excl.text, stored_form(r"D:\work\u\a.exe"))
+
+
+def test_only_windows_event_fields_are_rewritten(tmp_path):
+    lin = rule_file(tmp_path, "r", "{product: sensor, service: http}",
+                    "  sel:\n    c-uri|contains: 'a\\b\"c'\n  other:\n    cs-host|re: 'x\\\\y[\\\\/]'\n"
+                    "  condition: sel and other\n")  # fmt: skip
+    bind = {**HTTP, "fields": {"c-uri": "uri", "cs-host": "host"}}
+    rule = ET.fromstring(BE.compile(load_rule(lin), target(bind)).content)
+    assert [f.text for f in rule.findall("field")] == ['(?i:a\\\\b"c)', "x\\\\y[\\\\/]"]
+    # a Windows rule bound to a field the decoder does not escape compiles as written
+    msg = {**WIN, "fields": {"CommandLine": "win.system.message"}}
+    p = rule_file(tmp_path, "w", WIN_LOGSOURCE,
+                  "  sel:\n    CommandLine|contains: 'a\\b'\n  condition: sel\n")  # fmt: skip
+    rule = ET.fromstring(BE.compile(load_rule(p), target(msg, det="det:w")).content)
+    assert rule.find("field").text == "(?i:a\\\\b)"
+
+
+def test_a_lookbehind_over_a_backslash_is_refused_not_broken(tmp_path):
+    with pytest.raises(UnsupportedConstruct, match="cannot be rewritten"):
+        win_patterns(tmp_path, "  sel:\n    CommandLine|re: '(?<=\\\\)x'\n")
+
+
+def win_tree(tree: Path, detection: str, condition: str, fixtures: dict) -> None:
+    (tree / "mappings" / f"{XML}.yml").write_text(
+        yaml.safe_dump({"fields": {}, "logsources": [HTTP, CONN, WIN]}), encoding="utf-8"
+    )
+    for p in (tree / "sigma").glob("*/*.yml"):
+        shutil.rmtree(tree / "fixtures" / p.stem)
+        p.unlink()
+    plant(tree, "win", WIN_LOGSOURCE, "    CommandLine: x\n", fixtures)
+    rule_file(tree / "sigma" / "command-and-control", "win", WIN_LOGSOURCE,
+              f"{detection}  condition: {condition}\n")  # fmt: skip
+
+
+def proc(command: str, image: str) -> dict:
+    return {"process": {"command_line": command, "executable": image}}
+
+
+WIN_FIXTURES = {
+    "must_fire/user": proc(r"x C:\Temp\stage\a", r"D:\work\user1\a.exe"),
+    "must_not_fire/installed": proc(r"x C:\Temp\stage\a", r"C:\Program Files\v\a.exe"),
+}
+
+
+def test_windows_fixtures_run_in_the_stored_form_and_pass(tree):
+    win_tree(tree, "  sel:\n    CommandLine|contains: 'Temp\\stage'\n"
+             "  f:\n    Image|startswith: 'C:\\Program Files\\'\n", "sel and not f", WIN_FIXTURES)  # fmt: skip
+    b = run_compiled(tree, XML, run_all(tree))
+    assert b.ok and b.not_expressible == {} and b.stored_failed == {}
+
+
+@pytest.mark.parametrize(
+    "selection,exclusion,failure",
+    [
+        # '.' stands for one character, the stored separator is two
+        ("CommandLine|re: 'Temp.stage'", "Image|startswith: 'C:\\Program Files\\'",
+         "must_fire/user.json: fires in the reference evaluator, silent on the stored"),
+        ("CommandLine|contains: 'Temp\\stage'", "Image|re: '^C:.Program Files.v'",
+         "must_not_fire/installed.json: silent in the reference evaluator, fires on the stored"),
+    ],
+)  # fmt: skip
+def test_a_rule_or_exclusion_that_holds_only_on_the_written_text_fails(
+    tree, capsys, selection, exclusion, failure
+):
+    win_tree(tree, f"  sel:\n    {selection}\n  f:\n    {exclusion}\n", "sel and not f",
+             WIN_FIXTURES)  # fmt: skip
+    b = run_compiled(tree, XML, run_all(tree))
+    assert len(b.divergent) == 1 and failure in b.divergent[0]
+    assert "det:win" in [u["rule"] for u in report_for(tree)["backends"][XML]["uncounted"]]
+    capsys.readouterr()
+    assert main(["--root", str(tree), "run"]) == 1
+    assert "stored (doubled-backslash) form" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "command,diverges",
+    [("'Temp\\stage'", "must_fire"), ("'stage'", "must_not_fire")],  # the match; the exclusion
+)
+def test_the_stored_form_run_catches_the_single_backslash_compiler(
+    tree, monkeypatch, command, diverges
+):
+    """The defect itself: a single backslash between two literals loads and never fires."""
+    backend = importlib.import_module(type(BE).__module__)
+    literal = backend._literal
+    monkeypatch.setattr(backend, "_literal", lambda text, stored, wild: literal(text, None, wild))
+    win_tree(tree, f"  sel:\n    CommandLine|contains: {command}\n"
+             "  f:\n    Image|startswith: 'C:\\Program Files\\'\n", "sel and not f", WIN_FIXTURES)  # fmt: skip
+    (bad,) = run_compiled(tree, XML, run_all(tree)).divergent
+    assert f"{diverges}/" in bad and "stored (doubled-backslash) form" in bad

@@ -29,6 +29,7 @@ old lab's SIEM archive, `ocsf` and `obs` data was dropped, decision D-12, and st
 | `compliance_finding`, `file_activity`, `http_activity`, `process_activity` | OCSF 2003, 1001, 4002, 1007 | this module, `roles/lake_writer/files/schemas/` |
 | `raw_archive` | none (the platform's own, class uid 0): every event the SIEM manager archived, before the remap | this module |
 | `agent_audit` | none (the platform's own, class uid 0): one AI-agent tool call per row, tagged with its ATT&CK tactic and technique; staged by the [`audit-trail`](../audit-trail/README.md) module's receiver | this module |
+| `github_audit` | none (the platform's own, class uid 0): one event of an organization's GitHub audit log, a closed list of fields; staged by the [`github-audit`](../github-audit/README.md) module. Not in the default table list: a site that runs that module adds it to `lake_writer_tables` | this module |
 
 `vulnerability_finding` (schema 1.2) is also fed by the [`vulnerability-intake`](../vulnerability-intake/README.md)
 module's receiver, which stages the Trivy scans of the guests (one row per host, image, CVE, package and version).

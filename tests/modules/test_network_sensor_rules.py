@@ -2,13 +2,16 @@
 """The network sensor's daily ruleset update and its one-owner log rotation rule."""
 
 import importlib.util
+import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
-from tests.modules.network_sensor_module import MID, ROLE_DIR, var
+from tests.modules.network_sensor_module import MID, ROLE_DIR, ROOT, var
 
 
 def load(tail):
@@ -95,3 +98,74 @@ def test_one_rotation_rule_owns_the_log_directory():
 def test_removal_keeps_a_rotation_rule_for_the_kept_logs():
     remove = (ROLE_DIR.parents[1] / "playbooks" / "remove.yml").read_text()
     assert f"logrotate.d/hnx-{MID}" not in remove
+
+
+ENROLL = ROOT / "ansible" / "roles" / f"{MID}_enroll"
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize("setting", ["!$HOME_NET", "any"])
+def test_the_external_network_setting_replaces_that_one_group_of_the_enroll_role(tmp_path, setting):
+    """Runs the module's two tasks as they are written: the set_fact, then include_role with the task's own vars."""
+    tasks = yaml.safe_load((ROLE_DIR / "tasks" / "main.yml").read_text())
+    (gate,) = [t for t in tasks if t.get("name", "").startswith("Rules, ")]
+    block = gate["block"]
+    at = next(
+        i
+        for i, t in enumerate(block)
+        if t.get("ansible.builtin.include_role", {}).get("name") == f"{MID}_enroll"
+    )
+    groups_var = f"{MID}_enroll_standard_groups"
+    out = tmp_path / "groups.json"
+    # a probe in place of the included role's work: the same include with the same vars, reading what the role would read
+    probe = tmp_path / "roles" / "probe"
+    for part in ("tasks", "vars"):
+        (probe / part).mkdir(parents=True)
+    (probe / "vars" / "main.yml").write_text((ENROLL / "vars" / "main.yml").read_text())
+    (probe / "tasks" / "main.yml").write_text(
+        yaml.safe_dump(
+            [
+                {
+                    "ansible.builtin.copy": {
+                        "dest": str(out),
+                        "content": "{{ " + groups_var + " | to_json }}",
+                    }
+                }
+            ]
+        )
+    )
+    include = {
+        "ansible.builtin.include_role": {"name": "probe"},
+        "vars": {groups_var: block[at]["vars"][groups_var]},
+    }
+    given = {var("external_net"): setting, "role_path": str(ROLE_DIR)}
+    play = [
+        {
+            "hosts": "localhost",
+            "connection": "local",
+            "gather_facts": False,
+            "vars": given,
+            "tasks": [block[at - 1], include],
+        }
+    ]
+    (tmp_path / "p.yml").write_text(yaml.safe_dump(play, sort_keys=False))
+    run = subprocess.run(
+        ["ansible-playbook", "-i", "localhost,", str(tmp_path / "p.yml")],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    stock = yaml.safe_load((ENROLL / "vars" / "main.yml").read_text())[groups_var]
+    assert json.loads(out.read_text()) == {**stock, "EXTERNAL_NET": setting}
+
+
+def test_the_external_network_setting_is_one_of_two_values():
+    option = yaml.safe_load((ROLE_DIR / "meta" / "argument_specs.yml").read_text())[
+        "argument_specs"
+    ]["main"]["options"]
+    assert option[var("external_net")]["choices"] == ["!$HOME_NET", "any"]
+    assert (
+        yaml.safe_load((ROLE_DIR / "defaults" / "main.yml").read_text())[var("external_net")]
+        == "!$HOME_NET"
+    )

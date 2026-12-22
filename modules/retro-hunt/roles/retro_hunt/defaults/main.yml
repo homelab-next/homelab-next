@@ -25,6 +25,15 @@ retro_hunt_max_pages_per_run: 50
 retro_hunt_max_entities: 50
 retro_hunt_ignore_domains: []
 retro_hunt_ignore_networks: []
+# the derived feeds (inbound pairs, rare domains; docs/retro.md): off until their per-day counts have been
+# read with `hnx retro baseline sql`. `inside` is the site's own networks (IPv4 /8, /16 or /24), required
+# when on; the login then also reads cti.nrd.
+retro_hunt_baseline_enabled: false
+retro_hunt_baseline_inside: []
+retro_hunt_baseline_learning_days: 14
+retro_hunt_baseline_history_days: 30
+retro_hunt_baseline_max_hosts: 2
+retro_hunt_baseline_max_rows_per_day: 500
 retro_hunt_export_dir: /var/lib/hnx-modules/retro-hunt/export
 retro_hunt_restore_source: ""
 # the timer: once a day, on the calendar (never an interval: LL-041), with a 300 second random delay

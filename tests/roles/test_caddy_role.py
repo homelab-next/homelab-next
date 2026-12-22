@@ -240,6 +240,73 @@ def test_the_sites_are_the_generators_for_one_deployment_and_converge(tmp_path):
     assert third.returncode == 0 and "changed=0" in third.stdout, third.stdout
 
 
+STRIP = "".join(f"\trequest_header -X-Forwarded-{h}\n" for h in ("For", "Host", "Proto"))
+NET = "198.51.100.0/24"  # no-raw-endpoint: allow a documentation network
+NETMASK = "192.0.2.0/255.255.255.0"  # no-raw-endpoint: allow a refused netmask form
+PROXIES = [GUEST + "/32", NET, "2001:db8::1", "2001:db8:1::/64"]
+
+
+def test_a_trusted_proxy_renders_its_block_and_drops_forwarded_headers_and_off_is_unchanged(
+    tmp_path,
+):
+    caddyfile = tmp_path / "data" / "config" / "Caddyfile"
+    sites = tmp_path / "data" / "config" / "sites.caddy"
+
+    def render(**kw):
+        r = run_steps(tmp_path, CADDY, RENDER, caddy_vars(tmp_path, **kw), SECRETS)
+        assert r.returncode == 0, r.stdout + r.stderr
+        return r, caddyfile.read_text()
+
+    _, off = render()
+    assert "\tservers {\n\t\tprotocols h1 h2\n\t}\n" in off  # nothing added by default
+    assert "trusted_proxies" not in off and sites.read_text() == GOLDEN.read_text()
+    on_vars = {"caddy_trusted_proxies": PROXIES, "caddy_client_ip_header": "Cf-Connecting-Ip"}
+    _, on = render(**on_vars)
+    block = (
+        "\t\ttrusted_proxies static " + " ".join(PROXIES) + "\n"
+        "\t\ttrusted_proxies_strict\n"
+        "\t\tclient_ip_headers Cf-Connecting-Ip\n"
+    )
+    assert on == off.replace("protocols h1 h2\n", "protocols h1 h2\n" + block)
+    want = GOLDEN.read_text().replace("\tlog hnx_access\n}", STRIP + "\tlog hnx_access\n}")
+    assert want.count(STRIP) == 2 and sites.read_text() == want
+    r, _ = render(**on_vars)
+    assert "changed=0" in r.stdout, r.stdout
+    _, back = render()
+    assert back == off and sites.read_text() == GOLDEN.read_text()
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"caddy_trusted_proxies": ["0.0.0.0/0"]},
+        {"caddy_trusted_proxies": ["::/0"]},
+        {"caddy_trusted_proxies": ["0.0.0.0"]},
+        {"caddy_trusted_proxies": ["::"]},
+        {"caddy_trusted_proxies": ["192.0.2.0/23"]},  # no-raw-endpoint: allow a refused wide net
+        {"caddy_trusted_proxies": ["2001:db8::/48"]},
+        {"caddy_trusted_proxies": ["2001:db8::/064"]},  # Caddy refuses a leading zero
+        {"caddy_trusted_proxies": [GUEST + "/24"]},  # host bits set
+        {"caddy_trusted_proxies": [NETMASK]},
+        {"caddy_trusted_proxies": ["private_ranges"]},
+        {"caddy_trusted_proxies": ["proxy.example.test"]},
+        {"caddy_trusted_proxies": [GUEST + " " + GUEST]},
+        {"caddy_trusted_proxies": [GUEST + "\n}"]},
+        {"caddy_trusted_proxies": [GUEST, "0.0.0.0/0"]},
+        {"caddy_trusted_proxies": GUEST},
+        {"caddy_client_ip_header": "X-Real IP"},
+        {"caddy_client_ip_header": "X-Real-IP\n}"},
+        {"caddy_client_ip_header": "{env.HOME}"},
+        {"caddy_client_ip_header": ""},
+    ],
+)
+def test_a_wide_or_malformed_trusted_proxy_is_refused(tmp_path, over):
+    r = run_steps(tmp_path, CADDY, RENDER, caddy_vars(tmp_path, **over), SECRETS)
+    assert r.returncode != 0, r.stdout
+    assert "caddy_trusted_proxies" in r.stdout, r.stdout
+    assert not (tmp_path / "data").exists()  # refused before anything was written
+
+
 @pytest.mark.parametrize(
     "over, env, says",
     [

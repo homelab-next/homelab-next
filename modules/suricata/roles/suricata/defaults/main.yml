@@ -5,6 +5,7 @@
 #   NIC and a second NIC or GRE tap carrying a hypervisor's guest mirror; none may hold an address
 # suricata_guests (required for main): the enrolled guests (see suricata_enroll) whose addresses are HOME_NET
 suricata_package_version: "1:7.0.10-1+deb13u4"
+suricata_iface_check: true
 suricata_install_packages: true
 suricata_service_manage: true
 suricata_config_dir: /etc/suricata
@@ -52,6 +53,8 @@ suricata_logrotate_max_size: 2G
 suricata_logrotate_keep: 3
 suricata_systemctl_cli: systemctl
 suricata_cli: suricata
+# the EXTERNAL_NET address group (see suricata_enroll): "!$HOME_NET", or "any" so that inbound signatures also match between enrolled guests
+suricata_external_net: "!$HOME_NET"
 suricata_suricatasc_cli: suricatasc
 # the SIEM agent reads the alert-only log: the role writes the localfile block when the agent's
 # configuration file exists (the agent is its own control); it never installs the agent

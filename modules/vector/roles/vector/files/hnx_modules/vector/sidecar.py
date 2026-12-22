@@ -284,7 +284,14 @@ def process_envelope(
     if not (labelled.get("labels") or {}).get("hnx_runtime"):
         counters.bump(route, "unlabelled")
     try:
-        rows = ocsf.map_event(labelled, policy["kind"], route, now, cfg["detection_ids"])
+        rows = ocsf.map_event(
+            labelled,
+            policy["kind"],
+            route,
+            now,
+            cfg["detection_ids"],
+            cfg.get("endpoint_names"),
+        )
         if (
             parsed
         ):  # a line that is not JSON keeps its raw row on every route: nothing else shows it
@@ -334,6 +341,19 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def load_endpoint_names(path: Path) -> dict[str, str]:
+    """The address to name map, read once at start (the role restarts the sidecar when it changes).
+    A file that is missing or broken costs the names, never the rows, and is said once."""
+    try:
+        return ocsf.endpoint_names(json.loads(path.read_text(encoding="utf-8")))
+    except Exception as exc:
+        print(
+            f"{path.name}: not loaded, no endpoint is named: {type(exc).__name__}: {exc}"[:300],
+            file=sys.stderr,
+        )
+        return {}
+
+
 class Tables:
     """The three tables the sidecar reads (runtime labels, TLP sources, routes), reloaded when
     their file changes.  A file that does not read keeps the table last loaded and is reported
@@ -348,6 +368,8 @@ class Tables:
         self.digests: dict[str, str] = {}
         self.errors: dict[str, str] = {}
         self._mtimes: dict[str, float] = {}
+        # not one of the reloaded tables: no error of it may fail the health check or stop shipping
+        self.endpoint_names = load_endpoint_names(directory / "endpoints.json")
 
     def refresh(self) -> bool:
         changed = False
@@ -379,7 +401,7 @@ class Tables:
             elif name == "tlp-sources.json":
                 self.sources = value
             else:
-                self.cfg = value
+                self.cfg = {**value, "endpoint_names": self.endpoint_names}
         return changed
 
 

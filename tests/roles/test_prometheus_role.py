@@ -642,6 +642,43 @@ tests:
       - eval_time: 10m
         alertname: UpsUnreadable
         exp_alerts: []
+  - name: stale ingest events fire, none do not
+    interval: 1m
+    input_series:
+      - {series: 'hnx_intel_ingest_events_stale{instance="a"}', values: '2x10'}
+      - {series: 'hnx_intel_ingest_events_stale{instance="b"}', values: '0x10'}
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: IntelIngestBehind
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations: {summary: "a indicator ingest: 2 event(s) still unread after more than two finished runs"}
+  - name: a first pass that records no event for two days fires, a moving or finished one does not
+    interval: 1m
+    input_series:
+      - {series: 'hnx_intel_ingest_first_pass_done{instance="a"}', values: '0x3660'}
+      - {series: 'hnx_intel_ingest_first_pass_done{instance="b"}', values: '0x3660'}
+      - {series: 'hnx_intel_ingest_first_pass_done{instance="c"}', values: '1x3660'}
+      - {series: 'hnx_intel_ingest_last_recorded_timestamp_seconds{instance="a"}', values: '0x3660'}
+      - {series: 'hnx_intel_ingest_last_recorded_timestamp_seconds{instance="b"}', values: '172800x3660'}
+      - {series: 'hnx_intel_ingest_last_recorded_timestamp_seconds{instance="c"}', values: '0x3660'}
+    alert_rule_test:
+      - eval_time: 60h
+        alertname: IntelIngestFirstPassStuck
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations: {summary: "a indicator ingest: the first pass over all events has read none in two days (the unit's journal)"}
+  - name: an ingest that last finished over two days ago fires, a younger one does not
+    interval: 1m
+    input_series:
+      - {series: 'hnx_intel_ingest_last_finished_timestamp_seconds{instance="a"}', values: '0x3660'}
+      - {series: 'hnx_intel_ingest_last_finished_timestamp_seconds{instance="b"}', values: '172800x3660'}
+    alert_rule_test:
+      - eval_time: 60h
+        alertname: IntelIngestStale
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations: {summary: "a indicator ingest: no finished run in two days, or no metrics at all (the unit's journal; node_exporter's textfile directory)"}
   - name: a reboot pending for over the window fires, a cleared one does not, and a host that flipped back to 0 recently does not
     interval: 1m
     input_series:
@@ -2865,3 +2902,20 @@ DOWN  - name: a drain still in place after 24h warns
 
 def test_the_gateway_backend_rules_fire_and_clear_on_what_they_should(tmp_path):
     _rule_unit_test(tmp_path, GATEWAY_BACKEND_TESTS, **_gw_on(tmp_path))
+
+
+def test_a_site_that_expects_the_ingest_is_also_paged_when_it_says_nothing(tmp_path):
+    def expr(**over):
+        assert render(tmp_path, **over).returncode == 0
+        rules = yaml.safe_load((tmp_path / "data/config/rules.yml").read_text())
+        return next(
+            x["expr"]
+            for g in rules["groups"]
+            for x in g["rules"]
+            if x.get("alert") == "IntelIngestStale"
+        )
+
+    assert "absent" not in expr()
+    assert "or absent(hnx_intel_ingest_last_finished_timestamp_seconds)" in expr(
+        prometheus_alert_intel_ingest_expected=True
+    )

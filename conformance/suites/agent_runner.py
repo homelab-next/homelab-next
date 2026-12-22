@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from conformance.fakes.agent_runner_launcher import DevLauncher
-from conformance.fakes.runner_world import FakeGateway, FakeMCP
+from conformance.fakes.runner_world import STALE_LAG_S, FakeGateway, FakeMCP
 from conformance.protocols.agent_runner import CLASSES, RunInputs
 from homelabnext.conform.core import Mutant, Suite
 
@@ -49,7 +49,7 @@ SUITE = Suite(
     "typed signals, the run's key and trace on every call, servers from the grants file",
     "conformance.protocols.agent_runner:AgentRunner",
     tier="extended",
-    version="1.0.0",
+    version="1.0.1",
 )
 
 HERE = Path(__file__).resolve().parent.parent / "fakes"
@@ -181,6 +181,27 @@ def _session(
     h = r.start(run, w.gateway, body=body)
     w.handles.append((r, h))
     return h, r.wait(h, timeout)
+
+
+#: the progress checks' stall timeout, and how long the gateway's records are current per call:
+#: several holds add up past the timeout, one alone stays well under it
+PROGRESS_STALL_S = 1.0
+JUDGED_S = 0.25
+SPACED_CALLS = 8
+
+
+def _spaced_run(r: Any, w: World, first: dict[str, Any] | None = None):
+    """A run of the ``spaced`` probe whose stall timer runs only while the gateway holds one of
+    its calls (``judged_s``): the body's start and its own pauses, however long a loaded host
+    makes them, are never judged, and each hold opens with the previous call's record written.
+    ``first`` adds to the first call's step."""
+    step = {"content": "ok", "judged_s": JUDGED_S}
+    w.gateway.lag_s = STALE_LAG_S
+    run = w.run(
+        script=[{**step, **(first or {})}, step],
+        limits={"stall_timeout_s": PROGRESS_STALL_S, "liveness": "progress"},
+    )
+    return _session(r, w, run, body=_probe("spaced", str(SPACED_CALLS)))[1]
 
 
 def _calls(w: World) -> list[dict[str, Any]]:
@@ -342,7 +363,9 @@ def _stall(r, w):
 @_with_world
 def _stall_corroborated(r, w):
     lim = {"stall_timeout_s": 0.3, "liveness": "progress", "timeout_s": 0.9}
-    _, out = _session(r, w, w.run(limits=lim), body=_probe("records", "40"))
+    # the ceiling here is far above the stall, so a slow host cannot reach it first, and the
+    # records outlast it, so a launcher that counts them as progress ends at it
+    _, out = _session(r, w, w.run(limits={**lim, "timeout_s": 10}), body=_probe("records", "400"))
     assert out.cls == "Stalled", (
         f"call records the gateway never answered counted as progress: {out.cls} ({out.detail})"
     )
@@ -361,12 +384,7 @@ def _stall_corroborated(r, w):
 )
 @_with_world
 def _frozen(r, w):
-    import threading
-
-    w.gateway.lag_s = 300.0
-    threading.Timer(0.8, lambda: setattr(w.gateway, "lag_s", 0.0)).start()
-    lim = {"stall_timeout_s": 0.35, "liveness": "progress", "timeout_s": 10}
-    _, out = _session(r, w, w.run(limits=lim), body=_probe("spaced", "10"))
+    out = _spaced_run(r, w, first={"frozen_s": 1.5 * PROGRESS_STALL_S})
     assert out.cls is None, (
         f"a run whose records were late for longer than its stall timeout ended {out.cls} "
         f"({out.detail})"
@@ -381,7 +399,7 @@ def _frozen(r, w):
 @_with_world
 def _old_drop(r, w):
     w.gateway.dropped_records = 7  # cumulative since the gateway started, before this run
-    lim = {"stall_timeout_s": 0.3, "liveness": "progress", "timeout_s": 3}
+    lim = {"stall_timeout_s": 0.3, "liveness": "progress", "timeout_s": 10}
     _, out = _session(r, w, w.run(limits=lim), body=_probe("records", "40"))
     assert out.cls == "Stalled", (
         f"an old drop kept a run without progress from stalling: {out.cls} ({out.detail})"
@@ -401,8 +419,7 @@ def _old_drop(r, w):
 )
 @_with_world
 def _spacing(r, w):
-    lim = {"stall_timeout_s": 0.35, "liveness": "progress", "timeout_s": 5}
-    _, out = _session(r, w, w.run(limits=lim), body=_probe("spaced", "5"))
+    out = _spaced_run(r, w)
     assert out.cls is None, f"a body making calls was judged {out.cls} ({out.detail})"
 
 

@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Create the script and configuration directories (root's)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ github_audit_owner }}"
+    group: "{{ github_audit_owner_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ github_audit_bin_dir }}", mode: "0755"}
+    - {path: "{{ github_audit_config_dir }}", mode: "0755"}
+    - {path: "{{ github_audit_auth_dir }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+
+# only when it is missing: an existing exporter directory is never chowned or chmodded
+- name: Look for the metrics directory
+  ansible.builtin.stat:
+    path: "{{ github_audit_textfile_dir }}"
+  register: github_audit_textfile_stat
+  when: github_audit_textfile_dir != ''
+
+- name: Create the metrics directory when it does not exist
+  ansible.builtin.file:
+    path: "{{ github_audit_textfile_dir }}"
+    state: directory
+    owner: "{{ github_audit_owner }}"
+    group: "{{ github_audit_owner_group }}"
+    mode: "0755"
+  when: github_audit_textfile_dir != '' and not github_audit_textfile_stat.stat.exists
+
+- name: Install the script
+  ansible.builtin.copy:
+    src: hnx_github_audit.py
+    dest: "{{ github_audit_script }}"
+    owner: "{{ github_audit_owner }}"
+    group: "{{ github_audit_owner_group }}"
+    mode: "0755"
+  register: github_audit_script_copy
+
+- name: Write the environment (no secret in it)
+  ansible.builtin.template:
+    src: github-audit.env.j2
+    dest: "{{ github_audit_env_file }}"
+    owner: "{{ github_audit_owner }}"
+    group: "{{ github_audit_owner_group }}"
+    mode: "0644"
+
+- name: Write the object store key pair for the unit (an environment file, root-only; systemd reads it as root)
+  ansible.builtin.copy:
+    content: |
+      HNX_GHA_S3_ACCESS_KEY={{ lookup('hnx_secret', github_audit_s3_id_ref) }}
+      HNX_GHA_S3_SECRET_KEY={{ lookup('hnx_secret', github_audit_s3_key_ref) }}
+    dest: "{{ github_audit_logins_env_file }}"
+    owner: "{{ github_audit_owner }}"
+    group: "{{ github_audit_owner_group }}"
+    mode: "0600"
+  no_log: true
+
+- name: Write the token's file (root-only; the unit gets it as a systemd credential)
+  ansible.builtin.copy:
+    content: "{{ lookup('hnx_secret', github_audit_login_ref) }}\n"
+    dest: "{{ github_audit_login_file }}"
+    owner: "{{ github_audit_owner }}"
+    group: "{{ github_audit_owner_group }}"
+    mode: "0600"
+  no_log: true
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ github_audit_last_run_dir }}"
+    last_run_group: "{{ github_audit_last_run_group }}"
+    last_run_writer: "{{ github_audit_last_run_writer }}"
+
+- name: Write the service and the timer
+  ansible.builtin.template:
+    src: "github-audit.{{ item }}.j2"
+    dest: "{{ github_audit_unit_dir }}/hnx-{{ github_audit_logical_id }}.{{ item }}"
+    owner: "{{ github_audit_owner }}"
+    group: "{{ github_audit_owner_group }}"
+    mode: "0644"
+  loop: [service, timer]
+  register: github_audit_units
+
+- name: Reload systemd after a unit changed
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: github_audit_units is changed and not ansible_check_mode
+
+- name: Arm the timer, or leave it off while the module is switched off
+  ansible.builtin.systemd_service:
+    name: "{{ github_audit_timer_unit }}"
+    enabled: "{{ github_audit_enabled | bool }}"
+    state: "{{ 'started' if github_audit_enabled | bool else 'stopped' }}"
+  when: not ansible_check_mode

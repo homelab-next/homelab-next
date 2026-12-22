@@ -22,6 +22,9 @@
         services:
           broker:
             image: "{{ dfir_iris_broker_repository }}"
+            # 10 s can kill the broker while it still writes its queues and indexes out: a long recovery, or lost
+            # messages, at the next start
+            stop_grace_period: 120s
             tag: "{{ dfir_iris_broker_tag }}"
             digest: "{{ dfir_iris_broker_digest }}"
             user: "{{ dfir_iris_broker_uid | int }}:{{ dfir_iris_broker_gid | int }}"
@@ -35,6 +38,8 @@
               start_period: 60s
           db:
             image: "{{ dfir_iris_db_repository }}"
+            # the default 10 s can kill PostgreSQL during its shutdown checkpoint: crash recovery at the next start
+            stop_grace_period: 120s
             tag: "{{ dfir_iris_db_tag }}"
             digest: "{{ dfir_iris_db_digest }}"
             user: "{{ dfir_iris_db_uid | int }}:{{ dfir_iris_db_gid | int }}"

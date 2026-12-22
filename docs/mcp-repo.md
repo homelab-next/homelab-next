@@ -1,6 +1,6 @@
 ---
-summary: 'The read-only git-repository MCP server (hnx repo mcp): per-caller file grants, the six tools, settings, the limits and the checks.'
-summary_of: outline:sha256:08ab5b95cc6a3fdb
+summary: 'The read-only git-repository MCP server (hnx repo mcp): per-caller file grants, the six file tools and scope_check, settings, the limits and the checks.'
+summary_of: outline:sha256:253828a540007082
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The git-repository server (`hnx repo mcp`)
@@ -65,6 +65,30 @@ callers:
 
 `agent` is `[a-z0-9][a-z0-9_-]{0,63}` and never `claude*`; a user and an agent are each listed once;
 each caller needs at least one grant.
+
+## `scope_check`: is this ours?
+
+For an agent that reads threat reports and must not call the site's own address or domain an
+adversary's. Set `scope_file` (a path in the repository) and `scope_check: true` on the caller.
+The list and the registry files it names are read at `ref`, so no caller grant is needed for them.
+
+```yaml
+# the file scope_file names
+version: 1
+confirmed: "2027-01-31"   # when it was last checked against reality
+max_age_days: 30          # older: nothing is "not listed", only "unchecked"
+domains: [example.com]    # each name and everything under it
+names: [spare-host]       # bare host names no registry holds
+addresses: [203.0.113.7]  # public addresses or CIDR ranges; no-raw-endpoint: allow a documentation example
+registry: registry/services.yml   # optional: lab.domain, hosts, services
+guests: registry/guests/          # optional: guest names and addresses
+notes: ["cloud addresses are not listed"]
+```
+
+`scope_check(indicators)` takes up to 50 addresses, hosts, URLs or domains (defanged is fine) and
+answers per item `ours`, `not-public`, `not-listed`, `unchecked` or `not-applicable` (a hash), with
+the commit and the `confirmed` date. Only `not-listed` says anything is not ours. A list or a
+registry file that cannot be read is an error: nothing was checked.
 
 ## The git runner
 

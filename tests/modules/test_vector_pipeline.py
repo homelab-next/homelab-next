@@ -1075,7 +1075,7 @@ def _process_schema():
 
 #: tables of the lake writer that the log pipeline does not produce: the audit-trail module's receiver stages
 #: them itself (tests/modules/test_audit_trail_script.py commits its rows through the writer)
-NOT_FROM_THE_PIPELINE = {"agent_audit"}
+NOT_FROM_THE_PIPELINE = {"agent_audit", "github_audit"}
 MODULE_PINNED = sorted(
     p.name.split(".")[0]
     for p in LAKE_WRITER_SCHEMAS.glob("*.v1.json")

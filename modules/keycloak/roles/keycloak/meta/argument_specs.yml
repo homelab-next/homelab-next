@@ -121,6 +121,13 @@ argument_specs:
         type: str
         description: "The database container's memory limit."
         default: 512m
+      keycloak_event_log:
+        type: bool
+        description: >-
+          Write the IdP's sign-in and admin events, successes included, to the host journal
+          (identifier keycloak-keycloak). False keeps the image's default (errors only, in the
+          container's own log file).
+        default: true
       keycloak_start:
         type: bool
         description: "Start the containers and converge the realm (false renders only)."

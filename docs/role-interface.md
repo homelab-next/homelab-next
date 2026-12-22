@@ -188,7 +188,8 @@ first on a `compose_app` module's host.
   set it).
 * `healthcheck.test` is mandatory for every service; `depends_on` entries must
   name services in the spec and render as `condition: service_healthy`.
-* Logging is bounded (`json-file`, size and file count), restart policy defaults to
+* Logging is bounded (`json-file`, size and file count; a service that sets `log_driver: journald`
+  is bounded by the host journal's limits instead), restart policy defaults to
   `unless-stopped`, ports and secrets are never defaulted.
 * Only the documented service keys are accepted, and every scalar is rendered
   JSON-quoted, so no value can add YAML of its own. The tag must match

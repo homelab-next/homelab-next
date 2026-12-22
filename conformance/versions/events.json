@@ -283,6 +283,20 @@
           ],
           "date": "2026-12-19",
           "retroactive": []
+        },
+        {
+          "patch": 1,
+          "suite_digest": "38fba11cfcc018c9db3dc1216d0d6e619e90b1cf6602c775c0ae12362725d0ed",
+          "closure": [
+            "conformance.fakes.event_bus",
+            "conformance.protocols",
+            "conformance.protocols.events",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.events"
+          ],
+          "date": "2026-12-22",
+          "retroactive": []
         }
       ]
     }

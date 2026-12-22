@@ -280,6 +280,7 @@ def test_only_the_modules_own_tables_are_accepted(name, schemas):
 def test_every_table_the_old_writers_fed_is_here_with_a_label_column(schemas):
     assert set(schemas) == {
         "agent_audit",
+        "github_audit",
         "authentication",
         "compliance_finding",
         "detection_finding",

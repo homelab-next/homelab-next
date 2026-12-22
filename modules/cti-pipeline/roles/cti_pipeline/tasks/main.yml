@@ -82,3 +82,25 @@
     state: absent
   loop: "{{ cti_pipeline_stale_markers }}"
   when: not ansible_check_mode
+
+# no compose application: the dump timer alone, over the database file (cti_pipeline_db_dump off removes it)
+- name: The nightly copy of the database
+  ansible.builtin.include_role:
+    name: compose_app
+    tasks_from: export_timer
+  vars:
+    compose_app_name: "{{ cti_pipeline_logical_id }}"
+    compose_app_spec: {}
+    compose_app_export_files: >-
+      {{ [{'name': 'cti', 'kind': 'sqlite', 'glob': cti_pipeline_data_root ~ '/real/data/cti.db'}] if cti_pipeline_db_dump | bool else [] }}
+    compose_app_export_dir: "{{ cti_pipeline_data_root }}/export"
+    compose_app_export_manifest: "{{ cti_pipeline_config_dir }}/db-dump.json"
+    compose_app_export_calendar: "{{ cti_pipeline_db_dump_calendar }}"
+    compose_app_export_job_suffix: "-{{ cti_pipeline_logical_id }}"
+    compose_app_export_low_priority: true
+    compose_app_owner: "{{ cti_pipeline_owner }}"
+    compose_app_group: "{{ cti_pipeline_owner_group }}"
+    compose_app_root_owner: "{{ cti_pipeline_owner }}"
+    compose_app_root_group: "{{ cti_pipeline_owner_group }}"
+    compose_app_unit_dir: "{{ cti_pipeline_unit_dir }}"
+    compose_app_systemctl_cli: "{{ cti_pipeline_systemctl_cli }}"

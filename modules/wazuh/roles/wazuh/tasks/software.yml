@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: Apache-2.0
+# The software inventory metrics (README, "Software inventory"): a timer writes the named agents' software
+# and browser extensions as textfile metrics once an hour.  With no agent named (the default) the timer,
+# the script, the metrics file and the last-run record are removed.  Empty the agent list before the
+# textfile directory is emptied or moved: the old directory's file is not known afterwards.
+- name: The software inventory timer is wanted
+  ansible.builtin.set_fact:
+    wazuh_software_wanted: "{{ wazuh_software_inventory_agents | length > 0 and wazuh_textfile_dir | length > 0 }}"
+
+- name: Install the software inventory writer and its units
+  when: wazuh_software_wanted | bool
+  block:
+    - name: The directory for the inventory writer exists
+      ansible.builtin.file:
+        path: /usr/local/libexec/homelabnext
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the inventory writer
+      ansible.builtin.copy:
+        src: hnx_wazuh_software.py
+        dest: /usr/local/libexec/homelabnext/hnx-wazuh-software
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Write the software inventory service and timer units
+      ansible.builtin.template:
+        src: "hnx-wazuh-software.{{ item }}.j2"
+        dest: "{{ wazuh_unit_dir }}/hnx-wazuh-software.{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [service, timer]
+      register: wazuh_software_units
+
+    - name: Reload systemd (units changed)
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      when: wazuh_software_units is changed and not ansible_check_mode
+      changed_when: true
+
+    - name: Enable and start the inventory timer
+      ansible.builtin.command:
+        argv: [systemctl, enable, --now, hnx-wazuh-software.timer]
+      when: wazuh_start | bool and not ansible_check_mode
+      changed_when: wazuh_software_units is changed
+
+    # a new install or changed agent list has its figures now, not on the next hour
+    - name: Write the inventory once after a change
+      ansible.builtin.command:
+        argv: [systemctl, start, --no-block, hnx-wazuh-software.service]
+      when: wazuh_software_units is changed and wazuh_start | bool and not ansible_check_mode
+      changed_when: true
+
+- name: Remove the software inventory when it is not wanted
+  when: not (wazuh_software_wanted | bool)
+  block:
+    - name: Is an inventory timer installed
+      ansible.builtin.stat:
+        path: "{{ wazuh_unit_dir }}/hnx-wazuh-software.timer"
+      register: wazuh_software_timer_file
+
+    - name: Stop and disable the inventory timer
+      ansible.builtin.command:
+        argv: [systemctl, disable, --now, hnx-wazuh-software.timer]
+      when: wazuh_software_timer_file.stat.exists and not ansible_check_mode
+      changed_when: true
+
+    - name: Remove the units, the writer and the metrics
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: >-
+        {{ [wazuh_unit_dir ~ '/hnx-wazuh-software.service', wazuh_unit_dir ~ '/hnx-wazuh-software.timer',
+            '/usr/local/libexec/homelabnext/hnx-wazuh-software',
+            wazuh_last_run_dir ~ '/timer%3Awazuh%2Fhnx-wazuh-software.json']
+           + ([wazuh_textfile_dir ~ '/siem_software.prom'] if wazuh_textfile_dir | length > 0 else []) }}

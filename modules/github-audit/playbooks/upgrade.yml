@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upgrade: the module pins no artefact or image (its script ships with the role and runs under the runtime
+# release) and holds no data, so an upgrade is a re-converge. Run the health hook after.
+#   ansible-playbook -i <inventory> modules/github-audit/playbooks/upgrade.yml
+- name: Upgrade the GitHub audit log puller
+  hosts: mod_github_audit_server
+  become: true
+  roles:
+    - role: github_audit
+      tags: [mod_github_audit]

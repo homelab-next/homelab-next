@@ -1,0 +1,157 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install the GitHub audit log puller (the script, the timer, the directories and the credentials).
+    options: &opts
+      github_audit_logical_id:
+        type: str
+        description: The instance's id (the units' name), e.g. github-audit.
+        required: true
+      github_audit_org:
+        type: str
+        description: The organization whose audit log is read.
+        required: true
+      github_audit_s3_region:
+        type: str
+        description: The object store's region name.
+        required: true
+      github_audit_enabled:
+        type: bool
+        description: 'SWITCHED OFF until the site says so: the role installs everything and leaves the timer disabled
+          and stopped'
+        default: false
+      github_audit_config_dir:
+        type: path
+        description: The role's config dir.
+        default: /etc/hnx/{{ github_audit_logical_id }}
+      github_audit_data_root:
+        type: str
+        description: 'The module''s data root on the host: state/ (the position).'
+        default: /var/lib/hnx-modules/{{ github_audit_logical_id }}
+      github_audit_owner:
+        type: str
+        description: The role's owner.
+        default: root
+      github_audit_owner_group:
+        type: str
+        description: The role's owner group.
+        default: root
+      github_audit_user:
+        type: str
+        description: The role's user.
+        default: hnx-{{ github_audit_logical_id }}
+      github_audit_group:
+        type: str
+        description: The role's group.
+        default: hnx-{{ github_audit_logical_id }}
+      github_audit_manage_accounts:
+        type: bool
+        description: The role's manage accounts.
+        default: true
+      github_audit_include:
+        type: str
+        description: web, git (pushes, clones, fetches; GitHub keeps them 7 days) or all
+        default: all
+      github_audit_overlap_s:
+        type: int
+        description: 'how far behind the newest stored event each run starts again: GitHub can list an event after
+          a newer one'
+        default: 7200
+      github_audit_lookback_days:
+        type: int
+        description: how far back the first run reads (GitHub keeps 180 days of web events, 7 of git events)
+        default: 7
+      github_audit_max_pages:
+        type: int
+        description: one run reads at most this many pages of 100 events (the account's limit is 1750 requests an
+          hour)
+        default: 200
+      github_audit_health_max_age_s:
+        type: int
+        description: Health fails when no run has written its verdict for this long.
+        default: 3600
+      github_audit_oncalendar:
+        type: str
+        description: The role's oncalendar.
+        default: '*-*-* *:0/15:00 UTC'
+      github_audit_object_store_id:
+        type: str
+        description: The role's object store id.
+        default: ''
+      github_audit_object_store_url:
+        type: str
+        description: The role's object store url.
+        default: ''
+      github_audit_object_store_allow_plaintext:
+        type: bool
+        description: 'true: the object store may be plain http (S3 requests are signed: the secret key is never
+          sent)'
+        default: false
+      github_audit_staging_bucket:
+        type: str
+        description: The role's staging bucket.
+        default: soc-staging
+      github_audit_staging_prefix:
+        type: str
+        description: The role's staging prefix.
+        default: lake-writer/staging/
+      github_audit_login_ref:
+        type: str
+        description: 'the read-only audit-log token (read from the secret store by the converge into a root-only
+          file, which systemd hands to the unit as a credential: never a variable or an argument) and the object
+          store key pair (it may put under the staging prefix and nothing else)'
+        default: secret:github-audit/token
+      github_audit_s3_id_ref:
+        type: str
+        description: The role's s3 id ref.
+        default: secret:github-audit/s3-access-key
+      github_audit_s3_key_ref:
+        type: str
+        description: The role's s3 key ref.
+        default: secret:github-audit/s3-secret-key
+      github_audit_tlp:
+        type: str
+        description: 'the TLP 2.0 label every staged row carries: the log names people''s accounts'
+        default: amber
+      github_audit_textfile_dir:
+        type: str
+        description: 'the node exporter''s textfile directory (empty: no metrics)'
+        default: /var/lib/homelabnext-textfile
+      github_audit_unit_dir:
+        type: path
+        description: The role's unit dir.
+        default: /etc/systemd/system
+      github_audit_systemctl_cli:
+        type: str
+        description: The role's systemctl cli.
+        default: systemctl
+      github_audit_runtime_python:
+        type: path
+        description: The role's runtime python.
+        default: /opt/hnx/current/bin/python
+      github_audit_last_run_dir:
+        type: path
+        description: The role's last run dir.
+        default: /var/lib/homelabnext/last-run
+      github_audit_last_run_group:
+        type: str
+        description: The role's last run group.
+        default: root
+  health:
+    short_description: The health hook.
+    options: *opts
+  readiness:
+    short_description: The readiness hook.
+    options: *opts
+  backup:
+    short_description: The backup hook.
+    options: *opts
+  export:
+    short_description: The export hook.
+    options: *opts
+  restore:
+    short_description: The restore hook.
+    options: *opts
+  upgrade:
+    short_description: The upgrade hook.
+    options: *opts

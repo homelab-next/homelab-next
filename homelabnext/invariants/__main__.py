@@ -295,6 +295,7 @@ def main(argv=None) -> int:
             pager(sender, ceiling),
             baseline=ns.baseline,
             statements=statements,
+            seat={c["id"] for c in criteria if c.get("route") == "seat"},
             standing_after_s=None
             if ns.standing_after_h is None
             else int(ns.standing_after_h * 3600),

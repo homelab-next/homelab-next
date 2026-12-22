@@ -40,7 +40,7 @@ from .defence_graph import (
     freshness,
     inputs_digest,
 )
-from .defence_probes import check_probes, run_probes
+from .defence_probes import check_inventory, check_probes, run_inventory, run_probes
 from .errors import LakeError
 
 __all__ = ["CREDENTIAL_REF", "run"]
@@ -112,6 +112,7 @@ def run(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     engine_for: Callable[..., Callable[[str], list[dict[str, Any]]]] | None = None,
     probe: Callable[..., Any] = run_probes,
+    inventory: Callable[..., Any] = run_inventory,
 ) -> int:
     cfg = _settings(ns.config, usage)
     live = cfg["lake"]
@@ -137,7 +138,7 @@ def run(
             )
             print(f"{'pass' if ok else 'FAIL':5s} defence-graph/fresh  {line}")
             return 0 if ok else 1
-        return _build(ns, cfg, store, now, usage, probe)
+        return _build(ns, cfg, store, now, usage, probe, inventory)
     except (CensusError, DefenceGraphError) as exc:
         if isinstance(exc, DefenceGraphError) and str(exc).startswith("inputs:"):
             print(f"hnx lake defence-graph: {exc}", file=sys.stderr)
@@ -151,13 +152,23 @@ def run(
         return 100
 
 
-def _build(ns, cfg: Mapping[str, Any], store: Store, now: datetime, usage: type, probe) -> int:
+def _build(
+    ns,
+    cfg: Mapping[str, Any],
+    store: Store,
+    now: datetime,
+    usage: type,
+    probe: Callable[..., Any],
+    inventory: Callable[..., Any],
+) -> int:
     if not cfg.get("inputs"):
         raise usage("settings: inputs is required")
     doc = load_doc(str(cfg["inputs"]), usage)
     problems = check_inputs(doc) + check_probes(
         doc.get("version_probes") if isinstance(doc, dict) else None
     )
+    if not problems:
+        problems = check_inventory(doc.get("software_inventory"), doc.get("exposure"))
     if problems:
         raise usage("inputs: " + "; ".join(problems[:8]))
     src = cfg.get("sources") or {}
@@ -169,6 +180,12 @@ def _build(ns, cfg: Mapping[str, Any], store: Store, now: datetime, usage: type,
 
     probed, probe_failures = probe(
         doc.get("version_probes") or [],
+        now=now,
+        timeout=float(probes_cfg.get("timeout_s", 5)),
+        ca_file=probes_cfg.get("ca_file"),
+    )
+    installed, inventory_failures = inventory(
+        doc.get("software_inventory") or [],
         now=now,
         timeout=float(probes_cfg.get("timeout_s", 5)),
         ca_file=probes_cfg.get("ca_file"),
@@ -199,9 +216,11 @@ def _build(ns, cfg: Mapping[str, Any], store: Store, now: datetime, usage: type,
         fires=fires,
         leads=leads,
         probed=probed,
+        installed=installed,
         now=now,
     )
     graph.notes.extend(f"version probe failed: {line}" for line in probe_failures)
+    graph.notes.extend(f"software inventory not read: {line}" for line in inventory_failures)
     build_id = now.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
     summary: dict[str, Any] = {"build_id": build_id, "dry_run": bool(ns.dry_run), **graph.counts()}
     if ns.out:
