@@ -158,6 +158,10 @@ argument_specs:
         type: int
         description: How many closed days the first runs read.
         default: 14
+      risk_score_process_pairs_max_rows:
+        type: int
+        description: The most grouped rows of one day; a larger day is not read and the run fails.
+        default: 100000
       risk_score_expected_change_never_paths:
         type: list
         description: 'Absolute path prefixes (whole components) whose changes are never expected. authorized_keys and

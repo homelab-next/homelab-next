@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from rig import CAT, H, Lake, expected, expected_file, settings, settings_file
 
+from homelabnext._sqlite import transaction
 from homelabnext.risk.cli import main
 from homelabnext.risk.ledger import Ledger
 from homelabnext.risk.pairs import PairsConfig, normalise, pairs_view, render_pairs, update_pairs
@@ -19,9 +20,9 @@ D = timedelta(days=1)
 CFG = PairsConfig(learn_days=2, backfill_days=4, days_per_run=10)
 
 
-def linux(lake, host, when, *, pid, ppid, exe, key="user_exec", argv=True):
-    audit = {"pid": str(pid), "ppid": str(ppid), "exe": exe, "key": key}
-    if argv:
+def linux(lake, host, when, *, pid, ppid, exe, key="user_exec", serial=1):
+    audit = {"pid": str(pid), "ppid": str(ppid), "exe": exe, "key": key, "id": str(serial)}
+    if key:
         audit["execve"] = {"a0": exe.rsplit("/", 1)[-1]}
     lake.archive(host, when, json.dumps({"data": {"audit": audit}}))
 
@@ -31,7 +32,13 @@ def windows(lake, host, when, parent, child):
     lake.archive(host, when, json.dumps({"data": {"win": win}}), "windows_eventchannel")
 
 
+def arrived(lake, when):
+    """Something else in the archive at ``when``: the days before it are complete."""
+    lake.archive("host-z", when)
+
+
 def update(lake, ledger, now, cfg=CFG, applies=None, change=None):
+    arrived(lake, now - timedelta(minutes=1))
     return update_pairs(ledger, lake.query, lake, CAT, cfg, applies, change, now)
 
 
@@ -135,10 +142,12 @@ def test_a_start_inside_a_rollout_is_not_new_until_it_happens_outside_one(tmp_pa
         process_pairs={"learn_days": 2, "backfill_days": 5, "days_per_run": 10},
     )
     ledger = Ledger(tmp_path / "l.db")
+    arrived(lake, now - H)
     result = run_once(cfg, ledger, lake, expected("host-a"), now=now)
     assert result.summary["process_pairs"]["ok"], result.summary["process_pairs"]
     assert one(pairs_view(ledger, cfg.process_pairs, [], days=5), "host-a")["new"] == []
     shell(lake, "host-a", DAY + 5 * D + 9 * H, "/usr/bin/nc")
+    arrived(lake, now + D - H)
     run_once(cfg, ledger, lake, expected("host-a"), now=now + D)
     new = one(pairs_view(ledger, cfg.process_pairs, [], days=1), "host-a")["new"]
     assert [p["child"] for p in new] == ["nc"]
@@ -167,6 +176,7 @@ def test_a_read_that_fails_fails_the_run_and_is_read_again(tmp_path):
         return real(sql, params)
 
     lake.query = query
+    arrived(lake, DAY + D + 2 * H)
     result = run_once(cfg, ledger, lake, expected("host-a"), now=DAY + D + 3 * H)
     assert not result.ok
     assert "the engine said no" in result.summary["process_pairs"]["error"]
@@ -191,6 +201,7 @@ def test_the_command(tmp_path, capsys):
     assert main(["pairs", "--config", str(off)]) == 2
     path = settings_file(tmp_path, process_pairs={"backfill_days": 1})
     args = ["--config", str(path), "--now", (DAY + D + 3 * H).isoformat()]
+    arrived(lake, DAY + D + H)
     main(["run", *args], open_lake=lambda s: lake)
     capsys.readouterr()
     assert main(["pairs", "--config", str(path)]) == 0
@@ -201,3 +212,37 @@ def test_the_command(tmp_path, capsys):
 def test_bad_settings_are_refused(tmp_path, bad):
     with pytest.raises(ValueError):
         settings(tmp_path, process_pairs=bad)
+
+
+def test_the_later_of_two_records_of_one_millisecond_is_the_parent(tmp_path):
+    lake, ledger = Lake(), Ledger(tmp_path / "l.db")
+    linux(lake, "host-a", DAY + H, pid=10, ppid=1, exe="/usr/bin/python3", serial=8)
+    linux(lake, "host-a", DAY + H, pid=10, ppid=1, exe="/usr/bin/env", serial=7)
+    linux(lake, "host-a", DAY + 2 * H, pid=11, ppid=10, exe="/usr/bin/id")
+    update(lake, ledger, DAY + D + 3 * H, PairsConfig(learn_days=1, backfill_days=1))
+    with transaction(ledger.path) as db:
+        assert db.execute("SELECT parent, child FROM process_pair").fetchall()[0][0] == "python<n>"
+
+
+def test_a_host_with_no_known_parent_is_not_measured_and_4688_is_read(tmp_path):
+    lake, ledger = Lake(), Ledger(tmp_path / "l.db")
+    cfg = PairsConfig(learn_days=1, backfill_days=2, days_per_run=2)
+    for d in range(2):
+        linux(lake, "host-a", DAY + d * D + H, pid=11, ppid=999, exe="/usr/bin/id")
+        win = {"parentProcessName": r"C:\\x\\a.exe", "newProcessName": r"C:\\x\\b.exe"}
+        event = json.dumps({"data": {"win": {"eventdata": win}}})
+        lake.archive("win-a", DAY + d * D + H, event, "windows_eventchannel")
+    update(lake, ledger, DAY + 2 * D + 3 * H, cfg)
+    view = pairs_view(ledger, cfg, [])
+    assert one(view, "host-a")["state"] == "not measured"
+    assert one(view, "win-a")["state"] == "measured"
+    assert "win-a: 0 new; 0 of 1 starts without a known parent" in render_pairs(view)
+
+
+def test_a_day_the_archive_has_nothing_after_is_left_for_later(tmp_path):
+    lake, ledger = Lake(), Ledger(tmp_path / "l.db")
+    shell(lake, "host-a", DAY + H, "/usr/bin/ls")
+    cfg = PairsConfig(backfill_days=1)
+    out = update_pairs(ledger, lake.query, lake, CAT, cfg, None, None, DAY + D + 3 * H)
+    assert out["ok"] and out["days_read"] == [] and out["days_left"] == 1
+    assert update(lake, ledger, DAY + D + 4 * H, cfg)["days_read"] == ["2026-03-01"]

@@ -7,7 +7,7 @@ new version folder, a temporary file or a container layer is not a new pair.
 
 What counts as a process start:
 
-* a Sysmon (or Windows Security) record that names the parent image and the image;
+* a Sysmon (parent image, image) or Windows Security 4688 (parent and new process name) record;
 * a Linux audit ``EXECVE`` record whose rule key is one of ``process_keys``, that is, a rule that
   records EVERY execution of a user or of root.  A watch on single programs (``sudo``) is not one:
   a host that only has those would get a baseline of nothing, so it stays "not measured".  Linux
@@ -35,6 +35,7 @@ from ..lake.dialect import STRUCT, dialect_of
 from ..lake.sqlparams import quote_table
 from .expected import Applies, ExpectedChangeConfig
 from .ledger import Ledger
+from .text import plain
 
 __all__ = [
     "PairsConfig",
@@ -129,8 +130,11 @@ def read_day_sql(lake: Any, catalog: str, cfg: PairsConfig) -> str:
     exe = _raw(d, "$.data.audit.exe")
     a0 = _raw(d, "$.data.audit.execve.a0")
     key = _raw(d, "$.data.audit.key")
-    wp = _raw(d, "$.data.win.eventdata.parentImage")
-    wc = _raw(d, "$.data.win.eventdata.image")
+    serial = f"CAST({_raw(d, '$.data.audit.id')} AS bigint)"
+    wp, wc = (
+        f"COALESCE({_raw(d, f'$.data.win.eventdata.{a}')}, {_raw(d, f'$.data.win.eventdata.{b}')})"
+        for a, b in (("parentImage", "parentProcessName"), ("image", "newProcessName"))
+    )
     keys = ", ".join(f"'{k}'" for k in cfg.process_keys)
     stretch = 'substr(CAST("time" AS varchar), 1, 15)'
     return (
@@ -139,12 +143,12 @@ def read_day_sql(lake: Any, catalog: str, cfg: PairsConfig) -> str:
         f'WHERE "time" >= :since AND "time" < :until AND {_DECODERS} '
         f"AND (({key} IN ({keys}) AND {a0} IS NOT NULL AND {exe} IS NOT NULL) "
         f"OR ({wp} IS NOT NULL AND {wc} IS NOT NULL))), "
-        f'p AS (SELECT "agent_name" AS h, {pid} AS pid, {exe} AS exe, "time" AS t FROM {table} '
+        f'p AS (SELECT "agent_name" AS h, {pid} AS pid, {exe} AS exe, "time" AS t, {serial} AS serial FROM {table} '
         f'WHERE "time" >= :parents AND "time" < :until AND {_DECODERS} AND {exe} IS NOT NULL '
         f'AND "agent_name" IN (SELECT h FROM s WHERE wp IS NULL)), '
         f"j AS (SELECT s.id, s.h, s.b, COALESCE(s.wp, p.exe) AS parent, "
         f"COALESCE(s.wc, s.exe) AS child, "
-        f"row_number() OVER (PARTITION BY s.id ORDER BY p.t DESC) AS n "
+        f"row_number() OVER (PARTITION BY s.id ORDER BY p.t DESC, p.serial DESC) AS n "
         f"FROM s LEFT JOIN p ON s.wp IS NULL AND p.h = s.h AND p.pid = s.pp AND p.t <= s.t) "
         f"SELECT h AS host, b AS stretch, parent, child, count(*) AS n FROM j WHERE n = 1 "
         f"GROUP BY h, b, parent, child LIMIT {cfg.max_rows + 1}"
@@ -262,8 +266,13 @@ def update_pairs(
         if newest is not None:
             day = date.fromisoformat(newest) + timedelta(days=1)
         sql = read_day_sql(lake, catalog, cfg)
+        archive = quote_table(f"{catalog}.soc.raw_archive")
+        later = f'SELECT 1 AS one FROM {archive} WHERE "time" >= :until LIMIT 1'
         while day <= last and len(out["days_read"]) < cfg.days_per_run:
             since = datetime(day.year, day.month, day.day, tzinfo=UTC)
+            # an archive that has nothing after the day may still be behind: leave the day for later
+            if not run(later, {"until": since + timedelta(days=1)}):
+                break
             rows = run(
                 sql,
                 {
@@ -309,15 +318,20 @@ def pairs_view(
             if host is not None and key != host.casefold():
                 continue
             seen = db.execute(
-                "SELECT day, capped FROM process_day WHERE host = ? ORDER BY day", (name,)
+                "SELECT day, capped, starts, unknown_parent FROM process_day "
+                "WHERE host = ? ORDER BY day",
+                (name,),
             ).fetchall()
             entry: dict[str, Any] = {"host": name, "days": len(seen), "new": []}
-            if not seen or seen[-1][0] < since:
+            window = [row for row in seen if row[0] >= since]
+            entry["starts"] = sum(row[2] for row in window)
+            entry["unknown_parent"] = sum(row[3] for row in window)
+            if entry["starts"] == entry["unknown_parent"]:  # none, or no parent found for any
                 entry["state"] = "not measured"
             elif len(seen) <= cfg.learn_days:
                 entry["state"] = "learning"
             else:
-                entry["state"] = "capped" if seen[-1][1] else "measured"
+                entry["state"] = "capped" if any(row[1] for row in window) else "measured"
                 learned = seen[cfg.learn_days][0]  # the first day after the learning days
                 entry["new"] = [
                     {"day": d, "parent": p, "child": c, "count": n}
@@ -337,17 +351,21 @@ def render_pairs(view: Mapping[str, Any]) -> str:
     lines = [f"process pairs, new since {view['since']} (read up to {view['last_day']})"]
     unmeasured = []
     for h in view["hosts"]:
+        host = plain(h["host"])
         if h["state"] == "not measured":
-            unmeasured.append(h["host"])
+            unmeasured.append(host)
             continue
         if h["state"] == "learning":
-            lines.append(f"{h['host']}: learning, {h['days']} of {view['learn_days']} days")
+            lines.append(f"{host}: learning, {h['days']} of {view['learn_days']} days")
             continue
-        note = (
-            " (at the pair limit: not every new pair is stored)" if h["state"] == "capped" else ""
-        )
-        lines.append(f"{h['host']}: {len(h['new'])} new{note}")
-        lines += [f"  {p['day']}  {p['parent']} > {p['child']}  x{p['count']}" for p in h["new"]]
+        note = f"; {h['unknown_parent']} of {h['starts']} starts without a known parent"
+        if h["state"] == "capped":
+            note += "; at the pair limit: not every new pair is stored"
+        lines.append(f"{host}: {len(h['new'])} new{note}")
+        lines += [
+            f"  {p['day']}  {plain(p['parent'])} > {plain(p['child'])}  x{p['count']}"
+            for p in h["new"]
+        ]
     if unmeasured:
         lines.append(f"not measured ({len(unmeasured)}): {', '.join(unmeasured)}")
     return "\n".join(lines) + "\n"

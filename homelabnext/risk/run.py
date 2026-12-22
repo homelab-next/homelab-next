@@ -325,14 +325,13 @@ def run_once(
         summary = _summary(
             cfg, now, intake, coverage, problems, scores if not problems else [], stored, extra
         )
-        pairs = _pairs(cfg, ledger, lake, now)
-        if pairs is not None:  # after the scores: a failed read loses no score, and fails the run
-            summary["process_pairs"] = pairs
-            if not pairs["ok"]:
-                problems.append(f"process pairs: {pairs['error']}")
-                summary["ok"] = False
         _remember(ledger, started, clock, now, summary, coverage)
-        return RunResult(True, not problems, summary)
+        # after the scores are stored and the run recorded: a slow or failed read loses neither
+        pairs = _pairs(cfg, ledger, lake, now)
+        if pairs is not None:
+            summary["process_pairs"] = pairs
+        ok = not problems and (pairs is None or pairs["ok"])
+        return RunResult(True, ok, summary)
 
 
 def backfill(

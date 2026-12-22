@@ -133,12 +133,15 @@ def _print_run(result: RunResult) -> int:
     print(json.dumps(result.summary, indent=2, sort_keys=True, default=str))
     if not result.ran:
         print("hnx risk: another run holds the ledger: nothing was done", file=sys.stderr)
-    elif not result.ok:
+    elif not result.summary["ok"]:
         print(
             "hnx risk: the run is NOT ok: no score was stored; "
             + "; ".join(result.summary["problems"]),
             file=sys.stderr,
         )
+    pairs = result.summary.get("process_pairs")
+    if pairs is not None and not pairs["ok"]:
+        print(f"hnx risk: process pairs were not read: {pairs['error']}", file=sys.stderr)
     return result.exit_code
 
 
