@@ -12,6 +12,12 @@
       - research_gateway_model is string and research_gateway_model is match(research_model_pattern)
       - research_image is match(research_pinned_ref_pattern)
       - research_tag != 'latest'
+      - research_build_repositories is sequence and research_build_repositories is not string and research_build_repositories is not mapping
+      # the lab's own image, and no other, has the -brotli<version> tag
+      - >-
+        research_tag is match(research_derived_tag_pattern) if research_repository in research_build_repositories
+        else '-brotli' not in research_tag
+      - research_image_archive == '' and research_image_archive_sha256 == '' or (research_image_archive is match(research_path_pattern) and research_image_archive_sha256 is match('^[0-9a-f]{64}\Z'))
       # an IPv4 address in dotted form (the guest's): a hostname and all interfaces are refused
       - research_bind is match(research_ipv4_pattern)
       - research_bind != '0.0.0.0'

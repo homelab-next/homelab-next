@@ -8,6 +8,13 @@
 # research_gateway_impls (required): the product(s) the gateway row names (the gateway and an engine behind it
 # both answer as 'inference', and this service may reach the gateway only)
 research_image: "docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0"
+# The lab's own image with a fixed Brotli (modules/research/image/Dockerfile; README, "Own image with a
+# fixed Brotli") is pinned in research_image as <repository>:<version>-brotli<brotli version>@sha256:<digest>,
+# the repository one of these. It is on no registry: research_image_archive names a `docker save` of it
+# on the guest and research_image_archive_sha256 that file's sha256 (both, or neither).
+research_build_repositories: [localhost/hnx-research]
+research_image_archive: ""
+research_image_archive_sha256: ""
 # the model role the service asks the gateway for (a role of the gateway's spec, never an engine's name)
 research_gateway_model: main-reasoner
 # the gateway key of this service (the gateway spec's `keys:` entry for it), read by name

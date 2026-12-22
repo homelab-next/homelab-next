@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# The lab's own image is on no registry: it is loaded from research_image_archive (a `docker save` of it on
+# the guest) when the daemon lacks the pinned digest. The archive's sha256 is checked BEFORE the load
+# and the digest after it. The daemon must keep image digests across save and load (the containerd
+# image store, the default of current Docker).
+- name: Ask whether the daemon already has the pinned image
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ research_repository }}@{{ research_digest }}"]
+  register: research_have_image
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Load the pinned image from the archive when the daemon lacks it
+  when: research_have_image.rc != 0
+  block:
+    - name: Read the archive
+      ansible.builtin.stat:
+        path: "{{ research_image_archive }}"
+        follow: false
+        checksum_algorithm: sha256
+      register: research_archive
+    - name: Refuse anything but a regular archive whose sha256 is the pinned one (before anything is loaded)
+      ansible.builtin.assert:
+        that:
+          - research_archive.stat.exists and research_archive.stat.isreg
+          - research_archive.stat.checksum | default('') == research_image_archive_sha256
+        fail_msg: >-
+          research: {{ research_image_archive }} is not a regular file whose sha256 is research_image_archive_sha256
+    - name: Load the image
+      ansible.builtin.command:
+        argv: [docker, load, -i, "{{ research_image_archive }}"]
+      changed_when: true
+    - name: The pinned digest is there now
+      ansible.builtin.command:
+        argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ research_repository }}@{{ research_digest }}"]
+      register: research_loaded
+      changed_when: false
+      failed_when: false
+    - name: Refuse to go on when the load did not provide the pinned digest
+      ansible.builtin.assert:
+        that: research_loaded.rc == 0
+        fail_msg: >-
+          research: {{ research_image_archive }} was loaded and the daemon still lacks {{ research_repository }}@{{ research_digest }}.
+          Likely cause: a daemon with the classic image store does not keep the digest of a never-pushed
+          image across save and load (`docker info` must show the containerd snapshotter,
+          io.containerd.snapshotter.v1). Otherwise the archive holds another image than the pinned one.
+      when: not ansible_check_mode  # a dry run loads nothing

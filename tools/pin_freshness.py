@@ -579,7 +579,8 @@ NOTES: dict[str, str] = {
         "an image (modules/research): bump the tag and its digest together, with product.version in "
         "modules/research/module.yml; the same or a newer version only (the application migrates every "
         "account's encrypted database forward on first start and cannot go back; the role refuses an older "
-        "target), so export the data directory first (the upgrade playbook does)"
+        "target), so export the data directory first (the upgrade playbook does); move "
+        "modules/research/image/Dockerfile's FROM with it (and rebuild the lab's own image where one is used)"
     ),
     "role:misp/misp_core_image": (
         "an image (modules/misp): bump the tag and its digest together with role:misp/misp_modules_image, "

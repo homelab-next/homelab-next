@@ -63,6 +63,46 @@ syntax, e.g. `30 per 15 minutes`) sets it (`LDR_SECURITY_RATE_LIMIT_LOGIN`; the 
 start). Callers sign in once per run, not per request; the role's account step and the health hook
 sign in once each.
 
+## Own image with a fixed Brotli
+
+The upstream image unpacks Brotli-packed answers from foreign sites with a Brotli older than the fixes
+for CVE-2026-111497. `image/Dockerfile` builds the same upstream image (same reference and digest)
+with only the Python package `brotli` upgraded in the application's virtual environment (one version,
+one wheel by sha256) and Debian's `brotli` packages upgraded to one exact version. The application,
+user, entrypoint, command and ports are the upstream's. Using it is optional: with the upstream pin
+the role works as before.
+
+**Build** (a checkout of this repository, on an x86_64 machine with the network and the containerd
+image store):
+
+```bash
+docker build --provenance=false --sbom=false -t localhost/hnx-research:1.10.7-brotli1.2.1 modules/research/image
+docker run --rm --network none --entrypoint /install/.venv/bin/python localhost/hnx-research:1.10.7-brotli1.2.1 -c 'import brotli; print(brotli.__version__)'
+docker image inspect --format '{{.Id}}' localhost/hnx-research:1.10.7-brotli1.2.1      # sha256:<digest>, the pin
+docker save -o hnx-research-1.10.7-brotli1.2.1.tar localhost/hnx-research:1.10.7-brotli1.2.1
+sha256sum hnx-research-1.10.7-brotli1.2.1.tar
+```
+
+The build stops if the Python package or a Debian `brotli` package is not the wanted version, or if
+any other Debian package or Python distribution changes. The Debian security archive keeps only its
+newest version: when `ARG BROTLI_DEB_VERSION` is gone from it, set the version it then holds. A
+rebuild need not give the same digest; the pin is the one you built and saved.
+
+**Pin** (copy the archive to the guest first):
+
+```yaml
+research_image: localhost/hnx-research:1.10.7-brotli1.2.1@sha256:<digest>
+research_image_archive: /var/lib/hnx-images/hnx-research-1.10.7-brotli1.2.1.tar
+research_image_archive_sha256: <sha256>
+```
+
+The role takes the `<version>-brotli<brotli version>` tag only from `research_build_repositories`. It
+loads the archive when the daemon lacks the digest, after checking the sha256.
+
+**Roll out:** converge the module as usual, or run the upgrade playbook with the reference as its
+target. **Go back:** pin the previous reference and converge. The role does not compare Brotli
+versions, so going back to the upstream image brings the hole back without a warning.
+
 ## Hooks
 
 - **readiness**: the container engine is ready, the inputs are valid, the gateway and the search

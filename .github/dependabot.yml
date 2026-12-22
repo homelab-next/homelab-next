@@ -186,6 +186,21 @@ updates:
     commit-message:
       prefix: "deps"
 
+  # The application image the lab rebuilds with a fixed Brotli (modules/research/image): FROM is the
+  # role's own pin, and a test fails a bump of one without the other, so finish it by hand.
+  - package-ecosystem: docker
+    directories:
+      - "/modules/research/image"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    commit-message:
+      prefix: "deps"
+
   # The application images the lab rebuilds with a newer PHP (modules/{misp,freshrss}/image): FROM is
   # the role's own pin, and a test fails a bump of one without the other, so finish it by hand.
   - package-ecosystem: docker
