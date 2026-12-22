@@ -10,7 +10,6 @@ import importlib.util
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -280,14 +279,7 @@ def test_nothing_in_the_repository_chooses_another_method():
 
 def test_no_secret_has_a_name_that_stays_in_the_log():
     """A secret under one of the names sudo drops would still be logged."""
-    if not shutil.which("git"):
-        pytest.skip("no git")
-    files = subprocess.run(
-        ["git", "grep", "-l", "-E", r"^\s+environment:", "--", "*.yml"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    ).stdout.split()
+    files = _tracked("grep", "-l", "-E", r"^\s+environment:", "--", "*.yml")
     assert files
 
     class Loader(yaml.SafeLoader):
