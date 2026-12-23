@@ -359,8 +359,9 @@ pack, pack_hash = assemble_pack(manifest, {"sections": {...}, "pregates": {...}}
   section, compared normalised; numbers follow first appearance in pack order). Types: private
   keys, JWTs, vendor tokens (AWS, GitHub, GitLab, Slack, Google, npm, Hugging Face, Stripe-style,
   `sk-` keys, `Authorization:` credentials of any scheme: Bearer, Basic, Digest, Token, ...),
-  keyed secrets (`password=`, `DB_PASS=`, `"token":`, a quoted value with spaces, `--password x`,
-  "the password is x", `Cookie:`/`Set-Cookie:` values, `user:pass@` in URLs), deny-list terms, Luhn-checked card numbers with an issuer
+  keyed secrets (`password=`, `DB_PASS=`, `"token":`, a quoted value with spaces, `--password x`
+  also quoted, "the password is x", `Cookie:`/`Set-Cookie:` values, `user:pass@` in URLs, the user
+  possibly empty, and a URL's `?key=`/`?sig=`/`?signature=`), deny-list terms, Luhn-checked card numbers with an issuer
   prefix, e-mail addresses, national-id shapes (SSN, NINO, keyed passport/tax ids), IP addresses
   and phone numbers (an IPv4-mapped IPv6 address is one address). Matching runs on the text and
   again on a view without format characters (zero-width space, BOM) and with Unicode digits

@@ -113,11 +113,18 @@ def is_candidate(obj: Mapping[str, Any], min_restarts: int = MIN_RESTARTS) -> bo
 
 
 def read_log_tail(runner: Runner, name: str, lines: int = LOG_LINES) -> str:
-    """The last ``lines`` lines of a container's log, cut to the last :data:`LOG_BYTES` bytes."""
+    """The last ``lines`` lines of a container's log, cut to the last :data:`LOG_BYTES` bytes.
+
+    A line the byte cut lands in is left out whole: its end alone may be a secret without the
+    key or URL that would have marked it for redaction.
+    """
     if not NAME_RE.match(name):
         raise CollectError("container name does not fit the allowed pattern")
     out = _docker(runner, "logs", "--tail", str(int(lines)), name)
-    return out[-LOG_BYTES:].decode("utf-8", "replace")
+    tail = out[-LOG_BYTES:]
+    if len(out) > LOG_BYTES and out[-LOG_BYTES - 1 : -LOG_BYTES] != b"\n":
+        tail = tail.partition(b"\n")[2]
+    return tail.decode("utf-8", "replace")
 
 
 def _restarts(obj: Mapping[str, Any]) -> int:

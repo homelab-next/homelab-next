@@ -13,7 +13,8 @@ What is redacted, by type (the type is part of the replacement):
 ``secret``      the *value* of a password/secret/token/api-key style key (``key=value``,
                 ``key: value``, JSON and YAML, a quoted value with spaces in it, ``DB_PASS=``,
                 ``--password value``, "the password is ..."), a ``Cookie:``/``Set-Cookie:``
-                header's value, and the password in a ``scheme://user:password@host`` URL
+                header's value, the password in a ``scheme://user:password@host`` URL (the
+                user may be empty) and a URL's ``?key=``/``?sig=``/``?signature=`` value
 ``denylist``    any term from a caller-supplied deny-list (literal word or ``re:`` regex)
 ``card``        a payment card number: 13-19 digits, a known issuer prefix and a valid Luhn digit
 ``email``       every e-mail address, documentation domains included
@@ -347,8 +348,23 @@ _RULES: tuple[_Rule, ...] = (
         "v",
         _is_keyed_secret,
     ),
-    # user:password@ in a URL
-    _r("secret", r"(?i)[a-z][a-z0-9+.-]{0,31}://[^\s:/@]+:(?P<v>[^\s@/]+)@", "v"),
+    # user:password@ in a URL; the user may be empty (redis://:password@host)
+    _r("secret", r"(?i)[a-z][a-z0-9+.-]{0,31}://[^\s:/@]*:(?P<v>[^\s@/]+)@", "v"),
+    # ?key=value and a signed URL's ?sig=: "key" alone is no key word, in a query string it is
+    _r(
+        "secret",
+        r"(?i)[?&](?:key|sig|signature)=(?P<v>[^&#\s\"'<>]{3,})",
+        "v",
+        lambda m, _text: not _NOT_SECRET_VALUE_RE.search(m.group("v")),  # ?key=${API_KEY}
+    ),
+    # --password "a quoted value" / --token='with spaces'
+    _r(
+        "secret",
+        rf"(?i)(?<![\w-])--?(?P<k>{_FLAG_KEY})[ =](?P<q>[\"'])"
+        r"(?P<v>(?:(?!(?P=q))[^\r\n]){1,512})(?P=q)",
+        "v",
+        _is_keyed_secret,
+    ),
     # "key": "a quoted value", key: 'with spaces in it' (the whole quoted value)
     # The quotes may be backslash-escaped (``DB_PASSWORD=\"x\"``, ``{\"password\": \"x\"}``: text
     # that was JSON-encoded, a string inside a string): ``bs`` is the run of backslashes before the
