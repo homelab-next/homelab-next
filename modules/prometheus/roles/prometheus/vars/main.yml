@@ -64,6 +64,15 @@ prometheus_event_source_pattern: '^svc:[a-z][a-z0-9]*(-[a-z0-9]+)*\Z'
 prometheus_route_keys: [name, match, topic, priority, hold, webhook_url, webhook_auth_ref, webhook_every_minutes]
 prometheus_route_match_keys: [alertname_in, label_regex]
 prometheus_hold_keys: [match, for_seconds]
+# the incident sender (README "Incident routes"): where it is installed, when it runs, and what a route may carry
+prometheus_incident_script: /usr/local/libexec/homelabnext/prometheus-incident-notify
+prometheus_incident_schedule: "*-*-* *:*:30 UTC"  # between two runs of the forwarder, which reads its state
+prometheus_incident_route_keys: [name, topic, match, mode, ring_after_seconds, lingers, subjects, general_topic_too, hosts]
+prometheus_incident_host_keys: [name, instance_regex, service_regex, label_regex, self_repair, recovered_when, note]
+prometheus_incident_modes: [quiet_then_ring, at_once, quiet, "off", false]  # YAML reads a bare off as false
+prometheus_alertname_pattern: '^[A-Za-z_:][A-Za-z0-9_:]{0,127}\Z'
+# plain words for a title or a body: ASCII, no quotes and nothing that could end a header
+prometheus_incident_text_pattern: '^[A-Za-z0-9][A-Za-z0-9 ,.:;()/+-]*\Z'
 prometheus_seat_only_keys: [alertname, agent]
 # the webhook token references of the routes that have a webhook (credentials.yml checks each)
 prometheus_route_auth_refs: >-

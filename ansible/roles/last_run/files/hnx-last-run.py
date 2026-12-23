@@ -47,6 +47,7 @@
 #     - timer:openbao/acme-renew
 #     - timer:pci_reset_method/hnx-pci-reset-check
 #     - timer:prometheus/alerts
+#     - timer:prometheus/incidents
 #     - timer:prowler/scan
 #     - timer:restore_drill/drill
 #     - timer:retro_hunt/retro-hunt-run

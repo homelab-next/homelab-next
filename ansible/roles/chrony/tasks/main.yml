@@ -6,6 +6,13 @@
     that: ansible_facts['os_family'] == 'Debian'
     fail_msg: "chrony supports Debian-family guests only (got {{ ansible_facts['os_family'] }})"
 
+# config.yml looks again; this look keeps a guest that cannot read its host's clock untouched
+- name: Check the host's clock before anything is installed or written
+  ansible.builtin.include_tasks: host_clock.yml
+  vars:
+    chrony_host_clock_load: true
+  when: chrony_host_clock | bool
+
 - name: Install chrony (it replaces systemd-timesyncd, which the package removes)
   ansible.builtin.apt:
     name: chrony

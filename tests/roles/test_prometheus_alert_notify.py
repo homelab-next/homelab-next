@@ -139,6 +139,7 @@ def env(tmp_path):
             "prometheus_alert_routes": [],
             "prometheus_alert_hold": [],
             "prometheus_alert_hold_textfile_dir": "",
+            "prometheus_incident_routes": [],
             "prometheus_alert_seat_only": [],
             "prometheus_route_auth_dir": str(tmp_path / "routes"),
             # the role's defaults: no alert events

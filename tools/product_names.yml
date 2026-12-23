@@ -283,6 +283,8 @@ allow:
     reason: "the tests of the metrics module's role (modules/prometheus/roles/prometheus), named for the module id as a module role must be (role:<module id>); they run the product's own promtool for its configuration and rules"
   - path: "tests/roles/test_prometheus_alert_notify.py"
     reason: "the tests of the metrics module's alert forwarder, a script of the role named for the module id (modules/prometheus/roles/prometheus/templates)"
+  - path: "tests/roles/test_prometheus_incident_notify.py"
+    reason: "the tests of the metrics module's incident sender, a script of the role named for the module id (modules/prometheus/roles/prometheus/templates)"
   - path: "tests/generators/test_node_targets.py"
     reason: "the tests of the metrics generator's host target list (the node_targets option), keyed by the generator's id and its output paths; the generator is counted where it lives, homelabnext/generators/builtin.py"
   - path: "ansible/roles/node_exporter/**"

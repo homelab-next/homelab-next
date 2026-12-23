@@ -73,6 +73,12 @@
           ({{ (prometheus_send_status.content | default('e30=') | b64decode | from_json).error | default('') }},
           at {{ (prometheus_send_status.content | default('e30=') | b64decode | from_json).time | default('?') }}):
           the notify service or the publish token needs attention
+    - name: The incident sender had a good run lately
+      ansible.builtin.include_tasks:
+        file: incidents_health.yml
+        apply:
+          tags: [health]
+      when: prometheus_incident_routes | length > 0
     - name: The alert forwarder ran lately (its last-run record is fresh)
       ansible.builtin.include_tasks:
         file: forwarder.yml

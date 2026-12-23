@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: Apache-2.0
+# The incident sender (README "Incident routes"): the script, one test message when its topics or its
+# channel changed, and its timer. No route: all of it goes again. It uses the forwarder's publish
+# token, endpoint and state directory (alerts.yml, which runs first), and nothing here touches the
+# forwarder: while this sender is missing or fails, the forwarder posts its alerts.
+- name: Install the incident sender
+  when: prometheus_incident_routes | length > 0
+  block:
+    - name: Write the incident sender
+      ansible.builtin.template:
+        src: incident-notify.py.j2
+        dest: "{{ prometheus_incident_script }}"
+        mode: "0700"
+
+    - name: Test the topics of the incident routes once when they changed (--test; skipped in check mode)
+      when: prometheus_notify_test_on_change | bool and not ansible_check_mode
+      block:
+        - name: Fingerprint the channel (URL, token digest, the topics of the routes that are on)
+          ansible.builtin.set_fact:
+            prometheus_incident_channel_fp: >-
+              {{ ([prometheus_notify_url, lookup('hnx_secret', prometheus_notify_auth_ref) | trim | hash('sha256')]
+                  + (prometheus_incident_routes | rejectattr('mode', 'defined') | map(attribute='topic') | list
+                     + (prometheus_incident_routes | selectattr('mode', 'defined') | rejectattr('mode', 'in', ['off', false])
+                        | map(attribute='topic') | list)) | unique | sort | list)
+                 | join('|') | hash('sha256') }}
+          no_log: true
+        - name: Look for the digest of the channel last tested
+          ansible.builtin.slurp:
+            src: "{{ prometheus_state_dir }}/incident-channel-test.sha256"
+          register: prometheus_incident_channel_tested
+          failed_when: false
+        - name: Send one test message through the script's own send path
+          ansible.builtin.command:
+            argv: ["{{ prometheus_incident_script }}", --test]
+          register: prometheus_incident_channel_test
+          when: >-
+            prometheus_incident_channel_tested.content is not defined
+            or (prometheus_incident_channel_tested.content | b64decode | trim) != prometheus_incident_channel_fp
+          changed_when: true
+          failed_when: false
+        - name: Fail the play with the script's error when a topic could not be reached
+          ansible.builtin.assert:
+            that: prometheus_incident_channel_test is skipped or prometheus_incident_channel_test.rc == 0
+            fail_msg: >-
+              prometheus: the incident sender did not deliver its test message
+              ({{ (prometheus_incident_channel_test.stderr | default('') | trim) or (prometheus_incident_channel_test.stdout | default('') | trim) }});
+              its timer is not started, and the alert forwarder goes on posting these alerts
+        - name: Remember the tested channel, so an unchanged one is not tested again
+          ansible.builtin.copy:
+            dest: "{{ prometheus_state_dir }}/incident-channel-test.sha256"
+            content: "{{ prometheus_incident_channel_fp }}\n"
+            mode: "0600"
+          when: prometheus_incident_channel_test is not skipped
+
+    - name: Write the incident sender's service and timer units
+      ansible.builtin.template:
+        src: "incidents.{{ item }}.j2"
+        dest: "{{ prometheus_unit_dir }}/hnx-prometheus-incidents.{{ item }}"
+        mode: "0644"
+      loop: [service, timer]
+      register: prometheus_incident_units
+
+    - name: Ask whether the incident sender's timer is enabled and started
+      ansible.builtin.command:
+        argv: ["{{ prometheus_systemctl_cli }}", "{{ item }}", hnx-prometheus-incidents.timer]
+      loop: [is-enabled, is-active]
+      register: prometheus_incident_timer
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Reload systemd (units changed) and enable and start the timer (changed, or not both)
+      ansible.builtin.command:
+        argv: "{{ [prometheus_systemctl_cli] + item }}"
+      vars:
+        prometheus_incident_timer_owed: >-
+          {{ prometheus_incident_units is changed
+             or prometheus_incident_timer.results | map(attribute='stdout', default='') | map('trim') | list != ['enabled', 'active'] }}
+      loop: >-
+        {{ ([['daemon-reload']] if prometheus_incident_units is changed else [])
+           + ([['enable', '--now', 'hnx-prometheus-incidents.timer']] if prometheus_incident_timer_owed | bool else []) }}
+      loop_control:
+        label: "{{ item | join(' ') }}"
+      changed_when: true
+
+# The log of incidents (incidents.jsonl) is kept: it is the only record of them.
+- name: Remove the incident sender when there is no incident route
+  when: prometheus_incident_routes | length == 0
+  block:
+    - name: Look for the incident sender's timer
+      ansible.builtin.stat:
+        path: "{{ prometheus_unit_dir }}/hnx-prometheus-incidents.timer"
+      register: prometheus_incident_timer_file
+    - name: Stop and disable the incident sender's timer
+      ansible.builtin.command:
+        argv: ["{{ prometheus_systemctl_cli }}", disable, --now, hnx-prometheus-incidents.timer]
+      changed_when: true
+      when: prometheus_incident_timer_file.stat.exists
+    - name: Remove its units, its script and its state (not its log)
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ prometheus_unit_dir }}/hnx-prometheus-incidents.timer"
+        - "{{ prometheus_unit_dir }}/hnx-prometheus-incidents.service"
+        - "{{ prometheus_incident_script }}"
+        - "{{ prometheus_state_dir }}/incident-state.json"
+        - "{{ prometheus_state_dir }}/incident-state.json.lock"
+        - "{{ prometheus_state_dir }}/incident-wait.json"
+        - "{{ prometheus_state_dir }}/incident-channel-test.sha256"
+    - name: Reload systemd (the units are gone)
+      ansible.builtin.command:
+        argv: ["{{ prometheus_systemctl_cli }}", daemon-reload]
+      changed_when: true
+      when: prometheus_incident_timer_file.stat.exists

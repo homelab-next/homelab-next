@@ -3,6 +3,18 @@
 # own time sources, each a registry logical id (its host). Public pools are opt-in, so a guest in a
 # zone without internet egress never waits on one.
 chrony_pools: []
+# The host's clock, for a sealed guest with no way to a time server (default off; KVM guests only).
+# true loads the module ptp_kvm now and at every boot and adds its PTP clock as a reference clock,
+# so chrony_server_ids and chrony_pools may both be empty. The guest then trusts its host's clock,
+# and the host has to be synchronised itself. false removes what the role added for it (the module
+# stays loaded until a reboot).
+chrony_host_clock: false
+chrony_modprobe_cli: modprobe
+chrony_udevadm_cli: udevadm
+chrony_ptp_class_dir: /sys/class/ptp
+chrony_dev_dir: /dev  # udev links the host's clock here as ptp_kvm
+chrony_modules_load_dir: /etc/modules-load.d
+chrony_unit_dir: /etc/systemd/system
 # makestep: step the clock (instead of slewing) when it is off by more than this many seconds, in
 # the first chrony_makestep_limit updates only (a cold-booted guest is often far off).
 chrony_makestep_threshold: 1.0

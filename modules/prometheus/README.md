@@ -188,6 +188,69 @@ prometheus_alert_routes:
   `/etc/homelabnext/prometheus-route-<name>.auth` (0600) from the store, and removed when the route
   loses its webhook. The deploy's `--test` never calls a webhook.
 
+## Incident routes
+
+One machine that loses a graphics card fires several rules, some for minutes and some for half an hour,
+and restarting it stops its measurements. An **incident route** tells that as **one notification per host
+that changes**, instead of one message per change of the alert set. It has a sender of its own
+(`prometheus-incident-notify`, `hnx-prometheus-incidents.timer`, every minute), so a fault in it never
+stops the forwarder. Off by default (`prometheus_incident_routes: []` installs nothing, and removes it).
+
+```yaml
+prometheus_incident_routes:
+  - name: cards
+    topic: gpu-critical
+    match: {alertname_in: [GpuLost, GpuCountDropped, GpuDriverError], label_regex: {service: "model-[ab]$"}}
+    lingers: [GpuDriverError]        # its rule fires on for half an hour after a repair
+    hosts:
+      - name: gpu-a
+        instance_regex: "gpu-a\\.example\\.com:9100"
+        service_regex: "model-a"
+        self_repair: true            # the machine restarts itself after such a failure
+        recovered_when:
+          - hw_gpu_count{host="gpu-a"} == bool 2
+          - time() - hw_collector_last_run_timestamp_seconds{host="gpu-a"} < bool 180
+          - probe_success{service="model-a"}
+prometheus_incident_timezone: Europe/Berlin
+prometheus_incident_history: [{host: gpu-a, start: "2026-01-31T12:00:00Z"}]   # from before the log
+```
+
+| Message | When | Sound |
+|---|---|---|
+| `Graphics card on gpu-a: dropped out` | first sight of an alert | none (priority 2); rings (5) when `self_repair` is false or the host is unknown |
+| `... still down` | not back `ring_after_seconds` (900) after the first sight, unless it rang already | rings (5), once |
+| `... back` | proven back | short (3) |
+
+All messages of one incident carry the same `X-Sequence-ID`, so a phone app that knows it changes the
+notification it has. `mode`: `quiet_then_ring` (the table), `at_once` (the first message rings), `quiet`
+(nothing rings) or `off`. `match` works as in an alert route; an alert belongs to the first host that fits
+(`instance_regex`, `service_regex` or all of `label_regex`, each over the whole value). One that fits none
+is an incident of an unknown host, which rings at once. `subjects` changes the words "Graphics card".
+
+- **"Back" needs proof.** Every `recovered_when` expression must give a sample not older than 3 minutes and
+  only samples above 0 (so compare with `bool`), in two runs in a row, not before 5 minutes after the
+  first sight, and no alert of the incident may still fire except the `lingers` ones. A silent host is
+  down. Include the age of the host's own collector: a dead one leaves its last values standing.
+  `prometheus-incident-notify --check` prints what each expression gives now and posts nothing.
+- **What is posted twice, and what is not.** The forwarder leaves an alert off `prometheus_notify_topic` only
+  when the incident sender has taken it (the incident's last due message was delivered) and has had a good
+  run (metrics service asked, every message delivered) in the last 10 minutes. No state, a broken one, a
+  sender that stopped 10 minutes ago, an alert not taken within 3 minutes, also because the topic refuses:
+  the forwarder posts as if there were no route, with its hold.
+  Security alerts are always posted by the forwarder too. `general_topic_too: true` posts everything in
+  both places; use it until the owner has seen a message of the topic on the phone.
+- **One incident is one failure.** Alerts of the host that start within 30 minutes of the first sight join it
+  and are not told again. One that starts later, or returns after 30 minutes, is a new failure: a new
+  incident with its own messages, also when the host was never proven back.
+- **Every doubt rings:** a state file that cannot be read is put aside (`.broken`) and every host that is not
+  proven fine rings; a clock that stepped back makes a waiting ring due. When the metrics service does not
+  answer nothing is decided, and a ring that is due still goes out.
+- **Mutes** are the forwarder's ("Muted alerts"): a muted alert opens no incident, and one whose every alert
+  is muted waits. After the end it is told. (A security alert is muted here too; the forwarder posts it.)
+- **The log** `<state dir>/incidents.jsonl` gets one line per ended incident (host, start, end, alert names,
+  whether it rang), kept 400 days; "Third time in 7 days." counts it together with
+  `prometheus_incident_history`. A message shows host and alert names only, no other label and no summary.
+
 ## Held alerts
 
 Every firing alert is posted to `prometheus_notify_topic`, which in most labs rings a phone. A

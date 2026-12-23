@@ -6,11 +6,66 @@
 - name: Resolve and validate the time sources
   ansible.builtin.include_tasks: validate.yml
 
+- name: Check the host's clock before anything is written
+  ansible.builtin.include_tasks: host_clock.yml
+  vars:
+    chrony_host_clock_load: true
+  when: chrony_host_clock | bool
+
 - name: Ensure the state directory exists
   ansible.builtin.file:
     path: "{{ chrony_state_dir }}"
     state: directory
     mode: "0750"
+
+# chronyd ends at once when a reference clock's device is missing, so at boot the module is loaded
+# by systemd-modules-load and the unit waits for udev's link to the device (99-systemd.rules tags
+# the ptp subsystem, so systemd has a device unit for the link).
+- name: Set up the host clock for the next boot
+  when: chrony_host_clock | bool
+  block:
+    - name: Ensure the directories for the boot files exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ chrony_modules_load_dir }}"
+        - "{{ chrony_dropin | dirname }}"
+
+    - name: Load ptp_kvm at every boot
+      ansible.builtin.copy:
+        dest: "{{ chrony_modules_load_dir }}/homelabnext-chrony.conf"
+        content: "# Managed by homelabnext (role chrony): the host's clock as a PTP device.\nptp_kvm\n"
+        mode: "0644"
+
+    - name: Make the daemon's unit wait for the host clock's device
+      ansible.builtin.copy:
+        dest: "{{ chrony_dropin }}"
+        content: |
+          # Managed by homelabnext (role chrony): chronyd ends at once without its reference clock.
+          [Unit]
+          Wants=dev-ptp_kvm.device
+          After=dev-ptp_kvm.device systemd-modules-load.service
+        mode: "0644"
+      register: chrony_dropin_written
+
+- name: Remove the host clock's boot files (the module stays loaded until a reboot)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ chrony_modules_load_dir }}/homelabnext-chrony.conf"
+    - "{{ chrony_dropin }}"
+  register: chrony_dropin_removed
+  when: not chrony_host_clock | bool
+
+- name: Mark a reload of systemd's units as owed
+  ansible.builtin.copy:
+    dest: "{{ chrony_state_dir }}/daemon-reload-pending"
+    content: "the drop-in for the host clock changed; systemd has not reloaded since\n"
+    mode: "0640"
+  when: (chrony_dropin_written | default({})) is changed or chrony_dropin_removed is changed
 
 # Written by one template task, checked by `chronyd -p` (print the configuration and exit) before
 # it replaces the live file.  Not on Ansible's own temporary copy: Debian's AppArmor profile for
@@ -42,6 +97,23 @@
     content: "chrony.conf changed; the daemon has not been restarted since\n"
     mode: "0640"
   when: chrony_written is changed
+
+- name: Look for a reload of systemd's units still owed
+  ansible.builtin.stat:
+    path: "{{ chrony_state_dir }}/daemon-reload-pending"
+  register: chrony_reload_pending
+
+- name: Reload systemd's units while a reload is owed (before the restart)
+  when: chrony_reload_pending.stat.exists
+  block:
+    - name: Reload systemd's units
+      ansible.builtin.command:
+        argv: ["{{ chrony_systemctl_cli }}", daemon-reload]
+      changed_when: true
+    - name: Clear the owed reload
+      ansible.builtin.file:
+        path: "{{ chrony_state_dir }}/daemon-reload-pending"
+        state: absent
 
 - name: Look for a restart still owed
   ansible.builtin.stat:
