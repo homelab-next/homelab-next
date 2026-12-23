@@ -3,7 +3,7 @@
 # raptor_target_commit), export the results first, then converge with the new pin, which re-clones
 # the tag and reinstalls the packages (the install-time egress is needed again).
 #   ansible-playbook -i <inventory> modules/raptor/playbooks/upgrade.yml \
-#     -e raptor_target_version=<vX.Y.Z> -e raptor_target_commit=<40 hex>
+#     -e raptor_target_version=<vX.Y.Z> -e raptor_target_commit=<commit>
 # Then set raptor_version and raptor_source_commit in the site's settings to the same: a converge that
 # still names the older release is refused.
 - name: Upgrade the self-assessment framework

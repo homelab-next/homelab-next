@@ -125,7 +125,7 @@ def userns_works() -> bool:
 class Guest:
     """The directories and configuration the role makes, and a repository with two commits."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, object_format: str = "sha1"):
         self.root, self.src = root, root / "src"
         self.bundles = root / "bundles"
         for d in ("results", "workspace", "home", "bundles", "src", "src/cache", "repo", "etc"):
@@ -148,7 +148,7 @@ class Guest:
         }  # fmt: skip
         self.write()
         repo = root / "repo"
-        git(root, "init", "-q", "-b", "main", str(repo))
+        git(root, "init", "-q", "-b", "main", f"--object-format={object_format}", str(repo))
         (repo / "app.py").write_text(f"# {SECRET_LINE}\ncall(x, shell=True)\n")
         git(repo, "add", ".")
         git(repo, "commit", "-qm", "one")
@@ -200,8 +200,8 @@ class Guest:
 
 
 @pytest.fixture
-def guest(tmp_path, monkeypatch):
-    g = Guest(tmp_path)
+def guest(tmp_path, monkeypatch, request):
+    g = Guest(tmp_path, getattr(request, "param", "sha1"))
     monkeypatch.setenv(raptor.CONFIG_ENV, str(g.config))
     if not userns_works():  # what the containment itself does has its own tests, which need it
         monkeypatch.setattr(raptor, "contained", lambda argv, network=False: argv)
@@ -224,9 +224,13 @@ def contained_guest(guest):
 # ----------------------------------------------------------------------------- a bundle
 
 
+@pytest.mark.parametrize(
+    ("guest", "length"), [("sha1", 40), ("sha256", 64)], indirect=["guest"], ids=["sha1", "sha256"]
+)
 def test_a_bundle_is_scanned_at_exactly_the_commit_asked_for_and_the_checkout_removed(
-    guest, capsys
+    guest, length, capsys
 ):
+    assert len(guest.first) == length
     assert guest("run", f"bundle:demo@{guest.first}") == 0
     out = capsys.readouterr().out
     (record,) = guest.records()
@@ -243,6 +247,13 @@ def test_a_bundle_is_scanned_at_exactly_the_commit_asked_for_and_the_checkout_re
     assert guest.last()["tools"]["semgrep"]["findings"]["high"] == 0
 
 
+@pytest.mark.parametrize("length", [41, 63, 65])
+def test_a_commit_id_of_another_length_is_refused(guest, capsys, length):
+    assert guest("run", "bundle:demo@" + "a" * length) == 2
+    assert "40 or 64 hex commit" in capsys.readouterr().err
+    assert guest.records() == []
+
+
 def test_a_bundle_target_that_may_not_be_read_is_refused_before_anything_is_written(guest, capsys):
     def refused(spec: str, why: str) -> None:
         capsys.readouterr()
@@ -253,8 +264,8 @@ def test_a_bundle_target_that_may_not_be_read_is_refused_before_anything_is_writ
     at = f"@{guest.first}"
     refused(f"bundle:other{at}", "bundle:other is not on the allowlist")
     refused("bundle:demo", "name the commit")
-    refused(f"bundle:demo@{guest.first[:12]}", "40-hex commit")
-    refused(f"bundle:../demo{at}", "a bundle target is bundle:<name>@<40-hex commit>")
+    refused(f"bundle:demo@{guest.first[:12]}", "40 or 64 hex commit")
+    refused(f"bundle:../demo{at}", "a bundle target is bundle:<name>@<40 or 64 hex commit>")
     with guest.folder():
         guest.bundle.chmod(0o640)
     refused(f"bundle:demo{at}", "demo.bundle can be written by the service user")

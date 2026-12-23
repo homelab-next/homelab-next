@@ -275,7 +275,7 @@ For code the guest cannot or should not fetch itself (a private repository, a gu
 ```text
 git bundle create project.bundle HEAD    # where the repository is; then copy the file to the guest, and there:
 sudo install -o root -g hnx-raptor -m 0640 project.bundle /var/lib/hnx-modules/raptor/bundles/
-sudo -u hnx-raptor hnx-raptor run bundle:project@<40-hex commit>
+sudo -u hnx-raptor hnx-raptor run bundle:project@<40 or 64 hex commit>
 ```
 
 The folder and the file must belong to root or to `raptor_admin_user` (empty by default; it then owns the
@@ -379,10 +379,10 @@ list the same targets as `raptor_targets`.
 | `health` | the last install was finished, the checkout is the pinned commit, the environment imports upstream's runtime and Semgrep is at the pin, the cached rules are as recorded, **the sample scan finds its finding** (no network needed), each tool is at its pin, the wrapper lists exactly the configured allowlist, and there is no env file, or, with the gateway on, one that is root's, 0600 and holds only the gateway variables, and the gateway accepts this instance's key for its model list (read-only; `raptor_probe_gateway: false` skips it) |
 | `backup` | writes a fresh export, then a manifest naming the results and export directories (not the configuration directory, which holds the key) |
 | `restore` | `-e raptor_restore_source=<snapshot>`: checks the snapshot, then adds its files to the results; an existing run is never overwritten |
-| `upgrade` | validates a newer release and its 40-hex commit and records it as pending; the playbook exports, then converges (re-clone, commit check, reinstall) |
+| `upgrade` | validates a newer release and its commit and records it as pending; the playbook exports, then converges (re-clone, commit check, reinstall) |
 | `export` | writes the open-format exit copy (below); before the first run there is nothing to export and none is written |
 
-Run an upgrade with `-e raptor_target_version=<vX.Y.Z> -e raptor_target_commit=<40 hex>`
+Run an upgrade with `-e raptor_target_version=<vX.Y.Z> -e raptor_target_commit=<commit>`
 (`git rev-parse <tag>^{commit}`); it needs the install-time egress again. **Then set `raptor_version` and
 `raptor_source_commit` in the settings to the same release**: a converge whose settings still name an
 older one is refused, where it used to put the old release back without a word. It goes by

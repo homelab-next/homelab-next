@@ -65,7 +65,7 @@ HOST_RE = re.compile(
 PATH_RE = re.compile(r"^(/[A-Za-z0-9_.@+-]+)+\Z")
 URL_RE = re.compile(r"^https://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9_.@+~-]+)+\Z")
 BUNDLE_RE = re.compile(r"^(?P<name>[a-z0-9]+(?:[._-][a-z0-9]+)*)(?:@(?P<commit>.*))?\Z")
-COMMIT_RE = re.compile(r"^[0-9a-f]{40}\Z")
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")  # SHA-1, or SHA-256
 RUN_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\Z")
 #: one file inside the repository, as a known gap names it: no wildcard, no folder, not absolute, no ".."
 GAP_FILE_RE = re.compile(r"^(?:(?!\.{1,2}/)[^/*?\[\]\\]+/)*[^/*?\[\]\\]+(?P<kind>\.py|\.go)\Z")
@@ -120,7 +120,7 @@ def canonical(spec: str) -> str:
         found = BUNDLE_RE.match(rest)
         commit = found and found["commit"]
         if not found or (commit is not None and not COMMIT_RE.match(commit)):
-            raise Refused("a bundle target is bundle:<name>@<40-hex commit>")
+            raise Refused("a bundle target is bundle:<name>@<40 or 64 hex commit>")
         return f"bundle:{rest}"
     if kind != "repo":
         raise Refused("a target spec starts with repo:, bundle: or host:")
@@ -437,9 +437,11 @@ def check_out(cfg: dict, target: str, work: str) -> str:
         return repo
     name, _, commit = rest.partition("@")
     path = bundle_path(cfg, name)
+    # a fetch or unbundle takes no other object format than the repository it goes into was made with
+    fmt = "sha256" if len(commit) == 64 else "sha1"
     # unbundle names every object by its content, so the commit id covers every file checked out
     for step, args, means in (
-        ("init", ["init", "-q", repo], {}),
+        ("init", ["init", "-q", f"--object-format={fmt}", repo], {}),
         ("bundle verify", ["-C", repo, "bundle", "verify", "-q", path], None),
         ("bundle unbundle", ["-C", repo, "bundle", "unbundle", path], None),
         ("rev-parse", ["-C", repo, "rev-parse", "-q", "--verify", commit + "^{commit}"],
@@ -1057,7 +1059,7 @@ def run(cfg: dict, spec: str) -> int:
     target = allowed(cfg, spec)
     kind, _, rest = target.partition(":")
     if kind == "bundle" and "@" not in rest:
-        raise Refused(f"name the commit to scan: {target}@<40-hex commit>")
+        raise Refused(f"name the commit to scan: {target}@<40 or 64 hex commit>")
     if wrong_user(cfg, "run ..."):
         return 3
     if kind == "bundle":

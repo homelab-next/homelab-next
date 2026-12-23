@@ -38,7 +38,7 @@
       - raptor_known_gaps is sequence and raptor_known_gaps is not string and raptor_known_gaps is not mapping
       - raptor_probe_gateway is boolean
     fail_msg: >-
-      raptor: a release tag vX.Y.Z with its 40-hex commit, an https clone address ending .git, Python
+      raptor: a release tag vX.Y.Z with its full commit id, an https clone address ending .git, Python
       3.N, pinned x.y.z package versions, for Go no apt release or a
       <name>-backports one (raptor_golang_apt_release), a non-root service user (and an administrator who is not that
       user), absolute canonical directories, an install proxy that is empty or an http or https address
