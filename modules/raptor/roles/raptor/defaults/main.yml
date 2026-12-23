@@ -48,6 +48,9 @@ raptor_run_timeout_s: 7200
 # the allowlist: repo:<absolute path>, repo:<https git url>, bundle:<name>, host:<lab-owned name>.
 # Empty: nothing runs
 raptor_targets: []
+# code Bandit or gosec cannot read, known and accepted: {target, tool, not_read, why} (README, "Known
+# gaps"). A run that leaves anything else unread is `degraded`
+raptor_known_gaps: []
 # with the gateway on, the health hook asks it for its model list with this instance's key (read-only)
 raptor_probe_gateway: true
 raptor_health_timeout: 10

@@ -1597,7 +1597,7 @@
     {
       "exit": {
         "0": "done (a run that ended succeeded, a target that is on the allowlist, the sample's finding found, the rules as recorded, an export written)",
-        "1": "the run ended failed, timed-out, interrupted or degraded (not every rule ran, no file was read, or that cannot be told), the framework could not start or missed the sample's finding, or the rules are not as recorded or could not be fetched whole",
+        "1": "the run ended failed, timed-out, interrupted or degraded (not every rule ran, code was left unread that is no known gap, or that cannot be told), the framework could not start or missed the sample's finding, or the rules are not as recorded or could not be fetched whole",
         "2": "a refusal (a target not on the allowlist or not in a known form, a bundle that fails its checks, another run going, an unfinished install, no namespaces to scan in, an unusable config, a snapshot that fails its checks)",
         "3": "run by the wrong user"
       },

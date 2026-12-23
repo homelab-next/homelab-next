@@ -114,24 +114,56 @@ pass; CodeQL and Snyk are never started). Each has its own limit of 30 minutes, 
 the combined report (`bandit.sarif`, converted from Bandit's JSON, and `gosec.sarif`) and has an entry
 under `tools` in `summary.json`: `state` (`ran`, `not run`, `read nothing`, `crashed`, `timed out`), `reason`, and
 for a run `findings` by severity. `bandit.sarif` holds MEDIUM and HIGH only; the number of LOW
-findings is in the summary. Findings never fail a run. A tool that crashed, timed out or `read nothing`
-makes it `degraded`; one for which the repository has no code (`not run`) does not. Both ignore `nosec` comments, as upstream's Semgrep pass ignores `nosem`.
+findings is in the summary. Findings never fail a run. A tool that crashed, timed out or left code unread
+that is no [known gap](#known-gaps) makes it `degraded`; one for which the repository has no code (`not run`)
+does not. Both ignore `nosec` comments, as upstream's Semgrep pass ignores `nosem`.
 
 Neither tool takes its settings from the assessed code (its `.bandit` files are not read). Where a
 tool read fewer files than the checkout holds (a file that does not parse, cgo files, files a build tag
-leaves out, an unreadable directory), `reason` says how many. Where it read **none** of the files that are
-there for it, its state is `read nothing`, and there are no `findings`: no finding would look clean.
+leaves out, files with type errors, an unreadable directory), `reason` says how many and `unread` names them.
+Where it read **none** of the files that are there for it, its state is `read nothing`, and there are no
+`findings`: no finding would look clean.
 
 gosec reads each `go.mod` of the checkout with the guest's own Go toolchain and downloads nothing
 (`GOTOOLCHAIN=local`, `GOPROXY=off`). A module that needs a newer Go than the guest's (Debian's), or
-dependencies that are not vendored, is **not analysed**: `reason` names it and why, and `ran` with a
-`reason` means only part of the Go code was read. If no module loads, or the Go files are under no
-`go.mod`, or the guest has no Go, gosec read nothing and the run is `degraded`: **a repository whose only
-Go module has dependencies it does not vendor always ends so.**
+dependencies that are not vendored, is **not analysed**: `reason` names it and why. Go files under no
+`go.mod` are not read either.
 
 A person can also run the tools by hand, for example
 `sudo -H -u hnx-raptor /var/lib/hnx-modules/raptor/bin/gosec ./...`. **A hand run is not held to the
 allowlist**: whoever runs it chooses the target.
+
+### Known gaps
+
+Some code stays unread however often it is scanned. `raptor_known_gaps` (empty by default) names such code, so
+that `degraded` keeps meaning "something is wrong that nobody knew of". An invented example:
+
+```yaml
+raptor_known_gaps:
+  - target: bundle:project            # an entry of raptor_targets, a bundle without the commit
+    tool: bandit                      # or gosec
+    not_read: legacy/import_old.py    # ONE file, by its path inside the repository
+    why: Python 2, kept for reference and never run.
+  - target: bundle:project
+    tool: gosec
+    not_read: module dependencies     # these words, for gosec only
+    why: The bundle holds no Go dependencies and the scan has no network.
+```
+
+- If everything a tool left unread is listed for that target and tool, the run is `succeeded` and `detail`
+  says `2 known gaps: ...` with the entries. One unread file that is not listed makes it `degraded`, and
+  `detail` names it. There is no share and no threshold.
+- An entry whose file is read again, or is not in the scanned commit, is named as no longer needed. That
+  does not change the outcome.
+- A crash, a time limit, missing rules, unreadable metrics or an unreadable report is never covered.
+- No wildcard, folder, absolute path or `..`: the role and the wrapper refuse such an entry and name it.
+
+**`module dependencies` covers one thing only**: a Go module does not load because packages of modules that its
+`go.mod` requires are not there. A Go that is too old for the module, a package missing from the module itself or
+from `go.mod`, a replacement folder that is gone, or a `vendor` folder that does not fit is another reason, and
+stays unlisted. So does a `go.mod` for Go 1.16 or older with missing dependencies: there Go stops before it says
+which package is missing. While a module does not load, nothing else that is wrong in it can be seen. The way out
+is to bring the dependencies along (vendored in the repository); bringing them beside the bundle is not built.
 
 ### CodeQL and Snyk are off by default
 
@@ -293,14 +325,14 @@ through `RAPTOR_OUT_DIR`), `run.log` and **`summary.json`**, and appends the sam
 
 | `outcome` | Exit | Meaning |
 |---|---|---|
-| `succeeded` | 0 | every rule pack ran with the content installed, and each tool read code where there is any for it. If Bandit or gosec could read only some of its files, `detail` begins with `read in part` and says how many |
-| `degraded` | 1 | upstream ended well, but a rule pack failed, was dropped, is not in the cache or differs from `rules.json` (before or after the scan); no file was scanned; `scan_metrics.json` or `combined.sarif` is missing, partial or without a Semgrep run; Bandit or gosec crashed, timed out or read nothing; or an install ran during the scan, one that changed nothing included. `detail` names the tool and the reason |
+| `succeeded` | 0 | every rule pack ran with the content installed, and what Bandit or gosec left unread, if anything, is on the list of [known gaps](#known-gaps); `detail` then names the entries |
+| `degraded` | 1 | upstream ended well, but a rule pack failed, was dropped, is not in the cache or differs from `rules.json` (before or after the scan); no file was scanned; `scan_metrics.json` or `combined.sarif` is missing, partial or without a Semgrep run; Bandit or gosec crashed, timed out or left code unread that is no known gap; or an install ran during the scan, one that changed nothing included. `detail` names the tool and the reason |
 | `failed`, `timed-out` | 1 | upstream, the clone or the checkout failed; the time limit was reached |
 | `refused` | 2 | the bundle is damaged or does not hold the commit |
 | `interrupted` | 128 + the signal | the run was stopped. If it was killed outright, the next run writes this |
 | `unfinished` | | the record written at the start: the run is going, or was killed and no run came after it |
 
-Up to 0.2.0 `degraded` was called `incomplete`, and a Bandit or gosec that broke or read nothing did not
+Up to 0.2.0 `degraded` was called `incomplete`, and a Bandit or gosec that broke or left code unread did not
 change the outcome.
 `semgrep_failed_packs` and `dropped_registry_packs` (count and names) are in the summary. **Do not read
 upstream's `total_files_scanned` as the number of files scanned**: it is the count of the first pack that

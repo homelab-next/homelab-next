@@ -31,6 +31,7 @@ from markupsafe import Markup
 
 from homelabnext.modules import cli as mcli
 from homelabnext.modules import loader as ld
+from tests.modules.test_raptor_script import NOT_ONE_FILE
 from tests.roles.rolerun import run_role
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -105,6 +106,36 @@ def test_the_config_keys_match_the_role_defaults_and_the_argument_specs():
     assert SPEC["upgrade"]["options"]["raptor_target_commit"]["required"] is True
 
 
+@pytest.mark.requires_tool("ansible-playbook")
+def test_the_role_refuses_a_known_gap_the_wrapper_would_and_names_it(tmp_path):
+    good = {"target": "bundle:project", "tool": "bandit", "not_read": "lib/a b.py", "why": "Old."}
+    known = [
+        good,
+        good | {"tool": "gosec", "not_read": "svc/x_windows.go"},
+        good | {"tool": "gosec", "not_read": "module dependencies"},
+    ]
+    bad = [
+        *(good | {"not_read": path} for path in NOT_ONE_FILE),
+        good | {"target": f"bundle:project@{'a' * 40}"},
+        good | {"target": "host:app.example.org"},
+        good | {"why": " "},
+    ]
+    extra = {
+        "raptor_logical_id": "self-assessment",
+        "raptor_targets": ["bundle:project", "host:app.example.org"],
+        "raptor_known_gaps": known,
+    }
+    r = run_role(tmp_path, str(ROLE), "validate", extra)
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = run_role(tmp_path, str(ROLE), "validate", extra | {"raptor_known_gaps": known + bad})
+    said = " ".join(r.stdout.split())
+    refused = re.findall(r"raptor: known gap (\d+) \(", said)
+    assert r.returncode != 0 and sorted(set(map(int, refused))) == list(range(4, 4 + len(bad))), (
+        said
+    )
+    assert "raptor: known gap 4 (bundle:project, bandit, *.py): " in said
+
+
 def test_the_pin_is_a_tag_with_its_commit_and_the_source_is_the_upstream_repository():
     assert re.fullmatch(VARS["raptor_version_pattern"], DEFAULTS["raptor_version"])
     assert re.fullmatch(VARS["raptor_commit_pattern"], DEFAULTS["raptor_source_commit"])
@@ -154,7 +185,7 @@ def _render(name: str, **over) -> str:
         "raptor_gateway_key_ref": "secret:raptor/gateway-key", "raptor_selftest_timeout_s": 60,
         "raptor_bundles": "/bundles", "raptor_admin_user": "", "raptor_rule_cache": "/cache",
         "raptor_rule_packs": VARS["raptor_rule_packs"], "raptor_rules_record": "/rules.json",
-        "raptor_installing_marker": "/etc/installing",
+        "raptor_installing_marker": "/etc/installing", "raptor_known_gaps": [],
     }  # fmt: skip
     ctx.update(over)
     return _env().from_string((ROLE / "templates" / name).read_text()).render(**ctx)

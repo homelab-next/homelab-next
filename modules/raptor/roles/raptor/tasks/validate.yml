@@ -34,6 +34,7 @@
       - raptor_targets | reject('match', raptor_target_pattern) | list | length == 0
       - raptor_targets | select('search', '(^|/)\.\.(/|$)') | list | length == 0
       - raptor_targets | unique | list | length == raptor_targets | length
+      - raptor_known_gaps is sequence and raptor_known_gaps is not string and raptor_known_gaps is not mapping
       - raptor_probe_gateway is boolean
     fail_msg: >-
       raptor: a release tag vX.Y.Z with its 40-hex commit, an https clone address ending .git, Python
@@ -42,4 +43,25 @@
       without credentials, with the gateway on its base URL (http or https, no credentials), a
       secret:<name> reference in the raptor/ namespace for its key, a run timeout, and an allowlist of
       repo:<absolute path>, repo:<https url>, bundle:<name> (no commit) or host:<name> entries
+  tags: [readiness, health, export, upgrade]
+
+- name: Refuse a known gap that does not name one thing in one listed repository
+  ansible.builtin.assert:
+    that:
+      - item.target in raptor_targets and item.target is not match('host:')
+      - item.tool in raptor_gap_file_endings
+      - >-
+        item.not_read is match(raptor_gap_file_pattern ~ raptor_gap_file_endings[item.tool] | default('\Z'))
+        or (item.tool == 'gosec' and item.not_read == 'module dependencies')
+      - item.why is match('^[^\x00-\x1f\x7f]*[^\s][^\x00-\x1f\x7f]*\Z')
+    quiet: true
+    fail_msg: >-
+      raptor: known gap {{ raptor_gap_number + 1 }} ({{ item.target }}, {{ item.tool }}, {{ item.not_read }}): the
+      target is a repo: or bundle: entry of raptor_targets as written there; the tool is bandit or gosec; not_read
+      is one .py file for bandit or one .go file for gosec by its path inside the repository (no wildcard, no folder,
+      not absolute, no ..), or "module dependencies" for gosec; why is a sentence on one line
+  loop: "{{ raptor_known_gaps }}"
+  loop_control:
+    index_var: raptor_gap_number
+    label: "{{ item.not_read | default('') }}"
   tags: [readiness, health, export, upgrade]

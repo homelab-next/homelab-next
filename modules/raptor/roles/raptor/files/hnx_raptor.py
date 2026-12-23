@@ -10,7 +10,7 @@
 #   outputs: results/<run id>/ (the report tree and summary.json), one line per run in results/index.jsonl, export snapshots (files and listing.jsonl), and for rules fetch the rule cache and its record
 #   exit:
 #     "0": done (a run that ended succeeded, a target that is on the allowlist, the sample's finding found, the rules as recorded, an export written)
-#     "1": the run ended failed, timed-out, interrupted or degraded (not every rule ran, no file was read, or that cannot be told), the framework could not start or missed the sample's finding, or the rules are not as recorded or could not be fetched whole
+#     "1": the run ended failed, timed-out, interrupted or degraded (not every rule ran, code was left unread that is no known gap, or that cannot be told), the framework could not start or missed the sample's finding, or the rules are not as recorded or could not be fetched whole
 #     "2": a refusal (a target not on the allowlist or not in a known form, a bundle that fails its checks, another run going, an unfinished install, no namespaces to scan in, an unusable config, a snapshot that fails its checks)
 #     "3": run by the wrong user
 """The operator-started wrapper for the RAPTOR self-assessment framework (modules/raptor README).
@@ -67,6 +67,10 @@ URL_RE = re.compile(r"^https://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9_.@+~-]+)+\Z
 BUNDLE_RE = re.compile(r"^(?P<name>[a-z0-9]+(?:[._-][a-z0-9]+)*)(?:@(?P<commit>.*))?\Z")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}\Z")
 RUN_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\Z")
+#: one file inside the repository, as a known gap names it: no wildcard, no folder, not absolute, no ".."
+GAP_FILE_RE = re.compile(r"^(?:(?!\.{1,2}/)[^/*?\[\]\\]+/)*[^/*?\[\]\\]+(?P<kind>\.py|\.go)\Z")
+GAP_KINDS = {"bandit": ".py", "gosec": ".go"}
+DEPENDENCIES = "module dependencies"  # the other thing a known gap can name, for gosec
 CHUNK = 1 << 20
 CLONE_TIMEOUT_S = 600
 #: what `selftest` scans, and where the finding is: a rule of the fetched packs (security-audit,
@@ -85,6 +89,10 @@ run(sys.argv[1])
 """
 SAMPLE_RULE = "python.lang.security.audit.subprocess-shell-true.subprocess-shell-true"
 SAMPLE_LINE = 6
+
+
+#: a tool in one of these did not come to its end; no list of known gaps covers that
+BROKEN = ("crashed", "timed out")
 
 
 class Refused(Exception):
@@ -131,6 +139,29 @@ def canonical(spec: str) -> str:
     return "repo:" + url
 
 
+def known_gap(number: int, entry: object, allow: list[str]) -> dict:
+    """One entry of ``known_gaps`` with its target in its one form, or Refused with the entry named."""
+    keys = ("target", "tool", "not_read", "why")
+    if not isinstance(entry, dict) or not all(isinstance(entry.get(k), str) for k in keys):
+        raise Refused(f"known gap {number} needs the texts {', '.join(keys)}: {entry!r}")
+    target, tool, what, why = (entry[k] for k in keys)
+    named = f"known gap {number} ({target}, {tool}, {what})"
+    if target not in allow or target.startswith("host:"):
+        raise Refused(f"{named}: its target is no repository of the allowlist, as written there")
+    if tool not in GAP_KINDS:
+        raise Refused(f"{named}: its tool is bandit or gosec")
+    file = GAP_FILE_RE.match(what) if what.isprintable() else None
+    if not (file and file["kind"] == GAP_KINDS[tool]) and (tool, what) != ("gosec", DEPENDENCIES):
+        raise Refused(
+            f"{named}: not_read is one {GAP_KINDS[tool]} file by its path inside the repository "
+            "(no wildcard, no folder, not absolute, no ..)"
+            + (f', or "{DEPENDENCIES}"' if tool == "gosec" else "")
+        )
+    if not why.strip() or not why.isprintable():
+        raise Refused(f"{named}: why is a sentence, on one line")
+    return {k: entry[k] for k in keys}
+
+
 def load_config(path: str | None = None) -> dict:
     path = path or os.environ.get(CONFIG_ENV, DEFAULT_CONFIG)
     try:
@@ -146,6 +177,10 @@ def load_config(path: str | None = None) -> dict:
     cfg["_allow"] = sorted({canonical(t) for t in cfg["targets"]})
     if [t for t in cfg["_allow"] if t.startswith("bundle:") and "@" in t]:
         raise Refused(f"config {path}: a bundle's allowlist entry is bundle:<name>, with no commit")
+    known = cfg.get("known_gaps", [])
+    if not isinstance(known, list):
+        raise Refused(f"config {path}: known_gaps is a list")
+    cfg["_known"] = [known_gap(n, entry, cfg["_allow"]) for n, entry in enumerate(known, 1)]
     return cfg
 
 
@@ -239,10 +274,10 @@ def go_modules(repo: str, unreadable: list[str]) -> list[str]:
     return found
 
 
-def go_packages(module: str, modules: list[str]) -> tuple[list[str], int]:
+def go_packages(module: str, modules: list[str]) -> tuple[list[str], set[str]]:
     """(one module's own package directories, its Go files): not a nested module's, vendored code,
     test data or test files, and nothing the go tool itself ignores (``_`` and ``.`` names)."""
-    packages, files = [], 0
+    packages, files = [], set()
     for base, dirs, names in walk(module, []):
         dirs[:] = [
             d
@@ -258,8 +293,45 @@ def go_packages(module: str, modules: list[str]) -> tuple[list[str], int]:
         ]
         if own:
             packages.append("./" + os.path.relpath(base, module) if base != module else ".")
-            files += len(own)
+            files |= {os.path.join(base, n) for n in own}
     return packages, files
+
+
+class Unread:
+    """What one tool left unread of the code it is for."""
+
+    def __init__(self) -> None:
+        self.files: set[str] = set()  # single files, by their path in the repository
+        self.dependencies: list[str] = []  # Go modules whose dependencies are not there
+        self.other: list[str] = []  # what no known gap can name
+        self.hidden: set[str] = set()  # the files of modules that did not load
+        self.unsure = False  # there may be more, or it cannot be told which
+
+    def folders(self, repo: str, unreadable: list[str]) -> None:
+        for path in unreadable:
+            self.other.append(f"the folder {os.path.relpath(path, repo)}, which cannot be opened")
+            self.unsure = True
+
+    def all(self) -> list[str]:
+        modules = [f"{DEPENDENCIES} ({m})" for m in self.dependencies]
+        return [*sorted(self.files), *modules, *self.other]
+
+    def judge(self, known: list[dict]) -> tuple[list[str], list[dict], list[dict]]:
+        """(what is unread and not known, the entries that apply, the ones no longer needed)."""
+        names = {e["not_read"] for e in known}
+        unknown = sorted(self.files - names) + self.other
+        if DEPENDENCIES not in names:
+            unknown += [f"{DEPENDENCIES} ({m})" for m in self.dependencies]
+        applies, stale = [], []
+        for e in known:
+            what = e["not_read"]
+            if what in self.files or (what == DEPENDENCIES and self.dependencies):
+                applies.append(e)
+            elif not self.unsure and not (
+                self.hidden if what == DEPENDENCIES else what in self.hidden
+            ):
+                stale.append(e)  # read again, or not in what was scanned; else it cannot be told
+        return unknown, applies, stale
 
 
 def contained(argv: list[str], network: bool = False) -> list[str]:
@@ -429,13 +501,19 @@ def write_sarif(path: str, tool: str, findings: list[tuple]) -> None:
         json.dump(log, f)
 
 
-def run_bandit(sast: dict, repo: str, env: dict, work: str, out: str) -> dict:
+def run_bandit(sast: dict, repo: str, env: dict, work: str, out: str, unread: Unread) -> dict:
     """Bandit over the Python files (``bandit.sarif``, MEDIUM and HIGH only, from its JSON: this release has no SARIF
     writer here). The code under assessment does not steer it: its own ``.bandit``
     files are not read (``--ini``), ``nosec`` comments are ignored (as upstream runs Semgrep), and
     only ``.git`` is excluded (the default list also drops ``.github`` and any ``x.git`` path)."""
     unreadable: list[str] = []
-    python = sum(n.endswith(".py") for _b, _d, names in walk(repo, unreadable) for n in names)
+    python = {
+        os.path.relpath(os.path.join(base, n), repo)
+        for base, _, names in walk(repo, unreadable)
+        for n in names
+        if n.endswith(".py")
+    }
+    unread.folders(repo, unreadable)
     notes = [f"{len(unreadable)} directories could not be read"] if unreadable else []
     if not python:
         return tool_result(
@@ -461,11 +539,13 @@ def run_bandit(sast: dict, repo: str, env: dict, work: str, out: str) -> dict:
         if r["issue_severity"] != "LOW"  # mostly asserts in tests: they would bury the rest
     ]  # fmt: skip
     # a file it could not parse is under "errors", and under "metrics" all the same
-    read = len(set(data["metrics"]) - {"_totals"} - {e["filename"] for e in data["errors"]})
+    done = set(data["metrics"]) - {"_totals"} - {e["filename"] for e in data["errors"]}
+    read = python & {os.path.relpath(path, repo) for path in done}
+    unread.files |= python - read
     if data["errors"]:
         notes.append(f"{len(data['errors'])} file(s) could not be parsed or read")
-    if read < python:
-        notes.append(f"{read} of {python} Python files read")
+    if read != python:
+        notes.append(f"{len(read)} of {len(python)} Python files read")
     if not read:  # and no bandit.sarif: an empty one would look clean
         return tool_result("read nothing", "; ".join(notes))
     write_sarif(os.path.join(out, "bandit.sarif"), "Bandit", found)
@@ -474,23 +554,80 @@ def run_bandit(sast: dict, repo: str, env: dict, work: str, out: str) -> dict:
     return tool_result("ran", "; ".join(notes), severities)
 
 
-def run_gosec(sast: dict, repo: str, env: dict, work: str, out: str) -> dict:
+def go_listing(text: str) -> list[dict]:
+    """The packages ``go list -json`` prints, one JSON object after the other."""
+    decoder, found, at = json.JSONDecoder(), [], 0
+    text = text.strip()
+    while at < len(text):
+        package, at = decoder.raw_decode(text, at)
+        found.append(package)
+        while at < len(text) and text[at].isspace():
+            at += 1
+    return found
+
+
+def only_dependencies(failed: list[dict], mod: dict) -> bool:
+    """Every package that did not load belongs to a module go.mod requires (the longest path that
+    fits wins) and that is not here: not the module's own code, nothing go.mod leaves out, and no
+    replacement folder of the repository. Judged by where a package belongs, not by go's words."""
+    own = mod["Module"]["Path"]
+    homes = {own} | {r["Path"] for r in mod.get("Require") or []}
+    folders = {r["Old"]["Path"] for r in mod.get("Replace") or [] if not r["New"].get("Version")}
+    for package in failed:
+        path = package["ImportPath"]
+        home = max(
+            (h for h in homes if path == h or path.startswith(h + "/")), key=len, default=own
+        )
+        if package.get("Dir") or home == own or home in folders:
+            return False
+    return bool(failed)
+
+
+def files_with_errors(module: str, errors: dict) -> tuple[set[str], list[str]]:
+    """(the files gosec names as not fully loaded, what it says without naming one). Go's compiler
+    report comes under no file, and names them in its lines."""
+    files, unnamed = set(), []
+    for file, found in errors.items():
+        if file:
+            files.add(file)
+            continue
+        for line in "\n".join(e["error"] for e in found).splitlines():
+            named = re.match(r"([^\s:#][^:]*\.go):\d+(?::\d+)?: ", line)
+            if named:
+                files.add(os.path.normpath(os.path.join(module, named[1])))
+            elif line.strip() and not line.startswith(("#", "\t")):
+                unnamed.append(line.strip()[:300])
+    return files, unnamed
+
+
+def run_gosec(sast: dict, repo: str, env: dict, work: str, out: str, unread: Unread) -> dict:
     """gosec over each Go module (``gosec.sarif``, from its JSON). It reports nothing for code it cannot load, so
-    ``go list`` says first whether a module loads here (no toolchain or module is downloaded), and
-    the files it read are held against the files there are."""
+    ``go list`` says first whether a module loads here (no toolchain or module is downloaded) and
+    which of its files a build reads."""
+    repo = os.path.realpath(repo)  # as go and gosec name files
     unreadable: list[str] = []
     modules = go_modules(repo, unreadable)
+    unread.folders(repo, unreadable)
     notes = [f"{len(unreadable)} directories could not be read"] if unreadable else []
+
+    def inside(paths: set[str]) -> set[str]:
+        return {os.path.relpath(path, repo) for path in paths}
+
     code_of = {m: go_packages(m, modules) for m in modules}
-    outside = 0 if repo in modules else go_packages(repo, modules)[1]
+    outside = set() if repo in modules else go_packages(repo, modules)[1]
+    unread.files |= inside(outside)
     if outside:
-        notes.append(f"{outside} Go file(s) under no go.mod")
-    unread = "read nothing" if notes or any(files for _, files in code_of.values()) else "not run"
+        notes.append(f"{len(outside)} Go file(s) under no go.mod")
+    nothing = "read nothing" if notes or any(files for _, files in code_of.values()) else "not run"
     if not modules:
-        return tool_result(unread, "; ".join(notes) or "no go.mod in the repository")
+        return tool_result(nothing, "; ".join(notes) or "no go.mod in the repository")
     go = shutil.which("go", path=env["PATH"])
     if not go:
-        return tool_result(unread, "; ".join([*notes, "no Go toolchain on this guest"]))
+        why = "no Go toolchain on this guest"
+        if nothing != "not run":
+            unread.other.append(f"any Go module: {why}")
+            unread.hidden |= inside(set().union(*(files for _, files in code_of.values())))
+        return tool_result(nothing, "; ".join([*notes, why]))
     env = env | {
         "GOTOOLCHAIN": "local",
         "GOPROXY": "off",
@@ -498,8 +635,9 @@ def run_gosec(sast: dict, repo: str, env: dict, work: str, out: str) -> dict:
         "CGO_ENABLED": "0",  # no C compiler over the assessed code; its cgo files count as not read
         "GOFLAGS": "-buildvcs=false",  # else go runs git, and git the checkout's own configuration
         "GOCACHE": os.path.join(work, "go-cache"),
-        "GOPATH": os.path.join(work, "go-path"),
+        "GOPATH": os.path.join(work, "go-path"),  # empty: a module is vendored, or it is not here
     }
+    listing = [go, "list", "-e", "-deps", "-json=ImportPath,Dir,GoFiles,Error,Incomplete", "./..."]
     deadline = time.monotonic() + sast["gosec_timeout_s"]
     found, loaded, broke = [], 0, ""
     for number, (module, (packages, files)) in enumerate(code_of.items()):
@@ -508,13 +646,28 @@ def run_gosec(sast: dict, repo: str, env: dict, work: str, out: str) -> dict:
             notes.append(f"{name}: no Go file")
             continue
         try:
-            code, _, err = tool_process(
-                [go, "list", "-deps", "./..."], env, module, deadline - time.monotonic()
-            )
-            if code != 0:
-                # go names the cause first and what to type last
-                notes.append(f"{name} not loaded: {last_line(err, 0)}")
+            code, said, err = tool_process(listing, env, module, deadline - time.monotonic())
+            listed = [] if code else go_listing(said)
+            failed = [p for p in listed if p.get("Error")]
+            if code or failed or any(p.get("Incomplete") for p in listed):
+                unread.hidden |= inside(files)
+                why = last_line(err, 0)  # go names the cause first and what to type last
+                needs = False
+                if failed:
+                    why = f"{failed[0]['ImportPath']}: {last_line(failed[0]['Error']['Err'], 0)}"
+                    code, said, _ = tool_process(
+                        [go, "mod", "edit", "-json"], env, module, deadline - time.monotonic()
+                    )
+                    needs = not code and only_dependencies(failed, json.loads(said))
+                notes.append(f"{name} not loaded: {why}")
+                if needs:
+                    unread.dependencies.append(f"{name}: {why}")
+                else:
+                    unread.other.append(f"module {name}, which does not load: {why}")
                 continue
+            built = files & {
+                os.path.join(p["Dir"], n) for p in listed for n in p.get("GoFiles") or []
+            }
             report = os.path.join(work, f"gosec-{number}.json")
             argv = [sast["gosec"], "-fmt=json", f"-out={report}", "-no-fail", "-nosec", *packages]
             code, _, err = tool_process(argv, env, module, deadline - time.monotonic())
@@ -525,10 +678,22 @@ def run_gosec(sast: dict, repo: str, env: dict, work: str, out: str) -> dict:
             with open(report, encoding="utf-8") as f:
                 data = json.load(f)
             read = data["Stats"]["files"]
-            if read < files:
-                notes.append(f"{name}: {read} of {files} Go files read")
-            if data.get("Golang errors"):
-                notes.append(f"{name}: {len(data['Golang errors'])} file(s) with load errors")
+            unread.files |= inside(files - built)
+            if read < len(files):
+                notes.append(f"{name}: {read} of {len(files)} Go files read")
+            if read < len(built):
+                unread.unsure = True
+                unread.other.append(
+                    f"module {name}: {len(built) - read} file(s), and gosec does not say which"
+                )
+            errors, unnamed = files_with_errors(module, data.get("Golang errors") or {})
+            unnamed += sorted(inside(errors - files))
+            unread.files |= inside(errors & files)
+            if unnamed:
+                unread.unsure = True
+                unread.other.append(f"module {name}, where Go reports: {unnamed[0]}")
+            if errors or unnamed:
+                notes.append(f"{name}: load errors in {len(errors) or 'unnamed'} file(s)")
             if not read:
                 continue
             found += [
@@ -546,7 +711,7 @@ def run_gosec(sast: dict, repo: str, env: dict, work: str, out: str) -> dict:
             notes.append(f"{name}: {type(e).__name__}: {e}"[:300])
     if loaded:
         write_sarif(os.path.join(out, "gosec.sarif"), "gosec", found)
-    state = broke or ("ran" if loaded else unread)
+    state = broke or ("ran" if loaded else nothing)
     return tool_result(state, "; ".join(notes), [f[1] for f in found] if loaded else None)
 
 
@@ -744,13 +909,15 @@ def selftest(cfg: dict) -> int:
 
 def run_sast(
     cfg: dict, repo: str | None, env: dict, work: str, out_dir: str, results: dict
-) -> None:
+) -> dict[str, Unread]:
     """The tools upstream does not call, over the same checkout, each under its own time limit,
-    each entry put into ``results`` as it ends. A finding changes nothing about the run's outcome;
+    each entry put into ``results`` as it ends. Returns what each one that came to its end left
+    unread, for :func:`unread_gaps`. A finding changes nothing about the run's outcome;
     a tool that did not run or broke says so."""
     sast = cfg.get("sast")
     out = report_dir(out_dir)
     env = {k: v for k, v in env.items() if not k.startswith("RAPTOR_")}
+    left: dict[str, Unread] = {}
     for name, tool in (("bandit", run_bandit), ("gosec", run_gosec)):
         if not sast or repo is None:
             results[name] = tool_result(
@@ -758,13 +925,49 @@ def run_sast(
             )
             continue
         try:
-            results[name] = tool(sast, repo, env, work, out)
+            unread = Unread()
+            results[name] = tool(sast, repo, env, work, out, unread)
+            if results[name]["state"] not in BROKEN:
+                left[name] = unread
+            if unread.all():
+                results[name]["unread"] = unread.all()
         except subprocess.TimeoutExpired:
             results[name] = tool_result(
                 "timed out", f"no result within {sast[name + '_timeout_s']} s"
             )
         except Exception as e:  # any break of one tool is its own entry, never a lost run record
             results[name] = tool_result("crashed", f"{type(e).__name__}: {e}")
+    return left
+
+
+def some(names: list[str], most: int = 20) -> str:
+    more = f" and {len(names) - most} more" if len(names) > most else ""
+    return ", ".join(names[:most]) + more
+
+
+def unread_gaps(cfg: dict, target: str, tools: dict, left: dict[str, Unread]) -> tuple[list, list]:
+    """(why the run is degraded, what its detail says besides). Unread code that is on the site's
+    list of known gaps is named and no more; a tool that broke is never covered by the list."""
+    listed_as = target.partition("@")[0] if target.startswith("bundle:") else target
+    gaps, applies, stale = [], [], []
+    for name, tool in tools.items():
+        if tool["state"] in BROKEN:
+            gaps.append(f"{name} {tool['state']}: {tool['reason']}")
+        if name not in left:
+            continue
+        mine = [e for e in cfg["_known"] if (e["target"], e["tool"]) == (listed_as, name)]
+        unknown, now_known, no_longer = left[name].judge(mine)
+        if unknown:
+            how = "read nothing" if tool["state"] == "read nothing" else "did not read everything"
+            gaps.append(f"{name} {how}: {some(unknown)}")
+        applies += [f"{name}: {e['not_read']} ({e['why']})" for e in now_known]
+        stale += [f"{name}: {e['not_read']}" for e in no_longer]
+    notes = []
+    if applies:
+        notes.append(f"{len(applies)} known gap{'s' * (len(applies) > 1)}: {'; '.join(applies)}")
+    if stale:
+        notes.append(f"no longer needed in the list of known gaps: {'; '.join(stale)}")
+    return gaps, notes
 
 
 def save_record(cfg: dict, record: dict, ended: bool = True) -> None:
@@ -879,7 +1082,7 @@ def assess(cfg: dict, target: str, installed: int) -> int:
     outcome, code, detail = "failed", None, ""
     work = os.path.join(cfg["workspace"], run_id)
     env = child_env(cfg, out_dir)
-    repo_dir, packs, partly = None, {}, []
+    repo_dir, packs, notes = None, {}, []
     tools: dict = {}
     if is_repo:  # replaced as each one ends
         tools = {n: tool_result("not run", "the run was interrupted") for n in ("bandit", "gosec")}
@@ -902,21 +1105,15 @@ def assess(cfg: dict, target: str, installed: int) -> int:
             if is_repo:
                 packs, missing = scan_gaps(out_dir)
                 started_tools = True
-                run_sast(cfg, repo_dir, env, work, out_dir, tools)
+                left = run_sast(cfg, repo_dir, env, work, out_dir, tools)
                 gaps += missing
                 gaps += [g for g in rule_gaps(cfg) if g not in gaps]  # what the scan really used
-                broken = ("crashed", "timed out", "read nothing")
-                for name, tool in tools.items():
-                    if tool["state"] in broken:
-                        gaps.append(f"{name} {tool['state']}: {tool['reason']}")
-                    elif tool["state"] == "ran" and tool["reason"]:
-                        partly.append(f"{name}: {tool['reason']}")
+                unknown, notes = unread_gaps(cfg, target, tools, left)
+                gaps += unknown
             if install_time(cfg) != installed:
                 gaps.append("an install ran during the scan, which may have used old and new parts")
-            if gaps and outcome == "succeeded":
-                outcome, detail = "degraded", "; ".join(gaps)
-            elif partly and outcome == "succeeded":
-                detail = "read in part: " + "; ".join(partly)
+            if outcome == "succeeded":
+                outcome, detail = "degraded" if gaps else outcome, "; ".join([*gaps, *notes])
         except Refused as e:
             outcome, detail = "refused", str(e)
         except (subprocess.SubprocessError, OSError) as e:

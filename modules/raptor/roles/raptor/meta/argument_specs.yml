@@ -115,6 +115,31 @@ argument_specs:
           name>. Empty: nothing is runnable.'
         elements: str
         default: []
+      raptor_known_gaps: &id018
+        type: list
+        elements: dict
+        description: 'Code Bandit or gosec cannot read, known and accepted: a run that leaves nothing else unread
+          is succeeded and names these; anything else unread makes it degraded.'
+        default: []
+        options:
+          target:
+            type: str
+            description: The repo or bundle entry of raptor_targets it is about (a bundle without the commit).
+            required: true
+          tool:
+            type: str
+            description: The tool that leaves it unread.
+            choices: [bandit, gosec]
+            required: true
+          not_read:
+            type: str
+            description: 'One file by its path inside the repository (no wildcard, no folder), or, for gosec, the
+              words "module dependencies": a Go module does not load because its dependencies are not there.'
+            required: true
+          why:
+            type: str
+            description: Why it is accepted, one sentence.
+            required: true
       raptor_probe_gateway: &id016
         type: bool
         description: With the gateway on, the health hook asks it for its model list with this instance's key (read-only;
@@ -154,6 +179,7 @@ argument_specs:
       raptor_gateway_key_ref: *id013
       raptor_run_timeout_s: *id014
       raptor_targets: *id015
+      raptor_known_gaps: *id018
       raptor_probe_gateway: *id016
       raptor_health_timeout: *id017
   health:
@@ -187,6 +213,7 @@ argument_specs:
       raptor_gateway_key_ref: *id013
       raptor_run_timeout_s: *id014
       raptor_targets: *id015
+      raptor_known_gaps: *id018
       raptor_probe_gateway: *id016
       raptor_health_timeout: *id017
   export:
@@ -219,6 +246,7 @@ argument_specs:
       raptor_gateway_key_ref: *id013
       raptor_run_timeout_s: *id014
       raptor_targets: *id015
+      raptor_known_gaps: *id018
       raptor_probe_gateway: *id016
       raptor_health_timeout: *id017
   upgrade:
@@ -251,6 +279,7 @@ argument_specs:
       raptor_gateway_key_ref: *id013
       raptor_run_timeout_s: *id014
       raptor_targets: *id015
+      raptor_known_gaps: *id018
       raptor_probe_gateway: *id016
       raptor_health_timeout: *id017
       raptor_target_version:
@@ -375,6 +404,31 @@ argument_specs:
           name>. Empty: nothing is runnable.'
         elements: str
         default: []
+      raptor_known_gaps:
+        type: list
+        elements: dict
+        description: 'Code Bandit or gosec cannot read, known and accepted: a run that leaves nothing else unread
+          is succeeded and names these; anything else unread makes it degraded.'
+        default: []
+        options:
+          target:
+            type: str
+            description: The repo or bundle entry of raptor_targets it is about (a bundle without the commit).
+            required: true
+          tool:
+            type: str
+            description: The tool that leaves it unread.
+            choices: [bandit, gosec]
+            required: true
+          not_read:
+            type: str
+            description: 'One file by its path inside the repository (no wildcard, no folder), or, for gosec, the
+              words "module dependencies": a Go module does not load because its dependencies are not there.'
+            required: true
+          why:
+            type: str
+            description: Why it is accepted, one sentence.
+            required: true
       raptor_probe_gateway:
         type: bool
         description: With the gateway on, the health hook asks it for its model list with this instance's key (read-only;
@@ -498,6 +552,31 @@ argument_specs:
           name>. Empty: nothing is runnable.'
         elements: str
         default: []
+      raptor_known_gaps:
+        type: list
+        elements: dict
+        description: 'Code Bandit or gosec cannot read, known and accepted: a run that leaves nothing else unread
+          is succeeded and names these; anything else unread makes it degraded.'
+        default: []
+        options:
+          target:
+            type: str
+            description: The repo or bundle entry of raptor_targets it is about (a bundle without the commit).
+            required: true
+          tool:
+            type: str
+            description: The tool that leaves it unread.
+            choices: [bandit, gosec]
+            required: true
+          not_read:
+            type: str
+            description: 'One file by its path inside the repository (no wildcard, no folder), or, for gosec, the
+              words "module dependencies": a Go module does not load because its dependencies are not there.'
+            required: true
+          why:
+            type: str
+            description: Why it is accepted, one sentence.
+            required: true
       raptor_probe_gateway:
         type: bool
         description: With the gateway on, the health hook asks it for its model list with this instance's key (read-only;
