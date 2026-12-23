@@ -30,11 +30,12 @@ Seven containers in the module's slice (`hnx-intelowl-server.slice`): `uwsgi` (t
 (websockets), `beat` (the scheduler), `worker` (the task worker) all of one image; `nginx` (the product's
 front, the only published port: the guest's own address on `intelowl_port`, 8080); `postgres` and `redis`
 (no published port). Every container drops all capabilities and adds only what it needs (the application
-starts as root, hands its log and download directories to its service user and drops to it; the front
+starts as root, hands its log directory to its service user and drops to it; the front
 binds port 80 and drops to its own user), with `no-new-privileges`.
 
 Data root (`intelowl_data_root`): `pgdata/`, `logs/`, `static/`, `files/` (analyzer downloads, recreated),
-`export/` (the exit copy). The compose project (`intelowl_dir`) holds `config/` (the server's settings and
+`export/` (the exit copy). `files/` belongs to the image's service user (uid 33): analyzers download
+their lists into it, and a root-owned directory there makes each such download fail. The compose project (`intelowl_dir`) holds `config/` (the server's settings and
 the front's configuration, rendered from templates and mounted read-only) and `secrets/` (0600 env files).
 
 First boot on an empty data root is handled: the application's entrypoint hands its log directory to its
