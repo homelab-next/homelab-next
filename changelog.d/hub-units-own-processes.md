@@ -1,0 +1,4 @@
+---
+group: Security
+---
+`status_hub`: the collector and the push ingest each have their own process view (`PrivatePIDs=yes`) and get only the secrets they read, from root-only environment files (`collect.env`, `ingest.env`; `secrets.env` is now root-only too). The push ingest's unit does not see the issued tokens, nor, over plain HTTP, the hub's certificates. It needs systemd 257 or later, and the role refuses an older one. Each of the two reports only the settings it uses as missing. The servers of `hnx status serve` / `ingest`, `hnx vault mcp`, `hnx tasking mcp` and the others on the shared serve loop (`homelabnext/_mcp_serve.py`) now end at once, with success, on SIGTERM, also as the first process of their own process view. A new test holds every role's units to it: a unit with fewer secrets or folders than another unit of its account has its own process view.

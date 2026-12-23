@@ -102,7 +102,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
 
-from homelabnext._mcp_serve import PROC_TABLES, peer_uid, socket_owner_user, user_name
+from homelabnext._mcp_serve import (
+    PROC_TABLES,
+    peer_uid,
+    sigterm_ends_at_once,
+    socket_owner_user,
+    user_name,
+)
 from homelabnext._settingsdoc import check_listener, read_settings_mapping
 from homelabnext._tempfile import replace_temp, write_temp
 from homelabnext.metrics_mcp import ToolError, handle_rpc, make_http_server
@@ -2379,7 +2385,8 @@ def serve_until_stopped(server: ThreadingHTTPServer, settings: Any, label: str) 
         file=sys.stderr,
     )
     try:
-        server.serve_forever()
+        with sigterm_ends_at_once():
+            server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:

@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 - block:
+    - name: The service manager is new enough for the units
+      ansible.builtin.include_tasks: systemd.yml
     - name: Check the installed views against the registry copy (it loads and validates)
       ansible.builtin.command:
         argv: ["{{ status_hub_hnx_bin }}", status, views, check, "{{ status_hub_config_dir }}/views.yml",

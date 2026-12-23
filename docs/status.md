@@ -203,7 +203,10 @@ against the registry copy, with `--root` (the directory poll-file producers deli
 `stale_after_s` (decision 5): the collector going quiet turns every tile stale, not green.
 
 Credentials are the registry's `secret:` references: list them in `status_hub_secret_refs` (they
-become `HNX_SECRET_*` in the units' environment file) or let the helper below write them as files.
+become `HNX_SECRET_*` in root-only environment files, one for each unit) or let the helper below write
+them as files. The collector gets its sources' logins, without the front door's secret, the form-token key
+and the senders' tokens; the push ingest gets its senders' tokens alone. Both units have their own process
+view (`PrivatePIDs=yes`), so they need systemd 257 or later; the role refuses an older one.
 The collector verifies https sources against one bundle, `tls/ca-bundle.crt` (the client CA plus
 `status_hub_extra_ca_refs`, for a product that signs its own certificate), through `SSL_CERT_FILE`;
 this needs the hub's TLS settings. `status_hub_views_file` replaces the built-in two-entry menu with
