@@ -13,8 +13,8 @@
 
 ``mask_event(event)`` returns a copy of the event with every command line it carries masked: auditd's
 EXECVE arguments (in ``data.audit.execve`` and in the record text, the split ``aN[0]`` form and the
-``aN_len`` markers included), PROCTITLE, USER_CMD's ``cmd=``, the Windows command lines (event data,
-message text and the JSON ``full_log``) and sudo's ``COMMAND=``.  An argument auditd wrote in hex is
+``aN_len`` markers included), PROCTITLE, USER_CMD's ``cmd=``, every text field of a Windows event
+(event data, message text and the JSON ``full_log``) and sudo's ``COMMAND=``.  An argument auditd wrote in hex is
 decoded, masked and written in hex again, so a replay of the record still parses.
 
 Only what can be recognised is masked: the value of an option, variable, JSON field or header whose
@@ -36,10 +36,12 @@ piece, or consume what was looked at.  A log line is the sender's to write.
 
 from __future__ import annotations
 
+import html
 import json
 import re
 import sys
-from collections.abc import Callable, Mapping
+from bisect import bisect_left, bisect_right
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 REDACTED = "[REDACTED]"
@@ -51,6 +53,12 @@ _NAME_WORDS = re.compile(r"(?i)PASS|SECRET|TOKEN|APIKEY|API_KEY|ACCESS_KEY|PRIVA
 _NAME_SUFFIX = ("_PWD", "_KEY", "CREDENTIAL", "CREDENTIALS")  # upper case: sort_key= is no secret
 # a name that goes on like this points at a secret, it is not one
 _NOT_A_SECRET = ("_file", "_path", "_dir", "_url", "_uri", "_name", "_id", "_type", "_length")
+#: names of Windows' own that hold one of the words: a program library's public key, a logon's kind,
+#: times and lengths.  The whole name, so that nobody's own variable is meant
+_PUBLIC_NAMES = frozenset(
+    {"publickeytoken", "tokentype", "tokenelevationtype", "tokenelevationtypedefault",
+     "passwordlastset", "passwordhistorylength"}
+)  # fmt: skip
 # options and fields: the name is, or ends in, one of these
 _OPTION_ENDS = (
     "password", "passwd", "passphrase", "token", "secret", "apikey", "api-key", "access-key",
@@ -81,6 +89,8 @@ def _secret_option(name: str) -> str | None:
     word = name.lstrip("-").lower().replace("_", "-")[-64:]
     if word.startswith(("no-", "nopass", "ask")):  # --ask-become-pass is a flag
         return None
+    if word in _PUBLIC_NAMES:
+        return None
     if word == "key":
         return "key" if name.startswith("-") else None
     if word in ("pass", "passin", "passout") or word.endswith("-pass"):
@@ -91,7 +101,8 @@ def _secret_option(name: str) -> str | None:
 
 
 def _secret_variable(name: str, value: str) -> bool:
-    if name.lower().endswith(_NOT_A_SECRET) or _switch(value):
+    low = name.lower()
+    if low.endswith(_NOT_A_SECRET) or low in _PUBLIC_NAMES or _switch(value):
         return False
     if _NAME_WORDS.search(name):
         return True
@@ -371,7 +382,9 @@ _CURL_USER = re.compile(r"(?s)(--user=|-[A-Za-tv-z]*u)(.+)")
 
 def _open_quote(value: str) -> str | None:
     """The quote a value opens and does not close, for text that was split inside quotes."""
-    return value[0] if value[:1] in "\"'" and (len(value) == 1 or value[-1] != value[0]) else None
+    if not value or value[0] not in "\"'":
+        return None
+    return value[0] if len(value) == 1 or value[-1] != value[0] else None
 
 
 def _after(value: str, mark: str) -> str:
@@ -660,7 +673,7 @@ def _record_arguments(text: str, seen: dict[str, str]) -> str:
     return "".join(pieces)
 
 
-def _proctitle(value: str, seen: Mapping[str, str]) -> str:
+def _proctitle(value: str, seen: _Seen) -> str:
     """A proctitle (quoted, or hex with its arguments parted by NUL) masked."""
     if value.startswith('"'):
         old = value.strip('"')
@@ -676,6 +689,11 @@ def _proctitle(value: str, seen: Mapping[str, str]) -> str:
             if old.startswith(last):
                 new_args[-1] = new
                 break
+        if new_args[-1].startswith(last):
+            for old, new in seen.windows.items():
+                if old.startswith(last) and not new.startswith(last):
+                    new_args[-1] = new
+                    break
     if new_args == args:
         return value
     return _hex("\0".join(new_args)) if decoded is not None else mask_line(value)
@@ -704,16 +722,72 @@ _SUDO = re.compile(r"((?:;|\s:)[ \t]*COMMAND=|\(command continued\))([^\n]*)")
 _LABEL = re.compile(
     r"(?i)[ \t]*(?:[A-Za-z ]{0,30}Command ?Line|Details|Payload|Context ?Info):[ \t]*"
 )
-#: event data that holds a command, a script or what one was given
-_SCRIPT_FIELDS = frozenset({"scriptblocktext", "details", "payload", "contextinfo"})
-_WIN_KEY = (
-    r"(?:\w*[Cc]ommand[Ll]ine|parentProcess\d+|message|scriptBlockText|details|payload|contextInfo)"
+#: other labels a command can stand behind; the words can also be a command's own (``curl data:,x``),
+#: so such a line is read with its label as well
+_MAYBE_LABEL = re.compile(
+    r"(?i)[ \t]*[A-Za-z ]{0,30}(?:File ?Name|Image ?Path|Content|Value|Data):[ \t]*"
 )
-_JSON_FIELD = re.compile(r'("(' + _WIN_KEY + r')"\s*:\s*")((?:\\.|[^"\\])*)')
+#: one JSON string after the other: a name (a colon follows), a value, or one that was cut off.  Every
+#: text of a Windows event is read: a command stands in many of them (a service's path, a task's
+#: content, a registry value), and each provider names its own, so no list of names is kept
+_JSON_STRING = re.compile(r'"((?:\\.|[^"\\])*)("\s*:|"|\\?\Z)', re.S)
+_WIN_OBJECT = re.compile(r'"win"\s*:\s*\{')
+#: a command's field in a text that is no whole JSON
+_JSON_FIELD = re.compile(
+    r'("(\w*[Cc]ommand[Ll]ine|parentProcess\d+|message|scriptBlockText|details|payload|contextInfo)"\s*:\s*")'
+    r'((?:\\.|[^"\\])*)'
+)
+#: what a JSON string writes with a backslash; a backslash before anything else is read as itself
+_JSON_ESCAPE = re.compile(
+    r"\\(?:u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|[\"\\/bfnrt])"
+)
+_NO_ESCAPE = re.compile(r"(?:^|[^\\])(?:\\\\)*\\(?!u[0-9a-fA-F]{4}|[\"\\/bfnrt])")
+_NOTHING = re.compile(r"(?!)")
+#: a scheduled task's program and arguments, which stand in two elements
+_TASK = re.compile(r"(?:<Command>([^<]*)</Command>\s*)?<Arguments>([^<]*)")
+_ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z]{2,8});")
+_XML_TAG = re.compile(r"</?[A-Za-z][\w:.-]{0,64}|/?>")
+#: ``/password:VALUE`` and a connection string's ``Pwd=VALUE``
+_WIN_OPTION = re.compile(
+    r"(?i)((?<![^\s\"'])/(?:[\w-]{0,32}password|passwd|pass|pwd|token|secret|api-?key)[:=]"
+    r"|(?<![\w.:$%-])pwd[ \t]*=[ \t]*)(\\{0,8}\"[^\"]*\"?|[^\s;\"]+)"
+)
+#: what ``PWD=`` holds where it is the working directory
+_PLACE = re.compile(r"(?i)\"?(?:[a-z]:[\\/]|%\w+%|~/|\$\(|(?:/[\w.-]+){2,}/?$)")
+#: the same where no ``;`` stands before it, which would make it a connection string's
+_PLACE_ALONE = re.compile(r"\"?(?:/[\w.-]*/?$|%~)")
+#: behind a ``;`` it is a connection string's: such a value may hold blanks
+_CONNECTION = re.compile(r"(?i)((?<=;)[ \t]{0,8}(?:pwd|password)[ \t]*=[ \t]*)([^;\"'<>\r\n]+)")
+_XML_PASSWORD = re.compile(r"(?i)(<(?:\w{1,16}:)?password>)([^<\s][^<]*)")
+#: a field that is the secret itself, and a registry value of that name (its content is elsewhere)
+_SECRET_FIELD = frozenset({"password", "passwd", "passphrase", "secret", "apikey", "clientsecret"})
+_SECRET_VALUE_NAME = re.compile(
+    r"(?i)[\\/][\w .-]{0,32}(?:password|passwd|passphrase|secret|(?<![a-z])pwd)$"
+)
+#: the fields that hold what was written into a registry value, and their lines in the message
+_REGISTRY_TEXT = frozenset({"details", "newValue", "oldValue"})
+_REGISTRY_NAME = frozenset({"targetObject", "objectValueName"})
+#: a value that is a program or a folder is not looked for elsewhere: rules read those
+_IS_PLACE = re.compile(r"(?i)\"?(?:[a-z]:[\\/]|\\\\|%\w+%)")
+_REGISTRY_LINE = re.compile(
+    r"(?im)^([ \t]*(?:Details|New Value|Old Value):[ \t]*)(\S[^\r\n]*?)(?=\"?(?:[\r\n]|\Z))"
+)
+#: how the manager writes a text into a field of a Windows event (the message stays as it was)
+_WRITTEN = {"\\\\": "\\", '\\"': '"', "&lt;": "<", "&gt;": ">", "&amp;": "&"}
+_WRITTEN_AS = re.compile(r"\\\\|\\\"|&lt;|&gt;|&amp;")
+_MARK_WRITTEN = re.compile(r"\\\"|&(?:lt|gt|amp);")
+#: the characters the manager would have written in another way: with one, the text is not its writing
+_NOT_WRITTEN = re.compile(r"(?<!\\)(?:\\\\)*(?:\\(?![\\\"])|\")|[<>]|&(?!lt;|gt;|amp;)")
+#: a command's text field, as the providers name it
+_COMMAND_NAME = re.compile(
+    r"(?i:.*commandline|scriptblocktext|details|payload|contextinfo)|parentProcess\d+", re.S
+)
 _MARKERS = re.compile(
-    r"\"execve\"|(?i:command ?line|scriptblocktext)|\"diff\"|\baudit\(\d|COMMAND=|proctitle="
+    r"\"(?:execve|eventdata|win)\\?\"|(?i:command ?line|scriptblocktext)|\"diff\"|\baudit\(\d|COMMAND=|proctitle="
     r"|\[org\.keycloak\.events\]"
 )
+#: a piece of a JSON record: a quote, then what only stands between two of its fields
+_JSON_PIECE = re.compile(r"\\{0,8}\"[ \t]*[:}\]]")
 #: the logger's name in a line of the identity provider's event log (modules/keycloak)
 _SIGN_ON_MARK = "[org.keycloak.events]"
 #: one ``name="value"`` behind it, up to the closing quote or the end of a line that was cut; the
@@ -788,16 +862,13 @@ def _sign_on_line(line: str) -> str:
     return "".join(out)
 
 
-def _message(text: str, labelled_only: bool = False) -> str:
-    """A message line by line, a command's label kept apart so that its program is found."""
+def _labelled(text: str) -> str:
+    """The commands behind a label masked, line by line: the label is kept apart so that a command's
+    program is found."""
     out = []
     for line in text.split("\n"):
         label = _LABEL.match(line)
-        if label:
-            line = label[0] + mask_line(line[label.end() :])
-        elif not labelled_only:
-            line = mask_line(line)
-        out.append(line)
+        out.append(label[0] + mask_line(line[label.end() :]) if label else line)
     return "\n".join(out)
 
 
@@ -815,24 +886,492 @@ def _diff(text: str) -> str:
     return _mask_quoted("\n".join(out), 0)  # and whole, for a quote that spans lines
 
 
-def _json_field(m: re.Match[str]) -> str:
-    body = m[3]
-    try:  # strict off: a line break written as it is must not cost the whole event
-        old = json.loads(f'"{body}"', strict=False)
-    except ValueError:  # cut off inside an escape
-        old = json.loads('"' + re.sub(r"\\[^\\]{0,4}$", "", body) + '"', strict=False)
-    new = _message(old) if m[2] == "message" else mask_line(old)
-    return m[0] if new == old else m[1] + json.dumps(new, ensure_ascii=False)[1:-1]
+# ------------------------------------------------------------------------------ Windows events
+# A text of a Windows event is read in several ways: as it is written, as the program saw it, line by
+# line behind its labels, a task's arguments with their program.  Each reading looks at the unchanged
+# text and says which pieces are secret; only then are they cut out, all together.  So no reading can
+# take away what another one needs, and nothing stays that one of them hides.  The general rules for a
+# command line (mask_line) are one of the readings; what is known of Windows only adds to them.
+_Span = tuple[int, int]
+_Look = Callable[[str], list[_Span]]
 
 
-def mask_text(text: str, seen: dict[str, str] | None = None) -> str:
+def _cut(text: str, spans: list[_Span]) -> str:
+    """The text with ``REDACTED`` in the place of each piece; pieces that touch are one."""
+    if not spans:
+        return text
+    pieces: list[str] = []
+    at, end = 0, -1  # what is written out, and where the piece before ends
+    for start, stop in sorted(spans):
+        if start > end:
+            pieces += [text[at:start], REDACTED]
+        at = end = max(stop, end)
+    return "".join([*pieces, text[at:]])
+
+
+def _hidden(old: str, new: str) -> list[_Span]:
+    """The pieces of ``old`` that ``new``, its masked form, does not show: whatever stands in ``new``
+    between two marks is looked for from left to right.  One that is not found: the whole text."""
+    if new == old:
+        return []
+    first, *between = new.split(REDACTED)
+    last = between.pop() if between else None
+    at, spans = len(first), []
+    if last is None or not old.startswith(first) or not old.endswith(last):
+        return [(0, len(old))]
+    for piece in between:
+        here = old.find(piece, at)
+        if here < 0:
+            return [(0, len(old))]
+        spans.append((at, here))
+        at = here + len(piece)
+    if len(old) - len(last) < at:
+        return [(0, len(old))]
+    return [*spans, (at, len(old) - len(last))]
+
+
+def _moved(spans: list[_Span], by: int) -> list[_Span]:
+    return [(start + by, end + by) for start, end in spans]
+
+
+class _Reading:
+    """A text with each match of ``pattern`` read as what it stands for, and the way back."""
+
+    def __init__(self, text: str, pattern: re.Pattern[str], meaning: Callable[[str], str]) -> None:
+        pieces, at, size = [], 0, 0
+        self._starts: list[int] = [0]  # of each place read in another way: here ...
+        self._places: list[tuple[int, int, int]] = [(0, 0, 0)]  # ... its end here, and both there
+        for m in pattern.finditer(text):
+            new = meaning(m[0])
+            if new == m[0]:
+                continue
+            pieces += [text[at : m.start()], new]
+            size += m.start() - at
+            self._starts.append(size)
+            size += len(new)
+            self._places.append((size, m.start(), m.end()))
+            at = m.end()
+        self.text = "".join([*pieces, text[at:]]) if pieces else text
+
+    def back(self, spans: list[_Span]) -> list[_Span]:
+        """Where these pieces of the reading stand in the text it was made from."""
+        if len(self._starts) == 1:
+            return spans
+        out = []
+        for start, end in spans:
+            here_end, _, there_end = self._places[n := bisect_right(self._starts, start) - 1]
+            there = self._places[n][1] if start < here_end else there_end + start - here_end
+            here_end, _, there_end = self._places[bisect_left(self._starts, max(end, 1)) - 1]
+            out.append((there, max(there, there_end + max(end - here_end, 0))))
+        return out
+
+
+#: Windows programs' options whose next argument is a password; most do not tell capitals apart
+_WIN_VALUE_OPTIONS: dict[str, tuple[str, ...]] = {
+    "schtasks": ("/rp", "/p"),
+    **dict.fromkeys(("sqlcmd", "osql", "bcp"), ("-P",)),  # -p: statistics
+    **dict.fromkeys(("plink", "pscp", "psftp", "putty"), ("-pw",)),
+    **dict.fromkeys(("dsadd", "dsmod"), ("-pwd", "/pwd")),
+}
+#: how an argument starts that is a password from there on
+_ATTACHED: dict[str, tuple[str, ...]] = {
+    **dict.fromkeys(("sqlcmd", "osql", "bcp"), ("-P",)),
+    "winrs": ("-p:", "/p:", "-P:", "/P:"),
+}
+#: an option written out: the word is no password behind ``-p``, the argument after it may be one
+_WORD_OPTION = re.compile(r"(?is)-(?:pass(?:word|wd|phrase)?|packet_?size)([:=].*)?")
+#: a share's name, which starts with two backslashes
+_SHARE = re.compile(r"[\\\"']{0,8}\\\\")
+#: where a word belongs to the shell: ``> file``, ``2>&1``, ``& next``
+_SHELL_WORD = re.compile(r"\d?[<>]|[&|]")
+#: PsExec's own options that take a value; they stand before the program it starts
+_PSEXEC_TAKES = frozenset("upnawrg")
+_ESCAPED_QUOTE = re.compile(r'\\"')
+_BARE_QUOTE = re.compile(r'(?<!\\)"')
+
+
+def _psexec_password(start: int, args: list[str]) -> int:
+    """Where PsExec's own password stands, or -1: ``-p`` behind the program it starts is that one's."""
+    i = start + 1
+    while i < len(args):
+        arg = args[i].strip("\"'")
+        if arg[:1] in ("-", "/"):
+            if arg[1:].lower() == "p":
+                return i + 1
+            i += 2 if arg[1:].lower() in _PSEXEC_TAKES else 1
+        elif arg.startswith(("\\\\", "@")) or arg.isdecimal():  # computers, the session of -i
+            i += 1
+        else:
+            break  # the program: what follows is its own
+    return -1
+
+
+def _share_password(start: int, args: list[str], quotes: list[str]) -> int:
+    """``net use [DEVICE] SHARE SECRET``: where the secret stands, or -1.  An ``&`` outside quotes ends
+    the command."""
+    shared = False
+    for i in range(start + 2, len(args)):
+        arg, ends = args[i], "&" in args[i] and not quotes[i]
+        if _SHELL_WORD.match(arg) and not quotes[i]:
+            break
+        if not arg.startswith("/"):
+            if shared and not _SHARE.match(arg):
+                return i
+            shared = shared or bool(_SHARE.match(arg))
+        if ends:
+            break
+    return -1
+
+
+def _windows_secrets(args: list[str], quotes: list[str]) -> dict[int, int]:
+    """The passwords that Windows programs take by an option or a place: in which argument, and from
+    which character on."""
+    start, program = _program(args)
+    found: dict[int, int] = {}
+    options, attached = _WIN_VALUE_OPTIONS.get(program, ()), _ATTACHED.get(program, ())
+    for i in range(start + 1, len(args)) if options or attached or program in _P_CLIENTS else ():
+        arg = args[i]
+        word = _WORD_OPTION.fullmatch(arg)
+        mark = next((m for m in attached if arg.startswith(m) and len(arg) > len(m)), None)
+        if arg in options or arg.lower() in options:
+            found[i + 1] = 0
+        elif word:
+            if not word[1] and program in _P_CLIENTS and "size" not in arg.lower():  # NAME VALUE
+                found[i + 1] = 0
+        elif mark:
+            found[i] = len(mark)
+    if program in ("psexec", "psexec64"):
+        found[_psexec_password(start, args)] = 0
+    elif program in ("net", "net1") and [a.lower() for a in args[start + 1 : start + 2]] == ["use"]:
+        found[_share_password(start, args, quotes)] = 0
+    elif program == "reg":  # reg add KEY /v NAME /d SECRET, in any order
+        after = {args[i].lower(): i + 1 for i in range(start + 1, len(args) - 1)}
+        name, data = after.get("/v"), after.get("/d")
+        if name and data and _SECRET_VALUE_NAME.search("/" + args[name].strip("\\\"'")):
+            found[data] = 0
+    if not any(0 <= i < len(args) for i in found):
+        return {}
+    # a text that was split inside quotes: up to the argument that closes them
+    whole: dict[int, int] = {}
+    closing = None
+    for i, arg in enumerate(args):
+        if closing:
+            whole[i] = 0
+            closing = None if arg.endswith(closing) else closing
+        elif i in found and not _no_password(arg[found[i] :]):
+            whole[i] = found[i]
+            closing = _open_quote(arg[found[i] :])
+    return whole
+
+
+def _no_password(value: str) -> bool:
+    """A switch, or Windows' ``*``: ask for it."""
+    return _switch(value) or value in ("*", '"*"', "'*'")
+
+
+def _command_spans(text: str, depth: int = 0) -> list[_Span]:
+    """What the general rules for a command line do not know: the passwords of Windows programs, and a
+    command inside a quoted argument whose own quotes have a backslash."""
+    spans = []
+    lines = [(0, text)]
+    if "\n" in text:  # as mask_line reads it: whole, and line by line
+        at = 0
+        for line in text.split("\n"):
+            lines.append((at, line))
+            at += len(line) + 1
+    for at, line in lines:
+        for words in _commands(line):
+            args = [line[s + 1 : e - 1] if q else line[s:e] for s, e, q in words]
+            secrets = _windows_secrets(args, [q for _, _, q in words])
+            for i, (start, _, quote) in enumerate(words):
+                arg, found = args[i], []
+                if i in secrets:
+                    found.append((secrets[i], len(arg)))
+                if depth < _MAX_DEPTH and any(c.isspace() for c in arg):
+                    found += _command_spans(arg, depth + 1)
+                    if '\\"' in arg and not _BARE_QUOTE.search(arg):
+                        read = _Reading(arg, _ESCAPED_QUOTE, lambda _: '"')
+                        found += read.back(_line_spans(read.text, depth + 1))
+                spans += _moved(found, at + start + len(quote))
+    return spans
+
+
+def _plain_spans(line: str, depth: int = 0) -> list[_Span]:
+    """What the general rules for a command line hide."""
+    return _hidden(line, mask_line(line, depth))
+
+
+def _line_spans(line: str, depth: int = 0) -> list[_Span]:
+    """The secrets of a command line of a Windows event."""
+    return _plain_spans(line, depth) + _command_spans(line, depth)
+
+
+def _shell_spans(line: str) -> list[_Span]:
+    """The same, also with a single ``&`` that parts two commands without a blank, as ``cmd`` reads it."""
+    return _line_spans(line) + (_line_spans(line.replace("&", ";")) if "&" in line else [])
+
+
+#: a longer text gets the general rules only: each further reading costs its length again, and nested
+#: quotes multiply them.  No field of a real event came near it
+_LONG = 16384
+
+
+def _look_for(text: str) -> _Look:
+    return _shell_spans if len(text) <= _LONG else _plain_spans
+
+
+def _option_spans(text: str) -> list[_Span]:
+    """``/password:VALUE``, a connection string's ``Pwd=VALUE`` and ``<password>``."""
+    spans = []
+    for pattern in (_WIN_OPTION, _CONNECTION, _XML_PASSWORD):
+        for m in pattern.finditer(text):
+            place = m[1].lstrip()[0] in "pP" and (
+                _PLACE.match(m[2]) or (pattern is _WIN_OPTION and _PLACE_ALONE.match(m[2]))
+            )
+            if not place and not _no_password(m[2]):
+                spans.append(m.span(2))
+    return spans
+
+
+def _label_spans(text: str, look: _Look) -> list[_Span]:
+    """The secrets of the commands that stand behind a label, line by line."""
+    if ":" not in text:
+        return []
+    spans, at = [], 0
+    for line in text.split("\n"):
+        label = _LABEL.match(line) or _MAYBE_LABEL.match(line)
+        if label:
+            spans += _moved(look(line[label.end() :]), at + label.end())
+        at += len(line) + 1
+    return spans
+
+
+def _task_spans(text: str, look: _Look) -> list[_Span]:
+    """The secrets of a scheduled task's arguments, read with its program."""
+    spans = []
+    for m in _TASK.finditer(text):
+        program = html.unescape(m[1] or "x").strip()
+        if " " in program and not program.startswith('"'):
+            program = f'"{program}"'
+        read, ahead = _Reading(m[2], _ENTITY, html.unescape), len(program) + 1
+        found = [s for s in look(f"{program} {read.text}") if s[1] > ahead]
+        found = [(max(start - ahead, 0), end - ahead) for start, end in found]
+        spans += _moved(read.back(found + _option_spans(read.text)), m.start(2))
+    return spans
+
+
+def _untagged(text: str) -> str:
+    """A text without its XML tags, as long as before: a value does not run on into the next one."""
+    return _XML_TAG.sub(lambda m: " " * len(m[0]), text) if "</" in text else text
+
+
+def _message_spans(text: str) -> list[_Span]:
+    """The secrets of an event's message, line by line."""
+    look = _look_for(text)
+    spans, at = _task_spans(text, look) + _option_spans(text), 0
+    whole = text[:1] == '"' and text[-1:] == '"' and len(text) > 1
+    for line in text.split("\n"):
+        forms = [(0, line)]
+        if whole and (at == 0 or at + len(line) == len(text)):
+            # the quotes around the whole message are none of a command's
+            cut = int(at == 0)
+            forms.append((cut, line[cut : len(line) - (at + len(line) == len(text))]))
+        for by, form in forms:
+            label = _LABEL.match(form)
+            maybe = None if label else _MAYBE_LABEL.match(form)
+            found = [] if label else look(form)
+            if behind := label or maybe:
+                found += _moved(look(form[behind.end() :]), behind.end())
+            if "</" in form:
+                found += look(_untagged(form))
+            spans += _moved(found, at + by)
+        at += len(line) + 1
+    return spans
+
+
+def _field_spans(name: str, value: str) -> list[_Span]:
+    """The secrets of a field's text, as it is written and as the program saw it.  Where the manager
+    wrote a quote or a mark in its own way, the words of that writing are not the program's: only the
+    general rules read it."""
+    read = _Reading(value, _WRITTEN_AS, _WRITTEN.__getitem__)
+    spans = []
+    for text in dict.fromkeys((value, read.text)):
+        written = _MARK_WRITTEN.search(text) and not _NOT_WRITTEN.search(text)
+        look = _plain_spans if written else _look_for(value)
+        found = _label_spans(text, look) + _task_spans(text, look) + _option_spans(text)
+        found += look(_untagged(text))
+        if "</" in text and _COMMAND_NAME.fullmatch(name):
+            found += look(text)
+        spans += found if text is value else read.back(found)
+    return spans
+
+
+def _win_spans(name: str, value: str, seen: _Seen) -> list[_Span]:
+    """The pieces of one text of a Windows event that are secret."""
+    secret = name.lower() in _SECRET_FIELD or (seen.registry and name in _REGISTRY_TEXT)
+    record = any(mark in value for mark in _RECORD_MARKS)  # a log line in a field
+    if secret and not _no_secret(value):
+        if record:  # for the places that repeat one of its arguments
+            mask_text(value, seen)
+        return [(0, len(value))]
+    message = name == "message"
+    kind = "message" if message else "command" if _COMMAND_NAME.fullmatch(name) else ""
+    spans = seen.read.get((kind, value))
+    if spans is None:
+        spans = _message_spans(value) if message else _field_spans(name, value)
+        if message:  # one that somebody wrote as a field is written
+            cut = int(value[:1] == '"')
+            inner = value[cut : len(value) - (value[cut:][-1:] == '"')]
+            if _WRITTEN_AS.search(inner) and not _NOT_WRITTEN.search(inner):
+                spans += _moved(_field_spans(name, inner), cut)
+        if record:
+            spans += _hidden(value, mask_text(value, seen))
+        seen.read[kind, value] = spans
+    if seen.registry:
+        spans = [*spans, *_registry_spans(value, seen.registry, message)]
+    return spans
+
+
+#: what ``mask_text`` looks for; a label's ``Command Line:`` is read above
+_RECORD_MARKS = ("audit(", "COMMAND=", "(command continued)", '"win"', "[org.keycloak.events]")
+
+
+#: what a registry value holds that is no text, and a program that is started from there
+_NO_TEXT = re.compile(
+    r"(?i)%%\d+|[DQ]WORD \(0x[0-9a-f]+(?:-0x[0-9a-f]+)?\)|Binary Data|\(Empty\)"
+    r"|\"?(?:[a-z]:|%\w+%|\\\\)[\\/][^\s\"]*\.(?:dll|exe|sys)\"?"
+)
+
+
+def _no_secret(value: str) -> bool:
+    """A field that is empty, a switch, or no text at all (a number's or a binary value's kind)."""
+    value = value.strip()
+    return value in ("", "-") or _no_password(value) or bool(_NO_TEXT.fullmatch(value))
+
+
+def _registry(data: Iterable[tuple[str, Any]], seen: _Seen) -> tuple[str, ...]:
+    """What an event wrote into a registry value that is named as a password, longest first: as the
+    fields hold it and as it was.  Such a field is masked whole."""
+    held: dict[str, None] = {}
+    names = []
+    for name, value in data:
+        if name in _REGISTRY_NAME:
+            names.append(str(value or ""))
+        elif name in _REGISTRY_TEXT and isinstance(value, str) and not _no_secret(value):
+            held |= dict.fromkeys((value, _WRITTEN_AS.sub(lambda m: _WRITTEN[m[0]], value)))
+    if not any(_SECRET_VALUE_NAME.search(n if "\\" in n else f"/{n}") for n in names):
+        return ()
+    forms = sorted(held, key=len, reverse=True)
+    seen.windows |= dict.fromkeys(forms, REDACTED)
+    # elsewhere only what is told from ordinary words: long enough, not of letters alone, no place, no
+    # part of the value's name.  An event writes one or two; a line that holds many is nobody's event
+    apart = [f for f in forms if len(f) >= 8 and not f.isalpha() and not _IS_PLACE.match(f)]
+    return ("", *[f for f in apart[:64] if not any(f in n for n in names)][:8])
+
+
+def _registry_spans(value: str, registry: tuple[str, ...], message: bool) -> list[_Span]:
+    """Where a text repeats what was written into such a registry value."""
+    spans = []
+    for form in registry[1:]:
+        at = value.find(form)
+        while at >= 0:
+            spans.append((at, at + len(form)))
+            at = value.find(form, at + len(form))
+    if message:
+        spans += [m.span(2) for m in _REGISTRY_LINE.finditer(value) if not _no_secret(m[2])]
+    return spans
+
+
+class _Seen(dict[str, str]):
+    """What was masked in an event, old and new, for the places that repeat it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.windows: dict[str, str] = {}  # the same for the texts of a Windows event
+        self.read: dict[tuple[str, str], list[_Span]] = {}  # the log line repeats each field
+        self.registry: tuple[str, ...] = ()  # see _registry; not empty: the event has such a value
+        self.depth = 0  # of the event inside a field of an event
+
+
+def _json_char(written: str) -> str:
+    return json.loads(f'"{written}"')
+
+
+_String = tuple[str, int, str]  # a JSON string's name, its place and its text as it is written
+
+
+def _json_strings(line: str, at: int) -> list[_String]:
+    """The values in the JSON line of a Windows event, each with the name before it."""
+    strings, name = [], ""
+    for m in _JSON_STRING.finditer(line):
+        if m[2].endswith(":"):
+            name = m[1]
+        elif m[1]:
+            strings.append((name, at + m.start(1), m[1]))
+    return strings
+
+
+def _string_spans(strings: list[_String], seen: _Seen) -> list[_Span]:
+    """The secrets in the strings of one event."""
+    texts = []
+    for name, at, text in strings:
+        texts.append((name, at, _Reading(text, _JSON_ESCAPE, _json_char)))
+        if _NO_ESCAPE.search(text):  # not written as JSON: also as it stands
+            texts.append((name, at, _Reading(text, _NOTHING, str)))
+    before, seen.registry = seen.registry, _registry(((n, r.text) for n, _, r in texts), seen)
+    spans = []
+    for name, at, read in texts:
+        spans += _moved(read.back(_win_spans(name, read.text, seen)), at)
+    seen.registry = before
+    return spans
+
+
+#: where the next event begins in a ``previous_output``
+_NEXT_EVENT = re.compile(r"\n(?=[ \t\[]*\{[ \t]*\"(?:win|timestamp)\")")
+
+
+def _win_text(text: str, seen: _Seen) -> str:
+    """The JSON lines of Windows events with their strings masked, one event after the other."""
+    if seen.depth >= 2:
+        return REDACTED  # an event in a field of an event in a field: nothing writes that
+    seen.depth += 1
+    spans, at = [], 0
+    known: set[_String] = set()
+    for line in _NEXT_EVENT.split(text):
+        strings = _json_strings(line, at)
+        known.update(strings)
+        spans += _string_spans(strings, seen)
+        at += len(line) + 1
+    # what is no whole JSON (cut off, a quote too many): a command's field wherever its name stands
+    fields = [(m[2], m.start(3), m[3]) for m in _JSON_FIELD.finditer(text) if m[3]]
+    spans += _string_spans([field for field in fields if field not in known], seen)
+    seen.depth -= 1
+    if not text.startswith("{"):  # something else stands before it, and may stand behind it
+        spans += _hidden(text, _records(text, seen))
+    return _cut(text, spans)
+
+
+def mask_text(text: str, seen: _Seen | None = None) -> str:
     """A log text with the command lines and sign-ins it holds masked; any other text is returned
     as it is."""
-    seen = {} if seen is None else seen
+    seen = _Seen() if seen is None else seen
     if _SIGN_ON_MARK in text:  # line by line: a previous_output repeats whole events
         text = "\n".join(_sign_on_line(line) for line in text.split("\n"))
-    if text.startswith("{") and '"win"' in text:
-        return _JSON_FIELD.sub(_json_field, text)
+    if _is_windows(text):
+        return _win_text(text, seen)
+    return _records(text, seen)
+
+
+def _is_windows(text: str) -> bool:
+    """The JSON line of a Windows event, also one that was cut or that something stands before; not
+    any JSON line with such a word in it."""
+    if '"win"' not in text or not text.lstrip("\ufeff \t\r\n[").startswith("{"):
+        return False
+    return bool(_WIN_OBJECT.search(text) or _JSON_FIELD.search(text))
+
+
+def _records(text: str, seen: _Seen) -> str:
+    """The records of auditd and sudo and the labelled commands of a text."""
     if "audit(" in text:
         # line by line: a previous_output repeats whole events, whose argument numbers would mix
         text = "\n".join(_record_arguments(line, seen) for line in text.split("\n"))
@@ -843,7 +1382,7 @@ def mask_text(text: str, seen: dict[str, str] | None = None) -> str:
         # what sudo logs before the command (ENV=...)
         text = re.sub(r"ENV=[^\n;]*", lambda m: _patterns(m[0]), text)
     if "ine:" in text:
-        text = _message(text, labelled_only=True)
+        text = _labelled(text)
     return text
 
 
@@ -881,17 +1420,23 @@ def _is_command_field(path: tuple[str, ...], key: str) -> bool:
         key.lower().endswith("commandline")
         or bool(re.fullmatch(r"parentProcess\d+", key))
         or (path == ("data",) and key == "command")
-        or (path == ("data", "win", "eventdata") and key.lower() in _SCRIPT_FIELDS)
     )
 
 
-def _walk(value: Any, path: tuple[str, ...], seen: dict[str, str]) -> Any:
+def _walk(value: Any, path: tuple[str, ...], seen: _Seen) -> Any:
+    if isinstance(value, str) and path[:2] == ("data", "win"):
+        new = _cut(value, _win_spans(path[-1], value, seen))
+        if new != value:
+            seen.windows[value] = new
+        return new
     if isinstance(value, str):
         return mask_text(value, seen)
     if isinstance(value, list):
         return [_walk(v, path, seen) for v in value]
     if not isinstance(value, Mapping):
         return value
+    if path == ("data", "win") and isinstance(data := value.get("eventdata"), Mapping):
+        seen.registry = _registry(data.items(), seen)
     out: dict[str, Any] = {}
     for key, item in value.items():
         name = str(key)
@@ -899,8 +1444,10 @@ def _walk(value: Any, path: tuple[str, ...], seen: dict[str, str]) -> Any:
         if audit and name == "execve" and isinstance(item, Mapping):
             out[key] = _execve(item, seen)
             continue
-        if isinstance(item, str) and (
-            _is_command_field(path, name) or (audit and name in ("cmd", "proctitle"))
+        if (
+            isinstance(item, str)
+            and path[:2] != ("data", "win")
+            and (_is_command_field(path, name) or (audit and name in ("cmd", "proctitle")))
         ):
             if audit and name == "proctitle":
                 new = _proctitle(item, seen)
@@ -915,9 +1462,6 @@ def _walk(value: Any, path: tuple[str, ...], seen: dict[str, str]) -> Any:
         if isinstance(item, str) and path == ("syscheck",) and name == "diff":
             out[key] = _diff(item)
             continue
-        if isinstance(item, str) and path == ("data", "win", "system") and name == "message":
-            out[key] = _message(item)
-            continue
         out[key] = item if not path and name == "labels" else _walk(item, (*path, name), seen)
     return out
 
@@ -925,14 +1469,12 @@ def _walk(value: Any, path: tuple[str, ...], seen: dict[str, str]) -> Any:
 def mask_event(event: Mapping[str, Any]) -> dict[str, Any]:
     """A copy of the event with its command lines and sign-ins masked (see the module doc)."""
     decoder = event.get("decoder")
-    if (
-        isinstance(decoder, Mapping)
-        and decoder.get("name") == "unparsed"
-        and _MARKERS.search(str(event.get("full_log") or ""))
-    ):
-        # a broken line that carries one cannot be taken apart, so it cannot be masked
-        raise ValueError("a line that does not parse holds a command or a sign-in")
-    seen: dict[str, str] = {}
+    if isinstance(decoder, Mapping) and decoder.get("name") == "unparsed":
+        text = str(event.get("full_log") or "")
+        if _MARKERS.search(text) or _JSON_PIECE.search(text):
+            # a broken line that carries one cannot be taken apart, so it cannot be masked
+            raise ValueError("a line that does not parse holds a command, a sign-in or a record")
+    seen = _Seen()
     out = _walk(event, (), seen)
     syscheck = event.get("syscheck")
     if (
@@ -940,16 +1482,42 @@ def mask_event(event: Mapping[str, Any]) -> dict[str, Any]:
         and syscheck.get("diff")
         and isinstance(out.get("full_log"), str)
     ):
-        out["full_log"] = _diff(out["full_log"])  # the log line repeats the changed lines
+        text = event["full_log"]
+        if _is_windows(text):  # also read as it came: a mark can hide the place of another secret
+            spans = _hidden(text, _diff(out["full_log"])) + _hidden(text, _diff(text))
+            out["full_log"] = _cut(text, spans)
+        else:
+            out["full_log"] = _diff(out["full_log"])  # the log line repeats the changed lines
     rule = out.get("rule")
-    if seen and isinstance(rule, Mapping):  # a rule description may quote the command
-        for key, text in rule.items():
-            if isinstance(text, str):
-                for old, new in seen.items():
-                    if len(old) >= 4:
-                        text = text.replace(old, new)
-                out["rule"] = {**out["rule"], key: text}
+    if isinstance(rule, Mapping) and (seen or seen.windows):  # a description may quote the command
+        out["rule"] = {
+            key: _described(event["rule"][key], text, seen) if isinstance(text, str) else text
+            for key, text in rule.items()
+        }
     return out
+
+
+def _described(text: str, masked: str, seen: _Seen) -> str:
+    """A text of the rule with what was masked elsewhere in the event; ``masked`` is what the text's
+    own reading left of it."""
+    if not seen.windows and not _is_windows(text):
+        for old, new in seen.items():
+            if len(old) >= 4:
+                masked = masked.replace(old, new)
+        return masked
+    # as the text came: what one entry hides must not take away the place of another
+    spans, replaced = _hidden(text, masked), text
+    for old, new in (*seen.items(), *seen.windows.items()):
+        if len(old) < 4:
+            continue
+        hidden = _hidden(old, new)
+        if REDACTED in new:  # not auditd's hex, written anew without a mark
+            replaced = replaced.replace(old, new)
+        at = text.find(old)
+        while at >= 0:
+            spans += _moved(hidden, at)
+            at = text.find(old, at + len(old))
+    return _cut(text, spans + _hidden(text, replaced))
 
 
 _COMMAND_TEXT = frozenset(
@@ -964,11 +1532,14 @@ def _without_commands(value: Any) -> Any:
         return [_without_commands(v) for v in value]
     if not isinstance(value, Mapping):
         return value
-    return {
+    kept = {
         k: _without_commands(v)
         for k, v in value.items()
         if str(k) not in _COMMAND_TEXT and not _is_command_field((), str(k))
     }
+    if isinstance(kept.get("win"), Mapping):  # a Windows event keeps what says which one it was
+        kept["win"] = {k: v for k, v in kept["win"].items() if k == "system"}
+    return kept
 
 
 def withhold(event: Mapping[str, Any]) -> dict[str, Any]:
