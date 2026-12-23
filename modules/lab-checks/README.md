@@ -21,6 +21,29 @@ too. Any other value is refused when the register is loaded. A runner
 from before this field ignores it and pages every criterion: update the runtime on the runner host before
 installing a register that uses it.
 
+**With a sound or without.** A newly broken criterion is posted at priority 4, a recovery at 2, the daily "still
+red" at 3. `lab_checks_notify_priority: 2` is an upper limit for all of them (shown, not heard; never a raise). The
+criteria that must ring all the same are listed by id:
+
+```yaml
+lab_checks_notify_topic: quiet-topic
+lab_checks_notify_priority: 2
+lab_checks_ring_checks: [A-01, B-02]   # their "newly broken" goes to the topic below, in a message of its own
+lab_checks_ring_topic: ringing-topic   # empty: lab_checks_notify_topic
+lab_checks_ring_priority: 4            # 3 to 5
+```
+
+- Only the "newly broken" of a listed criterion rings; its recovery and the "still red" stay with the others. Each
+  topic owes its own set: when one refuses a post, only its own criteria are owed, and the other is told all the same.
+- What the ringing topic was told is in `<state>.ring`, for that topic only. A listed criterion that is red and is not
+  in it rings: after a new topic, a lost file, or when a criterion is listed while it is red. The first install with a
+  list records what the same topic already heard, so nothing rings twice.
+- An id that is not in the register, or one with `route: seat`, is refused by the role (at run time it is named in the
+  journal), so a typing error silences nothing. The role also refuses a runtime that does not know `--ring-id`, before
+  it changes a topic.
+- **That the runner itself does not run is not the runner's to say.** Its last-run record is: `JobNotRunRecently`,
+  `JobLastRunFailed` and `SystemdUnitFailed` of module prometheus. Keep its unit out of `prometheus_alert_quiet`.
+
 **Standing reds.** A red that stays red is paged once and then never again, which is how one gets ignored.
 Set `lab_checks_standing_after_h: N` (0 = off, the default) and the run also sends, at most once a day, an
 "Invariants still red" page: every criterion red for N hours or more, oldest first, with its age and statement.

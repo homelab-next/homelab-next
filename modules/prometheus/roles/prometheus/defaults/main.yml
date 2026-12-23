@@ -65,6 +65,10 @@ prometheus_alert_reboot_required_for: 24h
 prometheus_notify_id: notify
 prometheus_notify_topic: homelabnext-alerts
 prometheus_notify_priority: 3
+# The quiet topic (README "The quiet topic"), none by default: with it, planned work, a post that is only good
+# news (resolved, cleared, the metrics service back) and the alerts of prometheus_alert_quiet go there, at
+# priority 2 at most (shown without a sound). Not the topic of the alerts, the heartbeat or a route.
+prometheus_notify_quiet_topic: ""
 prometheus_notify_auth_ref: secret:prometheus/notify-token
 # Explicit opt-in, LAN only, for a notify endpoint that has no TLS: the write-only publish token
 # then travels in clear. Off: the role refuses a token over plain http.
@@ -103,6 +107,11 @@ prometheus_alert_hold_textfile_dir: ""
 # matching alert is never posted to prometheus_notify_topic. `agent` (optional) is a regex that must
 # match the whole `agent` label. Security alerts and the Watchdog are posted whatever is listed.
 prometheus_alert_seat_only: []
+# Quiet alerts (README "The quiet topic"), none by default: a matching alert is posted to
+# prometheus_notify_quiet_topic instead of prometheus_notify_topic. Each entry is shaped like the match of a held
+# alert: {alertname_in: [..]} or {label_regex: {label: regex}} (every one must match). A critical alert, a
+# security alert and the Watchdog are never quiet, whatever is listed.
+prometheus_alert_quiet: []
 # Incident routes (README "Incident routes"), none by default: one machine that loses a part fires several
 # rules, and a sender of its own (prometheus-incident-notify, every minute) tells it as ONE notification that
 # changes: dropped out, still down, back. Each route is {name: <slug>, topic: <ntfy topic>, match: <as in an alert route>,

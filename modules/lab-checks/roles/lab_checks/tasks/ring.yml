@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0
+# The checks that ring (lab_checks_ring_checks). The first time, the runner has no record of what the ringing topic
+# was told: when the runner posted everything to that same topic until now, its listed reds are known there and
+# must not ring a second time. Read before the pager's configuration (which names that topic) is written. In any
+# doubt nothing is recorded, and a listed red rings.
+- name: Look for the record, the pager's configuration and the paging state of before
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: lab_checks_ring_before
+  loop: ["{{ lab_checks_ring_file }}", "{{ lab_checks_notify_config }}", "{{ lab_checks_state_file }}"]
+
+- name: Read them when there is no record yet
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  register: lab_checks_ring_read
+  loop: ["{{ lab_checks_notify_config }}", "{{ lab_checks_state_file }}"]
+  when: lab_checks_ring_before.results | map(attribute='stat.exists') | list == [false, true, true]
+
+- name: Record what this topic was told
+  when: lab_checks_ring_read is not skipped
+  vars:
+    lab_checks_ring_old: "{{ lab_checks_ring_read.results[0].content | b64decode | from_json }}"
+    lab_checks_ring_state: "{{ lab_checks_ring_read.results[1].content | b64decode | from_json }}"
+    lab_checks_ring_red: >-
+      {{ lab_checks_ring_state | dict2items | selectattr('value', 'in', ['fail', 'error']) | map(attribute='key')
+         | select('in', lab_checks_ring_checks) | sort | list }}
+  block:
+    - name: Record the listed checks that are red and were told on this topic, with a sound
+      ansible.builtin.copy:
+        content: "{{ {'channel': lab_checks_ring_channel, 'told': lab_checks_ring_red} | to_nice_json }}\n"
+        dest: "{{ lab_checks_ring_file }}"
+        owner: "{{ lab_checks_owner }}"
+        group: "{{ lab_checks_owner_group }}"
+        mode: "0600"
+        force: false
+      when:
+        - lab_checks_ring_old.topic | default('') == lab_checks_ring_channel
+        - lab_checks_ring_old.max_priority | default(5) | int >= 3
+  rescue:
+    - name: Nothing is recorded
+      ansible.builtin.debug:
+        msg: "lab-checks: the paging state of before cannot be read: every listed check that is red rings once"
+
+- name: Write the pager's configuration for them (no secret in it)
+  ansible.builtin.copy:
+    content: >
+      {{ {'url': lab_checks_notify_url, 'topic': lab_checks_ring_channel, 'token_file': lab_checks_publish_file,
+          'priority': lab_checks_ring_priority | int} | to_nice_json }}
+    dest: "{{ lab_checks_ring_config }}"
+    owner: "{{ lab_checks_owner }}"
+    group: "{{ lab_checks_owner_group }}"
+    mode: "0644"

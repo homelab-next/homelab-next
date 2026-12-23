@@ -283,6 +283,7 @@ def test_a_standing_page_is_one_page_and_the_recovery_is_one_message():
     assert v.notify([J("ok", "NO PAGE", "r5")], n) == ["agent-verdict/example-agent"]
     assert v.notify([J("ok", "NO PAGE", "r6")], n) == []  # a clean run after the recovery is silent
     assert sender.titles == [AGENT_VERDICT_PAGE[0], AGENT_VERDICT_PAGE[1]]
+    assert sender.sent[1].effective_priority == 2  # good news is shown, without a sound
 
 
 def test_a_clean_agent_never_pages():

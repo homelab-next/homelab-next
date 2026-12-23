@@ -128,6 +128,7 @@ names a real host, address, VM id or secret value; those live only in the privat
   turns the heartbeat off, and with it any outside monitor.
 - **Muted alerts** ([below](#muted-alerts-planned-work)): a host, instance or service can be muted for up to an hour
   before planned work; security alerts and the `Watchdog` cannot.
+- **The quiet topic** ([below](#the-quiet-topic)): good news, planned work and the alerts a site lists, without a sound.
 - **Alert routes** (`prometheus_alert_routes`, default `[]`; see "Alert routes" below): additive
   per-route topics, priorities and an optional content-free webhook, beside the one alert topic.
 - **A boot unit** (`prometheus_boot_unit`, default true; `compose_app_boot_unit`): a oneshot
@@ -309,6 +310,39 @@ firing in the metrics service, and alert routes, webhooks and events treat it as
 alerts (the list that no mute touches) and the Watchdog are posted whatever is listed. An `agent`
 regex that does not compile leaves nothing out and the run exits 2.
 
+## The quiet topic
+
+A phone that rings for good news and for a failed report job is soon not heard any more. With a second topic, what
+needs no sound goes there, always at priority 2 at most (shown, not heard):
+
+```yaml
+prometheus_notify_quiet_topic: quiet-topic      # "" (default): none, and everything is posted as before
+prometheus_alert_quiet:                         # default []: no alert is quiet by itself
+  - {label_regex: {alertname: "(JobLastRunFailed|JobNotRunRecently)$", unit: "report-"}}
+  - {alertname_in: [AgentJobFailed]}
+```
+
+- **What goes there:** the message about planned work; a post to `prometheus_notify_topic` that is only good news
+  (resolved, cleared, the metrics service answers again); and the alerts of `prometheus_alert_quiet`, firing and
+  resolved, instead of the alert topic. An entry is shaped like the `match` of a held alert: `alertname_in` or
+  `label_regex`, one of the two.
+- **What never does:** an alert of severity `critical`, a security alert (the list no mute touches), the `Watchdog`,
+  and "the metrics service is unreachable". A quiet warning that becomes critical is posted to the alert topic on the
+  next run and stays there until it ends (its one "resolved" too); so does every alert the alert topic knew before it was listed.
+- **Two sets, two states:** what the quiet topic has been told is in `<state dir>/quiet-state.json`, so each topic
+  hears of its own set, and a failed post is repeated on its own topic only. "Cleared" on one says how many still
+  fire on the other. Holds, mutes, seat-only alerts and incident routes come first and mean what they meant; alert
+  routes, webhooks and events see every alert as before.
+- **Every doubt rings.** An entry that does not compile, or that fits any alert, makes nothing quiet (the role refuses
+  it, the script exits 2). A state that cannot be read or written leaves the alerts to the alert topic. So does a
+  quiet topic that has taken no post for 15 minutes, for what is new; once it takes one again it says so.
+- **A failed quiet post** ends the run with exit 2 but stops neither the heartbeat nor the routes nor the events.
+  A run that dies in a route or the heartbeat (a state that cannot be written) has still made the quiet post.
+  Good news that could not be posted stays owed, and an alert that comes back meanwhile rings again.
+- The quiet topic must be a topic of its own: the role refuses the alert topic, the heartbeat topic and the topic of
+  a route (an alert would be told twice there, or ring). The publish token must be allowed on it; the deploy's
+  `--test` posts to it too.
+
 ## Rule files of the site
 
 The module ships its own `rules.yml`. A site's further alerts (a job of its own that exports metrics) go in files of its own:
@@ -352,7 +386,7 @@ ssh "ansible@$METRICS_GUEST" sudo -n /usr/local/libexec/homelabnext/prometheus-a
   whole call. An alert that names the guest only in another label (the hypervisor's view of a guest) is not
   muted by the guest's name.
 - **A muted alert is recorded and not paged.** It is listed in `<state dir>/planned-state.json` and by
-  `--mutes`, announced once on the alert topic as `planned work on <lab>` at priority 1 (the minimum), and
+  `--mutes`, announced once on the alert topic (or the [quiet topic](#the-quiet-topic)) as `planned work on <lab>` at priority 1 (the minimum), and
   counted in later messages. No post, no alert route, no webhook and no alert event carries it. With
   `prometheus_alert_hold_textfile_dir` set, `hnx_alerts_muted` counts them.
 - **After the end** an alert that still fires is posted as new, also one that was posted before the mute. A
@@ -873,7 +907,7 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
    <instance>`, `prometheus_registry: <absolute path of lab/services.yml on the controller>`,
    `prometheus_node_exporter_port: 9100`, `prometheus_network_subnet: <a CIDR of the site's own>` (and the guest's rule for it, above), and the `hnx` command (`prometheus_hnx_cli`, default
    `[hnx]`), optionally `prometheus_node_exporter_exclude`, `prometheus_retention_time`,
-   `prometheus_notify_id`/`prometheus_notify_topic`, `prometheus_heartbeat_topic`/`prometheus_heartbeat_every_minutes`, `prometheus_alert_readonly_ignore`, `prometheus_alert_schedule` (every minute, or every 30 seconds), `prometheus_alert_routes` (above), `prometheus_event_intake_url` (alert events, above) and `prometheus_notify_allow_plain_http: true`
+   `prometheus_notify_id`/`prometheus_notify_topic`, `prometheus_heartbeat_topic`/`prometheus_heartbeat_every_minutes`, `prometheus_alert_readonly_ignore`, `prometheus_alert_schedule` (every minute, or every 30 seconds), `prometheus_alert_routes` (above), `prometheus_notify_quiet_topic` with `prometheus_alert_quiet` (above), `prometheus_event_intake_url` (alert events, above) and `prometheus_notify_allow_plain_http: true`
    while the notify service has no TLS (LAN only; the role says so in the run).
    **The dead-man's other half is in the notify module's variables** (`group_vars/mod_ntfy_server.yml`):
    `ntfy_deadman_beats: [{name: metrics, topic: <the same as prometheus_heartbeat_topic>,

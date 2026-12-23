@@ -215,6 +215,8 @@ class Site:
             "prometheus_alert_hold": [],
             "prometheus_alert_hold_textfile_dir": "",
             "prometheus_alert_seat_only": [],
+            "prometheus_notify_quiet_topic": "",
+            "prometheus_alert_quiet": [],
             "prometheus_route_auth_dir": str(self.tmp_path / "routes"),
             "prometheus_event_intake_url": "",
             "prometheus_event_auth_file": str(self.tmp_path / "event-token"),

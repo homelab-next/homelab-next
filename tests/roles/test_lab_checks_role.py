@@ -327,3 +327,151 @@ def test_a_bad_textfile_directory_is_refused(tmp_path):
     assert len(results) == 2
     for failed, message in results:
         assert failed and "lab-checks: an input is invalid" in message
+
+
+# ----------------------------------------------------------------------------- the checks that ring
+
+TWO = (
+    REGISTER
+    + """\
+- id: N-02
+  owner: lab-checks
+  route: seat
+  statement: A criterion the runner never tells of.
+  evidence: auto
+  observable: echo fine
+  expected: fine
+  remediation: nothing to do, it always holds
+- id: N-03
+  owner: lab-checks
+  statement: A third one.
+  evidence: auto
+  observable: echo fine
+  expected: fine
+  remediation: nothing to do, it always holds
+"""
+)
+
+
+def _ring_env(tmp_path):
+    v = _env(tmp_path)
+    Path(v[P + "register_src"]).write_text(TWO)
+    loud = {
+        **v,
+        P + "notify_topic": "quiet-topic",
+        P + "notify_priority": 2,
+        P + "ring_checks": ["N-01", "N-03"],
+        P + "ring_topic": "lab-checks",
+    }
+    return v, loud
+
+
+def test_the_checks_that_ring_are_off_by_default(tmp_path):
+    v, _ = _ring_env(tmp_path)
+    r = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    cfg = (tmp_path / "etc" / "notify.json").read_text()
+    assert sorted(json.loads(cfg)) == ["token_file", "topic", "url"]
+    assert cfg == json.dumps(json.loads(cfg), indent=4, sort_keys=True) + "\n"
+    assert "--ring" not in (tmp_path / "units" / "hnx-checks.service").read_text()
+    assert not (tmp_path / "etc" / "notify-ring.json").exists()
+
+
+def test_the_checks_that_ring_get_a_topic_and_an_upgrade_rings_none_of_them_twice(tmp_path):
+    v, loud = _ring_env(tmp_path)
+    ring = tmp_path / "data" / "state" / "checks.hourly.json.ring"
+    assert run_role(tmp_path, ROLE, "main", v, env=SECRETS).returncode == 0
+    # red until now, and told on the topic that is to ring: N-01. N-02 is not listed, N-03 is green
+    state = {"N-01": "error", "N-02": "fail", "N-03": "pass"}
+    (tmp_path / "data" / "state" / "checks.hourly.json").write_text(json.dumps(state))
+    r = run_role(tmp_path, ROLE, "main", loud, env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    etc = tmp_path / "etc"
+    quiet, own = (json.loads((etc / n).read_text()) for n in ("notify.json", "notify-ring.json"))
+    assert (quiet["topic"], quiet["max_priority"]) == ("quiet-topic", 2) and "priority" not in quiet
+    assert (own["topic"], own["priority"]) == ("lab-checks", 4) and "max_priority" not in own
+    assert (own["url"], own["token_file"]) == (quiet["url"], quiet["token_file"])
+    unit = (tmp_path / "units" / "hnx-checks.service").read_text()
+    (start,) = [ln for ln in unit.splitlines() if ln.startswith("ExecStart=")]
+    assert start.endswith(
+        f' --ring-id N-01,N-03 --ring-cmd "{tmp_path}/bin/hnx-lab-notify --config '
+        f'{etc}/notify-ring.json" --ring-channel lab-checks'
+    )
+    assert json.loads(ring.read_text()) == {"channel": "lab-checks", "told": ["N-01"]}
+
+    # the runner's own record is never overwritten
+    ring.write_text('{"channel": "lab-checks", "told": []}')
+    again = run_role(tmp_path, ROLE, "main", loud, env=SECRETS)
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+    assert ring.read_text() == '{"channel": "lab-checks", "told": []}'
+
+    r = run_role(tmp_path, ROLE, "main", v, env=SECRETS)  # and all of it goes with the list
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not ring.exists() and not (etc / "notify-ring.json").exists()
+    assert "--ring" not in (tmp_path / "units" / "hnx-checks.service").read_text()
+
+
+def test_nothing_is_taken_as_told_when_it_was_not_or_when_that_is_in_doubt(tmp_path):
+    red = json.dumps({"N-01": "fail"})
+    for name, before, state in [
+        ("another topic", {"notify_topic": "elsewhere"}, red),
+        ("without a sound", {"notify_priority": 2}, red),
+        ("unreadable", {}, "{"),
+        ("no state", {}, None),
+    ]:
+        sub = tmp_path / name.replace(" ", "-")
+        sub.mkdir()
+        v, loud = _ring_env(sub)
+        old = {**v, **{P + k: x for k, x in before.items()}}
+        assert run_role(sub, ROLE, "main", old, env=SECRETS).returncode == 0
+        if state is not None:
+            (sub / "data" / "state" / "checks.hourly.json").write_text(state)
+        r = run_role(sub, ROLE, "main", loud, env=SECRETS)
+        assert r.returncode == 0, name + r.stdout + r.stderr
+        assert not (sub / "data" / "state" / "checks.hourly.json.ring").exists(), name
+
+
+def test_an_install_that_stops_half_way_silences_nothing(tmp_path):
+    v, loud = _ring_env(tmp_path)
+    assert run_role(tmp_path, ROLE, "main", v, env=SECRETS).returncode == 0
+    (tmp_path / "data" / "state" / "checks.hourly.json").write_text(json.dumps({"N-01": "fail"}))
+    before = (tmp_path / "etc" / "notify.json").read_text()
+    good = Path(v[P + "register_src"]).read_text()
+    Path(v[P + "register_src"]).write_text(good.replace("  expected: fine\n", "", 1))
+    r = run_role(tmp_path, ROLE, "main", loud, env=SECRETS)  # the register is refused on the host
+    assert r.returncode != 0
+    # the unit of before runs on: it still posts where it rings, and nothing is taken as told
+    assert (tmp_path / "etc" / "notify.json").read_text() == before
+    assert not (tmp_path / "data" / "state" / "checks.hourly.json.ring").exists()
+
+
+def test_a_check_that_cannot_ring_is_refused_by_name(tmp_path):
+    _, loud = _ring_env(tmp_path)
+    bad = [
+        {P + "ring_checks": ["N-01", "N-10"]},  # a typing error
+        {P + "ring_checks": ["N-02"]},  # route: seat, the runner never tells of it
+        {P + "ring_checks": "N-01"},
+        {P + "ring_checks": ["N-01 --no-notify"]},
+        {P + "ring_topic": "has space"},
+        {P + "ring_priority": 2},  # shown without a sound: not a ring
+        {P + "ring_priority": 6},
+        {P + "notify_priority": 0},
+        {P + "notify_priority": 6},
+    ]
+    results = run_cases(tmp_path, ROLE, "main", loud, bad, env=SECRETS)
+    assert len(results) == len(bad) and all(failed for failed, _ in results), results
+    assert "Not in the register: N-10" in results[0][1]
+    assert "With route seat: N-02" in results[1][1]
+    assert all("lab_checks_" in m or "lab-checks: an input is invalid" in m for _, m in results)
+    assert not (tmp_path / "etc" / "notify.json").exists()
+
+
+def test_the_checks_that_ring_need_a_runtime_that_knows_the_option(tmp_path):
+    v, loud = _ring_env(tmp_path)
+    assert run_role(tmp_path, ROLE, "main", v, env=SECRETS).returncode == 0
+    before = (tmp_path / "etc" / "notify.json").read_text()
+    loud[P + "hnx_bin"] = fake(tmp_path / "bin" / "hnx-old", "print('usage: hnx invariants run')\n")
+    r = run_role(tmp_path, ROLE, "main", loud, env=SECRETS)
+    assert r.returncode != 0 and "does not know --ring-id" in r.stdout + r.stderr
+    # refused before the topic changed: what rang goes on ringing
+    assert (tmp_path / "etc" / "notify.json").read_text() == before

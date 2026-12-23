@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """python -m homelabnext.invariants run REGISTER [--module ID --cadence NAME] [--root DIR] [--out FILE] [--only A-01,B-02]
 [--skip C-01,D-02] [--fast] [--plugins-dir DIR] [--state FILE --notify-cmd CMD | --no-notify]
-[--notify-ceiling LABEL] [--baseline]
+[--notify-ceiling LABEL] [--baseline] [--ring-id A-01,B-02 --ring-cmd CMD --ring-channel NAME]
 
 A page is a notification channel, an egress point (ADR-0033 decision 13): every page goes through
-``homelabnext.notify.CeilingSender`` at ``--notify-ceiling``.  ``--notify-cmd`` is
-refused (a usage error) without one; the stdout pager, read by whoever runs the command, stays
+``homelabnext.notify.CeilingSender`` at ``--notify-ceiling``.  ``--notify-cmd`` and
+``--ring-cmd`` are refused (a usage error) without one; the stdout pager, read by whoever runs the command, stays
 ``red``.  A page carries criterion evidence, lab data that is ``red`` by default (decision 2), so
 on a channel below ``red`` it arrives as the fixed withheld notice.  Only the flag declares the
 ceiling: ``run`` takes no registry, so a registry notify row is not consulted.
@@ -28,7 +28,14 @@ from ..notify.core import Message
 from ..registers.schema import RegisterError, validate_invariants
 from . import Context, default_registry, load_directory, load_entry_points, overall_exit
 from . import modules as modsel
-from .runner import STANDING_TITLE, metrics_text, page_changes, run_criteria, write_metrics
+from .runner import (
+    STANDING_TITLE,
+    Ring,
+    metrics_text,
+    page_changes,
+    run_criteria,
+    write_metrics,
+)
 
 
 class _CommandSender:
@@ -205,6 +212,18 @@ def main(argv=None) -> int:
         help="also page, once a day, the criteria red for at least this many hours, with their age "
         "(a standing red is otherwise never paged again); needs --state",
     )
+    r.add_argument(
+        "--ring-id",
+        action="append",
+        help="criteria whose 'newly broken' goes to --ring-cmd instead of --notify-cmd (their "
+        "recovery stays with --notify-cmd); comma-separated and repeatable",
+    )
+    r.add_argument("--ring-cmd", help="like --notify-cmd, for the criteria of --ring-id")
+    r.add_argument(
+        "--ring-channel",
+        metavar="NAME",
+        help="what --ring-cmd posts to (a topic): what it has been told counts for this name only",
+    )
     a = sub.add_parser("assemble", help="write the assembled register of the named modules")
     a.add_argument("--modules-dir", required=True, type=pathlib.Path)
     a.add_argument("--module", action="append", required=True, help="a module id (repeatable)")
@@ -252,10 +271,15 @@ def main(argv=None) -> int:
             modsel.period_s(ns.valid_for)
         except modsel.CadenceError as ex:
             ap.error(str(ex))
-    if ns.notify_cmd and not ns.no_notify and ns.notify_ceiling is None:
+    ring_ids = {i for arg in ns.ring_id or () for i in arg.split(",") if i}
+    if (ns.ring_id or ns.ring_cmd or ns.ring_channel) and not (
+        ring_ids and ns.ring_cmd and ns.ring_channel and ns.state
+    ):
+        ap.error("--ring-id, --ring-cmd, --ring-channel and --state are given together")
+    if (ns.notify_cmd or ns.ring_cmd) and not ns.no_notify and ns.notify_ceiling is None:
         # ADR-0033 decision 6: a channel with no declared ceiling is refused; only stdout is red
         ap.error(
-            "--notify-cmd needs a declared TLP ceiling: --notify-ceiling LABEL "
+            "--notify-cmd (and --ring-cmd) needs a declared TLP ceiling: --notify-ceiling LABEL "
             "(red only for a channel only the operators read)"
         )
     reg_path = pathlib.Path(ns.register)
@@ -270,6 +294,12 @@ def main(argv=None) -> int:
     except RegisterError as ex:
         print(f"[invariants] FATAL: {ex}", file=sys.stderr)
         return 2
+    unknown = sorted(ring_ids - {c["id"] for c in reg["criteria"]})
+    if unknown:
+        print(
+            f"[invariants] --ring-id names no criterion of this register: {', '.join(unknown)}",
+            file=sys.stderr,
+        )
     registry = default_registry()
     load_entry_points(registry)
     if ns.plugins_dir:
@@ -341,6 +371,9 @@ def main(argv=None) -> int:
             standing_after_s=None
             if ns.standing_after_h is None
             else int(ns.standing_after_h * 3600),
+            ring=Ring(ring_ids, pager(_CommandSender(ns.ring_cmd), ceiling), ns.ring_channel)
+            if ring_ids
+            else None,
         )
     # carried-over results of criteria not run this time do not decide the exit code
     return overall_exit(doc, only - skip if only else None)

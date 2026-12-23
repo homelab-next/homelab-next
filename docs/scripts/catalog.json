@@ -1962,7 +1962,7 @@
         "2": "bad arguments or configuration"
       },
       "id": "lab-checks-notify",
-      "inputs": "--config FILE TITLE BODY (the config is JSON: url, topic, token_file)",
+      "inputs": "--config FILE TITLE BODY (the config is JSON: url, topic, token_file, and optionally max_priority or priority, 1 to 5)",
       "kind": "tool",
       "language": "python",
       "outputs": "one POST to <url>/<topic>",
@@ -3148,14 +3148,14 @@
       "exit": {
         "0": "checked (and alerted, if the firing set changed)",
         "1": "the metrics service could not be asked (alerted once after the configured number of minutes) (or, with --test, the channel did not deliver; or, with --self-test-storm, a storm's message would not fit the receiver; or, with --mute or --unmute, it was refused and nothing was written)",
-        "2": "the alert, a route's alert or webhook call, the heartbeat or an alert event could not be sent; it stays owed to the next run; or the mute file is broken and nothing is muted"
+        "2": "the alert, a quiet alert, a route's alert or webhook call, the heartbeat or an alert event could not be sent; it stays owed to the next run; or the mute file is broken and nothing is muted; or the state of the quiet topic or an entry of prometheus_alert_quiet is broken and those alerts go to the alert topic"
       },
       "id": "prometheus-alert-notify",
-      "inputs": "the metrics service's /api/v1/alerts on this host; the previous state files (and, with prometheus_alert_hold, how long each held alert has fired); each alert route's webhook token file; the event intake's token file (only when prometheus_event_intake_url is set); the mute file (planned work); the incident sender's state (only with prometheus_incident_routes); --mute, --unmute and --mutes (write and list the mute file); --test (post one channel-test message to the alert topic and to each route's topic; no event); --self-test-storm (render a 60-alert storm, post nothing)",
+      "inputs": "the metrics service's /api/v1/alerts on this host; the previous state files (and, with prometheus_alert_hold, how long each held alert has fired); each alert route's webhook token file; the event intake's token file (only when prometheus_event_intake_url is set); the mute file (planned work); the incident sender's state (only with prometheus_incident_routes); --mute, --unmute and --mutes (write and list the mute file); --test (post one channel-test message to the alert topic, to each route's topic and to the quiet topic; no event); --self-test-storm (render a 60-alert storm, post nothing)",
       "installs_to": "/usr/local/libexec/homelabnext/prometheus-alert-notify",
       "kind": "job",
       "language": "python",
-      "outputs": "the state files and the last send's outcome (owner-only); for muted alerts, which are recorded and not paged, one minimum-priority \"planned work\" message when the set grows; with prometheus_alert_hold_textfile_dir the held and muted counts as node-exporter textfiles and, on a change of the firing set, one alert to the notify service (ntfy, publish token); for each alert route, on a change of the set it matches, one alert to its topic at its priority, and while that set is not empty a content-free POST to its webhook at most every webhook_every_minutes; and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes); and, only when prometheus_event_intake_url is set, one homelabnext.ops.alert.firing event per firing episode of an alert not on the ignore list to the event intake (names and the start time only, never alert text)",
+      "outputs": "the state files and the last send's outcome (owner-only); for muted alerts, which are recorded and not paged, one minimum-priority \"planned work\" message when the set grows; with prometheus_notify_quiet_topic that message, a post of only good news and the alerts of prometheus_alert_quiet to that topic at priority 2 at most; with prometheus_alert_hold_textfile_dir the held and muted counts as node-exporter textfiles and, on a change of the firing set, one alert to the notify service (ntfy, publish token); for each alert route, on a change of the set it matches, one alert to its topic at its priority, and while that set is not empty a content-free POST to its webhook at most every webhook_every_minutes; and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes); and, only when prometheus_event_intake_url is set, one homelabnext.ops.alert.firing event per firing episode of an alert not on the ignore list to the event intake (names and the start time only, never alert text)",
       "owner": "platform",
       "path": "modules/prometheus/roles/prometheus/templates/alert-notify.py.j2",
       "purpose": "Post to the notify service when the set of firing alerts of the metrics service changes, and when the metrics service itself cannot be asked.",

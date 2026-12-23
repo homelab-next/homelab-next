@@ -8,12 +8,16 @@ lab_checks_notify_script: "{{ lab_checks_bin_dir }}/hnx-lab-notify"
 lab_checks_register_file: "{{ lab_checks_config_dir }}/invariants.yml"
 lab_checks_ca_file: "{{ lab_checks_config_dir }}/ca.pem"
 lab_checks_notify_config: "{{ lab_checks_config_dir }}/notify.json"
+lab_checks_ring_config: "{{ lab_checks_config_dir }}/notify-ring.json"
+lab_checks_ring_channel: "{{ lab_checks_ring_topic or lab_checks_notify_topic }}"
 lab_checks_publish_file: "{{ lab_checks_config_dir }}/credentials/notify-token"
 lab_checks_auth_dir: "{{ lab_checks_config_dir }}/credentials"
 lab_checks_results_dir: "{{ lab_checks_data_root }}/results"
 lab_checks_state_dir: "{{ lab_checks_data_root }}/state"
 lab_checks_results_file: "{{ lab_checks_results_dir }}/{{ lab_checks_logical_id }}.hourly.json"
 lab_checks_state_file: "{{ lab_checks_state_dir }}/{{ lab_checks_logical_id }}.hourly.json"
+# what the ringing topic has been told (the runner keeps it beside its state)
+lab_checks_ring_file: "{{ lab_checks_state_file }}.ring"
 # the run's metrics, in the exporter's shared directory (empty: none)
 lab_checks_metrics_file: >-
   {{ (lab_checks_textfile_dir ~ '/hnx_lab_checks.prom') if lab_checks_textfile_dir | length > 0 else '' }}

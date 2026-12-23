@@ -11,6 +11,7 @@ from homelabnext.invariants import (
     CheckResult,
     Context,
     Registry,
+    Ring,
     default_registry,
     diff_state,
     load_directory,
@@ -222,6 +223,288 @@ def test_baseline_records_without_paging(tmp_path):
     page_changes(doc_of(F_01="fail"), st, s, baseline=True)
     page_changes(doc_of(F_01="fail"), st, s)
     assert s.sent == []  # adopted red is standing, not new
+
+
+# ---- the criteria that ring: a channel of their own -------------------------------------------
+
+
+class Two:
+    """Runs of page_changes with a quiet and a ringing sender; a refused one raises."""
+
+    def __init__(self, tmp_path, ids=("F-01", "F-02"), channel="loud"):
+        self.state, self.ids, self.channel = tmp_path / "state.json", ids, channel
+        self.told, self.refused = tmp_path / "state.json.ring", set()
+
+    def run(self, ring=True, **kw):
+        sent = []
+
+        def sender(name):
+            def send(title, body):
+                if name in self.refused:
+                    raise OSError("refused")
+                sent.append(
+                    (name, title, [ln.split()[0] for ln in body.splitlines() if ln[0] != " "])
+                )
+
+            return send
+
+        extra = {k: kw.pop(k) for k in ("baseline", "seat", "standing_after_s", "now") if k in kw}
+        if ring:
+            extra["ring"] = Ring(frozenset(self.ids), sender("ring"), self.channel)
+        self.error = None
+        try:
+            page_changes(doc_of(**kw), self.state, sender("quiet"), **extra)
+        except OSError as ex:
+            self.error = ex
+        return sent
+
+
+BROKEN, RECOVERED = "Invariant newly broken", "Invariant recovered"
+
+
+def test_a_message_with_both_kinds_is_split_and_the_recovery_is_quiet(tmp_path):
+    t = Two(tmp_path)
+    assert t.run(F_01="fail", F_02="pass", F_03="error") == [
+        ("ring", BROKEN, ["F-01"]),
+        ("quiet", BROKEN, ["F-03"]),
+    ]
+    assert t.run(F_01="error", F_02="pass", F_03="fail") == []  # still red: neither again
+    assert t.run(F_01="skip", F_02="pass", F_03="fail") == []
+    assert t.run(F_01="fail", F_02="fail", F_03="fail") == [("ring", BROKEN, ["F-02"])]
+    assert t.run(F_01="pass", F_02="fail", F_03="pass") == [("quiet", RECOVERED, ["F-01", "F-03"])]
+    assert t.run(F_01="fail", F_02="fail", F_03="pass") == [("ring", BROKEN, ["F-01"])]
+
+
+def test_a_failed_ringing_post_is_owed_for_its_own_channel_only(tmp_path, capsys):
+    t = Two(tmp_path)
+    t.refused = {"ring"}
+    assert t.run(F_01="fail", F_03="fail") == [("quiet", BROKEN, ["F-03"])]
+    assert t.error is not None and "F-01" in capsys.readouterr().err
+    assert t.run(F_01="fail", F_03="fail") == [] and t.error is not None
+    t.refused = set()
+    assert t.run(F_01="fail", F_03="fail") == [("ring", BROKEN, ["F-01"])] and t.error is None
+    assert t.run(F_01="fail", F_03="fail") == []
+
+
+def test_a_red_that_was_never_told_has_no_recovery(tmp_path):
+    t = Two(tmp_path)
+    t.refused = {"ring"}
+    assert t.run(F_01="fail") == []
+    assert t.run(F_01="pass") == [] and t.error is None
+
+
+def test_a_failed_quiet_post_is_owed_for_its_own_channel_only(tmp_path):
+    t = Two(tmp_path)
+    t.refused = {"quiet"}
+    assert t.run(F_01="fail", F_03="fail") == [("ring", BROKEN, ["F-01"])] and t.error is not None
+    assert t.run(F_01="fail", F_03="fail") == [] and t.error is not None
+    t.refused = set()
+    assert t.run(F_01="pass", F_03="fail") == [
+        ("quiet", BROKEN, ["F-03"]),
+        ("quiet", RECOVERED, ["F-01"]),
+    ]
+
+
+def test_a_check_that_is_red_again_before_its_recovery_was_posted_rings_again(tmp_path):
+    t = Two(tmp_path)
+    assert t.run(F_01="fail") == [("ring", BROKEN, ["F-01"])]
+    t.refused = {"quiet"}
+    assert t.run(F_01="pass") == [] and t.error is not None
+    assert t.run(F_01="fail") == [("ring", BROKEN, ["F-01"])]
+
+
+def test_the_upgrade_rings_what_the_ringing_channel_was_never_told(tmp_path):
+    t = Two(tmp_path)
+    assert t.run(ring=False, F_01="fail", F_02="fail", F_03="fail") == [
+        ("quiet", BROKEN, ["F-01", "F-02", "F-03"])
+    ]
+    # the role seeds what the ringing topic already heard; a listed one it did not hear rings
+    t.told.write_text(json.dumps({"channel": "loud", "told": ["F-01"]}))
+    red = {"F_01": "fail", "F_02": "fail", "F_03": "fail"}
+    assert t.run(**red) == [("ring", BROKEN, ["F-02"])]
+    assert t.run(**red) == []
+    t.ids = (
+        "F-01",
+        "F-02",
+        "F-03",
+    )  # listed while it is red: its red was told only without a sound
+    assert t.run(**red) == [("ring", BROKEN, ["F-03"])]
+    t.ids = ("F-01",)  # off the list again: nothing is said twice
+    assert t.run(**red) == []
+    t.channel = "another"  # a new ringing topic was told nothing yet
+    assert t.run(**red) == [("ring", BROKEN, ["F-01"])]
+
+
+@pytest.mark.parametrize(
+    "broken", ["", "{", "[]", "null", '{"told": 1, "channel": "loud"}', '{"told": ["F-01"]}']
+)
+def test_a_told_file_in_doubt_rings(tmp_path, broken):
+    t = Two(tmp_path)
+    t.run(F_01="fail")
+    t.told.write_text(broken)
+    assert t.run(F_01="fail") == [("ring", BROKEN, ["F-01"])]
+    assert t.run(F_01="fail") == []
+
+
+@pytest.mark.parametrize("state", [None, {"F-01": "pass"}])
+def test_a_told_file_the_state_does_not_bear_out_rings(tmp_path, state):
+    t = Two(tmp_path)
+    t.run(F_01="fail")
+    t.state.unlink() if state is None else t.state.write_text(json.dumps(state))
+    assert t.run(F_01="fail") == [("ring", BROKEN, ["F-01"])]
+
+
+def test_a_red_that_nobody_was_told_of_survives_the_end_of_the_list(tmp_path):
+    t = Two(tmp_path)
+    t.refused = {"ring", "quiet"}
+    assert t.run(F_01="fail", F_03="fail") == [] and t.error is not None
+    t.refused = set()
+    assert t.run(ring=False, F_01="fail", F_03="fail") == [("quiet", BROKEN, ["F-01", "F-03"])]
+
+
+def test_a_check_left_out_of_one_run_is_not_told_twice(tmp_path):
+    t = Two(tmp_path)
+    t.run(F_01="fail")
+    assert t.run(F_03="pass") == []
+    assert t.run(F_01="fail") == []
+
+
+def test_a_told_file_that_cannot_be_written_is_an_error_and_holds_back_nothing(tmp_path):
+    t = Two(tmp_path)
+    t.told.mkdir()
+    both = [("ring", BROKEN, ["F-01"]), ("quiet", BROKEN, ["F-03"])]
+    assert t.run(F_01="fail", F_03="fail") == both and t.error is not None
+
+
+def test_what_a_failed_ringing_post_says_never_repeats_the_page(tmp_path, capsys):
+    def send(title, body):
+        raise RuntimeError(body)
+
+    ring = Ring(frozenset({"F-01"}), send, "loud")
+    with pytest.raises(RuntimeError):
+        page_changes(
+            doc_of(F_01="fail"), tmp_path / "s", send, statements={"F-01": "a detail"}, ring=ring
+        )
+    err = capsys.readouterr().err
+    assert "not delivered to loud (RuntimeError)" in err and "a detail" not in err
+
+
+def test_an_unwritable_state_holds_back_neither_channel(tmp_path, monkeypatch):
+    import homelabnext.state
+
+    def full(*a, **k):
+        raise OSError("no space")
+
+    t = Two(tmp_path)
+    monkeypatch.setattr(homelabnext.state, "atomic_write_text", full)
+    both = [("ring", BROKEN, ["F-01"]), ("quiet", BROKEN, ["F-03"])]
+    assert t.run(F_01="fail", F_03="fail") == both and t.error is not None
+
+
+def test_a_baseline_records_the_ringing_ones_too(tmp_path):
+    t = Two(tmp_path)
+    assert t.run(baseline=True, F_01="fail", F_03="fail") == []
+    assert t.run(F_01="fail", F_03="fail") == []
+
+
+def test_a_listed_check_rings_even_with_route_seat_and_stays_in_the_quiet_digest(tmp_path):
+    t = Two(tmp_path)
+    kw = {"seat": {"F-01", "F-03"}, "standing_after_s": 0, "now": T0}
+    assert t.run(F_01="fail", F_03="fail", **kw) == [
+        ("ring", BROKEN, ["F-01"]),
+        ("quiet", "Invariants still red", ["F-01"]),
+    ]
+
+
+def test_without_a_list_there_is_no_told_file(tmp_path):
+    t = Two(tmp_path)
+    t.run(ring=False, F_01="fail")
+    assert [p.name for p in tmp_path.iterdir()] == ["state.json"]
+
+
+def test_random_runs_tell_each_channel_every_red_of_its_own_once(tmp_path):
+    import random
+
+    ids = ["F_01", "F_02", "F_03", "F_04"]
+    for seed in range(150):
+        r = random.Random(seed)
+        d = tmp_path / str(seed)
+        d.mkdir()
+        t, red, heard = Two(d), {}, {}  # heard: which reds the reader of a channel knows of
+        for step in range(40):
+            calm = step >= 36
+            for i in ids:
+                if not calm and r.random() < 0.3:
+                    red[i] = r.choice(["pass", "pass", "fail", "error", "skip"])
+            t.refused = set() if calm else {c for c in ("ring", "quiet") if r.random() < 0.25}
+            now = {i: red.get(i, "pass") for i in ids}
+            for name, title, said in t.run(**now):
+                for i in said:
+                    own = "ring" if i in t.ids else "quiet"
+                    if title == BROKEN:
+                        assert name == own and now[i.replace("-", "_")] in ("fail", "error")
+                        assert not heard.get(i), (seed, step, i, "told twice")
+                        heard[i] = True
+                    else:
+                        assert name == "quiet" and now[i.replace("-", "_")] == "pass"
+                        heard[i] = False
+            for i, s in now.items():  # one that passed may be told anew before its recovery got out
+                if s == "pass" and i.replace("_", "-") in t.ids:
+                    heard[i.replace("_", "-")] = False
+        for i, s in now.items():
+            if s in ("fail", "error"):
+                assert heard.get(i.replace("_", "-")), (seed, i, "never told")
+
+
+def test_cli_a_listed_check_goes_through_its_own_command_and_an_unknown_id_is_named(
+    tmp_path, capsys
+):
+    reg, log = tmp_path / "reg.yml", tmp_path / "log"
+    for name in ("quiet", "ring"):
+        cmd = tmp_path / name
+        cmd.write_text(
+            f'#!/bin/sh\nprintf "%s|%s\\n" {name} "$1" >> {log}\nprintf "%s\\n" "$2" >> {log}\n'
+        )
+        cmd.chmod(0o755)
+    reg.write_text(json.dumps({
+        "pillars": [{"letter": "F", "title": "F"}],
+        "criteria": [crit("F-01", "exit 1", owner="o"), crit("F-02", "exit 1", owner="o")],
+    }))  # fmt: skip
+    argv = ["run", str(reg), "--root", str(tmp_path), "--state", str(tmp_path / "s.json")]
+    argv += ["--notify-cmd", str(tmp_path / "quiet")]
+    ring = [
+        "--ring-id",
+        "F-01,F-99",
+        "--ring-cmd",
+        str(tmp_path / "ring"),
+        "--ring-channel",
+        "loud",
+    ]
+    assert inv_main([*argv, *ring, "--notify-ceiling", "red"]) == 1
+    said = log.read_text()
+    assert said.index("ring|Invariant newly broken\nF-01 fail") < said.index(
+        "quiet|Invariant newly broken\nF-02 fail"
+    )
+    assert said.count("F-01") == said.count("F-02") == 1
+    err = capsys.readouterr().err
+    assert "--ring-id names no criterion of this register: F-99" in err and "F-01" not in err
+    # the same ceiling holds for it, and it is refused without one
+    log.unlink(), (tmp_path / "s.json").unlink()
+    assert inv_main([*argv, *ring, "--notify-ceiling", "amber"]) == 1
+    assert "F-01" not in log.read_text() and "ring|" in log.read_text()
+    for bad in (
+        ring,
+        [*ring[:4], "--notify-ceiling", "red"],
+        [*ring[2:], "--notify-ceiling", "red"],
+    ):
+        with pytest.raises(SystemExit) as ex:
+            inv_main([*argv, *bad])
+        assert ex.value.code == 2
+    # nor without the state file, and on its own it needs the ceiling as well
+    for bad in ([*argv[:4], *ring, "--notify-ceiling", "red"], [*argv[:-2], *ring]):
+        with pytest.raises(SystemExit) as ex:
+            inv_main(bad)
+        assert ex.value.code == 2
 
 
 def test_skip_does_not_clear_a_known_red(tmp_path):

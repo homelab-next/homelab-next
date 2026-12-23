@@ -6,7 +6,7 @@
 #   purpose: Publish one page (title, body) from the invariants runner to the notify service's topic, with the publish token read from an owner-only file.
 #   owner: platform
 #   trigger: [role:lab_checks]
-#   inputs: "--config FILE TITLE BODY (the config is JSON: url, topic, token_file)"
+#   inputs: "--config FILE TITLE BODY (the config is JSON: url, topic, token_file, and optionally max_priority or priority, 1 to 5)"
 #   outputs: one POST to <url>/<topic>
 #   exit:
 #     "0": the notify service accepted the message
@@ -14,7 +14,10 @@
 #     "2": bad arguments or configuration
 """The page sender of module lab-checks.  ``hnx invariants run --notify-cmd`` calls it with the title and
 body as the last two arguments; it exits non-zero when the page could not be delivered, so the runner
-keeps its state and the page is retried on the next run instead of being lost."""
+keeps its state and the page is retried on the next run instead of being lost.
+
+Without a setting the title gives the priority (4 broken, 2 recovered, else 3).  ``max_priority`` is an upper
+limit for it, never a raise; ``priority`` replaces it (the configuration of the checks that ring)."""
 
 from __future__ import annotations
 
@@ -25,12 +28,18 @@ import urllib.parse
 import urllib.request
 
 
+def priority(cfg: dict, title: str) -> int:
+    broken = "broken" in title.lower()
+    # the runner's recovered page names only what passes again: shown, without a sound
+    recovered = title == "Invariant recovered"
+    own = cfg.get("priority") or (4 if broken else 2 if recovered else 3)
+    return min(own, cfg.get("max_priority") or 5)
+
+
 def send(cfg: dict, title: str, body: str, opener=urllib.request.urlopen) -> None:
     with open(cfg["token_file"], encoding="utf-8") as f:
         token = f.read().strip()
     broken = "broken" in title.lower()
-    # the runner's recovered page names only what passes again: shown, without a sound
-    recovered = title == "Invariant recovered"
     url = cfg["url"].rstrip("/") + "/" + urllib.parse.quote(cfg["topic"], safe="")
     req = urllib.request.Request(
         url,
@@ -39,7 +48,7 @@ def send(cfg: dict, title: str, body: str, opener=urllib.request.urlopen) -> Non
         headers={
             "Authorization": "Bearer " + token,
             "Title": title.encode("ascii", "replace").decode("ascii"),
-            "Priority": "4" if broken else "2" if recovered else "3",
+            "Priority": str(priority(cfg, title)),
             "Tags": "rotating_light" if broken else "white_check_mark",
         },
     )
@@ -59,6 +68,8 @@ def main(argv: list[str]) -> int:
             raise ValueError("url, topic and token_file are required")
         if urllib.parse.urlsplit(cfg["url"]).scheme not in ("http", "https"):
             raise ValueError("url is not http(s)")
+        if not all(type(cfg.get(k, 1)) is int and 1 <= cfg.get(k, 1) <= 5 for k in ("max_priority", "priority")):
+            raise ValueError("max_priority and priority are 1 to 5")
     except (OSError, ValueError) as e:
         print(f"hnx-lab-notify: bad configuration ({type(e).__name__})", file=sys.stderr)
         return 2

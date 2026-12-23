@@ -3425,6 +3425,125 @@ def test_a_malformed_hold_is_refused(tmp_path, holds):
     assert "held alerts" in out or "prometheus_alert_hold" in out, out
 
 
+# ----------------------------------------------------------------------------- the quiet topic
+
+OWN_JOBS = {"label_regex": {"alertname": "JobLastRunFailed$", "unit": "(?!.*backup)"}}
+
+
+def _quiet(*entries, topic="quiet-topic", **over):
+    return {
+        "prometheus_notify_quiet_topic": topic,
+        "prometheus_alert_quiet": list(entries),
+        **over,
+    }
+
+
+def test_the_quiet_topic_is_off_by_default():
+    defaults = yaml.safe_load((Path(ROLE) / "defaults" / "main.yml").read_text())
+    assert defaults["prometheus_notify_quiet_topic"] == ""
+    assert defaults["prometheus_alert_quiet"] == []
+
+
+@pytest.mark.parametrize(
+    "good", [_quiet(), _quiet(OWN_JOBS, {"alertname_in": ["ContainerNotRunning"]})]
+)
+def test_a_well_formed_quiet_setup_is_accepted(tmp_path, good):
+    routes = {"prometheus_alert_routes": [_route()], "prometheus_incident_routes": [_incident()]}
+    r = run_steps(tmp_path, ["validate"], pvars(tmp_path, **good, **routes), ROUTE_SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        _quiet(topic="has space"),
+        _quiet(topic="homelabnext-alerts"),  # the alert topic
+        _quiet(topic="hnx-heartbeat-metrics"),  # the heartbeat topic
+        _quiet(prometheus_alert_routes=[_route(topic="quiet-topic")]),
+        _quiet(prometheus_incident_routes=[_incident(topic="quiet-topic")]),
+        _quiet(OWN_JOBS, topic=""),  # entries and nowhere to post them
+        {**_quiet(), "prometheus_alert_quiet": "all"},
+        _quiet("JobLastRunFailed"),
+        _quiet({}),
+        _quiet({"alertname_in": [], "label_regex": {}}),
+        _quiet({"alertname_in": ["A"], "label_regex": {"severity": "x"}}),
+        _quiet({"alertname_in": "A"}),
+        _quiet({"alertname_in": ["Watchdog"]}),
+        _quiet({"label_regex": {"name": ""}}),
+        _quiet({"label_regex": {"name": "("}}),
+        _quiet({"label_regex": {"name": ".*"}}),
+        _quiet({"label_regex": {"name": ".+", "unit": ".+"}}),
+        _quiet({"label_regex": {"name": "(?!.*backup)"}}),
+        _quiet({"match": OWN_JOBS}),
+        _quiet({**OWN_JOBS, "for_seconds": 60}),
+    ],
+    ids=lambda b: json.dumps(b)[:110],
+)
+def test_a_malformed_quiet_setting_is_refused(tmp_path, bad):
+    r = run_steps(tmp_path, ["validate"], pvars(tmp_path, **bad), ROUTE_SECRETS)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "quiet" in out, out
+
+
+def test_a_new_quiet_topic_is_tested_once_at_deploy_and_its_entries_are_valid_python(tmp_path):
+    import grp
+    import http.server
+    import threading
+
+    from rolerun import fake
+
+    seen = []
+
+    class Notify(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            seen.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer((SELF, 0), Notify)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    (tmp_path / "units").mkdir()
+
+    def apply(**over):
+        extra = pvars(
+            tmp_path,
+            prometheus_unit_dir=str(tmp_path / "units"),
+            prometheus_notify_url=f"http://{SELF}:{server.server_port}",
+            prometheus_notify_allow_plain_http=True,
+            prometheus_heartbeat_topic="",
+            prometheus_notify_auth_file=str(tmp_path / "auth" / "token"),
+            prometheus_route_auth_dir=str(tmp_path / "auth"),
+            prometheus_alert_script=str(tmp_path / "bin" / "prometheus-alert-notify"),
+            prometheus_last_run_writer=str(tmp_path / "bin" / "hnx-last-run"),
+            prometheus_last_run_dir=str(tmp_path / "last-run"),
+            prometheus_last_run_group=grp.getgrgid(os.getgid()).gr_name,
+            prometheus_systemctl_cli=fake(tmp_path / "systemctl", "print('enabled')"),
+            **over,
+        )
+        extra["hnx_registry_file"] = str(_placement(tmp_path, "lake-core"))
+        seen.clear()
+        r = run_role(tmp_path, ROLE, "alerts", extra, env=SECRETS)
+        assert r.returncode == 0, r.stdout + r.stderr
+        return list(seen)
+
+    try:
+        assert apply() == ["/homelabnext-alerts"]
+        assert apply(**_quiet(OWN_JOBS)) == ["/homelabnext-alerts", "/quiet-topic"]
+        assert apply(**_quiet(OWN_JOBS)) == []
+    finally:
+        server.shutdown()
+        server.server_close()
+    script = (tmp_path / "bin" / "prometheus-alert-notify").read_text()
+    compile(script, "prometheus-alert-notify", "exec")
+    assert '"unit": "(?!.*backup)"' in script and 'QUIET_TOPIC = "quiet-topic"' in script
+
+
 @pytest.mark.parametrize("textfiles", ["", "/var/lib/homelabnext-textfile"])
 def test_the_unit_may_write_the_gauge_only_where_a_directory_is_set(textfiles):
     import jinja2

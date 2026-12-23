@@ -175,12 +175,13 @@
 - name: Test the alert channel once when it changed (--test; skipped in check mode)
   when: prometheus_notify_test_on_change | bool and not ansible_check_mode
   block:
-    - name: Fingerprint the channel (URL, topic, priority, token digest, the routes' topics)
+    - name: Fingerprint the channel (URL, topic, priority, token digest, the routes' topics, the quiet topic)
       ansible.builtin.set_fact:
         prometheus_channel_fp: >-
           {{ ([prometheus_notify_url, prometheus_notify_topic, prometheus_notify_priority | string,
                lookup('hnx_secret', prometheus_notify_auth_ref) | trim | hash('sha256')]
-              + (prometheus_alert_routes | map(attribute='topic') | unique | sort | list))
+              + (prometheus_alert_routes | map(attribute='topic') | unique | sort | list)
+              + ([prometheus_notify_quiet_topic] if prometheus_notify_quiet_topic else []))
              | join('|') | hash('sha256') }}
       no_log: true
     - name: Look for the digest of the channel last tested

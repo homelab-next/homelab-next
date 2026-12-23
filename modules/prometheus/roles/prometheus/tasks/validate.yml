@@ -44,6 +44,7 @@
       - prometheus_alert_body_max_bytes | int >= 256 and prometheus_alert_body_max_bytes | int <= 4096
       - prometheus_heartbeat_topic == '' or prometheus_heartbeat_topic is match('^[A-Za-z0-9_-]{1,64}\Z')
       - prometheus_heartbeat_topic != prometheus_notify_topic
+      - prometheus_notify_quiet_topic == '' or prometheus_notify_quiet_topic is match('^[A-Za-z0-9_-]{1,64}\Z')
       - prometheus_heartbeat_every_minutes | int >= 1 and prometheus_heartbeat_every_minutes | int <= 60
       - prometheus_probes_enabled is boolean
       - prometheus_alert_siem_delivery_expected is boolean
@@ -251,6 +252,59 @@
       a match of exactly one of alertname_in (alert names) or label_regex ({label: regex}), not empty;
       for_seconds 1-86400
   loop: "{{ prometheus_alert_hold }}"
+  loop_control:
+    extended: true
+    label: "{{ ansible_loop.index }}"
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+# The quiet topic (README "The quiet topic"): a topic of its own, or an alert would be told twice on one topic, a
+# route would ring on it, or its posts would feed the dead-man.
+- name: Validate the quiet topic and the quiet alerts list
+  ansible.builtin.assert:
+    that:
+      - prometheus_notify_quiet_topic == '' or prometheus_notify_quiet_topic not in prometheus_quiet_topic_taken
+      - prometheus_alert_quiet is sequence and prometheus_alert_quiet is not string
+      - prometheus_alert_quiet | reject('mapping') | list | length == 0
+      - prometheus_alert_quiet | length == 0 or prometheus_notify_quiet_topic != ''
+    fail_msg: >-
+      prometheus: prometheus_notify_quiet_topic must differ from the alert topic, the heartbeat topic and the topic of
+      every alert route and incident route; prometheus_alert_quiet is a list of mappings and needs a quiet topic
+  vars:
+    prometheus_quiet_topic_taken: >-
+      {{ [prometheus_notify_topic, prometheus_heartbeat_topic]
+         + (prometheus_alert_routes | map(attribute='topic', default='') | list)
+         + (prometheus_incident_routes | map(attribute='topic', default='') | list) }}
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+- name: Validate each quiet alerts entry
+  ansible.builtin.assert:
+    that:
+      - item.keys() | difference(prometheus_route_match_keys) | length == 0
+      - (item.alertname_in | default([]) | length > 0) != (item.label_regex | default({}) | length > 0)
+      - item.alertname_in | default([]) is sequence and item.alertname_in | default([]) is not string
+      - item.alertname_in | default([]) | reject('string') | list | length == 0
+      - item.alertname_in | default([]) | reject('match', prometheus_alertname_pattern) | list | length == 0
+      - "'Watchdog' not in item.alertname_in | default([])"
+      - item.label_regex | default({}) is mapping
+      - item.label_regex | default({}) | list | reject('match', '^[A-Za-z_][A-Za-z0-9_]{0,127}\Z') | list | length == 0
+      - item.label_regex | default({}) | dict2items | map(attribute='value') | reject('string') | list | length == 0
+      - item.label_regex | default({}) | dict2items | map(attribute='value') | reject('match', '^[^\x00-\x1f]{1,400}\Z') | list | length == 0
+      - prometheus_quiet_fits == 'named alerts'
+    fail_msg: >-
+      prometheus: quiet alerts entry {{ ansible_loop.index }}: only the keys {{ prometheus_route_match_keys | join(', ') }};
+      exactly one of alertname_in (alert names, not the Watchdog) or label_regex ({label: regex}), not empty, and
+      not one that fits any alert (at least one regex must name something)
+  vars:
+    # the script's own test: every regex fits an absent label, or every one fits a value no alert has
+    prometheus_quiet_fits: >-
+      {%- set open = namespace(found=false) -%}
+      {%- for value in ['', 'zz-no-such-value'] if item.label_regex | default({}) is mapping and item.label_regex | default({}) | length > 0 -%}
+      {%- set named = namespace(found=false) -%}
+      {%- for rx in item.label_regex.values() if value is not match(rx | string) -%}{%- set named.found = true -%}{%- endfor -%}
+      {%- if not named.found -%}{%- set open.found = true -%}{%- endif -%}
+      {%- endfor -%}
+      {{ 'any alert' if open.found else 'named alerts' }}
+  loop: "{{ prometheus_alert_quiet }}"
   loop_control:
     extended: true
     label: "{{ ansible_loop.index }}"

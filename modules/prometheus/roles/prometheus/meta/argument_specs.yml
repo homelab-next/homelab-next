@@ -475,6 +475,10 @@ argument_specs:
         type: int
         description: "Priority (1-5) of an alert; a message naming a critical alert is sent at 4."
         default: 3
+      prometheus_notify_quiet_topic: &notify_quiet_topic
+        type: str
+        description: "The quiet topic: planned work, a post that is only good news and the alerts of prometheus_alert_quiet go to this notify topic, at priority 2 at most (no sound). Not the alert topic, the heartbeat topic or a route's topic; the publish token must be allowed on it (--test proves it at deploy). Empty: none, everything goes to prometheus_notify_topic."
+        default: ""
       prometheus_notify_auth_ref: &notify_auth_ref
         type: str
         description: "secret:<name> of the publish token for the notify service (sent as a Bearer token)."
@@ -567,6 +571,14 @@ argument_specs:
         options:
           alertname: {type: str, required: true, description: "The alert name, exact."}
           agent: {type: str, description: "Regular expression over the whole `agent` label (absent: any)."}
+      prometheus_alert_quiet: &alert_quiet
+        type: list
+        elements: dict
+        description: "Alerts posted to prometheus_notify_quiet_topic at priority 2 at most instead of prometheus_notify_topic (refused without a quiet topic). An alert matches when one entry fits. Critical and security alerts and the Watchdog are never quiet; holds, mutes, seat-only alerts and incident routes come first. Empty: none."
+        default: []
+        options:
+          alertname_in: {type: list, elements: str, description: "Alert names (this or label_regex, not both)."}
+          label_regex: {type: dict, description: "Label name to regular expression; every one must match from the start. An entry that fits any alert is refused."}
       prometheus_alert_hold_textfile_dir: &alert_hold_textfile_dir
         type: str
         description: "The host exporter's textfile directory on this guest: the forwarder writes the gauge hnx_alerts_held there. Empty: no gauge."
@@ -798,6 +810,7 @@ argument_specs:
       prometheus_notify_id: *notify_id
       prometheus_notify_topic: *notify_topic
       prometheus_notify_priority: *notify_priority
+      prometheus_notify_quiet_topic: *notify_quiet_topic
       prometheus_notify_auth_ref: *notify_auth_ref
       prometheus_notify_allow_plain_http: *notify_allow_plain_http
       prometheus_heartbeat_topic: *heartbeat_topic
@@ -806,6 +819,7 @@ argument_specs:
       prometheus_extra_rule_files: *extra_rule_files
       prometheus_alert_hold: *alert_hold
       prometheus_alert_seat_only: *alert_seat_only
+      prometheus_alert_quiet: *alert_quiet
       prometheus_alert_hold_textfile_dir: *alert_hold_textfile_dir
       prometheus_incident_routes: *incident_routes
       prometheus_incident_timezone: *incident_timezone
@@ -942,6 +956,7 @@ argument_specs:
       prometheus_notify_id: *notify_id
       prometheus_notify_topic: *notify_topic
       prometheus_notify_priority: *notify_priority
+      prometheus_notify_quiet_topic: *notify_quiet_topic
       prometheus_notify_auth_ref: *notify_auth_ref
       prometheus_notify_allow_plain_http: *notify_allow_plain_http
       prometheus_heartbeat_topic: *heartbeat_topic
@@ -950,6 +965,7 @@ argument_specs:
       prometheus_extra_rule_files: *extra_rule_files
       prometheus_alert_hold: *alert_hold
       prometheus_alert_seat_only: *alert_seat_only
+      prometheus_alert_quiet: *alert_quiet
       prometheus_alert_hold_textfile_dir: *alert_hold_textfile_dir
       prometheus_incident_routes: *incident_routes
       prometheus_incident_timezone: *incident_timezone
@@ -1084,6 +1100,7 @@ argument_specs:
       prometheus_notify_id: *notify_id
       prometheus_notify_topic: *notify_topic
       prometheus_notify_priority: *notify_priority
+      prometheus_notify_quiet_topic: *notify_quiet_topic
       prometheus_notify_auth_ref: *notify_auth_ref
       prometheus_notify_allow_plain_http: *notify_allow_plain_http
       prometheus_heartbeat_topic: *heartbeat_topic
@@ -1092,6 +1109,7 @@ argument_specs:
       prometheus_extra_rule_files: *extra_rule_files
       prometheus_alert_hold: *alert_hold
       prometheus_alert_seat_only: *alert_seat_only
+      prometheus_alert_quiet: *alert_quiet
       prometheus_alert_hold_textfile_dir: *alert_hold_textfile_dir
       prometheus_incident_routes: *incident_routes
       prometheus_incident_timezone: *incident_timezone
@@ -1231,6 +1249,7 @@ argument_specs:
       prometheus_notify_id: *notify_id
       prometheus_notify_topic: *notify_topic
       prometheus_notify_priority: *notify_priority
+      prometheus_notify_quiet_topic: *notify_quiet_topic
       prometheus_notify_auth_ref: *notify_auth_ref
       prometheus_notify_allow_plain_http: *notify_allow_plain_http
       prometheus_heartbeat_topic: *heartbeat_topic
@@ -1239,6 +1258,7 @@ argument_specs:
       prometheus_extra_rule_files: *extra_rule_files
       prometheus_alert_hold: *alert_hold
       prometheus_alert_seat_only: *alert_seat_only
+      prometheus_alert_quiet: *alert_quiet
       prometheus_alert_hold_textfile_dir: *alert_hold_textfile_dir
       prometheus_incident_routes: *incident_routes
       prometheus_incident_timezone: *incident_timezone

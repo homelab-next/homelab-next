@@ -14,6 +14,16 @@ lab_checks_notify_publisher_ref: secret:lab-checks/notify-token
 lab_checks_ca_ref: ''
 lab_checks_notify_ceiling: red
 lab_checks_notify_allow_plain_http: false
+# An upper limit (1 to 5) for the priority of every message, never a raise: 2 shows them without a sound.
+# Empty (the default): 4 for a newly broken check, 2 for a recovery, 3 for the daily "still red"
+lab_checks_notify_priority: ''
+# The checks (criterion ids) that ring all the same: their "newly broken" goes to lab_checks_ring_topic at
+# lab_checks_ring_priority, in a message of its own; their recovery and the daily "still red" stay with the
+# others. An id the register does not have is refused, so that a typing error silences nothing. Empty: none
+lab_checks_ring_checks: []
+# empty: the topic of the others
+lab_checks_ring_topic: ''
+lab_checks_ring_priority: 4
 lab_checks_config_dir: "/etc/hnx/{{ lab_checks_logical_id }}"
 # the module's data root (docs/modules/data.md): results/ and state/ (both derived, nothing to restore)
 lab_checks_data_root: "/var/lib/hnx-modules/{{ lab_checks_logical_id }}"
