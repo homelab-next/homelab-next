@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -467,3 +468,79 @@ def test_a_missing_first_run_is_tolerated_only_when_the_site_says_so(tmp_path):
     cfg, data = _lane(tmp_path, None)
     assert _status(cfg, data).returncode == 1
     assert _status(cfg, data, "--allow-no-run").returncode == 0
+
+
+# ----------------------------------------------------------------------------- the health hook, run
+
+
+def _run_health(tmp_path, *, allow_no_run: bool, extra_byte: bool = False):
+    """Install the driver with the role's own copy task, then run the role's own health tasks."""
+    cfg, bin_dir = tmp_path / "etc" / "cfg", tmp_path / "libexec"
+    for d in (cfg / "sources", cfg / "prompts", bin_dir, tmp_path / "data"):
+        d.mkdir(parents=True, exist_ok=True)
+    jobs = {"schema": "hnx-cti-research-jobs/1", "jobs": {"j": {"max_age_s": 600}}}
+    (cfg / "jobs.json").write_text(json.dumps(jobs))
+    (cfg / "settings.json").write_text("{}")
+    for name in VARS["cti_research_shipped_lists"]:
+        (cfg / "sources" / f"{name}.json").write_text("{}")
+    for name in VARS["cti_research_shipped_prompts"]:
+        (cfg / "prompts" / f"{name}.md").write_text("x\n")
+    install = next(
+        t for t in ld.load_yaml(ROLE / "tasks" / "config.yml") if t["name"] == "Install the driver"
+    )
+    install = {**install, "ansible.builtin.copy": dict(install["ansible.builtin.copy"])}
+    for key in ("owner", "group"):
+        del install["ansible.builtin.copy"][key]  # the test runs unprivileged
+    install["ansible.builtin.copy"]["src"] = str(ROLE / "files" / "hnx_cti_research.py")
+    tasks = [install]
+    if extra_byte:
+        tasks.append(
+            {"ansible.builtin.shell": "echo >> '{{ cti_research_script }}'", "changed_when": True}
+        )
+    tasks.append({"ansible.builtin.include_role": {"name": "cti_research", "tasks_from": "health"}})
+    # the role's defaults are not loaded before the first include, so the install gets them here
+    given = {
+        "cti_research_logical_id": "cti-research",
+        "cti_research_research_id": "research",
+        "cti_research_config_dir": str(cfg),
+        "cti_research_bin_dir": str(bin_dir),
+        "cti_research_script": str(bin_dir / "hnx-cti-research"),
+        "cti_research_data_root": str(tmp_path / "data"),
+        "cti_research_jobs": {
+            "j": {"report_type": "brief", "list": "cti", "template": "brief", "subject": "x",
+                  "max_age_s": 600}
+        },
+        "cti_research_health_allow_no_run": allow_no_run,
+        "ansible_python_interpreter": sys.executable,
+    }  # fmt: skip
+    book = [{"hosts": "localhost", "connection": "local", "gather_facts": False, "tasks": tasks}]
+    (tmp_path / "book.yml").write_text(yaml.safe_dump(book))
+    (tmp_path / "vars.json").write_text(json.dumps(given))
+    env = dict(
+        os.environ,
+        ANSIBLE_ROLES_PATH=str(MODULE / "roles"),
+        ANSIBLE_HOME=str(tmp_path / ".ansible"),
+        ANSIBLE_NOCOLOR="1",
+    )
+    return subprocess.run(
+        ["ansible-playbook", "-i", "localhost,", "-e", "@vars.json", "book.yml"],
+        capture_output=True, text=True, env=env, cwd=tmp_path, timeout=120,
+    )  # fmt: skip
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_the_health_hook_passes_on_a_really_installed_driver(tmp_path):
+    r = _run_health(tmp_path, allow_no_run=True)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-3000:]
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_the_health_hook_refuses_a_driver_that_differs_by_one_newline(tmp_path):
+    r = _run_health(tmp_path, allow_no_run=True, extra_byte=True)
+    assert r.returncode != 0 and "differs from the role's" in r.stdout, r.stdout[-3000:]
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_the_health_hook_right_after_an_install_fails_unless_the_site_allows_no_run(tmp_path):
+    r = _run_health(tmp_path, allow_no_run=False)
+    assert r.returncode != 0 and "stale, failed or missing job record" in r.stdout, r.stdout[-3000:]

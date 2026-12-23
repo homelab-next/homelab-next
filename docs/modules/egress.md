@@ -191,7 +191,8 @@ whole prompt on stdin, runs the check, writes one record line (to `--record-file
 only then starts the client with the same bytes on its stdin; the client's output and exit code
 pass through. A refused prompt exits 3 and the client is never started. In `enforce` it also
 refuses a call whose arguments are not the allowed shape: for `claude`, print mode (`-p`) with only
-`--model`, `--output-format` and `--max-turns`, each with one short plain value and no positional
+`--model`, `--output-format` and `--max-turns`, each with one short plain value, `--tools=` (empty:
+the model gets no tool) and `--strict-mcp-config`, and no positional
 word, so a prompt can never travel as an argument the check did not see (class `call-shape`). A
 client with no allowed shape and a fault in the check refuse there too; an unreadable settings file
 refuses in either mode. The

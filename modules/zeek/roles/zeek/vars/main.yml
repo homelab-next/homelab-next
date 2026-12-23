@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Fixed, not settings: role vars outrank inventory, so a deployment cannot loosen them.
+# hashed-lookup-identifiers: 1 (the image's tag; compared with no file, tests/modules/test_file_lookup_hash.py)
 zeek_id_pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z'
 zeek_slug_pattern: '^[a-z][a-z0-9-]{0,30}\Z'
 zeek_iface_pattern: '^[A-Za-z0-9][A-Za-z0-9._@-]{0,14}\Z'

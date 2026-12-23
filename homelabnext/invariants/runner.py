@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -45,6 +46,7 @@ __all__ = [
     "RESULTS_SCHEMA",
     "diff_state",
     "load_state",
+    "metrics_text",
     "overall_exit",
     "page_body",
     "page_changes",
@@ -52,6 +54,7 @@ __all__ = [
     "save_state",
     "standing_body",
     "standing_rows",
+    "write_metrics",
 ]
 
 EXIT_PASS, EXIT_FAIL, EXIT_COULD_NOT_MEASURE = 0, 1, 100
@@ -230,6 +233,62 @@ def overall_exit(results_doc: dict, ids: set[str] | None = None) -> int:
     if FAIL in sts:
         return EXIT_FAIL
     return EXIT_COULD_NOT_MEASURE if ERROR in sts else EXIT_PASS
+
+
+def metrics_text(results_doc: dict, ended: dt.datetime) -> str:
+    """The run as a metrics textfile, for a document whose every result is this run's (the caller
+    sees to that).  Only the criterion's id is a label: no statement, evidence or owner leaves.
+
+    ``pass`` has a line only for a criterion that was measured (PASS or FAIL); one that could not be
+    measured (ERROR, or a plugin's SKIP) is ``measured 0`` and counts as neither good nor bad.  The
+    timestamp is last, so a file cut short lacks it."""
+    results = sorted(results_doc["results"].items())
+
+    def family(name: str, text: str, samples: list[str]) -> list[str]:
+        return [f"# HELP {name} {text}", f"# TYPE {name} gauge", *samples]
+
+    lines = family(
+        "hnx_lab_check_pass",
+        "1 the check passed, 0 it failed; absent when it could not measure.",
+        [
+            f'hnx_lab_check_pass{{check="{i}"}} {int(r["status"] == PASS)}'
+            for i, r in results
+            if r["status"] in (PASS, FAIL)
+        ],
+    )
+    lines += family(
+        "hnx_lab_check_measured",
+        "1 the check measured, 0 it could not.",
+        [
+            f'hnx_lab_check_measured{{check="{i}"}} {int(r["status"] in (PASS, FAIL))}'
+            for i, r in results
+        ],
+    )
+    lines += family(
+        "hnx_lab_checks_run_timestamp_seconds",
+        "End of the run that wrote this file.",
+        [f"hnx_lab_checks_run_timestamp_seconds {int(ended.timestamp())}"],
+    )
+    return "\n".join(lines) + "\n"
+
+
+def write_metrics(path, text: str) -> None:
+    """``text`` as the whole of ``path``, mode 0644 (the exporter is another account).
+
+    In place, not by rename: the unit may write this one file and not its directory, which others
+    share.  So a symlink or a pipe put there is refused, never followed or waited on.  Written over
+    the old text in one call and cut to its length after, so the file is never empty in between."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+    fd = os.open(path, flags, 0o644)
+    try:
+        if os.fstat(fd).st_mode & 0o777 != 0o644:
+            os.fchmod(fd, 0o644)  # the unit's umask made it narrower
+        data = text.encode()
+        if os.write(fd, data) != len(data):
+            raise OSError("short write")
+        os.ftruncate(fd, len(data))
+    finally:
+        os.close(fd)
 
 
 def diff_state(prev: dict[str, str], results_doc: dict) -> tuple[list[str], list[str]]:

@@ -77,7 +77,11 @@ ENRICH = provider("enrichment")
 
 
 def enrich_vars(tmp_path: Path) -> dict:
-    ids = {f"{ENRICH}_db_uid": os.getuid(), f"{ENRICH}_db_gid": os.getgid()}
+    ids = {
+        f"{ENRICH}_{k}_{i}": v
+        for k in ("db", "app")
+        for i, v in (("uid", os.getuid()), ("gid", os.getgid()))
+    }
     ids |= {f"{ENRICH}_broker_uid": os.getuid() + 1, f"{ENRICH}_broker_gid": os.getgid() + 1}
     return {
         **ids,

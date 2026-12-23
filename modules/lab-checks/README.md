@@ -31,6 +31,22 @@ The results document says when the run was (`generated_at`) and until when it co
 `lab_checks_valid_for`, default hourly, plus a grace). Past that the status hub and invariants-results tables take it as not
 measured. Change `lab_checks_valid_for` together with `lab_checks_oncalendar`. The installed runtime must know `--valid-for`.
 
+**Counting over time (opt-in).** The results document holds only the last answer. Set
+`lab_checks_textfile_dir` to the host exporter's textfile directory (empty, the default: off) and each run also
+writes `hnx_lab_checks.prom` there, whole:
+
+| Series | Value |
+|---|---|
+| `hnx_lab_check_pass{check="<id>"}` | 1 passed, 0 failed; **no line** when the check could not measure |
+| `hnx_lab_check_measured{check="<id>"}` | 1 measured, 0 could not (the runner's ERROR, or a plugin's skip) |
+| `hnx_lab_checks_run_timestamp_seconds` | the end of the run (the document's `generated_at`) |
+
+Only the id leaves. A run that dies leaves the old file, which the timestamp shows. A partial run (`--only`,
+`--fast`, `--skip`, `--module`) writes none, so an old answer is never counted as a new one. A file that cannot be
+written is one journal line and changes nothing else. The unit may write that one file and not its directory, so it
+is written in place; a scrape that lands during the write reads a partial file once. No alert is built on these.
+The role refuses a runtime that does not know `--metrics-out`. Turning it off again leaves the last file: delete it.
+
 A page says what broke in words: for each newly red criterion its id, status and **statement**, then the
 first plain lines of its evidence (up to four; lines of a serialized object are skipped), within 3000 bytes
 so the notify service's message limit never refuses it; when many break at once the later ones keep their

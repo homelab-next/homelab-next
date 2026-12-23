@@ -348,24 +348,27 @@ _VALUE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}$")
 class ClientShape:
     """The one argument shape a guarded client may be called with: the prompt is on stdin.
 
-    ``bare`` flags take no value, ``valued`` flags take one short plain token, and ``required``
-    names flags of which at least one must be present. Anything else (a positional word, an unknown
-    flag, a value that is not a short plain token, a repeated flag) is outside the shape, because
-    a prompt given as an argument would never be seen by the check.
+    ``bare`` flags take no value, ``valued`` flags take one short plain token, ``emptied`` flags
+    are allowed only as ``--flag=`` with nothing behind it, and ``required`` names flags of which at
+    least one must be present. Anything else (a positional word, an unknown flag, a value that is
+    not a short plain token, a repeated flag) is outside the shape, because a prompt given as an
+    argument would never be seen by the check.
     """
 
     bare: tuple[str, ...]
     valued: tuple[str, ...]
     required: tuple[str, ...]
+    emptied: tuple[str, ...] = ()
     model_flag: str = "--model"
 
 
 #: by the client's file name
 CLIENT_SHAPES: dict[str, ClientShape] = {
     "claude": ClientShape(
-        bare=("-p", "--print"),
+        bare=("-p", "--print", "--strict-mcp-config"),
         valued=("--model", "--output-format", "--max-turns"),
         required=("-p", "--print"),
+        emptied=("--tools",),  # "--tools=" leaves the model no tool; a list of tools is not allowed
     ),
 }
 
@@ -387,7 +390,7 @@ def parse_client_call(client: str, args: Sequence[str]) -> str:
         tok = items[i]
         i += 1
         name, eq, inline = tok.partition("=")
-        if name in shape.bare and not eq:
+        if (name in shape.bare and not eq) or (name in shape.emptied and eq and not inline):
             flag, value = name, None
         elif name in shape.valued:
             flag = name

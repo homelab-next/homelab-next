@@ -110,6 +110,8 @@ def pv(tmp_path: Path, **kw) -> dict:
         "db_gid": os.getgid(),
         "broker_uid": os.getuid() + 1,
         "broker_gid": os.getgid() + 1,
+        "app_uid": os.getuid(),
+        "app_gid": os.getgid(),
         "start": False,
         "validate_with_docker": False,
         "required_analyzers": ANALYZERS,

@@ -26,6 +26,11 @@
         - "{{ lab_checks_config_dir | default('/etc/hnx/' ~ lab_checks_logical_id) }}/credentials"
         - /usr/local/libexec/homelabnext/hnx-lab-probe
         - /usr/local/libexec/homelabnext/hnx-lab-notify
+    - name: Remove the metrics file (its directory is shared and stays)
+      ansible.builtin.file:
+        path: "{{ lab_checks_textfile_dir }}/hnx_lab_checks.prom"
+        state: absent
+      when: lab_checks_textfile_dir | default('') | length > 0
     - name: Reload systemd
       ansible.builtin.command:
         argv: [systemctl, daemon-reload]

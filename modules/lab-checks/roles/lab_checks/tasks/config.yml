@@ -104,6 +104,50 @@
     last_run_group: "{{ lab_checks_last_run_group }}"
     last_run_writer: "{{ lab_checks_last_run_writer }}"
 
+# a runtime from before --metrics-out refuses it as a usage error: every hourly run would then fail
+- name: Ask the installed runtime what "invariants run" takes
+  ansible.builtin.command:
+    argv: ["{{ lab_checks_hnx_bin }}", invariants, run, --help]
+  register: lab_checks_run_help
+  changed_when: false
+  check_mode: false
+  when: lab_checks_textfile_dir | length > 0
+
+- name: The installed runtime can write the metrics
+  ansible.builtin.assert:
+    that: "'--metrics-out' in lab_checks_run_help.stdout"
+    fail_msg: "lab-checks: the hnx on this host does not know --metrics-out: update it first, or leave lab_checks_textfile_dir empty"
+  when: lab_checks_textfile_dir | length > 0
+
+# The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+# made only when it is missing, an existing one is never chowned or chmodded.
+- name: Look for the textfile directory
+  ansible.builtin.stat:
+    path: "{{ lab_checks_textfile_dir }}"
+  register: lab_checks_textfile_stat
+  when: lab_checks_textfile_dir | length > 0
+
+- name: Create the textfile directory when it is missing (the host exporter serves the .prom files in it)
+  ansible.builtin.file:
+    path: "{{ lab_checks_textfile_dir }}"
+    state: directory
+    owner: "{{ lab_checks_owner }}"
+    group: "{{ lab_checks_owner_group }}"
+    mode: "0755"
+  when: lab_checks_textfile_dir | length > 0 and not lab_checks_textfile_stat.stat.exists
+
+# the unit may write this one file and not its directory, so it must exist before the first run
+- name: The metrics file in it (the run writes it in place; the exporter reads it)
+  ansible.builtin.file:
+    path: "{{ lab_checks_metrics_file }}"
+    state: touch
+    owner: "{{ lab_checks_owner }}"
+    group: "{{ lab_checks_owner_group }}"
+    mode: "0644"
+    access_time: preserve
+    modification_time: preserve
+  when: lab_checks_textfile_dir | length > 0 and not ansible_check_mode
+
 - name: Write the units
   ansible.builtin.template:
     src: "{{ item.src }}"

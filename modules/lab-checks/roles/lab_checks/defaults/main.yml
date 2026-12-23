@@ -28,6 +28,10 @@ lab_checks_results_group: ''
 # 0 = off.  N > 0: once a day also page every criterion that has stayed red for N hours or more, with its age
 # (a standing red is otherwise paged once, on turning red, and then never again)
 lab_checks_standing_after_h: 0
+# the host exporter's textfile directory for the run's metrics (hnx_lab_checks.prom: passed and measured
+# per criterion id, and the run's end). Empty (the default): none. The exporter reads it when the site sets
+# node_exporter_textfile_dir to the same directory
+lab_checks_textfile_dir: ''
 # a calendar, never an interval (LL-041); hourly, off the hour so the checks do not all land with every other timer
 lab_checks_oncalendar: "*-*-* *:07:00 UTC"
 # how long one run's results count (hnx invariants run --valid-for): the cadence of the calendar above, by name. Past one

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The core open_webui role's inputs, from this module's: one place, so every hook converges on the
 # very same application spec. Nothing here is a secret (references only).
+# hashed-lookup-identifiers: 1 (a config id in the container's environment; compared with no file, tests/modules/test_file_lookup_hash.py)
 - name: Map this module's settings onto the core role's
   ansible.builtin.set_fact:
     open_webui_gateway_id: "{{ openwebui_gateway_id }}"

@@ -43,6 +43,10 @@ argument_specs:
         type: float
         description: "0 turns it off. N > 0: once a day the run also pages every criterion red for N hours or more, with its age (a standing red is otherwise paged once, when it turns red)."
         default: 0
+      lab_checks_textfile_dir:
+        type: path
+        description: The host exporter's textfile directory for the run's metrics (empty means no metrics).
+        default: ''
       lab_checks_config_dir:
         type: path
         description: Where the register, the notify configuration and the token are written.

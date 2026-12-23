@@ -5,6 +5,11 @@ intelowl_daphne_port: 8011
 intelowl_container_logs: /var/log/intel_owl
 intelowl_container_static: /opt/deploy/intel_owl/static
 intelowl_container_files: /opt/deploy/files_required
+# the image's service user (www-data): the task worker runs as it and writes its analyzers' lists
+# straight into intelowl_container_files. The image gives that directory to this user; the bind mount
+# replaces it with the host's, so the host directory must carry the same ids
+intelowl_app_uid: 33
+intelowl_app_gid: 33
 intelowl_container_pgdata: /var/lib/postgresql/data
 intelowl_container_export: /var/lib/postgresql/export
 intelowl_repository: "{{ intelowl_image.split('@')[0].rsplit(':', 1)[0] }}"
