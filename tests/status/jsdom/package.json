@@ -4,6 +4,6 @@
   "private": true,
   "license": "Apache-2.0",
   "dependencies": {
-    "jsdom": "26.1.0"
+    "jsdom": "29.1.1"
   }
 }
