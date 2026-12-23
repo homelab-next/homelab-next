@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: The service's own group and user (no login, no home)
+  when: research_intake_manage_accounts | bool
+  block:
+    - name: The service's group
+      ansible.builtin.group:
+        name: "{{ research_intake_group }}"
+        system: true
+    - name: The service's user
+      ansible.builtin.user:
+        name: "{{ research_intake_user }}"
+        group: "{{ research_intake_group }}"
+        system: true
+        shell: /usr/sbin/nologin
+        home: /nonexistent
+        create_home: false
+        password: "!"
+      register: research_intake_user_made
+    - name: The group that may read the index
+      ansible.builtin.group:
+        name: "{{ research_intake_index_group }}"
+        system: true
+      register: research_intake_index_group_made
+
+- name: The modules' settings and state parents can be passed through
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ research_intake_config_dir | dirname }}"
+    - "{{ research_intake_data_root | dirname }}"
+    - "{{ research_intake_data_root }}"
+    - "{{ research_intake_bin_dir }}"
+
+# The service writes two folders and no other: the files on their own disk, the index on the system disk (it
+# must stay writable when the samples' disk is full). The index folder hands its group to every file in it. A
+# check run before the first install has no such accounts yet, and a folder that is there already cannot be
+# compared with an owner who does not exist: it is left out, and said.
+- name: A check run does not compare the owner of a folder with an account that is still to be made
+  ansible.builtin.debug:
+    msg: "research-intake: a real run makes the accounts first, then the directories with their owners"
+  when: research_intake_accounts_missing
+
+- name: The directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ research_intake_config_dir }}", owner: "{{ research_intake_owner }}", group: "{{ research_intake_group }}", mode: "0750"}
+    - {path: "{{ research_intake_auth_dir }}", owner: "{{ research_intake_owner }}", group: "{{ research_intake_owner_group }}", mode: "0700"}
+    - {path: "{{ research_intake_index_dir }}", owner: "{{ research_intake_user }}", group: "{{ research_intake_index_group }}", mode: "2750"}
+    - {path: "{{ research_intake_incoming_dir }}", owner: "{{ research_intake_user }}", group: "{{ research_intake_group }}", mode: "0750"}
+  loop_control:
+    label: "{{ item.path }}"
+  when: not research_intake_accounts_missing

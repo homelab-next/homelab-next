@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Say what an export of this role holds
+  ansible.builtin.debug:
+    msg: "research intake: nothing is exported (a file taken in is a possible sample and stays on its machine; the index is read by the site's reader)"
+  tags: [export]

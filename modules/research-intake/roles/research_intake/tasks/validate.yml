@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+# Refuse a bad input before anything is read or written: these values end up in unit names, paths, an
+# authorized_keys line and the settings, so no later task has to trust them.
+- name: Validate the inputs
+  ansible.builtin.assert:
+    that:
+      - research_intake_logical_id is match(research_intake_name_pattern)
+      - research_intake_listen_address is match('^[0-9]{1,3}([.][0-9]{1,3}){3}\Z') and research_intake_listen_address != '0.0.0.0'
+      - research_intake_hostname is match('^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*\Z')
+      - research_intake_port | int >= 1 and research_intake_port | int <= 65535
+      - research_intake_senders is sequence and research_intake_senders is not string and research_intake_senders | length > 0
+      - research_intake_senders | rejectattr('name', 'match', research_intake_name_pattern) | list | length == 0
+      - research_intake_senders | map(attribute='name') | unique | length == research_intake_senders | length
+      - research_intake_senders | rejectattr('address', 'match', '^[0-9]{1,3}([.][0-9]{1,3}){3}\Z') | list | length == 0
+      - research_intake_senders | rejectattr('bearers') | list | length == 0
+      - research_intake_bearers | map(attribute=1) | rejectattr('id', 'match', '^[a-z0-9][a-z0-9.-]{0,30}\Z') | list | length == 0
+      - research_intake_bearers | map(attribute=1) | rejectattr('ref', 'match', research_intake_ref_pattern) | list | length == 0
+      - research_intake_bearers | map(attribute=1) | rejectattr('valid_from', 'string') | list | length == 0
+      - research_intake_bearers | map(attribute=1) | rejectattr('valid_until', 'string') | list | length == 0
+      - research_intake_bearers | map(attribute=1) | rejectattr('valid_from', 'match', research_intake_time_pattern) | list | length == 0
+      - research_intake_bearers | map(attribute=1) | rejectattr('valid_until', 'match', research_intake_time_pattern) | list | length == 0
+      - >-
+        [research_intake_tls_cert_ref, research_intake_tls_key_ref, research_intake_ca_ref]
+        | reject('match', research_intake_ref_pattern) | list | length == 0
+      - >-
+        [research_intake_incoming_dir, research_intake_config_dir, research_intake_data_root, research_intake_bin_dir]
+        | reject('match', research_intake_path_pattern) | list | length == 0
+      - >-
+        [research_intake_max_file_bytes, research_intake_max_total_bytes, research_intake_min_free_bytes,
+         research_intake_requests_per_hour, research_intake_upload_seconds, research_intake_retention_days]
+        | map('int') | select('lt', 1) | list | length == 0
+      - research_intake_max_file_bytes | int <= research_intake_max_total_bytes | int
+      - research_intake_retention_delete is boolean
+      - research_intake_user != 'root' and research_intake_reader_user not in ['root', research_intake_user]
+      - research_intake_reader_user is match(research_intake_name_pattern)
+      - research_intake_reader_pubkey_ref == '' or research_intake_reader_pubkey_ref is match(research_intake_ref_pattern)
+      - research_intake_reader_pubkey_ref == '' or research_intake_reader_address is match('^[0-9]{1,3}([.][0-9]{1,3}){3}\Z')
+      - research_intake_reader_groups is sequence and research_intake_reader_groups is not string
+    fail_msg: >-
+      research-intake: an input is invalid. Needed: an instance id, one IPv4 address to listen on (never all), the
+      certificate's name, at least one sender (name, IPv4 address, bearers with id, ref, and valid_from and valid_until as
+      quoted times like "2026-01-31T00:00:00Z"), secret references, absolute paths of at least two components, limits of
+      1 or more (one file no larger than all together), a boolean research_intake_retention_delete, and with a reader's
+      public key the one address it signs in from
+  tags: [readiness, health, backup, export, restore, upgrade]

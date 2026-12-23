@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Refuse a restore the role has nothing to restore from
+  ansible.builtin.fail:
+    msg: "research intake: nothing to restore; run the role (main) on a guest with the samples' disk mounted"
+  tags: [restore]

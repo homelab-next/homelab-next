@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upgrade: prove that the next converge finds what it needs, then converge.
+#   ansible-playbook -i <inventory with --selection> modules/research-intake/playbooks/upgrade.yml
+- name: Upgrade the file intake
+  hosts: mod_research_intake_server
+  become: true
+  tasks:
+    - name: Prove the inputs, the disk and the secrets
+      ansible.builtin.include_role:
+        name: research_intake
+        tasks_from: upgrade
+    - name: Converge
+      ansible.builtin.include_role:
+        name: research_intake

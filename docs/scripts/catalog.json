@@ -3253,6 +3253,25 @@
     },
     {
       "exit": {
+        "0": "stopped on SIGTERM, or the command is done",
+        "2": "usage error, a file that cannot be read or is malformed, or no healthy answer from the service"
+      },
+      "id": "research-intake",
+      "inputs": "the listening socket systemd passes, the settings and the senders' file (SHA-256 of each key, address, dates), the certificate and its key, POST /sample",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-research-intake",
+      "kind": "service",
+      "language": "python",
+      "outputs": "one folder per file (the file and its origin), one JSON line per request in the index, journal lines",
+      "owner": "operator",
+      "path": "modules/research-intake/roles/research_intake/files/hnx_research_intake.py",
+      "purpose": "Take one file with its origin from a listed sender over TLS, store it unopened under its SHA-256 on a noexec disk, and write one index line per request, taken or refused.",
+      "status": "active",
+      "trigger": [
+        "role:research_intake"
+      ]
+    },
+    {
+      "exit": {
         "0": "the drill verified",
         "1": "the drill failed or did not verify (recorded; the teardown still ran)",
         "2": "bad arguments, an unreadable config or nothing to drill"

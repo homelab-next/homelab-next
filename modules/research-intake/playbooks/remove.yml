@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: close the port, stop the service, delete the units, the settings, the credentials and the reader's key.
+# The files taken in and the index are kept, and so are the two accounts (they own them). Nothing is opened.
+- name: Remove the file intake
+  hosts: mod_research_intake_server
+  become: true
+  vars:
+    remove_id: "{{ research_intake_logical_id | default('research-intake') }}"
+    remove_units: "{{ research_intake_unit_dir | default('/etc/systemd/system') }}"
+  tasks:
+    - name: Close the port and stop the service (a no-op when there never was one)
+      ansible.builtin.systemd_service:
+        name: "hnx-{{ remove_id }}.{{ item }}"
+        state: stopped
+        enabled: false
+      loop: [socket, service]
+      failed_when: false
+    - name: Remove the units, the settings with the credentials, the script and the reader's key
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ remove_units }}/hnx-{{ remove_id }}.socket"
+        - "{{ remove_units }}/hnx-{{ remove_id }}.service"
+        - "{{ research_intake_config_dir | default('/etc/hnx/' ~ remove_id) }}"
+        - "{{ research_intake_bin_dir | default('/usr/local/libexec/homelabnext') }}/hnx-research-intake"
+        - "{{ research_intake_data_root | default('/var/lib/hnx-modules/' ~ remove_id) }}/reader"
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true

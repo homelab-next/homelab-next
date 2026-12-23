@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# The service is one script of this module, so an upgrade is the next converge. This hook proves first that the
+# converge would find what it needs.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The files have a disk of their own that runs nothing
+      ansible.builtin.include_tasks: disk.yml
+    - name: Every secret resolves, in its form
+      ansible.builtin.include_tasks: credentials.yml
+  tags: [upgrade]

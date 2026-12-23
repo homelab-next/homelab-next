@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: The files get a disk of their own that runs nothing
+  ansible.builtin.include_tasks: disk.yml
+
+- name: Every secret resolves, in its form
+  ansible.builtin.include_tasks: credentials.yml
+
+- name: Create the accounts and the directories
+  ansible.builtin.include_tasks: dirs.yml
+
+- name: The account that may read the index
+  ansible.builtin.include_tasks: reader.yml
+
+- name: Write the script, the settings, the credentials and the units
+  ansible.builtin.include_tasks: config.yml
+
+- name: Open the port and run the service
+  ansible.builtin.include_tasks: service.yml
+  when: research_intake_start | bool

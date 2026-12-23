@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy: the files' disk is mounted noexec, the socket listens, and the service, asked by its name over TLS verified with the CA, says its disk is
+# there and noexec, there is room, the index can be written, the retention has looked, and every sender has a key
+# that is valid now. The certificate lasts, and the guest's clock agrees with the control host's: the end dates of
+# the keys hang on that clock. What cannot be asked fails the hook. Reads only; it hands no file in.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The files have a disk of their own that runs nothing
+      ansible.builtin.include_tasks: disk.yml
+    - name: The socket and the service are active
+      ansible.builtin.command:
+        argv: ["{{ research_intake_systemctl_cli }}", is-active, "{{ research_intake_unit }}.{{ item }}"]
+      loop: [socket, service]
+      changed_when: false
+      check_mode: false
+    - name: Ask the service about itself
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -I, "{{ research_intake_script }}", health, --address, "{{ research_intake_listen_address }}",
+               --port, "{{ research_intake_port }}", --hostname, "{{ research_intake_hostname }}", --ca, "{{ research_intake_ca_file }}"]
+      register: research_intake_said
+      changed_when: false
+      check_mode: false
+    - name: Compare its clock with this machine's
+      ansible.builtin.set_fact:
+        research_intake_state: "{{ research_intake_said.stdout | from_json }}"
+        research_intake_clock_off: >-
+          {{ (now(utc=true).replace(tzinfo=None) - ((research_intake_said.stdout | from_json).time | to_datetime('%Y-%m-%dT%H:%M:%SZ')))
+             .total_seconds() | abs | int }}
+    - name: It is well
+      ansible.builtin.assert:
+        that:
+          - research_intake_state.problems | length == 0
+          - research_intake_state.certificate_days | int >= research_intake_health_cert_days | int
+          - research_intake_clock_off | int <= research_intake_health_clock_seconds | int
+        fail_msg: >-
+          research-intake: {{ research_intake_state.problems | join('; ') | default('the service itself reports no problem', true) }};
+          its certificate lasts {{ research_intake_state.certificate_days }} more days (at least {{ research_intake_health_cert_days }} are wanted);
+          its clock and this machine's differ by {{ research_intake_clock_off }} s (at most {{ research_intake_health_clock_seconds }}): a clock
+          that is behind lets an ended key live longer, one that is ahead ends the keys early
+    - name: Say how long each sender's key lasts and what the retention saw
+      ansible.builtin.debug:
+        msg: "research-intake: keys end {{ research_intake_state.keys_end }}; retention {{ research_intake_state.retention }}"
+  tags: [health]

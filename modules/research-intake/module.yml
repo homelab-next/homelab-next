@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+# The way in for files on a closed research machine, as a feature module (docs/modules.md; README.md beside this
+# file): one small service that takes one file and its origin from a listed sender, keeps it read-only on a disk
+# mounted noexec, and writes one index line per request. It never opens a file. It has no way out: no network
+# but its port, no secret store, no database. Another machine reads the index over SSH. Every real value (the
+# guest, the senders, the certificate, the reader) is the site's.
+manifest_version: "1.0"
+id: research-intake
+kind: feature
+title: File intake of a closed research machine
+description: Takes a file with its origin from a listed sender over TLS, stores it unopened under its SHA-256 on a noexec disk and writes one index line per request; it has no way out, and another machine reads the index.
+owner: operator
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+identifiers:
+  - {kind: secret-name, name: research-intake, on_remove: keep}
+requires:
+  capabilities:
+    - cap: cap:secrets
+      version: "1.0"
+      purpose: read on the control host at deploy time only; the guest gets the certificate with its key and the SHA-256 of each sender's key, and never asks the secret store
+  hosts:
+    - role: server
+      kind: vm
+      exposure: isolated
+      footprint: {cpu: 1, memory_mb: 512, disk_gb: 1}
+      guest:
+        baselines: [base]
+      roles: [role:research_intake]
+      purpose: the closed machine files are examined on; it needs a disk of its own for them, mounted noexec, which the site provides
+egress: none
+contributes:
+  roles:
+    - file: roles/research_intake
+  preflight:
+    - {role: role:research_intake, hook: readiness}
+  docs:
+    - file: README.md
+config:
+  tls_cert:
+    type: secret
+    description: the server certificate (PEM, with its chain) for research_intake_hostname (research_intake_tls_cert_ref)
+    default: secret:research-intake/tls-cert
+    overlay: optional
+  tls_key:
+    type: secret
+    description: its private key, without a passphrase (research_intake_tls_key_ref)
+    default: secret:research-intake/tls-key
+    overlay: optional
+  ca:
+    type: secret
+    description: the CA certificate the health hook verifies the service with (research_intake_ca_ref; usually the site's one CA certificate)
+    default: secret:research-intake/ca
+    overlay: optional
+lifecycle:
+  install: {playbook: playbooks/install.yml, note: "stops before it writes anything when the files' folder is not on a disk of its own mounted noexec"}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "the service is one script of this module: the upgrade hook proves the converge finds what it needs, then it converges"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: false
+    discard_reason: nothing is discarded; the files taken in and the index stay where they are for the person who examines them, and possible samples are never copied into an export
+    audit: [inventory, playbooks, live-refs, secret-names, contributions]

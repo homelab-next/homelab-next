@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# A hostile file never lies on the system disk, and nothing on its own disk can be executed. Read only.
+- name: Read which disk the files would lie on
+  ansible.builtin.command:
+    argv: ["{{ research_intake_findmnt_cli }}", --noheadings, --raw, --output, "TARGET,OPTIONS", --target, "{{ research_intake_incoming_dir | dirname }}"]
+  register: research_intake_mount
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [readiness, health, upgrade]
+
+- name: It is a disk of its own, mounted noexec
+  ansible.builtin.assert:
+    that:
+      - research_intake_mount.rc == 0
+      - research_intake_mount.stdout.split() | length == 2
+      - research_intake_mount.stdout.split() | first != '/'
+      - "'noexec' in (research_intake_mount.stdout.split() | last).split(',')"
+    fail_msg: >-
+      research-intake: {{ research_intake_incoming_dir | dirname }} is not a disk of its own mounted noexec
+      ({{ research_intake_mount.stdout | default('', true) or 'nothing is mounted there, or it does not exist' }}).
+      A hostile file must not lie on the system disk, and nothing on its own may run: mount the disk for samples first
+  tags: [readiness, health, upgrade]

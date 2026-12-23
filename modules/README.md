@@ -59,6 +59,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [assemblyline](assemblyline/README.md) | file analysis pipeline for self-audit |
 | [cape](cape/README.md) | dynamic-analysis sandbox for that pipeline |
 | [ghidra](ghidra/README.md) | static-analysis stage for that pipeline |
+| [research-intake](research-intake/README.md) | takes a suspicious file with its origin on a closed research machine; no way out |
 | [freshrss](freshrss/README.md) | feed reader |
 | [research](research/README.md) | local deep-research assistant |
 | [searxng](searxng/README.md) | metasearch service |
