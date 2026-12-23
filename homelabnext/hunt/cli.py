@@ -10,6 +10,7 @@ and asks nobody: whoever runs it has decided to.  The config is one YAML or JSON
 
     lake: {domain, warehouse, catalog, read_catalog, user, credential_file, ca_file}
     hunt: {namespace, deadline_s, max_statements, max_rows, ignore_domains, ignore_networks}
+    tlp_readers: [{reader: analyzer:hunt, ceiling: red, why}]    the site's declaration
 
 Exit 0: printed; 2: bad input or settings; 100: the lake could not be opened.  A hunt whose
 statements fail prints ``inconclusive`` and exits 0: that is its answer."""
@@ -30,11 +31,12 @@ import yaml
 from homelabnext._cliargs import iso_when, load_doc
 from homelabnext.detections.attack import SnapshotError, load_snapshot
 from homelabnext.lake.blue_planner import PlannerError
+from homelabnext.lake.ceiling import CeilingError
 from homelabnext.lake.errors import LakeError
 from homelabnext.retro.model import RetroError
 
 from . import build, model
-from .run import DEFAULT_MAX_ROWS, DEFAULT_MAX_STATEMENTS, run_card
+from .run import DEFAULT_MAX_ROWS, DEFAULT_MAX_STATEMENTS, READER, red_grant, run_card
 
 __all__ = ["main"]
 
@@ -151,10 +153,17 @@ def _run(
         raise _Usage(f"hunt.deadline_s is at most {MAX_DEADLINE_S}")
     if ns.now and not 1970 <= ns.now.year <= 9000:
         raise _Usage("--now is out of range")
+    readers = load_doc(ns.config, _Usage).get("tlp_readers")
+    if not isinstance(readers, list):
+        raise _Usage(f"tlp_readers is a list with the entry of {READER}")
+    red_grant(readers)  # before any sign-in
+    if live["user"] != READER:  # the engine filters rows by account: it must be the declared one
+        raise _Usage(f"lake.user is {READER}, the account the declaration is about")
     lake = open_lake(live, float(deadline))
     return run_card(
         card,
         lake,
+        readers=readers,
         now=ns.now or clock(),
         catalog=str(live.get("read_catalog") or live["catalog"]),
         namespace=str(hunt.get("namespace") or "soc"),
@@ -172,6 +181,9 @@ def main(
     ns = _parser().parse_args(argv)
     try:
         out = _propose(ns) if ns.cmd == "propose" else _run(ns, open_lake, clock)
+    except CeilingError as exc:  # the declaration, not the lake
+        print(f"hnx hunt: {exc}", file=sys.stderr)
+        return 2
     except LakeError as exc:
         print(f"hnx hunt: could not measure: {exc}", file=sys.stderr)
         return 100

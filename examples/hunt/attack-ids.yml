@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # a short example of the known technique ids `hnx hunt propose` checks against; give your engine's own
 engine: example
 engine_version: "0"

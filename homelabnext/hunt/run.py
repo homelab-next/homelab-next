@@ -6,18 +6,26 @@ never cut.  A plan that needs more statements than the budget is ``inconclusive`
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from homelabnext import tlp
+from homelabnext.lake import load_schemas
 from homelabnext.lake.blue_planner import clean
+from homelabnext.lake.ceiling import CeilingError, RedGrant, raw_query, reader_for
 from homelabnext.lake.dialect import dialect_of
 from homelabnext.lake.errors import LakeError
 from homelabnext.retro.sweep import plan_spans
 
 from . import model, plan
 
-__all__ = ["DEFAULT_MAX_ROWS", "DEFAULT_MAX_STATEMENTS", "VERDICTS", "run_card"]
+__all__ = [
+    "DEFAULT_MAX_ROWS", "DEFAULT_MAX_STATEMENTS", "READER", "VERDICTS", "red_grant", "run_card",
+]  # fmt: skip
+
+#: who the hunt reads as: its entry in the site's ``tlp_readers``, and the account it signs in as
+READER = "analyzer:hunt"
 
 #: the doctrine's five; ``rejected-hypothesis`` is a person's, never a run's
 VERDICTS = (
@@ -59,10 +67,27 @@ def _short(
     return ""
 
 
+def red_grant(readers: Iterable[Mapping[str, Any]]) -> RedGrant:
+    """The hunt's leave to read, from its declaration in ``readers`` (the site's ``tlp_readers``).
+
+    Anything below ``red`` is refused: the hunt cannot count the rows such a ceiling hides, so a
+    "not found" from it would say nothing about them."""
+    entries = list(readers)
+    reader = reader_for(None, READER, entries, load_schemas())  # refuses a missing or odd entry
+    if reader.ceiling is not tlp.Label.RED:
+        raise CeilingError(
+            f"{READER}: ceiling {reader.ceiling} would hide rows that cannot be counted;"
+            " a hunt needs red"
+        )
+    [why] = [e["why"] for e in entries if isinstance(e, Mapping) and e.get("reader") == READER]
+    return RedGrant(READER, why)
+
+
 def run_card(
     card: Mapping[str, Any],
     lake: Any,
     *,
+    readers: Iterable[Mapping[str, Any]],
     now: datetime,
     catalog: str,
     namespace: str = "soc",
@@ -70,8 +95,10 @@ def run_card(
     max_rows: int = DEFAULT_MAX_ROWS,
 ) -> dict[str, Any]:
     """``lake`` answers ``query(sql, params)`` and declares ``sql_dialect``; a live one holds the
-    statement deadline itself."""
+    statement deadline itself.  It reads at red, under the declaration in ``readers``; the result
+    is marked red accordingly."""
     model.check_card(card)
+    grant = red_grant(readers)
     p = card["plan"]
     [(since, until)] = plan_spans(now, p["look_back_days"], p["look_back_days"])
     where = {
@@ -91,7 +118,7 @@ def run_card(
         spent += 1
         try:
             statement = make()
-            return lake.query(statement.sql, statement.params)
+            return raw_query(lake, grant, statement.sql, statement.params)
         except (LakeError, ValueError) as exc:  # ValueError: an answer that would not decode
             failed.append(f"{what}: {type(exc).__name__}: {clean(exc, 160)}")
             return None

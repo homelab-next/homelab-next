@@ -35,6 +35,11 @@ hnx hunt run --hypothesis card.json --config examples/hunt/config.yml --print
 
 ## The hunt
 
+The hunt reads as `analyzer:hunt` and signs in as that account. The config carries its entry in the
+site's `tlp_readers`, and the ceiling has to be `red`: a lower one hides rows that the hunt cannot
+count, so "not found" would say nothing about them, and `run` refuses (exit 2). The result is marked
+`red`.
+
 Every statement is one `SELECT` that passes the lake reader's `select_only`, with bound values and a
 time range of whole UTC days on the partition column. The reader's account and the engine's deadline
 are the real limits. It reads: what each table and each searched column holds in the window, the
@@ -56,6 +61,9 @@ What a clean negative still cannot tell, so do not read it as more:
   searched only through the technique tags.
 - A domain is looked for in DNS queries and HTTP destinations, not in DNS answers or command lines.
 - An address stored in the IPv4-mapped form (`::ffff:` and the address) is not matched.
+- The engine's own access rules decide which rows the account gets. If they are stricter than the
+  declaration in the config (rules not yet rendered from it, or edited), rows are hidden silently;
+  make the rules from the same `tlp_readers`.
 - A row stamped ahead of the clock hides that its source stopped.
 - `exposure_fix` is advice and is not read for things to search.
 

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # settings for `hnx hunt run`; every name is a placeholder
 lake:
   domain: example.test
@@ -12,3 +13,8 @@ hunt:
   max_statements: 80
   max_rows: 500
   ignore_domains: [example.test]
+# the hunt's entry in the site's tlp_readers, the list the engine's access rules are made from
+tlp_readers:
+  - reader: analyzer:hunt
+    ceiling: red
+    why: a hunt reads every row of the event tables, or its "not found" means nothing

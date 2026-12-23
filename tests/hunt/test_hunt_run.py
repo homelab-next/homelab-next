@@ -15,6 +15,7 @@ import pytest
 
 from homelabnext.hunt import cli, model, plan, run
 from homelabnext.lake import FakeLake, load_schemas
+from homelabnext.lake.ceiling import CeilingError
 from homelabnext.lake.errors import LakeError
 from homelabnext.lake.tables import schema_from_json
 
@@ -122,8 +123,14 @@ def full_lake(skip=()):
     return lake
 
 
-def hunt(lake, c=None, **kw):
-    return run.run_card(c or card(), lake, now=NOW, catalog="lake_ro", **kw)
+#: the site's declaration of the hunt's ceiling
+READERS = [
+    {"reader": run.READER, "ceiling": "red", "why": "a hunt reads every row or says nothing"}
+]
+
+
+def hunt(lake, c=None, readers=READERS, **kw):
+    return run.run_card(c or card(), lake, readers=readers, now=NOW, catalog="lake_ro", **kw)
 
 
 def test_no_hit_with_full_tables_and_covered_techniques_is_a_good_negative():
@@ -295,6 +302,8 @@ def test_loading_the_package_loads_no_sender():
 def _files(tmp_path, c=None, config=None):
     card_file, config_file = tmp_path / "card.json", tmp_path / "config.yml"
     card_file.write_text(json.dumps(c or card()))
+    if config and config.startswith("lake: {domain") and "tlp_readers" not in config:
+        config += f"tlp_readers: {json.dumps(READERS)}\n"
     config_file.write_text(config or (ROOT / "examples/hunt/config.yml").read_text())
     return [
         "run",
@@ -322,7 +331,7 @@ def _files(tmp_path, c=None, config=None):
     ],
 )
 def test_settings_and_clocks_out_of_range_exit_2(tmp_path, capsys, lake, hunt_, extra):
-    config = f"lake: {{domain: d, warehouse: w, user: u, credential_file: f, {lake}}}\nhunt: {{{hunt_}}}\n"
+    config = f"lake: {{domain: d, warehouse: w, user: analyzer:hunt, credential_file: f, {lake}}}\nhunt: {{{hunt_}}}\n"
     args = _files(tmp_path, config=config) + extra
     assert cli.main(args, open_lake=lambda *a: full_lake()) == 2
     assert capsys.readouterr().err.startswith("hnx hunt: ")
@@ -330,7 +339,7 @@ def test_settings_and_clocks_out_of_range_exit_2(tmp_path, capsys, lake, hunt_, 
 
 @pytest.mark.parametrize("value", ["5", "[1]"])
 def test_a_credential_file_that_is_not_a_text_exits_2(tmp_path, capsys, value):
-    config = f"lake: {{domain: d, warehouse: w, catalog: c, user: u, credential_file: {value}}}\n"
+    config = f"lake: {{domain: d, warehouse: w, catalog: c, user: analyzer:hunt, credential_file: {value}}}\n"
     assert cli.main(_files(tmp_path, config=config)) == 2
 
 
@@ -340,7 +349,7 @@ def test_a_credential_file_that_cannot_be_used_exits_2(tmp_path, capsys, mode):
     if mode:
         secret.write_text("x")
         secret.chmod(mode)
-    config = f"lake: {{domain: d, warehouse: w, catalog: c, user: u, credential_file: {secret}}}\n"
+    config = f"lake: {{domain: d, warehouse: w, catalog: c, user: analyzer:hunt, credential_file: {secret}}}\n"
     assert cli.main(_files(tmp_path, config=config)) == 2
     assert "credential_file" in capsys.readouterr().err
 
@@ -385,9 +394,9 @@ def test_a_bad_card_is_refused_before_any_sign_in(tmp_path, capsys):
     [
         "lake: {}\n",
         "- a list\n",
-        "lake: {domain: d, warehouse: w, catalog: c, user: u, credential_file: f}\nhunt: {tables: {}}\n",
-        "lake: {domain: d, warehouse: w, catalog: c, user: u, credential_file: f}\nhunt: {max_rows: 0}\n",
-        "lake: {domain: d, warehouse: w, catalog: c, user: u, credential_file: f}\nhunt: {max_rows: 100001}\n",
+        "lake: {domain: d, warehouse: w, catalog: c, user: analyzer:hunt, credential_file: f}\nhunt: {tables: {}}\n",
+        "lake: {domain: d, warehouse: w, catalog: c, user: analyzer:hunt, credential_file: f}\nhunt: {max_rows: 0}\n",
+        "lake: {domain: d, warehouse: w, catalog: c, user: analyzer:hunt, credential_file: f}\nhunt: {max_rows: 100001}\n",
         "lake: x\n",
         "hunt: 5\n",
         "hunt: {ignore_domains: bad.invalid}\n",
@@ -617,3 +626,56 @@ def test_no_technique_seen_means_no_count_statement():
     got = hunt(lake)
     assert got["verdict"] == "negative-good-visibility" and got["technique_counts"] is None
     assert not any("n_before" in sql for sql, _ in lake.statements)
+
+
+def test_a_row_labelled_red_that_matches_is_found():
+    lake = full_lake()
+    lake.put("dns_activity", query_hostname=HOST, tlp="red")
+    assert hunt(lake)["verdict"] == "positive-finding"
+
+
+@pytest.mark.parametrize("ceiling", ["clear", "green", "amber", "amber+strict"])
+def test_a_ceiling_that_would_hide_the_matching_row_gives_no_verdict(ceiling):
+    lake = full_lake()
+    lake.put("dns_activity", query_hostname=HOST, tlp="red")
+    with pytest.raises(CeilingError, match="needs red"):
+        hunt(lake, readers=[{**READERS[0], "ceiling": ceiling}])
+    assert lake.statements == []
+
+
+@pytest.mark.parametrize(
+    "readers",
+    [
+        [],
+        [{**READERS[0], "reader": "analyzer:other"}],
+        READERS * 2,
+        [{"reader": run.READER, "ceiling": "red"}],
+        [{**READERS[0], "ceiling": "RED"}],
+    ],
+)
+def test_without_a_whole_declaration_nothing_is_read(readers):
+    lake = full_lake()
+    with pytest.raises(CeilingError):
+        hunt(lake, readers=readers)
+    assert lake.statements == []
+
+
+def _declared(ceiling="red", user=run.READER, readers=None):
+    live = f"lake: {{domain: d, warehouse: w, catalog: c, user: '{user}', credential_file: f}}\n"
+    entry = [{**READERS[0], "ceiling": ceiling}] if readers is None else readers
+    return live + f"tlp_readers: {json.dumps(entry)}\n"
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        _declared("amber"),
+        _declared(user="analyzer:other"),
+        _declared(readers=[]),
+        _declared(readers="all"),
+    ],
+)
+def test_the_config_without_the_red_declaration_of_its_account_exits_2(tmp_path, capsys, config):
+    args = _files(tmp_path, config=config)
+    assert cli.main(args, open_lake=lambda *a: pytest.fail("signed in")) == 2
+    assert capsys.readouterr().out == ""
