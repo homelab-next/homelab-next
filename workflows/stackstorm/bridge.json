@@ -62,9 +62,11 @@
       "durable": "st2-ops-alert-firing",
       "rules": [
         "homelabnext.on_alert_diagnose",
-        "homelabnext.on_crash_loop_triage"
+        "homelabnext.on_crash_loop_triage",
+        "homelabnext.on_security_alert_diagnose"
       ],
       "sources": [
+        "svc:alert-intake",
         "svc:metrics"
       ],
       "subject": "homelabnext.ops.alert.firing"

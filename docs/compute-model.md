@@ -10,7 +10,7 @@ render everything else from those files: infrastructure-as-code, hypervisor comm
 seeds, an Ansible inventory, registry hosts and backup jobs. Nothing here needs hardware: the
 whole chain is tested with golden files from a synthetic fleet.
 
-* Contract: `schemas/platform/guest.schema.json` (version 1.11, additive over 1.0 to 1.10; frozen copies in `schemas/_frozen/`).
+* Contract: `schemas/platform/guest.schema.json` (version 1.12, additive over 1.0 to 1.11; frozen copies in `schemas/_frozen/`).
 * Baseline set: `schemas/platform/baseline_set.schema.json` (version 1.2; `_baselines.yml` beside the guest files; [Baselines and defense layers](#baselines-and-defense-layers), ADR-0016).
 * Code: `homelabnext/compute/`. CLI: `hnx guests`.
 * Example fleet and goldens: `tests/compute/fleet/`, `tests/compute/golden/`.
@@ -61,6 +61,14 @@ Rules worth knowing:
   them. The generated Topology and Dataflow maps do ([status hub](status.md#generated-maps-topology-dataflow-architecture-roadmap)):
   a planned guest's card is badged and its flows drawn dashed, a retired guest's flows are not
   drawn, and `description` is the card's "What it does".
+
+A disk may say `backup: false` (1.12) to stay out of the hypervisor's backup of its VM, for
+example a second disk that holds samples:
+`{name: samples, size_gb: 200, pool: bulk, backup: false}`. The default is true. The Proxmox VE
+target writes `backup = false` on that disk; the libvirt script has no backup job and ignores it.
+The disk's content is then in no vzdump, so a restore does not bring it back. Validation refuses it
+on the first disk, and on anything but a VM with `provisioning: terraform` (nothing would render
+it).
 
 ## Validation
 

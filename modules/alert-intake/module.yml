@@ -78,6 +78,11 @@ config:
     description: the notification endpoint's publisher token (alert_intake_notify_login_ref)
     default: secret:alert-intake/notify-token
     overlay: optional
+  event_intake_token:
+    type: secret
+    description: this service's token at the events intake, read only when alert_intake_event_intake_url is set (alert_intake_event_intake_auth_ref)
+    default: secret:alert-intake/event-intake-token
+    overlay: optional
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "no pinned artefact: a validated re-converge that first checks the live state is this module's form"}

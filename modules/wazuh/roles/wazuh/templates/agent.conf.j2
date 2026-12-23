@@ -1,9 +1,12 @@
 {# SPDX-License-Identifier: Apache-2.0 #}
-{# The shared agent.conf of the agent group `default` (tasks/agent_conf.yml). With no channel: the product's own empty form. #}
+{# The shared agent.conf of the agent group `default` (tasks/agent_conf.yml). With both lists empty: the product's own empty form. #}
 {# A changed file goes to EVERY agent of the group, Linux ones too (one merged.mg per group), and each restarts
-   itself once; only the Windows agents read the channels (os="Windows"). #}
-{% if wazuh_windows_event_channels | length > 0 %}
-{{ wazuh_agent_conf_marker }}: wazuh_windows_event_channels; edits here are overwritten. -->
+   itself once; only the Windows agents read the channels and folders (os="Windows"). #}
+{# the first line names the lists in use; the module knows its file by the marker it starts with #}
+{% set used = (['wazuh_windows_event_channels'] if wazuh_windows_event_channels | length > 0 else [])
+              + (['wazuh_windows_watched_folders'] if wazuh_windows_watched_folders | length > 0 else []) %}
+{% if used %}
+{{ wazuh_agent_conf_marker }}: {{ used | join(', ') }}; edits here are overwritten. -->
 <agent_config os="Windows">
 {% for channel in wazuh_windows_event_channels %}
   <localfile>
@@ -11,6 +14,13 @@
     <log_format>eventchannel</log_format>
   </localfile>
 {% endfor %}
+{% if wazuh_windows_watched_folders | length > 0 %}
+  <syscheck>
+{% for folder in wazuh_windows_watched_folders %}
+    <directories check_all="yes" realtime="yes">{{ folder }}</directories>
+{% endfor %}
+  </syscheck>
+{% endif %}
 </agent_config>
 {% else %}
 <agent_config>

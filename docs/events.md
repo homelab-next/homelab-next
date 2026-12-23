@@ -157,6 +157,10 @@ firing episode and names only the alert (`alert_ref`, name, instance, severity l
 the schema is closed and never carries alert text, because the event starts an agent
 (`schemas/events/ops.alert.firing.schema.json`; the rule: [stackstorm.md](stackstorm.md), D01).
 
+The SIEM's alert webhook (`modules/alert-intake`, "An event for a triage agent") publishes the same type
+for a new security alert, with a publisher entry and a token of its own:
+`types: [homelabnext.ops.alert.firing]`, `sources: [svc:alert-intake]` (the rule: [stackstorm.md](stackstorm.md), D03).
+
 ## Testing
 
 `FakeForwarder` records what it accepted and can fail before storing (`fail_next`), store then lose

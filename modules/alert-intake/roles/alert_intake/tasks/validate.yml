@@ -24,6 +24,10 @@
       # the webhook's token is its own: never the case store's key or the page token
       - alert_intake_webhook_login_ref != alert_intake_cases_key_ref
       - alert_intake_webhook_login_ref != alert_intake_notify_login_ref
+      - alert_intake_event_intake_url == '' or alert_intake_event_intake_url is match(alert_intake_forms.event_url)
+      - alert_intake_event_intake_auth_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - alert_intake_event_intake_ca_ref == '' or alert_intake_event_intake_ca_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - alert_intake_event_intake_auth_ref not in [alert_intake_webhook_login_ref, alert_intake_cases_key_ref, alert_intake_notify_login_ref]
       - alert_intake_page_min in alert_intake_severities
       - alert_intake_promote_min == '' or alert_intake_promote_min in alert_intake_severities
       - alert_intake_canary_prefix is match('^det:[a-z][a-z0-9-]{0,60}\Z')
@@ -36,7 +40,8 @@
     fail_msg: >-
       alert-intake: an input is invalid (the instance id, the listen address (loopback or an edge link address, never a plain LAN address), the port (1024 or
       above), the SIEM's source (svc:<name>), the adapter (module:factory) and its source file (its basename names the module),
-      the case store's https URL, the notification URL and topic, the homelabnext directory, secret references (the webhook token must
+      the case store's https URL, the notification URL and topic, the events intake URL (empty, https, or http to loopback; its
+      token reference differs from the other three), the homelabnext directory, secret references (the webhook token must
       differ from the other two), the paging and promotion severities, the canary prefix and absolute paths of
       at least two components are all checked)
   tags: [readiness, health, backup, export, restore, upgrade]

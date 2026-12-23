@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# guest 1.12: a VM whose second disk is left out of the hypervisor's backup
+id: guest:sample-vm
+kind: vm
+provisioning: terraform
+placement: {node: hv-a, vmid: 253}
+resources:
+  cpu: {cores: 2}
+  memory: {size_mb: 2048}
+  disks:
+    - {name: rootfs, size_gb: 16, pool: fast}
+    - {name: samples, size_gb: 100, pool: bulk, backup: false}
+image: {logical: debian-12-cloud, kind: template-clone, os_type: linux-6}
+
+network: {zone: mgmt, ip: 192.0.2.42}
+capability: cap:inference
+owners: {primary: ml-team}
+backup: {policy: daily}

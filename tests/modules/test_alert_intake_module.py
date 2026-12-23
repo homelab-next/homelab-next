@@ -5,10 +5,12 @@ repository's, and its role passes the role lint."""
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
 
+import jinja2
 import pytest
 import yaml
 
@@ -126,3 +128,64 @@ def test_the_readiness_hook_looks_for_systemd_as_a_directory():
     )
     check = steps[look + 1]["ansible.builtin.assert"]["that"]
     assert "stat.isdir" in check and "stat.isreg" not in check
+
+
+def _render_env(**over) -> str:
+    env = jinja2.Environment(trim_blocks=True, undefined=jinja2.StrictUndefined)
+    env.filters["bool"] = bool
+    values = yaml.safe_load((ROLE / "defaults" / "main.yml").read_text())
+    for name, raw in yaml.safe_load((ROLE / "vars" / "main.yml").read_text()).items():
+        values[name] = raw
+    for name in ("listen_address", "allowed_source", "cases_adapter", "notify_url", "notify_topic"):
+        values[f"alert_intake_{name}"] = "x"
+    values.update(
+        alert_intake_logical_id="alert-intake",
+        alert_intake_cases_config_file="/c",
+        alert_intake_adapter_dir="/a",
+        alert_intake_shared_dir="/s",
+        alert_intake_state_file="/t",
+        alert_intake_notify_ca_file="/n",
+        alert_intake_event_intake_ca_file="/e",
+        alert_intake_marker="m",
+        **over,
+    )
+    return env.from_string((ROLE / "templates" / "alert-intake.env.j2").read_text()).render(values)
+
+
+@pytest.mark.static
+def test_alert_events_are_off_by_default_and_need_nothing_new():
+    d = yaml.safe_load((ROLE / "defaults" / "main.yml").read_text())
+    assert d["alert_intake_event_intake_url"] == ""
+    assert d["alert_intake_event_intake_ca_ref"] == ""
+    assert "ALERT_INTAKE_EVENT" not in _render_env()
+
+
+@pytest.mark.static
+def test_the_environment_names_the_event_intake_and_its_ca_when_set():
+    url = "https://intake.example.com/v1/events"
+    text = _render_env(alert_intake_event_intake_url=url)
+    assert f"ALERT_INTAKE_EVENT_URL={url}\n" in text and "EVENT_CA_FILE" not in text
+    text = _render_env(
+        alert_intake_event_intake_url=url, alert_intake_event_intake_ca_ref="secret:x/ca"
+    )
+    assert "ALERT_INTAKE_EVENT_CA_FILE=/e\n" in text
+    assert "TOKEN=" not in text
+
+
+@pytest.mark.parametrize(
+    "url,ok",
+    [
+        ("", True),
+        ("https://intake.example.com/v1/events", True),
+        ("http://localhost/v1/events", True),
+        ("http://[::1]/v1/events", True),
+        ("http://intake.example.com/v1/events", False),
+        ("http://localhost.example.com/v1/events", False),
+        ("https://user:pw@intake.example.com/v1/events", False),
+        ("https://intake.example.com/v1/events?x=1", False),
+    ],
+)
+def test_the_role_takes_https_or_loopback_http_for_the_event_intake(url, ok):
+    text = (ROLE / "vars" / "main.yml").read_text()
+    pattern = yaml.safe_load(text)["alert_intake_forms"]["event_url"]
+    assert bool(url == "" or re.match(pattern, url)) is ok

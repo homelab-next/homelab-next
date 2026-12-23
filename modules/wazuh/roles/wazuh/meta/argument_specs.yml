@@ -180,6 +180,12 @@ argument_specs:
         description: 'Event channels every Windows agent of the group default sends in addition (the manager''s
           shared agent.conf); empty: none.'
         default: []
+      wazuh_windows_watched_folders:
+        type: list
+        elements: str
+        description: 'Absolute folder paths every Windows agent of the group default watches in real time in
+          addition (the manager''s shared agent.conf); empty: none.'
+        default: []
       wazuh_syslog_allowed_ips:
         type: list
         description: 'Sources the manager''s syslog input accepts, as it sees them (IPv4 addresses or
@@ -437,6 +443,12 @@ argument_specs:
         elements: str
         description: 'Event channels every Windows agent of the group default sends in addition (the manager''s
           shared agent.conf); empty: none.'
+        default: []
+      wazuh_windows_watched_folders:
+        type: list
+        elements: str
+        description: 'Absolute folder paths every Windows agent of the group default watches in real time in
+          addition (the manager''s shared agent.conf); empty: none.'
         default: []
       wazuh_syslog_allowed_ips:
         type: list
@@ -696,6 +708,12 @@ argument_specs:
         description: 'Event channels every Windows agent of the group default sends in addition (the manager''s
           shared agent.conf); empty: none.'
         default: []
+      wazuh_windows_watched_folders:
+        type: list
+        elements: str
+        description: 'Absolute folder paths every Windows agent of the group default watches in real time in
+          addition (the manager''s shared agent.conf); empty: none.'
+        default: []
       wazuh_syslog_allowed_ips:
         type: list
         description: 'Sources the manager''s syslog input accepts, as it sees them (IPv4 addresses or
@@ -952,6 +970,12 @@ argument_specs:
         elements: str
         description: 'Event channels every Windows agent of the group default sends in addition (the manager''s
           shared agent.conf); empty: none.'
+        default: []
+      wazuh_windows_watched_folders:
+        type: list
+        elements: str
+        description: 'Absolute folder paths every Windows agent of the group default watches in real time in
+          addition (the manager''s shared agent.conf); empty: none.'
         default: []
       wazuh_syslog_allowed_ips:
         type: list
@@ -1210,6 +1234,12 @@ argument_specs:
         description: 'Event channels every Windows agent of the group default sends in addition (the manager''s
           shared agent.conf); empty: none.'
         default: []
+      wazuh_windows_watched_folders:
+        type: list
+        elements: str
+        description: 'Absolute folder paths every Windows agent of the group default watches in real time in
+          addition (the manager''s shared agent.conf); empty: none.'
+        default: []
       wazuh_syslog_allowed_ips:
         type: list
         description: 'Sources the manager''s syslog input accepts, as it sees them (IPv4 addresses or
@@ -1466,6 +1496,12 @@ argument_specs:
         elements: str
         description: 'Event channels every Windows agent of the group default sends in addition (the manager''s
           shared agent.conf); empty: none.'
+        default: []
+      wazuh_windows_watched_folders:
+        type: list
+        elements: str
+        description: 'Absolute folder paths every Windows agent of the group default watches in real time in
+          addition (the manager''s shared agent.conf); empty: none.'
         default: []
       wazuh_syslog_allowed_ips:
         type: list
@@ -1727,6 +1763,12 @@ argument_specs:
         elements: str
         description: 'Event channels every Windows agent of the group default sends in addition (the manager''s
           shared agent.conf); empty: none.'
+        default: []
+      wazuh_windows_watched_folders:
+        type: list
+        elements: str
+        description: 'Absolute folder paths every Windows agent of the group default watches in real time in
+          addition (the manager''s shared agent.conf); empty: none.'
         default: []
       wazuh_syslog_allowed_ips:
         type: list

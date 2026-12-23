@@ -255,8 +255,10 @@ def _vm(fleet: Fleet, g: Guest) -> str:
             f"    size         = {d['size_gb']}",
             f"    file_format  = {hq(d.get('format', 'raw'))}",
             f"    discard      = {hq('on' if d.get('discard', True) else 'ignore')}",
-            "  }",
         ]
+        if not d.get("backup", True):  # the provider's default is true: said only to leave it out
+            L.append("    backup       = false")
+        L.append("  }")
     L += ["", "  network_device {", f"    bridge = {bridge}"]
     if vlan:
         L.append(f"    vlan_id  = {vlan}")

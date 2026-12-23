@@ -321,7 +321,9 @@ EMPTY_AGENT_CONF = (
 )
 
 
-def _agent_conf(tmp_path: Path, channels: list[str], verify_fails: bool = False):
+def _agent_conf(
+    tmp_path: Path, channels: list[str], verify_fails: bool = False, folders: tuple[str, ...] = ()
+):
     """tasks/agent_conf.yml run for real against a data root under tmp_path, with a stand-in docker."""
     from tests.roles.rolerun import logging_fake, run_role
 
@@ -338,6 +340,7 @@ def _agent_conf(tmp_path: Path, channels: list[str], verify_fails: bool = False)
             P + "data_root": str(tmp_path / "data"),
             P + "dir": str(tmp_path / "compose"),
             P + "windows_event_channels": channels,
+            P + "windows_watched_folders": list(folders),
             P + "manager_service_uid": os.getuid(),
             P + "manager_gid": os.getgid(),
         },
@@ -463,7 +466,9 @@ def test_a_symlink_in_place_of_the_shared_file_is_refused(tmp_path):
     assert conf.is_symlink() and target.read_text() == EMPTY_AGENT_CONF and calls(tmp_path) == []
 
 
-CHANNEL_STEP = "Give the Windows agents of the group default their extra event channels"
+CHANNEL_STEP = (
+    "Give the Windows agents of the group default their extra channels and watched folders"
+)
 
 
 def test_the_event_channels_come_last_and_a_restore_loads_the_index_first():
@@ -523,6 +528,142 @@ def test_validation_takes_channel_names_and_nothing_that_breaks_the_xml(tmp_path
         env={"ANSIBLE_ROLES_PATH": str(MODULE / "roles")},
     )
     assert [failed for failed, _ in results] == [False] * len(good) + [True] * len(bad), results
+
+
+ARCHIVE = r"D:\Shared\Archive"
+FOLDERS = (ARCHIVE, r"D:\Example Data (2)\old.files")
+# agent.conf as the version before the watched folders wrote it for [DEFENDER], byte for byte
+CHANNELS_ONLY_AGENT_CONF = (
+    f"<!-- Managed by homelabnext (role {ROLE}): {P}windows_event_channels; edits here are overwritten. -->\n"
+    '<agent_config os="Windows">\n'
+    "  <localfile>\n"
+    f"    <location>{DEFENDER}</location>\n"
+    "    <log_format>eventchannel</log_format>\n"
+    "  </localfile>\n"
+    "</agent_config>\n"
+)
+
+
+def _watched(doc: ET.Element) -> list[tuple[dict[str, str], str | None]]:
+    return [(d.attrib, d.text) for d in doc.findall("syscheck/directories")]
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_the_watched_folders_alone_are_written_once_and_taken_back(tmp_path):
+    from tests.roles.rolerun import calls
+
+    conf = _shared_conf(tmp_path, EMPTY_AGENT_CONF)
+    out = _agent_conf(tmp_path, [], folders=FOLDERS)
+    assert out.returncode == 0, out.stdout + out.stderr
+    doc = ET.fromstring(conf.read_text())
+    assert doc.tag == "agent_config" and doc.attrib == {"os": "Windows"}
+    assert [e.tag for e in doc] == ["syscheck"]
+    assert _watched(doc) == [({"check_all": "yes", "realtime": "yes"}, f) for f in FOLDERS]
+    first = conf.read_text().splitlines()[0]
+    assert first.startswith(f"<!-- Managed by homelabnext (role {ROLE})")
+    assert P + "windows_watched_folders" in first and "event_channels" not in first
+    assert len(calls(tmp_path)) == 1 and "verify-agent-conf -f" in calls(tmp_path)[0]
+
+    again = _agent_conf(tmp_path, [], folders=FOLDERS)
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout + again.stderr
+    assert len(calls(tmp_path)) == 1
+
+    back = _agent_conf(tmp_path, [])
+    assert back.returncode == 0, back.stdout + back.stderr
+    assert conf.read_text() == EMPTY_AGENT_CONF
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_channels_and_watched_folders_share_the_one_windows_block(tmp_path):
+    conf = _shared_conf(tmp_path, EMPTY_AGENT_CONF)
+    out = _agent_conf(tmp_path, [DEFENDER], folders=(ARCHIVE,))
+    assert out.returncode == 0, out.stdout + out.stderr
+    text = conf.read_text()
+    doc = ET.fromstring(text)
+    assert doc.attrib == {"os": "Windows"} and text.count("<agent_config") == 1
+    assert [e.tag for e in doc] == ["localfile", "syscheck"]
+    assert doc.findtext("localfile/location") == DEFENDER
+    assert [d.text for d in doc.findall("syscheck/directories")] == [ARCHIVE]
+    first = text.splitlines()[0]
+    assert P + "windows_event_channels" in first and P + "windows_watched_folders" in first
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_the_file_of_the_version_before_is_still_the_modules_own(tmp_path):
+    from tests.roles.rolerun import calls
+
+    conf = _shared_conf(tmp_path, CHANNELS_ONLY_AGENT_CONF)
+    conf.chmod(0o660)  # as the role installed it
+    # channels alone: the same bytes as before, so nothing is tested or written again
+    out = _agent_conf(tmp_path, [DEFENDER])
+    assert out.returncode == 0 and "changed=0" in out.stdout, out.stdout + out.stderr
+    assert conf.read_text() == CHANNELS_ONLY_AGENT_CONF and calls(tmp_path) == []
+
+    out = _agent_conf(tmp_path, [], folders=(ARCHIVE,))  # recognised, so not refused
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "<localfile>" not in conf.read_text() and ARCHIVE in conf.read_text()
+
+    conf.write_text(CHANNELS_ONLY_AGENT_CONF)
+    out = _agent_conf(tmp_path, [])
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert conf.read_text() == EMPTY_AGENT_CONF
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_a_hand_written_shared_file_is_refused_for_watched_folders_too(tmp_path):
+    from tests.roles.rolerun import calls
+
+    hand = '<agent_config>\n  <labels><label key="site">example</label></labels>\n</agent_config>\n'
+    conf = _shared_conf(tmp_path, hand)
+    out = _agent_conf(tmp_path, [], folders=(ARCHIVE,))
+    assert out.returncode != 0 and "was not written by this module" in out.stdout
+    assert P + "windows_watched_folders" in out.stdout
+    assert conf.read_text() == hand and calls(tmp_path) == []
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_validation_takes_folder_paths_and_nothing_the_agent_would_read_otherwise(tmp_path):
+    from tests.roles.rolerun import run_cases
+
+    long = "C:\\" + "a" * 197
+    good = [
+        [],
+        list(FOLDERS),
+        [long],
+        [rf"C:\Example\{i}" for i in range(16)],
+        [r"e:\.hidden\a-b_c [1]"],
+    ]
+    refused = [
+        "C:\\", "C:", r"Example\Archive", r"\Example\Archive", r"\\server\share",
+        r"C:\Example\*", r"C:\Example\a?", r"C:\%TEMP%", r"%SystemDrive%\Example",
+        r"C:\Example\..\Other", r"C:\Example\..", r"C:\Example\.", "C:/Example",
+        r"C:\Example/Other", 'C:\\Exa"mple', "C:\\Exa'mple", r"C:\a<b", r"C:\a>b",
+        r"C:\a&b", "C:\\a\nb", "C:\\a\tb", "C:\\a\x01b", "C:\\a\x7fb", "C:\\Example\n",
+        "C:\\Example\\", r"C:\Example\\Other", r"C:\one,C:\two", r"C:\a|b", r"C:\a:stream",
+        r"C:\Example ", r"C:\ Example", r"C:\Example.", "", long + "a", 7,
+    ]  # fmt: skip
+    bad = [[v] for v in refused] + [
+        [ARCHIVE, ARCHIVE.upper()],
+        [rf"C:\Example\{i}" for i in range(17)],
+        ARCHIVE,
+    ]
+    results = run_cases(
+        tmp_path,
+        ROLE,
+        "validate",
+        {P + "logical_id": "siem", "ansible_host": GUEST},
+        [{P + "windows_watched_folders": v} for v in good + bad],
+        env={"ANSIBLE_ROLES_PATH": str(MODULE / "roles")},
+    )
+    wrong = [
+        v for v, (failed, _), want in zip(good + bad, results, [False] * len(good) + [True] * len(bad), strict=True)
+        if failed is not want
+    ]  # fmt: skip
+    assert wrong == []
+
+
+def test_the_watched_folders_default_to_none():
+    assert defaults()[P + "windows_watched_folders"] == []
 
 
 def test_enrolment_needs_the_password_and_the_stack_has_no_demo_accounts():

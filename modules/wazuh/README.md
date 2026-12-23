@@ -84,7 +84,26 @@ not list a channel the agents read already). The role writes them into the manag
 after its `verify-agent-conf` accepts the file, without a restart of the manager. A changed shared file goes to
 EVERY agent of the group, Linux ones too (one `merged.mg` per group), and each of them restarts itself once;
 only the Windows agents read the channels. A shared file written by hand (anything beyond the product's empty
-form, a comment of your own included) is left alone while the list is empty and refused otherwise.
+form, a comment of your own included) is left alone while this list and the next one are empty and refused
+otherwise.
+
+### Windows watched folders
+
+**This setting too reaches EVERY Windows agent of the group `default`, not one machine.**
+`wazuh_windows_watched_folders` (default none) lists absolute folder paths, for example
+`['D:\Shared\Archive']`, that each of them watches in real time. The use: put a few decoy files
+there that nobody ever opens. A change to one is a sign that a program encrypts or deletes files, and the agent
+reports it at once instead of at the next scan. The rule that reads it is the site's own.
+
+- The role writes the folders into the same `shared/default/agent.conf`, under the same rules as the channels. A
+  changed file goes to every agent of the group, and each of them restarts itself once.
+- The agent adds these folders to the ones of its own configuration.
+- The manager's `verify-agent-conf` finds broken XML but not a wrong word in this part (measured on 4.14.11), so after
+  the first rollout look on one agent whether it reports a change in the folder.
+- Real-time watching reports the names of changed files in the folder, so name a folder that holds nothing private.
+- At most 16 folders, each written like the example (drive letter, then folder names), 200 characters at most,
+  printable ASCII. Refused: a bare drive, `*`, `?`, `%VARIABLE%`, `..`, `/`, quotes, `<`, `>`, `&`, a comma, a
+  trailing backslash and the same folder twice.
 
 ### The alert webhook
 

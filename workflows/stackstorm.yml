@@ -44,6 +44,13 @@ rules:
     id: D02
     mode: shadow
     coalesce: {key: $event.data.instance, window_s: 600}
+  # D03: a new security alert in the case store queues one security-triage job (the agent reads the
+  # alerts itself, so the pack sends no task); one job per ten minutes however many arrive at once.
+  # The event comes from the SIEM's alert webhook (modules/alert-intake, docs/stackstorm.md)
+  - pack: security-alert-diagnose
+    id: D03
+    mode: shadow
+    coalesce: {key: $event.source, window_s: 600}
   # N02: an accepted agent run whose verdict is page pages the operator; N04: a rejected run of an
   # enforce-mode contract does (docs/stackstorm.md "Acceptance packs"); a burst of one agent's
   # pages is one page
