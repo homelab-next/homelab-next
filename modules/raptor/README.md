@@ -76,13 +76,27 @@ module. The module declares what it needs (below); it does not open it.
 A download that does not match its sum stops the install. The health hook runs each installed tool
 as the service user and requires the pinned version.
 
-**The wrapper runs none of gosec, Bandit, CodeQL or Snyk** (this release of RAPTOR calls CodeQL only
-with `--codeql`, which the wrapper does not pass, and never calls the other three). They are there for
-a person to run by hand, for example
+**After a repository scan the wrapper also runs Bandit and gosec** over the same checkout (this
+release of RAPTOR calls neither, and calls CodeQL only with `--codeql`, which the wrapper does not
+pass; CodeQL and Snyk are never started). Each has its own limit of 30 minutes, writes SARIF beside
+the combined report (`bandit.sarif`, converted from Bandit's JSON, and `gosec.sarif`) and has an entry
+under `tools` in `summary.json`: `state` (`ran`, `not run`, `crashed`, `timed out`), `reason`, and
+for a run `findings` by severity. `bandit.sarif` holds MEDIUM and HIGH only; the number of LOW
+findings is in the summary. Findings never fail a run, and neither does a tool that broke: read
+`tools`. Both ignore `nosec` comments, as upstream's Semgrep pass ignores `nosem`.
+
+Neither tool takes its settings from the assessed code (its `.bandit` files are not read). Where a
+tool read fewer files than the checkout holds (cgo files, files a build tag leaves out, an unreadable
+directory), `reason` says how many; there are no `findings` for a tool that read nothing.
+
+gosec reads each `go.mod` of the checkout with the guest's own Go toolchain and downloads nothing
+(`GOTOOLCHAIN=local`, `GOPROXY=off`). A module that needs a newer Go than the guest's (Debian's), or
+dependencies that are not vendored, is **not analysed**: `reason` names it and why, and `ran` with a
+`reason` means only part of the Go code was read.
+
+A person can also run the tools by hand, for example
 `sudo -H -u hnx-raptor /var/lib/hnx-modules/raptor/bin/gosec ./...`. **A hand run is not held to the
-allowlist**: whoever runs it chooses the target. On an isolated guest gosec needs the Go modules of
-the code vendored (`GOFLAGS=-mod=vendor`, `GOTOOLCHAIN=local`); check that it reports files scanned,
-since a package it cannot load is not a clean result.
+allowlist**: whoever runs it chooses the target.
 
 ### CodeQL and Snyk are off by default
 
@@ -178,10 +192,18 @@ through `RAPTOR_OUT_DIR`), `run.log` and **`summary.json`**, and appends the sam
 ```json
 {"schema": "hnx-raptor-run/1", "run_id": "20261212T101500Z-ab12cd34", "target": "repo:/srv/example/code",
  "mode": "scan", "started_utc": "2026-12-12T10:15:00Z", "ended_utc": "2026-12-12T10:21:09Z",
- "outcome": "succeeded", "exit_code": 0, "report_path": "<data root>/results/<run id>/report", "detail": ""}
+ "outcome": "succeeded", "exit_code": 0, "report_path": "<data root>/results/<run id>/report", "detail": "",
+ "semgrep_failed_packs": {"count": 0, "names": []}, "dropped_registry_packs": {"count": 0, "names": []},
+ "tools": {"semgrep": {"state": "ran", "reason": "", "findings": {"high": 4, "medium": 9, "low": 0}},
+           "bandit": {"state": "ran", "reason": "", "findings": {"high": 0, "medium": 2, "low": 9}},
+           "gosec": {"state": "not run", "reason": "no go.mod in the repository"}}}
 ```
 
-`mode` is `scan` (a repository) or `web` (a host); `outcome` is `succeeded`, `failed` or `timed-out`, and the wrapper exits 0, 1 and 1 accordingly. Reports
+`mode` is `scan` (a repository) or `web` (a host); `outcome` is `succeeded`, `failed`, `timed-out` or `incomplete`, and the wrapper exits 0, 1, 1 and 1 accordingly.
+A repository run is `incomplete` when upstream's scan ended well but a rule pack failed or was dropped (upstream still exits 0
+then), or when `scan_metrics.json` does not say: `semgrep_failed_packs` and `dropped_registry_packs` (count and names) are in the
+summary. Count Semgrep findings as `tools.semgrep` in the summary does, from `combined.sarif`: upstream's `scan_metrics.json`
+adds up every pack's rows before deduplication and reads no level from the rule, so its totals are higher and its `error` count lower. Reports
 are for human review.
 
 ## The secret

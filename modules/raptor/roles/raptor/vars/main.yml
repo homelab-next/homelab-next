@@ -20,6 +20,9 @@ raptor_config_file: "{{ raptor_config_dir }}/config.json"
 # version of Bandit is what files/bandit-requirements.txt locks. Downloads are x86_64, install time only.
 raptor_bandit_version: "1.8.6"
 raptor_bandit_venv: "{{ raptor_data_root }}/bandit"
+# the wrapper runs Bandit and gosec after a repository scan, each under its own limit
+raptor_bandit_timeout_s: 1800
+raptor_gosec_timeout_s: 1800
 raptor_bin: "{{ raptor_data_root }}/bin"
 raptor_codeql_dir: "{{ raptor_data_root }}/codeql"
 raptor_download_dir: "{{ raptor_data_root }}/download"

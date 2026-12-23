@@ -1597,7 +1597,7 @@
     {
       "exit": {
         "0": "done (a run that ended succeeded, a target that is on the allowlist, an export written)",
-        "1": "the run ended failed or timed-out, or the probe could not start the framework",
+        "1": "the run ended failed, timed-out or incomplete (a rule pack failed or was dropped), or the probe could not start the framework",
         "2": "a refusal (a target not on the allowlist or not in a known form, an unusable config, a snapshot that fails its checks)",
         "3": "run by the wrong user"
       },
@@ -1608,7 +1608,7 @@
       "outputs": "results/<run id>/ (the report tree and summary.json), one line per run in results/index.jsonl, and export snapshots (files and listing.jsonl)",
       "owner": "operator",
       "path": "modules/raptor/roles/raptor/files/hnx_raptor.py",
-      "purpose": "Operator-started wrapper that runs the RAPTOR self-assessment framework only against targets on the site's allowlist, writes each run's report with a JSON summary record, and exports the results as an object tree.",
+      "purpose": "Operator-started wrapper that runs the RAPTOR self-assessment framework only against targets on the site's allowlist, runs Bandit and gosec over a repository target too, writes each run's report with a JSON summary record, and exports the results as an object tree.",
       "status": "active",
       "trigger": [
         "role:raptor"
