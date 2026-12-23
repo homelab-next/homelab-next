@@ -41,6 +41,7 @@ hardware that is not part of the first drop: document the interface and ship a f
 | `homelabnext/agent_watch/ modules/agent-watch/ docs/agent-watch.md tests/agent_watch/ tests/modules/test_agent_watch_module.py tests/roles/test_agent_watch_role.py` | agent-watch | `hnx agent-watch`; reads the broker's audit records, writes nothing of the broker's |
 | `homelabnext/risk/ modules/risk-score/ docs/risk.md tests/risk/ tests/modules/test_risk_score_module.py tests/roles/test_risk_score_role.py` | risk-score | `hnx risk`; ADR-0060 |
 | `homelabnext/retro/ tests/retro/ docs/retro.md modules/retro-hunt/ tests/modules/test_retro_hunt_module.py tests/roles/test_retro_hunt_role.py` | retro-hunt | `hnx retro sweep`, `run`, `self-test`, `check`, `status`; ADR-0063; PRJ-076 |
+| `homelabnext/hunt/ tests/hunt/ docs/hunt.md examples/hunt/` | intel hunts | `hnx hunt propose`, `run`; read-only; PRJ-088 H1 and H2 |
 
 Rules that apply to every task: Python >= 3.11, standard library first; an SPDX header on every
 source file; no network in tests; clocks and randomness injected; no real identifiers (see
@@ -174,7 +175,7 @@ imports its package lazily). Current names, in that order: `registry`, `new`, `g
 `golden`,
 `site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
 `recovery`, `scripts`, `events`, `status`, `publishing`, `graph`, `mcp`, `broker`, `codemode`, `modules`, `custom`,
-`ssh-ca`, `lake`, `brief`, `agent-watch`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `facts`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `retro`, `github-usage`, `drift`, `range`, `exercise`, `governance`.
+`ssh-ca`, `lake`, `brief`, `agent-watch`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `facts`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `hunt`, `retro`, `github-usage`, `drift`, `range`, `exercise`, `governance`.
 `parity` is a library only (the swap runner calls it; no sub-command).
 Exit codes everywhere: `0` ok, `1` a check failed, `2` misconfiguration or bad input, `>=100` the
 check itself could not measure.

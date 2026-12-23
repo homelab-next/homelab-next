@@ -1,0 +1,6 @@
+# a short example of the known technique ids `hnx hunt propose` checks against; give your engine's own
+engine: example
+engine_version: "0"
+attack_version: v15.1-example
+snapshot_date: "2026-10-15"
+technique_ids: [T1059, T1059.001, T1078, T1078.004, T1486]

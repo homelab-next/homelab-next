@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: Apache-2.0
+"""``hnx hunt propose --leads-file F --attack-snapshot F [--config F] [--days N] --json``
+``hnx hunt run --hypothesis FILE --config FILE --print [--now T]``
+
+``propose`` prints the hypothesis cards of the leads in F (a JSON list, or a mapping with
+``leads``) and how many leads made none, and why.  It reads no lake and stores nothing.
+
+``run`` hunts one card, read-only, and prints the result with its one verdict.  It files nothing
+and asks nobody: whoever runs it has decided to.  The config is one YAML or JSON file::
+
+    lake: {domain, warehouse, catalog, read_catalog, user, credential_file, ca_file}
+    hunt: {namespace, deadline_s, max_statements, max_rows, ignore_domains, ignore_networks}
+
+Exit 0: printed; 2: bad input or settings; 100: the lake could not be opened.  A hunt whose
+statements fail prints ``inconclusive`` and exits 0: that is its answer."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from homelabnext._cliargs import iso_when, load_doc
+from homelabnext.detections.attack import SnapshotError, load_snapshot
+from homelabnext.lake.blue_planner import PlannerError
+from homelabnext.lake.errors import LakeError
+
+from . import build, model
+from .run import DEFAULT_MAX_ROWS, DEFAULT_MAX_STATEMENTS, run_card
+
+__all__ = ["main"]
+
+MAX_ROWS = 100_000
+
+_HUNT_KEYS = frozenset(
+    {"namespace", "deadline_s", "max_statements", "max_rows", "ignore_domains", "ignore_networks"}
+)
+
+
+class _Usage(Exception):
+    pass
+
+
+def _open_lake(live: Mapping[str, Any], deadline_s: float) -> Any:
+    from homelabnext.retro.engine import open_engine
+
+    return open_engine(live, deadline_s=deadline_s)
+
+
+def _config(path: str, *, lake: bool) -> tuple[dict[str, Any], dict[str, Any]]:
+    doc = load_doc(path, _Usage)
+    if not isinstance(doc, dict):
+        raise _Usage("the config is a mapping")
+    live, hunt = doc.get("lake") or {}, doc.get("hunt") or {}
+    if not isinstance(live, dict) or not isinstance(hunt, dict):
+        raise _Usage("lake and hunt are mappings")
+    for key in ("ignore_domains", "ignore_networks"):
+        value = hunt.get(key) or []
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise _Usage(f"hunt.{key} is a list of texts")
+    if set(hunt) - _HUNT_KEYS:
+        raise _Usage(f"hunt: unknown key(s) {', '.join(sorted(map(str, set(hunt) - _HUNT_KEYS)))}")
+    for need in ("domain", "warehouse", "catalog", "user", "credential_file") if lake else ():
+        if not live.get(need):
+            raise _Usage(f"settings: lake.{need} is required")
+    return live, hunt
+
+
+def _positive(hunt: Mapping[str, Any], key: str, default: int) -> int:
+    value = hunt.get(key, default)
+    if type(value) is not int or value < 1:
+        raise _Usage(f"hunt.{key} is a positive whole number")
+    return value
+
+
+def _json(path: str) -> Any:
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise _Usage(f"{path}: {type(exc).__name__}") from None
+
+
+def _parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="hnx hunt", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("propose", help="print the hypothesis cards of some leads; stores nothing")
+    p.add_argument("--leads-file", required=True)
+    p.add_argument("--config", help="for hunt.ignore_domains and hunt.ignore_networks")
+    p.add_argument(
+        "--attack-snapshot", required=True, help="the known technique ids (detections.attack)"
+    )
+    p.add_argument("--days", type=int, default=model.DEFAULT_DAYS, help="the look-back")
+    p.add_argument("--json", action="store_true", required=True, help="print JSON")
+    p = sub.add_parser("run", help="hunt one card, read-only; print the result")
+    p.add_argument("--hypothesis", required=True, help="one card (JSON)")
+    p.add_argument("--config", required=True)
+    p.add_argument("--print", action="store_true", required=True, help="print, store nothing")
+    p.add_argument("--now", type=iso_when, help="the clock (ISO 8601 with offset)")
+    return ap
+
+
+def _propose(ns: argparse.Namespace) -> dict[str, Any]:
+    hunt = _config(ns.config, lake=False)[1] if ns.config else {}
+    doc = _json(ns.leads_file)
+    leads = doc.get("leads") if isinstance(doc, dict) else doc
+    if not isinstance(leads, list):
+        raise _Usage("the leads file is a list, or a mapping with a leads list")
+    if not 1 <= ns.days <= model.MAX_DAYS:
+        raise _Usage(f"--days is 1 to {model.MAX_DAYS}")
+    cards, without = build.build_cards(
+        leads,
+        load_snapshot(ns.attack_snapshot),
+        ignore_domains=hunt.get("ignore_domains") or (),
+        ignore_networks=hunt.get("ignore_networks") or (),
+        days=ns.days,
+    )
+    return {"cards": cards, "without_a_card": without}
+
+
+def _run(
+    ns: argparse.Namespace,
+    open_lake: Callable[[Mapping[str, Any], float], Any],
+    clock: Callable[[], datetime],
+) -> dict:
+    live, hunt = _config(ns.config, lake=True)
+    card = model.check_card(_json(ns.hypothesis))  # before any sign-in
+    max_rows = _positive(hunt, "max_rows", DEFAULT_MAX_ROWS)
+    if max_rows > MAX_ROWS:  # past this the engine's own cap would cut an answer without a word
+        raise _Usage(f"hunt.max_rows is at most {MAX_ROWS}")
+    lake = open_lake(live, float(_positive(hunt, "deadline_s", 120)))
+    return run_card(
+        card,
+        lake,
+        now=ns.now or clock(),
+        catalog=str(live.get("read_catalog") or live["catalog"]),
+        namespace=str(hunt.get("namespace") or "soc"),
+        max_statements=_positive(hunt, "max_statements", DEFAULT_MAX_STATEMENTS),
+        max_rows=max_rows,
+    )
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    open_lake: Callable[[Mapping[str, Any], float], Any] = _open_lake,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> int:
+    ns = _parser().parse_args(argv)
+    try:
+        out = _propose(ns) if ns.cmd == "propose" else _run(ns, open_lake, clock)
+    except LakeError as exc:
+        print(f"hnx hunt: could not measure: {exc}", file=sys.stderr)
+        return 100
+    except (
+        _Usage,
+        model.CardError,
+        SnapshotError,
+        PlannerError,
+        OSError,
+        ValueError,
+        yaml.YAMLError,
+    ) as exc:
+        print(f"hnx hunt: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(out, indent=2, sort_keys=True))
+    return 0

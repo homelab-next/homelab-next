@@ -445,6 +445,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "starts its own client (always exit 0, never refuses)",
         lambda a: importlib.import_module("homelabnext.prompt_egress_cli").main(a),
     ),
+    "hunt": (
+        "threat leads to hunts (docs/hunt.md): propose (hypothesis cards from a leads file; reads no lake, stores "
+        "nothing); run (hunt one card read-only and print its result; files nothing)",
+        lambda a: importlib.import_module("homelabnext.hunt.cli").main(a),
+    ),
     "retro": (
         "re-check old events for indicators that arrived later (docs/interfaces.md): sweep (read the "
         "lake read-only for a list of domains, addresses, SHA-256 hashes and URLs; prints, stores nothing); "

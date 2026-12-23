@@ -1,0 +1,14 @@
+# settings for `hnx hunt run`; every name is a placeholder
+lake:
+  domain: example.test
+  warehouse: analytics
+  catalog: lake
+  read_catalog: lake_ro
+  user: analyzer:hunt
+  credential_file: /etc/hnx/hunt/lake-credential
+hunt:
+  namespace: soc
+  deadline_s: 120
+  max_statements: 80
+  max_rows: 500
+  ignore_domains: [example.test]
