@@ -262,7 +262,7 @@ as would-act, like the resubmit. The page topic and its publish token are the br
 resolved by name for the handler; the pack carries none. A later step reads an earlier action's
 handler answer as `$steps.<id>.output.<path>` (the object its stdout parses to; in a pack
 fixture, the `outputs` key gives it). `notify.page` takes the optional params `agent`, `run_id`,
-`reason`, `new_run_id` and `refusal` for this.
+`reason`, `new_run_id`, `refusal` and `quiet` for this.
 
 **Bounds the renderer enforces:**
 
@@ -823,7 +823,10 @@ on stderr, exit 1. Anything else (400, 5xx, no answer) exits 1 too (`handler-fai
 way: the page topic's publish URL (`NOTIFY_PAGE_URL`) and a publish-only token (`NOTIFY_PAGE_TOKEN`)
 are resolved by the broker by name, the token goes through a 0600 header file in the run's `TMPDIR`
 and never into argv, and only https is spoken. The message is the validated params (`alert_id`,
-`rota`, `title`), the title `page <alert_id>`. A 2xx is success; 401 and 403 are the service
+`rota`, `title`), the title `page <alert_id>`. A page rings (priority 4, tag `rotating_light`);
+`quiet: true` sends it at priority 2 without the tag, and only that boolean does, never text inside
+another param. No rule uses `quiet` yet. **Install the broker's new handler and document before a pack that sends `quiet`**:
+an older handler document refuses the unknown param and the page is lost. A 2xx is success; 401 and 403 are the service
 refusing the token, and anything else (429 included: a page is never dropped quietly) is a failure,
 exit 1. The binding's actor holds a grant for it (`profile:workflow-agents`, tier `write`); the
 broker manifest a site serves must carry the same grant and the handler document before a watcher
