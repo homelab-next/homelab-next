@@ -65,9 +65,27 @@ class MetricsTarget:
             raise MetricsError("/api/v1/query: not an instant vector")
         return list(data.get("result", []))
 
+    def query_range(self, expr: str, start: float, end: float, step_s: int) -> list[dict[str, Any]]:
+        """The range vector of ``expr``: ``[{"metric": {...}, "values": [[ts, "v"], ...]}, ...]``."""
+        data = self._get(
+            "/api/v1/query_range", query=expr, start=str(start), end=str(end), step=f"{step_s}s"
+        )
+        if not isinstance(data, dict) or data.get("resultType") != "matrix":
+            raise MetricsError("/api/v1/query_range: not a range vector")
+        return list(data.get("result", []))
+
+    def started(self) -> str:
+        """When the service's process started (ISO 8601)."""
+        return str((self._get("/api/v1/status/runtimeinfo") or {}).get("startTime") or "")
+
     def alerts(self) -> list[dict[str, Any]]:
         """Every pending and firing alert."""
         return list((self._get("/api/v1/alerts") or {}).get("alerts", []))
+
+    def alert_rules(self) -> list[dict[str, Any]]:
+        """Every loaded alerting rule (``name``, ``health``, ``lastEvaluation``, ...)."""
+        groups = (self._get("/api/v1/rules") or {}).get("groups", [])
+        return [r for g in groups for r in g.get("rules", []) if r.get("type") == "alerting"]
 
     def rule_names(self) -> list[str]:
         """The names of every loaded rule, in group order."""
