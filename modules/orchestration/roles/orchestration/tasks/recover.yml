@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # A run with a migration pending failed (migrating.yml). Before the database is migrated: put the
 # configuration back (the link never moved) and start the controller if current names a release that can
-# open the database. After it: only the new release can, so start that. Nothing here may stop the rest, and
+# open the database. After it: start the new release, which is the one the database was migrated for. Nothing here may stop the rest, and
 # the final message says only what was looked at.
 - name: Keep the reason of the failure
   ansible.builtin.set_fact:
@@ -77,7 +77,7 @@
   failed_when: false
   when: orchestration_start | bool and orchestration_migrated | bool
 
-# unmigrated, the incoming release cannot start; migrated, no other can
+# unmigrated, the incoming release cannot start; migrated, it is the one that is started
 - name: Start the controller
   ansible.builtin.command:
     argv: ["{{ orchestration_systemctl_cli }}", start, "{{ orchestration_unit }}"]
@@ -114,7 +114,7 @@
       'migrated': 'the run failed after the database was migrated'}[orchestration_stage] }} ({{ orchestration_failure }}).
       {{ {'configure': 'No migration was run.', 'migrate': 'The database is unchanged by design (one transaction).',
       'verify': 'The backup is in ' ~ orchestration_export_dir ~ '.',
-      'migrated': 'Only the new release opens the database now; its backup is in ' ~ orchestration_export_dir ~ '.'}[orchestration_stage] }}
+      'migrated': 'The database is migrated, so the new release is kept; the backup from before is in ' ~ orchestration_export_dir ~ '.'}[orchestration_stage] }}
       {{ orchestration_config_note }}
       {% if orchestration_now_release == '' %}There is no current link: there is no release to go back to.
       {% elif orchestration_now_release == orchestration_release and not orchestration_migrated | bool %}The current link already names
