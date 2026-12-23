@@ -8,7 +8,8 @@
 # only when they differ, a membership only when it differs, a key only when it differs. The case
 # access is the one exception, re-applied on every run (the product has no "all cases, forever" without
 # it, and see README): quiet, and not counted as a change. Every write is announced first
-# as a change (a debug task); in check mode only the reads run (the lookups and a SELECT of the key)
+# as a change (a debug task); in check mode only the reads run (the lookups, a SELECT of the customers and
+# one of the key)
 # and nothing is written, so the run reports what it would change.
 - name: Ask for the product's groups
   ansible.builtin.include_tasks: probe.yml

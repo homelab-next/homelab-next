@@ -197,7 +197,11 @@ administration API with the administrator's key and then the database for the ke
 3. makes that group the account's **only** group (it is in no administrators' group, whatever it was in
    before);
 4. gives the group **read-only access (`0x2`) to every case**;
-5. sets the account's `user.api_key` to the secret's value with the same single `UPDATE` as the
+5. assigns it **every customer, read-only** (`0x2`, one statement in the database). The product shows an
+   account that is no administrator only its customers' alerts, and answers one without a customer an
+   empty list with status 200, which reads like "nothing is waiting". The product's own call for this is
+   not used, because it always stores full access. A customer added later is assigned by the next run;
+6. sets the account's `user.api_key` to the secret's value with the same single `UPDATE` as the
    administrator's (`psql` in the database's container, the statement on its standard input, `no_log`,
    changing the row only when it differs).
 
@@ -213,13 +217,15 @@ that exists now. Because that grant is a call and not a stored setting the role 
 re-applies it on every run** (quietly, not counted as a change); a case created in the window between two
 runs is covered by the auto-follow, and any case that somehow is not is covered at the next run.
 
-**Check mode** reads only (the lookups and a `SELECT` of the key's condition) and reports the group, the
-account, the membership and the key it would change; nothing is written.
+**Check mode** reads only (the lookups and a `SELECT` of the customers' and the key's condition) and
+reports the group, the account, the membership, the customers and the key it would change; nothing is
+written.
 
 **Health** asserts, per reader, that its key answers `/api/versions` with 200 and that a write made with
 it is **refused**: `POST /alerts/add` with an empty object, which the product refuses on the permission
 (403) before it reads the body, so nothing is ever created. Only 403 passes (a 400 would mean the account
-may write).
+may write). It also fails a reader that lacks a customer, or holds one at another level, and a reader that is
+told of fewer alerts than the administrator (whose key is asked first).
 
 Each reader's key is an extra secret of the site's choosing (`key_ref`): 32 to 128 of
 `A-Z a-z 0-9 . _ ~ -`, different from this module's nine and from every other reader's, granted to its

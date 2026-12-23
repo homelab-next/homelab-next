@@ -275,7 +275,8 @@ def _front(tmp_path, pki, **kw):
 
 def _docker(tmp_path: Path, health: str = "healthy") -> dict:
     """A fake docker: ``compose ps`` lists the five services in ``health``; ``exec ... psql`` logs its
-    standard input and answers one updated row the first time only; ``exec ... pg_dump -f F``
+    standard input and answers one updated row the first time only (for a reader's customers: 3 missing
+    until the statement that assigns them ran, then 0); ``exec ... pg_dump -f F``
     writes a dump at F's host path (the export mount) unless ``dump.empty`` exists, ``mv`` moves
     it, ``pg_restore`` needs the staged file; everything else succeeds.  Every call is logged. A
     fake curl logs its arguments and standard input, then runs the real one."""
@@ -301,9 +302,15 @@ elif "up" in a and os.path.exists({str(tmp_path / "app" / "secrets" / "app.env")
 elif "psql" in a and "-c" in a:
     sys.stdout.write("t\\n")
 elif "psql" in a:
-    open({str(tmp_path / "psql.stdin.log")!r}, "a").write(sys.stdin.read())
+    sql = sys.stdin.read()
+    open({str(tmp_path / "psql.stdin.log")!r}, "a").write(sql)
     marker = {str(tmp_path / "key.set")!r}
-    if not os.path.exists(marker):
+    if "user_client" in sql:
+        marker = {str(tmp_path / "customers.set")!r}
+        sys.stdout.write("0\\n" if os.path.exists(marker) else "3\\n")
+        if "INSERT INTO" in sql:
+            open(marker, "w").write("")
+    elif not os.path.exists(marker):
         open(marker, "w").write("")
         sys.stdout.write("1\\n")
 elif "pg_dump" in a:
@@ -861,6 +868,11 @@ def test_main_sets_up_a_key_only_reader_in_a_read_only_group_and_a_second_run_ch
         sql = (tmp_path / "psql.stdin.log").read_text()
         assert f"SET api_key = '{READER_KEY}'" in sql and f"WHERE \"user\" = '{READER}'" in sql
         assert "IS DISTINCT FROM" in sql
+        # every customer, read-only (0x2; 0x4 is full access), and not through the product's own call,
+        # which always stores full access
+        assert "SELECT reader.id, c.client_id, 2, true FROM reader CROSS JOIN client c" in sql
+        assert "SET access_level = 2, allow_alerts = true" in sql
+        assert not [p for p, _ in front.posts if "customers" in p]
         # its key answers, and its write is refused
         assert ("/api/versions", f"Bearer {READER_KEY}") in front.requests
         assert ("/alerts/add", "{}") in [(p, b) for p, b in front.posts if p == "/alerts/add"]
@@ -928,9 +940,11 @@ def test_readers_in_check_mode_report_the_changes_and_write_nothing(tmp_path, pk
         assert r.returncode == 0, r.stdout + r.stderr
         assert front.posts == [] and front.users == {} and list(front.groups) == [1]
         assert f"create the group {GROUP}" in r.stdout and f"create the reader {READER}" in r.stdout
-        # the key is only SELECTed in check mode: nothing is updated
+        # the customers and the key are only SELECTed in check mode: nothing is updated
         sql = (tmp_path / "psql.stdin.log").read_text()
-        assert sql.startswith("SELECT 1") and "UPDATE" not in sql
+        assert sql.startswith("SELECT count(*)") and "SELECT 1 FROM" in sql
+        assert "UPDATE" not in sql and "INSERT" not in sql
+        assert not (tmp_path / "customers.set").exists()
         assert READER_KEY in sql and READER_KEY not in r.stdout + r.stderr
 
 
@@ -948,6 +962,32 @@ def test_health_checks_each_reader_key_and_its_refused_write(tmp_path, pki):
         front.reader_keys.clear()  # the key is not the product's
         gone = run_role(tmp_path, ROLE, "health", v, env=env)
         assert gone.returncode != 0 and "answered status 401" in gone.stdout + gone.stderr
+
+
+def test_health_fails_a_reader_that_is_not_shown_every_alert(tmp_path, pki):
+    """The product answers an account with no customer an empty list and status 200: an agent then
+    reported that nothing was waiting while four alerts were."""
+    env = _env(pki, **READER_ENV, **_docker(tmp_path))
+    with _readers_front(tmp_path, pki) as front:
+        v = reader_vars(tmp_path, front)
+        assert run_role(tmp_path, ROLE, "main", v, env=env).returncode == 0
+
+        def health():
+            r = run_role(tmp_path, ROLE, "health", v, env=env)
+            return r.returncode == 0, r.stdout + r.stderr
+
+        front.reader_alerts = front.alerts + 1  # one arrived between the two calls
+        assert health()[0]
+        for seen in (0, front.alerts - 1):
+            front.reader_alerts = seen
+            ok, out = health()
+            assert not ok and f"is told of {seen} alerts" in out
+        # no alert in the product yet: the numbers agree, the missing customers still show
+        front.alerts = front.reader_alerts = 0
+        assert health()[0]
+        (tmp_path / "customers.set").unlink()
+        ok, out = health()
+        assert not ok and "lacks 3 customer(s)" in " ".join(out.split())
 
 
 @pytest.mark.parametrize(

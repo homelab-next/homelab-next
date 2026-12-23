@@ -103,6 +103,21 @@
       (status {{ dfir_iris_probe_code }})
   when: dfir_iris_reader_member_wrong | bool and not ansible_check_mode
 
+# The customers: the product shows an account that is no administrator only the alerts of the customers it
+# is assigned to, and answers an account with none an empty list, not an error. So a reader gets every
+# customer, read-only (dfir_iris_reader_access_level). Not through the product's own call for it
+# (/manage/users/<id>/customers/update): that one always stores full access, which the product then uses
+# for any case the readers' group has no row for. In check mode only the count of what is missing is read.
+- name: Give the reader every customer, read-only
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ dfir_iris_dir }}/docker-compose.yml", exec, -T, db,
+           psql, -U, "{{ dfir_iris_db_user }}", -d, "{{ dfir_iris_db_name }}", --no-psqlrc,
+           --tuples-only, --no-align, -v, ON_ERROR_STOP=1, --file, '-']
+    stdin: "{{ dfir_iris_reader_customers_check_sql if ansible_check_mode else dfir_iris_reader_customers_sql }}"
+  register: dfir_iris_reader_customers
+  changed_when: dfir_iris_reader_customers.stdout | trim != '0'
+  check_mode: false
+
 # the key: the same one UPDATE as the administrator's (reconcile.yml), the statement on psql's standard
 # input; in check mode a SELECT of the same condition answers "would change" and writes nothing
 - name: Set the reader's API key
