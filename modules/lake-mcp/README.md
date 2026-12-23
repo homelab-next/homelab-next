@@ -17,6 +17,7 @@ picks and lets a client start it over SSH stdio with a key that can run nothing 
 | `list_tables(schema?)` | the tables of the allowed schemas (`information_schema`), as `schema.table` |
 | `describe_table(table)` | one table's columns, types and nullability |
 | `query(sql, params?, max_rows?)` | ONE `SELECT` (or `WITH ... SELECT`) with `:name` parameters bound by the engine; at most `max_rows` rows (`truncated` says when there were more; the query is cancelled), a client deadline and the engine's own `query_max_execution_time` |
+| `explain(sql, params?)` | what that `SELECT` would read (tables, filters, estimated rows and bytes), without running it ([docs](../../docs/mcp-lake.md)) |
 
 Every tool is a read (`classes: [read]`, `readOnlyHint`). Nothing a tool call carries picks the
 account, the endpoint, the catalog or a credential.
@@ -56,7 +57,7 @@ port only, not to the query engine, and the key opens nothing but the server.
 ## The optional network form (streamable HTTP)
 
 An agent runner that is granted network MCP servers only (ADR-0051 decision 7) cannot start a
-server over SSH. `hnx lake mcp --config <settings> --http` serves the very same three tools over
+server over SSH. `hnx lake mcp --config <settings> --http` serves the very same four tools over
 streamable HTTP, the way `hnx metrics mcp` and `hnx clients mcp` do: standard library only (no
 `mcp` extra), `POST` on one path (default `/mcp`) with a JSON body of at most 64 KiB, a request
 carrying `Origin` (a browser) refused, no batch, no session. It is **off by default**.

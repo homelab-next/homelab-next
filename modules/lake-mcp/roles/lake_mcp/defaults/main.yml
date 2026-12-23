@@ -19,6 +19,11 @@ lake_mcp_ca_ref: ""
 # the limits (homelabnext.lake.mcp_tools: max_rows at most 5000, timeout_s at most 300)
 lake_mcp_max_rows: 500
 lake_mcp_timeout_s: 60
+# explain: whether it gives the engine's estimates of rows and bytes, and from how many rows a table is
+# large. Switch the sizes on only where this account sees every row (no row filter): an estimate counts
+# the rows a filter hides
+lake_mcp_explain_sizes: false
+lake_mcp_explain_large_rows: 1000000
 # the restricted keys: public keys (type, base64, optional comment) that may start the server over SSH stdio;
 # each is installed with `restrict` (no pty, no forwarding of any kind) and the forced command
 lake_mcp_authorized_keys: []

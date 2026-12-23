@@ -36,12 +36,12 @@ settings, 100 could not measure.
 ``hnx lake mcp --config FILE [--check] [--http]``
 
 serves the read-only lake MCP server over stdio (:mod:`homelabnext.lake.mcp_tools`, catalog id
-``hnx-lake``): ``list_tables``, ``describe_table`` and ``query`` (one SELECT, bound ``:name``
+``hnx-lake``): ``list_tables``, ``describe_table``, ``explain`` and ``query`` (one SELECT, bound ``:name``
 parameters, row and time limits), signed in to the engine as the settings' own reader.  ``--check``
 serves nothing: it loads the settings, signs in and lists the allowed schemas' tables, prints one
 line and exits 0, 2 on bad settings, 100 when the engine could not be read (a deploy's health
 hook).  The MCP SDK is the ``mcp`` extra (``pip install 'homelabnext[mcp]'``).  ``--http`` serves the
-same three tools over streamable HTTP instead (:mod:`homelabnext.lake.mcp_http`, standard library
+same four tools over streamable HTTP instead (:mod:`homelabnext.lake.mcp_http`, standard library
 only, no SDK): on the settings' ``listen_host`` and ``listen_port`` (both required, no default
 address; ``path`` defaults to ``/mcp``), ``POST`` only, a request carrying ``Origin`` refused; the
 reader, the SELECT-only gate and the read-only catalog are the stdio form's, unchanged.  With

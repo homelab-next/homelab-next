@@ -45,6 +45,14 @@ class RowRejected(LakeError):
         )
 
 
+class QueryTimeout(LakeError):
+    """The client's own deadline passed and the statement was cancelled."""
+
+
+class EngineUnreachable(LakeError):
+    """No answer from the query engine: the request did not get through."""
+
+
 class UnknownTable(LakeError, KeyError):
     pass
 

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """``hnx lake mcp --config FILE --http``: the read-only lake MCP server over streamable HTTP.
 
-The same three tools as the stdio form (:mod:`.mcp_tools`: ``list_tables``, ``describe_table``,
-``query``), reached over the network the way ``hnx metrics mcp`` is, for an agent runner that is
+The same four tools as the stdio form (:mod:`.mcp_tools`: ``list_tables``, ``describe_table``,
+``query``, ``explain``), reached over the network the way ``hnx metrics mcp`` is, for an agent runner that is
 granted network MCP servers only (ADR-0051 decision 7). Nothing about what the tools can do
 changes; only the transport does. Every no-write layer of the stdio server is still in front of
 every call, because the tools are the same :class:`~.mcp_tools.LakeReader` methods:
@@ -80,6 +80,23 @@ HTTP_TOOLS: dict[str, dict[str, Any]] = {
             "additionalProperties": False,
         },
     },
+    "explain": {
+        "description": TOOLS["explain"],
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "sql": {"type": "string", "description": "one SELECT, values as :name"},
+                "params": {  # open, as in query above
+                    "type": "object",
+                    "additionalProperties": True,
+                    "description": "a value for every :name in sql, for example "
+                    '{"t0": "2026-01-02T03:04:05Z"}',
+                },
+            },
+            "required": ["sql"],
+            "additionalProperties": False,
+        },
+    },
 }
 
 
@@ -92,6 +109,8 @@ def _run(reader: LakeReader, name: str, args: Mapping[str, Any], allow: Allow | 
             return reader.list_tables(args.get("schema") or None, allow)
         if name == "describe_table":
             return reader.describe_table(args.get("table"), allow)  # type: ignore[arg-type]
+        if name == "explain":
+            return reader.explain(args.get("sql"), args.get("params"), allow)  # type: ignore[arg-type]
         return reader.query(
             args.get("sql"), args.get("params"), args.get("max_rows") or None, allow
         )  # type: ignore[arg-type]

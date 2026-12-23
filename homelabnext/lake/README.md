@@ -143,7 +143,7 @@ One writer per `(table, source)` is assumed.
   read. The query engine's
   own row filters for every other reader come from `hnx modules render` (`lake-access.json`).
 * The read-only lake MCP server (`mcp_tools.py`, `hnx lake mcp`, catalog id `hnx-lake`,
-  `modules/lake-mcp`) hands an agent `list_tables`, `describe_table` and `query`. `readonly.select_only`
+  `modules/lake-mcp`) hands an agent `list_tables`, `describe_table`, `query` and `explain`. `readonly.select_only`
   refuses anything but one `SELECT` (or `WITH ... SELECT`) before it is sent (no `;` outside a
   literal, no bare write verb such as `INSERT`, `CALL`, `ALTER` or `EXECUTE`, no `SHOW` or `EXPLAIN`);
   parameters are `:name`, bound by the engine; the engine client's `max_rows` cancels the query
@@ -151,7 +151,7 @@ One writer per `(table, source)` is assumed.
   `query_max_execution_time`. It signs in as its own reader, so the engine's access rules (and, for
   a lake, a catalog the engine holds read-only) are the control and the gate only the first line.
   It reads at `red`: its reader is the operator's, through a key only the operator holds.
-  `hnx lake mcp --config F --http` (`mcp_http.py`) serves the same three tools over streamable HTTP
+  `hnx lake mcp --config F --http` (`mcp_http.py`) serves the same four tools over streamable HTTP
   (standard library only, one plain `listen_host:listen_port` from the settings, `Origin` refused,
   64 KiB request bound, reads serialised) for a runner that is granted network servers only; the gate,
   the reader account and the read-only catalog are the stdio form's, unchanged, and who may connect is
