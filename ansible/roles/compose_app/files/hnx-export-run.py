@@ -743,15 +743,40 @@ def write_listing(export_fd, doc, results):
     atomic_write(export_fd, "manifest.json", json.dumps(meta, indent=2, sort_keys=True) + "\n")
 
 
+def snapshot_only(doc, clock, sleep):
+    """Run each tree job's pre_exec that has ``finish`` and wait for its copy; nothing is archived."""
+    jobs = [j for j in doc["jobs"] if (j.get("pre_exec") or {}).get("finish")]
+    if not jobs:
+        print("hnx-export-run: no job with pre_exec.finish: nothing to snapshot", file=sys.stderr)
+        return 2
+    failed = False
+    for job in jobs:
+        try:
+            made = run_snapshot(doc, job, job["path"].rstrip("/"), clock, sleep)
+        except (RuntimeError, OSError) as exc:
+            failed = True
+            print(f"hnx-export-run: {job['service']}: FAILED: {exc}", file=sys.stderr)
+            continue
+        print(f"hnx-export-run: {job['service']}: snapshot finished and sound: {made}")
+    return 1 if failed else 0
+
+
 def main(argv=None, clock=time.monotonic, sleep=time.sleep):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--manifest", required=True)
+    ap.add_argument(
+        "--snapshot-only",
+        action="store_true",
+        help="run the pre_exec of each job with finish, wait for its copy, archive nothing",
+    )
     args = ap.parse_args(argv)
     try:
         doc = load_manifest(args.manifest)
     except (OSError, ValueError, Refused) as exc:
         print(f"hnx-export-run: {exc}", file=sys.stderr)
         return 2
+    if args.snapshot_only:
+        return snapshot_only(doc, clock, sleep)
     export_dir = doc["export_dir"]
     if not doc["jobs"]:
         print(

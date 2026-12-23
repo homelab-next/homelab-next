@@ -203,6 +203,9 @@ def test_only_a_backports_release_is_accepted_for_go(tmp_path):
 def test_the_pin_is_a_tag_with_its_commit_and_the_source_is_the_upstream_repository():
     assert re.fullmatch(VARS["raptor_version_pattern"], DEFAULTS["raptor_version"])
     assert re.fullmatch(VARS["raptor_commit_pattern"], DEFAULTS["raptor_source_commit"])
+    for length in (39, 40, 41, 63, 64, 65):  # a SHA-1 or a SHA-256 id, nothing between
+        found = re.search(VARS["raptor_commit_pattern"], "a" * length)
+        assert bool(found) == (length in (40, 64)), length
     assert DEFAULTS["raptor_source_repository"] == "https://github.com/gadievron/raptor.git"
     source = (ROLE / "tasks" / "source.yml").read_text()
     assert "HEAD" in source and "raptor_source_commit" in source and "else 1" in source

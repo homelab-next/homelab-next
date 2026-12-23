@@ -69,7 +69,7 @@ af-packet:
     defrag: yes
     use-mmap: yes
     tpacket-v3: yes
-    buffer-size: 32768
+    buffer-size: {{ suricata_af_packet_buffer_bytes | int }}
     ring-size: 4096
 {% if suricata_capture_bpf_filter %}
     bpf-filter: {{ suricata_capture_bpf_filter | to_json }}

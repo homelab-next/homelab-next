@@ -24,6 +24,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -414,6 +415,53 @@ def _catalog_db(path: Path) -> None:
 def _catalog_script(name: str) -> str:
     vars_ = yaml.safe_load((Path(CATALOG) / "vars" / "main.yml").read_text())
     return vars_[name]
+
+
+# `docker compose ... exec -T garage /garage meta snapshot` as the server behaves on a large database: the
+# command gives up (exit 1) and the copy it made is finished all the same; SNAPSHOT empty makes no copy.
+GARAGE_SNAPSHOT_DOCKER = """
+import os, sqlite3, sys
+if SNAPSHOT:
+    os.makedirs(SNAPSHOT)
+    db = sqlite3.connect(os.path.join(SNAPSHOT, "db.sqlite"))
+    db.execute("create table objects (k text)")
+    db.commit()
+    db.close()
+sys.exit("Error: 1 nodes returned an error")
+"""
+
+
+@pytest.mark.parametrize("copy_made", [True, False])
+def test_garage_export_by_hand_judges_the_snapshot_by_its_copy_not_the_commands_exit(
+    tmp_path, copy_made
+):
+    """The command gives up after 300 s while the server goes on: the hook waits for the copy, as the
+    scheduled job does, and archives only when there is one."""
+    snapshot = tmp_path / "data" / "meta" / "snapshots" / "2026-01-01T00-00-00Z"
+    (tmp_path / "bin").mkdir()
+    fake(
+        tmp_path / "bin" / "docker",
+        GARAGE_SNAPSHOT_DOCKER.replace("SNAPSHOT", repr(str(snapshot) if copy_made else "")),
+    )
+    env = {**GARAGE_SECRETS, "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"}
+    r = run_role(tmp_path, GARAGE, "export", garage_vars(tmp_path), env=env)
+    archive = tmp_path / "export" / "garage.tar.gz"
+    if copy_made:
+        assert r.returncode == 0, r.stdout + r.stderr
+        with tarfile.open(archive) as tar:
+            assert any(n.endswith("2026-01-01T00-00-00Z/db.sqlite") for n in tar.getnames())
+    else:
+        assert r.returncode != 0 and "1 nodes returned an error" in r.stdout, r.stdout
+        assert not archive.exists()
+
+
+def test_garage_export_under_check_passes_and_takes_no_snapshot(tmp_path):
+    (tmp_path / "bin").mkdir()
+    fake(tmp_path / "bin" / "docker", "import sys\nsys.exit('docker must not run under --check')\n")
+    env = {**GARAGE_SECRETS, "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"}
+    r = run_role(tmp_path, GARAGE, "export", garage_vars(tmp_path), env=env, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (tmp_path / "export" / "garage.tar.gz").exists()
 
 
 def _first_catalog_export_is_a_consistent_listed_copy(tmp_path):

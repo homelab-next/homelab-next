@@ -68,7 +68,7 @@ once; recreate the container in a planned stop.
 | `readiness` | docker_engine ready; every credential resolves in its form |
 | `health` | container healthy; `garage status` lists the node healthy; `garage bucket info` shows the lake key with read and write on the bucket; an unsigned S3 request is refused |
 | `backup` | names the data root (the VM backup job takes it whole) |
-| `export` | `garage meta snapshot` first, then `garage.tar.gz` of the data root in `garage_export_dir` |
+| `export` | `garage meta snapshot` first, waited for as the scheduled copy does (below), then `garage.tar.gz` of the data root in `garage_export_dir` |
 | `restore` | stops the server, unpacks `garage_restore_source/garage.tar.gz` over the data root, restarts |
 | `upgrade` | validates a tag@digest bump of the same repository and major version and records it |
 

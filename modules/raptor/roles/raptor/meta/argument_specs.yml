@@ -18,7 +18,7 @@ argument_specs:
         default: v3.1.0
       raptor_source_commit: &id004
         type: str
-        description: The 40-hex commit the release tag points at; a clone at any other commit is refused.
+        description: The full commit id the release tag points at; a clone at any other commit is refused.
         default: 7787ec5da81786c898b69a4e34a970cbc37ec417
       raptor_source_repository: &id005
         type: str
@@ -297,7 +297,7 @@ argument_specs:
         required: true
       raptor_target_commit:
         type: str
-        description: The 40-hex commit of that tag.
+        description: The full commit id of that tag.
         required: true
   backup:
     short_description: Write the exit copy, then name the data the guest's backup takes.
@@ -316,7 +316,7 @@ argument_specs:
         default: v3.1.0
       raptor_source_commit:
         type: str
-        description: The 40-hex commit the release tag points at; a clone at any other commit is refused.
+        description: The full commit id the release tag points at; a clone at any other commit is refused.
         default: 7787ec5da81786c898b69a4e34a970cbc37ec417
       raptor_source_repository:
         type: str
@@ -469,7 +469,7 @@ argument_specs:
         default: v3.1.0
       raptor_source_commit:
         type: str
-        description: The 40-hex commit the release tag points at; a clone at any other commit is refused.
+        description: The full commit id the release tag points at; a clone at any other commit is refused.
         default: 7787ec5da81786c898b69a4e34a970cbc37ec417
       raptor_source_repository:
         type: str
