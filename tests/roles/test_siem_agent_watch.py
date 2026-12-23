@@ -77,7 +77,11 @@ def test_fim_paths_and_the_audit_log_are_written_once(tmp_path):
     r = run_role(tmp_path, ROLE, "main", v)
     assert r.returncode == 0, r.stdout + r.stderr
     root = managed(conf)
-    real = [d.text for d in root.iter("directories") if d.get("realtime") == "yes"]
+    real = [
+        d.text
+        for d in root.iter("directories")
+        if d.get("realtime") == "yes" and not d.get("restrict")
+    ]
     sched = [d.text for d in root.iter("directories") if d.get("realtime") is None]
     assert real == [
         "/etc/ssh",
@@ -88,6 +92,7 @@ def test_fim_paths_and_the_audit_log_are_written_once(tmp_path):
         "/etc/systemd/system",
         "/etc/profile.d",
         "/var/spool/cron/crontabs",
+        "/etc/default",
     ]
     assert [i.text for i in root.iter("ignore")] == IGNORED
     assert all(i.get("type") == "sregex" for i in root.iter("ignore"))
@@ -131,7 +136,44 @@ def test_a_host_adds_a_folder_without_repeating_the_defaults(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     root = managed(Path(v["siem_agent_watch_config_file"]))
     real = [d.text for d in root.iter("directories") if d.get("realtime") == "yes"]
-    assert real[-1] == "/srv/app/uploads" and "/etc/ssh" in real and len(real) == 9
+    assert real[-1] == "/srv/app/uploads" and "/etc/ssh" in real and len(real) == 12
+
+
+def test_only_the_named_account_files_are_watched_under_the_homes(tmp_path):
+    v = setup(tmp_path)
+    r = run_role(tmp_path, ROLE, "main", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    watched = {
+        d.text: d
+        for d in managed(Path(v["siem_agent_watch_config_file"])).iter("directories")
+        if d.get("restrict")
+    }
+    assert {p: d.get("recursion_level") for p, d in watched.items()} == {"/home": "2", "/root": "1"}
+    for d in watched.values():
+        assert d.get("realtime") == "yes" and d.get("report_changes") == "no"
+    restrict = watched["/home"].get("restrict")
+    for path in ("/home/a/.ssh/authorized_keys", "/home/a/.profile", "/root/.bashrc"):
+        assert sregex(restrict, path), path
+    for path in (
+        "/home/a/.ssh/config",
+        "/home/a/.ssh/authorized_keys.bak",
+        "/home/a/.bash_history",
+        "/home/a/notes.profile",
+    ):
+        assert not sregex(restrict, path), path
+
+
+@pytest.mark.parametrize(
+    "over",
+    [{"siem_agent_watch_fim_account_files": []}, {"siem_agent_watch_fim_account_roots": []}],
+)
+def test_the_account_watch_is_off_with_an_empty_list_and_never_unrestricted(tmp_path, over):
+    v = setup(tmp_path, **over)
+    r = run_role(tmp_path, ROLE, "main", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    root = managed(Path(v["siem_agent_watch_config_file"]))
+    paths = [d.text for d in root.iter("directories")]
+    assert "/home" not in paths and "/root" not in paths
 
 
 def test_the_manager_is_never_allowed_to_run_commands(tmp_path):
@@ -182,6 +224,15 @@ def test_the_audit_log_is_a_source_only_where_the_guest_has_one(tmp_path, over, 
         {"siem_agent_watch_fim_ignore": [".bak$|old"]},
         {"siem_agent_watch_fim_ignore": [".bak$|"]},
         {"siem_agent_watch_fim_ignore": ["$"]},
+        {"siem_agent_watch_fim_account_files": ['/.profile$" whodata="yes']},
+        {"siem_agent_watch_fim_account_files": [".profile"]},
+        {"siem_agent_watch_fim_account_files": ["/.profile$|/"]},
+        {"siem_agent_watch_fim_account_roots": [{"path": "/", "depth": 2}]},
+        {"siem_agent_watch_fim_account_roots": [{"path": "/./", "depth": 2}]},
+        {"siem_agent_watch_fim_account_roots": [{"path": "//", "depth": 2}]},
+        {"siem_agent_watch_fim_account_roots": [{"path": "/home/..", "depth": 2}]},
+        {"siem_agent_watch_fim_account_roots": [{"path": "/home<x>", "depth": 2}]},
+        {"siem_agent_watch_fim_account_roots": [{"path": "/home", "depth": 40}]},
         {"siem_agent_watch_auditd": "sometimes"},
         {"siem_agent_watch_audit_log": "audit.log"},
     ],

@@ -1,6 +1,13 @@
 {# SPDX-License-Identifier: Apache-2.0 -#}
 <ossec_config>
   <syscheck>
+{# The account files come first: for one and the same folder the agent keeps the last entry, so a host that watches a whole
+   root in one of the lists below gets that, not this narrower one. #}
+{% if siem_agent_watch_fim_account_files | length > 0 %}
+{% for root in siem_agent_watch_fim_account_roots %}
+    <directories realtime="yes" check_all="yes" report_changes="no" recursion_level="{{ root.depth }}" restrict="{{ siem_agent_watch_fim_account_files | join('|') }}">{{ root.path }}</directories>
+{% endfor %}
+{% endif %}
 {% for path in (siem_agent_watch_fim_realtime_paths + siem_agent_watch_fim_realtime_extra_paths) | unique %}
     <directories realtime="yes" check_all="yes" report_changes="no">{{ path }}</directories>
 {% endfor %}
