@@ -608,6 +608,38 @@ def _grounding_check(review: str, evidence: str) -> grounding.Result:
 
 #: the note the bridge leaves where it cut a long text: what was cut is not measured
 _CUT = "[TRUNCATED at "
+#: a leading front matter block: the vault server writes one onto the verdict note.  Only
+#: ``key:`` lines and their continuations, so a response that opens with a rule line and prose is
+#: measured whole.  ``[ \t]`` without ``+``: with it the match backtracks exponentially
+_FRONT_RE = re.compile(
+    r"\A---[ \t]*\n((?:(?:[A-Za-z_][\w-]*:(?:[ \t][^\n]*)?|[ \t][^\n]*|- [^\n]*)?\n)+?)---[ \t]*(?:\n|\Z)"
+)
+#: the keys of that block whose values the server writes or has checked (file names, digest, dates,
+#: fixed words).  Every other line, ``new_items`` and an ``event:`` of ``superseded_by`` among them,
+#: is text the validator wrote and is measured
+_SERVER_KEYS = frozenset(
+    {"type", "agent", "date", "time", "verdict", "status", "severity", "title", "proposal"}
+    | {"proposal_sha256", "written_at", "modifies_access", "deletes_existing"}
+    | {"affects_other_systems", "duplicate_of", "superseded_by"}
+)
+#: the two lists of file names, the only server lines that are not ``key: value``
+_FILE_LISTS = frozenset({"duplicate_of", "superseded_by"})
+
+
+def _claims(review: str) -> str:
+    """``review`` without the server's own lines of a leading front matter block."""
+    m = _FRONT_RE.match(review)
+    if not m:
+        return review
+    kept, files = [], False
+    for line in m[1].split("\n"):
+        key, colon, _ = line.partition(":")
+        if colon and key in _SERVER_KEYS:
+            files = key in _FILE_LISTS
+        elif not (files and line.startswith('  - "') and not line.startswith('  - "event:')):
+            kept.append(line)
+            files = files and line.startswith("  - ")
+    return "\n".join(kept) + review[m.end() :]
 
 
 class Measured(NamedTuple):
@@ -639,9 +671,10 @@ def measure_response(review: str, evidence: str | None) -> Measured:
     """The grounding check of a validator response against the proposal text.  Never raises.  A
     text the bridge cut is not measured where the cut could change the answer: a cut response
     cannot be ``grounded`` (or cite nothing), and a cut proposal cannot show that a value is
-    missing."""
+    missing.  The server's lines of a front matter block that opens the response are not checked."""
     evidence = evidence or ""
     try:
+        review = _claims(review)
         if len(review) + len(evidence) > GROUNDING_MAX_CHARS:
             return _not_measured("too large to check on this page")
         res = _grounding_check(review, evidence)

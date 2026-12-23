@@ -1436,7 +1436,9 @@ overrule it. The proposal text is the body only: a hash or file name the validat
 bridge's header block shows as not in the proposal. A technique id outside the pinned ATT&CK
 table shows as `unknown technique id`, even when the proposal has it. Above 20,000 characters of
 response and proposal together the badge is `grounding not measured`. A card with no validator
-response has no badge. A response the bridge cut short is never shown as fully grounded, and a
+response has no badge. In the front matter the vault server writes at the top of the verdict note, its own
+lines (title, proposal file name and sha256, dates, fixed words, file names of duplicates) are not
+checked; what the validator wrote there (`new_items`, an `event:`) is. A response the bridge cut short is never shown as fully grounded, and a
 cut proposal never shows a value as missing: both read `grounding not measured`.
 
 **The score and its record.** Above the board one line counts the answers on the waiting cards by
