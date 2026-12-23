@@ -14,6 +14,7 @@ import yaml
 
 from homelabnext.broker import decision_table_problems
 from homelabnext.broker.cli import main
+from homelabnext.broker.lanes import LANE_HANDLER
 from homelabnext.broker.service import ManifestError, load_manifest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,13 +51,16 @@ def test_every_named_manifest_is_servable(rel):
 def test_a_decision_table_fails_only_for_the_handlers_the_site_supplies(rel):
     """The workflow manifest failed load_manifest six times over and no test noticed.  A
     decision table may lack exactly the handlers that are not in the tree; every handler that is
-    in the tree is pinned by its document, and nothing else may be wrong with it."""
+    in the tree is pinned by its document (a lane write is the broker's own code and needs none),
+    and nothing else may be wrong with it."""
     path = ROOT / rel
     with pytest.raises(ManifestError) as info:
         load_manifest(path)
     doc = json.loads(path.read_text())
     absent = sorted(
-        a["action"] for a in doc["actions"] if not (path.parent / a["handler"]).is_file()
+        a["action"]
+        for a in doc["actions"]
+        if a["handler"] != LANE_HANDLER and not (path.parent / a["handler"]).is_file()
     )
     assert absent, f"{rel}: every handler is in the tree; serve it and drop it from the list"
     want = [f"{a}: expected exactly one handler document, got 0" for a in absent]
