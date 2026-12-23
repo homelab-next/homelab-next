@@ -129,6 +129,11 @@ def test_without_a_record_file_the_line_goes_to_stderr_not_stdout(client, monkey
         ["-p", "--model", "-p"],
         ["-p", "-p"],
         ["-p", "--model", "a", "--model=b"],
+        ["-p", "--tools"],  # only empty, and only in one word
+        ["-p", "--tools", ""],
+        ["-p", "--tools=Bash"],
+        ["-p", "--tools=", "--tools="],
+        ["-p", "--strict-mcp-config=x"],
         [],
     ],
 )
@@ -146,6 +151,13 @@ def test_an_argument_shape_outside_the_allowed_one_is_refused(
     assert "call-shape" in line["classes"]
     for word in ("summarise", "extra words", "two words"):
         assert word.encode() not in rec.read_bytes()
+
+
+def test_a_call_that_leaves_the_model_no_tools_is_allowed(client, monkeypatch, capfd):
+    path, out = client
+    args = ["-p", "--model", "sonnet", "--tools=", "--strict-mcp-config"]
+    code, _ = _run(monkeypatch, capfd, CLEAN, ["--", str(path), *args])
+    assert code == 7 and (out / "argv").read_text().split("\n") == args
 
 
 def test_a_client_with_no_allowed_shape_is_refused(tmp_path, monkeypatch, capfd):
