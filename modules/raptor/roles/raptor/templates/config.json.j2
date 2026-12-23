@@ -7,5 +7,11 @@
   'home': raptor_home,
   'venv': raptor_venv,
   'launcher': [raptor_venv ~ '/bin/python', raptor_src ~ '/raptor.py'],
-  'timeout_s': raptor_run_timeout_s | int
+  'timeout_s': raptor_run_timeout_s | int,
+  'sast': {
+    'bandit': raptor_bandit_venv ~ '/bin/bandit',
+    'bandit_timeout_s': raptor_bandit_timeout_s | int,
+    'gosec': raptor_bin ~ '/gosec',
+    'gosec_timeout_s': raptor_gosec_timeout_s | int
+  }
 } | to_nice_json }}

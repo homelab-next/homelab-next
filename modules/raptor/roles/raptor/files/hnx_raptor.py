@@ -3,14 +3,14 @@
 # hnx-script:
 #   id: hnx-raptor
 #   kind: tool
-#   purpose: Operator-started wrapper that runs the RAPTOR self-assessment framework only against targets on the site's allowlist, writes each run's report with a JSON summary record, and exports the results as an object tree.
+#   purpose: Operator-started wrapper that runs the RAPTOR self-assessment framework only against targets on the site's allowlist, runs Bandit and gosec over a repository target too, writes each run's report with a JSON summary record, and exports the results as an object tree.
 #   owner: operator
 #   trigger: [role:raptor]
 #   inputs: a target spec (repo:<absolute path>, repo:<https git url> or host:<lab-owned name>), the role's config file (the allowlist and paths)
 #   outputs: results/<run id>/ (the report tree and summary.json), one line per run in results/index.jsonl, and export snapshots (files and listing.jsonl)
 #   exit:
 #     "0": done (a run that ended succeeded, a target that is on the allowlist, an export written)
-#     "1": the run ended failed or timed-out, or the probe could not start the framework
+#     "1": the run ended failed, timed-out or incomplete (a rule pack failed or was dropped), or the probe could not start the framework
 #     "2": a refusal (a target not on the allowlist or not in a known form, an unusable config, a snapshot that fails its checks)
 #     "3": run by the wrong user
 """The operator-started wrapper for the RAPTOR self-assessment framework (modules/raptor README).
@@ -33,7 +33,9 @@ library only: it runs on a guest with no repository checkout.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
+import glob
 import hashlib
 import json
 import os
@@ -41,9 +43,11 @@ import pwd
 import re
 import secrets
 import shutil
+import signal
 import stat
 import subprocess
 import sys
+import time
 import urllib.parse
 
 CONFIG_ENV = "HNX_RAPTOR_CONFIG"
@@ -178,6 +182,291 @@ def probe(cfg: dict) -> int:
     return 0
 
 
+def walk(root: str, unreadable: list[str]):
+    """``os.walk`` without git's own directory; a directory that cannot be listed is recorded."""
+    for base, dirs, names in os.walk(root, onerror=lambda e: unreadable.append(e.filename)):
+        dirs[:] = sorted(d for d in dirs if d != ".git")
+        yield base, dirs, names
+
+
+def go_modules(repo: str, unreadable: list[str]) -> list[str]:
+    """The directories of the repository's own go.mod files (not those of vendored or test data)."""
+    found = []
+    for base, dirs, names in walk(repo, unreadable):
+        dirs[:] = [d for d in dirs if d not in ("vendor", "testdata", "node_modules")]
+        if "go.mod" in names:
+            found.append(base)
+    return found
+
+
+def go_packages(module: str, modules: list[str]) -> tuple[list[str], int]:
+    """(one module's own package directories, its Go files): not a nested module's, vendored code,
+    test data or test files, and nothing the go tool itself ignores (``_`` and ``.`` names)."""
+    packages, files = [], 0
+    for base, dirs, names in walk(module, []):
+        dirs[:] = [
+            d
+            for d in dirs
+            if d not in ("vendor", "testdata")
+            and not d.startswith((".", "_"))
+            and os.path.join(base, d) not in modules
+        ]
+        own = [
+            n
+            for n in names
+            if n.endswith(".go") and not n.endswith("_test.go") and not n.startswith((".", "_"))
+        ]
+        if own:
+            packages.append("./" + os.path.relpath(base, module) if base != module else ".")
+            files += len(own)
+    return packages, files
+
+
+def tool_process(argv: list[str], env: dict, cwd: str, timeout: float):
+    """(exit code, stdout, stderr) of one tool; at the time limit, or when the run is stopped, its
+    whole process group dies."""
+    with subprocess.Popen(
+        argv, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, errors="replace", start_new_session=True,
+    ) as p:  # fmt: skip
+        try:
+            out, err = p.communicate(timeout=max(timeout, 1))
+        except BaseException:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(p.pid, signal.SIGKILL)
+            raise
+    return p.returncode, out, err
+
+
+def last_line(text: str) -> str:
+    lines = [x.strip() for x in text.splitlines() if x.strip()]
+    return lines[-1][:300] if lines else "no message"
+
+
+def tool_result(state: str, reason: str = "", findings: list[str] | None = None) -> dict:
+    """One tool's entry in summary.json; ``findings`` is the severity of each finding, or None where
+    no code was read (a count of zero would read as clean)."""
+    entry = {"state": state, "reason": reason[:600]}
+    if findings is not None:
+        counts = dict.fromkeys(("high", "medium", "low"), 0)
+        for severity in findings:
+            counts[severity.lower()] = counts.get(severity.lower(), 0) + 1
+        entry["findings"] = counts
+    return entry
+
+
+def write_sarif(path: str, tool: str, findings: list[tuple]) -> None:
+    """A tool's (rule, severity, message, file relative to the repository, line) as SARIF."""
+    levels = {"HIGH": "error", "MEDIUM": "warning", "LOW": "note"}
+    results = [
+        {
+            "ruleId": rule,
+            "level": levels.get(severity, "warning"),
+            "message": {"text": message},
+            "locations": [
+                {
+                    "physicalLocation": {
+                        "artifactLocation": {"uri": uri},
+                        "region": {"startLine": max(line, 1)},
+                    }
+                }
+            ],
+        }
+        for rule, severity, message, uri, line in findings
+    ]
+    log = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{"tool": {"driver": {"name": tool}}, "results": results}],
+    }
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(log, f)
+
+
+def run_bandit(sast: dict, repo: str, env: dict, work: str, out: str) -> dict:
+    """Bandit over the Python files (``bandit.sarif``, MEDIUM and HIGH only, from its JSON: this release has no SARIF
+    writer here). The code under assessment does not steer it: its own ``.bandit``
+    files are not read (``--ini``), ``nosec`` comments are ignored (as upstream runs Semgrep), and
+    only ``.git`` is excluded (the default list also drops ``.github`` and any ``x.git`` path)."""
+    unreadable: list[str] = []
+    python = sum(n.endswith(".py") for _b, _d, names in walk(repo, unreadable) for n in names)
+    notes = [f"{len(unreadable)} directories could not be read"] if unreadable else []
+    if not python:
+        return tool_result("not run", "; ".join(notes) or "no Python file in the repository")
+    report, ini = os.path.join(work, "bandit.json"), os.path.join(work, "bandit.ini")
+    with open(ini, "w", encoding="utf-8") as f:
+        f.write("[bandit]\n")
+    argv = [
+        sast["bandit"], "-r", repo, "-f", "json", "-o", report, "--exit-zero", "--ignore-nosec",
+        "--ini", ini, "-x", "*/.git/*",
+    ]  # fmt: skip
+    code, _, err = tool_process(argv, env, work, sast["bandit_timeout_s"])
+    if code != 0:
+        return tool_result("crashed", f"exit {code}: {last_line(err)}")
+    with open(report, encoding="utf-8") as f:
+        data = json.load(f)
+    found = [
+        (r["test_id"], r["issue_severity"], r["issue_text"],
+         os.path.relpath(r["filename"], repo), int(r["line_number"]))
+        for r in data["results"]
+        if r["issue_severity"] != "LOW"  # mostly asserts in tests: they would bury the rest
+    ]  # fmt: skip
+    write_sarif(os.path.join(out, "bandit.sarif"), "Bandit", found)
+    read = len(set(data["metrics"]) - {"_totals"})
+    if data.get("errors"):
+        notes.append(f"{len(data['errors'])} file(s) could not be parsed or read")
+    if read < python:
+        notes.append(f"{read} of {python} Python files read")
+    if not read:
+        return tool_result("not run", "; ".join(notes))
+    totals = data["metrics"]["_totals"]  # bandit's own, LOW included though the SARIF has none
+    severities = [s for s in ("HIGH", "MEDIUM", "LOW") for _ in range(int(totals[f"SEVERITY.{s}"]))]
+    return tool_result("ran", "; ".join(notes), severities)
+
+
+def run_gosec(sast: dict, repo: str, env: dict, work: str, out: str) -> dict:
+    """gosec over each Go module (``gosec.sarif``, from its JSON). It reports nothing for code it cannot load, so
+    ``go list`` says first whether a module loads here (no toolchain or module is downloaded), and
+    the files it read are held against the files there are."""
+    unreadable: list[str] = []
+    modules = go_modules(repo, unreadable)
+    notes = [f"{len(unreadable)} directories could not be read"] if unreadable else []
+    if not modules:
+        return tool_result("not run", "; ".join(notes) or "no go.mod in the repository")
+    go = shutil.which("go", path=env["PATH"])
+    if not go:
+        return tool_result("not run", "no Go toolchain on this guest")
+    env = env | {
+        "GOTOOLCHAIN": "local",
+        "GOPROXY": "off",
+        "GOWORK": "off",
+        "CGO_ENABLED": "0",  # no C compiler over the assessed code; its cgo files count as not read
+        "GOFLAGS": "-buildvcs=false",  # else go runs git, and git the checkout's own configuration
+        "GOCACHE": os.path.join(work, "go-cache"),
+        "GOPATH": os.path.join(work, "go-path"),
+    }
+    deadline = time.monotonic() + sast["gosec_timeout_s"]
+    found, loaded, broke = [], 0, ""
+    for number, module in enumerate(modules):
+        name = os.path.relpath(module, repo)
+        packages, files = go_packages(module, modules)
+        if not packages:
+            notes.append(f"{name}: no Go file")
+            continue
+        try:
+            code, _, err = tool_process(
+                [go, "list", "-deps", "./..."], env, module, deadline - time.monotonic()
+            )
+            if code != 0:
+                notes.append(f"{name} not loaded: {last_line(err)}")
+                continue
+            report = os.path.join(work, f"gosec-{number}.json")
+            argv = [sast["gosec"], "-fmt=json", f"-out={report}", "-no-fail", "-nosec", *packages]
+            code, _, err = tool_process(argv, env, module, deadline - time.monotonic())
+            if code != 0:
+                broke = "crashed"
+                notes.append(f"{name}: exit {code}: {last_line(err)}")
+                continue
+            with open(report, encoding="utf-8") as f:
+                data = json.load(f)
+            read = data["Stats"]["files"]
+            if read < files:
+                notes.append(f"{name}: {read} of {files} Go files read")
+            if data.get("Golang errors"):
+                notes.append(f"{name}: {len(data['Golang errors'])} file(s) with load errors")
+            if not read:
+                continue
+            found += [
+                (i["rule_id"], i["severity"], i["details"],
+                 os.path.relpath(i["file"], repo), int(str(i["line"]).split("-")[0]))
+                for i in data.get("Issues") or []
+            ]  # fmt: skip
+            loaded += 1
+        except subprocess.TimeoutExpired:
+            broke = "timed out"
+            notes.append(f"{name}: no result within {sast['gosec_timeout_s']} s")
+            break
+        except (OSError, ValueError, LookupError, TypeError) as e:
+            broke = "crashed"
+            notes.append(f"{name}: {type(e).__name__}: {e}"[:300])
+    if loaded:
+        write_sarif(os.path.join(out, "gosec.sarif"), "gosec", found)
+    state = broke or ("ran" if loaded else "not run")
+    return tool_result(state, "; ".join(notes), [f[1] for f in found] if loaded else None)
+
+
+def report_dir(out_dir: str) -> str:
+    """Where upstream wrote its combined report (``combined.sarif``, ``scan_metrics.json``)."""
+    found = sorted(
+        glob.glob(os.path.join(glob.escape(out_dir), "**", "combined.sarif"), recursive=True)
+    )
+    return os.path.dirname(found[-1]) if found else out_dir
+
+
+def semgrep_findings(out_dir: str) -> dict:
+    """Semgrep's findings from one source, ``combined.sarif`` (deduplicated): a result's own level,
+    else its rule's."""
+    severity = {"error": "high", "warning": "medium", "note": "low", "none": "low"}
+    try:
+        with open(os.path.join(report_dir(out_dir), "combined.sarif"), encoding="utf-8") as f:
+            found = []
+            for part in json.load(f)["runs"]:
+                driver = part["tool"]["driver"]
+                if not driver.get("name", "").lower().startswith("semgrep"):
+                    continue
+                rules = {
+                    r.get("id"): r.get("defaultConfiguration", {}).get("level")
+                    for r in driver.get("rules", [])
+                }
+                for result in part.get("results", []):
+                    level = result.get("level") or rules.get(result.get("ruleId")) or "warning"
+                    found.append(severity.get(level, "medium"))
+    except (OSError, ValueError, LookupError, TypeError, AttributeError) as e:
+        return tool_result("not run", f"no readable combined.sarif ({type(e).__name__})")
+    return tool_result("ran", "", found)
+
+
+def rule_packs(out_dir: str) -> tuple[dict, str]:
+    """(the summary's pack lists, why the scan is not complete or ""). Upstream's scan exits 0 while
+    some rule packs failed or were dropped; only its ``scan_metrics.json`` says so."""
+    keys = ("semgrep_failed_packs", "dropped_registry_packs")
+    try:
+        with open(os.path.join(report_dir(out_dir), "scan_metrics.json"), encoding="utf-8") as f:
+            metrics = json.load(f)
+        names = {k: [str(n) for n in metrics[k]] for k in keys}
+    except (OSError, ValueError, LookupError, TypeError) as e:
+        return {}, f"no readable pack lists in scan_metrics.json ({type(e).__name__})"
+    lists = {k: {"count": len(v), "names": v} for k, v in names.items()}
+    failed, dropped = (len(names[k]) for k in keys)
+    why = f"{failed} rule pack(s) failed and {dropped} dropped" if failed or dropped else ""
+    return lists, why
+
+
+def run_sast(
+    cfg: dict, repo: str | None, env: dict, work: str, out_dir: str, results: dict
+) -> None:
+    """The tools upstream does not call, over the same checkout, each under its own time limit,
+    each entry put into ``results`` as it ends. A finding changes nothing about the run's outcome;
+    a tool that did not run or broke says so."""
+    sast = cfg.get("sast")
+    out = report_dir(out_dir)
+    env = {k: v for k, v in env.items() if not k.startswith("RAPTOR_")}
+    for name, tool in (("bandit", run_bandit), ("gosec", run_gosec)):
+        if not sast or repo is None:
+            results[name] = tool_result(
+                "not run", "not configured" if not sast else "no checkout to read"
+            )
+            continue
+        try:
+            results[name] = tool(sast, repo, env, work, out)
+        except subprocess.TimeoutExpired:
+            results[name] = tool_result(
+                "timed out", f"no result within {sast[name + '_timeout_s']} s"
+            )
+        except Exception as e:  # any break of one tool is its own entry, never a lost run record
+            results[name] = tool_result("crashed", f"{type(e).__name__}: {e}")
+
+
 def run(cfg: dict, spec: str) -> int:
     target = allowed(cfg, spec)
     if wrong_user(cfg, "run ..."):
@@ -190,72 +479,91 @@ def run(cfg: dict, spec: str) -> int:
     os.makedirs(out_dir, mode=0o750)
     started, outcome, code, detail = now(), "failed", None, ""
     kind, _, rest = target.partition(":")
-    work = None
+    work = os.path.join(cfg["workspace"], run_id)
+    env = child_env(cfg, out_dir)
+    repo_dir, packs = None, {}
+    tools: dict = {}
+    if kind == "repo":  # replaced as each one ends
+        tools = {n: tool_result("not run", "the run was interrupted") for n in ("bandit", "gosec")}
+    started_tools = False
     try:
-        env = child_env(cfg, out_dir)
-        repo_dir = None
-        if kind == "repo" and rest.startswith("https://"):
-            work = os.path.join(cfg["workspace"], run_id)
+        try:
             os.makedirs(work, mode=0o700)
-            repo_dir = os.path.join(work, "repo")
-            clone = [
-                "git",
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-c",
-                "protocol.allow=never",
-                "-c",
-                "protocol.https.allow=always",
-                "clone",
-                "--depth",
-                "1",
-                "--no-recurse-submodules",
-                rest,
-                repo_dir,
-            ]
-            subprocess.run(
-                clone,
-                check=True,
-                env={"PATH": "/usr/bin:/bin", "HOME": cfg["home"], "GIT_TERMINAL_PROMPT": "0"},
-                timeout=600,
-                capture_output=True,
-            )
-        with open(os.path.join(run_dir, "run.log"), "wb") as log:
-            try:
-                p = subprocess.run(
-                    argv_for(cfg, target, repo_dir),
-                    env=env,
-                    cwd=cfg["workspace"],
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    timeout=int(cfg["timeout_s"]),
+            if kind == "repo" and rest.startswith("https://"):
+                repo_dir = os.path.join(work, "repo")
+                clone = [
+                    "git",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "-c",
+                    "protocol.allow=never",
+                    "-c",
+                    "protocol.https.allow=always",
+                    "clone",
+                    "--depth",
+                    "1",
+                    "--no-recurse-submodules",
+                    rest,
+                    repo_dir,
+                ]
+                subprocess.run(
+                    clone,
+                    check=True,
+                    env={"PATH": "/usr/bin:/bin", "HOME": cfg["home"], "GIT_TERMINAL_PROMPT": "0"},
+                    timeout=600,
+                    capture_output=True,
                 )
-                code = p.returncode
-                outcome = "succeeded" if code == 0 else "failed"
-            except subprocess.TimeoutExpired:
-                outcome, detail = "timed-out", f"no result within {cfg['timeout_s']} s"
-    except (Refused, subprocess.SubprocessError, OSError) as e:
-        detail = str(e)[:300]
+            elif kind == "repo":
+                repo_dir = rest
+            with open(os.path.join(run_dir, "run.log"), "wb") as log:
+                try:
+                    p = subprocess.run(
+                        argv_for(cfg, target, repo_dir),
+                        env=env,
+                        cwd=cfg["workspace"],
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                        timeout=int(cfg["timeout_s"]),
+                    )
+                    code = p.returncode
+                    outcome = "succeeded" if code == 0 else "failed"
+                except subprocess.TimeoutExpired:
+                    outcome, detail = "timed-out", f"no result within {cfg['timeout_s']} s"
+            if kind == "repo":
+                packs, incomplete = rule_packs(out_dir)
+                if incomplete and outcome == "succeeded":
+                    outcome, detail = "incomplete", incomplete
+                started_tools = True
+                run_sast(cfg, repo_dir, env, work, out_dir, tools)
+        except (Refused, subprocess.SubprocessError, OSError) as e:
+            detail = str(e)[:300]
+        if kind == "repo" and not started_tools:  # the run broke before they could start
+            run_sast(cfg, None, env, work, out_dir, tools)
+    except BaseException:  # stopped by the operator or a lost session: what ran is still recorded
+        detail = detail or "interrupted"
+        raise
     finally:
-        if work:
-            shutil.rmtree(work, ignore_errors=True)
-    record = {
-        "schema": "hnx-raptor-run/1",
-        "run_id": run_id,
-        "target": target,
-        "mode": "web" if kind == "host" else "scan",
-        "started_utc": started,
-        "ended_utc": now(),
-        "outcome": outcome,
-        "exit_code": code,
-        "report_path": out_dir,
-        "detail": detail,
-    }
-    with open(os.path.join(run_dir, "summary.json"), "w", encoding="utf-8") as f:
-        json.dump(record, f, indent=2, sort_keys=True)
-        f.write("\n")
-    with open(os.path.join(cfg["results"], "index.jsonl"), "a", encoding="utf-8") as f:
-        f.write(json.dumps(record, sort_keys=True) + "\n")
+        shutil.rmtree(work, ignore_errors=True)
+        record = {
+            "schema": "hnx-raptor-run/1",
+            "run_id": run_id,
+            "target": target,
+            "mode": "web" if kind == "host" else "scan",
+            "started_utc": started,
+            "ended_utc": now(),
+            "outcome": outcome,
+            "exit_code": code,
+            "report_path": out_dir,
+            "detail": detail,
+        }
+        record |= packs
+        if kind == "repo":
+            record["tools"] = {"semgrep": semgrep_findings(out_dir)} | tools
+        with open(os.path.join(run_dir, "summary.json"), "w", encoding="utf-8") as f:
+            json.dump(record, f, indent=2, sort_keys=True)
+            f.write("\n")
+        with open(os.path.join(cfg["results"], "index.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(record, sort_keys=True) + "\n")
     print(json.dumps(record, sort_keys=True))
     return 0 if outcome == "succeeded" else 1
 
@@ -404,5 +712,11 @@ def main(argv: list[str]) -> int:
         return 2
 
 
+def stopped(number, _frame) -> None:
+    sys.exit(128 + number)  # an exception: the running tool's process group dies with the wrapper
+
+
 if __name__ == "__main__":
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, stopped)
     sys.exit(main(sys.argv))

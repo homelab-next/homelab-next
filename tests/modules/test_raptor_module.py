@@ -144,7 +144,8 @@ def _render(name: str, **over) -> str:
     ctx = {
         "raptor_user": "hnx-raptor", "raptor_targets": ["repo:/srv/example/code", "host:app.example.org"],
         "raptor_results": "/r", "raptor_workspace": "/w", "raptor_home": "/h", "raptor_venv": "/v",
-        "raptor_src": "/s", "raptor_run_timeout_s": 60, "raptor_gateway_base_url": "https://gateway.example.org",
+        "raptor_src": "/s", "raptor_run_timeout_s": 60, "raptor_bandit_venv": "/b", "raptor_bin": "/x",
+        "raptor_bandit_timeout_s": 60, "raptor_gosec_timeout_s": 60, "raptor_gateway_base_url": "https://gateway.example.org",
         "raptor_gateway_key_ref": "secret:raptor/gateway-key",
     }  # fmt: skip
     ctx.update(over)
