@@ -1867,7 +1867,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP"/dist/*.tar.gz -C "$out/sdist"
           python -m zipfile -l "$RUNNER_TEMP"/dist/*.whl >> "$GITHUB_STEP_SUMMARY"
           rm "$out"/wheel/*.dist-info/RECORD  # file hashes by construction
-          python tools/leak_scan.py "$out"
+          # the hub's app icons are the only binaries in the artefacts: each named, none globbed
+          python tools/leak_scan.py --allow-skip '*/homelabnext/status/static/apple-touch-icon.png' --allow-skip '*/homelabnext/status/static/icon-192.png' --allow-skip '*/homelabnext/status/static/icon-512.png' --allow-skip '*/homelabnext/status/static/icon-maskable-512.png' "$out"
 
   leak-scan:
     needs: lane
@@ -1883,7 +1884,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: scan the tree
-        run: python tools/leak_scan.py --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
+        run: python tools/leak_scan.py --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip homelabnext/status/static/apple-touch-icon.png --allow-skip homelabnext/status/static/icon-192.png --allow-skip homelabnext/status/static/icon-512.png --allow-skip homelabnext/status/static/icon-maskable-512.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
       - name: scan the commits of this push or pull request (messages, added lines, identities)
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}

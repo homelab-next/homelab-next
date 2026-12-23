@@ -230,7 +230,14 @@ class PublicActivity:
 
 def _shell(doc, title, main, decision, *, refresh=False) -> Response:
     nav = nav_html(doc, live=True, private=decision.allowed)
-    html = shell_html(doc, title, main, nav=nav, refresh_s=REFRESH_S if refresh else None)
+    html = shell_html(
+        doc,
+        title,
+        main,
+        nav=nav,
+        refresh_s=REFRESH_S if refresh else None,
+        app=decision.allowed,
+    )
     return 200, HTML, html.encode("utf-8")
 
 

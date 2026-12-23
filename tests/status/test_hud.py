@@ -26,6 +26,7 @@ from homelabnext.status import (
     load_views,
     sources_from_registry,
     views_problems,
+    webapp,
 )
 from homelabnext.status import hud as H
 from homelabnext.status import hud_words as W
@@ -431,11 +432,18 @@ def _internal_hrefs(lab, page):
     return [h for h in hrefs(page) if h not in menu and not h.startswith(("http:", "https:"))]
 
 
+def _without_app_head(page):
+    """``page`` less the web app's fixed head tags, which must be there once."""
+    assert page.count(webapp.HEAD) == 1
+    return page.replace(webapp.HEAD, "")
+
+
 def test_every_station_is_a_link_and_none_is_dead(lab):
     lab.rec("approvals", d("pending-approvals", "warn", "2 requests", value=2, work=True))
     page = lab.root()
     stations = re.findall(r'<a class="stn" href="([^"]*)"', page)
     n = sum(len(ln["stations"]) for ln in lab.views["hud"]["lines"])
+    page = _without_app_head(page)  # its fixed links are test_hub_app's
     assert len(stations) == n and all(stations)
     served = {"/", "/approvals"}
     for h in _internal_hrefs(lab, page):
@@ -748,6 +756,7 @@ def test_hostile_values_are_escaped_and_never_become_a_class(lab):
             .split("</style>")[-1]
             .replace("onerror=alert(1)&gt;", "")
         )
+        page = _without_app_head(page)  # fixed text, never from data
         assert set(re.findall(r"<([a-z0-9]+)", page)) <= TAGS
         assert "javascript:" not in " ".join(hrefs(page))
         for cls in re.findall(r'class="([^"]*)"', page.split("</style>")[-1]):

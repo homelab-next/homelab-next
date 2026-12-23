@@ -21,6 +21,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from . import webapp
 from .views import GENERATED_PANELS, PAGE_PANELS, dumps, public_status
 
 _CSS = """
@@ -469,16 +470,20 @@ def shell_html(
     tail: str = "",
     theme: str | None = None,
     body_class: str = "",
+    app: bool = True,
 ) -> str:
     """One page of the shell: the menu and ``main`` (already-escaped HTML).  ``body_class``: a
     fixed class on ``<body>`` (the HUD's top-bar layout; never from data).  ``head``/``tail``:
     trusted markup before the hub's stylesheet (so a CSP meta comes first) and at the end of
     ``body`` (the interactive maps' own
     stylesheet and script, :mod:`homelabnext.status.maps.assets`); ``theme``: a fixed
-    ``data-theme`` on ``<html>`` (those maps start dark)."""
+    ``data-theme`` on ``<html>`` (those maps start dark).  ``app``: link the web app's manifest and
+    icons (:mod:`homelabnext.status.webapp`); False for a signed-out reader and for a written
+    file, whose routes would answer ``403`` or not exist."""
     meta = f'<meta http-equiv="refresh" content="{int(refresh_s)}">' if refresh_s else ""
     attrs = f' data-theme="{_e(theme)}"' if theme else ""
     body = f' class="{_e(body_class)}"' if body_class else ""
+    head = (webapp.HEAD if app else "") + head
     return (
         "<!doctype html>\n"
         f'<html lang="en"{attrs}><head><meta charset="utf-8">'
@@ -513,7 +518,7 @@ def render_html(
             f"<h2>{_e(titles[vid])}</h2>{body}</section>"
         )
     nav = nav_html(doc, live=live, private=private, panels=panels)
-    return shell_html(doc, doc["title"], "".join(sections), nav=nav)
+    return shell_html(doc, doc["title"], "".join(sections), nav=nav, app=live and private)
 
 
 def write(

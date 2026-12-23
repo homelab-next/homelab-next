@@ -17,7 +17,7 @@ from reg_helpers import AUTHORIZED, ROOT, T0, VIEWS, front_door, request
 
 from homelabnext.registers.schema import RegisterError, validate_invariants
 from homelabnext.registry.model import load
-from homelabnext.status import build_status, cli, load_views, views_problems
+from homelabnext.status import build_status, cli, load_views, views_problems, webapp
 from homelabnext.status import registers as reg
 from homelabnext.status.agents import ActivityStore
 from homelabnext.status.agents.pages import AgentSite
@@ -617,6 +617,8 @@ def test_hostile_values_are_escaped_on_every_page(tmp_path):
             "id=%3Cscript%3E",
         ):
             html = _get(site, route, query)
+            assert html.count(webapp.HEAD) == 1  # the web app's fixed tags (test_hub_app)
+            html = html.replace(webapp.HEAD, "")
             assert "<script" not in html and "<img" not in html, (route, query)
             assert 'href="javascript' not in html and '<a href="javascript' not in html
             # no tag the page itself did not write: every "<" opens a known element

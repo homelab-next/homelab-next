@@ -56,6 +56,8 @@ def test_wheel_ships_package_data_and_entry_point(wheel_dir, tmp_path):
     assert "homelabnext/decide/examples/decision_spec.yml" in names
     assert "homelabnext/golden/examples/classifier_smoke.yml" in names
     assert "homelabnext/agent/terms.md" in names  # the terms every session pack carries
+    for icon in ("apple-touch-icon", "icon-192", "icon-512", "icon-maskable-512"):
+        assert f"homelabnext/status/static/{icon}.png" in names
     assert "homelabnext/generators/templates/caddy_site.tmpl" in names
     assert "homelabnext/_data/schemas/platform/site.schema.json" in names
     assert "homelabnext/_data/schemas/ocsf/authentication.v1.json" in names

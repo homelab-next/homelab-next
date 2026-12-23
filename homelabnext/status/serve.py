@@ -14,7 +14,7 @@ Read-only by construction: the handler answers ``GET`` and ``HEAD`` (every other
   never does;
 - **withheld** (:data:`~homelabnext.status.views.WITHHELD_ROUTES`, ``red``): the strategy,
   projects, orchestration, baselines, map and directory pages, the HUD's lists (``/hud``) and the
-  maps' script, ``403``
+  maps' script, and the web app's manifest and icons (:mod:`homelabnext.status.webapp`), ``403``
   unless the request passes the trusted front door, judged before any site does any work, and
   access-logged;
 - **private** (:data:`~homelabnext.status.views.PRIVATE_ROUTES`, ``red``): ``/private/*``, front
@@ -76,6 +76,7 @@ from typing import Any
 from homelabnext._http import is_loopback
 from homelabnext.edge_identity import IDENTITY_HEADERS
 
+from . import webapp
 from .release import ReleaseError
 from .render import render_html, style_hash
 from .tls import CONNECTION_DEADLINE_S, HANDSHAKE_TIMEOUT_S, TLSSettings
@@ -575,7 +576,10 @@ def make_server(
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            for k, v in {**_HEADERS, **(extra or {})}.items():
+            headers = {**_HEADERS, **(extra or {})}
+            csp = headers["Content-Security-Policy"]
+            headers["Content-Security-Policy"] = webapp.page_csp(csp, ctype, body)
+            for k, v in headers.items():
                 self.send_header(k, v)
             self.end_headers()
             if self.command != "HEAD":
@@ -729,6 +733,11 @@ def make_server(
                 decision = agents.authorize(client, self.headers) if agents else None
                 if decision is None or not decision.allowed:
                     return 403, "text/plain; charset=utf-8", b"forbidden: private view\n"
+                if hit := webapp.response(route):  # packaged files: no site and no document
+                    if agents.access_log is not None:
+                        # a browser asks again with every page it loads: one line an hour
+                        agents.access_log.append_throttled(decision.user or "", route.lstrip("/"))
+                    return hit
                 withheld = [
                     s
                     for s in (

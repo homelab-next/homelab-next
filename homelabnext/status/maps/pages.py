@@ -287,12 +287,13 @@ class MapSite:
         # a withheld page (ADR-0033): it is only ever shown through the front door
         nav = nav_html(doc, live=live, private=True, home=None if live else "index.html")
         if panel not in assets.INTERACTIVE:
-            return shell_html(doc, TITLES[panel], self.body(panel, doc), nav=nav)
+            return shell_html(doc, TITLES[panel], self.body(panel, doc), nav=nav, app=live)
         return shell_html(
             doc,
             TITLES[panel],
             self.body(panel, doc),
             nav=nav,
+            app=live,
             head=assets.head(live=live),
             tail=assets.tail(live=live),
             theme="dark",
