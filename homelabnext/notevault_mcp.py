@@ -13,9 +13,10 @@ and lane (a write tool is not even listed to a lane that may not use it):
   and a fixed-string search with line numbers, over files too large to page whole.
 * ``list_vault_files(prefix, order?, offset?, limit?)``: the names (``dir/`` first, then files)
   directly under a directory prefix, newest first (name descending) by default, paged by
-  ``offset``/``limit`` (at most ``list_max``), with ``total`` and ``next_offset``.
+  ``offset``/``limit`` (at most ``list_max``), with ``total`` and ``next_offset``. For ``proposed/``
+  a proposal that is only in the outbox is not among them: ``outbox_only`` names and marks it.
 * ``list_proposals_waiting()``: only for a lane with ``proposals: true``; no arguments. Every note
-  directly in ``proposed/``, newest first (at most :data:`PROPOSALS_MAX`), each with its title,
+  directly in ``proposed/`` or on its way there, newest first (at most :data:`PROPOSALS_MAX`), each with its title,
   type, severity, status, creation time, age and the label of its adjudication verdict (``""``
   when none; ``VALIDATED`` only for the text that the proposal has now). It reads only ``proposed/`` and ``agents/findings/adjudication/``, whatever the
   lane's ``readable`` entries (:meth:`Vault.list_proposals_waiting`).
@@ -193,6 +194,12 @@ ADJUDICATION = "agents/findings/adjudication/"
 _PROPOSAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.md")
 #: where a person's decision moves a proposal; only the snapshot has these
 DECIDED = ("human/approved/", "human/completed/", "human/denied/")
+#: what is said of a proposal that is only in the outbox (:func:`_outbox_marks`)
+ON_ITS_WAY, NOT_WAITING, UNKNOWN = "on-its-way", "not-waiting", "unknown"
+#: what is allowed for one run of the sync and for two clocks that differ.  A run empties the outbox
+#: first and sets the snapshot's time last, so it can miss a note written this shortly before that
+#: time.  docs/mcp-vault.md asks the sync to end within it
+SYNC_RUN_S = 900
 _VERDICT_LINE = re.compile(
     r"^[ \t]*verdict[ \t]*:[ \t]*\"?([A-Za-z][A-Za-z-]{1,40})\"?[ \t]*$", re.I | re.M
 )
@@ -585,6 +592,38 @@ def _decided_copies(snap: int, out: int, names: set[str]) -> set[str]:
         with contextlib.suppress(FileNotFoundError, NotADirectoryError, _Refused):
             decided.update(_scan(snap, folder))
     return (names - current) & decided
+
+
+def _outbox_marks(
+    out: int, names: set[str], vault: set[str] | None, synced: float, now: float
+) -> tuple[dict[str, str], str | None]:
+    """``({name: mark}, the snapshot's time)`` for ``names``, proposals that are only in the outbox.
+
+    ``vault`` is what ``proposed/`` of the snapshot holds (None: no such folder) and ``synced`` the
+    modification time of ``snapshot/``, which the sync sets at the end of each run that emptied the
+    outbox (docs/mcp-vault.md).  A note that a sync had the time to take and that is not in ``proposed/``
+    waits on nobody: it was settled, withdrawn, answered or refused, and which of them is not to be
+    seen here.  The time is None, and every mark ``unknown``, when it cannot be the last sync's: it
+    is not set, it lies ahead, or the vault already holds a note that was written after it."""
+    written: dict[str, float] = {}
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError, _Refused):
+        fd = _open_dir(out, ["proposed"])
+        try:
+            for name in names | (vault or set()):
+                with contextlib.suppress(FileNotFoundError):
+                    written[name] = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mtime
+        finally:
+            os.close(fd)
+    arrived = max((t for name, t in written.items() if name in (vault or set())), default=0.0)
+    known = 0 < synced <= now + SYNC_RUN_S and arrived <= synced + SYNC_RUN_S
+    marks = {}
+    for name in names:
+        if not known or vault is None or name not in written:
+            marks[name] = UNKNOWN
+        else:
+            marks[name] = NOT_WAITING if written[name] + SYNC_RUN_S < synced else ON_ITS_WAY
+    stamp = datetime.fromtimestamp(synced, UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if known else None
+    return marks, stamp
 
 
 @contextlib.contextmanager
@@ -1164,14 +1203,26 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
             },
         },
     }
+    if matches(lane.writable, "proposed/x.md"):
+        tools["list_vault_files"]["description"] += (
+            " For proposed/, entries is what waits on the operator, and outbox_only marks each "
+            f"proposal that was filed and is not there: {ON_ITS_WAY} (perhaps no sync took it yet), "
+            f"{NOT_WAITING} (a sync ran since: it was settled, withdrawn, answered or refused) or "
+            f"{UNKNOWN} (the server cannot tell). Look at both before you file the same again. "
+            "outbox_only_total counts them all."
+        )
     if lane.proposals:
         tools["list_proposals_waiting"] = {
             "description": (
                 "The proposals waiting on the operator: every note directly in proposed/, newest "
                 f"first, at most {PROPOSALS_MAX}. Each has name, title, type, severity, status, "
                 "created (UTC), age_s and verdict (the label of its adjudication verdict, or '' "
-                "when it has none for its present text: not yet validated). No arguments; the answer has total and "
-                "truncated."
+                "when it has none for its present text: not yet validated). mark is '' or, for a "
+                f"note that is only in the outbox, {ON_ITS_WAY} (it reaches the operator with the "
+                f"next sync) or {UNKNOWN} (the server cannot tell whether it still waits). "
+                "No arguments; the answer has total, truncated, "
+                "not_waiting (how many were filed and wait no longer: they are not listed) and "
+                "snapshot_time."
             ),
             "inputSchema": {**obj, "properties": {}},
         }
@@ -1661,21 +1712,27 @@ class Vault(CallerAuth):
         wanted = _field_names(args.get("fields", []), "fields")
         if not _allowed(scope.lane_scope, prefix, write=False):
             raise ToolError("prefix is outside this caller's scope")
-        names: set[str] = set()
-        seen = False
+        held: dict[int, set[str]] = {}  # what each tree holds, for the trees that have the folder
+        marks: dict[str, str] | None = None
         with _trees(self.s.root) as (snap, out):
+            synced = os.fstat(snap).st_mtime  # before its files are listed
             trees = [out, snap] if matches(scope.lane_scope.writable, prefix) else [snap]
             for base in trees:
                 try:
-                    names.update(_scan(base, prefix))
-                    seen = True
+                    held[base] = set(_scan(base, prefix))
                 except (FileNotFoundError, NotADirectoryError):
                     continue
                 except _Refused:
                     raise ToolError("prefix is refused (a link)") from None
+            names: set[str] = set().union(*held.values())
+            seen = bool(held)
             if prefix == "proposed/" and out in trees:
                 with contextlib.suppress(_Refused):
                     names -= _decided_copies(snap, out, names)
+                only = names - held.get(snap, set())
+                now = self._now().timestamp()
+                marks, stamp = _outbox_marks(out, only, held.get(snap), synced, now)
+                names -= only
             if scope.lane_scope.state_files and matches(scope.lane_scope.writable, prefix):
                 names.update(self._state_entries(out, prefix))
                 seen = seen or bool(names)
@@ -1693,9 +1750,17 @@ class Vault(CallerAuth):
         more = end < len(ordered)
         out_doc = {"prefix": prefix, "entries": page, "total": len(ordered), "offset": offset,
                    "next_offset": end if more else None, "truncated": more}  # fmt: skip
+        filed: list[str] = []
+        if marks is not None:
+            # what may still arrive is never cut off behind the settled ones, which pile up
+            filed = sorted(marks, reverse=newest)
+            filed = sorted(filed, key=lambda name: marks[name] == NOT_WAITING)[:limit]
+            out_doc["outbox_only"] = {name: marks[name] for name in filed}
+            out_doc["outbox_only_total"] = len(marks)
+            out_doc["snapshot_time"] = stamp
         if wanted:
             found: dict[str, dict[str, str]] = {}
-            for name in page:
+            for name in page + filed:
                 if not name.endswith(".md"):
                     continue
                 try:
@@ -1795,23 +1860,30 @@ class Vault(CallerAuth):
             return now
 
     def list_proposals_waiting(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
-        """The notes directly in ``proposed/`` (of ``outbox/`` and ``snapshot/``), newest first,
+        """The notes directly in ``proposed/`` of ``snapshot/``, and those of ``outbox/`` that may
+        still arrive there (:func:`_outbox_marks`), newest first,
         each with its front-matter facts and its adjudication label. Reads ``proposed/``,
         :data:`ADJUDICATION` and the file names (no content) under :data:`DECIDED`: at most :data:`PROPOSALS_SCAN` front matters of at most
         :data:`PROPOSAL_HEAD` bytes; returns at most :data:`PROPOSALS_MAX`."""
         if not scope.lane_scope.proposals:
             raise ToolError("this lane cannot list proposals")
         now = self._now().astimezone(UTC)
-        names: set[str] = set()
+        held: dict[int, set[str]] = {}
         rows: list[dict[str, Any]] = []
         with _trees(self.s.root) as (snap, out):
+            synced = os.fstat(snap).st_mtime  # before its files are listed
             for base in (out, snap):
                 try:
-                    names.update(n for n in _scan(base, "proposed/") if _PROPOSAL.fullmatch(n))
+                    held[base] = {n for n in _scan(base, "proposed/") if _PROPOSAL.fullmatch(n)}
                 except (FileNotFoundError, NotADirectoryError, _Refused):
                     continue
+            names: set[str] = set().union(*held.values())
             with contextlib.suppress(_Refused):
                 names -= _decided_copies(snap, out, names)
+            only = names - held.get(snap, set())
+            marks, stamp = _outbox_marks(out, only, held.get(snap), synced, now.timestamp())
+            gone = {name for name, mark in marks.items() if mark == NOT_WAITING}
+            names -= gone
             for name in sorted(names, reverse=True)[:PROPOSALS_SCAN]:
                 got = self._head(out, "proposed/" + name) or self._head(snap, "proposed/" + name)
                 if got is None:
@@ -1827,10 +1899,12 @@ class Vault(CallerAuth):
                     "created": created.strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "age_s": max(0, int((now - created).total_seconds())),
                     "verdict": self._verdict_label((out, snap), name),
+                    "mark": marks.get(name, ""),
                 })  # fmt: skip
         rows.sort(key=lambda r: (r["created"], r["name"]), reverse=True)
         return {"proposals": rows[:PROPOSALS_MAX], "total": len(names),
-                "truncated": len(names) > PROPOSALS_MAX}  # fmt: skip
+                "truncated": len(names) > PROPOSALS_MAX,
+                "not_waiting": len(gone), "snapshot_time": stamp}  # fmt: skip
 
     # -- writes
 

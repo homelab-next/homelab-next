@@ -1843,6 +1843,7 @@ def test_proposals_come_newest_first_with_their_verdict_and_age(waiting, vault):
     assert rows[0] == {
         "name": "2027-01-10-a-new.md", "title": "New one", "type": "idea", "severity": "low",
         "status": "open", "created": "2027-01-10T09:00:00Z", "age_s": 1815, "verdict": "",
+        "mark": "",
     }  # fmt: skip
     assert rows[1]["verdict"] == "VALIDATED-WITH-CAVEATS" and rows[1]["type"] == "rule change"
     assert rows[2]["verdict"] == "STALE" and rows[2]["severity"] == "high"
@@ -1959,11 +1960,13 @@ def test_the_proposals_tool_reads_only_front_matter_and_only_plain_notes(waiting
     assert len(json.dumps(got)) < 2000
 
 
-def test_a_missing_proposed_folder_is_an_empty_list(waiting):
+def test_a_missing_proposed_folder_is_an_empty_list(waiting, vault):
+    at(vault / "snapshot", SYNCED)
     srv = waiting()
     try:
         assert tool(srv, "list_proposals_waiting")[1] == {
             "proposals": [], "total": 0, "truncated": False,
+            "not_waiting": 0, "snapshot_time": "2027-01-10T09:00:00Z",
         }  # fmt: skip
     finally:
         srv.close()
@@ -2505,7 +2508,8 @@ def test_a_decided_proposal_is_not_waiting_although_the_outbox_keeps_its_copy(tm
         put(vault, "human/denied/2027-01-04-refiled.md", "x\n")
         waiting = ["2027-01-04-refiled.md", "2027-01-03-new.md"]
         err, out = tool(srv, "list_vault_files", {"prefix": "proposed/"})
-        assert not err and out["entries"] == waiting and out["total"] == 2
+        assert not err and out["entries"] == waiting[:1] and out["total"] == 1
+        assert out["outbox_only"] == {waiting[1]: "on-its-way"} and out["outbox_only_total"] == 1
         err, out = tool(srv, "list_proposals_waiting")
         assert not err and [r["name"] for r in out["proposals"]] == waiting and out["total"] == 2
         # the same title again today, after a decision: a new name, so it is not hidden
@@ -2516,10 +2520,167 @@ def test_a_decided_proposal_is_not_waiting_although_the_outbox_keeps_its_copy(tm
         )
         second = tool(srv, "write_proposal", args)[1]["path"]
         assert second != first
-        assert (
-            Path(second).name
-            in tool(srv, "list_vault_files", {"prefix": "proposed/"})[1]["entries"]
-        )
+        out = tool(srv, "list_vault_files", {"prefix": "proposed/"})[1]
+        assert out["outbox_only"][Path(second).name] == "on-its-way"
+    finally:
+        srv.close()
+
+
+# ---------------------------------------------------------------- filed, and where it is now
+
+#: the time of ``snapshot/`` in these tests: half an hour before NOW
+SYNCED = datetime(2027, 1, 10, 9, tzinfo=UTC).timestamp()
+RUN = notevault_mcp.SYNC_RUN_S
+
+
+def at(path, when):
+    os.utime(path, (when, when))
+
+
+def filed(root, name, when, *, trees=("outbox",)):
+    """A proposal of the agents, written at ``when``."""
+    for tree in trees:
+        proposal(root, name, title=name.removesuffix(".md"), tree=tree)
+        at(root / tree / "proposed" / name, when)
+
+
+@pytest.fixture
+def lists(tmp_path, vault):
+    """Both lists of one lane; ``snapshot/`` gets its time just before they are asked for."""
+    lane = {"writable": ["proposed/"], "proposals": True}
+    caller = {"user": USERS[ME], "agent": "example", "lanes": {"real": lane}}
+    srv = Srv(*make_vault(tmp_path, vault, callers=[caller]))
+
+    def ask(synced=SYNCED, **args):
+        at(vault / "snapshot", synced)
+        err, files = tool(srv, "list_vault_files", {"prefix": "proposed/", **args})
+        assert not err, files
+        err, open_ = tool(srv, "list_proposals_waiting")
+        assert not err, open_
+        return files, open_
+
+    ask.srv = srv
+    yield ask
+    srv.close()
+
+
+def rows(open_):
+    return {r["name"]: r["mark"] for r in open_["proposals"]}
+
+
+def test_a_proposal_no_sync_took_yet_is_on_its_way(lists, vault):
+    (vault / "snapshot" / "proposed").mkdir()
+    filed(vault, "new.md", SYNCED + 60)
+    files, open_ = lists()
+    assert (files["entries"], files["total"]) == ([], 0)
+    assert (files["outbox_only"], files["outbox_only_total"]) == ({"new.md": "on-its-way"}, 1)
+    assert files["snapshot_time"] == open_["snapshot_time"] == "2027-01-10T09:00:00Z"
+    assert rows(open_) == {"new.md": "on-its-way"}
+    assert (open_["total"], open_["not_waiting"]) == (1, 0)
+
+
+def test_a_proposal_that_a_sync_did_not_leave_in_the_vault_is_not_waiting(lists, vault):
+    filed(vault, "open.md", SYNCED - 7200, trees=("outbox", "snapshot"))
+    filed(vault, "withdrawn.md", SYNCED - 7200)
+    files, open_ = lists()
+    assert (files["entries"], files["total"]) == (["open.md"], 1)
+    assert files["outbox_only"] == {"withdrawn.md": "not-waiting"}
+    assert rows(open_) == {"open.md": ""}
+    assert (open_["total"], open_["truncated"], open_["not_waiting"]) == (1, False, 1)
+    err, got = tool(lists.srv, "read_vault_file", {"path": "proposed/withdrawn.md"})
+    assert not err and "withdrawn" in got["content"]
+
+
+def test_a_proposal_in_both_places_has_no_mark(lists, vault):
+    filed(vault, "both.md", SYNCED - 7200, trees=("outbox", "snapshot"))
+    filed(vault, "vault.md", SYNCED - 7200, trees=("snapshot",))
+    files, open_ = lists()
+    assert files["entries"] == ["vault.md", "both.md"]
+    assert (files["outbox_only"], files["outbox_only_total"]) == ({}, 0)
+    assert rows(open_) == {"vault.md": "", "both.md": ""} and open_["not_waiting"] == 0
+
+
+@pytest.mark.parametrize(
+    ("written", "mark"),
+    [
+        (SYNCED + 5, "on-its-way"),
+        (SYNCED, "on-its-way"),
+        (SYNCED - 5, "on-its-way"),  # the sync may have begun before the note was written
+        (SYNCED - RUN, "on-its-way"),
+        (SYNCED - RUN - 1, "not-waiting"),
+    ],
+)
+def test_a_sync_run_and_two_clocks_are_allowed_for(lists, vault, written, mark):
+    (vault / "snapshot" / "proposed").mkdir()
+    filed(vault, "note.md", written)
+    files, open_ = lists()
+    assert files["outbox_only"] == {"note.md": mark}
+    assert rows(open_) == ({} if mark == "not-waiting" else {"note.md": mark})
+
+
+def test_a_snapshot_time_a_few_seconds_ahead_is_a_clock_not_an_error(lists, vault):
+    (vault / "snapshot" / "proposed").mkdir()
+    filed(vault, "note.md", SYNCED - 7200)
+    assert lists(NOW.timestamp() + 5)[0]["outbox_only"] == {"note.md": "not-waiting"}
+
+
+@pytest.mark.parametrize("synced", [0, NOW.timestamp() + RUN + 60, SYNCED - 86400])
+def test_without_a_known_snapshot_time_the_server_says_so(lists, vault, synced):
+    """Not set, ahead of the clock, or older than a note that the vault already holds."""
+    filed(vault, "held.md", SYNCED - 3600, trees=("outbox", "snapshot"))
+    filed(vault, "note.md", SYNCED - 7200)
+    files, open_ = lists(synced)
+    assert files["entries"] == ["held.md"]
+    assert files["outbox_only"] == {"note.md": "unknown"} and files["snapshot_time"] is None
+    assert rows(open_) == {"held.md": "", "note.md": "unknown"}
+    assert open_["not_waiting"] == 0 and open_["snapshot_time"] is None
+
+
+def test_a_snapshot_time_that_was_never_set_is_unknown_by_itself(lists, vault):
+    (vault / "snapshot" / "proposed").mkdir()
+    filed(vault, "note.md", SYNCED)
+    files, _ = lists(0)
+    assert files["outbox_only"] == {"note.md": "unknown"} and files["snapshot_time"] is None
+
+
+def test_a_snapshot_without_the_folder_says_nothing_about_a_proposal(lists, vault):
+    filed(vault, "note.md", SYNCED - 7200)
+    files, open_ = lists()
+    assert files["entries"] == [] and files["outbox_only"] == {"note.md": "unknown"}
+    assert rows(open_) == {"note.md": "unknown"}
+
+
+def test_the_marks_follow_order_and_limit_and_have_their_fields(lists, vault):
+    (vault / "snapshot" / "proposed").mkdir()
+    for n in ("x.md", "y.md", "z.md"):
+        filed(vault, n, SYNCED + 60)
+    files, _ = lists(limit=2, fields=["title"])
+    assert set(files["outbox_only"]) == {"z.md", "y.md"} and files["outbox_only_total"] == 3
+    assert files["fields"] == {"z.md": {"title": "z"}, "y.md": {"title": "y"}}
+    assert set(lists(limit=2, order="name")[0]["outbox_only"]) == {"x.md", "y.md"}
+
+
+def test_what_may_still_arrive_is_not_cut_off_behind_the_settled_ones(lists, vault):
+    (vault / "snapshot" / "proposed").mkdir()
+    for n in ("p.md", "q.md", "r.md"):
+        filed(vault, n, SYNCED - 7200)
+    filed(vault, "s.md", SYNCED + 60)
+    for order in ("name", "newest"):
+        files, _ = lists(limit=2, order=order)
+        assert files["outbox_only"]["s.md"] == "on-its-way" and files["outbox_only_total"] == 4
+
+
+def test_only_a_lane_that_files_proposals_hears_of_the_outbox(tmp_path, vault):
+    filed(vault, "note.md", SYNCED + 60)
+    proposal(vault, "open.md")
+    lane = {"writable": ["agents/findings/example/"], "readable": ["proposed/"]}
+    caller = {"user": USERS[ME], "agent": "example", "lanes": {"real": lane}}
+    srv = Srv(*make_vault(tmp_path, vault, callers=[caller]))
+    try:
+        got = tool(srv, "list_vault_files", {"prefix": "proposed/"})[1]
+        assert got["entries"] == ["open.md"] and "outbox_only" not in got
+        got = tool(srv, "list_vault_files", {"prefix": "agents/findings/example/"})[1]
+        assert "outbox_only" not in got and "snapshot_time" not in got
     finally:
         srv.close()
 
