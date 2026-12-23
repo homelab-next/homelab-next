@@ -65,7 +65,15 @@ HTTP_TOOLS: dict[str, dict[str, Any]] = {
             "type": "object",
             "properties": {
                 "sql": {"type": "string", "description": "one SELECT, values as :name"},
-                "params": {"type": "object", "description": "values for the :name placeholders"},
+                # additionalProperties is said out loud: a client may add "properties": {} to a
+                # bare object, and a model server that builds a grammar from the schema then lets
+                # the model write {} and nothing else (tests/mcp/test_tool_argument_schemas.py)
+                "params": {
+                    "type": "object",
+                    "additionalProperties": True,
+                    "description": "a value for every :name in sql, for example "
+                    '{"t0": "2026-01-02T03:04:05Z"}',
+                },
                 "max_rows": {"type": "integer", "description": "rows to return at most"},
             },
             "required": ["sql"],
