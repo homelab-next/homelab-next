@@ -81,7 +81,6 @@ def test_observables_are_the_concrete_things_and_our_own_are_left_out():
     )
     got = {(o.kind, o.value) for o in found}
     assert ("cmdline", "--seed-insecure-server-url") in got
-    assert ("file_name", "seed_compressed_blob") in got
     assert ("domain", "updates.bad-seed.example") in got  # defanged in the text
     assert ("cve", "CVE-2026-0001") in got and ("cve", "CVE-2026-0002") in got
     assert not any(
@@ -89,6 +88,7 @@ def test_observables_are_the_concrete_things_and_our_own_are_left_out():
     )
     assert not any("not-a-cve" in v.lower() for _, v in got)
     text = "\n".join(skipped)
+    assert "seed_compressed_blob: a code identifier, not a file name" in text
     assert "browser.exe: a program name is not an indicator" in text
     assert "news.example: a site the lead cites" in text
     assert "vendor.example.internal: the lab's own infrastructure" in text
@@ -453,7 +453,9 @@ def test_the_template_draft_keys_on_the_most_specific_observable_or_says_none():
     case = filed_case(doc=bare)
     assert bp.template_draft(case) is None
     case.draft = None
-    assert "No draft: the lead names no observable" in bp.render_proposal(case, bare, now=NOW)
+    text = bp.render_proposal(case, bare, now=NOW)
+    assert "No detection draft: the article names no usable indicator" in text
+    assert "Approve turning the detection draft" not in text and "```json" not in text
 
 
 # ----------------------------------------------------------------------------- the CLI
@@ -751,6 +753,22 @@ def test_the_model_improves_the_draft_and_a_bad_reply_costs_nothing(tmp_path):
         assert "Drafted by: template." in text and needle in text and "rm -rf" not in text
 
 
+def test_a_lead_with_no_usable_indicator_gets_a_note_without_a_draft_or_a_model_call(tmp_path):
+    cfg = settings(
+        tmp_path,
+        model={"endpoint": "https://gw.example.internal", "role": "r", "key_file": "k"},
+    )
+    asked: list[str] = []
+    doc = lead(attack_techniques=[{"observable": "calls `net.webclient`"}], detection_logic=[])
+    eng = engine([doc], [gap()])
+    assert cli(tmp_path, eng, cfg=cfg, model=lambda m, t: asked.append(t)) == 0
+    (name,) = notes_in(tmp_path)
+    text = (tmp_path / "outbox" / name).read_text()
+    assert "No detection draft: the article names no usable indicator" in text
+    assert "```json" not in text and "Drafted by:" not in text
+    assert not asked and "Model use: 0 call(s)" in text
+
+
 def test_the_model_is_asked_at_most_its_limit_per_run(tmp_path):
     ids = [f"{i:016x}" for i in range(1, 4)]
     calls = []
@@ -862,7 +880,7 @@ def test_generic_names_files_and_addresses_are_never_hunted():
             "reads `config.yaml` and calls `os.environ` then fetches https://cdn.google.com/x",
             "beacon to updates.bad-seed.example, www.microsoft.com, d111.cloudfront.net",
             f"and {CDN_ADDR}, {RESOLVER_ADDR} and {DOC_ADDR}",
-            "writes `seed_compressed_blob` and `Settings.json`",
+            "writes `seed_blob.dat` and `Settings.json`",
         ],
         telemetry_needed=[],
         attack_techniques=[],
@@ -871,7 +889,7 @@ def test_generic_names_files_and_addresses_are_never_hunted():
     found, skipped = bp.observables(doc)
     got = {(o.kind, o.value) for o in found}
     assert ("domain", "updates.bad-seed.example") in got
-    assert ("file_name", "seed_compressed_blob") in got
+    assert ("file_name", "seed_blob.dat") in got
     values = {v for _, v in got}
     assert not values & {"config.yaml", "os.environ", "cdn.google.com", "www.microsoft.com"}
     assert not values & {"d111.cloudfront.net", CDN_ADDR, RESOLVER_ADDR, "settings.json"}
@@ -891,8 +909,132 @@ def test_ignore_generic_false_keeps_them_and_cves_are_always_kept():
     )
     found, _ = bp.observables(doc, ignore_generic=False)
     values = {o.value for o in found}
-    assert {"config.yaml", "os.environ", "d111.cloudfront.net"} <= values
+    assert {"config.yaml", "d111.cloudfront.net"} <= values
+    assert "os.environ" not in values  # no such top-level domain, whatever the setting
     kept, _ = bp.observables(doc)
     assert [o.kind for o in kept] == ["cve", "cve"] and {o.value for o in kept} == {
         "CVE-2026-0001", "CVE-2026-0002",
     }  # fmt: skip
+
+
+# ----------------------------------------------------------------------------- what is an indicator
+def article(*observable, detection=(), telemetry=(), sources=()):
+    """A lead that says only this: invented text, reserved names."""
+    return lead(
+        attack_techniques=[{"observable": o} for o in observable],
+        detection_logic=list(detection),
+        telemetry_needed=list(telemetry),
+        source_urls=list(sources),
+        cves=[],
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "the script calls net.webclient and tar.extract",  # no such top-level domain
+        "reads entry.linkpath and writes wallet.db and deps.lock",
+        "drops index.md and notes.rs",  # endings that are also top-level domains
+        "upgrade requests to Engine.IO paths and Socket.Example",  # written as a product
+        "paths that are non-engine.example endpoints",
+        "reads `entry.name` then `app.run` and `torch.save`",  # methods under real domains
+        "`from_pretrained` with `trust_remote_code` and `UV_INDEX_URL` set",  # identifiers
+        "the file `pip.conf` or `exploit.py` or `admin-ajax.php`",  # every project has them
+        "a link to https://www.php.net/changes, cisa.gov, osv.dev and raw.githubusercontent.com",
+    ],
+)
+def test_words_of_an_article_are_not_indicators(text):
+    found, skipped = bp.observables(article(text))
+    assert found == [], skipped
+
+
+@pytest.mark.parametrize(
+    ("text", "kind", "value"),
+    [
+        ("beacons to cdn.bad-seed.example", "domain", "cdn.bad-seed.example"),
+        ("beacons to Bad-Seed[.]IO", "domain", "bad-seed.io"),  # defanged: meant as a host
+        ("fetches from dropper[.]sh", "domain", "dropper.sh"),
+        ("fetches https://panel.bad-seed.rs/gate", "domain", "panel.bad-seed.rs"),
+        ("fetches hxxps://get.dropper.sh/x", "domain", "get.dropper.sh"),
+        ("beacons to BAD-SEED2.COM", "domain", "bad-seed2.com"),
+        ("Update requests go to cdn.bad-seed.example", "domain", "cdn.bad-seed.example"),
+        ("writes `payload_v2.ps1`", "file_name", "payload_v2.ps1"),
+        ("starts with `--seed-insecure-server-url`", "cmdline", "--seed-insecure-server-url"),
+    ],
+)
+def test_real_indicators_stay(text, kind, value):
+    found, _ = bp.observables(article(text))
+    assert [(o.kind, o.value) for o in found] == [(kind, value)]
+
+
+def test_the_publisher_and_the_reference_links_are_not_the_attacker():
+    found, skipped = bp.observables(
+        article(
+            "see vendor-blog.example and research.vendor-blog.example",
+            sources=["https://research.vendor-blog.example/post"],
+        )
+    )
+    assert found == []
+    assert sum("a site the lead cites" in s for s in skipped) == 2
+
+
+def test_advice_to_the_defender_is_not_the_attack():
+    advice = article(
+        detection=[
+            "Check `deps_setup.ps1` and mirror.internal-tools.example on every host.",
+            "Do not use the report's `/a/changes.log` or `--old-server-url` as an indicator.",
+        ],
+        telemetry=["DNS logs for resolver.helper.example and writes of `audit_rules.conf`"],
+    )
+    found, skipped = bp.observables(advice)
+    assert found == []
+    assert "mirror.internal-tools.example: named only in advice to the defender" in skipped
+    assert bp.template_draft(planned_case(found, doc=advice)[0]) is None
+
+
+def test_advice_takes_only_its_own_sentence_and_never_a_defanged_name():
+    doc = article(
+        detection=[
+            "Check the proxy for evil-updates[.]example. Alert on fetches from c2.bad-seed.example.",
+        ]
+    )
+    found, _ = bp.observables(doc)
+    assert {o.value for o in found} == {"evil-updates.example", "c2.bad-seed.example"}
+
+
+def test_a_value_the_attack_names_is_kept_though_advice_names_it_too():
+    doc = article("writes `stage_two.ps1`", detection=["Check for `stage_two.ps1`."])
+    found, skipped = bp.observables(doc)
+    assert [o.value for o in found] == ["stage_two.ps1"]
+    assert not any("advice" in s for s in skipped)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "runs `powershell -c iwr x; Start-Process y` and writes `payload_v2.ps1`",
+        "Check the hosts. `payload_v2.ps1` is dropped by the loader.",
+        "Verify the version.\n- the loader writes `payload_v2.ps1`",
+        "Query the process events for `payload_v2.ps1`",
+    ],
+)
+def test_advice_and_sentence_ends_do_not_lose_the_attacks_value(text):
+    found, skipped = bp.observables(article(detection=[text]))
+    assert [o.value for o in found] == ["payload_v2.ps1"], skipped
+
+
+@pytest.mark.parametrize(("kind", "field"), [("ip", "DestinationIp"), ("md5", "Hashes|contains")])
+def test_an_address_or_a_short_hash_alone_is_still_drafted(kind, field):
+    case, _ = planned_case([bp.Observable(kind, "a1b2", "t")])
+    assert bp.template_draft(case)["detection"]["selection"] == {field: ["a1b2"]}
+
+
+def test_a_commit_id_is_not_a_file_hash():
+    commit, digest = "a1" * 20, "b2" * 20
+    found, skipped = bp.observables(
+        article(
+            detection=[f"Alert on a build of commit `{commit}`. The dropper's sha1 is {digest}."]
+        )
+    )
+    assert [(o.kind, o.value) for o in found] == [("sha1", digest)]
+    assert f"{commit}: a commit id, not a file hash" in skipped

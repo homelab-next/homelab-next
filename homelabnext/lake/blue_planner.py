@@ -38,6 +38,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .defence_graph import STATES, DefenceGraphError, literal
+from .tlds import RESERVED, TLDS
 
 __all__ = [
     "DEFAULT_HUNTS",
@@ -85,6 +86,8 @@ _IPV4 = re.compile(r"(?<![\w.])(\d{1,3}(?:(?:\[\.\]|\.)\d{1,3}){3})(?![\w.])")
 _HEX = re.compile(
     r"(?<![0-9a-fA-F])([0-9a-fA-F]{32}|[0-9a-fA-F]{40}|[0-9a-fA-F]{64})(?![0-9a-fA-F])"
 )
+#: what stands before a git object id, which looks like a sha1 and is no file hash
+_GIT_ID = re.compile(r"\b(?:commit|revision|changeset)\W{0,3}\Z", re.IGNORECASE)
 _SWITCH = re.compile(r"(?<![\w-])(--[a-z][a-z0-9]+(?:-[a-z0-9]+){1,8})(?![\w-])")
 _TICKED = re.compile(r"`([^`\n]{3,160})`")
 _FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{5,80}\Z")
@@ -95,6 +98,26 @@ _FILE_ENDINGS = (
     "jsp", "lnk", "iso", "img", "msi", "hta", "scr", "zip", "rar", "7z", "docm", "xlsm", "json",
     "yml", "yaml", "xml", "conf", "cfg", "log", "txt", "html", "htm", "pdf", "so", "bin", "dat",
 )  # fmt: skip
+#: endings that are also real top-level domains, but in a report are a file (``index.md``)
+_NOT_A_DOMAIN_ENDINGS = frozenset(_FILE_ENDINGS) | {"md", "rs"}
+#: a sentence that opens like this tells the defender what to do; it does not describe the attack
+_ADVICE = re.compile(
+    r"\W*(?:check|do not|don't|never|treat|verify|confirm|audit|review|inventory|local triage|patch|"
+    r"update|upgrade|ensure|consider|validate|record)(?![\w-])",
+    re.IGNORECASE,
+)
+#: where a sentence ends: a new line, or a stop followed by what can open the next one
+_SENTENCE = re.compile(r"\s*\n\s*|(?<=[.!?;])\s+(?=[A-Z0-9`*\u2022-])")
+_TICKED_SPAN = re.compile(r"`[^`\n]*`")
+_SCHEME = re.compile(r"(?:https?|hxxps?)(?:://|\[://\])\Z", re.IGNORECASE)
+#: top-level domains that in a two-part token are far more often a method or an attribute
+#: (``torch.save``, ``entry.name``)
+_METHOD_WORDS = frozenset(
+    {"call", "data", "email", "map", "name", "new", "next", "now", "open", "post", "read", "run",
+     "save", "security", "target"}
+)  # fmt: skip
+#: lead fields that are advice as a whole: what the defender needs, not what the attacker does
+_ADVICE_FIELDS = ("telemetry_needed",)
 #: names that are everywhere: never an indicator
 _COMMON_NAMES = frozenset({"localhost", "example.com", "example.org", "example.net"})
 #: names that every network talks to (search, OS and package updates, code hosting, CDNs, cloud
@@ -110,6 +133,13 @@ GENERIC_DOMAINS = frozenset({
     "docker.com", "pypi.org", "pythonhosted.org", "npmjs.org", "npmjs.com", "python.org",
     "mozilla.org", "mozilla.com", "debian.org", "ubuntu.com", "w3.org", "wikipedia.org",
     "facebook.com", "twitter.com", "linkedin.com", "openssl.org", "letsencrypt.org",
+    # advisories, vulnerability databases, security news and project sites that reports link to
+    "cisa.gov", "nist.gov", "mitre.org", "cve.org", "first.org", "cert.org", "osv.dev",
+    "owasp.org", "abuse.ch", "virustotal.com", "vulncheck.com", "sploitus.com", "snyk.io",
+    "socket.dev", "bleepingcomputer.com", "thehackernews.com", "securityweek.com",
+    "php.net", "nodejs.org", "apache.org", "nginx.org", "kernel.org", "wordpress.org",
+    "rubygems.org", "crates.io", "golang.org", "go.dev", "maven.org", "huggingface.co",
+    "engine.io", "socket.io",
 })  # fmt: skip
 #: first labels of a dotted token that is code, not a host (``os.environ``, ``self.config``)
 _CODE_NAMESPACES = frozenset({
@@ -127,6 +157,7 @@ _GENERIC_FILE_NAMES = frozenset({
     "hosts", "authorized_keys", "crontab", "sudoers", ".env", ".bashrc", ".profile",
     "id_" + "rsa",  # the default SSH key file name, built so the leak scan does not read it as a path
     "secrets.yaml", "secrets.yml", "credentials.json", "composer.json", "pom.xml",
+    "pip.conf", "exploit.py", "poc.py", "admin-ajax.php",
 })  # fmt: skip
 #: public ranges shared by many sites (Cloudflare's published ranges) and the big public
 #: resolvers, as (octets, prefix bits): an address in one is never an indicator by itself
@@ -248,6 +279,17 @@ def _private(addr: str) -> bool:
     return not ip.is_global
 
 
+def _sentences(text: str) -> list[str]:
+    """``text`` cut into sentences, never inside a backtick span (a command has stops of its own)."""
+    ticked = [m.span() for m in _TICKED_SPAN.finditer(text)]
+    out, start = [], 0
+    for m in _SENTENCE.finditer(text):
+        if not any(a < m.start() < b for a, b in ticked):
+            out.append(text[start : m.start()])
+            start = m.end()
+    return [*out, text[start:]]
+
+
 def observables(
     lead: Mapping[str, Any],
     *,
@@ -258,8 +300,13 @@ def observables(
 ) -> tuple[list[Observable], list[str]]:
     """The concrete things a lead says to look for, and one line per thing left out.
 
-    Read from the lead's observables, detection logic and telemetry notes only (never its summary
-    or its source list).  Left out, with a reason: a name or address of the lab's own
+    Read from the lead's observables, detection logic and telemetry notes only (never its summary;
+    its source list only says which sites it cites).  A domain ends in a top-level domain that
+    exists and is not written like a product, a method or a file (``Engine.IO``, ``torch.save``,
+    ``index.md``) unless it is defanged or follows ``http://``; a file name
+    has a file ending, so a code identifier (``trust_remote_code``) is none.  A sentence of advice
+    to the defender, and the telemetry notes, give only what is unmistakable: defanged names,
+    addresses and hashes.  Left out, with a reason: a name or address of the lab's own
     infrastructure or of a site the lead merely cites (the loudest hit in a hunt is usually our
     own), an address that is not public, a name or path too short to mean anything, and whatever
     is past ``limit`` (most specific kinds are kept first).  With ``ignore_generic`` (the default)
@@ -278,6 +325,7 @@ def observables(
             raise PlannerError(f"hunt.ignore_networks: {n!r} is not a network") from None
     found: dict[tuple[str, str], Observable] = {}
     skipped: list[str] = []
+    advised: list[tuple[str, str]] = []
 
     def add(kind: str, value: str, origin: str) -> None:
         found.setdefault((kind, value), Observable(kind, value, origin))
@@ -288,56 +336,98 @@ def observables(
             skipped.append(line)
 
     for origin, raw in _texts(lead):
-        text = _CONTROL.sub(" ", raw)[:4000]
-        for m in _HEX.finditer(text):
-            h = m.group(1).lower()
-            add({32: "md5", 40: "sha1", 64: "sha256"}[len(h)], h, origin)
-        for m in _IPV4.finditer(text):
-            addr = m.group(1).replace("[.]", ".")
-            try:
-                ip = ipaddress.ip_address(addr)
-            except ValueError:
-                continue
-            if _private(addr):
-                skip(addr, "not a public address")
-            elif any(ip in n for n in nets):
-                skip(addr, "the lab's own infrastructure")
-            elif ignore_generic and any(ip in n for n in _GENERIC_NETWORKS):
-                skip(addr, "a CDN or public resolver address, shared by many sites")
-            else:
-                add("ip", addr, origin)
-        for m in _SWITCH.finditer(text):
-            add("cmdline", m.group(1), origin)
-        for m in _TICKED.finditer(text):
-            tok = m.group(1).strip()
-            if _URL_PATH.match(tok) and tok.count("/") >= 2:
-                add("url_path", tok, origin)
-            elif _FILE_NAME.match(tok) and ("_" in tok or "." in tok) and not tok.startswith("--"):
-                ending = tok.rsplit(".", 1)[-1].lower() if "." in tok else ""
-                if "." in tok and ending not in _FILE_ENDINGS:
-                    continue  # a dotted name that is no file: the domain pass judges it
-                if ending in ("exe", "dll") or tok.lower() in ("cmd.exe", "powershell.exe"):
-                    skip(tok, "a program name is not an indicator")
-                elif ignore_generic and tok.lower() in _GENERIC_FILE_NAMES:
-                    skip(tok, "a file name every project has")
+        for text in _sentences(_CONTROL.sub(" ", raw)[:4000]):
+            # a technique's observable describes the attack, however its sentence opens
+            advice = origin in _ADVICE_FIELDS or (
+                origin != "attack_techniques.observable" and _ADVICE.match(text) is not None
+            )
+            for m in _HEX.finditer(text):
+                h = m.group(1).lower()
+                if _GIT_ID.search(text, 0, m.start()):
+                    skip(h, "a commit id, not a file hash")
                 else:
-                    add("file_name", tok, origin)
-        for m in _DOMAIN.finditer(text):
-            name = m.group(1).replace("[.]", ".").lower().removeprefix("www.")
-            if name.rsplit(".", 1)[-1] in _FILE_ENDINGS:
-                continue
-            if _ignored_host(name, sorted(ignore)):
-                skip(name, "the lab's own infrastructure or a common name")
-            elif ignore_generic and _ignored_host(name, sorted(generic)):
-                skip(name, "a name every network talks to")
-            elif ignore_generic and name.split(".", 1)[0] in _CODE_NAMESPACES:
-                skip(name, "a code reference, not a host")
-            elif _ignored_host(name, sorted(cited)):
-                skip(name, "a site the lead cites, not an indicator")
-            elif "[.]" not in m.group(1) and name.count(".") < 1:
-                continue
-            else:
-                add("domain", name, origin)
+                    add({32: "md5", 40: "sha1", 64: "sha256"}[len(h)], h, origin)
+            for m in _IPV4.finditer(text):
+                addr = m.group(1).replace("[.]", ".")
+                try:
+                    ip = ipaddress.ip_address(addr)
+                except ValueError:
+                    continue
+                if _private(addr):
+                    skip(addr, "not a public address")
+                elif any(ip in n for n in nets):
+                    skip(addr, "the lab's own infrastructure")
+                elif ignore_generic and any(ip in n for n in _GENERIC_NETWORKS):
+                    skip(addr, "a CDN or public resolver address, shared by many sites")
+                else:
+                    add("ip", addr, origin)
+            for m in _SWITCH.finditer(text):
+                if advice:
+                    advised.append(("cmdline", m.group(1)))
+                else:
+                    add("cmdline", m.group(1), origin)
+            for m in _TICKED.finditer(text):
+                tok = m.group(1).strip()
+                if _URL_PATH.match(tok) and tok.count("/") >= 2:
+                    if advice:
+                        advised.append(("url_path", tok))
+                    else:
+                        add("url_path", tok, origin)
+                elif (
+                    _FILE_NAME.match(tok)
+                    and ("_" in tok or "." in tok)
+                    and not tok.startswith("--")
+                ):
+                    ending = tok.rsplit(".", 1)[-1].lower() if "." in tok else ""
+                    if "." in tok and ending not in _FILE_ENDINGS:
+                        continue  # a dotted name that is no file: the domain pass judges it
+                    if not ending:
+                        skip(tok, "a code identifier, not a file name")
+                    elif ending in ("exe", "dll") or tok.lower() in ("cmd.exe", "powershell.exe"):
+                        skip(tok, "a program name is not an indicator")
+                    elif ignore_generic and tok.lower() in _GENERIC_FILE_NAMES:
+                        skip(tok, "a file name every project has")
+                    elif advice:
+                        advised.append(("file_name", tok))
+                    else:
+                        add("file_name", tok, origin)
+            for m in _DOMAIN.finditer(text):
+                written = m.group(1)
+                defanged = "[.]" in written
+                # written as a host on purpose, whatever the name looks like
+                as_host = defanged or _SCHEME.search(text, 0, m.start()) is not None
+                name = written.replace("[.]", ".").lower().removeprefix("www.")
+                last = name.rsplit(".", 1)[-1]
+                last_written = written.rsplit(".", 1)[-1]
+                if not as_host and last in _FILE_ENDINGS:
+                    continue
+                if _ignored_host(name, sorted(ignore)):
+                    skip(name, "the lab's own infrastructure or a common name")
+                elif ignore_generic and _ignored_host(name, sorted(generic)):
+                    skip(name, "a name every network talks to")
+                elif ignore_generic and name.split(".", 1)[0] in _CODE_NAMESPACES:
+                    skip(name, "a code reference, not a host")
+                elif _ignored_host(name, sorted(cited)) or any(
+                    h.endswith("." + name) for h in cited
+                ):
+                    skip(name, "a site the lead cites, not an indicator")
+                elif last not in TLDS and last not in RESERVED:
+                    skip(name, "no such top-level domain: a code or file name")
+                elif not as_host and last in _NOT_A_DOMAIN_ENDINGS:
+                    skip(name, "a file name, not a host")
+                elif not as_host and name.count(".") == 1 and last in _METHOD_WORDS:
+                    skip(name, "a method or attribute name, not a host")
+                elif not as_host and (
+                    name.startswith("non-") or last_written not in (last, last.upper())
+                ):
+                    skip(name, "a product or a word of the text, not a host")
+                elif advice and not defanged:
+                    advised.append(("domain", name))
+                else:
+                    add("domain", name, origin)
+    for kind, value in advised:
+        if (kind, value) not in found:
+            skip(value, "named only in advice to the defender")
     for c in lead.get("cves") or []:
         c = str(c).upper()
         if _CVE.match(c):
@@ -521,13 +611,16 @@ _SIGMA_FIELD = {
     "domain": ("dns_query", "QueryName|endswith"),
     "url_path": ("proxy", "c-uri|contains"),
     "sha256": ("file_event", "Hashes|contains"),
+    "ip": ("network_connection", "DestinationIp"),
+    "sha1": ("file_event", "Hashes|contains"),
+    "md5": ("file_event", "Hashes|contains"),
 }
 
 
 def template_draft(case: Case) -> dict[str, Any] | None:
     """A detection draft built by rule from the case's observables: the most specific kind that a
     Sigma log source can carry.  ``None`` when the lead names nothing concrete enough."""
-    for kind in ("cmdline", "file_name", "url_path", "domain", "sha256"):
+    for kind in _SIGMA_FIELD:
         values = sorted({o.value for o in case.observables if o.kind == kind})[:8]
         if not values:
             continue
@@ -859,7 +952,7 @@ def render_proposal(
             f"Review the {case.hits} hunt hit(s) below. A hit on a pattern taken from report text "
             "is a thing to look at, not a finding of compromise."
         )
-    if "detection" in case.outcomes:
+    if "detection" in case.outcomes and case.draft:
         asks.append(
             "Approve turning the detection draft below into a tested rule (fixtures first; a rule "
             "that names our products or hosts belongs in the private overlay, ADR-0056 D6)."
@@ -967,7 +1060,7 @@ def render_proposal(
             ]
         else:
             out.append(
-                "No draft: the lead names no observable a rule could key on. Its own detection notes, quoted:"
+                "No detection draft: the article names no usable indicator. Its own detection notes, quoted:"
             )
         for line in (lead.get("detection_logic") or [])[:6]:
             out.append(_quote(line, 400))

@@ -456,8 +456,10 @@ def _run(
                 )
             bp.judge(case, hunts_over=over)
             if "detection" in case.outcomes:
-                case.draft, case.drafted_by = bp.template_draft(case), "template"
-                if ask is not None and model_calls < model_budget:
+                case.draft = bp.template_draft(case)
+                case.drafted_by = "template" if case.draft else ""
+                # with no usable indicator there is nothing for a model to improve
+                if case.draft and ask is not None and model_calls < model_budget:
                     case.live_decoders = store.live_decoders(case.assets, build_id)
                     model_calls += 1
                     case.model_calls = 1
@@ -479,7 +481,7 @@ def _run(
                                 draft,
                                 f"model:{bp.clean(model_cfg['role'], 40)}",
                             )
-                elif ask is not None:
+                elif case.draft and ask is not None:
                     case.notes.append(
                         "this run's model-call limit was reached; the draft is the template's"
                     )
