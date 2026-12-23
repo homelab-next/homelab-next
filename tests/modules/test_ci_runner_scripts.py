@@ -12,10 +12,12 @@
 
 from __future__ import annotations
 
+import email.message
 import importlib.util
 import io
 import json
 import subprocess
+import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -724,6 +726,315 @@ def test_pool_and_single_host_cli_forms():
     ):
         with pytest.raises(SystemExit):
             feeder.parse(base + bad)
+
+
+class _CountingForge(_OtherForge):
+    def __init__(self, queued):
+        super().__init__(queued)
+        self.asks = 0
+
+    def queued_jobs(self, labels):
+        self.asks += 1
+        if isinstance(self.queued, Exception):
+            raise self.queued
+        return self.queued
+
+
+def test_an_also_repository_s_demand_is_asked_once_a_round_for_all_hosts():
+    other = _CountingForge(2)
+    f, _, ha, hb, _ = _two_hosts(_status(["waiting"] * 4), _status(["waiting"] * 4),
+                                 buffer=0, extras=[(other, ["ov"], "ov")])  # fmt: skip
+    f.round()
+    assert other.asks == 1
+    assert len(ha.puts) >= 2 and len(hb.puts) >= 2  # each host still covers the queue itself
+    f.round()
+    assert other.asks == 2
+
+
+def test_demand_is_asked_at_most_every_demand_interval():
+    other, now = _CountingForge(0), [0.0]
+    args = _args(extras=[(other, ["ov"], "ov")], demand_interval=20.0)
+    f = feeder.Feeder(FakeForge(), FakeHost(_status(["waiting"])), args, clock=lambda: now[0])
+    for now[0] in (0.0, 5.0, 10.0, 15.0):
+        f.round()
+    assert other.asks == 1
+    now[0] = 20.0
+    f.round()
+    assert other.asks == 2
+
+
+def test_with_the_default_intervals_the_demand_is_asked_every_round():
+    a = feeder.parse(["--repo", "o/r", "--host", "u@h", "--ssh-key", "k", "--also", "o/ov=ov=ov"])
+    other, now = _CountingForge(0), [0.0]
+    a.extras = [(other, ["ov"], "ov")]
+    f = feeder.Feeder(FakeForge(), FakeHost(_status(["waiting"])), a, clock=lambda: now[0])
+    for i in range(4):
+        now[0] = i * a.interval
+        f.round()
+    assert other.asks == 4
+
+
+def test_a_failed_demand_question_leaves_no_stale_number_and_is_not_repeated_at_once(capsys):
+    other, now = _CountingForge(1), [0.0]
+    host = FakeHost(_status(["waiting"] * 2))
+    args = _args(extras=[(other, ["ov"], "ov")], demand_interval=20.0, buffer=0)
+    f = feeder.Feeder(FakeForge(), host, args, clock=lambda: now[0])
+    f.round()
+    other.queued, now[0] = RuntimeError("api down"), 20.0
+    host.puts.clear()
+    for now[0] in (20.0, 25.0, 39.0):
+        f.round()
+    assert other.asks == 2 and not [n for n, _ in host.puts if "-ov-" in n]
+    assert capsys.readouterr().out.count("ov demand failed") == 1
+
+
+def test_an_answer_used_again_registers_nothing_twice_for_a_job_already_taken():
+    other, now = _CountingForge(2), [0.0]
+    host = FakeHost(_status(["waiting"] * 6))
+    args = _args(extras=[(other, ["ov"], "ov")], demand_interval=20.0, buffer=0)
+    f = feeder.Feeder(_IdleForge(_idle(3)), host, args, clock=lambda: now[0])
+    f.round()
+    theirs = [n for n, _ in host.puts if "-ov-" in n]
+    assert len(theirs) == 2
+    # both VMs have started their jobs; the answer from before still says two are queued
+    host.st = _status(["running"] * 6)
+    for i, name in enumerate(theirs):
+        host.st["slots"][str(i)]["runner"] = name
+    host.puts.clear()
+    now[0] = 5.0
+    f.round()
+    assert host.puts == [] and f.forge.deleted == []  # nor is an idle runner released for them
+    now[0] = 20.0  # asked again: two jobs still (or newly) queued are served
+    f.round()
+    assert len([n for n, _ in host.puts if "-ov-" in n]) == 2
+
+
+def _headers(**kw):
+    m = email.message.Message()
+    for k, v in kw.items():
+        m[k.replace("_", "-")] = str(v)
+    return m
+
+
+class FakeApi:
+    """The forge's REST API as an opener: ETags, 304, a rate limit and the calls it was sent."""
+
+    def __init__(self, runs=0):
+        self.runs, self.sent, self.counted, self.limit = runs, [], 0, None
+
+    def __call__(self, req, timeout):
+        path = req.full_url.split("/repos/", 1)[1]
+        self.sent.append((req.get_method(), path, req.get_header("If-none-match")))
+        if self.limit:
+            code, head = self.limit
+            raise urllib.error.HTTPError(req.full_url, code, "refused", head, None)
+        if path.endswith("/jobs?per_page=100"):
+            doc = {"jobs": []}
+        elif "status=in_progress" in path:
+            doc = {"workflow_runs": [{"id": i} for i in range(self.runs)]}
+        elif "generate-jitconfig" in path:
+            doc = {"encoded_jit_config": ENC}
+        else:
+            doc = {"workflow_runs": [], "runners": [], "value": "on"}
+        raw = json.dumps(doc).encode()
+        etag = f'"{len(raw)}-{hash(raw)}"'
+        if req.get_header("If-none-match") == etag:
+            raise urllib.error.HTTPError(req.full_url, 304, "not modified", _headers(), None)
+        self.counted += 1
+        r = io.BytesIO(raw)
+        r.headers = _headers(ETag=etag)
+        return r
+
+
+def test_a_get_is_conditional_and_a_304_gives_the_kept_answer():
+    api = FakeApi(runs=1)
+    forge = feeder.Forge("o/r", "t0ken", opener=api)
+    first = forge.call("GET", "/actions/runs?status=in_progress&per_page=100")
+    first["workflow_runs"].clear()  # a caller cannot spoil the kept answer
+    again = forge.call("GET", "/actions/runs?status=in_progress&per_page=100")
+    assert again == {"workflow_runs": [{"id": 0}]}
+    assert api.sent[0][2] is None and api.sent[1][2] and api.counted == 1
+    assert (forge.budget.sent, forge.budget.unchanged) == (2, 1)
+
+
+def test_the_kept_answers_are_bounded():
+    forge = feeder.Forge("o/r", "t0ken", opener=FakeApi())
+    for i in range(feeder.CACHED + 50):
+        forge.call("GET", f"/actions/runs/{i}/jobs?per_page=100")
+    assert len(forge._seen) == feeder.CACHED
+    assert f"/actions/runs/{feeder.CACHED + 49}/jobs?per_page=100" in forge._seen
+
+
+def _limited(limit, host=None, **kw):
+    now, api = [0.0], FakeApi()
+    budget = feeder.Budget(clock=lambda: now[0], wall=lambda: 1000.0 + now[0])
+    forge = feeder.Forge("o/r", "t0ken", opener=api, budget=budget)
+    other = feeder.Forge("o/ov", "t0ken", opener=api, budget=budget)
+    host = host or FakeHost(_status(["waiting"]))
+    args = _args(extras=[(other, ["ov"], "ov")], demand_interval=20.0, **kw)
+    api.limit = limit
+    return feeder.Feeder(forge, host, args, clock=lambda: now[0]), api, host, now
+
+
+@pytest.mark.parametrize(
+    ("limit", "wait"),
+    [
+        ((403, _headers(x_ratelimit_remaining=0, x_ratelimit_reset=1600)), 600),
+        ((429, _headers(retry_after=90)), 90),
+        ((403, _headers(x_ratelimit_remaining=0, x_ratelimit_reset=999999)), 3600),
+    ],
+)
+def test_a_rate_limit_stops_the_asking_with_one_line_at_each_end(limit, wait, capsys):
+    f, api, host, now = _limited(limit)
+    for now[0] in (0.0, 5.0, wait / 2, wait - 1.0):
+        f.round()  # no error: nothing for the loop to print each round
+    assert len(api.sent) == 1 and host.puts == []
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1 and f"no REST calls for {wait} s" in out and "t0ken" not in out
+    api.limit, now[0] = None, float(wait)
+    f.round()
+    out = capsys.readouterr().out
+    assert out.count("rate limit over") == 1 and host.puts and "t0ken" not in out
+
+
+def test_a_refused_mint_is_a_rate_limit_like_any_other(capsys):
+    f, api, host, _ = _limited(None, selection_var="")
+    limit = (403, _headers(x_ratelimit_remaining=0, x_ratelimit_reset=1600))
+
+    def mint_refused(req, timeout):
+        api.limit = limit if req.get_method() == "POST" else None
+        return api(req, timeout)
+
+    f.forge._open = mint_refused
+    f.round()
+    sent = len(api.sent)
+    f.round()
+    assert len(api.sent) == sent and host.puts == []
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1 and "rate limited" in out
+
+
+def test_a_refused_demand_question_is_not_reported_as_a_failed_one(capsys):
+    f, api, host, now = _limited(None, selection_var="")
+    limit = (429, _headers(retry_after=600))
+
+    def runs_refused(req, timeout):
+        api.limit = limit if "/actions/runs?" in req.full_url else None
+        return api(req, timeout)
+
+    f.extras[0][0]._open = runs_refused
+    f.round()
+    assert host.puts == [] and len(api.sent) == 1
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1 and "demand failed" not in out
+    f.extras[0][0]._open, api.limit, now[0] = api, None, 600.0
+    f.round()  # asked again as soon as the limit is over
+    assert len(api.sent) > 1 and host.puts
+
+
+def _refusal(code, body=b"", **head):
+    fp = io.BytesIO(body)
+    return urllib.error.HTTPError("https://example.com", code, "refused", _headers(**head), fp)
+
+
+SECONDARY = b'{"message": "You have exceeded a Secondary Rate Limit. secret-body-text"}'
+
+
+@pytest.mark.parametrize(
+    ("error", "wait"),
+    [
+        (_refusal(429), 60),
+        # calls remain, so the reset time of the primary allowance says nothing about this one
+        (_refusal(429, x_ratelimit_remaining=4000, x_ratelimit_reset=4000), 60),
+        (_refusal(403, SECONDARY, x_ratelimit_remaining=4000, x_ratelimit_reset=4000), 60),
+        (_refusal(403, SECONDARY, retry_after=7), 7),
+    ],
+)
+def test_a_secondary_rate_limit_without_headers_is_a_rate_limit(error, wait, capsys):
+    budget = feeder.Budget(clock=lambda: 0.0, wall=lambda: 1000.0)
+    assert budget.refused(error) and budget.until == wait
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1 and "secret-body-text" not in out
+
+
+def test_a_plain_403_is_an_error_not_a_rate_limit():
+    body = b'{"message": "Resource not accessible by personal access token"}'
+    f, _, _, _ = _limited(None)
+    error = _refusal(403, body, x_ratelimit_remaining=4000)
+
+    def refused(req, timeout):
+        raise error
+
+    f.forge._open = refused
+    with pytest.raises(urllib.error.HTTPError):
+        f.round()
+    assert f.budget.until is None
+
+
+def test_a_rate_limit_never_switches_the_pool_off_but_a_silent_host_still_does():
+    f, api, host, now = _limited(None)
+    f.round()
+    api.limit = (403, _headers(x_ratelimit_remaining=0, x_ratelimit_reset=4600))
+    now[0] = 30.0
+    f.round()
+    now[0] = 1000.0  # far past --down-after, the host answering all along
+    f.round()
+    host.st = RuntimeError("no route")  # silent for 50 s only
+    api.limit, now[0] = None, 1050.0
+    f.budget.until = now[0]
+    with pytest.raises(RuntimeError):
+        f.round()
+    assert not [s for s in api.sent if s[0] in ("POST", "PATCH") and "variables" in s[1]]
+    now[0] = 1200.0  # silent past --down-after: its own silence switches it off
+    f.forge.get_var = lambda name: "on"
+    written = []
+    f.forge.set_var = lambda name, value: written.append(value)
+    with pytest.raises(RuntimeError):
+        f.round()
+    assert written == ["off"]
+
+
+def test_the_number_of_calls_is_printed_once_an_hour(capsys):
+    f, _, _, now = _limited(None)
+    f.round()
+    now[0] = 3599.0
+    f.round()
+    assert "REST calls" not in capsys.readouterr().out
+    sent, unchanged = f.budget.sent, f.budget.unchanged
+    now[0] = 3600.0
+    f.round()
+    line = f"REST calls in the last hour: {sent} sent, {unchanged} of them answered 304"
+    assert capsys.readouterr().out.count(line) == 1
+    assert f.budget.sent < sent
+
+
+@pytest.mark.parametrize(("runs", "most"), [(0, 800), (3, 1500)])
+def test_an_hour_of_the_measured_set_up_stays_far_inside_the_allowance(runs, most):
+    """--interval 5, two hosts, one --also repository, the other options at their defaults."""
+    now, api = [0.0], FakeApi(runs)
+    budget = feeder.Budget(clock=lambda: now[0])
+    a = feeder.parse(["--repo", "o/r", "--ssh-key", "k", "--pool", "pma=u@host-a",
+                      "--pool", "pmb=u@host-b", "--also", "o/ov=ov=ov",
+                      "--interval", "5", "--selection-var", "POOL"])  # fmt: skip
+    a.extras = [(feeder.Forge("o/ov", "t", opener=api, budget=budget), ["ov"], "ov")]
+    f = feeder.Feeder(
+        feeder.Forge("o/r", "t", opener=api, budget=budget),
+        # at rest each host already holds its --buffer of spooled registrations: nothing to mint
+        [
+            (tag, FakeHost(_status(["running"] * 4, spooled=[f"hnx-ci-{tag}-{i}" for i in "ab"])))
+            for tag, _ in a.pools
+        ],
+        a,
+        clock=lambda: now[0],
+    )
+    for i in range(720):
+        now[0] = i * 5.0
+        f.round()
+    print(f"runs={runs}: {len(api.sent)} sent, {api.counted} counted")
+    demand = 240 * (2 + runs)
+    listings = 4 * 36 * 2  # orphans and idle runners: two hosts, two repositories
+    assert len(api.sent) == demand + listings + 1 <= most
+    assert api.counted < 20  # nothing changes here, so nearly every answer is a 304
 
 
 # ----------------------------------------------------------------------------- the job-started hook

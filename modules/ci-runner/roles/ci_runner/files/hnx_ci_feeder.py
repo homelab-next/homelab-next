@@ -32,11 +32,19 @@ known-hosts file for all). Each host is fed from its own status and buffer, its 
 named ``hnx-ci-TAG-...`` and its orphans and idle runners are only those with that prefix, so one
 host's spooled registrations are never another's orphans. The switch is on while any host answers
 and off only once none has for ``--down-after``. A host that fails does not stop the others' round.
+
+The REST allowance is the whole account's, so the feeder spends little of it: an ``--also``
+repository's demand is asked once for all hosts and at most every ``--demand-interval`` seconds,
+and GETs are conditional (an unchanged answer, 304, is free). When the forge refuses for the rate
+limit, nothing is asked until the time it names (an hour at most); the hosts are still watched.
+Once an hour the journal gets the number of calls sent.
 """
 
 from __future__ import annotations
 
 import argparse
+import collections
+import contextlib
 import json
 import os
 import secrets
@@ -50,13 +58,85 @@ API = "https://api.github.com"
 PREFIX = "hnx-ci-"
 LIVE = {"booting", "running"}
 IDLE = {"waiting", "done"}
+CACHED = 256  # GET answers kept per repository, least recently asked dropped first
+HOUR = 3600.0
+
+
+class RateLimited(RuntimeError):
+    """A REST call refused, or not sent, because the allowance is used up."""
+
+
+def secondary(e: urllib.error.HTTPError) -> bool:
+    """Whether a refusal's text names a secondary rate limit, which may come with no header. Only
+    its start is read, and none of it is printed."""
+    try:
+        return b"secondary rate limit" in e.read(4096).lower()
+    except Exception:  # no body, or it cannot be read: not known to be a limit
+        return False
+
+
+class Budget:
+    """What every Forge of one token shares: the lockout and the count of calls."""
+
+    def __init__(self, clock=time.monotonic, wall=time.time):
+        self.clock, self.wall = clock, wall
+        self.until: float | None = None
+        self.since = clock()
+        self.sent = self.unchanged = 0
+
+    def blocked(self) -> bool:
+        if self.until is None:
+            return False
+        if self.clock() < self.until:
+            return True
+        self.until = None
+        print("feeder: rate limit over, asking the forge again", flush=True)
+        return False
+
+    def refused(self, e: urllib.error.HTTPError) -> bool:
+        """Whether ``e`` is a rate limit; if so, ask nothing until the time it names, else for a
+        minute. Every 429 is one; a 403 only when its headers or its text say so."""
+        head = e.headers or {}
+        retry = head.get("retry-after")
+        spent = head.get("x-ratelimit-remaining") == "0"
+        if e.code != 429 and not (e.code == 403 and (retry or spent or secondary(e))):
+            return False
+        wait = 60.0
+        with contextlib.suppress(TypeError, ValueError):
+            if retry:
+                wait = float(retry)
+            elif spent:
+                wait = float(head.get("x-ratelimit-reset")) - self.wall()
+        wait = min(HOUR, wait) if wait > 0 else 60.0
+        self.until = self.clock() + wait
+        print(f"feeder: rate limited (HTTP {e.code}), no REST calls for {wait:.0f} s", flush=True)
+        return True
+
+    def report(self) -> None:
+        if self.clock() - self.since < HOUR:
+            return
+        print(
+            f"feeder: REST calls in the last hour: {self.sent} sent, "
+            f"{self.unchanged} of them answered 304",
+            flush=True,
+        )
+        self.since, self.sent, self.unchanged = self.clock(), 0, 0
 
 
 class Forge:
     """The few REST calls the feeder makes, with a token it never prints."""
 
-    def __init__(self, repo: str, token: str, api: str = API, opener=urllib.request.urlopen):
+    def __init__(
+        self,
+        repo: str,
+        token: str,
+        api: str = API,
+        opener=urllib.request.urlopen,
+        budget: Budget | None = None,
+    ):
         self.repo, self._token, self.api, self._open = repo, token, api, opener
+        self.budget = budget or Budget()
+        self._seen: collections.OrderedDict[str, tuple[str, bytes]] = collections.OrderedDict()
 
     def call(self, method: str, path: str, body: dict | None = None) -> dict | None:
         req = urllib.request.Request(
@@ -70,8 +150,29 @@ class Forge:
                 "User-Agent": "hnx-ci-feeder",
             },
         )
-        with self._open(req, timeout=30) as r:
-            raw = r.read()
+        if self.budget.blocked():
+            raise RateLimited(f"{method} not sent: rate limited")
+        hit = self._seen.get(path) if method == "GET" else None
+        if hit:
+            req.add_header("If-None-Match", hit[0])
+        self.budget.sent += 1
+        try:
+            with self._open(req, timeout=30) as r:
+                raw = r.read()
+                etag = r.headers.get("ETag") if method == "GET" else None
+        except urllib.error.HTTPError as e:
+            if e.code == 304 and hit:
+                self.budget.unchanged += 1
+                raw, etag = hit[1], hit[0]
+            elif self.budget.refused(e):
+                raise RateLimited(f"{method} refused: HTTP {e.code}") from None
+            else:
+                raise
+        if etag:
+            self._seen[path] = (etag, raw)
+            self._seen.move_to_end(path)
+            while len(self._seen) > CACHED:
+                self._seen.popitem(last=False)
         return json.loads(raw) if raw else None
 
     def mint(self, name: str, labels: list[str], group: int = 1) -> str:
@@ -248,6 +349,8 @@ class Target:
         self.last_live = clock_now
         self.status: dict | None = None  # this round's answer, None when it gave none
         self.seen: dict[int, float] = {}  # runner id -> when this process first saw it idle
+        # --also index -> (round its demand was asked in, registrations that answer has had)
+        self.covered: dict[int, tuple[int, int]] = {}
 
     def extra_tag(self, tag: str) -> str:
         """The name tag of an ``--also`` repository's registrations on this host."""
@@ -269,6 +372,9 @@ class Feeder:
         self.reserve = getattr(args, "reserve", 0)
         self.rounds = 0
         self.routed: str | None = None
+        self.budget = getattr(forge, "budget", None) or Budget()
+        # --also index -> (round asked in, when, queued jobs or None when the question failed)
+        self.asked: dict[int, tuple[int, float, int | None]] = {}
 
     def route(self, value: str) -> None:
         if not self.args.selection_var or value == self.routed:
@@ -278,8 +384,35 @@ class Feeder:
             print(f"feeder: {self.args.selection_var} = {value}", flush=True)
         self.routed = value
 
+    def route_unless_limited(self, value: str) -> None:
+        # the budget has said so once; asked again when the limit is over
+        with contextlib.suppress(RateLimited):
+            self.route(value)
+
+    def demand(self, i: int) -> tuple[int, float, int | None]:
+        """The queued jobs of one ``--also`` repository: asked at most once a round, for all its
+        hosts, and at most every ``--demand-interval`` seconds. A failed question leaves no
+        number, so an older one is never used after it."""
+        forge, labels, tag = self.extras[i]
+        now = self.clock()
+        last = self.asked.get(i)
+        every = getattr(self.args, "demand_interval", 0)
+        if last and (last[0] == self.rounds or now - last[1] < every):
+            return last
+        try:
+            queued = forge.queued_jobs(labels)
+        except RateLimited:
+            raise
+        except Exception as e:  # its API failing must not stop the main repository's feed
+            print(f"feeder: {tag} demand failed: {type(e).__name__}: {str(e)[:200]}", flush=True)
+            queued = None
+        self.asked[i] = (self.rounds, now, queued)
+        return self.asked[i]
+
     def round(self) -> None:
         self.rounds += 1
+        self.budget.blocked()  # says when a limit is over
+        self.budget.report()
         errors: list[Exception] = []
         for t in self.targets:
             t.status = None
@@ -294,14 +427,16 @@ class Feeder:
         # on while any host answers; off only once none has for --down-after
         now = self.clock()
         if any(self.answering(t) for t in self.targets):
-            self.route(self.args.on_value)
+            self.route_unless_limited(self.args.on_value)
         elif all(now - t.last_live > self.args.down_after for t in self.targets):
-            self.route(self.args.off_value)
+            self.route_unless_limited(self.args.off_value)
         for t in self.targets:
-            if t.status is None:
+            if t.status is None or self.budget.blocked():
                 continue
             try:
                 self.feed(t)
+            except RateLimited:
+                pass
             except Exception as e:
                 print(f"feeder: host {t.tag} round failed: {type(e).__name__}: {str(e)[:300]}",
                       flush=True)  # fmt: skip
@@ -324,17 +459,19 @@ class Feeder:
             unmet = 0  # queued jobs of the other repositories no registration covers yet
             # another repository's registrations only against its queued jobs, first: its jobs
             # wait for them, where the main repository's buffer is only a head start
-            for forge, labels, tag in self.extras:
+            for i, (forge, labels, tag) in enumerate(self.extras):
                 xtag = t.extra_tag(tag)
-                try:
-                    queued = forge.queued_jobs(labels)
-                    need = queued - supply(st, xtag)
-                except Exception as e:  # its API failing must not stop the main repository's feed
-                    print(
-                        f"feeder: {tag} demand failed: {type(e).__name__}: {str(e)[:200]}",
-                        flush=True,
-                    )
+                asked, _, queued = self.demand(i)
+                if queued is None:
                     continue
+                have = supply(st, xtag)
+                before, covered = t.covered.get(i, (asked, 0))
+                covered = covered if before == asked else 0
+                # an answer used again still counts the jobs that registrations of this host have
+                # taken since (they left the supply): never register a second time for those
+                queued = max(0, queued - max(0, covered - have))
+                covered = max(covered, have)
+                need = queued - have
                 # spooled registrations only cover a queue once a slot takes them
                 unmet += max(0, queued - booting(st, xtag))
                 for _ in range(
@@ -344,6 +481,9 @@ class Feeder:
                     t.host.put(name, forge.mint(name, labels))
                     st.setdefault("spooled", []).append(name)
                     room = max(0, room - 1)
+                    covered += 1
+                    t.covered[i] = (asked, covered)
+                t.covered[i] = (asked, covered)
             if self.reserve:
                 also = [t.extra_tag(tag) for _, _, tag in self.extras]
                 share = st.get("slots_total", 0) - self.reserve - taken(st, also)
@@ -440,6 +580,12 @@ def parse(argv: list[str]):
     p.add_argument("--interval", type=float, default=15.0)
     p.add_argument("--reap-every", type=int, default=20)
     p.add_argument(
+        "--demand-interval",
+        type=float,
+        default=15.0,
+        help="ask for the --also repositories' queued jobs at most every so many seconds",
+    )
+    p.add_argument(
         "--idle-ttl",
         type=float,
         default=900.0,
@@ -491,6 +637,8 @@ def parse(argv: list[str]):
             p.error(
                 "an --also TAG must differ from --tag: runner names tell the repositories apart"
             )
+    if not a.demand_interval >= 0:
+        p.error("--demand-interval is 0 or more seconds")
     if a.reserve < 0 or (a.reserve and not a.extras):
         p.error("--reserve is 0 or more, and needs an --also repository to keep slots for")
     if not a.labels or a.buffer < 0 or a.reap_every < 1 or not all(t.isalnum() for t, _ in a.pools):
@@ -501,9 +649,14 @@ def parse(argv: list[str]):
 def main(argv: list[str]) -> int:
     args = parse(argv)
     token = token_from(args)
-    args.extras = [(Forge(repo, token), labels, tag) for repo, labels, tag in args.extras]
+    budget = Budget()  # one token, one allowance
+    args.extras = [
+        (Forge(repo, token, budget=budget), labels, tag) for repo, labels, tag in args.extras
+    ]
     hosts = [(t, Host(addr, args.ssh_key, args.known_hosts)) for t, addr in args.pools]
-    feeder = Feeder(Forge(args.repo, token), hosts if args.pool else hosts[0][1], args)
+    feeder = Feeder(
+        Forge(args.repo, token, budget=budget), hosts if args.pool else hosts[0][1], args
+    )
     while True:
         try:
             feeder.round()
@@ -512,7 +665,7 @@ def main(argv: list[str]) -> int:
             if args.once:
                 return 1
         if args.once:
-            return 0
+            return 1 if budget.until is not None else 0
         time.sleep(args.interval)
 
 
