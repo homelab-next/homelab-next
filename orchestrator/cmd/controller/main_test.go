@@ -895,6 +895,29 @@ func TestCheck_KeyringProfileSystemsAndUnfixedStatuses(t *testing.T) {
 	}
 }
 
+// reference_facts_file: a usable file is quiet; a missing or broken one is a notice, never a
+// problem, as runs go on without facts; an agent listed with no systems is noted.
+func TestCheck_ReferenceFactsFile(t *testing.T) {
+	for name, c := range map[string]struct{ body, more, want string }{
+		"usable":              {"schema_version: 1\nfacts:\n- {id: a-fact, audience: agents, systems: [lake], text: t}\n", "", ""},
+		"missing":             {"", "", "prompts carry no reference facts"},
+		"broken":              {"facts: [", "", "prompts carry no reference facts"},
+		"agent without facts": {"schema_version: 1\nfacts:\n- {id: a-fact, audience: agents, systems: [lake], text: t}\n", "reference_facts_agents: [collector, ghost]\n", "ghost"},
+	} {
+		cfg, dir := siteConfig(t, func(s string) string {
+			return s + "profile_systems_file: ps.yml\nreference_facts_file: facts.yml\n" + c.more
+		})
+		writeFile(t, filepath.Join(dir, "ps.yml"), "profiles:\n  collector: [lake]\n", 0o600)
+		if c.body != "" {
+			writeFile(t, filepath.Join(dir, "facts.yml"), c.body, 0o600)
+		}
+		code, out, errs := runCmd(t, "check", "--config", cfg)
+		if code != exitOK || (c.want != "" && !strings.Contains(out+errs, c.want)) || (c.want == "" && strings.Contains(out+errs, "reference_facts")) {
+			t.Errorf("%s: check = %d\n%s%s", name, code, out, errs)
+		}
+	}
+}
+
 // An unreadable profile_systems_file or keyring_dir fails the check (exit 2: unreadable file).
 func TestCheck_UnreadableRegisterPromptPaths(t *testing.T) {
 	for key, want := range map[string]string{"profile_systems_file: state/missing.yml\n": "profile_systems_file", "keyring_dir: state/no-such-dir\n": "keyring_dir"} {

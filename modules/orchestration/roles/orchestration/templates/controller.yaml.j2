@@ -134,6 +134,14 @@ lessons_unfixed_statuses: {{ orchestration_lessons_unfixed_statuses | to_json }}
 {% if orchestration_profile_systems_file != '' %}
 profile_systems_file: {{ orchestration_profile_systems_file | to_json }}
 {% endif %}
+{% if orchestration_reference_facts_file != '' %}
+reference_facts_file: {{ orchestration_reference_facts_file | to_json }}
+{% if orchestration_reference_facts_agents | length > 0 %}
+reference_facts_agents: {{ orchestration_reference_facts_agents | to_json }}
+{% endif %}
+reference_facts_max: {{ orchestration_reference_facts_max | int }}
+reference_facts_max_chars: {{ orchestration_reference_facts_max_chars | int }}
+{% endif %}
 {% endif %}
 {% if orchestration_keyring_dir != '' %}
 keyring_dir: {{ orchestration_keyring_dir | to_json }}

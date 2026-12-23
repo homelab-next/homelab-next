@@ -349,6 +349,23 @@ argument_specs:
         type: str
         description: 'The sidecar mapping an agent key to its canonical systems; a lesson or runbook sharing a system scores a bonus. Needs the registers on.'
         default: ''
+      orchestration_reference_facts_file:
+        type: str
+        description: 'A file of short facts tagged with systems, on the host (an absolute path the service can read, never under /home, /root or /tmp); a run gets the few that share a system with its profile. Needs orchestration_profile_systems_file. Empty: none.'
+        default: ''
+      orchestration_reference_facts_agents:
+        type: list
+        elements: str
+        description: 'Only these agent keys'' runs get reference facts. Empty: every profile that has systems.'
+        default: []
+      orchestration_reference_facts_max:
+        type: int
+        description: The most reference facts one prompt carries (1 to 40).
+        default: 12
+      orchestration_reference_facts_max_chars:
+        type: int
+        description: The most characters of reference facts one prompt carries (1 to 10000).
+        default: 2500
       orchestration_keyring_dir:
         type: str
         description: 'The directory of generated key-ring files (<agent key>.<lane>.yaml); a prompt carries its agent''s human_text as a [key-ring] block. Empty: none.'

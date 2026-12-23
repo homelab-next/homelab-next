@@ -26,7 +26,8 @@ func TestUsageFieldsAndPromptProvenance(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdatePromptProvenance("uf", []string{"lesson-a", "lesson-b"}, []string{"runbook-a"}, "abc123", 777); err != nil {
+	if err := s.UpdatePromptProvenance("uf", PromptProvenance{LessonIDs: []string{"lesson-a", "lesson-b"}, RunbookIDs: []string{"runbook-a"},
+		FactIDs: []string{"fact-a", "fact-b"}, FactsNotice: "why none", SHA256: "abc123", Bytes: 777}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.UpdateAttempts("uf", 2); err != nil {
@@ -46,7 +47,8 @@ func TestUsageFieldsAndPromptProvenance(t *testing.T) {
 	if got.AuxByTask != `{"compression":{"api_calls":1}}` || got.SessionID != "sess-9" {
 		t.Errorf("aux/session = %q / %q", got.AuxByTask, got.SessionID)
 	}
-	if got.InjectedLessons != "lesson-a,lesson-b" || got.InjectedRunbooks != "runbook-a" || got.PromptSHA256 != "abc123" || got.PromptBytes != 777 {
+	if got.InjectedLessons != "lesson-a,lesson-b" || got.InjectedRunbooks != "runbook-a" ||
+		got.InjectedFacts != "fact-a,fact-b" || got.FactsNotice != "why none" || got.PromptSHA256 != "abc123" || got.PromptBytes != 777 {
 		t.Errorf("provenance = %+v", got)
 	}
 	if err := s.UpdateUsageFields("uf", UsageFields{TurnExitReason: "x"}); err != nil {

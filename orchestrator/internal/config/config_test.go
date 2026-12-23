@@ -522,6 +522,39 @@ func TestRegisterPromptKeys(t *testing.T) {
 	}
 }
 
+// TestReferenceFactsKeys: the facts need the profile systems file, their limits are bounded, and
+// unset nothing is carried.
+func TestReferenceFactsKeys(t *testing.T) {
+	base := scopeYAML + "lessons_path: /l\nprofile_systems_file: ps.yml\n"
+	if c := mustParse(t, base); c.ReferenceFactsFile != "" || c.ReferenceFactsAgents != nil {
+		t.Errorf("defaults: %+v", c)
+	}
+	c := mustParse(t, base+"reference_facts_file: facts.yml\n")
+	if n, chars := c.ReferenceFactsLimits(); n != DefaultReferenceFactsMax || chars != DefaultReferenceFactsMaxChars {
+		t.Errorf("limits %d %d", n, chars)
+	}
+	c = mustParse(t, base+"reference_facts_file: facts.yml\nreference_facts_agents: [a, b]\nreference_facts_max: 5\nreference_facts_max_chars: 900\n")
+	if n, chars := c.ReferenceFactsLimits(); n != 5 || chars != 900 || len(c.ReferenceFactsAgents) != 2 {
+		t.Errorf("parsed: %+v", c)
+	}
+	for name, body := range map[string]string{
+		"no systems file":     scopeYAML + "lessons_path: /l\nreference_facts_file: facts.yml\n",
+		"agents alone":        base + "reference_facts_agents: [a]\n",
+		"limit alone":         base + "reference_facts_max: 5\n",
+		"characters alone":    base + "reference_facts_max_chars: 500\n",
+		"negative":            base + "reference_facts_file: f\nreference_facts_max: -1\n",
+		"too many":            base + "reference_facts_file: f\nreference_facts_max: 41\n",
+		"negative characters": base + "reference_facts_file: f\nreference_facts_max_chars: -1\n",
+		"too many characters": base + "reference_facts_file: f\nreference_facts_max_chars: 10001\n",
+		"an agent twice":      base + "reference_facts_file: f\nreference_facts_agents: [a, a]\n",
+		"an empty agent":      base + "reference_facts_file: f\nreference_facts_agents: ['']\n",
+	} {
+		if _, err := Parse([]byte(body)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 func TestParse_FindingsCheck(t *testing.T) {
 	for _, v := range []string{"", "enforce", "record"} {
 		if c := mustParse(t, scopeYAML+"findings_check: \""+v+"\"\n"); c.FindingsCheck != v {

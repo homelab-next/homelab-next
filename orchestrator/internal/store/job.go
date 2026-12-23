@@ -152,8 +152,12 @@ type Job struct {
 	AuxByTask        string
 	InjectedLessons  string
 	InjectedRunbooks string
-	PromptSHA256     string
-	PromptBytes      int
+	// InjectedFacts are the reference facts the prompt carried, comma-separated ids; FactsNotice
+	// says why it carried none although a facts file is set.
+	InjectedFacts string
+	FactsNotice   string
+	PromptSHA256  string
+	PromptBytes   int
 
 	// Usage is the usage counters as stored, nil meaning unknown (no report, or the report
 	// lacked the key) and never zero. The job.finished usage record reads these.

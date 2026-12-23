@@ -356,6 +356,49 @@ func TestScheduler_PromptCarriesTheKeyRing(t *testing.T) {
 	}
 }
 
+// The scheduler gives the prompt builder the facts file and the profile's systems: the run's record
+// names the facts it was given. A broken file, or an agent outside reference_facts_agents, runs
+// without them, and only the broken file leaves a notice in the record.
+func TestScheduler_PromptCarriesReferenceFacts(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "facts.yml")
+	write := func(body string) {
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	good := "schema_version: 1\nfacts:\n- {id: a-fact, audience: agents, systems: [edge], text: The edge reloads.}\n" +
+		"- {id: b-fact, audience: seat, systems: [edge], text: Not for agents.}\n"
+	for name, c := range map[string]struct {
+		body        string
+		agents      []string
+		ids, notice string
+	}{
+		"every agent":   {good, nil, "a-fact", ""},
+		"this agent":    {good, []string{defaultProfile}, "a-fact", ""},
+		"another agent": {good, []string{"someone-else"}, "", ""},
+		"broken file":   {"{{{", nil, "", "no reference facts: "},
+	} {
+		write(c.body)
+		run := runnertest.New()
+		r := newRig(t, rigOptions{runner: run, tweak: func(q *Config) {
+			q.ReferenceFactsFile, q.ReferenceFactsAgents, q.MaxFacts, q.MaxFactChars = file, c.agents, 12, 2500
+			q.ProfileSystems = map[string][]string{defaultProfile: {"edge"}}
+		}})
+		r.submit("run-1", defaultProfile)
+		r.tick()
+		j, s := r.job("run-1"), run.Sessions()
+		if len(s) != 1 || j.State == store.StateFailed {
+			t.Fatalf("%s: %d sessions, %s", name, len(s), j.State)
+		}
+		if j.InjectedFacts != c.ids || !strings.HasPrefix(j.FactsNotice, c.notice) || (c.notice == "") != (j.FactsNotice == "") {
+			t.Errorf("%s: record = %q, %q", name, j.InjectedFacts, j.FactsNotice)
+		}
+		if p := s[0].Prompt; strings.Contains(p, "- a-fact: The edge reloads.") != (c.ids != "") || strings.Contains(p, "Not for agents") {
+			t.Errorf("%s: prompt:\n%s", name, p)
+		}
+	}
+}
+
 // findings_check record: the same run is logged and stays done.
 func TestScheduler_FindingsCheckRecordOnlyFailsNothing(t *testing.T) {
 	var logged []string

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -195,6 +196,10 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 	if err != nil {
 		return nil, "the run id cannot carry a gateway tag, so no session may start"
 	}
+	factsFile := sch.cfg.ReferenceFactsFile
+	if only := sch.cfg.ReferenceFactsAgents; len(only) > 0 && !slices.Contains(only, prof.AgentKey) {
+		factsFile = ""
+	}
 	text, meta, err := prompt.Build(ctx, prompt.Input{
 		Profile:   *prof,
 		Index:     sch.cfg.Lessons,
@@ -206,13 +211,20 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 		Systems:      sch.cfg.ProfileSystems[prof.AgentKey],
 		FullRunbooks: sch.cfg.RunbooksFull,
 		Logf:         sch.logf,
+
+		ReferenceFactsFile: factsFile,
+		MaxFacts:           sch.cfg.MaxFacts,
+		MaxFactChars:       sch.cfg.MaxFactChars,
 	})
 	if err != nil {
 		return nil, fmt.Sprintf("the prompt cannot be built: %v", err)
 	}
 	// A job requeued and admitted again keeps the provenance of its first dispatch.
 	if job.PromptSHA256 == "" {
-		if uerr := sch.cfg.Store.UpdatePromptProvenance(runID, meta.LessonUIDs, meta.RunbookUIDs, meta.SHA256, meta.Bytes); uerr != nil {
+		if uerr := sch.cfg.Store.UpdatePromptProvenance(runID, store.PromptProvenance{
+			LessonIDs: meta.LessonUIDs, RunbookIDs: meta.RunbookUIDs, FactIDs: meta.FactIDs, FactsNotice: meta.FactsNotice,
+			SHA256: meta.SHA256, Bytes: meta.Bytes,
+		}); uerr != nil {
 			sch.logf("queue: run=%s cannot record the prompt's provenance: %v", runID, uerr)
 		}
 	}

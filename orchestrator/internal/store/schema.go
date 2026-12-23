@@ -71,6 +71,8 @@ var addedColumns = []column{
 	{"finished_pending", "INTEGER"},
 	{"task_sha256", "TEXT"},
 	{"acceptance", "TEXT"},
+	{"injected_facts", "TEXT"},
+	{"facts_notice", "TEXT"},
 }
 
 // legacySessionColumn is the session id column's name before it took a runner-neutral one. A

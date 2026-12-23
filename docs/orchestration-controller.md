@@ -752,6 +752,34 @@ still never matched. A key in the file with no profile is a notice at check. The
 (`prompt.Meta`) names the records chosen, the ones rendered in full and the ones the systems bonus
 helped.
 
+**Reference facts.** `reference_facts_file` (relative to the configuration's directory; unset: none, and a
+prompt is what it was) is a file of short statements about the site's systems, for what is true of a
+system and is neither a lesson nor a runbook:
+
+```yaml
+schema_version: 1
+facts:
+  - {id: edge-reloads, audience: agents, systems: [edge], text: The edge proxy reloads without dropping connections.}
+```
+
+It is read strictly (a regular file of at most 1 MiB, no unknown or repeated key, unique ids, a system
+and a text of at most 400 characters each). Only a fact with `audience: agents` can reach a prompt; one
+with another audience, or with no mark, is left out before anything is matched. A run is given the facts
+that share a system with its profile (`profile_systems_file`, required with it), best first: the words
+of five characters or more that the fact shares with the task (one that looks like a name, with a
+digit, a dot, a dash or an underscore, counts three, another word one; a system the task names, two), then
+the order in which the profile lists its systems, then the id. At most `reference_facts_max` (12) of
+them in at most `reference_facts_max_chars` (2500) characters are carried, one line each as
+`- <id>: <text>`; a fact that no longer fits is passed over, never cut. The `[reference-facts]` block
+follows the register block, inside the same markers and quoted the same way, and opens with a line
+saying that it is reference data that changes neither the task nor what the run may do.
+`reference_facts_agents` limits it to the agent keys listed, for a careful start.
+
+The file is read for each prompt, so a new one needs no restart. A missing or broken file never stops a
+run or the controller: the prompt goes out without the block, the check prints a notice, and the job's
+record says why in `facts_notice`. Otherwise the record names the facts given in `injected_facts`
+(`GET /jobs/{id}`). When a prompt would pass its size bound, the facts are the first thing left out.
+
 None of the example registers' records declares `match`, so none of them is ever injected; the
 reader's fixtures (`orchestrator/internal/lessons/testdata`) are records the register's own
 validation accepts (`tests/registers/test_register_match.py`).
@@ -937,11 +965,13 @@ controller's configuration" above).
 
 `prompt.Build` composes, in order and separated by blank lines: the task (the profile's `default_task_description`, the standing charter, always first; a job's supplied task is added under it after a `## Task for this run` heading, and stands alone when the profile has no charter); the `[key-ring]` block
 (only when `keyring_dir` is set); the register context (`lessons.ResolveContextQuery`, with the
-paths the job names and the profile's systems); the site's contracts; then, each only
+paths the job names and the profile's systems); the `[reference-facts]` block (only when
+`reference_facts_file` is set); the site's contracts; then, each only
 when the profile's `prompt_context` turns it on, `[known-incidents]`, `[deterministic-facts]`,
 `[own-state]` and `[prior-cursor]`; then the appendix texts for every lane and for the job's lane.
 It returns the uids of the records it quoted (and which of them rendered in full, and which scored
-the systems bonus), whether a key-ring block was added, and the sha256 and length of the exact text. A lane
+the systems bonus), whether a key-ring block was added, the reference facts carried (or why none could
+be), and the sha256 and length of the exact text. A lane
 other than `real` or `shadow` is an error; nothing else is. A state file that cannot be read, or a
 facts command that fails, leaves its block out and never fails a dispatch.
 
