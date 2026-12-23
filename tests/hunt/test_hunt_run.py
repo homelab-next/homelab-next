@@ -651,6 +651,8 @@ def test_a_ceiling_that_would_hide_the_matching_row_gives_no_verdict(ceiling):
         READERS * 2,
         [{"reader": run.READER, "ceiling": "red"}],
         [{**READERS[0], "ceiling": "RED"}],
+        [{**READERS[0], "write": True}],
+        [{**READERS[0], "writes": ["novelty_finding"]}],
     ],
 )
 def test_without_a_whole_declaration_nothing_is_read(readers):

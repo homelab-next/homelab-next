@@ -79,8 +79,10 @@ def red_grant(readers: Iterable[Mapping[str, Any]]) -> RedGrant:
             f"{READER}: ceiling {reader.ceiling} would hide rows that cannot be counted;"
             " a hunt needs red"
         )
-    [why] = [e["why"] for e in entries if isinstance(e, Mapping) and e.get("reader") == READER]
-    return RedGrant(READER, why)
+    [entry] = [e for e in entries if isinstance(e, Mapping) and e.get("reader") == READER]
+    if "write" in entry or "writes" in entry:
+        raise CeilingError(f"{READER}: the hunt only reads; its entry has no write or writes")
+    return RedGrant(READER, entry["why"])
 
 
 def run_card(
@@ -95,8 +97,9 @@ def run_card(
     max_rows: int = DEFAULT_MAX_ROWS,
 ) -> dict[str, Any]:
     """``lake`` answers ``query(sql, params)`` and declares ``sql_dialect``; a live one holds the
-    statement deadline itself.  It reads at red, under the declaration in ``readers``; the result
-    is marked red accordingly."""
+    statement deadline itself.  It reads under the red declaration in ``readers``.  The caller
+    gives a ``lake`` signed in as :data:`READER` (``hnx hunt run`` refuses another account): an
+    account with a row filter would hide rows without a word.  The result is marked red."""
     model.check_card(card)
     grant = red_grant(readers)
     p = card["plan"]

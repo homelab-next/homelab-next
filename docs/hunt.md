@@ -36,7 +36,7 @@ hnx hunt run --hypothesis card.json --config examples/hunt/config.yml --print
 ## The hunt
 
 The hunt reads as `analyzer:hunt` and signs in as that account. The config carries its entry in the
-site's `tlp_readers`, and the ceiling has to be `red`: a lower one hides rows that the hunt cannot
+own copy of the site's `tlp_readers` entry, and the ceiling has to be `red`: a lower one hides rows that the hunt cannot
 count, so "not found" would say nothing about them, and `run` refuses (exit 2). The result is marked
 `red`.
 
