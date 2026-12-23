@@ -69,6 +69,8 @@ compose_app_export_engines: {}
 # (every SQLite file the absolute glob matches, copied through SQLite's online backup and integrity-checked)
 # or {name, kind: tree, path, exclude: [patterns]} (a gzip tar of a directory). For a product whose state is
 # SQLite or plain files. A name is also the directory it is written to, so it must not be a service name.
+# A tree may also take pre_exec, stop_service and newest (meta/argument_specs.yml); with newest, pre_exec.finish
+# {file, wait_s} waits for a SQLite snapshot the server goes on writing after the command has given up.
 compose_app_export_files: []
 # 07:30 UTC is 01:30 to 02:30 in the lab's zone, before the 04:30 (America/Chicago) image backup
 compose_app_export_calendar: "*-*-* 07:30:00 UTC"

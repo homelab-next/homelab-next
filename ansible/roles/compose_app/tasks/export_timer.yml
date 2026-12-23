@@ -80,10 +80,20 @@
       - compose_app_export_files | selectattr('kind', 'eq', 'tree') | selectattr('pre_exec', 'defined') | rejectattr('pre_exec.service', 'defined') | list | length == 0
       - compose_app_export_files | selectattr('kind', 'eq', 'tree') | selectattr('pre_exec', 'defined') | rejectattr('pre_exec.argv', 'defined') | list | length == 0
       - compose_app_export_files | selectattr('kind', 'eq', 'tree') | selectattr('pre_exec', 'defined') | map(attribute='pre_exec.argv') | map('length') | reject('gt', 0) | list | length == 0
+      # pre_exec.finish (only with newest) is {file: plain name, wait_s: 1..5400}: under the unit's 2 h
+      - compose_app_export_files | selectattr('pre_exec', 'defined') | selectattr('pre_exec.finish', 'defined') | rejectattr('newest', 'defined') | list | length == 0
+      - compose_app_export_files | selectattr('pre_exec', 'defined') | selectattr('pre_exec.finish', 'defined') | rejectattr('newest') | list | length == 0
+      - compose_app_export_files | selectattr('pre_exec', 'defined') | selectattr('pre_exec.finish', 'defined') | map(attribute='pre_exec.finish') | reject('mapping') | list | length == 0
+      - compose_app_export_files | selectattr('pre_exec', 'defined') | selectattr('pre_exec.finish', 'defined') | map(attribute='pre_exec.finish') | map('list') | map('sort') | map('join', ',') | reject('eq', 'file,wait_s') | list | length == 0
+      - compose_app_export_files | selectattr('pre_exec', 'defined') | selectattr('pre_exec.finish', 'defined') | map(attribute='pre_exec.finish.file') | reject('string') | list | length == 0
+      - compose_app_export_files | selectattr('pre_exec', 'defined') | selectattr('pre_exec.finish', 'defined') | map(attribute='pre_exec.finish.file') | reject('match', '^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\\Z') | list | length == 0
+      - compose_app_export_files | selectattr('pre_exec', 'defined') | selectattr('pre_exec.finish', 'defined') | map(attribute='pre_exec.finish.wait_s') | reject('integer') | list | length == 0
+      - compose_app_export_files | selectattr('pre_exec', 'defined') | selectattr('pre_exec.finish', 'defined') | map(attribute='pre_exec.finish.wait_s') | reject('ge', 1) | list | length == 0
+      - compose_app_export_files | selectattr('pre_exec', 'defined') | selectattr('pre_exec.finish', 'defined') | map(attribute='pre_exec.finish.wait_s') | select('gt', 5400) | list | length == 0
       - compose_app_export_files | selectattr('kind', 'eq', 'sqlite') | selectattr('pre_exec', 'defined') | list | length == 0
       - compose_app_export_files | selectattr('kind', 'eq', 'sqlite') | selectattr('stop_service', 'defined') | list | length == 0
       - compose_app_export_files | selectattr('kind', 'eq', 'sqlite') | selectattr('newest', 'defined') | list | length == 0
-    fail_msg: "compose_app_export_files: each entry has a unique name, a kind (sqlite with a glob, tree with a path) and a name no service of the spec uses; a tree's pre_exec is {service, argv: [str, ...]} and stop_service and newest are bools; a sqlite entry has none of them"
+    fail_msg: "compose_app_export_files: each entry has a unique name, a kind (sqlite with a glob, tree with a path) and a name no service of the spec uses; a tree's pre_exec is {service, argv: [str, ...]}, optionally with finish: {file: a plain name, wait_s: 1 to 5400} on a newest tree, and stop_service and newest are bools; a sqlite entry has none of them"
 
 - name: Refuse a job suffix that would share or spoil the last-run record
   ansible.builtin.assert:
