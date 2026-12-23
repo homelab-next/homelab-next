@@ -24,7 +24,7 @@ import pwd
 import shutil
 import subprocess
 import sys
-import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -3320,7 +3320,7 @@ def test_the_incident_sender_is_installed_and_goes_again_with_its_last_route(tmp
 def test_the_health_hook_wants_a_recent_good_run_of_the_incident_sender(tmp_path, age, good):
     (tmp_path / "state").mkdir()
     if age is not None:
-        state = {"ok_at": time.time() - age}
+        state = {"ok_at": datetime.fromisoformat(_ago(age)).timestamp()}
         (tmp_path / "state" / "incident-state.json").write_text(json.dumps(state))
     extra = pvars(tmp_path, prometheus_forwarder_read_retries=-5, prometheus_forwarder_read_delay=0)
     r = run_role(tmp_path, ROLE, "incidents_health", extra, env=SECRETS)
