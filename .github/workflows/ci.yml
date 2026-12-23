@@ -388,6 +388,16 @@ jobs:
           GOFLAGS: -mod=readonly
           GOWORK: "off"
         run: go mod download && go build -o "$RUNNER_TEMP/controller" ./cmd/controller
+      # The tests that run the hub pages' own scripts (tests/status) need jsdom and skip without it.  Fetched while the job still
+      # has a network, in the lock file's exact versions; no package of it runs an install script.  Outside the checkout: the tree stays clean.
+      # On the pool these tests still skip: its job VMs bring no npm
+      - name: install jsdom for the page-script tests
+        if: matrix.shard <= fromJSON(needs.lane.outputs.shards)
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" != github-hosted ]; then echo "not a hosted runner: the page-script tests skip"; exit 0; fi
+          mkdir "$RUNNER_TEMP/jsdom"
+          cp tests/status/jsdom/package.json tests/status/jsdom/package-lock.json "$RUNNER_TEMP/jsdom/"
+          npm ci --prefix "$RUNNER_TEMP/jsdom" --ignore-scripts --no-audit --no-fund
       # test_this_repo_meets_the_floor runs tools/coverage_floor.py, which the coverage job below
       # already runs on every push; here it only repeated the whole suite under coverage (~220s a job)
       # No network: the suite runs as the runner user in a network namespace with only loopback,
@@ -404,6 +414,7 @@ jobs:
           HNX_CONTROLLER_BIN: ${{ matrix.python.go && format('{0}/controller', runner.temp) || '' }}
           HNX_REQUIRE_MODULES: ${{ matrix.python.require-modules }}
           HNX_REQUIRE_TOOLS: ${{ matrix.python.require-tools }}
+          HNX_JSDOM_DIR: ${{ format('{0}/jsdom/node_modules', runner.temp) }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ needs.lane.outputs.shards }}
           HNX_TEST_IGNORE: ${{ needs.lane.outputs.ignore }}
@@ -416,6 +427,7 @@ jobs:
           "HNX_TEST_IGNORE=$HNX_TEST_IGNORE"
           "HNX_REQUIRE_GO=$HNX_REQUIRE_GO" "HNX_CONTROLLER_BIN=$HNX_CONTROLLER_BIN"
           "HNX_REQUIRE_MODULES=$HNX_REQUIRE_MODULES" "HNX_REQUIRE_TOOLS=$HNX_REQUIRE_TOOLS"
+          "HNX_JSDOM_DIR=$HNX_JSDOM_DIR"
           unshare --net --
           sh -c 'ip link set lo up && u=$1 g=$2 && shift 2 &&
           exec setpriv --no-new-privs --reuid="$u" --regid="$g" --init-groups -- "$@"'
