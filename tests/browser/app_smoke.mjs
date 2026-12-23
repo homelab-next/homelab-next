@@ -200,7 +200,7 @@ await step("states", async (opened) => {
   await state("quiet", "nothing-waiting", "/app/requests", "Nothing waits");
   await state("silent", "could-not-measure-now", "/app", "Could not measure");
   await state("silent", "could-not-measure", "/app/requests", "Could not measure");
-  await state("approved", "approved-waiting-to-run", REQUEST, "waiting to run");
+  await state("approved", "approved-waiting-to-run", REQUEST, "lab to apply it");
   await state("approved", "approved-waiting-to-run-list", "/app/requests", "waiting to run");
   await state("unread-work", "running-work-not-measured", "/app/lab", "Running work could not be measured");
   await state("401", "signed-out", REQUEST, "sign-in has ended");
@@ -363,6 +363,185 @@ await step("moving-about", async (opened) => {
     out.stops.push(stop);
     if (stop[1] === "More") break;
   }
+});
+
+// ── deciding: a real press, mouse, finger and keys, against the stand-in's broker ──
+const HOLD = "#bar button.hold";
+// what the page sends is counted in the page; the edge also sees what Chromium repeats by itself
+const posted = async (page) => (await edge(page)).posted;
+const viewText = (page) => page.locator("#app").innerText();
+const post = (page, how) => page.request.get(base + "/__edge?post=" + how);
+const says = (page, words) => page.waitForFunction((w) => document.getElementById("app").textContent.includes(w), words, { timeout: 30000 });
+const ready = (page) => page.waitForFunction((s) => document.querySelector(s) && !document.querySelector(s).disabled, HOLD);
+const toEnd = (page) => page.evaluate(() => document.querySelector("#view .end").scrollIntoView({ block: "end" }));
+const middle = async (page, selector) => {
+  const box = await page.locator(selector).boundingBox();
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2, box };
+};
+async function press(page, ms, away) {
+  const at = await middle(page, HOLD);
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  if (away) await page.mouse.move(at.x, at.box.y - 40);
+  await page.waitForTimeout(ms);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+}
+/** The request opened anew, on a day of its own and a broker that has recorded nothing. */
+async function opened_(page, day) {
+  await edge(page, day);
+  await post(page, "");
+  await go(page, REQUEST);
+}
+/** What the app says and draws, at this width; a picture of it at 400. */
+async function view(page, width, name) {
+  out.views[`decide ${width} ${name}`] = { title: await title(page), ...await page.evaluate(fit) };
+  if (width === 400) await picture(page, name);
+  return viewText(page);
+}
+
+for (const width of [360, 400]) {
+  await step(`decide views ${width}`, async (opened) => {
+    const page = await opened(width, { serviceWorkers: "block" });
+    await opened_(page, "low");
+    await ready(page);
+    await view(page, width, "request-low-risk");
+    await page.getByRole("button", { name: "Deny", exact: true }).click();
+    await view(page, width, "deny");
+    await page.getByRole("button", { name: "Go back" }).click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await view(page, width, "edit");
+    await opened_(page, "high");
+    out[`locked ${width}`] = [await page.locator(HOLD).isDisabled()];
+    await view(page, width, "request-high-risk-locked");
+    await toEnd(page);
+    await ready(page);
+    out[`locked ${width}`].push(await page.locator(HOLD).isDisabled());
+    await view(page, width, "request-high-risk-unlocked");
+    await opened_(page, "short");
+    await ready(page);
+    out[`locked ${width}`].push(await page.locator(HOLD).isDisabled());
+    await edge(page, "viewer");
+    await go(page, REQUEST);
+    out[`viewer ${width}`] = { buttons: await page.locator("#app button").count(), text: await view(page, width, "viewer") };
+    await edge(page, "lapsed");
+    await go(page, REQUEST);
+    out[`lapsed ${width}`] = await view(page, width, "ended-unused");
+  });
+}
+
+await step("deciding", async (opened) => {
+  const page = await opened(400, { serviceWorkers: "block", hasTouch: true });
+  const got = {};
+  let sent = 0;
+  page.on("request", (r) => { if (r.method() === "POST") sent += 1; });
+  const count = async (act) => {
+    sent = 0;
+    await act();
+    return sent;
+  };
+  await opened_(page, "low");
+  await ready(page);
+  got.tap = await count(async () => { await page.locator(HOLD).tap(); await page.waitForTimeout(1500); });
+  got.click = await count(async () => { await page.locator(HOLD).click(); await page.waitForTimeout(1500); });
+  got.short = await count(() => press(page, 800));
+  got.left = await count(() => press(page, 1200, true));
+  const finger = await page.context().newCDPSession(page);
+  const touch = (type, ...points) => finger.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  const fingers = async (act) => {
+    await opened_(page, "low");
+    await ready(page);
+    const at = await middle(page, HOLD);
+    return count(async () => {
+      await touch("touchStart", [at.x, at.y]);
+      await page.waitForTimeout(300);
+      await act(at);
+      await page.waitForTimeout(1000);
+      await touch("touchEnd");
+      await page.waitForTimeout(300);
+    });
+  };
+  got.fingerStays = await fingers(async () => {});
+  got.fingerSlips = await fingers((at) => touch("touchMove", [at.x, at.box.y - 60]));
+  got.secondFinger = await fingers((at) => touch("touchStart", [at.x, at.y], [20, 200]));
+  got.pageHidden = await fingers(() => hide(page, true));
+  await hide(page, false);
+
+  const keys = async (wait) => {
+    await opened_(page, "low");
+    await ready(page);
+    await page.locator(HOLD).focus();
+    return count(async () => {
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(wait);
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(500);
+    });
+  };
+  got.keysTwice = await keys(4000);
+  got.keysTooLate = await keys(5500);
+
+  await opened_(page, "high");
+  got.lockedPress = await count(() => press(page, 1200));
+
+  // another text while it is read: the hub answers 409, and the new one is shown
+  await opened_(page, "low");
+  await ready(page);
+  await edge(page, "changed");
+  got.changedPosts = await count(() => press(page, 1200));
+  await says(page, "What changed");
+  got.changed = await view(page, 400, "changed-text");
+  got.filedOnChanged = (await edge(page)).filed;
+
+  for (const how of ["lost-before", "lost-after"]) {
+    await opened_(page, "low");
+    await ready(page);
+    await post(page, how);
+    const before = await posted(page);
+    got[how + " posts"] = await count(() => press(page, 1200));
+    await says(page, how === "lost-before" ? "No answer came back" : "This is what is recorded");
+    got[how + " at the edge"] = (await posted(page)) - before;
+    got[how] = await view(page, 400, how === "lost-before" ? "lost-answer" : "lost-answer-recorded");
+    got[how + " filed"] = (await edge(page)).filed;
+  }
+
+  await opened_(page, "low");
+  await ready(page);
+  await post(page, "slow");
+  got.double = await count(async () => { await press(page, 1000); await press(page, 1000).catch(() => {}); });
+  await says(page, "Your approval is recorded");
+  got.doubleFiled = (await edge(page)).filed;
+  got.waiting = await view(page, 400, "approved-and-waiting");
+
+  // the form token ends after 30 minutes: read anew, never sent twice
+  await opened_(page, "low");
+  await ready(page);
+  await edge(page, "half-an-hour-later");
+  got.expired = await count(() => press(page, 1200));
+  await says(page, "bad or expired form token");
+  await ready(page);
+  got.renewed = await count(() => press(page, 1200));
+  await says(page, "Your approval is recorded");
+
+  // signed out on the press: a real trip to the sign-in and back to the same request
+  await opened_(page, "low");
+  await ready(page);
+  await page.getByRole("button", { name: "Deny", exact: true }).click();
+  await page.locator("#note").fill("not tonight");
+  await post(page, "401");
+  await page.getByRole("button", { name: "Deny this request" }).click();
+  await heading(page, "sign-in has ended");
+  got.signedOut = await viewText(page);
+  await post(page, "");
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await page.locator("#note").waitFor();
+  got.back = [new URL(page.url()).search, await page.locator("#note").inputValue(), await page.evaluate(() => sessionStorage.length)];
+
+  got.kept = await page.evaluate(async () => ({
+    local: { ...localStorage }, session: { ...sessionStorage }, stores: await caches.keys(),
+    databases: (await indexedDB.databases()).map((d) => d.name),
+  }));
+  out.deciding = got;
 });
 
 // ── asking: every 30 seconds, not while hidden, at once on return ──

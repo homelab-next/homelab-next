@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only status hub: sources, views, status.json, events, agents, the collector, the mTLS edge hop, Approvals, the registers and the phone app.'
-summary_of: outline:sha256:35c5fb1b20c3e8b6
+summary_of: outline:sha256:6053ba0a70358ae6
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -1665,13 +1665,13 @@ state, word and count comes from the function the page draws from.
 
 `/app` is the hub for a phone: a page that holds no data, one script and one style sheet
 (`homelabnext/status/static/app/`, served by `homelabnext.status.appshell`), which draw the answers
-above. A hub serves it when it serves those (`hnx status serve` with a front door). This first
-version only reads: a decision is made on the website, one press away.
+above. A hub serves it when it serves those (`hnx status serve` with a front door). It changes one
+thing: a person's decision on a request, [sent as the website's own form](#deciding-in-the-app).
 
 | Address | View |
 |---|---|
 | `/app` | Now: how many requests wait, then the home page's three lanes |
-| `/app/requests`, `/app/requests?request=` | the requests, and one in full, with a link to it on `/approvals` |
+| `/app/requests`, `/app/requests?request=` | the requests, and one in full, with its decision and a link to it on `/approvals` |
 | `/app/lab` | pins, lines, running jobs, every section, and when each source was last read |
 | `/app/reading?source=&item=` | one reading: what to do, its facts, runbook and trend |
 | `/app/more`, `/app/brief` | the website's wide pages and who is signed in; the daily brief |
@@ -1698,7 +1698,8 @@ version only reads: a decision is made on the website, one press away.
   sheet and one icon, each checked against its hash, under a name made from their content: a new
   release is there at the next start. It never answers or keeps a request for data, and if the
   phone's storage fails the app opens from the hub. `localStorage` holds the ids of the readings a
-  person pinned, and nothing the hub said.
+  person pinned, and nothing the hub said. `sessionStorage` holds what a person typed for a
+  decision, for the trip to the sign-in only ([below](#deciding-in-the-app)).
 - **Taking the app back.** The app has no switch of its own: a hub serves it with its data, whenever
   it has the signed-in home page (`hud:`). A phone keeps an installed service worker until the hub
   gives it another, so a hub without the app answers `/app/sw.js` with one that removes itself and
@@ -1709,7 +1710,48 @@ version only reads: a decision is made on the website, one press away.
   shows no figures there, only *This hub has no phone app* with that button and a link to the
   website. So take the app back with a release that has `sw-gone.js`, where there is a choice.
 
-The tests run the script in jsdom (`tests/status/test_app_script.py`, with `HNX_JSDOM_DIR`) and in
+#### Deciding in the app
+
+The app posts the closed form of the Approvals page to `POST /approvals/decide`. The hub judges it
+as it judges the website's: front door, approver group, origin, form token, digest and the broker.
+The app is only stricter.
+
+- **Only from the opened request.** Nothing in the list or in an address decides anything.
+- **Approve is press and hold, 0.9 s.** A tap does nothing. With a keyboard or a screen reader:
+  press twice within 5 seconds. A finger that leaves the button, a second finger, the phone locking
+  or the app losing focus cancels the hold.  For 3 s after the text on the screen changed there is
+  no hold.
+- **Locked until read.** For a `high` or `critical` risk, and for one that is unrated or unknown,
+  Approve waits until the end of the text has been on the screen. After a changed text, or a `409`,
+  every risk does, also for a person who left the request and came back.
+- **The exact text.** Under the rendered text stands the proposal's own, and every further text,
+  folded.  Where the rendering has a word less often than the text, or was cut, it stands open and
+  Approve waits, for every risk, until its end has been on the screen.  A list's numbers and the bare
+  name of a language on a code fence are not counted.  The validator's answer has no raw text in the
+  app: a cut one says that the website has the rest.
+- **Hidden characters** (control and format characters other than tab and line break) are drawn as
+  marks with their code; what is edited and posted keeps them.  A table wider than the screen says
+  that it goes on sideways.
+- **Deny** asks for a reason (optional, 500 characters), then a second button. **Edit** shows the
+  proposal text only, and is approved with the same hold.
+- **A fresh copy.** A text that can be decided is read again once it is a minute old and on return
+  to the app (so an open request is a line in the access log each minute). A changed text is shown
+  with what changed, and says that nothing was approved or denied.
+- **Sent once.** The app queues nothing and sends nothing again, the service worker never sees the
+  request, and one request has at most one decision under way. A browser may repeat a POST by
+  itself when the connection closes without an answer; the hub files it once.
+- **What happened is read, not guessed.** After every answer, and after none, the app reads the
+  request and its recorded decision and says that.  With a decision on record it says nothing of
+  what this press did, except for a request somebody had approved otherwise.  If it cannot read:
+  "We don't know if it arrived", or after the hub's yes "Your decision is recorded", also on the
+  signed-out, not-allowed and out-of-reach screens.
+- **Signed out.** A typed reason or edited text is kept in `sessionStorage` under the request's id
+  and digest, with the name of the person, until that person is back.  Anybody else's is dropped.
+  It goes with a decision or another digest.
+- **A viewer** who may not decide gets no button and no token, and is told why.
+
+The tests run the script in jsdom (`tests/status/test_app_script.py`, the decisions in
+`tests/status/test_app_decide.py`, with `HNX_JSDOM_DIR`) and in
 a browser (`tests/browser/test_app_browser.py`, in named steps, which `pytest -s` shows;
 `HNX_APP_SHOTS=DIR` saves a picture of every view).
 

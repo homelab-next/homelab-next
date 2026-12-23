@@ -141,6 +141,8 @@ a.card:active, a.row:active { background: var(--up); }
   border-radius: 14px; font-weight: 650; text-align: center; background: var(--up);
 }
 .btn.pri { background: var(--teal); color: #04211f; }
+.btn.no { color: #ffb3b3; }
+.btn:disabled { color: var(--mut); background: var(--up); cursor: default; }
 .btn.wide { width: 100%; margin-top: 14px; }
 dl { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 7px 14px; font-size: .9375rem; }
 dt { color: var(--mut); overflow-wrap: break-word; }
@@ -200,11 +202,41 @@ a.pin { margin: 0 0 10px; }
 .md hr { border: 0; border-top: 1px solid var(--line); }
 .md blockquote { border-left: 4px solid var(--line); padding-left: 12px; color: var(--mut); }
 .frame { overflow-x: auto; }
+.frame.wide::before {
+  content: "The table goes on sideways \2192"; position: sticky; left: 0; display: block;
+  color: var(--mut); font-size: .8125rem;
+}
+.hid { font: .75rem ui-monospace, Menlo, monospace; background: #641d1d; color: #ffd6d6; border-radius: 4px; padding: 0 2px; }
+.told:focus { outline: 0; }
 .md table { width: 100%; border-collapse: collapse; font-size: .9375rem; overflow-wrap: break-word; }
 .md :is(th, td) { min-width: 5rem; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 pre, code { font-family: ui-monospace, Menlo, monospace; font-size: .875rem; }
 pre { background: var(--pan); padding: 12px; border-radius: 12px; margin: 0 0 12px; line-height: 1.45; white-space: pre-wrap; }
 .rev pre { background: var(--bg); }
+
+/* deciding */
+.btns { display: flex; flex-wrap: wrap; gap: 10px; }
+#bar .btns .btn { width: auto; flex: 1 1 4.5rem; }
+#bar .btns .btn.small { flex: 0 1 auto; min-width: 4rem; }
+#bar .btns .hold { flex: 3 1 9rem; }
+.hint { font-size: .875rem; color: var(--mut); margin-bottom: 8px; }
+.hint.busy { color: var(--ink); text-align: center; margin: 14px 0; }
+.hold {
+  position: relative; overflow: hidden; background: #17573a; color: #fff;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.hold i { position: absolute; inset: 0; background: #1b7a4a; transform: scaleX(0); transform-origin: left; }
+.hold.on i { transform: scaleX(1); transition: transform .9s linear; }
+.hold span { position: relative; }
+input, textarea {
+  width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid #55555f;
+  border-radius: 12px; padding: 12px; margin-bottom: 10px;
+}
+textarea { min-height: 300px; line-height: 1.45; resize: vertical; }
+label { display: block; font-size: .875rem; color: var(--mut); margin-bottom: 6px; }
+ins { background: #4a3f05; color: #fff0a6; text-decoration: none; padding: 1px 3px; border-radius: 4px; }
+del { color: var(--mut); }
+.end, .exactend { height: 1px; }
 
 /* one thing to say, on the whole screen */
 .full { min-height: 100%; display: grid; align-content: center; justify-items: center; text-align: center; gap: 14px; padding: 20px 8px; }

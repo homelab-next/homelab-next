@@ -4,7 +4,10 @@
 // Input (stdin): {shell, script, url, answers: {address: answer}, steps: [[name, argument], ...]}
 // An answer: {doc | text, status, date} | {redirect: true} | {fail: n | true} | {hang: true}, or with
 // {late: ms} one that comes then even if nobody waits for it any more, and {deaf: true}, a request
-// that ends neither by itself nor when it is given up.  The phone has two clocks of its own, which
+// that ends neither by itself nor when it is given up.  A POST is answered by the answer of its
+// address, and {then: answers} is what the hub says from the moment the POST reached it.  jsdom draws
+// nothing: the view is 600 px high, the end of a request's text `endAt` px below its start, and a
+// button to hold is 200 by 50 px.  The phone has two clocks of its own, which
 // "jump" moves apart ({wall, mono}); `skew` is how wrong its date is.  The hub's is the third.
 "use strict";
 const { JSDOM, VirtualConsole } = require("jsdom");
@@ -15,6 +18,10 @@ const seen = [];
 const errors = [];
 let answers = input.answers;
 let clock = 0, wall = input.skew || 0, mono = 0, dom, win, asked, timers, serial = 0, hidden = false, stored = input.stored || {};
+let session = input.session || {}, endAt = input.endAt === undefined ? 400 : input.endAt;
+const exactAt = input.exactAt === undefined ? 300 : input.exactAt; // the end of an exact text
+const posted = [];
+const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
 
 const settle = async () => { for (let n = 0; n < 40; n += 1) await new Promise((done) => setImmediate(done)); };
 
@@ -47,7 +54,26 @@ function start(url) {
       w.setTimeout = (act, ms) => { timers.set(++serial, [clock + (ms || 0), act]); return serial; };
       w.clearTimeout = (id) => timers.delete(id);
       Object.defineProperty(w.document, "hidden", { get: () => hidden });
-      w.fetch = (address, how) => { asked.push([address, how]); return answerFor(address, how.signal); };
+      w.fetch = (address, how) => {
+        asked.push([address, how]);
+        const answer = answerFor(address, how.signal);
+        if (how.method === "POST") {
+          posted.push({ to: address, how: { ...how, signal: undefined }, fields: Object.fromEntries(new URLSearchParams(how.body)) });
+          if (answers[address] && answers[address].then) answers = { ...answers, ...answers[address].then };
+        }
+        return answer;
+      };
+      for (const [name, px] of [["scrollWidth", input.wide ? 900 : 400], ["clientWidth", 400]]) {
+        Object.defineProperty(w.Element.prototype, name, { get() { return this.classList.contains("frame") ? px : 0; } });
+      }
+      w.Element.prototype.getBoundingClientRect = function () {
+        if (this.id === "view") return box(0, 0, 400, 600);
+        if (this.classList.contains("end")) return box(0, endAt - this.closest("#view").scrollTop, 400, 1);
+        if (this.classList.contains("exactend")) return box(0, exactAt - this.closest("#view").scrollTop, 400, 1);
+        if (this.classList.contains("hold")) return box(0, 0, 200, 50);
+        return box(0, 0, 0, 0);
+      };
+      for (const [k, v] of Object.entries(session)) w.sessionStorage.setItem(k, v);
       w.registered = [];
       w.dropped = [];
       w.caches = { keys: async () => ["hubapp-shell-0123456789abcdef", "another"], delete: async (n) => { w.dropped.push(n); } };
@@ -88,7 +114,19 @@ function look() {
   const badge = d.querySelector(".badge");
   const kept = {};
   if (!input.noStorage) for (let n = 0; n < win.localStorage.length; n += 1) kept[win.localStorage.key(n)] = win.localStorage.getItem(win.localStorage.key(n));
+  const session_ = {};
+  for (let n = 0; n < win.sessionStorage.length; n += 1) session_[win.sessionStorage.key(n)] = win.sessionStorage.getItem(win.sessionStorage.key(n));
+  const hold = d.querySelector("button.hold");
   return {
+    posted: [...posted], session: session_,
+    opens: [...d.querySelectorAll("#view details.exact")].map((n) => [words(n.querySelector("summary")), n.open]),
+    exacts: Object.fromEntries([...d.querySelectorAll("#view details.exact")].map((n) => [words(n.querySelector("summary")), words(n)])),
+    endLast: [...d.querySelectorAll("#view details.exact")].every((n) => n.compareDocumentPosition(d.querySelector(".end")) & 4),
+    marks: [...d.querySelectorAll("#app .hid")].map(words),
+    wide: d.querySelectorAll("#view .frame.wide").length,
+    hold: hold && { said: words(hold), off: hold.disabled, on: hold.classList.contains("on") },
+    fields: Object.fromEntries([...d.querySelectorAll("#app input, #app textarea")].map((n) => [n.id, n.value])),
+    outside: d.getElementById("app").textContent,
     path: win.location.pathname + win.location.search, title: d.title, history: win.history.length,
     head: visible("head"), view: visible("view"), bar: visible("bar"), tabs: visible("tabs"),
     h1: [...d.querySelectorAll("h1")].map(words), headings: [...d.querySelectorAll("#view h2")].map(words),
@@ -104,7 +142,7 @@ function look() {
     svg: d.querySelectorAll("#view svg.spark polyline").length, pwned: win.pwned === undefined ? null : win.pwned,
     asked: asked.map((a) => a[0]), how: asked.map((a) => ({ ...a[1], signal: undefined })),
     timers: timers.size, kept, registered: win.registered, unregistered: Boolean(win.unregistered), dropped: [...win.dropped],
-    folds: [...d.querySelectorAll("#view details")].map((n) => [words(n.querySelector("summary")), words(n)]),
+    folds: [...d.querySelectorAll("#view details:not(.exact)")].map((n) => [words(n.querySelector("summary")), words(n)]),
     lines: [...d.querySelectorAll("#view table tr")].map((n) => [...n.cells].map(words)),
     tables: [...d.querySelectorAll("#view table")].map((n) => n.parentNode.className), scroll: d.getElementById("view").scrollTop,
   };
@@ -118,7 +156,41 @@ function find(what) {
   return hit;
 }
 
+const pointer = (type, target, more) => {
+  const e = new win.MouseEvent(type, { bubbles: true, cancelable: true, clientX: 10, clientY: 10, ...more });
+  Object.defineProperty(e, "pointerId", { value: (more && more.id) || 1 });
+  Object.defineProperty(e, "isPrimary", { value: !(more && more.id > 1) });
+  target.dispatchEvent(e);
+};
+
 const DO = {
+  down: async (what) => { pointer("pointerdown", find(what)); await settle(); },
+  second: async () => { pointer("pointerdown", win.document.getElementById("view"), { id: 2 }); await settle(); },
+  other: async (what) => { pointer("pointerdown", find(what), { id: 2 }); await settle(); },
+  up: async () => { pointer("pointerup", win.document.body); await settle(); },
+  cancel: async () => { pointer("pointercancel", win.document.body); await settle(); },
+  move: async (to) => { pointer("pointermove", win.document.body, { clientX: to[0], clientY: to[1] }); await settle(); },
+  blur: async () => { win.dispatchEvent(new win.Event("blur")); await settle(); },
+  // a finger that touches and leaves at once, and the click the browser makes of it
+  tap: async (what) => {
+    const n = find(what);
+    pointer("pointerdown", n);
+    pointer("pointerup", n);
+    n.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    await tick(0);
+  },
+  repeat: async (what) => {
+    const e = new win.KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true });
+    find(what).dispatchEvent(e);
+    seen.push({ prevented: e.defaultPrevented });
+  },
+  type: async ([id, value]) => {
+    const n = win.document.getElementById(id);
+    n.value = value;
+    n.dispatchEvent(new win.Event("input", { bubbles: true }));
+    await settle();
+  },
+  endAt: (px) => { endAt = px; },
   look: () => seen.push(look()),
   answers: (more) => { answers = { ...answers, ...more }; },
   click: async (what) => { find(what).click(); await tick(0); },
@@ -139,7 +211,12 @@ const DO = {
   open: (what) => { const n = find(what).closest("details"); n.open = !n.open; },
   mark: () => { win.document.querySelectorAll("#view *").forEach((n) => { n.marked = true; }); },
   marked: () => seen.push([...win.document.querySelectorAll("#view *")].filter((n) => !n.marked).map((n) => n.nodeName + " " + words(n))),
-  scroll: (to) => { win.document.getElementById("view").scrollTop = to; },
+  scroll: async (to) => {
+    const view = win.document.getElementById("view");
+    view.scrollTop = to;
+    view.dispatchEvent(new win.Event("scroll"));
+    await settle();
+  },
   tick,
   hide: async () => { hidden = true; win.document.dispatchEvent(new win.Event("visibilitychange")); await settle(); },
   show: async () => { hidden = false; win.document.dispatchEvent(new win.Event("visibilitychange")); await settle(); },
@@ -149,13 +226,13 @@ const DO = {
   forward: async () => { win.history.forward(); await tick(0); },
   reload: async () => {
     const url = win.location.href;
-    stored = look().kept;
+    ({ kept: stored, session } = look());
     dom.window.close();
     start(url);
     await settle();
   },
   // the app started anew at another address, on a phone that keeps nothing
-  at: async (path) => { dom.window.close(); stored = {}; start(new URL(path, input.url).href); await settle(); },
+  at: async (path) => { dom.window.close(); stored = {}; session = {}; start(new URL(path, input.url).href); await settle(); },
   forget: () => { asked = []; },
 };
 

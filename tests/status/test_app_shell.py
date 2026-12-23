@@ -237,9 +237,18 @@ def test_the_script_has_no_way_to_run_text_or_draw_it_as_html(name):
     code = CODE.sub("", source(name))
     for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "Function(",
                 "importScripts", "import(", "srcdoc", "createContextualFragment", ".style", "http://",
-                "https://", "sendBeacon", "XMLHttpRequest", "WebSocket", "EventSource", "sessionStorage",
-                "indexedDB", "document.cookie", "postMessage", "POST"):  # fmt: skip
+                "https://", "sendBeacon", "XMLHttpRequest", "WebSocket", "EventSource",
+                "indexedDB", "document.cookie", "postMessage", "SyncManager", ".sync"):  # fmt: skip
         assert bad not in code.replace('"http://www.w3.org/2000/svg"', ""), bad
+    # one write, to one address; the tab's store is for the drafts of the sign-in trip
+    app = name == "app.js"
+    assert code.count('"POST"') == code.count("POST") == (1 if app else 0)
+    assert code.count('"/approvals/decide"') == (1 if app else 0)
+    assert ("sessionStorage" in code) == app
+    if app:
+        kept = re.findall(r"sessionStorage\.(\w+)", code)
+        assert sorted(set(kept)) == ["getItem", "key", "length", "removeItem", "setItem"]
+        assert "sessionStorage.setItem(DRAFT + key" in code and kept.count("setItem") == 1
     assert not re.search(r"set(?:Timeout|Interval)\(\s*[\"'`]", code)
     # HTML becomes nodes at one place, and only there
     assert code.count("DOMParser") == (1 if name == "app.js" else 0)
@@ -254,8 +263,8 @@ def test_the_script_has_no_way_to_run_text_or_draw_it_as_html(name):
 def test_the_app_shows_nothing_that_does_not_work_yet():
     code = CODE.sub("", source("app.js"))
     words = " ".join(re.findall(r'"([^"\\]*)"', code))
-    for bad in ("Approve", "Deny", "Dismiss", "Send an agent", "Notification", "situation", "Edit",
-                "What comes when", "Prototype", "Control plane", "disabled"):  # fmt: skip
+    for bad in ("Dismiss", "Send an agent", "Notification", "situation",
+                "What comes when", "Prototype", "Control plane"):  # fmt: skip
         assert not re.search(rf"\b{bad}\b", words), bad
 
 

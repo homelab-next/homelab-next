@@ -12,6 +12,7 @@ tested without a browser."""
 from __future__ import annotations
 
 import copy
+import hashlib
 import http.client
 import http.server
 import json
@@ -20,7 +21,9 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from email.utils import formatdate
 from pathlib import Path
@@ -33,15 +36,32 @@ sys.path[:0] = [str(STATUS), str(STATUS.parent / "brief")]
 
 from test_app import BOTH, FakeBroker, Rig, d, proposal_row
 from test_app_script import hostile, usual_day
-from test_approvals import DIGEST, RID
+from test_approvals import DIGEST, RID, VIEWER
+from test_approvals_grounding import _content
 
 from homelabnext.status import appshell
+from homelabnext.status.approvals import TOKEN_TTL_S
 
 SMOKE = Path(__file__).with_name("app_smoke.mjs")
 LONG = "https://node-a.example/" + "a-long-path-without-a-blank/" * 6
 WIDE = f"<table><tr>{'<td>' + LONG + '</td>'}{'<td>cell</td>' * 9}</tr></table><pre>{LONG}</pre>"
 #: words of the synthetic lab: none of them may be found in what the browser keeps
 LAB_WORDS = ("flow-a", "INV-001", "31000", "sensor-1.example.com", "operator", RID, DIGEST)
+
+
+#: a day of the deciding steps: the risk of the request, and how long its text is
+DAYS = {"low": ("low", 40), "high": ("high", 40), "short": ("high", 1), "changed": ("low", 41)}
+
+
+def request_of(risk: str, lines: int) -> dict:
+    """The one request of those days: its digest is that of its text."""
+    body = "---\ntype: proposal\n---\n\n" + "\n\n".join(
+        f"Step {n}: rotate the keys on sensor-1.example.com." for n in range(1, lines + 1)
+    )
+    content = _content("Checked CVE-2026-0001 and CVE-2026-9999.", body=body)
+    digest = "sha256:" + hashlib.sha256(content.encode()).hexdigest()
+    params = {"name": "a.md", "content": content, "risk": risk}
+    return proposal_row(digest=digest, params=params)
 
 
 class Edge(http.server.ThreadingHTTPServer):
@@ -52,6 +72,8 @@ class Edge(http.server.ThreadingHTTPServer):
     def __init__(self, rig, bare, spare: Path) -> None:
         super().__init__(("localhost", 0), Handler)
         self.rig, self.bare, self.spare, self.mode, self.asked = rig, bare, spare, "busy", 0
+        #: what becomes of a decision ("" : the hub's answer), and how many were sent
+        self.post, self.posted = "", 0
         self.rows = [
             proposal_row(),
             {**FakeBroker().rows[0], "request_id": "req-" + "1" * 16, "digest": "1" * 64,
@@ -72,6 +94,12 @@ class Edge(http.server.ThreadingHTTPServer):
         self.rig.approvals._count = None  # the hub keeps the number of requests for a while
         broker.down = name == "silent"
         broker.rows = [] if name == "quiet" else copy.deepcopy(self.rows)
+        if name in DAYS:
+            broker.calls, broker.audit_rows = [], []
+            broker.rows[0] = request_of(*DAYS[name])
+        if name == "lapsed":
+            broker.approve(RID, "sso", "operator")
+            broker.rows[0].update(approved=False, approval_state="expired")
         if name == "approved":
             broker.approve(RID, "sso", "operator")
             broker.rows[0]["approval_state"] = "valid"
@@ -97,13 +125,49 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self) -> None:
+        """A decision, passed on as the browser sent it, or lost on the way there or back."""
+        edge = self.server
+        edge.posted += 1
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        how = edge.post
+        if how == "401":
+            return self.reply(401, {})
+        if how == "lost-before":
+            self.close_connection = True
+            return self.connection.close()
+        if how == "slow":
+            time.sleep(2)
+        passed = ("Host", "Origin", "Referer", "Sec-Fetch-Site", "Content-Type", "Accept")
+        headers = {**BOTH, **{k: self.headers[k] for k in passed if self.headers.get(k)}}
+        conn = http.client.HTTPConnection(*edge.rig.srv.server_address[:2], timeout=20)
+        conn.request("POST", self.path, body=body, headers=headers)
+        answer = conn.getresponse()
+        said = answer.read()
+        conn.close()
+        if how == "lost-after":
+            self.close_connection = True
+            return self.connection.close()
+        kept = {k: v for k, v in answer.getheaders() if k.lower() not in ("content-length", "date")}
+        self.reply(answer.status, kept, said)
+
     def do_GET(self) -> None:
         edge = self.server
         if self.path.startswith("/__edge"):
             if "?set=" in self.path:
-                edge.day(self.path.split("?set=", 1)[1])
-            said = json.dumps({"mode": edge.mode, "asked": edge.asked}).encode()
-            return self.reply(200, {"Content-Type": "application/json"}, said)
+                name = self.path.split("?set=", 1)[1]
+                if name == "half-an-hour-later":  # the lab goes on as it is, only later
+                    edge.rig.lab.clock.advance(TOKEN_TTL_S + 100)
+                else:
+                    edge.day(name)
+            if "?post=" in self.path:
+                edge.post = self.path.split("?post=", 1)[1]
+            said = {"mode": edge.mode, "asked": edge.asked, "posted": edge.posted,
+                    "filed": len(edge.rig.broker.calls)}  # fmt: skip
+            return self.reply(200, {"Content-Type": "application/json"}, json.dumps(said).encode())
+        if self.path.startswith("/oauth2/sign_in"):  # signs in, and sends the person back
+            back = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)["rd"][0]
+            return self.reply(302, {"Location": back})
         data = ".json" in self.path
         edge.asked += data
         if edge.mode == "gone":
@@ -115,6 +179,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             code = 401 if edge.mode == "401" else 302
             return self.reply(code, {} if code == 401 else {"Location": "/oauth2/sign_in"})
         headers = {**BOTH, "X-Auth-Request-Groups": ""} if data and edge.mode == "403" else BOTH
+        if edge.mode == "viewer":
+            headers = VIEWER
         hub = edge.bare if edge.mode == "app-taken-off" else edge.rig
         conn = http.client.HTTPConnection(*hub.srv.server_address[:2], timeout=20)
         conn.request("GET", self.path, headers=headers)
@@ -191,6 +257,41 @@ def test_the_stand_in_gives_every_day_and_every_silence(edge):
     get("/__edge?set=release")
     assert get("/app/static/app.js")[1].startswith(b"window.released")
     assert get("/app/sw.js")[1] != before  # another version
+    # a decision goes through to the hub and its broker, or is lost on the way there or back
+    state = lambda: json.loads(get("/__edge")[1])  # noqa: E731
+    for how, filed, answered in (
+        ("", 1, True),
+        ("lost-before", 0, False),
+        ("lost-after", 1, False),
+    ):
+        get("/__edge?set=low")
+        get(f"/__edge?post={how}")
+        r = json.loads(get(f"/app/request.json?request={RID}")[1])["request"]
+        form = {
+            "request_id": RID,
+            "digest": r["digest"],
+            "decision": "approve",
+            "token": r["token"],
+        }
+        sent = urllib.request.Request(
+            edge.base + "/approvals/decide", urllib.parse.urlencode(form).encode(),
+            {"Origin": edge.base, "Content-Type": "application/x-www-form-urlencoded",
+             "Accept": "application/json"},
+        )  # fmt: skip
+        if answered:
+            with urllib.request.urlopen(sent, timeout=20) as reply:
+                assert json.loads(reply.read())["ok"] is True
+        else:
+            with pytest.raises((urllib.error.URLError, ConnectionError, http.client.HTTPException)):
+                urllib.request.urlopen(sent, timeout=20)
+        assert state()["filed"] == filed, how
+    get("/__edge?post=")
+    for day, risk in (("high", "high"), ("lapsed", "unrated")):
+        get(f"/__edge?set={day}")
+        r = json.loads(get(f"/app/request.json?request={RID}")[1])["request"]
+        assert r["risk"] == risk and r["token"] and r["digest"].startswith("sha256:")
+    get("/__edge?set=viewer")
+    assert json.loads(get(f"/app/request.json?request={RID}")[1])["request"]["token"] is None
     get("/__edge?set=gone")
     with pytest.raises((urllib.error.URLError, ConnectionError, http.client.HTTPException)):
         get("/app")
@@ -202,6 +303,7 @@ def test_the_stand_in_gives_every_day_and_every_silence(edge):
 BLOCKED = "Applying inline style violates the following Content Security Policy directive"
 BLOCKED_KINDS = {"style-src-attr inline", "style-src-elem inline"}
 VIEWS = 8
+DECIDE_VIEWS = 7  # at each width; four more are pictured by the deciding steps at 400
 LAB, READING = "/app/lab", "/app/reading"
 
 
@@ -222,7 +324,7 @@ def no_errors(got):
 
 def views(got):
     """Every view fits a phone, blocks nothing, and has targets a finger can hit."""
-    assert len(got["views"]) == 3 * 2 * VIEWS
+    assert len(got["views"]) == 3 * 2 * VIEWS + 2 * DECIDE_VIEWS + 4
     for name, v in {**got["views"], **got["states"]}.items():
         assert v["wide"] == [] and v["small"] == [], name
         assert v["page"] <= 400 and v.get("pageLarge", 0) <= 400, name
@@ -314,7 +416,34 @@ def asking(got):
     assert got["asked"] == [0, 1, 2, 2, 3]
 
 
+def deciding(got):
+    for width in (360, 400):
+        assert got[f"locked {width}"] == [True, False, False], width
+        assert got[f"viewer {width}"]["buttons"] == 0
+        assert "not decide it" in got[f"viewer {width}"]["text"]
+        assert "nothing used that approval" in got[f"lapsed {width}"]
+    d = got["deciding"]
+    for name in ("tap", "click", "short", "left", "fingerSlips", "secondFinger", "pageHidden",
+                 "keysTooLate", "lockedPress", "filedOnChanged", "lost-before filed"):  # fmt: skip
+        assert d[name] == 0, name
+    for name in ("fingerStays", "keysTwice", "changedPosts", "lost-before posts",
+                 "lost-after posts", "lost-after filed", "double", "doubleFiled", "expired",
+                 "renewed"):  # fmt: skip
+        assert d[name] == 1, name
+    # Chromium repeats a request, a POST too, when the line closes without a byte of answer
+    assert d["lost-before at the edge"] >= 1 and d["lost-after at the edge"] >= 1
+    assert "Nothing was approved" in d["changed"] and "Step 41" in d["changed"]
+    assert "no decision on this request is recorded" in d["lost-before"]
+    assert "This is what is recorded" in d["lost-after"] and "Approved by" in d["lost-after"]
+    assert "Waiting for the lab to apply it" in d["waiting"]
+    assert "Rotate keys" not in d["signedOut"] and "What you typed is kept" in d["signedOut"]
+    assert d["back"] == [f"?request={RID}", "not tonight", 0]
+    assert [w for w in LAB_WORDS if w in json.dumps(d["kept"])] == []
+    assert d["kept"] == {"local": {}, "session": {}, "stores": [], "databases": []}
+
+
 JUDGES = {
+    "deciding": deciding,
     "errors": no_errors,
     "views": views,
     "drawing": drawing,

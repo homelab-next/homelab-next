@@ -278,7 +278,7 @@ def test_nothing_waiting_is_said_and_shows_no_badge(lab):
 
 
 @in_jsdom
-def test_a_request_shows_its_whole_text_and_only_a_way_to_the_website(lab):
+def test_a_request_shows_its_whole_text_its_buttons_and_the_full_page(lab):
     answers = told(lab)
     r = answers[REQUEST]["doc"]["request"]
     seen = one(answers, url=AT_REQUEST)
@@ -287,10 +287,9 @@ def test_a_request_shows_its_whole_text_and_only_a_way_to_the_website(lab):
     assert "Checked CVE-2026-0001 and CVE-2026-9999." in seen["view"]
     assert r["grounding"]["said"] in seen["view"] and r["digest"] in seen["view"]
     assert seen["tables"] == ["frame"]  # its first lines, as a table in a frame that scrolls
-    # the one button of the bar, and no tab that could be hit instead
-    assert seen["bar"] == "Decide on the website" and seen["tabs"] is None
-    assert [f"/approvals?request={RID}", "Decide on the website"] in seen["links"]
-    assert seen["buttons"] == []
+    # the buttons of a decision, and no tab that could be hit instead; the website is a small link
+    assert seen["buttons"] == ["Deny", "Edit", "Hold to approve"] and seen["tabs"] is None
+    assert [f"/approvals?request={RID}", "Full page"] in seen["links"]
     assert r["token"] and r["token"] not in json.dumps(seen)  # the decision's key is not drawn
 
 
@@ -358,7 +357,9 @@ def test_who_may_only_read_is_not_told_to_decide(lab):
     answers = {**told(lab), **told(lab, REQUESTS, REQUEST, headers=VIEWER)}
     r = answers[REQUEST]["doc"]["request"]
     seen = one(answers, url=AT_REQUEST)
-    assert seen["bar"] == "Open on the website" and squeeze(r["note"]) in seen["view"]
+    assert seen["bar"] is None and seen["buttons"] == [] and squeeze(r["note"]) in seen["view"]
+    assert [f"/approvals?request={RID}", "Full page"] in seen["links"] and seen["tabs"]
+    assert r["token"] is None
 
 
 @in_jsdom
@@ -369,10 +370,12 @@ def test_approved_and_not_run_yet_is_a_state_to_read(lab):
     r = answers[REQUEST]["doc"]["request"]
     assert r["approval"]["kind"] == "approved" and r["note"] is None
     seen = one(answers, url=AT_REQUEST)
-    assert (
-        "Approved, waiting to run" in seen["view"]
-        and squeeze(r["approval"]["said"]) in seen["view"]
-    )
+    # one of the two sentences only: who and when stay the hub's words
+    tail = " - waiting for the bridge to apply it."
+    assert r["approval"]["said"].endswith(tail)
+    assert squeeze(r["approval"]["said"].removesuffix(tail) + ".") in seen["view"]
+    assert seen["view"].count("apply it") == 1 and "bridge" not in seen["view"]
+    assert "Waiting for the lab to apply it" in seen["view"]
     assert seen["buttons"] == []
     seen = one(answers, url="/app/requests")
     assert "Approved, waiting to run1" in seen["headings"]
@@ -424,7 +427,8 @@ def test_only_a_standing_approval_looks_good(lab, kind, green):
 
 @in_jsdom
 def test_a_request_is_opened_once_until_the_list_says_it_changed(lab):
-    answers = told(lab)
+    """For one who may only read: a text that can be decided is read again (test_app_decide)."""
+    answers = {**told(lab), **told(lab, REQUESTS, REQUEST, headers=VIEWER)}
     row = answers[REQUESTS]["doc"]["requests"][0]
     other = {
         REQUESTS: edit(answers, REQUESTS, requests=[{**row, "digest": OTHER_DIGEST}])[REQUESTS]

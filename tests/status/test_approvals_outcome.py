@@ -332,6 +332,29 @@ def test_the_same_decision_twice_files_one(tmp_path, clock, registry):
         assert len(svc.state.approvals(rid)) == 1
 
 
+@pytest.mark.parametrize(
+    "action, decision, edit, first, again",
+    [
+        ("service.restart", "approve", None, "approved", "already-approved"),
+        ("service.restart", "deny", None, "denied", "already-denied"),
+        ("memory.write", "modify", "mine\n", "approved-changes", "already-approved-changes"),
+    ],
+)
+def test_one_form_sent_three_times_files_one(
+    tmp_path, clock, registry, action, decision, edit, first, again
+):
+    """A browser repeats a POST by itself when the line closes without an answer: the same token,
+    digest and person (the clock stands still, so the three forms are the same bytes)."""
+    with _real_broker(tmp_path, clock, registry, action) as (svc, rid, press):
+        answers = [press(decision, edit) for _ in range(3)]
+        assert answers == [(200, first), (200, again), (200, again)]
+        operation = "deny" if decision == "deny" else "approve"
+        records = svc.audit_documents(operation=operation, request_id=rid)
+        assert [r["outcome"] for r in records] == ["ok"]
+        [decided] = svc.state.approvals(rid)  # a denial is a record of the same kind
+        assert (decided.get("decision") == "denied") == (decision == "deny")
+
+
 def test_a_deny_after_an_approve_that_arrived_stops_the_request(tmp_path, clock, registry):
     with _real_broker(tmp_path, clock, registry) as (svc, rid, press):
         assert press("approve") == (200, "approved")
