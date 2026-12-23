@@ -1000,13 +1000,14 @@ groups:
           summary: "{{ $labels.instance }} the sensor's capture dropped more than 5% of packets over 15 minutes: a bulk flow on the mirror, a ring too small or a slow capture NIC (sensor control CLI; the module's capture filter)"
 {% endraw %}
       - alert: NetworkSensorStreamInsertFailures
-        expr: increase(hnx_network_sensor_tcp_insert_data_normal_fail[15m]) > 0
+        # a share, as above: a few segments of a flow that lost its state fail every day, a storm is tens of percent
+        expr: increase(hnx_network_sensor_tcp_insert_data_normal_fail[15m]) > 0.01 * increase(hnx_network_sensor_capture_kernel_packets[15m]) and increase(hnx_network_sensor_capture_kernel_packets[15m]) > 1000
         for: 30m
         labels:
           severity: warning
         annotations:
 {% raw %}
-          summary: "{{ $labels.instance }} the sensor's stream reassembler failed to insert TCP segments for 30 minutes (tcp.insert_data_normal_fail): the reassembly memcap is hit or a flow's sequence state was lost, so stream rules fire on every packet"
+          summary: "{{ $labels.instance }} the sensor's stream reassembler could not insert TCP segments for 30 minutes, more than 1% of the captured packets (tcp.insert_data_normal_fail): the reassembly memcap is hit or a flow's sequence state was lost, so stream rules fire on every packet"
 {% endraw %}
       - alert: NetworkSensorMetricsBlind
         expr: hnx_network_sensor_up == 0 or time() - hnx_network_sensor_export_timestamp_seconds > 1800
