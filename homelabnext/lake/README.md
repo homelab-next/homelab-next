@@ -255,6 +255,12 @@ What it does not do, and does not hide:
   `suspected_compromise` and never pages.
 * **A zero says how much it covers.** Each hunt is listed with its query; each table is listed with
   the rows and the oldest row it really holds in the window, and an empty or short table is named.
+* **A word of an article is not an indicator.** A domain ends in a top-level domain that exists
+  (`tlds.py`, a snapshot in the repository) and is not written like a product or a file
+  (`Engine.IO`, `torch.save`, `index.md`); a file name has a file ending, so a code identifier is none; well-known
+  public sites and the sites the lead cites are never the attacker's. A sentence of advice to the
+  defender ("check ...", "do not ...") and the telemetry notes give only defanged names, addresses
+  and hashes. With nothing left there is no detection draft and no model call: the note says so.
 * **Our own infrastructure is not an indicator.** `hunt.ignore_domains` and `hunt.ignore_networks`
   (site data), private addresses, and the sites a lead merely cites are left out and listed.
 * **Could not measure is not a pass.** A stale defence graph, an unreadable lake or a hunt that
