@@ -743,6 +743,53 @@ def _sign_on(
     return _drop_none(row)
 
 
+#: what the line of a PAM or SSH event says, for a rule that is in no sign-in group.  A refusal is
+#: looked for anywhere; a success or an end only right behind the program's name, because the rest of
+#: a line holds what the caller typed as a name
+_REFUSED = re.compile(
+    r"(?i)\bfailed \S+ for\b|authentication failure|\b(?:invalid|illegal) user\b|\bbad username\b"
+    r"|\buser (?:not known|unknown)\b|not allowed because|maximum authentication attempts"
+    r"|\b(?:access|permission) denied\b|login refused|authentication tried for"
+    r"|error retrieving information about user|failure setting user|login failures for user"
+    r"|has expired|\bexpired password for\b|password check failed|invalid verification code"
+    r"|could not identify password|\btally \d+, deny\b|\[preauth\]"
+)
+_HEAD = r"(?i)(?:[^:]*(?::(?! )[^:]*)*: )?(?:message repeated \d{1,9} times: \[ )?"
+_PAM = r"(?:pam_\w{1,32}\([^)\s]{1,64}\): )?"
+_LET_IN = re.compile(
+    _HEAD
+    + r"(?:accepted \S+ for |"
+    + _PAM
+    + r"(?:session opened for user |authentication success;))"
+)
+_ENDED = re.compile(
+    _HEAD
+    + r"(?:"
+    + _PAM
+    + r"session closed for user |close session: user "
+    + r"|(?:disconnected from|connection (?:closed|reset) by|timeout, client not responding from) user )"
+)
+_UNDER_WAY = re.compile(_HEAD + r"postponed ")
+
+
+def _sign_in(groups: set[str], line: str) -> tuple[int, int]:
+    """``(activity_id, status_id)`` of an authentication row: 1 is a sign-in, 2 the end of a session;
+    status 1 went well, 2 failed, 0 the event does not say.  The rule's groups decide first."""
+    if groups & {"authentication_failed", "authentication_failures", "invalid_login"}:
+        return 1, 2
+    if "authentication_success" in groups:
+        return 1, 1
+    if _UNDER_WAY.match(line):
+        return 1, 0
+    if _REFUSED.search(line):
+        return 1, 2
+    if _LET_IN.match(line):
+        return 1, 1
+    if _ENDED.match(line):
+        return 2, 1
+    return 1, 0
+
+
 def siem(
     event: Mapping[str, Any], seed: str, now: datetime, ids: Mapping[str, str]
 ) -> list[tuple[str, dict[str, Any]]]:
@@ -803,17 +850,16 @@ def siem(
         logon = _get(data, "win", "eventdata")  # a Windows logon (Security 4624, 4625)
         logon = logon if isinstance(logon, Mapping) else {}
         user = _first(data.get("dstuser"), data.get("srcuser"), logon.get("targetUserName"))
-        ok = "authentication_success" in gset or "accepted" in (full or "").lower()
-        fail = bool(gset & {"authentication_failed", "authentication_failures", "invalid_login"})
+        activity, status = _sign_in(gset, full or "")
         if _s(user):
             row = _row(
                 "authentication",
                 event,
                 seed,
                 now,
-                1,
-                1 if ok and not fail else 2,
-                1 if ok and not fail else 2,
+                activity,
+                2 if status == 2 else 1,
+                status,
                 _first(rule.get("description"), full),
                 log_source,
                 "siem",

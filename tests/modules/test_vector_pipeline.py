@@ -1311,6 +1311,96 @@ def test_a_stray_quote_is_not_part_of_the_process_path(exe):
     assert (row["process_path"], row["process_name"]) == ("/usr/bin/x", "x")
 
 
+SIGN_INS = [  # ADDR: where the sign-in came from
+    # groups, line, (activity: 1 sign-in, 2 end of a session; status: 1 well, 2 failed, 0 not said)
+    (["authentication_success"], "Accepted publickey for ops from ADDR port 4 ssh2", (1, 1)),
+    (["authentication_failed"], "Failed password for ops from ADDR port 4 ssh2", (1, 2)),
+    (
+        ["authentication_failed"],
+        "Failed password for session opened for user from ADDR",
+        (1, 2),
+    ),
+    ([], "pam_unix(sshd:session): session closed for user ops", (2, 1)),
+    ([], "pam_unix(sudo:session): session opened for user root(uid=0) by ops(uid=1000)", (1, 1)),
+    ([], "Disconnected from user ops ADDR port 4", (2, 1)),
+    ([], "Disconnected from authenticating user ops ADDR port 4 [preauth]", (1, 2)),
+    ([], "Disconnected from invalid user ops ADDR port 4 [preauth]", (1, 2)),
+    ([], "Invalid user session closed for user from ADDR port 4", (1, 2)),
+    ([], "pam_unix(sudo:auth): authentication failure; logname=ops uid=1000", (1, 2)),
+    ([], "Received disconnect from ADDR port 4:11: disconnected by user", (1, 0)),
+    ([], "Connection closed by user ops ADDR port 4", (2, 1)),
+    ([], "Timeout, client not responding from user ops ADDR port 4", (2, 1)),
+    ([], "Accepted password for ops from ADDR port 4 ssh2", (1, 1)),
+    (
+        [],
+        "message repeated 2 times: [ pam_unix(cron:session): session closed for user ops]",
+        (2, 1),
+    ),
+    (["authentication_success"], "Something new for user ops", (1, 1)),
+    (["authentication_failures"], "Something new for user ops", (1, 2)),
+    # a step of a sign-in that is still going on
+    ([], "Postponed publickey for ops from ADDR port 4 ssh2 [preauth]", (1, 0)),
+    # offered, nobody is signed in yet
+    ([], "Accepted key ED25519 SHA256:x found at /home/ops/.ssh/authorized_keys:1", (1, 0)),
+    # refusals in the words of other modules
+    ([], "Failed password for invalid user session opened for user ops from ADDR", (1, 2)),
+    ([], "Failed hostbased for ops from ADDR port 4 ssh2", (1, 2)),
+    ([], "illegal user ops from ADDR", (1, 2)),
+    ([], "User ops from ADDR not allowed because not listed in AllowUsers", (1, 2)),
+    ([], "error: maximum authentication attempts exceeded for ops from ADDR port 4", (1, 2)),
+    ([], "error: PAM: Permission denied for ops from ADDR", (1, 2)),
+    ([], "error: PAM: User not known to the underlying authentication module for ops", (1, 2)),
+    ([], "pam_unix(sshd:auth): check pass; user unknown", (1, 2)),
+    ([], "pam_unix(sshd:auth): expired password for user ops", (1, 2)),
+    ([], "unix_chkpwd[7]: password check failed for user (ops)", (1, 2)),
+    ([], "Invalid verification code for ops", (1, 2)),
+    ([], "pam_sss(sshd:account): Access denied for user ops: 6 (Permission denied)", (1, 2)),
+    (
+        [],
+        "pam_sss(sshd:auth): received for user ops: 17 (Failure setting user credentials)",
+        (1, 2),
+    ),
+    ([], "pam_faillock(sshd:auth): Consecutive login failures for user ops account locked", (1, 2)),
+    ([], "pam_unix(sshd:account): account ops has expired (account expired)", (1, 2)),
+    ([], "pam_unix(sshd:auth): auth could not identify password for [ops]", (1, 2)),
+    ([], "pam_tally2(sshd:auth): user ops (1000) tally 5, deny 3", (1, 2)),
+    ([], "Authentication tried for ops with correct key but not from a permitted host", (1, 2)),
+    ([], "ROOT LOGIN REFUSED FROM ADDR port 4", (1, 2)),
+    # the name is whatever the caller typed: it makes no success and no end of a refusal
+    (
+        [],
+        "pam_succeed_if(sshd:auth): error retrieving information about user session opened for user root",
+        (1, 2),
+    ),
+    ([], "pam_succeed_if(sshd:auth): error retrieving information about user accepted", (1, 2)),
+    ([], "pam_unix(sshd:auth): bad username [-accepted]", (1, 2)),
+    (
+        [],
+        "pam_new(sshd:auth): nobody is called accepted x for session closed for user root",
+        (1, 0),
+    ),
+    ([], "reverse mapping checking for accepted.example.net failed", (1, 0)),
+    ([], "pam_unix(sshd:session): session closed for user accepted", (2, 1)),
+]
+
+
+@pytest.mark.parametrize(("groups", "line", "want"), SIGN_INS)
+def test_the_end_of_a_session_is_no_failed_sign_in(groups, line, want):
+    """Until 2026-12-23 every PAM or SSH line that was no success was stored as a failure."""
+    event = {
+        "_time": NOW.isoformat(),
+        "rule": {"id": "5502", "level": 3, "groups": ["pam", *groups]},
+        "decoder": {"name": "pam"},
+        "data": {"dstuser": "ops"},
+        "agent": {"name": "host-a"},
+        "full_log": f"Dec 23 10:00:00 host-a sshd[1]: {line}".replace("ADDR", DOC_A),
+    }
+    row = dict(ocsf.siem(event, "seed", NOW, {}))["authentication"]
+    assert (row["activity_id"], row["status_id"]) == want
+    assert row["type_uid"] == 300200 + want[0]
+    assert row["severity_id"] == (2 if want[1] == 2 else 1)
+
+
 def test_a_login_record_keeps_its_authentication_row():
     event = {
         "timestamp": "2026-12-21T03:00:00.000+0000",

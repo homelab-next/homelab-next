@@ -140,7 +140,7 @@ finding. A line that is not JSON keeps its raw row on either route.
 | Table | class_uid | Fed by |
 |---|---|---|
 | `detection_finding` | 2004 | manager alerts; sensor alerts |
-| `authentication` | 3002 | manager archives (sshd, pam and the authentication groups); a NAS connection-log login (`Users: .., Source IP: .., Action: Login OK/Fail`) forwarded by syslog; a sign-in at the identity provider (below) |
+| `authentication` | 3002 | manager archives (sshd, pam and the authentication groups): `activity_id` 1 is a sign-in, 2 the end of a session; `status_id` 1 went well, 2 failed, 0 is not said; a NAS connection-log login (`Users: .., Source IP: .., Action: Login OK/Fail`) forwarded by syslog; a sign-in at the identity provider (below) |
 | `vulnerability_finding` | 2002 | the manager's vulnerability detector |
 | `compliance_finding` | 2003 | the manager's configuration assessment |
 | `file_activity` | 1001 | file integrity events; Sysmon events 11 and 15 (created) and 23 (deleted): the file, its SHA256 when the event has one, the acting program and user (no size) |
@@ -182,9 +182,8 @@ No row holds a secret the pipeline can recognise, `raw_archive` included (`full_
 Every row is made from the event after masking; a recognised secret reads `[REDACTED]`.
 
 - **Where:** auditd `EXECVE` arguments (split `aN[0]` form and `aN_len` included), `PROCTITLE`,
-  `USER_CMD`; Sysmon and Security 4688 command lines, PowerShell script blocks, `details`, `payload`
-  and `contextInfo` (event data, message and JSON `full_log`); a file integrity `diff` (and its log
-  line); sudo's `COMMAND=`; a rule description that quotes one of these.
+  `USER_CMD`; every text field of a Windows event (event data, message and JSON `full_log`); a file
+  integrity `diff` (and its log line); sudo's `COMMAND=`; a rule description that quotes one of these.
 - **What, by name** (one or two dashes, `=`, `:` or the next argument; JSON fields too): a name that
   is or ends in `password`, `passwd`, `pass`, `passphrase`, `token`, `secret`, `api-key`, `apikey`,
   `access-key` or `secret-key`, and `--key` unless its value looks like a path or a sort key. A
@@ -200,19 +199,31 @@ Every row is made from the event after masking; a recognised secret reads `[REDA
   login -p`, `redis-cli -a`, `net user NAME SECRET`, `curl -u`, `openssl -passin pass:`,
   `htpasswd -b`, `useradd -p`, `smbclient -U user%secret`, `ConvertTo-SecureString`.
   Program and option names stay.
+- **What, in a Windows event only:** `/password:VALUE` and its short forms (`cmdkey /pass:`), `Pwd=VALUE`
+  of a connection string, a scheduled task's arguments read as those of its program, a field that is
+  itself named `password`, and the old and new value of a registry entry named so (`DefaultPassword`).
+  Also `schtasks /rp`, `psexec -p`, `sqlcmd -P`, `plink -pw`, `winrs -p:`, `net use SHARE SECRET` and
+  `reg add ... /v DefaultPassword /d SECRET`. The rules above always apply; these only add to them.
+  Each field is read as the program saw it and as the manager wrote it, the message line by line, and
+  once more with every `&` as a separator; every reading looks at the unchanged text, and what any of them finds is masked.
 - **Read as:** a text of several lines line by line and then whole; a diff line behind its `<`, `>`,
   `+` or `-`; `&` as a command separator only between blanks.
 - **Kept by name:** a value that only switches (`yes`, `no`, `true`, `false`, `none`, `ask`,
-  `always`, `never`, `0`, `1`), an `--ask-...` flag, and `--secret id=...` or `type=...`.
+  `always`, `never`, `0`, `1`; behind a Windows program's own option also `*`), an `--ask-...` flag,
+  `--secret id=...` or `type=...`, and Windows' `PublicKeyToken`, `TokenType` and `PasswordLastSet`.
 - **Replay:** an argument auditd wrote in hex is written in hex again, so the record still parses.
   Row ids are made from the event as it came, so a replay adds no second row.
-- **Failure:** if masking fails, the event is kept without its command text, the sidecar counts
-  `mask_failed` for the route and logs the error's type. A broken (unparsed) line that holds a
-  command or an identity provider's event is kept without it.
+- **Failure:** if masking fails, the event is kept without its command text (a Windows event without
+  its event data), the sidecar counts `mask_failed` for the route and logs the error's type. A broken
+  (unparsed) line that holds a command, an identity provider's event or a piece of a JSON record is
+  kept without its text.
 - **Not masked:** a secret typed as a bare word; `-p SECRET` as two arguments except where listed;
   an attached `-p` of a client not listed, or of a listed one run through `ssh`, `xargs` or another
   wrapper not listed; terminal keystroke records; and text in other logs (shell history, cron,
-  container output). Treat the tables as TLP red.
+  container output). In a Windows event also: what follows a `;` in a value without quotes, a script's
+  `$name = 'SECRET'`, a task whose arguments stand before its program, and in a text of more than 16 KB
+  (as written in the event, `&amp;` for `&`; a message counts as a whole) what only the rules for Windows
+  programs know and a command behind an `&` without spaces: a sender can pad a command to get there. Treat the tables as TLP red.
 
 **Severity** is OCSF's `severity_id` (1 informational, 2 low, 3 medium, 4 high, 5 critical), derived from
 the severity the **source** grades, through a documented band table, never a rule level copied across
