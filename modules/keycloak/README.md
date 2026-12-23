@@ -117,7 +117,7 @@ changes, successes included, go to the guest's journal under the identifier `key
 whatever collects the journal carries them. Each line is `org.keycloak.events` with `type=` (or
 `operationType=` for an admin change), `realmName=`, `clientId=`, `userId=`, `ipAddress=` and the
 event's details; no token and no admin representation. `username=` is whatever was typed, so a
-password typed into that field by mistake is in the line. Look
+password typed into that field by mistake is in the line (modules/vector masks it before the lake). Look
 with `journalctl -t keycloak-keycloak --since -1h`. The events are not stored in the IdP's database.
 `docker logs` still works.
 

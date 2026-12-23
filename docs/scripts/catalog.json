@@ -3802,7 +3802,7 @@
       "outputs": "the same with each recognised secret replaced by [REDACTED]",
       "owner": "platform",
       "path": "modules/vector/roles/vector/files/hnx_modules/vector/mask.py",
-      "purpose": "Mask secrets in the command lines an event carries, before any row is made from it.",
+      "purpose": "Mask command-line secrets and sign-in values in an event, before any row is made from it.",
       "status": "active",
       "trigger": [
         "role:vector"
