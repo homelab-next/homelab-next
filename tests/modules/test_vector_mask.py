@@ -508,20 +508,24 @@ SLOW = {
 }
 
 
-def in_proportion(call, text: str) -> bool:
+def cpu_seconds(call, value) -> float:
+    began = time.process_time()
+    call(value)
+    return time.process_time() - began
+
+
+def in_proportion(call, text: str, measure=cpu_seconds) -> bool:
     """Four times the text takes about four times the CPU time; a pattern that backtracks takes
-    sixteen times or more. The ratio holds on a slow or busy machine, where seconds do not."""
-
-    def cpu(value):
-        began = time.process_time()
-        call(value)
-        return time.process_time() - began
-
-    for _ in range(3):  # once more when a disturbed measurement looks out of proportion
-        whole = cpu(text)
-        if whole < 0.05 or whole < 9 * cpu(text[: len(text) // 4]):
+    sixteen times or more, and nine times is the limit. A busy machine disturbs a measurement
+    upwards, so each length counts with the smallest of three, taken in turns. Under 0.05 s for
+    the whole text there is nothing to judge."""
+    whole, quarter = [], []
+    for _ in range(3):
+        whole.append(measure(call, text))
+        if min(whole) < 0.05:
             return True
-    return False
+        quarter.append(measure(call, text[: len(text) // 4]))
+    return min(whole) < 9 * min(quarter)
 
 
 @pytest.mark.parametrize("name", sorted(SLOW))
@@ -533,9 +537,29 @@ def test_masking_takes_time_in_proportion_to_the_text(name):
         assert in_proportion(call, SLOW[name]), call.__name__
 
 
-def test_time_out_of_proportion_is_seen():
-    assert in_proportion(lambda text: sum(1 for _ in range(200 * len(text))), "x" * 20000)
-    assert not in_proportion(lambda text: sum(1 for _ in range(len(text) ** 2 // 100)), "x" * 20000)
+@pytest.mark.parametrize(
+    "whole, quarter, verdict",
+    [
+        pytest.param([0.4, 0.4, 0.4], [0.1, 0.1, 0.1], True, id="proportional"),
+        pytest.param([1.6, 1.6, 1.6], [0.1, 0.1, 0.1], False, id="quadratic"),
+        pytest.param([2.25, 2.25, 2.25], [0.25, 0.25, 0.25], False, id="nine-times"),
+        pytest.param([2.0, 2.0, 2.0], [0.25, 0.25, 0.25], True, id="eight-times"),
+        pytest.param([0.04], [], True, id="too-short-to-judge"),
+        pytest.param([0.06, 0.04], [0.001], True, id="short-after-a-disturbed-whole"),
+        pytest.param([1.6, 1.6, 1.6], [0.5, 0.1, 0.1], False, id="quadratic-disturbed-quarter"),
+        pytest.param([2.0, 0.4, 0.4], [0.1, 0.1, 0.1], True, id="proportional-disturbed-whole"),
+    ],
+)
+def test_time_out_of_proportion_is_seen(whole, quarter, verdict):
+    # made-up seconds for the text (8 characters) and its quarter (2): no clock decides here
+    readings = {8: iter(whole), 2: iter(quarter)}
+    assert in_proportion(None, "x" * 8, lambda call, value: next(readings[len(value)])) is verdict
+
+
+def test_cpu_seconds_runs_the_call_and_counts_its_time():
+    seen = []
+    assert cpu_seconds(lambda n: seen.append(sum(range(n))), 1_000_000) > 0
+    assert seen == [sum(range(1_000_000))]
 
 
 # ------------------------------------------------------------ what a second review found
