@@ -60,8 +60,8 @@ def _no_follow(r, w):
     assert out.cls == "Internal", f"outputs linked elsewhere were read: {out.cls} ({out.detail})"
     assert target.read_text() == planted, "removing the run's directory changed the link's target"
     t0 = time.monotonic()
-    _, out = _session(r, w, w.run(), body=_probe("fifo-outputs"), timeout=WAIT_S)
-    assert time.monotonic() - t0 < WAIT_S - 1, "a FIFO in place of the outputs blocked the launcher"
+    _, out = _session(r, w, w.run(), body=_probe("fifo-outputs"), timeout=60)
+    assert time.monotonic() - t0 < 59, "a FIFO in place of the outputs blocked the launcher"
     assert out.cls == "Internal", f"FIFOs in place of the outputs ended {out.cls} ({out.detail})"
 
 
