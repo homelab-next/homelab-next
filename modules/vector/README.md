@@ -158,10 +158,15 @@ provider saw; the type, client, realm, account id and error are in `message`
 `unknown` when the provider knew no such account. Token exchanges, renewals, sign-outs and
 administrators' changes make no row and stay in `raw_archive`.
 
-What was typed as a name reaches no row, `raw_archive` included: it is sometimes a password. The value
-of `username`, `email` and every detail whose name ends in `_email` or `_name` reads `[REDACTED]`,
-also where an alert repeats earlier lines (`previous_output`, `previous_log`). `realmName` and `clientId` stay. The manager's own archive has the line as it came;
-who an id is, the provider's administration says.
+In the provider's lines a **list of what stays** decides (`_SIGN_ON_KEPT` in `mask.py`): the kind of
+event, realm, client, ids, address, error, resource, the token and credential kinds, times and counts.
+Every other value reads `[REDACTED]` in every row, `raw_archive` included, and its field's name stays:
+what was typed as a name (sometimes a password), a mail address, a passkey's label, any field of a
+person's profile, a field a later version adds. From where a line cannot be read on (it was cut), the
+rest is `[REDACTED]`. The same holds where an alert repeats earlier lines (`previous_output`,
+`previous_log`). Another program's line that only contains the provider's logger name keeps all but
+`username`, `email`, `*_email` and `*_name`. The manager's own archive has the line as it came; who an
+id is, the provider's administration says.
 
 The first five (authentication, detection_finding, dns_activity, network_activity,
 vulnerability_finding) are written in exactly the columns of the pinned lake schemas

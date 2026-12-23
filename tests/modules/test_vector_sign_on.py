@@ -125,28 +125,69 @@ def test_a_line_that_does_not_parse_is_kept_without_its_text():
     assert TYPED not in text and "raw_archive" in text
 
 
-@pytest.mark.parametrize("key", ["username", "email", "updated_email", "previous_email", "first_name", "updated_last_name"])  # fmt: skip
+PERSONAL = ["username", "email", "updated_email", "first_name", "updated_phoneNumber", "credential_user_label"]  # fmt: skip
+PERSONAL += ["impersonator", "identity_provider_identity", "reason", "a-field.of_tomorrow"]
+
+
+@pytest.mark.parametrize("key", PERSONAL)
 @pytest.mark.parametrize(
     "typed",
-    [TYPED, f'x\\", {TYPED}=\\"', f"{TYPED}\\\\", f'a\\" realmName=\\"{TYPED}', f"two words, {TYPED}", ", realmName=", ""],
+    [TYPED, f'x\\", {TYPED}=\\"', f"{TYPED}\\\\", f'a\\", realmName=\\"{TYPED}', f"two words, {TYPED}", ", realmName=", "null", ""],
 )  # fmt: skip
-def test_the_value_of_every_name_is_masked_whatever_was_typed(key, typed):
+def test_a_value_that_is_not_on_the_list_is_masked_whatever_was_typed(key, typed):
     made = mask.mask_text(line("UPDATE_PROFILE", **{key: typed, "code_id": "c-1"}))
     assert made == line("UPDATE_PROFILE", **{key: mask.REDACTED, "code_id": "c-1"})
 
 
+def test_what_says_what_happened_stays_in_a_sign_in_and_in_an_administrators_change():
+    kept = {
+        "auth_type": "code",
+        "grant_type": "password",
+        "redirect_uri": "https://a.example.test/x?y=1",
+    }
+    kept |= {"credential_type": "webauthn", "num_failures": "3", "impersonator_id": ACCOUNT}
+    said = line("LOGIN_ERROR", error="invalid_user_credentials", **kept)
+    assert mask.mask_text(said) == said
+    change = [
+        ("operationType", "UPDATE"),
+        ("realmId", "9d2c"),
+        ("realmName", "lab"),
+        ("clientId", "c"),
+    ]
+    change += [("userId", ACCOUNT), ("ipAddress", DOC_A), ("resourceType", "USER")]
+    change += [("resourcePath", f"users/{ACCOUNT}"), ("username", "{}")]
+    text = HEAD + LOGGER.format("INFO ") + ", ".join(f'{k}="{v}"' for k, v in change)
+    assert mask.mask_text(text.replace("{}", TYPED)) == text.replace("{}", mask.REDACTED)
+
+
 @pytest.mark.parametrize("cut", ["", "\\", '\\"', '\\" more'])
-def test_a_line_cut_inside_the_name_is_masked_to_its_end(cut):
-    whole = line("LOGIN", username="user-one")
-    text = line("LOGIN_ERROR", username=TYPED)[:-1] + cut + "\n" + whole
+@pytest.mark.parametrize("key", ["username", "updated_phoneNumber", "redirect_uri"])
+def test_a_line_that_was_cut_is_masked_from_where_it_cannot_be_read_on(key, cut):
+    whole = line("LOGIN", username="user-one", code_id="c-1")
+    text = line("LOGIN_ERROR", **{"code_id": "c-1", key: TYPED})[:-1] + cut + "\n" + whole
     first, second = mask.mask_text(text).split("\n")
-    assert TYPED not in first and "more" not in first
+    assert first == line("LOGIN_ERROR", code_id="c-1") + ", " + mask.REDACTED
     assert second == whole.replace("user-one", mask.REDACTED)
+
+
+def test_a_line_that_goes_on_in_another_way_is_masked_from_there():
+    text = line("LOGIN") + f", stackTrace=a.b.C {TYPED}"
+    assert mask.mask_text(text) == line("LOGIN") + ", " + mask.REDACTED
 
 
 def test_the_same_words_in_another_programs_line_stay():
     text = 'app[1]: username="user-one", email="user-one@example.test"'
     assert mask.mask_text(text) == text
+
+
+def test_another_programs_line_with_the_loggers_name_in_a_request_keeps_its_end():
+    head = "Dec 23 07:00:00 web-1 other[812]: "
+    asked = 'GET /?q=[org.keycloak.events] (x) type="LOGIN", HTTP/1.1 '
+    end = 'status=200 agent="curl", reason="blocked", phone="1"'
+    assert mask.mask_text(head + asked + end) == head + asked + end
+    assert mask.mask_text(head + asked + f'username="{TYPED}", ' + end) == (
+        head + asked + f'username="{mask.REDACTED}", ' + end
+    )
 
 
 def test_a_typed_name_or_client_cannot_pass_for_another_field():
@@ -185,7 +226,12 @@ def test_an_alert_on_a_sign_in_makes_one_row_not_two():
     assert made["authentication"]["user_name"] == ACCOUNT
 
 
-def test_a_hostile_line_is_read_in_proportion_to_its_length():
+@pytest.mark.parametrize(
+    "typed",
+    ["\\\\" * 200_000 + ", a=" * 50_000, 'x", ' + 'a="b", ' * 100_000, 'x", ' + "a" * 400_000],
+    ids=["one-value", "many-fields", "no-field"],
+)
+def test_a_hostile_line_is_read_in_proportion_to_its_length(typed):
     started = time.process_time()
-    rows(line("LOGIN_ERROR", error="user_not_found", username="\\\\" * 200_000 + ", a=" * 50_000))
+    rows(line("LOGIN_ERROR", error="user_not_found", username=typed))
     assert time.process_time() - started < 5

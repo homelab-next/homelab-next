@@ -2,7 +2,7 @@
 # hnx-script:
 #   id: vector-mask
 #   kind: tool
-#   purpose: Mask secrets in an event's command lines and names typed at a sign-in, before any row.
+#   purpose: Mask command-line secrets and sign-in values in an event, before any row is made from it.
 #   owner: platform
 #   trigger: [role:vector]
 #   inputs: one event, or one command line
@@ -22,9 +22,11 @@ name says it is a secret, a URL's password, the secret arguments of named progra
 JSON web tokens and AWS key ids.  An attached ``-pVALUE`` is a password only for a known client.
 A secret typed as a bare word is not recognised.
 
-The names in an identity provider's event line are masked too, whatever they are: a person who types
-the password into the name field puts it there (``_typed_names``).  ``sign_on_fields(line)`` reads
-such a line for the ``authentication`` row: the provider's format is known in this one file.
+An identity provider's event line goes the other way round: a list says which values stay
+(``_SIGN_ON_KEPT``), every other one is masked, also in a field nobody has seen yet.  It holds what a
+person typed, sometimes the password in the name field, and any field of a person's profile.
+``sign_on_fields(line)`` reads such a line for the ``authentication`` row: the provider's format is
+known in this one file.
 
 Every search here takes time in proportion to the text: find an anchor, then look at a bounded
 piece, or consume what was looked at.  A log line is the sender's to write.
@@ -719,13 +721,30 @@ _SIGN_ON_MARK = "[org.keycloak.events]"
 _SIGN_ON_FIELD = re.compile(r'([A-Za-z0-9_.-]{1,64})="((?:[^"\\]|\\.)*)')
 
 
-#: the whole line as the journal's reader hands it on.  Matched from its first character: the same
-#: words inside another program's line (a URL, a user agent) are no sign-in.
+#: what stands before the fields, as the journal's reader hands it on: a sign-in's or an administrator's
+#: change.  Matched from the line's first character: the same words inside another program's line (a
+#: URL, a user agent) are no event of the provider.
 _SIGN_ON_LINE = re.compile(
     r"[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \S+ keycloak-keycloak(?:\[\d+\])?: "
-    r"\S+ \S+ +[A-Z]+ +\[org\.keycloak\.events\] \([^)]*\) (?=type=)"
+    r"\S+ \S+ +[A-Z]+ +\[org\.keycloak\.events\] \([^)]*\) (?=(?:type|operationType)=)"
 )
+#: one field after the other, from the first on; a line that goes on in another way is not read further
 _SIGN_ON_PART = re.compile(r'([^\s"=,]+)="((?:[^"\\]|\\.)*)"(?:, |\Z)')
+
+
+#: the fields whose value stays: ids, kinds, addresses, times and counts.  No name, no label, no free
+#: text and no field of a person's profile; a field that is not here is masked.
+_SIGN_ON_KEPT = frozenset(
+    {"type", "operationType", "realmId", "realmName", "clientId", "userId", "sessionId",
+     "ipAddress", "error", "resourceType", "resourcePath", "authSessionParentId",
+     "authSessionTabId", "auth_type", "auth_method", "response_type", "response_mode",
+     "grant_type", "scope", "audience", "code_id", "redirect_uri", "token_id", "token_type",
+     "refresh_token_id", "refresh_token_type", "updated_refresh_token_id",
+     "access_token_expiration_time", "age_of_refresh_token", "credential_type", "credential_id",
+     "selected_credential_id", "identity_provider", "client_auth_method", "action",
+     "custom_required_action", "remember_me", "login_retry", "num_failures", "not_before",
+     "user_session_expired", "restart_after_timeout", "impersonator_id", "impersonator_realm"}
+)  # fmt: skip
 
 
 def sign_on_fields(line: Any) -> dict[str, str] | None:
@@ -749,10 +768,24 @@ def _typed_name(field: re.Match[str]) -> str:
     return f'{name}="{REDACTED}' if typed else field[0]
 
 
-def _typed_names(line: str) -> str:
-    """A line of the event log without the names of people in it.  ``realmName`` and ``clientId`` stay."""
-    head, mark, fields = line.partition(_SIGN_ON_MARK)
-    return head + mark + _SIGN_ON_FIELD.sub(_typed_name, fields)
+def _sign_on_line(line: str) -> str:
+    """A line with the logger's mark.  The provider's own keeps the values of ``_SIGN_ON_KEPT``; from
+    where it cannot be read on, nothing.  Any other keeps all but the values that are named as a name:
+    whoever puts the mark into a request must not be able to hide the end of that log line."""
+    head = _SIGN_ON_LINE.match(line)
+    if not head:
+        before, mark, fields = line.partition(_SIGN_ON_MARK)
+        return before + mark + _SIGN_ON_FIELD.sub(_typed_name, fields)
+    out, at = [head[0]], head.end()
+    while at < len(line):
+        part = _SIGN_ON_PART.match(line, at)
+        if not part:
+            out.append(REDACTED)
+            break
+        kept = part[1] in _SIGN_ON_KEPT
+        out.append(part[0] if kept else part[0].replace(f'"{part[2]}"', f'"{REDACTED}"', 1))
+        at = part.end()
+    return "".join(out)
 
 
 def _message(text: str, labelled_only: bool = False) -> str:
@@ -793,11 +826,11 @@ def _json_field(m: re.Match[str]) -> str:
 
 
 def mask_text(text: str, seen: dict[str, str] | None = None) -> str:
-    """A log text with the command lines and typed names it holds masked; any other text is returned
+    """A log text with the command lines and sign-ins it holds masked; any other text is returned
     as it is."""
     seen = {} if seen is None else seen
     if _SIGN_ON_MARK in text:  # line by line: a previous_output repeats whole events
-        text = "\n".join(_typed_names(line) for line in text.split("\n"))
+        text = "\n".join(_sign_on_line(line) for line in text.split("\n"))
     if text.startswith("{") and '"win"' in text:
         return _JSON_FIELD.sub(_json_field, text)
     if "audit(" in text:
@@ -890,7 +923,7 @@ def _walk(value: Any, path: tuple[str, ...], seen: dict[str, str]) -> Any:
 
 
 def mask_event(event: Mapping[str, Any]) -> dict[str, Any]:
-    """A copy of the event with its command lines and typed names masked (see the module doc)."""
+    """A copy of the event with its command lines and sign-ins masked (see the module doc)."""
     decoder = event.get("decoder")
     if (
         isinstance(decoder, Mapping)
