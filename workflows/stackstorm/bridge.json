@@ -6,7 +6,8 @@
       "durable": "st2-agent-job-accepted",
       "rules": [
         "homelabnext.on_actor_update_detect",
-        "homelabnext.on_agent_accepted_page"
+        "homelabnext.on_agent_accepted_page",
+        "homelabnext.on_patch_report_followup"
       ],
       "sources": [
         "svc:agent-jobs",
