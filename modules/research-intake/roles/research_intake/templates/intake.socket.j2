@@ -1,0 +1,13 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# {{ research_intake_marker }}; local changes are overwritten.
+# systemd opens the port and hands it over: the service itself has no network at all.
+[Unit]
+Description=Research intake: the port files are handed in on
+
+[Socket]
+ListenStream={{ research_intake_listen_address }}:{{ research_intake_port }}
+FreeBind=yes
+Backlog=16
+
+[Install]
+WantedBy=sockets.target

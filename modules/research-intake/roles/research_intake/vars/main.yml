@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Derived, not configurable: the names every task and template shares.
+research_intake_marker: "managed by homelab-next (modules/research-intake)"
+research_intake_script: "{{ research_intake_bin_dir }}/hnx-research-intake"
+research_intake_config_file: "{{ research_intake_config_dir }}/intake.json"
+research_intake_ca_file: "{{ research_intake_config_dir }}/ca.pem"
+research_intake_auth_dir: "{{ research_intake_config_dir }}/credentials"
+research_intake_index_dir: "{{ research_intake_data_root }}/index"
+research_intake_index_file: "{{ research_intake_index_dir }}/requests.jsonl"
+research_intake_reader_home: "{{ research_intake_data_root }}/reader"
+research_intake_reader_on: "{{ research_intake_reader_pubkey_ref != '' }}"
+# the index is the reader's to read, through its own group; the credentials never are
+research_intake_index_group: "{{ research_intake_reader_user if research_intake_reader_on and research_intake_manage_accounts | bool else research_intake_group }}"
+# only a check run can get past dirs.yml's account tasks without the accounts
+research_intake_accounts_missing: >-
+  {{ ansible_check_mode and (research_intake_user_made is changed or research_intake_index_group_made is changed) }}
+research_intake_unit: "hnx-{{ research_intake_logical_id }}"
+research_intake_bearers: "{{ research_intake_senders | subelements('bearers') }}"
+research_intake_ref_pattern: '^secret:[A-Za-z0-9._/-]+\Z'
+research_intake_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z'
+research_intake_name_pattern: '^[a-z][a-z0-9-]{0,30}\Z'
+research_intake_time_pattern: '^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z\Z'
+# what a sender's key may look like: at least 32 characters, the alphabet of a bearer token
+research_intake_bearer_pattern: '^[A-Za-z0-9._~+/=-]{32,256}\Z'
+research_intake_pubkey_pattern: '^ssh-ed25519 [A-Za-z0-9+/=]{60,100}( [A-Za-z0-9@._-]+)?\Z'

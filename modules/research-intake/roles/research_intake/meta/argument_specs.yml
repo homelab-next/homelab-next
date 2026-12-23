@@ -1,0 +1,166 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: 'Install the service that takes files in on a closed research machine: accounts, settings,
+      credentials, socket and service unit.'
+    options: &id001
+      research_intake_logical_id:
+        type: str
+        description: The instance's id (e.g. research-intake); it names the units, the user and the folders.
+        required: true
+      research_intake_listen_address:
+        type: str
+        description: The one IPv4 address of the guest the port is opened on.
+        required: true
+      research_intake_hostname:
+        type: str
+        description: The name in the server certificate, the one the senders use.
+        required: true
+      research_intake_senders:
+        type: list
+        elements: dict
+        description: 'Who may hand files in: name, address (IPv4) and bearers, a list of {id, ref, valid_from, valid_until};
+          ref is a secret reference, the times are quoted UTC times like "2026-01-31T00:00:00Z". A new key stands
+          beside the old one until the old one''s end.'
+        required: true
+      research_intake_port:
+        type: int
+        description: The TCP port.
+        default: 443
+      research_intake_incoming_dir:
+        type: path
+        description: Where the files go, <incoming>/<sha256>/; its parent must be a mount of its own with noexec.
+        default: /srv/research/incoming
+      research_intake_config_dir:
+        type: path
+        description: Settings and credentials.
+        default: /etc/hnx/{{ research_intake_logical_id }}
+      research_intake_data_root:
+        type: path
+        description: The index and the reader account's home.
+        default: /var/lib/hnx-modules/{{ research_intake_logical_id }}
+      research_intake_bin_dir:
+        type: path
+        description: Where the script is installed.
+        default: /usr/local/libexec/homelabnext
+      research_intake_owner:
+        type: str
+        description: Owner of the settings, the script and the units.
+        default: root
+      research_intake_owner_group:
+        type: str
+        description: Group of the script, the units and the credentials.
+        default: root
+      research_intake_user:
+        type: str
+        description: The service's own system user.
+        default: hnx-{{ research_intake_logical_id }}
+      research_intake_group:
+        type: str
+        description: The service's own group.
+        default: hnx-{{ research_intake_logical_id }}
+      research_intake_manage_accounts:
+        type: bool
+        description: Create the service's and the reader's accounts.
+        default: true
+      research_intake_tls_cert_ref:
+        type: str
+        description: secret:<name> of the server certificate (PEM, with its chain).
+        default: secret:research-intake/tls-cert
+      research_intake_tls_key_ref:
+        type: str
+        description: secret:<name> of its private key (PEM, no passphrase).
+        default: secret:research-intake/tls-key
+      research_intake_ca_ref:
+        type: str
+        description: secret:<name> of the CA certificate the health hook verifies the service with.
+        default: secret:research-intake/ca
+      research_intake_max_file_bytes:
+        type: int
+        description: The largest file.
+        default: 2147483648
+      research_intake_max_total_bytes:
+        type: int
+        description: All files together.
+        default: 32212254720
+      research_intake_min_free_bytes:
+        type: int
+        description: What stays free on the disk.
+        default: 5368709120
+      research_intake_requests_per_hour:
+        type: int
+        description: Requests an hour for one sender; everybody without a valid key counts as one sender.
+        default: 120
+      research_intake_upload_seconds:
+        type: int
+        description: How long one upload may take.
+        default: 1200
+      research_intake_retention_days:
+        type: int
+        description: A file older than this is reported once a day.
+        default: 90
+      research_intake_retention_delete:
+        type: bool
+        description: 'Delete what the retention reports. Off: report only.'
+        default: false
+      research_intake_reader_pubkey_ref:
+        type: str
+        description: 'secret:<name> of the PUBLIC key (one ssh-ed25519 line) of the account that may print the index;
+          empty: no such account.'
+        default: ''
+      research_intake_reader_address:
+        type: str
+        description: The one address that key works from (required with a key).
+        default: ''
+      research_intake_reader_user:
+        type: str
+        description: That account's name.
+        default: hnx-intake-reader
+      research_intake_reader_groups:
+        type: list
+        elements: str
+        description: Groups sshd asks for (AllowGroups) on the guest.
+        default: []
+      research_intake_start:
+        type: bool
+        description: Open the port and run the service after the files are written.
+        default: true
+      research_intake_unit_dir:
+        type: path
+        description: Where the units go.
+        default: /etc/systemd/system
+      research_intake_systemctl_cli:
+        type: str
+        description: The systemctl command of the health hook.
+        default: systemctl
+      research_intake_findmnt_cli:
+        type: str
+        description: The findmnt command.
+        default: findmnt
+      research_intake_health_cert_days:
+        type: int
+        description: The certificate must last at least this many days.
+        default: 14
+      research_intake_health_clock_seconds:
+        type: int
+        description: The most the guest's clock may differ from the control host's.
+        default: 120
+  readiness:
+    short_description: Fail unless the samples' disk is its own and noexec, every secret has its form, and systemd
+      and Python are there.
+    options: *id001
+  health:
+    short_description: The service, asked over verified TLS, reports no problem; certificate and clock are in order.
+    options: *id001
+  backup:
+    short_description: Nothing is backed up; says why.
+    options: *id001
+  export:
+    short_description: Nothing is exported; says why.
+    options: *id001
+  restore:
+    short_description: 'Refused: there is nothing to restore from.'
+    options: *id001
+  upgrade:
+    short_description: Prove the next converge would find what it needs.
+    options: *id001

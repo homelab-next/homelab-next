@@ -1,0 +1,3 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# {{ research_intake_marker }}: prints the index and nothing else
+restrict,from="{{ research_intake_reader_address }}",command="/usr/bin/python3 -I {{ research_intake_script }} print-index --index {{ research_intake_index_file }}" {{ lookup('hnx_secret', research_intake_reader_pubkey_ref) | trim }}

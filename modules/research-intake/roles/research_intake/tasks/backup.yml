@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Say what a backup of this role holds
+  ansible.builtin.debug:
+    msg: "research intake: nothing is backed up (a possible sample must not reach the backup store; the index is read by the site's reader)"
+  tags: [backup]

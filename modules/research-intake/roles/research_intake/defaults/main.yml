@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# The way in for files on a closed research machine (modules/research-intake; the README has the contract).
+# Nothing here is a lab value. The site sets:
+# research_intake_logical_id (required): the instance id, e.g. research-intake
+# research_intake_listen_address (required): the one IPv4 address of the guest the service listens on
+# research_intake_hostname (required): the name in the certificate, the one the senders use
+# research_intake_senders (required): who may hand files in, from which address, with which keys until when:
+#   - {name: desk, address: <one IPv4 address>, bearers: [{id: k1, ref: "secret:research-intake/sender-desk",
+#      valid_from: "2026-01-01T00:00:00Z", valid_until: "2026-07-01T00:00:00Z"}]}
+#   A new key stands beside the old one (two bearers) until the old one's end date.
+research_intake_port: 443
+
+# where the files go: <incoming>/<sha256>/. Its folder must lie on a disk of its own that is mounted noexec,
+# or the play stops before it writes anything (readiness) and the service takes nothing
+research_intake_incoming_dir: /srv/research/incoming
+
+research_intake_config_dir: "/etc/hnx/{{ research_intake_logical_id }}"
+research_intake_data_root: "/var/lib/hnx-modules/{{ research_intake_logical_id }}"
+research_intake_bin_dir: /usr/local/libexec/homelabnext
+research_intake_owner: root
+research_intake_owner_group: root
+research_intake_user: "hnx-{{ research_intake_logical_id }}"
+research_intake_group: "hnx-{{ research_intake_logical_id }}"
+research_intake_manage_accounts: true
+
+# the server certificate (PEM, with its chain), its key and the CA the health hook verifies it with
+research_intake_tls_cert_ref: secret:research-intake/tls-cert
+research_intake_tls_key_ref: secret:research-intake/tls-key
+research_intake_ca_ref: secret:research-intake/ca
+
+# limits: one file, all files together, what stays free on the disk, requests an hour for one sender (everybody
+# without a key is one sender), seconds one upload may take
+research_intake_max_file_bytes: 2147483648
+research_intake_max_total_bytes: 32212254720
+research_intake_min_free_bytes: 5368709120
+research_intake_requests_per_hour: 120
+research_intake_upload_seconds: 1200
+
+# retention: a file older than this is reported once a day; deleted only with the switch on, and never when its
+# folder holds anything besides the two files the service wrote (KEEP, or somebody's notes)
+research_intake_retention_days: 90
+research_intake_retention_delete: false
+
+# the one account that may read the index, over SSH, with a forced command that prints it and nothing else.
+# Empty reference: no such account. The reference is the PUBLIC key (one line, ssh-ed25519).
+research_intake_reader_pubkey_ref: ""
+research_intake_reader_address: ""
+research_intake_reader_user: hnx-intake-reader
+# groups sshd asks for (AllowGroups) on this guest
+research_intake_reader_groups: []
+
+research_intake_start: true
+research_intake_unit_dir: /etc/systemd/system
+research_intake_systemctl_cli: systemctl
+research_intake_findmnt_cli: findmnt
+# health: the certificate is valid for at least this long, the guest's clock is this near to the control host's
+research_intake_health_cert_days: 14
+research_intake_health_clock_seconds: 120

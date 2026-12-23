@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+# The one account that reads the index over SSH: no password, a key that works from one address and runs one
+# command. Its home and its keys belong to root, so the account cannot widen them.
+- name: The reader's user (a shell only so that sshd can run the forced command)
+  ansible.builtin.user:
+    name: "{{ research_intake_reader_user }}"
+    group: "{{ research_intake_index_group }}"
+    groups: "{{ research_intake_reader_groups }}"
+    append: true
+    system: true
+    shell: /bin/sh
+    home: "{{ research_intake_reader_home }}"
+    create_home: false
+    password: "!"
+  when: research_intake_reader_on and research_intake_manage_accounts | bool
+
+- name: Its home and .ssh are not the account's to change
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ research_intake_owner }}"
+    group: "{{ research_intake_owner_group }}"
+    mode: "0755"
+  loop: ["{{ research_intake_reader_home }}", "{{ research_intake_reader_home }}/.ssh"]
+  when: research_intake_reader_on
+
+- name: Its key prints the index, from one address, and opens nothing else
+  ansible.builtin.template:
+    src: authorized_keys.j2
+    dest: "{{ research_intake_reader_home }}/.ssh/authorized_keys"
+    owner: "{{ research_intake_owner }}"
+    group: "{{ research_intake_owner_group }}"
+    mode: "0644"
+  when: research_intake_reader_on
+
+- name: No reader's key is left when the site names none
+  ansible.builtin.file:
+    path: "{{ research_intake_reader_home }}/.ssh/authorized_keys"
+    state: absent
+  when: not research_intake_reader_on

@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: Apache-2.0
+# The script first: it checks the two settings files before they replace the live ones, so a bad value stops the
+# play and the old file stays.
+- name: The script
+  ansible.builtin.copy:
+    src: hnx_research_intake.py
+    dest: "{{ research_intake_script }}"
+    owner: "{{ research_intake_owner }}"
+    group: "{{ research_intake_owner_group }}"
+    mode: "0755"
+  register: research_intake_script_file
+
+- name: The settings
+  ansible.builtin.template:
+    src: intake.json.j2
+    dest: "{{ research_intake_config_file }}"
+    owner: "{{ research_intake_owner }}"
+    group: "{{ research_intake_group }}"
+    mode: "0640"
+    validate: "/usr/bin/python3 -I {{ research_intake_script }} check --config %s"
+  register: research_intake_settings_file
+
+- name: Who may hand files in (each key as its SHA-256 only)
+  ansible.builtin.template:
+    src: senders.json.j2
+    dest: "{{ research_intake_auth_dir }}/senders.json"
+    owner: "{{ research_intake_owner }}"
+    group: "{{ research_intake_owner_group }}"
+    mode: "0600"
+    validate: "/usr/bin/python3 -I {{ research_intake_script }} check --senders %s"
+  no_log: true
+  register: research_intake_senders_file
+
+- name: The certificate and its key (systemd hands them to the service, which cannot read this folder)
+  ansible.builtin.copy:
+    content: "{{ lookup('hnx_secret', item.ref) | trim }}\n"
+    dest: "{{ research_intake_auth_dir }}/{{ item.name }}"
+    owner: "{{ research_intake_owner }}"
+    group: "{{ research_intake_owner_group }}"
+    mode: "0600"
+  loop:
+    - {name: tls.crt, ref: "{{ research_intake_tls_cert_ref }}"}
+    - {name: tls.key, ref: "{{ research_intake_tls_key_ref }}"}
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+  register: research_intake_tls_files
+
+- name: The CA the health hook verifies the service with
+  ansible.builtin.copy:
+    content: "{{ lookup('hnx_secret', research_intake_ca_ref) | trim }}\n"
+    dest: "{{ research_intake_ca_file }}"
+    owner: "{{ research_intake_owner }}"
+    group: "{{ research_intake_group }}"
+    mode: "0640"
+  no_log: true
+
+- name: The socket unit (root opens the port; the service never has a network)
+  ansible.builtin.template:
+    src: intake.socket.j2
+    dest: "{{ research_intake_unit_dir }}/{{ research_intake_unit }}.socket"
+    owner: "{{ research_intake_owner }}"
+    group: "{{ research_intake_owner_group }}"
+    mode: "0644"
+  register: research_intake_socket_file
+
+- name: The service unit
+  ansible.builtin.template:
+    src: intake.service.j2
+    dest: "{{ research_intake_unit_dir }}/{{ research_intake_unit }}.service"
+    owner: "{{ research_intake_owner }}"
+    group: "{{ research_intake_owner_group }}"
+    mode: "0644"
+  register: research_intake_service_file

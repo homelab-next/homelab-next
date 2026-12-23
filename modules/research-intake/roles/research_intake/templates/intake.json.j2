@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+{{ {
+  'incoming': research_intake_incoming_dir,
+  'index': research_intake_index_file,
+  'max_file_bytes': research_intake_max_file_bytes | int,
+  'max_total_bytes': research_intake_max_total_bytes | int,
+  'min_free_bytes': research_intake_min_free_bytes | int,
+  'requests_per_hour': research_intake_requests_per_hour | int,
+  'upload_seconds': research_intake_upload_seconds | int,
+  'retention_days': research_intake_retention_days | int,
+  'retention_delete': research_intake_retention_delete | bool,
+} | to_nice_json }}

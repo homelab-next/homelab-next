@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install (and converge) the file intake on the closed guest the site placed the module's `server` role on. A new
+# or renewed key of a sender is a new run of this playbook.
+#   ansible-playbook -i <inventory with --selection> modules/research-intake/playbooks/install.yml
+- name: Install the file intake
+  hosts: mod_research_intake_server
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: research_intake
+        tasks_from: readiness
+      tags: [mod_research_intake]
+  roles:
+    - role: research_intake
+      tags: [mod_research_intake]

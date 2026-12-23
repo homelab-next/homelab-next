@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# In a check run on a guest that does not have the units yet there is nothing to start: said, not failed.
+- name: A check run stops here when the units would be new or changed
+  ansible.builtin.debug:
+    msg: "research-intake: the units would change; a real run reloads systemd and restarts them"
+  when: ansible_check_mode and (research_intake_socket_file is changed or research_intake_service_file is changed)
+
+- name: Start the socket and the service
+  when: not (ansible_check_mode and (research_intake_socket_file is changed or research_intake_service_file is changed))
+  block:
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: research_intake_socket_file is changed or research_intake_service_file is changed
+
+    # systemd refuses to open a socket whose service still holds the old one
+    - name: A changed socket needs the service stopped first
+      ansible.builtin.systemd_service:
+        name: "{{ research_intake_unit }}.service"
+        state: stopped
+      when: research_intake_socket_file is changed
+
+    - name: The socket listens, and after a restart of the guest too
+      ansible.builtin.systemd_service:
+        name: "{{ research_intake_unit }}.socket"
+        enabled: true
+        state: "{{ 'restarted' if research_intake_socket_file is changed else 'started' }}"
+
+    - name: The service runs, with what was just written
+      ansible.builtin.systemd_service:
+        name: "{{ research_intake_unit }}.service"
+        enabled: true
+        state: >-
+          {{ 'restarted' if (research_intake_script_file is changed or research_intake_settings_file is changed
+             or research_intake_senders_file is changed or research_intake_tls_files is changed
+             or research_intake_service_file is changed) else 'started' }}

@@ -1,0 +1,62 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# {{ research_intake_marker }}; local changes are overwritten.
+# It takes hostile files, so it is given nothing: no network but the socket it is handed, no secret of the site
+# (the senders file holds SHA-256 values), two folders it can write, no privilege and no way to get one.
+[Unit]
+Description=Research intake: take one file and its origin from a listed sender
+Requires={{ research_intake_unit }}.socket
+After={{ research_intake_unit }}.socket
+RequiresMountsFor={{ research_intake_incoming_dir }}
+
+[Service]
+Type=exec
+{% if hnx_module_slice | default('') %}
+Slice={{ hnx_module_slice }}
+{% endif %}
+User={{ research_intake_user }}
+Group={{ research_intake_group }}
+LoadCredential=senders.json:{{ research_intake_auth_dir }}/senders.json
+LoadCredential=tls.crt:{{ research_intake_auth_dir }}/tls.crt
+LoadCredential=tls.key:{{ research_intake_auth_dir }}/tls.key
+ExecStart=/usr/bin/python3 -I {{ research_intake_script }} serve --config {{ research_intake_config_file }} --senders %d/senders.json --tls-cert %d/tls.crt --tls-key %d/tls.key
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+UMask=0027
+ReadWritePaths={{ research_intake_incoming_dir }} {{ research_intake_index_dir }}
+# Not the files' folder: NoExecPaths= lays a noexec mount of its own over a folder, and the service, which refuses every
+# file while the disk is not mounted noexec, would see that one instead of the disk.
+NoExecPaths={{ research_intake_index_dir }}
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+LimitCORE=0
+LimitNOFILE=256
+MemoryMax=512M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

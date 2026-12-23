@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fail unless the service can run here, before anything is written: the inputs, a disk of its own for the files
+# that is mounted noexec, every secret in its form, systemd and a Python that is new enough.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The files get a disk of their own that runs nothing
+      ansible.builtin.include_tasks: disk.yml
+    - name: Every secret resolves, in its form
+      ansible.builtin.include_tasks: credentials.yml
+    - name: Look for systemd on the host
+      ansible.builtin.stat:
+        path: /run/systemd/system
+      register: research_intake_systemd
+    - name: The host runs systemd
+      ansible.builtin.assert:
+        that: research_intake_systemd.stat.isdir | default(false)
+        fail_msg: "research-intake: the host does not run systemd (the port is a socket unit)"
+    - name: The interpreter the unit runs is there and new enough
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -I, -c, "import ssl, sys; sys.exit(sys.version_info < (3, 11))"]
+      changed_when: false
+      check_mode: false
+  tags: [readiness]

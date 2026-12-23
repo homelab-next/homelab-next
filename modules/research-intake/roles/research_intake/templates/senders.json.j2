@@ -1,0 +1,13 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+[
+{% for sender, bearer in research_intake_bearers %}
+  {{ {
+    'sender': sender.name,
+    'key': bearer.id,
+    'address': sender.address,
+    'sha256': lookup('hnx_secret', bearer.ref) | trim | hash('sha256'),
+    'valid_from': bearer.valid_from,
+    'valid_until': bearer.valid_until,
+  } | to_json }}{{ '' if loop.last else ',' }}
+{% endfor %}
+]
