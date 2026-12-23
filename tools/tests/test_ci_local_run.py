@@ -45,6 +45,7 @@ FILES = {
     ".github/workflows/ci.yml": 'TEST_SHARDS: "1"\nKEYORDER_SHARDS: "0"\nCOVERAGE_PARTS: "1"\n',
     "Makefile": "precheck:\n\t@true\n",
     "pyproject.toml": "",
+    "constraints/ci-tools.in": "ruff==" + "0.1.0\n",  # BASE's venv installs what BASE pins
     "conftest.py": "def pytest_addoption(parser):\n"
     "    parser.addoption('--suite-times', action='store_true')\n",
     "tests/test_ok.py": "def test_ok():\n    pass\n",
@@ -241,6 +242,8 @@ def _uv(top: Path, exit_status: int) -> str:
     script = f"""\
         #!{sys.executable}
         import os, sys
+        with open({str(top / "uv.log")!r}, "a") as fh:
+            print(*sys.argv[1:], file=fh)
         if {exit_status} or sys.argv[1] != "venv":
             sys.exit({exit_status})
         os.makedirs(sys.argv[-1] + "/bin")
@@ -273,10 +276,22 @@ def test_a_failure_base_shares_lets_the_hook_go_and_base_is_removed(tmp_path):
     assert fake.run(PATH=path).returncode != 0
 
 
+def test_base_s_venv_gets_the_ruff_that_base_pins(tmp_path):
+    fake = Fake(tmp_path, FAILS_AT_BOTH)
+    pin = fake.repo / "constraints" / "ci-tools.in"
+    base, head = pin.read_text().strip(), "ruff==" + "0.2.0"
+    pin.write_text(head + "\n")
+    git(fake.repo, "commit", "-qam", "head moves ruff")
+    fake.run("--hook", PATH=_uv(tmp_path, 0))
+    installed = (tmp_path / "uv.log").read_text().split()
+    assert base in installed and head not in installed, installed
+
+
 def test_a_base_that_cannot_be_run_leaves_the_failure(tmp_path):
     fake = Fake(tmp_path, FAILS_AT_BOTH)
     got = fake.run("--hook", PATH=_uv(tmp_path, 1))
     assert "BASE could not be run" in got.stdout, got.stdout + got.stderr
+    assert "BASE's venv" in got.stdout, got.stdout  # uv's failure, not something before it
     assert got.returncode == 1 and _left_of_base(fake) == []
 
 

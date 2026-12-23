@@ -32,10 +32,10 @@ PY=/path/to/python tools/ci-local   # another interpreter, held to the same chec
 
 **The interpreter.** `tools/ci-local` and the hook never use whatever `python` is on the PATH (a hook's shell has no
 venv on it, and a shared venv is often an editable install of *another* checkout, so tests would run the wrong
-code). They use `.venv-ci` of this checkout, or `PY`, and refuse an interpreter unless it has `ruff==0.17.3`
-(CI's pin), `pytest-xdist` and a `homelabnext` imported from this checkout. When it is not so they stop with
+code). They use `.venv-ci` of this checkout, or `PY`, and refuse an interpreter unless it has the ruff that
+`constraints/ci-tools.in` pins (CI's), `pytest-xdist` and a `homelabnext` imported from this checkout. When it is not so they stop with
 `pre-push: no CI venv for this checkout; run tools/ci-venv (<why>)`. `tools/ci-venv` makes or repairs it
-(`uv venv -p 3.13`, `uv pip install -e ".[dev,test,lake,mcp,ansible]" ruff==0.17.3`) and puts its `bin` first on the
+(`uv venv -p 3.13`, `uv pip install -e ".[dev,test,lake,mcp,ansible]" "ruff==<that version>"`) and puts its `bin` first on the
 PATH of every job, so `make` finds `python`.
 
 **Fast mode** (`--fast`): what to run before a push. It keeps `precheck`, `leak-scan-commits`, `test` and

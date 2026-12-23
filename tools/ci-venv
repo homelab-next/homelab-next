@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Make (or check) this checkout's CI venv, `.venv-ci` (ignored by git): Python 3.13, an editable
-# install of THIS checkout with CI's extras and the ruff CI pins, so the pre-push hook and
+# install of THIS checkout with CI's extras and the ruff constraints/ci-tools.in pins, so the pre-push hook and
 # tools/ci-local run this checkout's code with CI's tools.  Safe to rerun: a venv that already
 # passes the check is left alone; one that does not (another checkout's editable install, a wrong
 # ruff) is rebuilt.  Needs `uv`.
@@ -15,7 +15,7 @@
 #   purpose: Make or repair the checkout's .venv-ci (editable install of this checkout, CI's extras, the pinned ruff) that tools/ci-local and the pre-push hook use.
 #   owner: maintainers
 #   trigger: [manual, script:ci-local]
-#   inputs: the checkout; uv; the network for a first install
+#   inputs: the checkout; constraints/ci-tools.in (the ruff version); python3; uv; the network for a first install
 #   outputs: <checkout>/.venv-ci and its python path on stdout
 #   exit:
 #     "0": the venv passes the check
@@ -27,8 +27,10 @@ py="$top/.venv-ci/bin/python"
 check() { "$py" tools/ci_local.py --check-venv >/dev/null 2>&1; }
 if [ -x "$py" ] && check; then echo "$py"; exit 0; fi
 command -v uv >/dev/null || { echo "ci-venv: uv is not installed (https://docs.astral.sh/uv/)"; exit 1; }
+# read before the old venv goes: without a readable pin nothing is removed or installed
+pin=$(python3 "$top/tools/ci_local.py" --ruff-pin) || { echo "ci-venv: the ruff version is not known" >&2; exit 1; }
 rm -rf "$top/.venv-ci"
 uv venv -q -p 3.13 "$top/.venv-ci"
-VIRTUAL_ENV="$top/.venv-ci" uv pip install -q -e ".[dev,test,lake,mcp,ansible]" ruff==0.17.3
+VIRTUAL_ENV="$top/.venv-ci" uv pip install -q -e ".[dev,test,lake,mcp,ansible]" "ruff==$pin"
 check || { echo "ci-venv: .venv-ci was made but fails the check: $("$py" tools/ci_local.py --check-venv 2>&1 | tail -1)"; exit 1; }
 echo "$py"

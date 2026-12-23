@@ -10,6 +10,9 @@ for pip."""
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
+import tomllib
 from collections import defaultdict
 from pathlib import Path
 
@@ -32,42 +35,158 @@ def job_env(job: str, key: str) -> str:
     return str(CI["jobs"][job]["env"][key])
 
 
-# --- ruff: the pre-commit hook, the CI tools input and the hashed constraints -----------------
+# --- ruff: constraints/ci-tools.in is the one source; every other pin in the tree equals it ------
+
+#: they record a past version or quote one as test data: not a pin
+RUFF_HISTORY = (
+    "CHANGELOG.md",
+    "changelog.d/",
+    "docs/changelog/",
+    "tests/agent/fixtures/screen_eval.yml",
+)
+#: these name the version today; without it in them the search below has gone blind
+RUFF_MUST_PIN = {".pre-commit-config.yaml", "constraints/ci-tools.in", "constraints/ci.txt"}
+#: on one line: ruff (or HNX_RUFF_VERSION and the like) set with == ~= = := ?= : @ or :-, a release
+#: address, or "ruff X.Y.Z"; a floor (>=) is no pin
+RUFF_LINE = re.compile(
+    r"""(?i)(?<![a-z0-9])ruff(?:[_-](?:pin|version))?["'`]?(?::[ \t]*[a-z_.]+(?=[ \t]*=))?"""
+    r"""(?:[ \t]*(?:===|==|~=|[:?]?=|:-|:|@)[ \t]*["']?(?:==)?"""
+    r"""|[ \t`]+(?=v?\d+\.\d+\.\d)|/(?:releases/download/)?)v?(\d+(?:\.\d+)+)"""
+)
+#: a pre-commit entry for ruff, and the rev under it: a commit (the version is its comment) or a tag
+RUFF_HOOK = re.compile(
+    r"""(?m)^[ \t]*(?:-[ \t]+)?repo:[ \t]*["']?[^\s"']*astral-sh/ruff-pre-commit.*"""
+)
+RUFF_REV = re.compile(
+    r"""(?:\n[ \t]*(?:#.*)?)*\n[ \t]*rev:[ \t]*["']?([^\s"']+)["']?(?:[ \t]*#[ \t]*v?(\S+))?"""
+)
+#: the action installs the newest ruff unless its step says a version
+RUFF_ACTION = re.compile(r"""uses:[ \t]*astral-sh/ruff-action@.*((?:\n[ \t]+(?![ \t]|- ).*)*)""")
 
 
-def ruff_versions(root: Path = ROOT) -> dict[str, str]:
-    pre = (root / ".pre-commit-config.yaml").read_text()
-    m = re.search(
-        r"repo: https://github\.com/astral-sh/ruff-pre-commit\n\s+rev: \S+\s+#\s*v(\S+)", pre
+def ruff_source() -> str:
+    """The version as tools/ci-venv and ci-local get it."""
+    r = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "ci_local.py"), "--ruff-pin"],
+        capture_output=True,
+        text=True,
+        check=True,
     )
-    tools = re.search(r"^ruff==(\S+)$", (root / "constraints/ci-tools.in").read_text(), re.M)
-    ci = re.search(r"^ruff==(\S+) \\$", (root / "constraints/ci.txt").read_text(), re.M)
-    return {
-        ".pre-commit-config.yaml": m.group(1) if m else "",
-        "constraints/ci-tools.in": tools.group(1) if tools else "",
-        "constraints/ci.txt": ci.group(1) if ci else "",
-    }
+    return r.stdout.strip()
 
 
-def test_ruff_is_one_version_in_pre_commit_ci_tools_and_ci_constraints():
-    got = ruff_versions()
-    assert all(got.values()), f"a ruff pin was not found: {got}"
-    assert len(set(got.values())) == 1, f"ruff differs: {got} (bump all three; `make constraints`)"
+def _line(text: str, at: int) -> int:
+    return text.count("\n", 0, at) + 1
 
 
-def test_ruff_check_reads_the_three_places(tmp_path):
-    (tmp_path / "constraints").mkdir()
-    (tmp_path / ".pre-commit-config.yaml").write_text(
-        "repos:\n  - repo: https://github.com/astral-sh/ruff-pre-commit\n"
-        "    rev: " + "a" * 40 + "  # v0.2.0\n"
+def _required_version(name: str, text: str) -> list[str]:
+    """ruff's own ``required-version`` (``[tool.uv]`` has a key of the same name)."""
+    doc = tomllib.loads(text)
+    table = doc.get("tool", {}).get("ruff", {}) if name == "pyproject.toml" else doc
+    said = table.get("required-version")
+    return [] if said is None or said.startswith((">", "<")) else [said.removeprefix("==")]
+
+
+def ruff_pins(root: Path) -> list[tuple[str, int, str]]:
+    """(file, line, version) of every place in the work tree that names a ruff version; a file
+    not yet added to git counts too."""
+    listed = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    found = []
+    for rel in sorted({p.decode() for p in listed.split(b"\0") if p}):
+        path = root / rel
+        if rel.startswith(RUFF_HISTORY) or path.is_symlink() or not path.is_file():
+            continue
+        text = path.read_text(errors="replace")
+        if path.name in ("pyproject.toml", "ruff.toml", ".ruff.toml"):
+            found += [(rel, 1, v) for v in _required_version(path.name, text)]
+        if "ruff" not in text.lower():
+            continue
+
+        for m in RUFF_LINE.finditer(text):
+            found.append((rel, _line(text, m.start()), m.group(1)))
+        for m in RUFF_HOOK.finditer(text):
+            under = RUFF_REV.match(text, m.end())
+            rev, comment = under.groups() if under else ("", "no rev under the repo line")
+            tag = rev[1:] if re.fullmatch(r"v\d+(\.\d+)+", rev) else None
+            found.append((rel, _line(text, m.start()), tag or comment or "no version comment"))
+        for m in RUFF_ACTION.finditer(text):
+            said = re.search(r"""\n[ \t]+version:[ \t]*["']?v?([^\s"']+)""", m.group(1))
+            found.append((rel, _line(text, m.start()), said.group(1) if said else "the newest"))
+    return found
+
+
+def test_every_ruff_pin_in_the_tree_is_the_one_in_ci_tools():
+    want, found = ruff_source(), ruff_pins(ROOT)
+    blind = RUFF_MUST_PIN - {rel for rel, _, _ in found}
+    assert not blind, f"no ruff version found in {sorted(blind)}"
+    wrong = [f"{rel}:{n} says {v}" for rel, n, v in found if v != want]
+    assert not wrong, (
+        f"constraints/ci-tools.in pins ruff {want}, other places differ: {wrong} "
+        "(move them all; `make constraints`; a script reads it with tools/ci_local.py --ruff-pin)"
     )
-    (tmp_path / "constraints/ci-tools.in").write_text("ruff==0.1.0\n")
-    (tmp_path / "constraints/ci.txt").write_text("ruff==0.1.0 \\\n    --hash=sha256:aa\n")
-    assert ruff_versions(tmp_path) == {
-        ".pre-commit-config.yaml": "0.2.0",
-        "constraints/ci-tools.in": "0.1.0",
-        "constraints/ci.txt": "0.1.0",
+
+
+def _tree(tmp_path: Path, files: dict[str, str]) -> Path:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    return tmp_path
+
+
+def test_the_ruff_search_sees_each_way_of_pinning_in_a_file_not_yet_added(tmp_path):
+    old, sha = "0.1.0", "a" * 40
+    hook = "repos:\n  - repo: https://github.com/astral-sh/ruff-pre-commit\n    rev: "
+    action = "astral-sh/ruff-action"  # apart, or the search finds this line
+    step = f"      - uses: {action}@{sha} # v3\n"
+    files = {
+        "venv.sh": f'uv pip install -e ".[dev]" ruff=={old}\n',
+        "requirements.txt": f"ruff=={old} \\\n    --hash=sha256:aa\n",
+        "compatible.in": f"ruff ~= {old}\n",
+        "tool.py": f'RUFF_PIN = "{old}"\n',
+        "env.yml": f'env:\n  RUFF_VERSION: "{old}"\n',
+        "uvx.sh": f"uvx ruff@{old} check\n",
+        "image.yml": f"image: ghcr.io/astral-sh/ruff:{old}\n",
+        "docs/page.md": f"CI uses `ruff` {old} here.\n",
+        "hook-sha.yaml": f"{hook}{sha}  # v{old}\n",
+        "hook-tag.yaml": f"{hook}v{old}\n",
+        "hook-bare.yaml": f"{hook}{sha}\n",
+        "hook-comments.yaml": "  - repo: https://github.com/astral-sh/ruff-pre-commit  # lint\n"
+        f"    # why\n    rev: {sha}  # v{old}\n",
+        "hook-reversed.yaml": f"  - rev: v{old}\n    repo: https://github.com/astral-sh/ruff-pre-commit\n",
+        "prefixed.env": f"HNX_RUFF_VERSION={old}\n_RUFF_PIN={old}\n",
+        "assign.mk": f"RUFF_VERSION ?= {old}\nCI_RUFF_VERSION := {old}\n",
+        "fallback.sh": f"v=${{RUFF_VERSION:-{old}}}\n",
+        "typed.py": f'RUFF_PIN: str = "{old}"\n',
+        "install.sh": f"curl https://astral.sh/ruff/{old}/install.sh\n",
+        "release.sh": f"curl https://github.com/astral-sh/ruff/releases/download/{old}/x.tar.gz\n",
+        "ruff.toml": f'required-version = "=={old}"\n',
+        "sub/pyproject.toml": f'[tool.ruff]\nrequired-version = "{old}"\n',
+        "action.yml": f'{step}        with:\n          version: "{old}"\n',
+        "action-newest.yml": f"{step}      - run: make\n",
     }
+    got = {rel: v for rel, _, v in ruff_pins(_tree(tmp_path, files))}
+    want = dict.fromkeys(files, old)
+    want |= {"hook-bare.yaml": "no version comment", "action-newest.yml": "the newest"}
+    want["hook-reversed.yaml"] = "no rev under the repo line"
+    assert got == want
+
+
+def test_the_ruff_search_leaves_floors_history_and_ignored_files(tmp_path):
+    old = "0.1.0"
+    files = {
+        "pyproject.toml": f'dev = ["ruff>={old}"]\n',
+        "changelog.d/x.md": f"ruff {old} everywhere\n",
+        "other.txt": f"truffle=={old}\n",
+        "uv/pyproject.toml": f'[tool.uv]\nrequired-version = "=={old}"\n',
+        ".gitignore": "scratch/\n",
+        "scratch/venv.sh": f"ruff=={old}\n",
+    }
+    assert ruff_pins(_tree(tmp_path, files)) == []
 
 
 # --- images: the lab's NATS and the CI nats-server; one pin per image repository ---------------

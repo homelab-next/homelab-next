@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -109,7 +111,7 @@ def test_the_hook_exit_for_incomplete_is_zero_unless_strict():
 
 def _probe(**kw):
     base = {
-        "ruff": f"ruff {ci_local.RUFF_PIN}",
+        "ruff": f"ruff {ci_local.ruff_pin(ROOT)}",
         "xdist": True,
         "home": str(ROOT / "homelabnext" / "__init__.py"),
     }
@@ -133,9 +135,83 @@ def test_a_stale_copy_installed_inside_the_checkout_is_refused():
 
 
 def test_wrong_ruff_missing_xdist_and_a_broken_interpreter_are_refused():
-    assert "CI uses" in ci_local.venv_problem(_probe(ruff="ruff 0.1.0"), ROOT)
+    assert "CI uses" in ci_local.venv_problem(_probe(ruff="ruff of another day"), ROOT)
     assert "xdist" in ci_local.venv_problem(_probe(xdist=False), ROOT)
     assert ci_local.venv_problem(None, ROOT)
+
+
+def _pin_tree(tmp_path, text):
+    """A copy of tools/ci-venv and ci_local.py beside a constraints/ci-tools.in of their own."""
+    for name in ("ci-venv", "ci_local.py"):
+        (tmp_path / "tools").mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "tools" / name, tmp_path / "tools" / name)
+    if text is not None:
+        (tmp_path / "constraints").mkdir(exist_ok=True)
+        (tmp_path / "constraints" / "ci-tools.in").write_text(text)
+    return tmp_path
+
+
+def test_the_ruff_pin_is_read_from_ci_tools(tmp_path):
+    version = "0.1.0"
+    root = _pin_tree(tmp_path, f"# tools\nzizmor==9.9\nruff=={version}  # why\n")
+    assert ci_local.ruff_pin(root) == version
+    wrong = ci_local.venv_problem(_probe(ruff="ruff of another day"), root)
+    assert wrong == f"ruff is ruff of another day, CI uses {version}"
+
+
+@pytest.mark.parametrize(
+    "text", [None, "zizmor==9.9\n", "ruff>=0.1\n", "ruff==\n", "ruff==" + "1.0\nruff==" + "1.1\n"]
+)
+def test_an_unreadable_ruff_pin_is_an_error_in_words_never_a_default(tmp_path, text):
+    root = _pin_tree(tmp_path, text)
+    with pytest.raises(RuntimeError, match=r"no ruff pin: .*ci-tools\.in"):
+        ci_local.ruff_pin(root)
+    assert ci_local.venv_problem(_probe(), root).startswith("no ruff pin")
+    r = subprocess.run(
+        [sys.executable, str(root / "tools" / "ci_local.py"), "--ruff-pin"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r.returncode == 1 and r.stdout == "" and r.stderr.startswith("no ruff pin")
+
+
+def _ci_venv(root, tmp_path):
+    """Run the copied tools/ci-venv with a `uv` that only records its calls and makes a python."""
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    (stubs / "uv").write_text(
+        '#!/bin/sh\necho "$@" >>"$UV_LOG"\n[ "$1" = venv ] || exit 0\n'
+        'for d; do :; done\nmkdir -p "$d/bin"\n'
+        'printf "#!/bin/sh\\nexit 0\\n" >"$d/bin/python"\nchmod +x "$d/bin/python"\n'
+    )
+    (stubs / "uv").chmod(0o755)
+    log = tmp_path / "uv.log"
+    env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", "UV_LOG": str(log)}
+    r = subprocess.run(
+        ["bash", str(root / "tools" / "ci-venv")],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    return r, log.read_text() if log.exists() else ""
+
+
+def test_ci_venv_installs_the_ruff_of_ci_tools(tmp_path):
+    version = "0.1.0"
+    r, log = _ci_venv(_pin_tree(tmp_path / "r", f"ruff=={version}\n"), tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"ruff=={version}" in log.split()
+
+
+def test_ci_venv_removes_and_installs_nothing_without_a_pin(tmp_path):
+    root = _pin_tree(tmp_path / "r", "zizmor==9.9\n")
+    (root / ".venv-ci").mkdir()
+    (root / ".venv-ci" / "kept").write_text("x")
+    r, log = _ci_venv(root, tmp_path)
+    assert r.returncode == 1 and "no ruff pin" in r.stderr
+    assert (root / ".venv-ci" / "kept").exists() and log == ""
 
 
 def test_no_ci_venv_fails_with_one_clear_line(tmp_path):

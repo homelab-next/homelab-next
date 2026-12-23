@@ -111,8 +111,8 @@ JOBS = (
     "keyorder",
     "orchestration-conformance",
 )
-#: the linter CI installs (the dev extra's pin lives with the CI venv recipe, tools/ci-venv)
-RUFF_PIN = "0.17.3"
+#: the one place that says which ruff CI installs; this file and tools/ci-venv read it from there
+RUFF_PIN_FILE = "constraints/ci-tools.in"
 VENV_DIR = ".venv-ci"
 NO_VENV = "pre-push: no CI venv for this checkout; run tools/ci-venv"
 PROBE = (
@@ -283,13 +283,33 @@ def partial_note(sel: Selection, shown: int = 4) -> str:
     return f"{sel.unrun} test files NOT run; not placed: {names}"
 
 
+def ruff_pin(root: Path = ROOT) -> str:
+    """The ruff version CI installs, from the one ``ruff==`` line of :data:`RUFF_PIN_FILE`.
+    No file or no single such line is an error: there is no default."""
+    path = root / RUFF_PIN_FILE
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RuntimeError(f"no ruff pin: cannot read {path}: {exc}") from exc
+    found = re.findall(r"^ruff==(\d+(?:\.\d+)+)[ \t]*(?:#.*)?$", text, re.M)
+    if len(found) != 1:
+        raise RuntimeError(
+            f"no ruff pin: {path} must hold exactly one line `ruff==X.Y.Z`, it holds {len(found)}"
+        )
+    return found[0]
+
+
 def venv_problem(probe: dict | None, root: Path) -> str | None:
     """Why an interpreter is not this checkout's CI python, or None: the pinned ruff, pytest-xdist
     and an editable ``homelabnext`` that lives in this checkout (not another one's)."""
     if probe is None:
         return "the interpreter does not run or cannot import homelabnext"
-    if probe.get("ruff") != f"ruff {RUFF_PIN}":
-        return f"ruff is {probe.get('ruff') or 'missing'}, CI uses {RUFF_PIN}"
+    try:
+        pin = ruff_pin(root)
+    except RuntimeError as exc:
+        return str(exc)
+    if probe.get("ruff") != f"ruff {pin}":
+        return f"ruff is {probe.get('ruff') or 'missing'}, CI uses {pin}"
     if not probe.get("xdist"):
         return "pytest-xdist is missing"
     home = Path(str(probe.get("home", ""))).resolve()
@@ -834,6 +854,11 @@ def main(argv: list[str] | None = None) -> int:
         help="check the interpreter (see tools/ci-venv) and exit",
     )
     ap.add_argument(
+        "--ruff-pin",
+        action="store_true",
+        help=f"print the ruff version CI installs (from {RUFF_PIN_FILE}) and exit",
+    )
+    ap.add_argument(
         "--exec",
         dest="run_one",
         action="store_true",
@@ -866,6 +891,13 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     started = time.monotonic()
+    if args.ruff_pin:
+        try:
+            print(ruff_pin())
+        except RuntimeError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        return 0
     if args.verify_stamp:
         stamp = ROOT / "build" / "ci-local" / "stamp.json"
         ok, why = verify_stamp(stamp, os.environ.get("HNX_CI_LOCAL_STRICT") == "1")
@@ -1469,7 +1501,7 @@ class BaseCheckout:
         venv = str(root / VENV_DIR)
         for cmd in (
             ["uv", "venv", "-q", "-p", "3.13", venv],
-            ["uv", "pip", "install", "-q", "-e", f"{root}[{EXTRAS}]", f"ruff=={RUFF_PIN}"],
+            ["uv", "pip", "install", "-q", "-e", f"{root}[{EXTRAS}]", f"ruff=={ruff_pin(root)}"],
         ):
             r = run(
                 cmd,
