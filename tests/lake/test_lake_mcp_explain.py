@@ -26,7 +26,8 @@ from types import SimpleNamespace
 import pytest
 
 from homelabnext.lake import mcp_http
-from homelabnext.lake.errors import EngineUnreachable, LakeError, QueryTimeout
+from homelabnext.lake.client_errors import EngineUnreachable, QueryTimeout
+from homelabnext.lake.errors import LakeError
 from homelabnext.lake.explain import HINT, HINT_UNSIZED
 from homelabnext.lake.mcp_tools import (
     TOOLS,

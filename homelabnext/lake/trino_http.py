@@ -60,7 +60,8 @@ from typing import Any
 
 from homelabnext._http import ResponseTooLarge, read_bounded, safe_urlopen
 
-from .errors import EngineUnreachable, LakeError, QueryTimeout, UnknownTable
+from .client_errors import EngineUnreachable, QueryTimeout
+from .errors import LakeError, UnknownTable
 
 __all__ = [
     "QueryResult",

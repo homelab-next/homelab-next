@@ -58,7 +58,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from .errors import EngineUnreachable, LakeError, QueryTimeout
+from .client_errors import EngineUnreachable, QueryTimeout
+from .errors import LakeError
 from .explain import HINT, HINT_UNSIZED, UNKNOWN, Scan, filters, limited, read_plan
 from .readonly import QueryRefused, _skeleton, select_only
 from .sqlparams import check_params, named_params, to_qmark
