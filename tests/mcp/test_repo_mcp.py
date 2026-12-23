@@ -664,3 +664,63 @@ def test_scope_check_settings(tmp_path, repo):
         settings_for(tmp_path, repo, callers=scope_callers())
     with pytest.raises(SettingsError, match="scope_file"):
         settings_for(tmp_path, repo, scope_file="../etc/passwd")
+
+
+# ---------------------------------------------------------------- a file that left the head
+
+
+def gone_message(path):
+    return (
+        f"no file at this path in the repository now, so no version of it is served: {path}. "
+        "A path has to exist at the served head; list_repo_files names the files that do"
+    )
+
+
+@pytest.mark.parametrize("how", ["deleted", "moved", "link", "directory"])
+def test_an_earlier_version_needs_a_file_at_the_served_head(served, repo, how):
+    old = git(repo, "rev-parse", "HEAD")
+    path = repo / "docs" / "a.md"
+    if how == "moved":  # out of every grant
+        git(repo, "mv", "docs/a.md", "private-a.md")
+    else:
+        path.unlink()
+    if how == "link":
+        path.symlink_to("../secret.md")
+    if how == "directory":
+        path.mkdir()
+        (path / "new.md").write_text("new\n")
+    git(repo, "add", "-A", "docs")
+    git(repo, "commit", "-q", "-m", how)
+    srv = served()
+    was_there = tool(srv, "show_file_at_commit", {"sha": old, "path": "docs/a.md"})
+    never = tool(srv, "show_file_at_commit", {"sha": old, "path": "docs/never.md"})
+    if how in ("link", "directory"):  # something is there now, but no file
+        refused = "path is not a regular file (a link, a submodule or a directory): docs/a.md"
+    else:
+        refused = gone_message("docs/a.md")
+    assert was_there == (True, refused)
+    assert never == (True, gone_message("docs/never.md"))
+    other = tool(srv, "show_file_at_commit", {"sha": old, "path": "docs/sub/b.md"})
+    assert not other[0] and other[1]["content"] == "bee\n"
+
+
+def test_the_head_is_the_configured_ref(served, repo):
+    side = git(repo, "rev-parse", "side")  # docs/side.md is on side only
+    srv = served(ref="refs/heads/side")
+    err, out = tool(srv, "show_file_at_commit", {"sha": side, "path": "docs/side.md"})
+    assert not err and out["content"] == "side\n"
+    git(repo, "checkout", "-q", "side")
+    git(repo, "rm", "-q", "docs/side.md")
+    git(repo, "commit", "-q", "-m", "drop on side")
+    err, out = tool(srv, "show_file_at_commit", {"sha": side, "path": "docs/side.md"})
+    assert err and out == gone_message("docs/side.md")
+
+
+def test_outside_the_grants_says_the_same_whether_the_file_is_at_the_head(served, repo):
+    old = git(repo, "rev-parse", "HEAD")
+    git(repo, "rm", "-q", "secret.md")
+    git(repo, "commit", "-q", "-m", "drop")
+    srv = served()
+    for path in ("secret.md", "never.md"):
+        err, out = tool(srv, "show_file_at_commit", {"sha": old, "path": path})
+        assert err and out == f"no such file in this caller's scope: {path}"
