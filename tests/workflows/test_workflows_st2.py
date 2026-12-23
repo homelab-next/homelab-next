@@ -38,7 +38,7 @@ from homelabnext.workflows import (
     triggered,
 )
 from homelabnext.workflows.st2 import evidence_tracked, render, render_repo
-from homelabnext.workflows.st2_runtime import admit_event, encode
+from homelabnext.workflows.st2_runtime import admit_event, encode, run_step
 from homelabnext.workflows.tables import TableError, read_table
 
 BINDING = ROOT / "workflows" / "stackstorm.yml"
@@ -1165,6 +1165,77 @@ def test_a_risky_action_is_held_and_the_broker_emits_decision_requested(tmp_path
         ServiceAsClient(svc, "profile:triage").call(
             "service.restart", {"grace_s": 30}, target="svc:queue"
         )
+
+
+# ---------------------------------------------------------------- on_hold: submit (default) or drop
+HELD_STEP = {
+    "id": "restart",
+    "kind": "action",
+    "action": "service.restart",  # requires_approval in the example manifest
+    "target": "svc:queue",
+    "params": {"grace_s": 30},
+}
+
+
+class NotingClient(ServiceAsClient):
+    """A real broker's one caller, noting which door it used."""
+
+    used: tuple = ()
+
+    def call(self, *args, **kwargs):
+        self.used += ("call",)
+        return super().call(*args, **kwargs)
+
+    def submit(self, *args, **kwargs):
+        self.used += ("submit",)
+        return super().submit(*args, **kwargs)
+
+
+def _restart(broker, *, risky, **step_keys) -> tuple[str, str]:
+    out = run_step(
+        pack="restart-queue",
+        actor="profile:triage",
+        step={**HELD_STEP, **step_keys},
+        event=pack("agent-job-retry")["fixtures"][0]["event"],
+        mode="live",
+        risky=risky,
+        broker=broker,
+    )
+    [rec] = out["calls"]
+    assert out["steps"]["restart"]["result"] == rec["result"]
+    return rec["result"], rec["reason"]
+
+
+@pytest.mark.parametrize("risky", [True, False])
+def test_on_hold_drop_calls_and_files_nothing(tmp_path, risky):
+    broker = NotingClient(broker_service(tmp_path), "profile:triage")
+    assert _restart(broker, risky=risky, on_hold="drop") == ("dropped", "approval-required")
+    assert broker.used == ("call",)
+    assert broker.svc.pending() == []
+    assert broker.svc.state.outbox() == []  # nobody is asked
+
+
+@pytest.mark.parametrize("keys", [{}, {"on_hold": "submit"}])
+def test_on_hold_submit_is_the_default_and_files_a_risky_action(tmp_path, keys):
+    broker = NotingClient(broker_service(tmp_path), "profile:triage")
+    assert _restart(broker, risky=True, **keys) == ("held", "awaiting-approval")
+    assert broker.used == ("submit",)
+    assert len(broker.svc.pending()) == 1
+
+
+@pytest.mark.parametrize("keys", [{}, {"on_hold": "submit"}])
+def test_on_hold_submit_does_not_file_a_call_the_broker_holds(tmp_path, keys):
+    """An action the manifest does not call risky is called; held there, it ends denied."""
+    broker = NotingClient(broker_service(tmp_path), "profile:triage")
+    assert _restart(broker, risky=False, **keys) == ("denied", "approval-required")
+    assert broker.used == ("call",)
+    assert broker.svc.pending() == []
+
+
+@pytest.mark.parametrize("keys", [{}, {"on_hold": "drop"}])
+def test_any_refusal_but_a_hold_ends_denied_whatever_on_hold_says(keys):
+    broker = FakeBroker(deny="risk-operator-only")
+    assert _restart(broker, risky=False, **keys) == ("denied", "risk-operator-only")
 
 
 # ---------------------------------------------------------------- the shims

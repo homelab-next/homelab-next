@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/workflows/pack/1.2",
+  "$id": "https://schemas.example.internal/homelabnext/workflows/pack/1.3",
   "title": "Workflow pack",
   "description": "One reaction workflow as code: the event type that triggers it, ordered steps (deterministic enrich steps, model steps that reference a decision spec or a prompt template, and action steps that name broker actions), and the fixtures that pin what it does. A value that is a string starting with '$' is a reference ($event.<path> or $steps.<step-id>.<path>); '$$' escapes a literal dollar. Rules JSON Schema cannot express (references resolve, deterministic steps first, fixtures round-trip, risky actions bound to approvals) are enforced by `hnx workflows validate` (homelabnext.workflows).",
   "type": "object",
@@ -325,6 +325,13 @@
         "params": {
           "type": "object"
         },
+        "on_hold": {
+          "enum": [
+            "submit",
+            "drop"
+          ],
+          "description": "1.3: what a request that needs an approval becomes. submit (default): a risky action is filed with the broker and waits for a person. drop: the action is only ever called; when the broker answers that it needs an approval, the step ends dropped and nothing is filed, so nobody is asked."
+        },
         "when": {
           "$ref": "#/$defs/conditions"
         }
@@ -354,10 +361,11 @@
           "type": "object"
         },
         "result": {
-          "description": "executed: the broker allowed it and the handler ran; held: it needs an approval and did not run; denied: the broker refused it; shadow: decided in shadow mode, nothing ran.",
+          "description": "executed: the broker allowed it and the handler ran; held: it needs an approval and did not run; dropped: the same for a step with on_hold drop, and no request was filed; denied: the broker refused it; shadow: decided in shadow mode, nothing ran.",
           "enum": [
             "executed",
             "held",
+            "dropped",
             "denied",
             "shadow"
           ]

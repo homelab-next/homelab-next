@@ -164,6 +164,18 @@ a `call`, and the broker decides it as usual (`executed` or `denied`). The appro
 binding are the broker's ([ADR-0017](adr/0017-broker-service.md)). StackStorm inquiries
 (`core.ask`) are not used.
 
+What a live step ends as, by what the broker answers:
+
+| The broker answers | default (`on_hold: submit`), risky | default, any other action | `on_hold: drop`, any action |
+|---|---|---|---|
+| it may run | `submitted`: filed, nothing to wait for | `executed` | `executed` |
+| it needs an approval | `held`: filed, waits for a person, A03 runs it | `denied`, reason `approval-required`: **nothing is filed** | `dropped`, reason `approval-required`: nothing is filed |
+| `risk-operator-only` or any other refusal | `denied` | `denied` | `denied` |
+
+None of them fails the execution; a broker that cannot be reached does. The middle column matters
+once the broker's [risk gate](broker.md#risk-gate) enforces: an action the manifest does not call
+risky, and the gate holds, is refused and not put before a person.
+
 ## The automations
 
 | Id | Pack | Trigger | Does | Replaces |

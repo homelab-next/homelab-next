@@ -30,7 +30,8 @@ Rules (each problem is reported as ``<path>: <rule>: <detail>``):
 ``round-trip``           running the fixture event through the offline runner produces exactly
                          the expected action calls (action, target, params, result; reason and
                          step when given), in order, and the expected trigger verdict (R-07).
-``risky-untested``       every risky action step executes, under approval, in some fixture (R-04).
+``risky-untested``       every risky action step executes, under approval, in some fixture (R-04);
+                         one with ``on_hold: drop`` can never run under an approval and needs none.
 ``approval-binding``     for each such fixture, the same run without the approval holds the
                          action, and the same run with the action's payload altered after
                          approval does not execute it (R-04).
@@ -72,6 +73,7 @@ from .runner import (
     ExecutorFactory,
     RunResult,
     action_entry,
+    drops,
     is_risky,
     pinned_sources,
     ref_root,
@@ -350,7 +352,7 @@ def _fixtures(doc, manifest, uni: Universe, executor_factory) -> list[tuple[str,
             if call.result == "executed" and is_risky(manifest, call.action):
                 executed_under_approval.setdefault(call.step, []).append(fx)
     for step in doc["steps"]:
-        if step["kind"] != "action" or not is_risky(manifest, step["action"]):
+        if step["kind"] != "action" or drops(step) or not is_risky(manifest, step["action"]):
             continue
         fxs = executed_under_approval.get(step["id"], [])
         if not fxs:
