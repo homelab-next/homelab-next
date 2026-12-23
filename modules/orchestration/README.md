@@ -463,7 +463,7 @@ while the old controller runs) whether it can open the existing database, before
   again. Only then does `current` move; the dispatcher, the agent units and the controller's unit are
   written and the unit is started. A failure before the database is migrated puts the configuration
   back, leaves the link and the unit as they were and starts the old controller; a failure after it
-  keeps the new release (the old one cannot open the database) and starts that. Either way the run
+  keeps the new release and starts that (going back: below). Either way the run
   fails, naming both the reason and what was found: the release `current` names, and whether the
   controller answers `/healthz`. A run that is interrupted leaves the copy, and the next run uses it;
 * `current` already names the incoming release while its migration is pending (a run that did not
@@ -479,9 +479,11 @@ while the old controller runs) whether it can open the existing database, before
 Releases past `orchestration_keep_releases` are removed only at the end of a run that brought the
 controller up, and never the one `current` named when the run started.
 
-Roll back by pointing the pin at the previous release's sha256; a migrated store needs its backup
-restored first. A previous release from before `db-status` also needs
-`-e orchestration_accept_no_db_status=true` for that run.
+Roll back by pointing the pin at the previous release's sha256. A migration that only added columns
+needs no restore: the store has no schema version number, and the older binary ignores columns it does
+not know. The run finds out by asking it (`controller db-status`): "current" means it opens the store
+as it is; if it cannot open it, restore the backup from before the migration. A release from before
+`db-status` cannot be asked and also needs `-e orchestration_accept_no_db_status=true`.
 
 ## Known limits (stated, not hidden)
 

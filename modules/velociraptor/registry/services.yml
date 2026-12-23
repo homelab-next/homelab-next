@@ -19,4 +19,4 @@ services:
     tls: internal
     auth: own
     tags: [dfir, endpoint]
-    description: The endpoint-forensics GUI with its own accounts. The clients' port 8000 is not proxied. No public route.
+    description: The endpoint-forensics GUI with its own accounts. The clients' port (velociraptor_server_frontend_port, default 8000) is not proxied. No public route.

@@ -45,7 +45,7 @@
 - name: Switch to the new release
   ansible.builtin.include_tasks: switch.yml
 
-- name: Remove the copy of the old configuration (the old release cannot open this database)
+- name: Remove the copy of the old configuration (the database is migrated, no run goes back by itself)
   ansible.builtin.file:
     path: "{{ orchestration_pre_migration_dir }}"
     state: absent
