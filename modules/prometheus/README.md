@@ -175,7 +175,11 @@ prometheus_alert_routes:
 - **State-diffed per route**: a message goes to the route's topic only when the SET the route
   matches changes, with a **stable title** (`<name> alerts firing on <lab>`; LL-208: no count in a
   title, the body ends `firing now: N, new: N, resolved: N`) at the route's priority, and once
-  `<name> alerts cleared on <lab>` at priority 3 when it empties. A failed post stays owed (the
+  `<name> alerts cleared on <lab>` when it empties. A message with nothing new in it (only resolved,
+  or cleared) is good news and goes at priority 2, shown without a sound (never above the route's own
+  priority); the same holds for the post to `prometheus_notify_topic`, also for "the metrics service
+  answers again". A message that carries something new keeps its priority, and so does one of the main post while a
+  critical alert still fires (it may have risen from a warning, which the key does not show). A failed post stays owed (the
   unit exits 2) and is retried on the next run; each route keeps its own state file.
 - **`webhook_url`** (optional, http or https) with **`webhook_auth_ref`** (required with it, a
   `secret:` reference) and `webhook_every_minutes` (default 30): while the route's set is not
@@ -219,7 +223,7 @@ prometheus_incident_history: [{host: gpu-a, start: "2026-01-31T12:00:00Z"}]   # 
 |---|---|---|
 | `Graphics card on gpu-a: dropped out` | first sight of an alert | none (priority 2); rings (5) when `self_repair` is false or the host is unknown |
 | `... still down` | not back `ring_after_seconds` (900) after the first sight, unless it rang already | rings (5), once |
-| `... back` | proven back | short (3) |
+| `... back` | proven back | none (priority 2) |
 
 All messages of one incident carry the same `X-Sequence-ID`, so a phone app that knows it changes the
 notification it has. `mode`: `quiet_then_ring` (the table), `at_once` (the first message rings), `quiet`

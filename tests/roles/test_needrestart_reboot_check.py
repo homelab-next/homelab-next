@@ -185,6 +185,7 @@ def test_the_reboot_required_file_alerts_once_then_clears_once(host, notify):
     host.reboot_file.unlink()
     assert host.run().returncode == 0
     assert notify.titles()[-1].startswith("reboot cleared on ") and len(notify.seen) == 2
+    assert [h["Priority"] for _, h, _ in notify.seen] == ["4", "2"]
     assert host.run().returncode == 0 and len(notify.seen) == 2  # and not "cleared" twice
 
 

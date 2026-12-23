@@ -169,7 +169,7 @@ def main():
     rc = 0
     if failure_paged:
         try:
-            page(f"dead-man watch reads again on {LAB}", "The dead-man watch can read the message cache again.", 3, "white_check_mark,heartbeat")
+            page(f"dead-man watch reads again on {LAB}", "The dead-man watch can read the message cache again.", 2, "white_check_mark,heartbeat")
             failure_paged = False
         except Exception as sent:
             print(f"page not sent: {describe(sent)}", file=sys.stderr)
@@ -197,7 +197,7 @@ def main():
         else:
             title = f"dead-man: {name} is back on {LAB}"
             body = f"{name} is sending heartbeats again on topic {topic}."
-            priority, tags = 3, "white_check_mark,heartbeat"
+            priority, tags = 2, "white_check_mark,heartbeat"
         try:
             page(title, body, priority, tags)
             states[name] = now_state

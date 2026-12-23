@@ -282,7 +282,7 @@ def site(tmp_path, monkeypatch, capsys):
 
 DROPPED = ("Graphics card on gpu-a: dropped out", 2)
 STILL = ("Graphics card on gpu-a: still down", 5)
-BACK = ("Graphics card on gpu-a: back", 3)
+BACK = ("Graphics card on gpu-a: back", 2)
 
 
 # ── one incident, three messages ──

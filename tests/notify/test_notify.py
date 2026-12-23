@@ -74,6 +74,16 @@ def test_ok_without_prior_problem_sends_nothing(env):
     assert sender.sent == []
 
 
+def test_a_recovery_makes_no_sound_and_nothing_else_gets_quieter(env):
+    n, sender, _ = env
+    n.report("k", "full", msg(key="k"))
+    n.report("k", "ok", Message(key="k", title="x", body=""))
+    assert [m.effective_priority for m in sender.sent] == [4, 2]
+    assert Message("k", "t", "b").effective_priority == 3
+    assert Message("k", "t", "b", level="warn", tags=("recovered",)).effective_priority == 4
+    assert Message("k", "t", "b", priority=4, tags=("recovered",)).effective_priority == 4
+
+
 def test_new_problem_after_recovery_pages_again(env):
     n, sender, _ = env
     n.report("k", "full", msg(key="k"))

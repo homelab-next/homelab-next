@@ -283,6 +283,9 @@ def test_enforcing_cool_runs_the_fan_and_cap_commands_and_recovery_restores_them
     log = calls(lab.tmp)
     assert any(c.startswith("fan auto") for c in log) and "nvidia-smi -pl 200" in log
     assert level(lab) == 0 and lab.titles()[-1] == "[THERMAL] recovered"
+    sent = {p[0]["title"]: p[0]["priority"] for p in Sink.posts}
+    assert sent["[THERMAL] recovered"] == 2
+    assert min(v for k, v in sent.items() if k != "[THERMAL] recovered") >= 4
 
 
 def test_shedding_stops_only_configured_running_guests_gracefully_one_per_cycle(lab):

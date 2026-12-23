@@ -29,6 +29,8 @@ def send(cfg: dict, title: str, body: str, opener=urllib.request.urlopen) -> Non
     with open(cfg["token_file"], encoding="utf-8") as f:
         token = f.read().strip()
     broken = "broken" in title.lower()
+    # the runner's recovered page names only what passes again: shown, without a sound
+    recovered = title == "Invariant recovered"
     url = cfg["url"].rstrip("/") + "/" + urllib.parse.quote(cfg["topic"], safe="")
     req = urllib.request.Request(
         url,
@@ -37,7 +39,7 @@ def send(cfg: dict, title: str, body: str, opener=urllib.request.urlopen) -> Non
         headers={
             "Authorization": "Bearer " + token,
             "Title": title.encode("ascii", "replace").decode("ascii"),
-            "Priority": "4" if broken else "3",
+            "Priority": "4" if broken else "2" if recovered else "3",
             "Tags": "rotating_light" if broken else "white_check_mark",
         },
     )

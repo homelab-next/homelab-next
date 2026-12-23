@@ -84,7 +84,7 @@ Defined in [`homelabnext.notify.core`](../../homelabnext/notify/core.py).
 | `title` | `str` | required |  |
 | `body` | `str` | required |  |
 | `level` | `str` | `'info'` | info \| warn \| crit |
-| `priority` | `int \| None` | `None` | 1..5, default derived from level |
+| `priority` | `int \| None` | `None` | 1..5, default derived from level (a recovery: 2) |
 | `tags` | `tuple[str, ...]` | `()` |  |
 | `topic` | `str \| None` | `None` | None -> the sender's default topic |
 | `email` | `str \| None` | `None` | optional extra email target |

@@ -4018,12 +4018,15 @@ def test_needrestart_posts_to_the_notify_endpoint_and_retries_a_failed_alert(tmp
         ).start()
         assert nr_check(tmp_path).returncode == 0
         assert nr_check(tmp_path).returncode == 0  # unchanged now: silent
+        out.write_text(BATCH)  # nothing waits any more
+        assert nr_check(tmp_path).returncode == 0
         srv2.shutdown()
         srv2.server_close()
     finally:
         srv.server_close()
     (path, headers, body) = got[0]
-    assert len(got) == 1 and path == "/homelabnext-restarts"
+    assert len(got) == 2 and path == "/homelabnext-restarts"
+    assert got[1][1]["Priority"] == "2" and "nothing needs a restart" in got[1][1]["Title"]
     assert headers["Priority"] == "4" and headers["Tags"] == "homelabnext,restart-required"
     assert "restart-required: 1 service(s)" in headers["Title"] and "- ssh.service" in body
     assert "Authorization" not in headers

@@ -462,7 +462,7 @@ def report(failed, ran, state):
         ok = alert(f"lake maintenance: {len(now)} step(s) failing",
                    f"{len(now)} maintenance step(s) failed in a run of {ran} table(s):\n" + "\n".join(lines))
     else:
-        ok = alert("lake maintenance: recovered", "Every maintenance step ran this time.", priority=3)
+        ok = alert("lake maintenance: recovered", "Every maintenance step ran this time.", priority=2)
     return now if ok else prior
 
 

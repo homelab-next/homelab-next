@@ -418,7 +418,7 @@ def cycle(cfg, state_dir):
             if st["dead"].pop(name, None) is not None and name in st["dead_alerted"]:
                 st["dead_alerted"].remove(name)
                 ctx.audit("sensor-back", source=name, temp=value)
-                ctx.notify("[THERMAL] sensor back", f"{name} reads again ({value:g}C).", priority=3)
+                ctx.notify("[THERMAL] sensor back", f"{name} reads again ({value:g}C).", priority=2)
             lvl = source_level(s, value, prev)
             readings[name] = {"status": "ok", "temp": value, "level": LEVELS[lvl], "detail": detail}
             if lvl:
@@ -477,7 +477,7 @@ def cycle(cfg, state_dir):
         if new < 2 and st["cool_applied"]:
             restore_cool(ctx)
             st["cool_applied"] = False
-        ctx.notify("[THERMAL] recovered", f"Back to {LEVELS[new]} ({summary}).", priority=3)
+        ctx.notify("[THERMAL] recovered", f"Back to {LEVELS[new]} ({summary}).", priority=2)
     st["level"] = new
 
     # shedding continues, one guest per cycle, only while still hot now (not merely held)

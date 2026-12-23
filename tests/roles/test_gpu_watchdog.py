@@ -514,6 +514,18 @@ def test_the_escalate_action_pages_and_never_reboots(lab):
     assert f"card missing: {GPU0}" in lab.st()["gpu_fault"][0]
 
 
+def test_an_escalation_that_clears_is_told_without_a_sound(lab):
+    lab.cfg["gpu_fault_action"] = "escalate"
+    cards = lab.gpu.read_text()
+    lab.gpu.write_text("")
+    lab.tick(n=2)
+    lab.gpu.write_text(cards)
+    lab.tick()
+    sent = {p["title"].split(": ", 1)[1]: p["priority"] for p in _Notify.seen}
+    assert sent["GPU escalation cleared"] == "2"
+    assert [v for k, v in sent.items() if "ESCALATION" in k] == ["5"]
+
+
 def test_dry_run_never_acts_and_never_pages_but_keeps_its_own_state_and_metrics(lab):
     lab.cfg["dry_run"] = True
     lab.set_unit(UNIT, active="failed", sub="failed", result="exit-code")

@@ -339,14 +339,18 @@ def test_a_mount_the_kernel_query_does_not_report_is_still_unmounted(lab, monkey
 def test_the_notice_goes_out_once_per_change_of_state(lab, monkeypatch):
     sent = []
     mod = load()
-    monkeypatch.setattr(mod, "notify", lambda cfg, secrets, title, msg: sent.append(title))
+    monkeypatch.setattr(
+        mod,
+        "notify",
+        lambda cfg, secrets, title, msg, priority=None: sent.append((title, priority)),
+    )
     cfg = json.loads((lab / "cfg.json").read_text())
     for _ in range(3):  # fails three times: one notice
         mod.main(["--config", str(lab / "cfg.json"), "--at", str(NOW), "guest:app-a", "app-a"])
-    assert len(sent) == 1 and sent[0].startswith("restore drill FAILED")
+    assert len(sent) == 1 and sent[0][0].startswith("restore drill FAILED") and sent[0][1] is None
     make_export(lab / "guestfs")
     mod.main(["--config", str(lab / "cfg.json"), "--at", str(NOW), "guest:app-a", "app-a"])
-    assert len(sent) == 2 and "recovered" in sent[1] and cfg
+    assert len(sent) == 2 and "recovered" in sent[1][0] and sent[1][1] == 2 and cfg
 
 
 @pytest.mark.parametrize(

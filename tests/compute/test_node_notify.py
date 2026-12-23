@@ -664,3 +664,66 @@ def test_a_failed_encoding_changes_nothing(node, tmp_path):
     )
     assert r.returncode == 2 and calls == []
     assert "could not encode" in r.stderr
+
+
+QUIET = {**NOTIFY, "info_priority": 2}
+WEBHOOKS = "/cluster/notifications/endpoints/webhook"
+MATCHERS = "/cluster/notifications/matchers"
+
+
+@pytest.mark.parametrize(
+    ("notify", "needle"),
+    [
+        ({**NOTIFY, "info_priority": 0}, "1 to 5"),
+        ({**NOTIFY, "info_priority": True}, "1 to 5"),
+        ({**QUIET, "severities": ["info", "error"]}, "leave info out"),
+        ({**QUIET, "default_mail": True}, "leave info out"),
+    ],
+)
+def test_info_priority_is_checked(tmp_path, notify, needle):
+    with pytest.raises(ComputeError, match=needle):
+        load_nodes(nodes_file(tmp_path, {"hv-a": {"notify": notify}}))
+
+
+@pytest.mark.parametrize("credential", [None, "secret:token"])
+def test_info_goes_to_a_second_quiet_target_and_the_loud_one_is_unchanged(node, credential):
+    run = node({**QUIET, **({"credential": credential} if credential else {})})
+    env = {"HNX_NOTIFY_SECRET": "tk_synthetic"} if credential else {}
+    r, calls = run(extra_env=env)
+    assert r.returncode == 0, r.stderr
+    assert _verbs(calls) == [
+        f"pvesh create {WEBHOOKS}",
+        f"pvesh create {WEBHOOKS}",
+        f"pvesh create {MATCHERS}",
+        "pvesh create /cluster/notifications/targets/hnx-notify-hv-a-quiet/test",
+        f"pvesh create {MATCHERS}",
+        "pvesh create /cluster/notifications/targets/hnx-notify-hv-a/test",
+        f"pvesh set {MATCHERS}/default-matcher",
+    ]
+    made = [
+        c for c in calls if c.startswith("pvesh create /cluster/notifications/") and "--name " in c
+    ]
+    priority = {
+        n: "name=X-Priority,value=" + base64.b64encode(v.encode()).decode()
+        for n, v in (("loud", "4"), ("quiet", "2"))
+    }
+    loud_target, quiet_target, quiet_matcher, loud_matcher = made
+    assert "--name hnx-notify-hv-a " in loud_target and priority["loud"] in loud_target
+    assert "--name hnx-notify-hv-a-quiet " in quiet_target and priority["quiet"] in quiet_target
+    assert (
+        "--match-severity info " in quiet_matcher
+        and "--target hnx-notify-hv-a-quiet" in quiet_matcher
+    )
+    assert "--match-severity warning,error,unknown " in loud_matcher
+    assert "--target hnx-notify-hv-a " in loud_matcher
+    assert "exact:hostname=hv-a" in quiet_matcher
+    again, calls = run(extra_env=env)
+    assert again.returncode == 0, again.stderr
+    assert not any(c.startswith(f"pvesh create {WEBHOOKS}") for c in calls)
+    _, calls = run("--remove")
+    assert [c.split()[-1] for c in calls if c.startswith("pvesh delete")] == [
+        f"{MATCHERS}/hnx-notify-hv-a-route",
+        f"{WEBHOOKS}/hnx-notify-hv-a",
+        f"{MATCHERS}/hnx-notify-hv-a-quiet-route",
+        f"{WEBHOOKS}/hnx-notify-hv-a-quiet",
+    ]
