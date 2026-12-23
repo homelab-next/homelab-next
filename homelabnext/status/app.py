@@ -244,10 +244,28 @@ def _approval_state(r: Mapping[str, Any]) -> str | None:
     return state if state in APPROVAL_STATES else None
 
 
+def _broken(f: Mapping[str, Any], error: str) -> tuple[dict[str, Any], A.Texts]:
+    said = A.undrawable(error)
+    bare = {**f, "error": error, "review": "", "body": None, "bridge": False}
+    return bare, A.Texts("", None, [], said)
+
+
+def _read(r: Mapping[str, Any]) -> tuple[Mapping[str, Any], A.Texts]:
+    """The facts and texts of a row, or for one that cannot be read, words that say so."""
+    f = A._read(r)
+    if "error" in f:
+        return _broken(f, f["error"])
+    try:
+        return f, A.request_texts(r, f)
+    except Exception as exc:
+        return _broken(f, type(exc).__name__)
+
+
 def _request_row(
     r: Mapping[str, Any], f: Mapping[str, Any], texts: A.Texts, may_decide: bool
 ) -> dict[str, Any]:
-    cls, label = A.verdict_words(f["verdict"])
+    evidence = texts.proposal[1] if texts.proposal else None
+    cls, label = A.verdict_shown(f["verdict"], A.grounding_of(texts.review, evidence), f["bridge"])
     return {
         "id": str(r.get("request_id", "")),
         "digest": str(r.get("digest", "")),
@@ -396,7 +414,11 @@ class AppSite:
         if self.approvals is None:
             return None, (404, {**empty, "why": NOT_CONNECTED})
         try:
-            rows = list(self.approvals.client.pending())
+            answered = list(self.approvals.client.pending())
+            rows = [r for r in answered if isinstance(r, Mapping)]
+            if len(rows) < len(answered):
+                left = len(answered) - len(rows)
+                print(f"hnx status serve: approvals: {left} row(s) not an object", file=sys.stderr)
             self._answered = self.approvals.clock()
             return rows, None
         except Exception as exc:  # down, or it refused the relay: the page's own status and words
@@ -410,8 +432,8 @@ class AppSite:
             return failed
         said = []
         for r in rows:
-            f = A._facts(r)
-            said.append(_request_row(r, f, A.request_texts(r, f), can))
+            f, texts = _read(r)
+            said.append(_request_row(r, f, texts, can))
         return 200, {
             "why": None,
             "last_read": iso(self.approvals.clock()),
@@ -441,8 +463,15 @@ class AppSite:
 
     def _one(self, r: Mapping[str, Any], user: str, can: bool, now: float) -> dict[str, Any]:
         assert self.approvals is not None
-        f = A._facts(r)
-        texts = A.request_texts(r, f)
+        f, texts = _read(r)
+        unshown: list[str] = []
+        if "error" not in f:
+            try:
+                unshown = A.request_content(r, f)[1]
+            except Exception as exc:
+                f, texts = _broken(f, type(exc).__name__)
+        if "error" in f:
+            unshown = ["params"]
         row = _request_row(r, f, texts, can)
         decided = self.approvals._decided_by([r], ()).get(row["id"])
         kind = "approved" if A.approval_valid(r) else "lapsed" if A.approval_lapsed(r) else None
@@ -461,14 +490,18 @@ class AppSite:
                 if can or A.approval_valid(r)
                 else "".join(A.ApprovalsSite.state_words("readonly", None, now))
             ),
-            "review_html": mdsafe.render(texts.review) if texts.review else None,
-            "proposal_html": mdsafe.render(proposal[1]) if proposal else None,
+            "review_html": mdsafe.literal(texts.review) if texts.review else None,
+            "proposal_html": mdsafe.literal(proposal[1]) if proposal else None,
             "proposal_text": proposal[1] if proposal else None,
             "others": [
-                {"name": k, "text": v, "text_html": mdsafe.render(v)} for k, v in texts.others
+                {"name": k, "text": v, "text_html": mdsafe.literal(v)} for k, v in texts.others
             ],
             "params_text": _or_none(texts.params),
-            "modified_param": proposal[0] if may and proposal and A.editable(proposal) else None,
+            "also": [] if "error" in f else [e._asdict() for e in A.also_params(r, f)],
+            "not_shown": unshown,
+            "modified_param": (
+                proposal[0] if may and not unshown and proposal and A.editable(proposal) else None
+            ),
             "token": self.approvals.token(row["id"], row["digest"], user) if may else None,
         }
 

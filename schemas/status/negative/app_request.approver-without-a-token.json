@@ -41,6 +41,8 @@
     "proposal_text": "---\ntype: proposal\nagent: j7-lead\ntitle: Rotate keys\n---\nRotate the keys on sensor-1.example.com after CVE-2026-0001.\n",
     "others": [],
     "params_text": null,
+    "also": [],
+    "not_shown": [],
     "modified_param": "content",
     "token": null
   },

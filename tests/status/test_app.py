@@ -41,7 +41,7 @@ from homelabnext.status import hud_words as W
 from homelabnext.status.agents import ActivityStore
 from homelabnext.status.agents.pages import AgentSite
 from homelabnext.status.app import BRIEF, HOME, READING, REQUEST, REQUESTS, ROUTES, AppSite
-from homelabnext.status.approvals import ApprovalsSite, grounding_note, verdict_badge
+from homelabnext.status.approvals import ApprovalsSite, grounding_note
 from homelabnext.status.brief import BriefSite
 from homelabnext.status.model import iso, parse_iso
 from homelabnext.status.names import Names
@@ -650,7 +650,7 @@ def test_one_request_carries_its_own_text_and_no_other(rig):
     r.broker.rows = [proposal_row(), other]
     one = r.get(REQUEST)["request"]
     assert one["proposal_text"].strip() == PROPOSAL.strip()
-    assert one["proposal_html"] == mdsafe.render(one["proposal_text"])
+    assert one["proposal_html"] == mdsafe.literal(one["proposal_text"])
     assert "CVE-2026-9999" in one["review_html"] and one["modified_param"] == "content"
     assert (one["file"], one["params_text"]) == ("2026-12-01-j7-lead-rotate.md", None)
     assert "secret of the other" not in json.dumps(one) and "req-two" not in json.dumps(one)
@@ -709,7 +709,9 @@ def test_a_request_with_broken_params_is_still_an_answer(rig, params):
     r.broker.rows[0].update(params=params, target=None, action=None, actor=None)
     r.broker.rows[0].pop("created")
     assert r.get(REQUESTS)["requests"][0]["created"] is None
-    assert r.get(REQUEST)["request"]["params_text"]
+    one = r.get(REQUEST)["request"]
+    # an empty "content" is still the text param: nothing else takes its place
+    assert one["params_text"] or params == {"content": ""}
 
 
 def test_hostile_text_stays_text_in_the_brief(rig):
@@ -825,13 +827,20 @@ def test_an_opened_request_is_logged_without_the_viewers_own_log(rig, kw):
 
 # ---------------------------------------------------------------- the words' own functions
 @pytest.mark.parametrize("verdict", ["validated", "NOT_URGENT", "", "<b>odd", "x" * 60])
-def test_a_verdict_is_one_word_for_the_badge_and_the_app(rig, verdict):
+@pytest.mark.parametrize("actor", ["profile:vault", "profile:triage"])
+def test_a_verdict_is_one_word_for_the_badge_and_the_app(rig, verdict, actor):
     r = rig()
-    row = proposal_row()
+    row = proposal_row(actor=actor)
     row["params"]["content"] = _content("no claim", verdict=verdict)
     r.broker.rows = [row]
-    said = r.get(REQUESTS)["requests"][0]["verdict"]["said"]
-    assert f">{html.escape(said)}</span>" in verdict_badge(verdict)
+    said = r.get(REQUESTS)["requests"][0]["verdict"]
+    page = r.raw("/approvals")[2].decode()
+    badge = re.search(
+        r'<span class="(?:bd (?:vd-(\w+))|unval)" title="[^"]*(?:verdict|validator)[^"]*">([^<]*)<',
+        page,
+    )
+    assert html.unescape(badge[2]) == said["said"]
+    assert said["look"] == (badge[1] or "none")
 
 
 @pytest.mark.parametrize("review", ["Checked CVE-2026-0001.", "T9999 and CVE-2026-9999", "fine"])

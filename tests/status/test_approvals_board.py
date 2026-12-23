@@ -6,6 +6,7 @@ of them a plain link or form that works with the page's one small script off."""
 
 from __future__ import annotations
 
+import hashlib
 import re
 from urllib.parse import quote
 
@@ -47,13 +48,30 @@ def _fm(**kw):
 def board(broker):  # noqa: F811
     broker.rows = [
         _row(1, text=LONG, age=100000),
-        _row(2, text=_fm(type="completion-request", agent="pm-agent", risk="low", title="Close A")),
         _row(
-            3, text=_fm(type="escalation", agent="soc", severity="critical", title="Bad"), age=900
+            2,
+            text=_fm(type="completion-request", agent="pm-agent", risk="low", title="Close A"),
+            actor="pm-agent",
         ),
-        _row(4, text=_fm(type="request-for-support", agent="soc", title="Need help"), age=5000),
+        _row(
+            3,
+            text=_fm(type="escalation", agent="soc", severity="critical", title="Bad"),
+            age=900,
+            actor="soc",
+        ),
+        _row(
+            4,
+            text=_fm(type="request-for-support", agent="soc", title="Need help"),
+            age=5000,
+            actor="soc",
+        ),
         _row(5, action="service.restart", age=400000),
-        _row(6, text=_fm(type="proposal", agent="j7-lead", risk="medium", title="M"), age=60),
+        _row(
+            6,
+            text=_fm(type="proposal", agent="j7-lead", risk="medium", title="M"),
+            age=60,
+            actor="j7-lead",
+        ),
     ]
     return broker
 
@@ -63,7 +81,7 @@ def rated(broker):  # noqa: F811
     broker.rows = [
         _row(1, text=_fm(type="proposal", agent="a", severity="info", title="I")),
         _row(2, text=_fm(type="proposal", agent="a", severity="Informational", title="I2")),
-        _row(3, text=_fm(type="proposal", agent="a", risk="moderate", title="M")),
+        _row(3, text=_fm(type="proposal", agent="a", risk="moderate", title="M"), actor="soc"),
         _row(4, text=_fm(type="proposal", agent="a", title="none given")),
         _row(5, text=_fm(type="proposal", agent="a", severity="banana", title="B")),
     ]
@@ -86,14 +104,17 @@ def test_risk_and_kind_are_colour_coded_from_the_requests_own_fields(served, boa
     base, _ = served()
     html, _ = _get(base)
     card = lambda n: html.split(f'id="req-{n:016x}"')[1].split('<div class="pane"')[0]  # noqa: E731
-    assert 'class="ap r-high"' in card(1) and '<span class="bd sev-high">high</span>' in card(1)
-    assert "sev-low" in card(2) and "kind-done" in card(2)
+    assert 'class="ap r-high"' in card(1) and ">high, the filer's own word</span>" in card(
+        1
+    ).replace("&#x27;", "'")
+    assert "kind-done" in card(2) and 'class="ap r-none"' in card(2)  # their "low" is not green
+    assert "sev-low" not in card(2) and ">low, the filer" in card(2)
     assert "sev-critical" in card(3) and "kind-esc" in card(3)
     assert "kind-sup" in card(4) and "sev-" not in card(4) and "unrated" not in card(4)
     assert "r-none" in card(5) and "kind-act" in card(5) and "service.restart" in card(5)
     assert "kind-prop" in card(6) and "sev-medium" in card(6)
     assert "Rotate the sensor keys" in card(1) and "keys older than 90 days" in card(1)
-    assert "unvalidated" in card(1)
+    assert "no validator answer" in card(1)  # not the bridge's filing
     assert 'class="age-3"' in card(5) and 'class="age-1"' in card(1)  # 4.6d red, 1.1d amber
     assert "Needs your approval" in html and '<span class="cnt" data-total="6">6</span>' in html
 
@@ -102,9 +123,9 @@ def test_long_markdown_renders_tables_and_code_safely_and_cards_expand_by_query(
     base, _ = served()
     html, _ = _get(base)
     assert "<details>" in html and "<details open>" not in html  # collapsed by default
-    assert "<table><thead><tr><th>host</th><th>age</th>" in html
-    assert "<pre><code>sudo rotate --all</code></pre>" in html
-    assert "<li>step one</li>" in html and "show raw" in html
+    assert '<span class="mk">|</span> host <span class="mk">|</span> age' in html
+    assert "<code>sudo rotate --all</code>" in html
+    assert '<span class="mk">-</span> step one' in html and "show raw" in html
     opened, _ = _get(base, "?open=all")
     assert opened.count("<details open>") == 6 and "collapse all" in opened
     one, _ = _get(base, "?request=req-0000000000000003")
@@ -306,7 +327,8 @@ def test_the_phone_layout_is_one_column_with_big_tap_targets():
 def _bridge(file, body, *, verdict="validated", extra=""):
     return (
         "Hermes vault proposal (filed by the bridge)\n"
-        f"file:   {file}\n{extra}sha256: {'ab' * 32}\nbytes:  {len(body)}\n"
+        f"file:   {file}\n{extra}sha256: {hashlib.sha256(body.encode()).hexdigest()}\n"
+        f"bytes:  {len(body.encode())}\n"
         f"validator verdict: {verdict}\n"
         "approve = file moves to human/approved/, deny = human/denied/; reply by re-proposing, "
         "there is no edit\n" + "-" * 60 + "\n\n" + body
@@ -424,6 +446,9 @@ def test_verdict_badge_colours(served, board, verdict, cls, label):  # noqa: F81
         _vget(served, board, [_vrow(1, _bridge("2026-11-15-j7-lead-x.md", "b", verdict=verdict))]),
         1,
     )
+    # these cards carry no validator answer: a validated word is amber and says so
+    if cls in ("vd-ok", "vd-caveat"):
+        cls, label = "vd-stale", f"{label}, grounding not recorded"
     assert f'<span class="bd {cls}" title="proposal-validator verdict">{label}</span>' in c
     assert "unvalidated" not in c
 
@@ -458,8 +483,8 @@ def test_verdict_and_light_green_are_distinct_and_aa_in_css():
 
 def test_body_is_the_proposal_rendered_with_its_front_matter_and_a_raw_toggle(served, board):  # noqa: F811
     c = _card(_vget(served, board, [_vrow(1, _bridge("2026-11-15-j7-lead-x.md", LONG))]), 1)
-    assert '<table class="fm">' in c and "<th>agent</th>" in c
-    assert "<pre><code>sudo rotate --all</code></pre>" in c and "show raw" in c
+    assert '<pre class="md lit"><span class="mk">---</span>' in c and "<b>agent:</b>" in c
+    assert "<code>sudo rotate --all</code>" in c and "show raw" in c
     assert "<h4>" not in c and "params" not in c and "Modify" not in c
     assert c.count("Hermes vault proposal") == 0 and "bytes:" not in c
 
@@ -479,7 +504,7 @@ def test_hostile_text_in_header_and_body_is_inert(served, board):  # noqa: F811
 
 def test_a_request_with_no_text_body_still_shows_its_params(served, board):  # noqa: F811
     c = _card(_vget(served, board, [_row(5, action="service.restart")]), 5)
-    assert "grace_s" in c and "service.restart" in c and "unvalidated" in c
+    assert "grace_s" in c and "service.restart" in c and "no validator answer" in c
 
 
 def test_eight_verdicts_map_to_six_classes_and_no_unknown_word_is_green():

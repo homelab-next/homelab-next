@@ -36,6 +36,8 @@
     "proposal_text": null,
     "others": [],
     "params_text": "{\n  \"grace_s\": 30,\n  \"why\": \"the queue is stuck\"\n}",
+    "also": [],
+    "not_shown": [],
     "modified_param": null,
     "token": null
   },

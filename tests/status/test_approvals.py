@@ -206,7 +206,7 @@ def test_a_multi_line_text_param_is_shown_as_text_and_escaped(served, broker):
     _, _, body = request(base, "/approvals", headers=APPROVER)
     html = body.decode()
     assert "<h4>" not in html and "params" not in html
-    assert "<p>line one<br>line &lt;b&gt;two&lt;/b&gt;</p>" in html  # rendered, escaped
+    assert '<pre class="md lit">line one\nline &lt;b&gt;two&lt;/b&gt;\n</pre>' in html  # as written
     assert "<pre>line one\nline &lt;b&gt;two&lt;/b&gt;\n</pre>" in html  # the raw toggle
     assert "<b>two</b>" not in html  # no params table
 

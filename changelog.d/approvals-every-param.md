@@ -1,0 +1,4 @@
+---
+group: Fixed
+---
+The status hub's Approvals page shows every parameter of a request. Beside a proposal text the other parameters are listed under "Also part of this request", on the card and in `request.json` (`also`), with hidden and direction characters drawn as marks. The page checks its own output: a parameter it cannot show is named (`not_shown`) and approving is refused; denying stays possible. A bridge header and a validator's response count only in requests of the vault bridge; the proposal is the first of `content`, `body`, `text`, `proposal`, `note`. A bridge header that cannot be read, or more than 500 parameters, leaves Deny only. Deeply nested JSON is shown compact, a request that cannot be drawn gets a card of its own, a risk rating is said to be the filer's own, and `request.json`'s `verdict` says the same words as the page.

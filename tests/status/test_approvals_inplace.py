@@ -61,6 +61,7 @@ EDITED = "Plan\n\nRotate every key older than 30 days.\nThen verify the sensors 
 
 
 def _bridge_row(broker, *, body=BODY):
+    broker.rows[0].update(action="vault.gate", actor="profile:vault")
     broker.rows[0]["params"] = {"name": "p.md", "content": HEADER + body}
     return broker.rows[0]
 
@@ -488,15 +489,18 @@ def test_split_review_takes_only_the_block_under_the_declared_marker():
 
 
 def test_a_card_shows_the_validators_response_and_the_edit_box_leaves_it_out(served, broker):
+    broker.rows[0].update(action="vault.gate", actor="profile:vault")
     broker.rows[0]["params"] = {"name": "p.md", "content": _reviewed()}
     base, _ = served()
     html = _strip_script(_fetch(base))
-    # the response pane wears its ruling's colour (VALIDATED -> rv-ok); the proposal is labelled
-    block = re.search(r'<details class="review rv-ok" open>(.*?)</details>', html, re.S).group(1)
+    # the response pane wears its ruling's colour, amber while its claims are not all found
+    block = re.search(r'<details class="review rv-stale" open>(.*?)</details>', html, re.S).group(1)
     assert "proposal-validator response" in block and "advisory" in block
-    assert "VALIDATED-WITH-CAVEATS" in block and "<table" in block  # rendered, not a blob
-    assert html.index('<details class="review') < html.index("the proposal</p>")
-    assert html.index("the proposal</p>") < html.index("Rotate every key older than 90")
+    assert "VALIDATED-WITH-CAVEATS" in block and '<span class="mk">|</span>' in block  # styled
+    assert html.index('<details class="review') < html.index("the proposal is the parameter")
+    assert html.index("the proposal is the parameter") < html.index(
+        "Rotate every key older than 90"
+    )
     area = re.search(r'<textarea name="modified_text"[^>]*>(.*?)</textarea>', html, re.S).group(1)
     assert area.lstrip("\n") == BODY and "proposal-validator response" not in area
     assert MARKER not in html  # the marker line itself is never shown
@@ -510,15 +514,17 @@ def test_a_card_without_a_response_has_no_response_block(served, broker):
 
 
 def test_a_hostile_response_stays_inert(served, broker):
+    broker.rows[0].update(action="vault.gate", actor="profile:vault")
     broker.rows[0]["params"] = {"name": "p.md", "content": _reviewed(review=f"x\n{HOSTILE}\n")}
     base, _ = served()
     html = _strip_script(_fetch(base))
-    assert '<details class="review rv-ok" open>' in html and "<script" not in html.lower()
+    assert '<details class="review rv-' in html and "<script" not in html.lower()
 
 
 def test_approve_with_changes_compares_against_the_proposal_without_the_response(served, broker):
     """The text the person edits is the proposal alone, so sending it back unchanged is still
     "no changes", and an edit is carried without the validator's block."""
+    broker.rows[0].update(action="vault.gate", actor="profile:vault")
     broker.rows[0]["params"] = {"name": "p.md", "content": _reviewed()}
     base, site = served()
     status, _, body = _json(base, _modify(site, modified_text=BODY))
@@ -553,7 +559,8 @@ def test_a_typed_comment_survives_a_poll(served, broker, clock):
     from test_approvals_board import LONG, _row
 
     bridged = HEADER + BODY
-    broker.rows = [_row(1, text=bridged, age=4000), _row(2, text=bridged, age=3000),
+    by = {"action": "vault.gate", "actor": "profile:vault"}
+    broker.rows = [_row(1, text=bridged, age=4000, **by), _row(2, text=bridged, age=3000, **by),
                    _row(3, text=LONG, age=2000), _row(4, text=LONG, age=1000),
                    _row(6, text=LONG, age=900)]  # fmt: skip
     base, _ = served()
