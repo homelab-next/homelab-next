@@ -9,10 +9,43 @@
       ansible.builtin.include_tasks: validate.yml
     - name: Create the data directories
       ansible.builtin.include_tasks: dirs.yml
-    - name: Snapshot the metadata database (the product's own consistent copy)
-      ansible.builtin.command:
-        argv: [docker, compose, -f, "{{ garage_dir }}/docker-compose.yml", exec, -T, garage, /garage, meta, snapshot]
-      changed_when: true
+    - name: Build the application spec
+      ansible.builtin.include_tasks: app.yml
+    # `meta snapshot` gives up after 300 s while the server goes on writing, so its exit code is not the
+    # answer: the scheduled copy's own program runs the command and waits for the copy, with that job's
+    # settings (app.yml, pre_exec.finish.wait_s).
+    - name: Create the snapshot job's manifest file
+      ansible.builtin.tempfile:
+        prefix: hnx-garage-snapshot-
+        suffix: .json
+      register: garage_snapshot_manifest
+      when: not ansible_check_mode  # the module is skipped under --check, and the snapshot with it
+    - when: not ansible_check_mode
+      block:
+        - name: Write the snapshot job's manifest
+          ansible.builtin.copy:
+            dest: "{{ garage_snapshot_manifest.path }}"
+            mode: "0600"
+            content: >-
+              {{ {'app': garage_app.compose_app_name, 'export_dir': garage_export_dir,
+                  'compose_file': garage_dir ~ '/docker-compose.yml',
+                  'jobs': [{'service': item.name, 'engine': item.kind, 'path': item.path,
+                            'newest': item.newest, 'pre_exec': item.pre_exec}]} | to_json }}
+          loop: "{{ garage_app.compose_app_export_files }}"
+          loop_control:
+            label: "{{ item.name }}"
+        - name: Snapshot the metadata database and wait for the copy (the product's own consistent copy)
+          ansible.builtin.script:
+            cmd: >-
+              {{ role_path }}/../../../../ansible/roles/compose_app/files/hnx-export-run.py
+              --manifest {{ garage_snapshot_manifest.path }} --snapshot-only
+            executable: /usr/bin/python3
+          changed_when: true
+      always:
+        - name: Remove the snapshot job's manifest file
+          ansible.builtin.file:
+            path: "{{ garage_snapshot_manifest.path }}"
+            state: absent
     - name: Create the export directory
       ansible.builtin.file:
         path: "{{ garage_export_dir }}"
