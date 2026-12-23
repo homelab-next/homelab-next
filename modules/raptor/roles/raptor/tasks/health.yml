@@ -60,6 +60,7 @@
         msg: >-
           gosec works with {{ raptor_health_go.stdout }}. A module that needs a newer one is not read, and the
           run is degraded (raptor_golang_apt_release)
+      when: not ansible_check_mode
     - name: CodeQL is at the pin
       ansible.builtin.command:
         argv: [sudo, -n, -u, "{{ raptor_user }}", "{{ raptor_codeql_dir }}/codeql/codeql", version, --format=terse]
