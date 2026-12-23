@@ -24,7 +24,8 @@ and lane (a write tool is not even listed to a lane that may not use it):
 * ``write_verdict(proposal, verdict, body, severity?, floor answers?)``: only for a lane with ``verdicts: true``
   (which also has no ``write_finding``); files the verdict on one proposal under the name of the
   proposal itself, ``<findings_prefix><proposal>``, with a ``verdict:`` front-matter line, the
-  contract the approvals console and the adjudication readers key on. The one write that may
+  contract the approvals console and the adjudication readers key on. It is bound to the text that
+  the caller read here (``read_vault_file``, from the start to the end). The one write that may
   replace its own earlier note (:meth:`Vault.write_verdict`; docs/mcp-vault.md).
 * ``write_proposal(type, status, title, body, severity?, related?, floor answers)``: a new note under
   ``proposed/``, only for a lane that may write there.
@@ -130,6 +131,7 @@ READ_HARD_MAX = 64000
 BODY_MAX = 64000
 #: a whole file a line read, ``md_section``, ``md_find`` or a revision may take in (bytes)
 WHOLE_MAX = 8 << 20
+READS_KEPT = 1000  # reads of proposals that a verdict can be bound to; the oldest go first
 #: the largest ``write_state_file`` body (bytes)
 STATE_MAX = BODY_MAX
 #: the largest file ``append_state_file`` leaves (bytes): it grows a file no one call can carry
@@ -359,6 +361,10 @@ def _lane(path: Any, who: str, raw: Any) -> Lane:
         raise SettingsError(f"{path}: {who}: verdicts needs a findings_prefix")
     if verdicts and matches(writable, "proposed/x.md"):
         raise SettingsError(f"{path}: {who}: a verdicts lane cannot write proposals")
+    if verdicts and not matches(readable, "proposed/x.md"):
+        raise SettingsError(
+            f"{path}: {who}: a verdicts lane reads what it judges: add proposed/ to readable"
+        )
     proposals = raw.get("proposals", False)
     if type(proposals) is not bool:
         raise SettingsError(f"{path}: {who}: proposals is true or false")
@@ -1156,7 +1162,11 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
         tools["write_verdict"] = {
             "description": (
                 "File your verdict on ONE proposal. proposal is its exact file name (it must be "
-                "a note under proposed/); verdict is one of " + ", ".join(VERDICTS) + ". The "
+                "a note under proposed/). Read all of it first with read_vault_file: the "
+                "verdict is bound to the text that was read, and is refused when the proposal is "
+                "another text by now (then read it again and judge that one). verdict is one of "
+                + ", ".join(VERDICTS)
+                + ". The "
                 "note is named after the proposal, so a reader finds it by that name; a second "
                 f"verdict on the same proposal replaces your first. body at most {BODY_MAX} "
                 "bytes. Also answer the three floor questions, each yes, no or unsure: "
@@ -1349,8 +1359,63 @@ class Vault(CallerAuth):
     def __init__(self, settings: Settings, *args: Any, **kwargs: Any) -> None:
         super().__init__(settings, *args, **kwargs)
         self._state_lock = threading.Lock()
+        # (agent, lane, path) -> the sha256 of the text, and how many bytes of it were read
+        self._reads: dict[tuple[str, str, str], tuple[str, int]] = {}
+        self._reads_lock = threading.Lock()
 
     # -- reads
+
+    def _note_read(
+        self, scope: Scope, path: str, data: bytes, start: int | None = None, end: int = 0
+    ) -> None:
+        """Remember which text of a proposal a verdict lane reads, and how far (bytes ``start`` to
+        ``end`` of ``data`` were answered): a verdict is bound to it.
+
+        A read from the start begins anew when the file is another text than before. A later page
+        reads on; a page, section or search of another text means that the caller has seen parts of
+        two, and no verdict fits. Kept in memory: after a restart the proposal is read again."""
+        if not (scope.lane_scope.verdicts and path.startswith("proposed/")):
+            return
+        key, sha = (scope.agent, scope.lane, path), hashlib.sha256(data).hexdigest()
+        with self._reads_lock:
+            seen, upto = self._reads.pop(key, (None, 0))
+            if seen != sha:
+                if start != 0 and seen is None:
+                    return
+                seen, upto = (sha if start == 0 else ""), 0
+            if seen and start is not None and start <= upto:
+                upto = max(upto, end)
+            self._reads[key] = (seen, upto)
+            if len(self._reads) > READS_KEPT:
+                del self._reads[next(iter(self._reads))]
+
+    def _judged(self, scope: Scope, path: str, data: bytes) -> str:
+        """The sha256 of ``data``, the proposal as it is now, if that is the text the caller read."""
+        with self._reads_lock:
+            seen, upto = self._reads.get((scope.agent, scope.lane, path), (None, 0))
+        sha = hashlib.sha256(data).hexdigest()
+        why = ""
+        if seen is None:
+            why = (
+                "this proposal was not read yet (or the server restarted since). "
+                f"Read {path} with read_vault_file from the start"
+            )
+        elif seen != sha:
+            why = (
+                "judged another text, the proposal changed after it was read. "
+                f"Read {path} again with read_vault_file from the start, judge that text"
+            )
+        elif upto < len(data):
+            why = (
+                f"only {upto} of its {len(data)} bytes were read. "
+                f"Read on in {path} with read_vault_file, offset {upto}, to the end"
+            )
+        if why:
+            raise ToolError(
+                "nothing was written, the verdict is bound to the text that was read: "
+                f"{why}, then write the verdict"
+            )
+        return sha
 
     def _open_readable(self, scope: Scope, path: str, snap: int, out: int) -> int | None:
         """A read-only fd for ``path`` (the caller's own outbox file first, where it may write),
@@ -1411,6 +1476,13 @@ class Vault(CallerAuth):
                 fd = self._open_readable(scope, path, snap, out)
         if fd is None and blob is None:
             raise ToolError("not found")
+        if (
+            fd is not None
+            and scope.lane_scope.verdicts
+            and path.startswith("proposed/")
+            and os.fstat(fd).st_size <= WHOLE_MAX  # a larger one can be read, never judged
+        ):
+            blob = _read_whole(fd)  # what is answered and what is remembered are the same bytes
         if blob is not None:
             size, data = len(blob), blob[offset : offset + limit]
         else:
@@ -1431,6 +1503,8 @@ class Vault(CallerAuth):
                 continue
         if text is None:
             text = data.decode("utf-8", "replace")
+        if blob is not None:
+            self._note_read(scope, path, blob, offset, end)
         out_doc = {"path": path, "size": size, "offset": offset, "truncated": truncated,
                    "next_offset": end if truncated else None, "content": text}  # fmt: skip
         if state:
@@ -1462,6 +1536,8 @@ class Vault(CallerAuth):
             used += len(ln)
             idx += 1
         raw = b"".join(picked)
+        start = sum(map(len, lines[:offset]))
+        self._note_read(scope, path, data, start, start + len(raw))
         text = raw.decode("utf-8", "replace") if cut_line else _decode_whole(raw)
         more = idx < len(lines)
         doc = {"path": path, "size": len(data), "unit": "lines", "offset": offset,
@@ -1484,6 +1560,7 @@ class Vault(CallerAuth):
         ):
             raise ToolError(f"heading is one non-empty line of at most {HEADING_MAX} characters")
         data, _rev = self._whole(scope, path)
+        self._note_read(scope, path, data)
         lines = _split_lines(data)
         found = _headings(lines)
         want_level, want_text = _heading_query(heading)
@@ -1534,6 +1611,7 @@ class Vault(CallerAuth):
         if type(ignore_case) is not bool:
             raise ToolError("ignore_case is true or false")
         data, _rev = self._whole(scope, path)
+        self._note_read(scope, path, data)
         lines = [ln.decode("utf-8", "replace").rstrip("\r\n") for ln in _split_lines(data)]
         needle = pattern.lower() if ignore_case else pattern
         hits, total = [], 0
@@ -1987,6 +2065,9 @@ class Vault(CallerAuth):
         proposal and nothing else: a file of that name that exists only in ``snapshot/`` (a
         verdict from before, or one already carried into the vault) is refused, because the sync
         into the vault delivers each name once and would refuse the second copy.
+
+        The verdict is bound to the text that was read: the caller read the whole proposal with
+        ``read_vault_file``, and it is the same text now (:meth:`_note_read`).
         """
         lane = scope.lane_scope
         prefix = lane.findings_prefix
@@ -2017,12 +2098,13 @@ class Vault(CallerAuth):
         now = self._now().astimezone(UTC)
         with self._state_lock, _trees(self.s.root) as (snap, out):
             try:
-                # the server, not the model, says which text was judged
-                judged = hashlib.sha256(_read_whole(_open_file(snap, "proposed/" + name)))
+                current = _read_whole(_open_file(snap, "proposed/" + name))
             except (FileNotFoundError, NotADirectoryError):
                 raise ToolError("no such proposal in proposed/") from None
             except _Refused:
                 raise ToolError("the proposal is refused (a link or not a plain file)") from None
+            # the server, not the model, says which text was judged
+            judged = self._judged(scope, "proposed/" + name, current)
             dup_paths = []
             for ref in duplicate_of:
                 found = _find_proposal_file(snap, ref, name)
@@ -2048,7 +2130,7 @@ class Vault(CallerAuth):
                 f"type: finding\nagent: {_q(scope.agent)}\ndate: {now:%Y-%m-%d}\n"
                 f"time: {now:%H%M}Z\nverdict: {verdict}\nstatus: {_q(verdict)}\n"
                 f"severity: {severity}\ntitle: {_q(name)}\nproposal: {_q(name)}\n"
-                f"proposal_sha256: {_q(judged.hexdigest())}\n"
+                f"proposal_sha256: {_q(judged)}\n"
                 f"written_at: {_q(now.strftime('%Y-%m-%dT%H:%M:%SZ'))}\n"
                 f"{floor_fm}"
             )

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import hashlib
 import ipaddress
 import json
 import os
@@ -154,6 +155,12 @@ def tool(srv, name, args=None, path="/mcp"):
     res = rpc(srv, "tools/call", {"name": name, "arguments": args or {}}, path)["result"]
     text = res["content"][0]["text"]
     return res["isError"], (text if res["isError"] else json.loads(text))
+
+
+def verdict(srv, args):
+    """Read the proposal, then judge it, as a validator does."""
+    tool(srv, "read_vault_file", {"path": f"proposed/{args['proposal']}"})
+    return tool(srv, "write_verdict", args)
 
 
 def front(root, rel):
@@ -1043,8 +1050,6 @@ def state_served(served, **lane):
 
 
 def sha(text):
-    import hashlib
-
     return hashlib.sha256(text.encode()).hexdigest()
 
 
@@ -1356,6 +1361,7 @@ def test_a_verdict_lane_lists_write_verdict_and_not_write_finding(tmp_path, judg
         (lambda d: d["callers"][0]["lanes"]["real"].update(verdicts="yes"), "verdicts"),
         (lambda d: d["callers"][0]["lanes"]["shadow"].pop("findings_prefix"), "findings_prefix"),
         (lambda d: d["callers"][0]["lanes"]["real"]["writable"].append("proposed/"), "proposals"),
+        (lambda d: d["callers"][0]["lanes"]["real"]["readable"].remove("proposed/"), "readable"),
     ],
 )
 def test_verdict_settings_are_checked(tmp_path, judge, mutate, needle):
@@ -1370,9 +1376,8 @@ def test_verdict_settings_are_checked(tmp_path, judge, mutate, needle):
 def test_a_verdict_is_named_by_its_proposal_with_a_verdict_line(tmp_path, judge):
     srv = Srv(*make_vault(tmp_path, judge, callers=verdict_doc()["callers"]))
     try:
-        err, out = tool(
+        err, out = verdict(
             srv,
-            "write_verdict",
             {"proposal": "p1.md", "verdict": "VALIDATED-WITH-CAVEATS", "body": "1) reason"},
         )
         assert not err and out == {"path": "agents/findings/adjudication/p1.md", "replaced": False}
@@ -1394,21 +1399,164 @@ def _verdict_srv(tmp_path, judge):
     return Srv(*make_vault(tmp_path, judge, callers=verdict_doc()["callers"]))
 
 
-def test_a_verdict_is_stamped_with_the_sha_of_the_text_judged_and_the_time(tmp_path, judge):
-    import hashlib
+def test_the_verdict_is_bound_to_the_text_that_was_read(tmp_path, judge):
+    srv = _verdict_srv(tmp_path, judge)
+    proposal = judge / "snapshot" / "proposed" / "p1.md"
+    note = judge / "outbox" / "agents" / "findings" / "adjudication" / "p1.md"
+    args = {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b"}
+    page = {"path": "proposed/p1.md"}
+    try:
+        # a verdict without a read; neither a section, a search nor a later page is one
+        for name, how in (
+            ("md_find", {"pattern": "proposal"}),
+            ("read_vault_file", {"offset": 3}),
+            ("read_vault_file", {"offset": 1, "unit": "lines"}),
+        ):
+            assert not tool(srv, name, {**page, **how})[0]
+            err, said = tool(srv, "write_verdict", args)
+            assert err and "was not read yet" in said and "read_vault_file from the start" in said
+        # changed between the read and the verdict
+        for how in ({}, {"unit": "lines"}):
+            proposal.write_text("the first text\n")
+            assert not tool(srv, "read_vault_file", {**page, **how})[0]
+            proposal.write_text("the other text\n")
+            err, said = tool(srv, "write_verdict", args)
+            assert err and "judged another text" in said and "again" in said and not note.exists()
+        # read twice: the last text counts
+        assert not tool(srv, "read_vault_file", page)[0]
+        assert not tool(srv, "write_verdict", args)[0]
+        assert not tool(srv, "write_verdict", args)[0]  # a second verdict on it needs no new read
+        fm, _ = front(judge, "agents/findings/adjudication/p1.md")
+        assert fm["proposal_sha256"] == hashlib.sha256(b"the other text\n").hexdigest()
+        # and the read of one proposal is not the read of another
+        assert "was not read yet" in tool(srv, "write_verdict", {**args, "proposal": "p2.md"})[1]
+    finally:
+        srv.close()
 
+
+def test_a_proposal_read_in_part_is_not_judged(tmp_path, judge):
+    srv = _verdict_srv(tmp_path, judge)
+    text = "Zeile äöü\n" * 5  # 13 bytes a line
+    (judge / "snapshot" / "proposed" / "p1.md").write_text(text)
+    args = {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b"}
+
+    def read(**how):
+        return tool(srv, "read_vault_file", {"path": "proposed/p1.md", **how})[1]
+
+    try:
+        read(limit=1)
+        read(offset=40)  # the end, but not what is between
+        read(offset=4, unit="lines")
+        err, said = tool(srv, "write_verdict", args)
+        assert err and "only 1 of its 65 bytes were read" in said and "offset 1," in said
+        assert read(offset=1, limit=8)["next_offset"] == 8  # cut before a character of two bytes
+        assert "only 8 of its 65" in tool(srv, "write_verdict", args)[1]
+        read(limit=3)  # an earlier page again takes nothing away
+        assert "only 8 of its 65" in tool(srv, "write_verdict", args)[1]
+        read(offset=0, limit=2, unit="lines")
+        assert "only 26 of its 65" in tool(srv, "write_verdict", args)[1]
+        read(offset=2, unit="lines")
+        assert not tool(srv, "write_verdict", args)[0]
+    finally:
+        srv.close()
+
+
+def test_a_proposal_too_large_to_judge_is_still_read(tmp_path, judge, monkeypatch):
+    monkeypatch.setattr(notevault_mcp, "WHOLE_MAX", 4)
     srv = _verdict_srv(tmp_path, judge)
     try:
-        err, out = tool(
-            srv, "write_verdict", {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b"}
-        )
+        err, page = tool(srv, "read_vault_file", {"path": "proposed/p1.md", "offset": 9})
+        assert not err and page["content"] == "p1.md\n"
+        args = {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b"}
+        assert "larger than 4 bytes" in verdict(srv, args)[1]
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize(
+    "name, how",
+    [
+        ("read_vault_file", {"offset": 4}),
+        ("read_vault_file", {"offset": 1, "unit": "lines"}),
+        ("md_section", {"heading": "Two"}),
+        ("md_find", {"pattern": "text"}),
+    ],
+)
+def test_parts_of_two_texts_are_no_text_that_was_read(tmp_path, judge, name, how):
+    srv = _verdict_srv(tmp_path, judge)
+    proposal = judge / "snapshot" / "proposed" / "p1.md"
+    args = {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b"}
+    page = {"path": "proposed/p1.md"}
+    first, second = "# One\ntext\n# Two\nold\n", "# One\ntext\n# Two\nnew\n"
+    try:
+        proposal.write_text(first)
+        assert not tool(srv, "read_vault_file", page)[0]
+        assert not tool(srv, name, {**page, **how})[0]
+        assert not tool(srv, "write_verdict", args)[0]  # the same text all the time
+        proposal.write_text(second)
+        assert not tool(srv, name, {**page, **how})[0]
+        for text in (second, first):  # whichever of the two it is in the end
+            proposal.write_text(text)
+            err, said = tool(srv, "write_verdict", args)
+            assert err and "judged another text" in said
+        assert not verdict(srv, args)[0]
+    finally:
+        srv.close()
+
+
+def test_a_read_is_remembered_per_caller_and_lane_and_not_for_ever(tmp_path, judge, monkeypatch):
+    doc = verdict_doc()
+    doc["callers"][0]["lanes"]["shadow"] = {
+        "findings_prefix": "agents/findings/adjudication-shadow/",
+        "writable": ["agents/findings/adjudication-shadow/"],
+        "readable": ["proposed/"],
+        "verdicts": True,
+    }
+    monkeypatch.setattr(notevault_mcp, "READS_KEPT", 2)
+    srv = Srv(*make_vault(tmp_path, judge, callers=doc["callers"]))
+    args = {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b"}
+    try:
+        assert not tool(srv, "read_vault_file", {"path": "proposed/p1.md"})[0]
+        assert "was not read yet" in tool(srv, "write_verdict", args, path="/mcp-shadow")[1]
+        assert not tool(srv, "read_vault_file", {"path": "proposed/p2.md"}, path="/mcp-shadow")[0]
+        assert "was not read yet" in tool(srv, "write_verdict", {**args, "proposal": "p2.md"})[1]
+        for name in ("p2.md", "p1.md", "p3.md"):  # the third pushes out the oldest, p2
+            (judge / "snapshot" / "proposed" / name).write_text("a text\n")
+            assert not tool(srv, "read_vault_file", {"path": f"proposed/{name}"})[0]
+        assert not tool(srv, "write_verdict", args)[0]
+        assert "was not read yet" in tool(srv, "write_verdict", {**args, "proposal": "p2.md"})[1]
+    finally:
+        srv.close()
+
+
+def test_the_read_of_one_agent_is_not_the_read_of_another(tmp_path, judge):
+    s, v = make_vault(tmp_path, judge, callers=verdict_doc()["callers"])
+    lanes = s.callers[0].lanes
+    one, two = (notevault_mcp.Scope(who, "real", lanes["real"]) for who in ("one", "two"))
+    args = {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b"}
+    v.read_vault_file(one, {"path": "proposed/p1.md"})
+    with pytest.raises(notevault_mcp.ToolError, match="not read yet"):
+        v.write_verdict(two, args)
+    assert v.write_verdict(one, args)["replaced"] is False
+    # only a proposal, and only in a lane that judges, is remembered
+    other = notevault_mcp.Scope("one", "shadow", dataclasses.replace(lanes["real"], verdicts=False))
+    for unit in ("bytes", "lines"):
+        v.read_vault_file(one, {"path": "agents/findings/adjudication/p1.md", "unit": unit})
+        v.read_vault_file(other, {"path": "proposed/p1.md", "unit": unit})
+    assert list(v._reads) == [("one", "real", "proposed/p1.md")]
+
+
+def test_a_verdict_is_stamped_with_the_sha_of_the_text_judged_and_the_time(tmp_path, judge):
+    srv = _verdict_srv(tmp_path, judge)
+    try:
+        err, out = verdict(srv, {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b"})
         assert not err
         fm, _ = front(judge, out["path"])
         assert fm["proposal_sha256"] == hashlib.sha256(b"proposal p1.md\n").hexdigest()
         assert fm["written_at"] == "2027-01-10T09:30:15Z"
         # the text changes, the stamp changes
         (judge / "snapshot" / "proposed" / "p1.md").write_text("proposal p1.md, edited\n")
-        tool(srv, "write_verdict", {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b"})
+        verdict(srv, {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b"})
         fm2, _ = front(judge, out["path"])
         assert fm2["proposal_sha256"] == hashlib.sha256(b"proposal p1.md, edited\n").hexdigest()
         assert fm2["proposal_sha256"] != fm["proposal_sha256"]
@@ -1420,9 +1568,8 @@ def test_the_model_cannot_set_the_stamp(tmp_path, judge):
     srv = _verdict_srv(tmp_path, judge)
     try:
         for field, value in (("proposal_sha256", "0" * 64), ("written_at", "2001-01-01T00:00:00Z")):
-            err, _ = tool(
+            err, _ = verdict(
                 srv,
-                "write_verdict",
                 {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b", field: value},
             )
             fm = front(judge, "agents/findings/adjudication/p1.md")[0] if not err else None
@@ -1436,9 +1583,7 @@ def test_the_model_cannot_set_the_stamp(tmp_path, judge):
 def test_a_verdict_without_the_new_fields_has_none_of_them(tmp_path, judge):
     srv = _verdict_srv(tmp_path, judge)
     try:
-        err, out = tool(
-            srv, "write_verdict", {"proposal": "p1.md", "verdict": "STALE", "body": "b"}
-        )
+        err, out = verdict(srv, {"proposal": "p1.md", "verdict": "STALE", "body": "b"})
         assert not err
         fm, _ = front(judge, out["path"])
         assert not {"duplicate_of", "superseded_by", "new_items"} & set(fm)
@@ -1450,9 +1595,8 @@ def test_a_duplicate_without_duplicate_of_is_refused(tmp_path, judge):
     srv = _verdict_srv(tmp_path, judge)
     try:
         for extra in ({}, {"duplicate_of": []}):
-            err, text = tool(
+            err, text = verdict(
                 srv,
-                "write_verdict",
                 {"proposal": "p1.md", "verdict": "DUPLICATE", "body": "b", **extra},
             )
             assert err and "duplicate_of" in text
@@ -1468,9 +1612,8 @@ def test_a_duplicate_without_duplicate_of_is_refused(tmp_path, judge):
 def test_a_duplicate_naming_a_missing_file_or_itself_is_refused(tmp_path, judge, ref):
     srv = _verdict_srv(tmp_path, judge)
     try:
-        err, text = tool(
+        err, text = verdict(
             srv,
-            "write_verdict",
             {"proposal": "p1.md", "verdict": "DUPLICATE", "body": "b", "duplicate_of": [ref]},
         )
         assert err and "does not exist" in text
@@ -1485,9 +1628,8 @@ def test_a_valid_duplicate_round_trips(tmp_path, judge):
     (old / "old-one.md").write_text("old\n")
     srv = _verdict_srv(tmp_path, judge)
     try:
-        err, out = tool(
+        err, out = verdict(
             srv,
-            "write_verdict",
             {
                 "proposal": "p1.md",
                 "verdict": "DUPLICATE",
@@ -1510,15 +1652,13 @@ def test_superseded_wants_a_file_or_an_event(tmp_path, judge):
     srv = _verdict_srv(tmp_path, judge)
     try:
         base = {"proposal": "p1.md", "verdict": "SUPERSEDED", "body": "b"}
-        assert tool(srv, "write_verdict", base)[0]
-        assert tool(srv, "write_verdict", {**base, "superseded_by": ["missing.md"]})[0]
-        assert tool(srv, "write_verdict", {**base, "superseded_by": ["event:  "]})[0]
-        err, out = tool(
-            srv, "write_verdict", {**base, "superseded_by": ["event: the rule shipped"]}
-        )
+        assert verdict(srv, base)[0]
+        assert verdict(srv, {**base, "superseded_by": ["missing.md"]})[0]
+        assert verdict(srv, {**base, "superseded_by": ["event:  "]})[0]
+        err, out = verdict(srv, {**base, "superseded_by": ["event: the rule shipped"]})
         assert not err
         assert front(judge, out["path"])[0]["superseded_by"] == ["event: the rule shipped"]
-        err, out = tool(srv, "write_verdict", {**base, "superseded_by": ["p2.md"]})
+        err, out = verdict(srv, {**base, "superseded_by": ["p2.md"]})
         assert not err and front(judge, out["path"])[0]["superseded_by"] == ["proposed/p2.md"]
     finally:
         srv.close()
@@ -1529,9 +1669,7 @@ def test_superseded_wants_a_file_or_an_event(tmp_path, judge):
 def test_the_list_fields_are_checked(tmp_path, judge, field, bad):
     srv = _verdict_srv(tmp_path, judge)
     try:
-        err, _ = tool(
-            srv, "write_verdict", {"proposal": "p1.md", "verdict": "STALE", "body": "b", field: bad}
-        )
+        err, _ = verdict(srv, {"proposal": "p1.md", "verdict": "STALE", "body": "b", field: bad})
         assert err
     finally:
         srv.close()
@@ -1540,10 +1678,9 @@ def test_the_list_fields_are_checked(tmp_path, judge, field, bad):
 def test_a_second_verdict_replaces_the_first_whole(tmp_path, judge):
     srv = Srv(*make_vault(tmp_path, judge, callers=verdict_doc()["callers"]))
     try:
-        tool(srv, "write_verdict", {"proposal": "p1.md", "verdict": "STALE", "body": "first"})
-        err, out = tool(
+        verdict(srv, {"proposal": "p1.md", "verdict": "STALE", "body": "first"})
+        err, out = verdict(
             srv,
-            "write_verdict",
             {
                 "proposal": "p1.md",
                 "verdict": "DUPLICATE",
@@ -1567,7 +1704,7 @@ def test_a_second_verdict_replaces_the_first_whole(tmp_path, judge):
 def test_a_verdict_refuses_names_that_are_not_a_proposal_in_the_snapshot(tmp_path, judge, proposal):
     srv = Srv(*make_vault(tmp_path, judge, callers=verdict_doc()["callers"]))
     try:
-        err, _ = tool(srv, "write_verdict", {"proposal": proposal, "verdict": "STALE", "body": "b"})
+        err, _ = verdict(srv, {"proposal": proposal, "verdict": "STALE", "body": "b"})
         assert err
         assert not (judge / "outbox" / "agents").exists()
     finally:
@@ -1578,8 +1715,8 @@ def test_a_verdict_label_outside_the_set_is_refused(tmp_path, judge):
     srv = Srv(*make_vault(tmp_path, judge, callers=verdict_doc()["callers"]))
     try:
         for bad in ("validated", "APPROVED", "VALIDATED\nx: y", "", None):
-            assert tool(srv, "write_verdict", {"proposal": "p1.md", "verdict": bad, "body": "b"})[0]
-        assert tool(srv, "write_verdict", {"proposal": "p1.md", "verdict": "STALE", "body": " "})[0]
+            assert verdict(srv, {"proposal": "p1.md", "verdict": bad, "body": "b"})[0]
+        assert verdict(srv, {"proposal": "p1.md", "verdict": "STALE", "body": " "})[0]
     finally:
         srv.close()
 
@@ -1590,14 +1727,10 @@ def test_a_name_that_exists_only_in_the_snapshot_is_not_replaced(tmp_path, judge
     (taken / "p1.md").write_text("verdict: STALE\n")
     srv = Srv(*make_vault(tmp_path, judge, callers=verdict_doc()["callers"]))
     try:
-        err, text = tool(
-            srv, "write_verdict", {"proposal": "p1.md", "verdict": "STALE", "body": "b"}
-        )
+        err, text = verdict(srv, {"proposal": "p1.md", "verdict": "STALE", "body": "b"})
         assert err and "already has a verdict" in text
         assert not (judge / "outbox" / "agents").exists()
-        assert not tool(
-            srv, "write_verdict", {"proposal": "p2.md", "verdict": "STALE", "body": "b"}
-        )[0]
+        assert not verdict(srv, {"proposal": "p2.md", "verdict": "STALE", "body": "b"})[0]
     finally:
         srv.close()
 
@@ -1610,7 +1743,7 @@ def test_a_link_where_the_verdict_goes_is_refused_and_not_followed(tmp_path, jud
     (d / "p1.md").symlink_to(target)
     srv = Srv(*make_vault(tmp_path, judge, callers=verdict_doc()["callers"]))
     try:
-        assert tool(srv, "write_verdict", {"proposal": "p1.md", "verdict": "STALE", "body": "b"})[0]
+        assert verdict(srv, {"proposal": "p1.md", "verdict": "STALE", "body": "b"})[0]
         assert target.read_text() == "keep\n"
     finally:
         srv.close()
@@ -2006,7 +2139,7 @@ def test_the_verdict_carries_the_three_answers_and_refuses_a_bad_one(tmp_path, j
     srv = _verdict_srv(tmp_path, judge)
     try:
         base = {"proposal": "p1.md", "verdict": "VALIDATED", "body": "b"}
-        err, out = tool(srv, "write_verdict", {**base, "modifies_access": "no",
+        err, out = verdict(srv, {**base, "modifies_access": "no",
                                                "deletes_existing": "no",
                                                "affects_other_systems": "unsure"})  # fmt: skip
         assert not err
@@ -2014,8 +2147,8 @@ def test_the_verdict_carries_the_three_answers_and_refuses_a_bad_one(tmp_path, j
         assert (fm["modifies_access"], fm["deletes_existing"], fm["affects_other_systems"]) == (
             "no", "no", "unsure",
         )  # fmt: skip
-        assert tool(srv, "write_verdict", {**base, "deletes_existing": "perhaps"})[0]
-        assert tool(srv, "write_verdict", {**base, "unknown_field": "no"})[0]
+        assert verdict(srv, {**base, "deletes_existing": "perhaps"})[0]
+        assert verdict(srv, {**base, "unknown_field": "no"})[0]
     finally:
         srv.close()
 
@@ -2047,7 +2180,7 @@ def test_notes_written_by_the_tools_are_read_correctly_by_the_evaluator(tmp_path
         shutil.copy(judge / "outbox" / path, judge / "snapshot" / "proposed" / name)
         vsrv = _verdict_srv(tmp_path, judge)
         try:
-            out = tool(vsrv, "write_verdict", {"proposal": name, "verdict": "VALIDATED",
+            out = verdict(vsrv, {"proposal": name, "verdict": "VALIDATED",
                                                "body": "ok", "severity": "low", **valid})[1]  # fmt: skip
         finally:
             vsrv.close()
@@ -2233,7 +2366,7 @@ def test_findings_group_readable_covers_verdicts(tmp_path, judge, on, mode):
                           findings_group_readable=on))  # fmt: skip
     try:
         args = {"proposal": "p1.md", "verdict": "VALIDATED", "body": "1) reason"}
-        path = tool(srv, "write_verdict", args)[1]["path"]
+        path = verdict(srv, args)[1]["path"]
     finally:
         srv.close()
         os.umask(old)
