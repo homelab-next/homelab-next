@@ -1,6 +1,6 @@
 ---
-summary: "The scoped vault server: line, section and search reads, newest-first lists, verdicts, waiting proposals, loopback, group-readable findings, state writes."
-summary_of: outline:sha256:aaef7c0b3549c8dd
+summary: "The scoped vault server: line, section and search reads, newest-first lists, verdicts, waiting and only-filed proposals, loopback, findings, state writes."
+summary_of: outline:sha256:9d55a2425ec2ad2a
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The scoped vault server: lines, sections, search and state files
@@ -51,7 +51,36 @@ and files after them, each group in the chosen order. `limit` is 1 to `list_max`
 may see under that prefix, outbox and snapshot together), `offset`, `next_offset` (the offset for
 the next page, `null` when done) and `truncated` (more entries follow). To reach the oldest,
 page on `next_offset`; the newest are on the first page. Scope is the same as before: a prefix
-outside the caller's readable prefixes is refused, and pending outbox notes are listed.
+outside the caller's readable prefixes is refused, and pending outbox notes are listed (for
+`proposed/` apart from the entries, below).
+
+### `proposed/`: what waits, and what was only filed
+
+The outbox keeps its copy of a proposal after the note left the vault's `proposed/`. So for
+`proposed/` the `entries` and their `total` are the snapshot's alone: what waits for a person. A
+lane that may write there also gets:
+
+* `outbox_only`: a mark for each proposal that is in the outbox and not in the snapshot's
+  `proposed/` (`{"<file name>": "<mark>"}`, the same on every page: at most `limit`, those that
+  may still arrive before the `not-waiting` ones, each group cut in the chosen `order`;
+  `outbox_only_total` counts them all). A decided one is not among them: it lies in
+  `human/`. `read_vault_file` reads each of them, and `fields` covers them too.
+* `snapshot_time`: the time of the snapshot (UTC), or `null` when it is not known.
+
+| Mark | What the server sees |
+|---|---|
+| `on-its-way` | no sync has run since the note was written, or only one that may have begun before it |
+| `not-waiting` | a sync has run since, and the note is not in `proposed/`: it was settled, withdrawn, answered or refused by the sync. Which of them, the server cannot see |
+| `unknown` | the server cannot tell: the time of the last sync is not known, or the snapshot has no `proposed/` folder |
+
+**What the sync must do.** Set the modification time of the folder `snapshot/` at the end of each run,
+also when it had nothing to send, and **only of a run that emptied the outbox too**. The server
+compares the time a note was written with it. It allows 15 minutes for one run and for two clocks
+that differ: so long a note is `on-its-way`, and so soon a run has to end. The server cannot check
+that the time is kept this way: if it is renewed while the outbox is not emptied, a proposal that
+still waits reads `not-waiting`. A time that is not set, that lies more than those 15 minutes ahead
+of the clock, or that is older by more than that than a note the vault already holds is not the last
+sync's: every mark is `unknown` then.
 
 ## Verdicts: `write_verdict(proposal, verdict, body, severity?, duplicate_of?, superseded_by?, new_items?, modifies_access?, deletes_existing?, affects_other_systems?)`
 
@@ -132,10 +161,14 @@ lanes:
   real: {writable: [], proposals: true}
 ```
 
-* **Which notes.** The plain `.md` files directly in `proposed/` of `outbox/` and `snapshot/`
-  (a link, a sub-folder or another extension is skipped), newest first, at most 50; `total` counts
+* **Which notes.** The plain `.md` files directly in `proposed/` of `snapshot/`, and those of
+  `outbox/` that may still arrive there: `mark` is `on-its-way` or `unknown` for these
+  ([marks](#proposed-what-waits-and-what-was-only-filed)) and `""` for the others. (A link, a
+  sub-folder or another extension is skipped.) Newest first, at most 50; `total` counts
   all of them and `truncated` says more exist. Only the 200 newest names are read, and only the
   first 4096 bytes of each (its front matter), so a large note costs the same as a small one.
+* **Filed and not waiting.** A note marked `not-waiting` is left out; `not_waiting` says how many
+  there are, `snapshot_time` when the last sync was.
 * **Decided notes are not waiting.** The outbox keeps a proposal after a person decided it. A name
   that is only in `outbox/proposed/` and also lies in `snapshot/human/approved/`, `completed/` or
   `denied/` is left out, here and in `list_vault_files("proposed/")`. A new proposal never takes such

@@ -271,8 +271,9 @@ agents from each other, not an account from itself.
   tools: [mcp-vault](mcp-vault.md).
 * `list_vault_files(prefix, order?, offset?, limit?)`: `prefix` is a directory ending `/`; the
   names directly under it (`dir/` first, then files), the union of both trees, newest first by
-  default, paged (at most `list_max`, default 200, per call), with `total` and `next_offset`;
-  details in [mcp-vault](mcp-vault.md).
+  default, paged (at most `list_max`, default 200, per call), with `total` and `next_offset`; for
+  `proposed/` the snapshot's alone, with marks in `outbox_only` for proposals that are only in the
+  outbox; details in [mcp-vault](mcp-vault.md).
 * `write_finding(title, status, body, severity?, escalate?, items?, items_key?)`: creates
   `<findings_prefix><YYYY-MM-DD-HHMM>-<agent>.md` (UTC) with frontmatter `type`, `agent`, `date`,
   `time`, `status`, `severity`, `escalate`, `title`. Title at most 200 characters, body at most 64000
