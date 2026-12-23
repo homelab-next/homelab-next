@@ -73,7 +73,8 @@ jobs:
           python -m zipfile -e dist/*.whl "$out/wheel"
           tar -xzf dist/*.tar.gz -C "$out/sdist"
           rm "$out"/wheel/*.dist-info/RECORD  # file hashes by construction
-          python tools/leak_scan.py "$out"
+          # the hub's app icons are the only binaries in the artefacts: each named, none globbed
+          python tools/leak_scan.py --allow-skip '*/homelabnext/status/static/apple-touch-icon.png' --allow-skip '*/homelabnext/status/static/icon-192.png' --allow-skip '*/homelabnext/status/static/icon-512.png' --allow-skip '*/homelabnext/status/static/icon-maskable-512.png' "$out"
       - name: CycloneDX SBOM of the wheel installed with its core extra
         run: |
           set -euo pipefail

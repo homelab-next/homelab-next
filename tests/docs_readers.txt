@@ -76,6 +76,7 @@ tests/sop/test_capability_pages.py
 tests/sop/test_docs_facts.py
 tests/sop/test_docs_index.py
 tests/sop/test_systems_pages.py
+tests/status/test_hub_app.py
 tests/swap/scenario.py
 tools/tests/test_adr_log.py
 tools/tests/test_brand_assets.py

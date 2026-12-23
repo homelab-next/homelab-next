@@ -537,10 +537,10 @@ spdx:
 # to also check run-time terms that must never be published (the file itself is never committed;
 # see CONTRIBUTING.md "The leak scan").
 leak-scan:
-	$(PY) tools/leak_scan.py --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
+	$(PY) tools/leak_scan.py --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip homelabnext/status/static/apple-touch-icon.png --allow-skip homelabnext/status/static/icon-192.png --allow-skip homelabnext/status/static/icon-512.png --allow-skip homelabnext/status/static/icon-maskable-512.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
 
 secret-scan:
-	$(PY) tools/leak_scan.py --groups secret --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
+	$(PY) tools/leak_scan.py --groups secret --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip homelabnext/status/static/apple-touch-icon.png --allow-skip homelabnext/status/static/icon-192.png --allow-skip homelabnext/status/static/icon-512.png --allow-skip homelabnext/status/static/icon-maskable-512.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
 
 # the reverse guard of the public/private split (ADR-0021): nothing of a private overlay (its
 # marker, its layout paths, a .sops.yaml, SOPS ciphertext, a decryption key) is committed here.

@@ -112,6 +112,7 @@ homelabnext = [
   "status/*.yml",
   "status/maps/static/*.js",
   "status/maps/static/*.css",
+  "status/static/*.png",
 ]
 
 [tool.ruff]

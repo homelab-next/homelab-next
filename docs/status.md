@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only status hub: sources, views, status.json, events, agent activity, the collector, the mTLS edge hop, Approvals and the register pages.'
-summary_of: outline:sha256:d00c769c69695c6f
+summary_of: outline:sha256:89d9b107237a2d85
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -494,6 +494,17 @@ view. They get the full document, since only the
 `--roster` need `--private-out DIR` (neither inside `--out` nor holding it), and that directory
 is for the front door only. Each one becomes public again only with a release transform of its
 own.
+
+### Installed as an app
+
+The signed-in pages link a web app manifest (`/manifest.webmanifest`) and icons under `/static/`
+(`homelabnext.status.webapp`), so a phone or tablet can put the hub on its home screen and open it
+full screen. The routes are withheld like the maps' script (`403` without the front door), and the
+manifest link carries `crossorigin="use-credentials"` so the browser sends the sign-in cookie. Those
+pages' Content-Security-Policy adds `manifest-src 'self'`. There is no service worker: with the hub
+out of reach the app shows the browser's own error. The public page and written files link none of
+it. Installing on Android makes the browser build a small package through its vendor, so assume the
+app's name, icon and address leave the device; no hub data does.
 
 ## 5. Events and the graph
 

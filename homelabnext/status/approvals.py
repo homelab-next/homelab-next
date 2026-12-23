@@ -1574,6 +1574,7 @@ class ApprovalsSite:
             nav=nav_html(doc, live=True, private=private),
             head=head,
             tail=f"<script>{_JS}</script>",
+            app=private,  # an approver outside the viewer groups cannot fetch what the tags link
         )
         return code, HTML, html.encode("utf-8"), dict(_PAGE_HEADERS)
 

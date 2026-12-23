@@ -60,7 +60,7 @@ from homelabnext import paths, tlp
 from homelabnext._yaml import UniqueKeyLoader
 from homelabnext.registry.model import Registry
 
-from . import release
+from . import release, webapp
 from .model import SEVERITY, STATES, SourceSpec, worst
 
 STATUS_SCHEMA = "homelabnext.status/1"
@@ -141,12 +141,15 @@ HUD_SECTIONS = (
 #: the HUD's own pages (the worded lists behind the home page): withheld, ``red``.  The home page
 #: itself is ``/``, served by the viewer's grant (:mod:`homelabnext.status.hud`)
 HUD_ROUTES = ("/hud",)
-#: the routes of the withheld pages, and the maps' shared script: a route that is one of them
-#: or below one (``/orchestration/job``) is served only through the trusted front door
+#: the routes of the withheld pages, the maps' shared script and the web app's files: a route
+#: that is one of them or below one (``/orchestration/job``) is served only through the trusted
+#: front door
 WITHHELD_ROUTES = (
     *sorted(PAGE_PANELS[p] for p in WITHHELD_PANELS),
     *HUD_ROUTES,
     "/static/maps.js",
+    # the web app's manifest and icons (homelabnext.status.webapp)
+    *webapp.ROUTES,
     # the maps an agent reads as data (homelabnext.status.maps.pages.JSON_ROUTES)
     "/topology.json",
     "/dataflow.json",

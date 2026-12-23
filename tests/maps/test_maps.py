@@ -667,7 +667,8 @@ def test_serve_routes_the_maps():
         # the interactive dataflow: its own CSP (scripts from the hub only), the shared script
         headers, html = _get(host, port, "/dataflow")
         csp = headers["Content-Security-Policy"]
-        assert csp == assets.live_csp() and "script-src 'self';" in csp
+        # a signed-in page links the web app's manifest, and its policy says so (test_hub_app)
+        assert csp == assets.live_csp() + "; manifest-src 'self'" and "script-src 'self';" in csp
         assert "unsafe-inline" not in csp and "unsafe-eval" not in csp
         assert assets.sha256_source(assets.css()) in csp
         assert '<script src="/static/maps.js"></script>' in html and "cannot build" not in html

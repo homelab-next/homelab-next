@@ -27,6 +27,7 @@ WHEEL_ALLOW = re.compile(
     r"^(?:homelabnext/(?!.*/\.)[\w/.-]+\.(?:py|tmpl|yml)"
     r"|homelabnext/agent/terms\.md"  # the terms every agent session pack carries
     r"|homelabnext/status/maps/static/maps\.(?:js|css)"  # the interactive maps' script and style
+    r"|homelabnext/status/static/[\w-]+\.png"  # the installed web app's icons
     # the ATT&CK technique to tactic table the risk scorer reads (tools/build_attack_tactics.py)
     r"|homelabnext/risk/attack_tactics\.json"
     # the credential shapes the prompt masker reads (PRJ-083, homelabnext/credential_patterns.json)
@@ -173,7 +174,15 @@ def test_unpacked_artefacts_are_leak_clean(artefacts, tmp_path):
             rest.append(str(f))
     assert len(rest) < sum(1 for _ in (tmp_path / "wheel").rglob("*"))  # some were the sdist's
     hits += leak_scan.scan_paths(rest, skipped=skipped)
-    assert hits == [] and skipped == []
+    # the only files the scan cannot read: the hub's app icons, each the tracked file byte for byte
+    # (tests/status/test_hub_app.py holds them to pixels only: no text chunk to hide a name in)
+    icons = {_same_file_key(f) for f in (ROOT / "homelabnext" / "status" / "static").glob("*.png")}
+    unread = [
+        s
+        for s in skipped
+        if not (s.reason == "binary (NUL byte)" and _same_file_key(Path(s.path)) in icons)
+    ]
+    assert len(icons) == 4 and hits == [] and unread == []
 
 
 def test_wheel_from_the_sdist_needs_no_git_and_matches(artefacts, tmp_path):
