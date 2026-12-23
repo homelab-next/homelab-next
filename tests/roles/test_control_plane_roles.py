@@ -616,6 +616,15 @@ def test_broker_unit_gets_a_network_only_when_asked(tmp_path):
     assert unit["RestrictAddressFamilies"] == ["AF_UNIX AF_INET AF_INET6"]
 
 
+@pytest.mark.parametrize("off", [False, "false", "False", "no"])
+def test_broker_network_off_as_text_is_off(tmp_path, off):
+    """`-e broker_network=false` arrives as text, and a text is true to a bare Jinja test."""
+    files = _render(tmp_path, "broker", {**BROKER, "broker_network": off, "broker_relay": False})
+    unit = _directives(files["hnx-broker.service"])
+    assert unit["PrivateNetwork"] == ["yes"]
+    assert unit["RestrictAddressFamilies"] == ["AF_UNIX"]
+
+
 def test_status_hub_renders_agents_and_views_its_schemas_accept(tmp_path):
 
     files = _render(tmp_path, "status_hub", HUB)
