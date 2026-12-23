@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: 'The agent watch: settings, folders and daily timer.'
+    options: &id001
+      agent_watch_logical_id:
+        type: str
+        description: The instance's id (the module's selection instance).
+        required: true
+      agent_watch_exclude_accounts:
+        type: list
+        description: The accounts of people the job never writes about, not even as a count (an empty list when there is nobody).
+        required: true
+        elements: str
+      agent_watch_expected:
+        type: list
+        description: 'Refusals made on purpose: {name, caller, action, why}. Counted by name, never a finding.'
+        default: []
+        elements: dict
+      agent_watch_lookback_days:
+        type: int
+        description: How many days back a day that was not judged yet is judged.
+        default: 30
+      agent_watch_user:
+        type: str
+        description: The broker's system user, the only one that may read its audit records.
+        default: hnx-broker
+      agent_watch_group:
+        type: str
+        description: The broker's system group.
+        default: hnx-broker
+      agent_watch_broker_state_root:
+        type: path
+        description: The broker's state root (role broker, broker_state_root).
+        default: /var/lib/hnx-broker
+      agent_watch_manifest:
+        type: path
+        description: The broker's installed manifest, which holds the grants.
+        default: /etc/hnx-broker/manifest.yml
+      agent_watch_hidden_paths:
+        type: list
+        description: What else of the broker the job must not see (its sockets, the agents' data, the relay, the backups).
+        default:
+        - /run/hnx-broker
+        - /run/hnx-broker-handlers
+        - /srv/agents
+        - /etc/hnx-broker-relay
+        - /var/lib/hnx-broker-relay
+        - /var/backups/hnx-broker
+        elements: path
+      agent_watch_findings_dir:
+        type: path
+        description: The folder of findings.json, the JSON lines the SIEM agent reads.
+        default: /var/log/hnx-agent-watch
+      agent_watch_hnx_bin:
+        type: str
+        description: The hnx command of the runtime release (role hnx_runtime).
+        default: /opt/hnx/bin/hnx
+      agent_watch_oncalendar:
+        type: str
+        description: The timer's calendar (ending in UTC).
+        default: '*-*-* 00:20:00 UTC'
+      agent_watch_unit_dir:
+        type: path
+        description: Where the units are written.
+        default: /etc/systemd/system
+      agent_watch_systemctl_cli:
+        type: str
+        description: systemctl.
+        default: systemctl
+      agent_watch_last_run_dir:
+        type: path
+        description: The shared last-run record directory.
+        default: /var/lib/homelabnext/last-run
+      agent_watch_last_run_group:
+        type: str
+        description: The group that reads the last-run records.
+        default: root
+      agent_watch_last_run_writer:
+        type: path
+        description: The shared last-run writer.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
+      agent_watch_as_service_user:
+        type: list
+        description: The command prefix that runs the check as the broker's user.
+        default:
+        - runuser
+        - -u
+        - hnx-broker
+        - --
+        elements: str
+      agent_watch_restore_source:
+        type: str
+        description: 'Unused: nothing is restored.'
+        default: ''
+  health:
+    short_description: Fail unless the timer is armed and the broker's user can read the grants and the records.
+    options: *id001
+  readiness:
+    short_description: Fail unless the broker and a runtime release with the command are on the host.
+    options: *id001
+  backup:
+    short_description: Say what a backup of this role holds.
+    options: *id001
+  restore:
+    short_description: Refuse, because there is nothing to restore from.
+    options: *id001
+  upgrade:
+    short_description: Prove the installed release answers the command.
+    options: *id001
+  export:
+    short_description: Say what an export of this role holds.
+    options: *id001

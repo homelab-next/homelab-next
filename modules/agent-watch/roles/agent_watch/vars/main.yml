@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# the owner of what only root may write (a role test runs unprivileged and sets its own)
+agent_watch_root_owner: root
+agent_watch_unit: hnx-agent-watch
+agent_watch_root: /var/lib/hnx-modules/agent-watch
+agent_watch_config_dir: /etc/hnx-modules/agent-watch
+agent_watch_config_file: "{{ agent_watch_config_dir }}/watch.yml"
+# the only part of the broker's state the job sees (the unit hides the rest)
+agent_watch_audit_dir: "{{ agent_watch_broker_state_root }}/state/audit"
+agent_watch_findings_file: "{{ agent_watch_findings_dir }}/findings.json"
+agent_watch_name_pattern: '^[a-z_][a-z0-9_-]{0,31}\Z'
+agent_watch_path_pattern: '^(/(?!\.{1,2}(/|\Z))[A-Za-z0-9._-]+){2,}\Z'
+agent_watch_settings:
+  audit: "{{ agent_watch_audit_dir }}"
+  grants: "{{ agent_watch_manifest }}"
+  state_dir: "{{ agent_watch_root }}"
+  findings_file: "{{ agent_watch_findings_file }}"
+  exclude_accounts: "{{ agent_watch_exclude_accounts }}"
+  lookback_days: "{{ agent_watch_lookback_days | int }}"
+  expected: "{{ agent_watch_expected }}"

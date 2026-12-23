@@ -30,6 +30,7 @@ tests/mcp/test_mcp_levels.py
 tests/mcp/test_mcp_server.py
 tests/mcp/test_repo_mcp.py
 tests/models/test_model_store.py
+tests/modules/test_agent_watch_module.py
 tests/modules/test_audit_trail_module.py
 tests/modules/test_cape_module.py
 tests/modules/test_dataflow_module.py
