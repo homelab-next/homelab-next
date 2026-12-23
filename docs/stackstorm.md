@@ -1,6 +1,6 @@
 ---
 summary: 'StackStorm decides when workflow packs run: ownership, pack mapping, lookup tables, automations, approved requests, CTI schedules and watches, shadow, secrets.'
-summary_of: outline:sha256:ead530c833e0a82a
+summary_of: outline:sha256:f0313fd897f6f9f4
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # StackStorm: when workflow packs run
@@ -172,6 +172,7 @@ binding are the broker's ([ADR-0017](adr/0017-broker-service.md)). StackStorm in
 | A04 | `proposal-validate-vault` | `homelabnext.decision.requested` from the broker with action `vault.gate`: the vault bridge filed a proposal for approval (A01 covers only the records-inbox lane, which the vault bridge does not use) | `agent.job.submit` of one `proposal-validator` job at priority 40, the event id as idempotency key, **no task** (the event names the broker request, not the proposal's file); one job per ten minutes | the interim per-proposal dispatcher timer on the agents guest |
 | A02 | `agent-job-retry` | `homelabnext.agent.job.failed` from `svc:orchestrator` or, for the overlap, `svc:llm-orchestrator`, with `reason` (the failure class) in capacity, stall, timeout, backend-down, `resubmits` = 0, and neither `auto_retry_scheduled` (the scheduler retried it itself) nor `retried_by_run_id` | `agent.job.submit` again, at priority 90, with `retry_of_run_id`, `reason` and the failed run's id as idempotency key, and no payload: the controller replays the parent's | ad-hoc reruns of failed jobs |
 | A03 | `approved-run` (built in) | `homelabnext.decision.returned` from the broker: a person approved a request | `run` of that request, only one a live step here submitted ([below](#running-an-approved-request-a03)) | running held requests by hand as the StackStorm user |
+| N05 | `decision-waits-notify` | `homelabnext.decision.requested` from the broker, for an action a person is asked about (`vault.gate`, `agent.job.submit`, `dns.block-domains`, `host.isolate`) | `notify.page` (rota `lab-watch`) with fixed words that a decision waits, nothing of the request; one page per half hour for all agents together | keeping the Approvals page open to see whether anything waits |
 | N02 | `agent-accepted-page` | `homelabnext.agent.job.accepted` from the controller (`svc:orchestrator`, `svc:llm-orchestrator` or `svc:agent-jobs`) with `verdict` = `page`, real lane only (`shadow` false) | `notify.page` (rota `lab-watch`) naming the agent and the run | the verdict-notify timer, once its pages match |
 | N04 | `agent-rejected-escalate` | `homelabnext.agent.job.rejected` from the same sources, real lane only (`shadow` false) and `mode` = `enforce` | `notify.page` naming the agent, the run and the failed check ids (`checks_failed`) | a person reading a shadow contract's results |
 | X01 | `approved-dispatch` | `homelabnext.decision.returned` from `svc:broker` with `verdict: accept`, any `tier_used` the broker emits (`human`, or `agent` for the policy approver) | `agent.job.submit` of one `executor-dispatch` job, **no task** (the dispatcher lists `human/approved/` itself), the event id as idempotency key; the site's rule coalesces on the source for 300 s | waiting for the next sweep |
@@ -366,6 +367,35 @@ contract for `actor-analyst` (a run without one publishes no accepted event), an
 `st2-agent-job-accepted`, the same one as N02's.
 
 It ships in shadow (`mode: shadow`, rule D04 in `workflows/stackstorm.yml`).
+
+## A decision that waits (N05)
+
+N05 (`decision-waits-notify`) pages when the broker holds a request for a person. The broker emits
+`homelabnext.decision.requested` for every request it holds, so it needs no notifier and no network:
+the page is one `notify.page` call by the workflow runner, and its handler runs with its own token.
+
+**The words are fixed**: "Something is waiting for your decision on the Approvals page". No title,
+file name, parameter, actor or action of the request is in the page, since a page is read on a lock
+screen and an agent chooses much of a request. There is no link either: the event's `link` is only
+what its producer wrote, and `notify.page` has no field for a click target.
+
+**What does not page**: an approval drill (`approval.test`), another producer, and any action that is
+not in the pack's list. A site that holds another action for a person adds it to the list, or is not
+told of it. The event says that a request was filed, not that it still waits, so a request withdrawn
+a second later, or filed again in place of an older one, pages like any other.
+
+**Coalescing loses the last request.** The rule keys on the source with a 1800 s window, so a burst
+of thirty requests is one page. The window is a leading edge: a request filed inside it is never
+paged, also not when the first one is decided meanwhile and the later one is what still waits. The
+owner then has the earlier page and finds the later request on the Approvals page. Nothing looks
+again: the runner cannot list what waits, and an unused approval emits no new event.
+
+**A page cannot lead to a page.** The step *calls* `notify.page`; only a submitted request is held, a
+call that would need approval is refused and emits nothing. A site's rate or lockdown limit on
+`notify.page` can therefore lose a page: the run then fails, and nothing sends it again.
+
+**What a site declares**: the durable `st2-decision-requested` (A04's subject), `notify.page` for the
+runner's identity, and `on_decision_waits_notify` among the enabled rules. It ships in shadow.
 
 ## Running an approved request (A03)
 

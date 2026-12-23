@@ -25,6 +25,8 @@ pins:
   # the acceptance reactions (docs/stackstorm.md "Acceptance packs"): N02 pages on an accepted run whose verdict is page, N04 on a rejected run; bound by the site
   - {pack: agent-accepted-page, digest: "sha256:fe3301b4886f176938d11650e1276ca4d970713bd6d4a2d9e543a923073655b3"}
   - {pack: agent-rejected-escalate, digest: "sha256:2f08c7e6ca0b7b2556a7e4499bc156f548ac65c46986da2241177f83b7e32147"}
+  # a decision that waits (docs/stackstorm.md "A decision that waits"): N05 pages fixed words when the broker holds a request; bound by the site
+  - {pack: decision-waits-notify, digest: "sha256:cbf1cecdec35ff985a8b742fc8ae47864f24bf65949b4ea3dbba444559222e42"}
   # the executor's wake-ups (docs/stackstorm.md "The executor packs"): X01 on an accepted decision, X02 every 30 minutes, X03 daily; bound by the site
   - {pack: approved-dispatch, digest: "sha256:447a0cc36f33f8f2283be235b469b6ebbfb7e3a08a73d9492572c80c822346bf"}
   - {pack: approved-sweep, digest: "sha256:8614f17ba5187f2f2a5f06ac0caa1d6c2d423031d5e5732a58cdaf1c39c3cb0b"}

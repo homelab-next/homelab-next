@@ -38,7 +38,7 @@ from homelabnext.workflows import (
     triggered,
 )
 from homelabnext.workflows.st2 import evidence_tracked, render, render_repo
-from homelabnext.workflows.st2_runtime import encode
+from homelabnext.workflows.st2_runtime import admit_event, encode
 from homelabnext.workflows.tables import TableError, read_table
 
 BINDING = ROOT / "workflows" / "stackstorm.yml"
@@ -392,7 +392,7 @@ def test_the_shipped_binding_passes_and_starts_in_shadow():
     assert res.problems == []
     assert {r["mode"] for r in binding()["rules"]} == {"shadow"}
     pins = [json.loads(t) for p, t in res.files.items() if "/pinned/" in p]
-    assert len(pins) == 10 and {p["mode"] for p in pins} == {"shadow"}
+    assert len(pins) == 11 and {p["mode"] for p in pins} == {"shadow"}
     assert binding()["approved_run"]["mode"] == "shadow"
     for rule in rules_of().values():
         assert "mode" not in rule["action"]["parameters"]  # never a parameter
@@ -459,6 +459,58 @@ def test_d04_starts_one_taskless_detection_job_after_an_accepted_analyst_run():
     n02 = all_packs()["agent-accepted-page"]["trigger"]["where"]
     source = [c for c in where if c["ref"] == "$event.source"]
     assert source == [c for c in n02 if c["ref"] == "$event.source"] and source
+
+
+def _waits(i: int, action: str = "vault.gate", actor: str = "profile:vault") -> dict:
+    ev = copy.deepcopy(pack("decision-waits-notify")["fixtures"][0]["event"])
+    ev["id"], ev["subject"] = f"evt-held-{i}", f"req-{i}"
+    ev["data"] |= {"decision_id": f"req-{i}", "action": action, "actor": actor}
+    return ev
+
+
+def test_n05_pages_fixed_words_once_per_half_hour_for_all_agents():
+    n05 = pack("decision-waits-notify")
+    (step,) = n05["steps"]
+    # nothing of the event reaches the page: every param is a literal
+    assert step["action"] == "notify.page" and "$" not in json.dumps(step["params"])
+    (rule,) = [r for r in binding()["rules"] if r["pack"] == "decision-waits-notify"]
+    assert rule["id"] == "N05" and rule["mode"] == "shadow"
+    assert rule["coalesce"] == {"key": "$event.source", "window_s": 1800}
+    kv = KV()
+
+    def admit(ev):
+        return admit_event(
+            pack=n05["pack"], trigger=n05["trigger"], event=ev, coalesce=rule["coalesce"], kv=kv
+        )["reason"]
+
+    # neither a drill nor a page of its own opens the window that would hide a real request
+    assert admit(_waits(100, "approval.test")) == "not-triggered"
+    assert admit(_waits(101, "notify.page")) == "not-triggered"
+    agents = ["profile:vault", "profile:workflow-agents", "profile:triage"]
+    burst = [admit(_waits(i, actor=agents[i % 3])) for i in range(30)]
+    assert burst == ["admitted"] + ["coalesced"] * 29
+    kv.now += 1799
+    assert admit(_waits(30)) == "coalesced"  # and no later look at it: the leading edge only
+    kv.now += 1
+    assert admit(_waits(31)) == "admitted"
+
+
+def test_n05_cannot_page_about_its_own_page(tmp_path):
+    bus = FakeEventBus()
+    m = manifest()
+    (entry,) = [a for a in m["actions"] if a["action"] == "notify.page"]
+    entry["requires_approval"] = True  # the worst case: a page that itself waits for a person
+    docs = [load_doc(ROOT / "workflows" / d) for d in m["handler_docs"]]
+    broker = BrokerService(
+        tmp_path / "state", m, bus=bus, handler_docs=docs, base_dir=ROOT / "workflows"
+    )
+    params = pack("decision-waits-notify")["steps"][0]["params"]
+    with pytest.raises(Denied) as refused:  # the step calls: a call is refused, nothing is held
+        broker.call("profile:workflow-agents", "notify.page", params)
+    assert refused.value.reason == "approval-required"
+    assert broker.pending() == [] and bus._log == []
+    broker.submit("profile:workflow-agents", "notify.page", params)
+    assert len(bus._log) == 1  # the control: a held request is what emits the event
 
 
 def _promo(live_from, **more):
@@ -795,7 +847,7 @@ def test_a02_coalesces_a_burst_of_failures_of_one_agent():
         pack=a02["pack"], trigger=a02["trigger"], event=_failure(10), coalesce=co, kv=kv
     )
     assert again["reason"] == "admitted"  # a new window
-    capped = st2_runtime.admit_event(
+    capped = admit_event(
         pack=a02["pack"],
         trigger=a02["trigger"],
         event=_failure(11, resubmits=1),
@@ -1140,7 +1192,7 @@ def test_the_rendered_shims_delegate_to_the_runtime(monkeypatch, tmp_path):
         step.run(pack=a02["pack"], step="resubmit", event=first["event"], mode="live")
 
 
-# ---------------------------------------------------------------- what crosses StackStorm
+# ---------------------------------------------------------------- what crosses the engine
 def _hostile_proposal() -> dict:
     ev = copy.deepcopy(pack("proposal-validate")["fixtures"][0]["event"])
     ev["data"]["summary"] = HOSTILE  # the one free-text field (the note path is a pattern)
@@ -1279,6 +1331,7 @@ def test_every_called_action_has_its_handler_pinned_in_the_tree(tmp_path):
             "agent-rejected-escalate",
             "alert-diagnose",
             "crash-loop-triage",
+            "decision-waits-notify",
             "proposal-validate",
             "proposal-validate-vault",
             "security-alert-diagnose",
@@ -1478,7 +1531,7 @@ def test_a_forged_accept_runs_nothing_and_is_refused_with_a_reason(tmp_path, cap
     assert getattr(client, "runs", 0) == 0
     assert svc.state.state_of(pending) == "pending" and svc.state.state_of(other) == "pending"
     assert "not running" in caplog.text and "not-approved" in caplog.text
-    # StackStorm's identity is not the owner: the broker answers not-owner, nothing runs
+    # the runner's identity is not the owner: the broker answers not-owner, nothing runs
     svc.approve(pending, "sso:operator-one")
     stranger = ServiceAsClient(svc, "profile:reader")
     rec = _run(pdir, kv, _returned(pending), stranger)

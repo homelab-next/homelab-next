@@ -1,0 +1,131 @@
+{
+  "coalesce": {
+    "key": "$event.source",
+    "window_s": 1800
+  },
+  "digest": "sha256:cbf1cecdec35ff985a8b742fc8ae47864f24bf65949b4ea3dbba444559222e42",
+  "mode": "shadow",
+  "pack": {
+    "actor": "profile:workflow-agents",
+    "broker_manifest": "workflows/broker.manifest.json",
+    "description": "Page that a decision waits when the broker holds a request for a person.",
+    "fixtures": [
+      {
+        "event": {
+          "data": {
+            "action": "vault.gate",
+            "actor": "profile:vault",
+            "decision_id": "req-0001",
+            "link": "https://status.example/approvals?request=req-0001",
+            "request_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+            "spec": "broker-approval",
+            "subject": "requests/req-0001.json"
+          },
+          "id": "evt-waits-0001",
+          "source": "svc:broker",
+          "specversion": "1.0",
+          "subject": "req-0001",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.decision.requested"
+        },
+        "expect": {
+          "calls": [
+            {
+              "action": "notify.page",
+              "params": {
+                "alert_id": "decision-waits",
+                "rota": "lab-watch",
+                "title": "Something is waiting for your decision on the Approvals page"
+              },
+              "result": "executed",
+              "target": "svc:notify"
+            }
+          ]
+        },
+        "name": "held-vault-proposal-pages-fixed-words"
+      },
+      {
+        "event": {
+          "data": {
+            "action": "approval.test",
+            "actor": "profile:triage",
+            "decision_id": "req-0002",
+            "request_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+            "spec": "broker-approval",
+            "subject": "requests/req-0002.json"
+          },
+          "id": "evt-waits-0002",
+          "source": "svc:broker",
+          "specversion": "1.0",
+          "subject": "req-0002",
+          "time": "2026-01-01T00:05:00Z",
+          "type": "homelabnext.decision.requested"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "approval-drill-is-quiet"
+      },
+      {
+        "event": {
+          "data": {
+            "action": "vault.gate",
+            "actor": "profile:vault",
+            "decision_id": "req-0003",
+            "request_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+            "spec": "broker-approval",
+            "subject": "requests/req-0003.json"
+          },
+          "id": "evt-waits-0003",
+          "source": "svc:status-hub",
+          "specversion": "1.0",
+          "subject": "req-0003",
+          "time": "2026-01-01T00:10:00Z",
+          "type": "homelabnext.decision.requested"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "another-producer-ignored"
+      }
+    ],
+    "pack": "decision-waits-notify",
+    "steps": [
+      {
+        "action": "notify.page",
+        "id": "page",
+        "kind": "action",
+        "params": {
+          "alert_id": "decision-waits",
+          "rota": "lab-watch",
+          "title": "Something is waiting for your decision on the Approvals page"
+        },
+        "target": "svc:notify"
+      }
+    ],
+    "trigger": {
+      "event": "homelabnext.decision.requested",
+      "where": [
+        {
+          "equals": "svc:broker",
+          "ref": "$event.source"
+        },
+        {
+          "in": [
+            "vault.gate",
+            "agent.job.submit",
+            "dns.block-domains",
+            "host.isolate"
+          ],
+          "ref": "$event.data.action"
+        }
+      ]
+    },
+    "version": 1
+  },
+  "risky": {
+    "page": false
+  }
+}
