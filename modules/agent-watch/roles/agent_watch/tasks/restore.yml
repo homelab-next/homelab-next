@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Refuse a restore the role has nothing to restore from
+  ansible.builtin.fail:
+    msg: "agent watch: nothing to restore; run the role (main), the next run judges the days again"
+  tags: [restore]

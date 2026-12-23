@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Say what a backup of this role holds
+  ansible.builtin.debug:
+    msg: "agent watch: nothing to back up (the day documents are derived from the broker's audit records, which the broker role backs up)"
+  tags: [backup]

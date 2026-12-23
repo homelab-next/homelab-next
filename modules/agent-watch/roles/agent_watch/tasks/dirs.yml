@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# Shared by every module on the host: the broker's user must be able to pass through it.
+- name: The modules' settings and state parents can be passed through
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: ["{{ agent_watch_config_dir | dirname }}", "{{ agent_watch_root | dirname }}"]
+
+- name: The directories (the job may write to two of them)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ agent_watch_group }}"
+    mode: "0750"
+  loop:
+    - {path: "{{ agent_watch_config_dir }}", owner: "{{ agent_watch_root_owner }}"}
+    - {path: "{{ agent_watch_root }}", owner: "{{ agent_watch_root_owner }}"}
+    - {path: "{{ agent_watch_root }}/days", owner: "{{ agent_watch_user }}"}
+    - {path: "{{ agent_watch_findings_dir }}", owner: "{{ agent_watch_user }}"}
+  loop_control:
+    label: "{{ item.path }}"
+
+# A SIEM agent may start at the END of a file it meets for the first time. So the file is here, empty,
+# before the first run: the agent can follow it before anything is written.
+- name: The findings file exists (its content is never touched)
+  ansible.builtin.file:
+    path: "{{ agent_watch_findings_file }}"
+    state: touch
+    owner: "{{ agent_watch_user }}"
+    group: "{{ agent_watch_group }}"
+    mode: "0640"
+    modification_time: preserve
+    access_time: preserve

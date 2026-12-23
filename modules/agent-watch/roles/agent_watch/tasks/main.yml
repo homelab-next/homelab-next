@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Create the directories
+  ansible.builtin.include_tasks: dirs.yml
+
+- name: Write the settings
+  ansible.builtin.include_tasks: config.yml
+
+- name: The daily service and timer
+  ansible.builtin.include_tasks: units.yml

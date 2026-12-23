@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fail unless the job can run here, before anything is written.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The broker's audit folder, its manifest and the runtime release's hnx command
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: ["{{ agent_watch_audit_dir }}", "{{ agent_watch_manifest }}", "{{ agent_watch_hnx_bin }}"]
+      register: agent_watch_needed
+    - name: They are here
+      ansible.builtin.assert:
+        that: item.stat.exists
+        fail_msg: >-
+          agent-watch: {{ item.item }} is missing. The job runs on the broker's own guest: apply the
+          hnx_runtime and broker roles there first
+      loop: "{{ agent_watch_needed.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+    - name: The audit records belong to the user the job runs as
+      ansible.builtin.assert:
+        that: agent_watch_needed.results[0].stat.pw_name == agent_watch_user
+        fail_msg: >-
+          agent-watch: {{ agent_watch_audit_dir }} belongs to {{ agent_watch_needed.results[0].stat.pw_name }},
+          not to agent_watch_user ({{ agent_watch_user }}); name the broker's user, and open nothing
+    - name: The runtime has the command
+      ansible.builtin.include_tasks: upgrade.yml
+  tags: [readiness]

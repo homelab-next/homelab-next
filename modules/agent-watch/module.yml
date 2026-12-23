@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# The agent watch (docs/agent-watch.md; README.md beside this file): once a day it reads the broker's
+# audit records and its manifest and writes one finding for each caller, action and day that was
+# refused outside its grant. It is code in the runtime release (`hnx agent-watch`); this module places
+# the settings and one timer on the broker's guest. It has no network, asks the broker for nothing,
+# pages nobody and changes no grant. Off until a site selects it.
+manifest_version: "1.0"
+id: agent-watch
+kind: feature
+title: Agent watch
+description: Tells once a day which agent asked the broker for something outside its grant, how often and since when, as findings in a file the SIEM agent reads; plain code, no model, no request arguments.
+owner: operator
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+requires:
+  hosts:
+    - role: watcher
+      kind: any
+      footprint: {cpu: 0.2, memory_mb: 256, disk_gb: 1}
+      roles: [role:agent_watch]
+      purpose: the guest the broker runs on (role broker is applied first), because only the broker's own user may read its audit records; the runtime release is there with it
+egress: none
+contributes:
+  roles:
+    - file: roles/agent_watch
+  scheduler_jobs:
+    - timer: timer:agent_watch/agent-watch
+  preflight:
+    - {role: role:agent_watch, hook: readiness}
+  docs:
+    - file: README.md
+lifecycle:
+  install: {playbook: playbooks/install.yml}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "the job is code in the runtime release (hnx agent-watch): the role's upgrade hook proves the installed release answers it; the settings converge on the next install"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: false
+    discard_reason: the day documents are derived from the broker's audit records, which the broker keeps; they and the findings file are left in place
+    audit: [inventory, playbooks, live-refs, contributions]

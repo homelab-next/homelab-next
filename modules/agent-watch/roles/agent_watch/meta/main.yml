@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  author: HomelabNext contributors
+  description: "The agent watch: its settings, the folders it writes and one daily timer on the broker's guest."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

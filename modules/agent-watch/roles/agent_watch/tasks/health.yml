@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy: the timer is armed and the broker's user can read the settings, the grants and the audit
+# records. Reads only; no day is judged.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Ask systemd about the timer
+      ansible.builtin.command:
+        argv: ["{{ agent_watch_systemctl_cli }}", is-active, "{{ agent_watch_unit }}.timer"]
+      changed_when: false
+    - name: The command reads the grants and the records, as the broker's user
+      ansible.builtin.command:
+        argv: "{{ agent_watch_as_service_user + [agent_watch_hnx_bin, 'agent-watch', 'check', '--read', '--config', agent_watch_config_file] }}"
+      changed_when: false
+  tags: [health]

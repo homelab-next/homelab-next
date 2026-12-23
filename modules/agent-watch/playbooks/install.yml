@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install (and converge) the agent watch on the guest the site placed the module's `watcher` role on:
+# the broker's guest, with the runtime release (role hnx_runtime) and the broker (role broker) on it.
+#   ansible-playbook -i <inventory with --selection> modules/agent-watch/playbooks/install.yml
+- name: Install the agent watch
+  hosts: mod_agent_watch_watcher
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: agent_watch
+        tasks_from: readiness
+      tags: [mod_agent_watch]
+  roles:
+    - role: agent_watch
+      tags: [mod_agent_watch]

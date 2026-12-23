@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module agent-watch): once a day, on the calendar, never an interval.
+[Unit]
+Description=Agent watch, once a day
+
+[Timer]
+OnCalendar={{ agent_watch_oncalendar }}
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target
