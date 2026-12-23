@@ -15,6 +15,7 @@ pins:
   - {pack: crash-loop-triage, digest: "sha256:9657625797124b85dceaae2f778924faf36535c7dba68b4d7554166340012766"}
   - {pack: security-alert-diagnose, digest: "sha256:91b86d7885d2ba27807a54778719daedcf068bd0eb7781268891c53f766c1fa2"}
   - {pack: actor-update-detect, digest: "sha256:ddd3a9621903fdae6701d375a6b5ca3e3e658c3f6c75ab2cc98f1e67dca7f7ed"}
+  - {pack: patch-report-followup, digest: "sha256:468287136bae9c6c7bd84c7e16b0ef2f13d4d84b0165237331f573b512961d43"}
   # the lab-check watchers: one lookup of table:lab.checks per schedule, a page when it is not ok (docs/stackstorm.md)
   - {pack: watch-cti-freshness, digest: "sha256:3554c2e071f204eef98612a4053db6e6cc65d5c19e83905941d3367af3aef940"}
   - {pack: watch-honeypot-lake, digest: "sha256:77478976bea77db2343e3b9fe305331c9018656cb17d52e3626c2d7344dcd924"}

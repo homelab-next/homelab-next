@@ -1,5 +1,5 @@
 {
-  "binding": "sha256:51d790ddbd4bc33ed74cd61e1bcb1ec5a83b01bfdcddffa27b59c60c6c8cefc4",
+  "binding": "sha256:4622569b6812f0c9c9de2d297d1d4ddcf969031270b85c4e72f80c3edfd6c520",
   "packs": {
     "actor-update-detect": {
       "digest": "sha256:ddd3a9621903fdae6701d375a6b5ca3e3e658c3f6c75ab2cc98f1e67dca7f7ed",
@@ -31,6 +31,10 @@
     },
     "decision-waits-notify": {
       "digest": "sha256:cbf1cecdec35ff985a8b742fc8ae47864f24bf65949b4ea3dbba444559222e42",
+      "mode": "shadow"
+    },
+    "patch-report-followup": {
+      "digest": "sha256:468287136bae9c6c7bd84c7e16b0ef2f13d4d84b0165237331f573b512961d43",
       "mode": "shadow"
     },
     "proposal-validate": {

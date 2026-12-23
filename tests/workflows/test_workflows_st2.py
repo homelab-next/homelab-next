@@ -392,7 +392,7 @@ def test_the_shipped_binding_passes_and_starts_in_shadow():
     assert res.problems == []
     assert {r["mode"] for r in binding()["rules"]} == {"shadow"}
     pins = [json.loads(t) for p, t in res.files.items() if "/pinned/" in p]
-    assert len(pins) == 11 and {p["mode"] for p in pins} == {"shadow"}
+    assert len(pins) == 12 and {p["mode"] for p in pins} == {"shadow"}
     assert binding()["approved_run"]["mode"] == "shadow"
     for rule in rules_of().values():
         assert "mode" not in rule["action"]["parameters"]  # never a parameter
@@ -459,6 +459,36 @@ def test_d04_starts_one_taskless_detection_job_after_an_accepted_analyst_run():
     n02 = all_packs()["agent-accepted-page"]["trigger"]["where"]
     source = [c for c in where if c["ref"] == "$event.source"]
     assert source == [c for c in n02 if c["ref"] == "$event.source"] and source
+
+
+def test_d07_starts_one_follow_up_after_an_accepted_patch_report_and_says_why_not():
+    d07 = pack("patch-report-followup")
+    (step,) = d07["steps"]
+    assert step["action"] == "agent.job.submit" and step["params"]["agent_key"] == "pm-agent"
+    task = step["params"]["task_description"]
+    # the event holds no path and no rows: the task names the one folder and refuses on the rows itself
+    assert (
+        "$" not in task and "agents/findings/j66/" in task and "no row has the verdict bad" in task
+    )
+    (rule,) = [r for r in binding()["rules"] if r["pack"] == "patch-report-followup"]
+    assert rule["id"] == "D07" and rule["mode"] == "shadow"
+    assert rule["coalesce"] == {"key": "$event.data.agent_key", "window_s": 72000}
+    kv = KV()
+
+    def admit(ev):
+        got = admit_event(
+            pack=d07["pack"], trigger=d07["trigger"], event=ev, coalesce=rule["coalesce"], kv=kv
+        )
+        return got["reason"]
+
+    events = {f["name"]: f["event"] for f in d07["fixtures"]}
+    first = events["accepted-patch-report-queues-one-follow-up"]
+    assert admit(first) == "admitted"
+    assert admit(first) == "duplicate"
+    assert admit(first | {"id": "evt-patch-report-0099"}) == "coalesced"
+    for name, ev in events.items():
+        if ev is not first:
+            assert admit(ev) == "not-triggered", name
 
 
 def _waits(i: int, action: str = "vault.gate", actor: str = "profile:vault") -> dict:
@@ -857,7 +887,7 @@ def test_a02_coalesces_a_burst_of_failures_of_one_agent():
         kv=kv,
     )
     assert capped["reason"] == "not-triggered"  # the attempt cap, before the datastore is touched
-    bad = st2_runtime.admit_event(pack=a02["pack"], trigger=a02["trigger"], event={"type": "x"})
+    bad = admit_event(pack=a02["pack"], trigger=a02["trigger"], event={"type": "x"})
     assert bad["reason"] == "invalid-event"
     forged = _failure(12)
     forged["source"] = "profile:triage"  # anyone who may post to the bus, but not the controller
@@ -1334,6 +1364,7 @@ def test_every_called_action_has_its_handler_pinned_in_the_tree(tmp_path):
             "alert-diagnose",
             "crash-loop-triage",
             "decision-waits-notify",
+            "patch-report-followup",
             "proposal-validate",
             "proposal-validate-vault",
             "security-alert-diagnose",

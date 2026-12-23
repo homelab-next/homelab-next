@@ -1,6 +1,6 @@
 ---
 summary: 'StackStorm decides when workflow packs run: ownership, pack mapping, lookup tables, automations, approved requests, CTI schedules and watches, shadow, secrets.'
-summary_of: outline:sha256:f0313fd897f6f9f4
+summary_of: outline:sha256:41b0d0910bc48a1b
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # StackStorm: when workflow packs run
@@ -182,6 +182,7 @@ binding are the broker's ([ADR-0017](adr/0017-broker-service.md)). StackStorm in
 | D02 | `crash-loop-triage` | `homelabnext.ops.alert.firing` from `svc:metrics` for `ContainerCrashLooping` or `ContainerRestartingRepeatedly`, with an instance | `container.triage` (broker tier `read`): the handler reads the crash-looping containers of its host (`docker ps`, `inspect`, `logs --tail`) and returns the deterministic classifier's verdict per container (`homelabnext.container_triage`; its evidence lines have credentials redacted by the agents' screener, addresses and names kept); one triage per instance per ten minutes. Nothing acts on the verdict: it is evidence for a person and for the watch-keeper agent (PRJ-067) | a person running `docker inspect` and `docker logs` on the host |
 | D03 | `security-alert-diagnose` | `homelabnext.ops.alert.firing` from `svc:alert-intake`: the SIEM's alert webhook recorded a new security alert (`modules/alert-intake`, off until a site sets its intake URL) | `agent.job.submit` of one `security-triage` job at priority 65, the event id as idempotency key, **no task** (the profile's standing task reads the alerts itself); one job per ten minutes, however many alerts arrive | a person reading the page and opening an agent session |
 | D04 | `actor-update-detect` | `homelabnext.agent.job.accepted` from the controller (the same sources as N02) with `agent_key` = `actor-analyst`, real lane only (`shadow` false): the analyst had its turn at the threat-actor dossiers | `agent.job.submit` of one `detection-engineering` job at priority 80, the event id as idempotency key, **no task** (the event names the run, not the dossier; the profile's standing task picks the dossier updated last); one job per hour, however many runs | the detection agent finding the update by chance on its own schedule |
+| D07 | `patch-report-followup` | `homelabnext.agent.job.accepted` from the controller (the same sources as N02) with `agent_key` = `j66-patch-manager`, real lane only, verdict `no-page` | `agent.job.submit` of one `pm-agent` job at priority 80, the event id as idempotency key, with a fixed task: read the newest patch report and file at most one proposal; one job per 20 hours | a person reading the report and putting its proposals on the board |
 
 **Acceptance packs (N02, N04).** The orchestration controller's acceptance verifier
 (`docs/orchestration-controller.md`, "Acceptance") publishes `homelabnext.agent.job.accepted` or
@@ -398,6 +399,39 @@ sent then, and the pack does not try again.
 
 **What a site declares**: the durable `st2-decision-requested` (A04's subject), `notify.page` for the
 runner's identity, and `on_decision_waits_notify` among the enabled rules. It ships in shadow.
+
+## From a patch report to one proposal (D07)
+
+A patch reporter that installs nothing leaves what a person should do in its finding, and nobody is
+told. D07 (`patch-report-followup`) queues one `pm-agent` job after an accepted real-lane run of
+`j66-patch-manager`, to turn the finding's PROPOSED part into at most one proposal in the records'
+`proposed/` lane, which a person decides.
+
+**What the rule cannot see.** `homelabnext.agent.job.accepted` is closed: it names the run and holds
+neither the finding's path nor its rows. So the pack starts a job after every accepted report that
+measured (verdict `no-page`), also when nothing in it is bad. The step's task, a fixed text in the
+pack, names the report's one folder (`agents/findings/j66/`), takes the newest file there, and files
+nothing when no row is `bad`, while an earlier follow-up proposal still waits, or when a decided one
+already names everything. Those refusals are the agent's, not the engine's. What the engine refuses it
+records: a redelivered event is a `duplicate`, a second report inside 20 hours is `coalesced`, and a
+shadow-lane, rejected or unmeasured run does not trigger.
+
+The task replaces the profile's standing task for that run. It still writes one finding (the pm-agent
+contract asks for it), titled `patch follow-up ...`: **every standing task that takes the newest
+finding of that folder (as its own cursor, or as the project manager's digest) must skip those
+titles.**
+
+**The report may not have arrived.** The event is published when the run ends; a site whose records
+server shows another agent's new note only after a sync can start this job before the report is
+there. The job then takes the report before it (never one older than yesterday) and the proposal
+names that report's date; the newest report waits for the next day's job. Measure that before the
+rule goes live.
+
+**What a site declares**: the two profiles, an acceptance contract for `j66-patch-manager`, a
+`pm-agent` that may read the report's folder and file a proposal, and the durable
+`st2-agent-job-accepted`, the same one as N02's and D04's.
+
+It ships in shadow (`mode: shadow`, rule D07 in `workflows/stackstorm.yml`).
 
 ## Running an approved request (A03)
 

@@ -58,6 +58,14 @@ rules:
     id: D04
     mode: shadow
     coalesce: {key: $event.data.agent_key, window_s: 3600}
+  # D07: an accepted real-lane run of the patch reporter queues one pm-agent job that turns the report's
+  # proposed part into at most one proposal; the job reads the report itself and stops when no row is
+  # bad (docs/stackstorm.md "From a patch report to one proposal").  One job in 20 hours, so that the
+  # next day's report is not folded into the day before's
+  - pack: patch-report-followup
+    id: D07
+    mode: shadow
+    coalesce: {key: $event.data.agent_key, window_s: 72000}
   # N05: a request the broker holds for a person pages that a decision waits, in fixed words; one
   # page per half hour for all agents together, since every one would read the same (normally one:
   # two requests in the same moment may give two)
