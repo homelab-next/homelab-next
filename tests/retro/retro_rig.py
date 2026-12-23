@@ -9,10 +9,12 @@ The in-memory lake knows no catalog or namespace, so the wrapper cuts the ``"rea
 
 from __future__ import annotations
 
+import io
 import json
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 
 import yaml
@@ -133,46 +135,66 @@ class FakeEngine:
         )
 
 
-class _Reply:
-    def __init__(self, doc):
-        self.body = json.dumps(doc).encode()
+class Reply(io.BytesIO):
+    """An HTTP answer: a body that is read to its end, and headers."""
 
-    def __enter__(self):
-        return self
+    def __init__(self, doc, **headers):
+        super().__init__(json.dumps(doc).encode())
+        self.headers = {k.replace("_", "-"): str(v) for k, v in headers.items()}
 
-    def __exit__(self, *exc):
-        return False
 
-    def read(self, n=-1):
-        return self.body
+OLD = NOW - timedelta(days=30)
+ORDER = "Attribute.timestamp asc,Attribute.id asc"
 
 
 class FakeIntel(IntelReader):
     """The real reader over a fake platform that answers its request body as the platform's
-    attribute search does: ordered by ``order`` alone (ascending id without it; ``sort`` and
-    ``direction`` mean nothing).  Holds attributes per type and logs the calls."""
+    attribute search does: both ends of ``timestamp`` included, rows in the order that was asked for
+    (in none worth relying on otherwise), ``(page - 1) * limit`` rows passed over, and the count
+    header with one added on a full page.  A search without a time bound, or ordered by anything but
+    the time, is the one a large platform does not finish: it is an error here.
+
+    Holds attributes per type, each with the time of its last change: ``at``, else 30 days ago for
+    what is there before the first search and :data:`NOW` for what is added after it."""
 
     def __init__(self, page_size: int = 1000):
         super().__init__("https://intel.example.com", "k", "ca", opener=self._platform)
         self.attrs: dict[str, list[Attribute]] = {}
+        #: (type, since, until, page, limit) of every search
         self.calls: list[tuple] = []
+        #: the most rows the account's role may ask for
         self.page_size = page_size
         self.ignore_order = False
+        #: values the platform's allow list takes out of a page after it was cut
+        self.allowed: set[str] = set()
+        self.count_header = True
+        #: the platform's own time, sent with each reply
+        self.clock: datetime | None = None
         #: called with the number of the search before it is answered; may change what is held
         self.before: Callable[[int], None] | None = None
-        #: (number of a search, the platform's whole reply) to answer it with instead
+        #: (number of a search, the platform's whole reply or an exception) to answer it with
         self.broken: tuple[int, object] | None = None
         self.searches = 0
 
-    def add(self, type_: str, id_: int, value: str, warning: str | None = None) -> None:
-        self.attrs.setdefault(type_, []).append(Attribute(id_, type_, value, warning))
+    def add(
+        self, type_: str, id_: int, value: str, warning: str | None = None,
+        at: datetime | None = None,
+    ) -> None:  # fmt: skip
+        at = at or (NOW if self.searches else OLD)
+        self.attrs.setdefault(type_, []).append(
+            Attribute(id_, type_, value, warning, int(at.timestamp()))
+        )
 
     def remove(self, type_: str, *ids: int) -> None:
         self.attrs[type_] = [a for a in self.attrs[type_] if a.id not in ids]
 
-    def edit(self, type_: str, id_: int, value: str) -> None:
+    def edit(
+        self, type_: str, id_: int, value: str | None = None, at: datetime = NOW
+    ) -> None:  # fmt: skip
+        """A change on the platform: the id stays, the time is the change's."""
         self.attrs[type_] = [
-            a._replace(value=value) if a.id == id_ else a for a in self.attrs[type_]
+            a._replace(value=value or a.value, at=int(at.timestamp())) if a.id == id_ else a
+            for a in self.attrs[type_]
         ]
 
     def _platform(self, req, timeout=None):
@@ -182,24 +204,28 @@ class FakeIntel(IntelReader):
         if self.broken and self.broken[0] == self.searches:
             if isinstance(self.broken[1], Exception):
                 raise self.broken[1]
-            return _Reply(self.broken[1])
+            return Reply(self.broken[1])
         body = json.loads(req.data)
-        type_, limit, page = body["type"], body["limit"], body["page"]
-        self.calls.append(("highest", type_) if limit == 2 else ("page", type_, page))
-        order = "" if self.ignore_order else body.get("order", "")
-        rows = sorted(
-            self.attrs.get(type_, []), key=lambda a: a.id, reverse=order.endswith(" desc")
-        )
-        per = min(limit, self.page_size)
-        return _Reply(
+        since, until = body["timestamp"]  # an unbounded search fails here
+        assert body["order"] == ORDER, "an order the time index does not give"
+        type_, page, limit = body["type"], body["page"], min(body["limit"], self.page_size)
+        self.calls.append((type_, since, until, page, body["limit"]))
+        rows = [a for a in self.attrs.get(type_, []) if since <= a.at <= until]
+        rows.sort(key=(lambda a: -a.id) if self.ignore_order else (lambda a: (a.at, a.id)))
+        cut = rows[(page - 1) * limit : page * limit]
+        count = len(cut) if 0 < len(cut) < limit else len(cut) + 1
+        return Reply(
             {
                 "response": {
                     "Attribute": [
-                        {"id": str(a.id), "type": a.type, "value": a.value}
-                        for a in rows[(page - 1) * per : page * per]
+                        {"id": str(a.id), "type": a.type, "value": a.value, "timestamp": str(a.at)}
+                        for a in cut
+                        if a.value not in self.allowed
                     ]
                 }
-            }
+            },
+            **({"X_Result_Count": count} if self.count_header else {}),
+            **({"Date": format_datetime(self.clock, usegmt=True)} if self.clock else {}),
         )
 
 

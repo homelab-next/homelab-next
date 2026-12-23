@@ -27,6 +27,11 @@ the hundred thousand, so one query per indicator does not fit a shared engine.
    attribute id it has handled and reads only detection-flagged attributes above it. A first
    install starts at the platform's current highest id; older indicators are swept only by an
    explicit, person-started command.
+   *Note (2026-12-23):* the mark is now a time, not an id: a platform with tens of millions of
+   attributes did not finish a search ordered by id, and its search has no "id above N". New
+   means a value (kind and normalised value) the job has not stored in the last year, on an
+   attribute created or changed since the mark less an overlap; the first run starts at the
+   current time. The rest of this decision stands. Details: [docs/retro.md](../retro.md).
 3. **Indicators are swept as a batch.** New indicators are written to `retro.indicator`; a sweep
    statement joins one event table to one batch over one span of whole UTC days on the partition
    column. Matching is equality on a normalised value (domain, address, SHA-256, URL).

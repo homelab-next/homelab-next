@@ -107,6 +107,12 @@ def test_validate_passes_for_the_defaults(tmp_path):
         {"retro_hunt_max_pages_per_run": 501},
         {"retro_hunt_max_entities": 501},
         {"retro_hunt_max_entities": "many"},
+        {"retro_hunt_first_days": 31},
+        {"retro_hunt_first_days": -1},
+        {"retro_hunt_first_days": "none"},  # not a number, although 0 is allowed
+        {"retro_hunt_overlap_hours": 169},
+        {"retro_hunt_overlap_hours": 0},
+        {"retro_hunt_search_timeout_s": 601},
         {"retro_hunt_intel_url": "http://intel.example.com"},  # plain http
         {"retro_hunt_intel_url": "intel.example.com"},
         {"retro_hunt_intel_url": "https://intel.example.com/a b"},
@@ -185,6 +191,8 @@ def test_the_rendered_settings_load_into_the_job(tmp_path):
         "retro_hunt_lookback_days": 14,
         "retro_hunt_batch_size": 1500,
         "retro_hunt_max_entities": 20,
+        "retro_hunt_first_days": 2,
+        "retro_hunt_overlap_hours": 24,
         "retro_hunt_ignore_domains": ["internal.example.com"],
         "retro_hunt_ignore_networks": [NET],
         "retro_hunt_intel_types": ["domain", "sha256"],
@@ -194,6 +202,7 @@ def test_the_rendered_settings_load_into_the_job(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     s = load_settings(str(tmp_path / "etc" / "retro.yml"))  # the very loader the command uses
     assert s.lookback_days == 14 and s.batch_size == 1500 and s.max_entities == 20
+    assert s.first_days == 2 and s.overlap_hours == 24 and s.search_timeout_s == 60
     assert s.span_days == 7 and s.statement_deadline_s == 300 and s.max_statements_per_run == 400
     assert s.intel.url == "https://intel.example.com" and s.intel.types == ("domain", "sha256")
     assert s.intel.key_file == str(tmp_path / "etc" / "credentials" / "threat-intel-key")

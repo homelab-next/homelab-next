@@ -8,7 +8,7 @@
 
 ``run --config FILE [--now T] [--json]``
     the job: first the self-test (a planted indicator must be found, else exit 3 before the platform
-    is read), then new indicators above each type's watermark are stored in ``retro.indicator`` and
+    is read), then what changed on the platform since each type's mark (a time) is stored in ``retro.indicator`` and
     swept as batches against the lake's history inside fixed bounds; hits go to ``retro.sighting``.
     It writes only its own namespace, sends nothing and opens no case.  There is no way to skip
     the self-test.
@@ -195,7 +195,9 @@ def _open_intel(settings: Any) -> Any:
         key = read_secret_file(settings.intel.key_file, "intel.key_file", one_token=True)
     except SecretFileError as exc:
         raise RetroError(str(exc)) from None
-    return IntelReader(settings.intel.url, key, settings.intel.ca_file)
+    return IntelReader(
+        settings.intel.url, key, settings.intel.ca_file, timeout_s=settings.search_timeout_s
+    )
 
 
 def _print(doc: Mapping[str, Any], as_json: bool, text: str) -> None:
@@ -208,12 +210,15 @@ def _run_text(d: Mapping[str, Any]) -> str:
         f"retro run {d['run_id']}: {d['status']}",
         f"self-test: {'passed' if st.get('ok') else 'FAILED'}"
         + (f" ({st['detail']})" if st.get("detail") else ""),
-        f"intake: read {i['read']}, to search {i['search']}, never searched {i['never_searched']}",
+        f"intake: read {i['read']}, known already {i['known']}, to search {i['search']}, "
+        f"never searched {i['never_searched']}",
         f"sweep: {sw['batches_done']} batch(es), {sw['indicators_swept']} indicator(s), "
         f"{sw['statements']} statement(s), {sw['sightings']} sighting(s) ({sw['noisy']} noisy)",
         f"waiting: {w['batches']} batch(es), {w['indicators']} indicator(s)"
         + (f", why: {', '.join(w['why'])}" if w["why"] else ""),
     ]
+    for t, at in sorted(i["left"].items()):
+        lines.append(f"left: {t} is read to {at['read_to']}, {at['hours']} h are left")
     if d["tables_short"]:
         lines.append("short: " + ", ".join(d["tables_short"]) + " hold less than the window")
     lines.append(f"warning lists: {d['warning_lists']}")

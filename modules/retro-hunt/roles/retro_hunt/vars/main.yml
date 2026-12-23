@@ -22,7 +22,7 @@ retro_hunt_known_types: [domain, hostname, ip-src, ip-dst, sha256, url]
 # the hard ceilings of the bounds (homelabnext.retro.settings.CEILINGS)
 retro_hunt_ceilings: {lookback_days: 365, span_days: 31, statement_deadline_s: 900, batch_size: 5000,
   chunk_size: 400, max_statements_per_run: 2000, max_runtime_s: 21600, max_indicators_per_day: 200000,
-  max_pages_per_run: 500, max_entities: 500}
+  max_pages_per_run: 500, max_entities: 500, first_days: 30, overlap_hours: 168, search_timeout_s: 600}
 retro_hunt_bounds:
   lookback_days: "{{ retro_hunt_lookback_days | int }}"
   span_days: "{{ retro_hunt_span_days | int }}"
@@ -34,6 +34,9 @@ retro_hunt_bounds:
   max_indicators_per_day: "{{ retro_hunt_max_indicators_per_day | int }}"
   max_pages_per_run: "{{ retro_hunt_max_pages_per_run | int }}"
   max_entities: "{{ retro_hunt_max_entities | int }}"
+  first_days: "{{ retro_hunt_first_days | int }}"
+  overlap_hours: "{{ retro_hunt_overlap_hours | int }}"
+  search_timeout_s: "{{ retro_hunt_search_timeout_s | int }}"
 # the two credential files, owner-only (the CA is a certificate, not a secret, and is written beside the settings)
 retro_hunt_credentials:
   - {name: reader-password, ref: "{{ retro_hunt_reader_cred }}"}

@@ -1,20 +1,43 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Intake: the platform's new attributes above a per-type watermark become stored indicators.
+"""Intake: what changed on the platform since a per-type point in time becomes stored indicators.
 
-Per platform type: a first install asks for the single highest id, keeps it as the watermark and
-takes nothing (older indicators are swept only by a person's own command).  Otherwise pages are
-walked newest first until an id at or below the watermark; the watermark moves only when the walk
-reached the old one.  Ids, not times: several feeds re-touch every attribute's time daily.
+**The mark** (``read_to``) says: every attribute of this type that carries a time up to here has been
+read.  A walk reads from the mark, less the overlap, to the moment its run began, oldest first, in
+time slices and pages; the mark moves when the walk has reached its end, and the place reached
+(``walk``) after every page, each time after the page's rows are stored.  Times, not ids: the
+platform has an index on the time and cannot be asked for "ids above N"; ordered by id it sorts
+every attribute it holds.  An attribute's time is when it last *changed*, and the platform or a
+feed sets it, so:
 
-The platform pages by position, and attributes are added and deleted while a walk is under way (or
-waits for the next run).  So a walk is resumed by the lowest id it has covered, not by a page
-number: each further page starts a little above that place, and counts only when its first id is
-at or above that id (otherwise the walk steps back).  Ids below it are new to the walk; an id the
-lake already holds is not stored again.
+* **The first run** that reaches the platform sets the mark to now (or ``first_days`` back) and
+  reads from there: no history.
+* **A time in the past** (a feed or another server's copy that keeps the source's time, a long
+  import that stamps its rows before they become visible) falls behind the mark.  Each walk starts
+  ``overlap_hours`` before it.  What arrives later than that is not read; a person's sweep is the
+  way for it.  A time in the future is read when that time has come, and never moves the mark.
+* **What comes again** (the overlap, a feed that touches every attribute daily, the same value in
+  another event or under a sibling type) is known by its *value*: kind and normalised value stored in
+  the last year are not stored or searched again.  So an old attribute that changed is new when its
+  value is new to the job (edited, or never read because it is older than the first run), and
+  known when only its comment, category or time changed.  A value that was stored as never searched
+  and may be searched now (it left the ignore list) is new.
+* **A page border** never cuts a second in two: the next page starts again at the last second seen,
+  and rows up to the place reached are passed over.  Only a second that fills a whole page is
+  paged by position, and since rows leave it while it is read (every edit gives a new time), such a
+  page starts a little above the place reached and counts only when its first row is at or above it.
+* **A bulk import** is read as far as the run's page cap reaches; the next run goes on there and not
+  at the overlap, so it always gets further.  Its end stays where the walk began: rows that came
+  in meanwhile, late ones too, are the next walk's.  The summary names the types cut short, the place
+  reached and the hours left (the platform cannot count the rows without reading them).
+* **A search that gets no answer in time** is the run's last: it may still run in the platform's
+  database, and a second one would only add to it.  What was stored is swept, then the run fails.
+  From the next run on the type's slice is a quarter; the whole one is tried again after a week.
+* **A wrong clock** would put the mark where nothing is read, or skip what lies between.  A run
+  whose clock is ahead of the platform's, or behind a mark, is refused before anything moves.
 
-Every attribute is stored.  A value that must not be searched (a private or documentation address,
-an ignore-list entry, a malformed value) is stored with ``status = never_searched`` and its reason,
-and is never part of a statement.  A page is written (``retro.indicator``) before its batches join
+Every value that is new to the job is stored.  One that must not be searched (a private or
+documentation address, an ignore-list entry, a malformed value) is stored with ``status =
+never_searched`` and its reason, and is never part of a statement.  A page is written (``retro.indicator``) before its batches join
 the queue, and the state is saved after every page.
 """
 
@@ -22,13 +45,13 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
 
 from .indicators import Ignore, normalise
-from .intel import PAGE_SIZE, Attribute
-from .model import IndicatorRow, Skipped, digest
+from .intel import PAGE_SIZE, Attribute, IntelError, IntelTimeout, Page
+from .model import IndicatorRow, RetroError, Skipped, digest
 
 __all__ = ["KIND_OF_TYPE", "MARKS", "IntakeResult", "Intel", "Lake", "intake"]
 
@@ -41,18 +64,23 @@ KIND_OF_TYPE = {
     "sha256": "sha256",
     "url": "url",
 }
-#: how the stored watermarks were established.  Unmarked ones were read before the search was asked
-#: with ``order``: the platform answered oldest first, so they are not the highest ids
-MARKS = 2
+#: what the stored marks are: 3 is a time.  Earlier ones are attribute ids and say nothing about time
+MARKS = 3
+#: seconds of the platform's time one search covers: a daily run's walk is one search a type and its
+#: further pages.  After a search that got no answer the type's slice shrinks, down to the least,
+#: and stays small for a while: trying the whole one each day would leave a stuck search each day
+SLICE_S = 2 * 86400
+LEAST_SLICE_S = 3600
+SHORT_FOR_S = 7 * 86400
+#: seconds this host's clock may be ahead of the platform's (the overlap makes up for them)
+CLOCK_AHEAD_S = 300
 SEARCH = "search"
 NEVER = "never_searched"
 _MAX_SHOWN = 200
 
 
 class Intel(Protocol):
-    def highest_id(self, type_: str) -> int: ...
-
-    def page(self, type_: str, page: int, limit: int) -> list[Attribute]: ...
+    def page(self, type_: str, *, since: int, until: int, page: int, limit: int) -> Page: ...
 
 
 class Lake(Protocol):
@@ -62,29 +90,38 @@ class Lake(Protocol):
     def discard(self, batch_id: str, day: tuple[datetime, datetime]) -> None:
         """Remove the rows of a batch that was written and never queued."""
 
-    def stored(self, type_: str, above: int) -> list[tuple[int, str, str]]:
-        """``(attribute_id, kind, value)`` of the stored rows of a type with an id above ``above``."""
+    def known(self, ids: Sequence[str]) -> set[tuple[str, str]]:
+        """``(indicator_id, status)`` of those of these ids (kind and value) that are stored."""
 
 
 @dataclass
 class IntakeResult:
-    read: int = 0
+    read: int = 0  # = known + search + never_searched
+    known: int = 0
     search: int = 0
     never_searched: int = 0
     by_reason: dict[str, int] = field(default_factory=dict)
-    started_at_id: dict[str, int] = field(default_factory=dict)
+    started_at: dict[str, str] = field(default_factory=dict)
     types_unfinished: list[str] = field(default_factory=list)
+    left: dict[str, dict[str, Any]] = field(default_factory=dict)
     pages: int = 0
+    failed: IntelError | None = None  # the platform could not be read further
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "read": self.read,
+            "known": self.known,
             "search": self.search,
             "never_searched": self.never_searched,
             "by_reason": dict(sorted(self.by_reason.items())),
-            "started_at_id": dict(self.started_at_id),
+            "started_at": dict(self.started_at),
             "types_unfinished": list(self.types_unfinished),
+            "left": dict(self.left),
         }
+
+
+def _iso(at: int) -> str:
+    return datetime.fromtimestamp(at, UTC).isoformat()
 
 
 def _row(
@@ -132,17 +169,23 @@ def _window(rank: int) -> tuple[int, int]:
     return start // limit + 1, limit
 
 
+def _begin(at: int, to: int) -> dict[str, Any]:
+    """A walk from ``at`` to ``to``.  Every row up to (``at``, ``id``) is dealt with; ``rank`` is how many
+    rows from the second ``at`` on the search has passed."""
+    return {"at": at, "to": to, "id": 0, "rank": 0}
+
+
 class _Walk:
     """One run's intake."""
 
-    def __init__(self, intel, lake, *, ignore, batch_size, now, run_id, doc, save):
+    def __init__(self, intel, lake, *, ignore, batch_size, overlap_s, now, run_id, doc, save):
         self.intel, self.lake, self.ignore = intel, lake, ignore
-        self.batch_size, self.now, self.run_id = batch_size, now, run_id
+        self.batch_size, self.overlap, self.now, self.run_id = batch_size, overlap_s, now, run_id
+        self.until = int(now.timestamp())
         self.day = _day(now.astimezone(UTC).date())
         self.doc, self.save = doc, save
         self.res = IntakeResult()
-        self.seen: set[tuple[str, str]] = set()  # a value is stored once a run
-        self._stored: dict[str, set[int]] = {}
+        self.answered = False
 
     def discard_unqueued(self) -> None:
         """A run that died between writing a page's rows and saving the state left rows that no
@@ -154,87 +197,142 @@ class _Walk:
         self.doc["writing"] = []
         self.save()
 
-    def stored(self, t: str, mark: int) -> set[int]:
-        if t not in self._stored:
-            rows = self.lake.stored(t, mark)
-            self._stored[t] = {i for i, _, _ in rows}
-            self.seen.update((kind, value) for _, kind, value in rows)
-        return self._stored[t]
+    def set_marks(self, types: Sequence[str], first_s: int) -> None:
+        """Give every type without a mark one, before the first search; id marks are dropped.
+        Not saved here: a mark is kept once the platform has answered (:meth:`_check_clock`)."""
+        if self.doc.get("marks") != MARKS:
+            if self.doc["types"]:
+                print(
+                    f"retro: the marks of an earlier version ({', '.join(sorted(self.doc['types']))}) "
+                    "are attribute ids, not times; ignored, each type starts as on a first run",
+                    file=sys.stderr,
+                )
+            self.doc["types"], self.doc["marks"] = {}, MARKS
+        for t in types:
+            entry = self.doc["types"].get(t)
+            if entry is None:
+                at = self.until - first_s
+                self.doc["types"][t] = {"read_to": at, "walk": _begin(at, self.until)}
+                self.res.started_at[t] = _iso(at)
+                continue
+            read = max(entry["read_to"], (entry["walk"] or {}).get("to", 0))
+            if read > self.until:
+                raise RetroError(
+                    f"{t}: the platform is read up to {_iso(read)}, and this run's clock says "
+                    f"{_iso(self.until)}: nothing is read; put the clock right (docs/retro.md says "
+                    "what to do when it was the earlier run's clock that was wrong)"
+                )
+
+    def _check_clock(self, platform: int | None) -> None:
+        """An attribute's time is the platform's; a mark ahead of that clock would pass over all that
+        comes until then.  Raised before anything is saved."""
+        self.answered = True
+        if platform is not None and self.until > platform + CLOCK_AHEAD_S:
+            raise RetroError(
+                f"this run's clock says {_iso(self.until)}, the platform's {_iso(platform)}: "
+                "nothing is read; put the clock right"
+            )
+
+    def _slice(self, entry: dict[str, Any]) -> int:
+        """The slice of the type; the whole one again when a walk begins long after a timeout."""
+        short = entry.get("short")
+        if short and entry["walk"] is None and self.until - short["since"] > SHORT_FOR_S:
+            del entry["short"]
+        return entry["short"]["slice_s"] if "short" in entry else SLICE_S
 
     def page(self, t: str) -> bool:
-        """Read one page of type ``t``; True when the walk continues, False when it is done."""
+        """Read one page of type ``t``; True when more is to read, False when it is read to now."""
         entry = self.doc["types"][t]
-        mark = entry["watermark_id"]
-        prog = entry["in_progress"] or {}
-        low = prog.get("low_id")  # the lowest id covered; every id above it is dealt with
-        page, limit = _window(prog.get("rank", 0))
-        attrs = self.intel.page(t, page, limit)
-        offset = (page - 1) * limit
-        newest = prog.get("newest_id") or max((a.id for a in attrs), default=mark)
+        slice_s = self._slice(entry)
+        walk = entry["walk"] = entry["walk"] or _begin(
+            max(entry["read_to"] - self.overlap, 1), self.until
+        )
         entry["read_at"] = self.run_id
-        if page > 1 and low is not None and (not attrs or attrs[0].id < low):
-            # the list lost rows above this place: ids between ``low`` and this page were not
-            # read.  Step back, twice as far each time.
-            skip = prog.get("skip", 0)
-            entry["in_progress"] = {
-                **prog,
-                "rank": max(offset - skip, 0),
-                "skip": max(2 * skip, PAGE_SIZE),
-            }
+        end = min(walk["to"], walk["at"] + slice_s - 1)  # both ends are included
+        page, limit = _window(walk["rank"])
+        try:
+            got = self.intel.page(t, since=walk["at"], until=end, page=page, limit=limit)
+        except IntelError as exc:
+            if isinstance(exc, IntelTimeout):
+                entry["short"] = {
+                    "slice_s": max(slice_s // 4, LEAST_SLICE_S), "since": self.until,
+                }  # fmt: skip
+            if not self.answered:  # nothing vouches for this run's clock: no first mark is kept
+                for new in self.res.started_at:
+                    del self.doc["types"][new]
+                self.res.started_at.clear()
+            self.save()  # ``read_at`` too: the next run starts with another type
+            raise
+        self._check_clock(got.clock)
+        place = (walk["at"], walk["id"])
+        offset = (page - 1) * limit
+        first = (got.rows[0].at, got.rows[0].id) if got.rows else None
+        if offset and walk.get("firm") != self.run_id and (first is None or first > place):
+            # the list lost rows above this place: some between it and this page were not read.
+            # Step back, twice as far each time.
+            skip = walk.get("skip", 0)
+            walk.update(rank=max(offset - skip, 0), skip=max(2 * skip, PAGE_SIZE))
             self.save()
             return True
-        taken = [a for a in attrs if mark < a.id <= newest and (low is None or a.id < low)]
-        if taken:
-            have = self.stored(t, mark)
-            taken = [a for a in taken if a.id not in have]
-        self.res.read += len(taken)
+        taken = [a for a in got.rows if (a.at, a.id) > place]
         queued = self._store(taken)
         self.doc["queue"].extend(queued)
         self.doc["writing"] = []
-        if len(attrs) < limit or any(a.id <= mark for a in attrs):
-            entry["watermark_id"] = max(mark, newest)
-            entry["in_progress"] = None
-        else:
-            entry["in_progress"] = {
-                "newest_id": newest,
-                "low_id": attrs[-1].id if low is None else min(low, attrs[-1].id),
-                "rank": offset + len(attrs),
+        if not got.more:
+            entry["walk"] = _begin(end + 1, walk["to"])
+        elif taken and taken[-1].at > walk["at"]:
+            last = taken[-1]
+            entry["walk"] = {
+                **_begin(last.at, walk["to"]),
+                "id": last.id,
+                "rank": sum(a.at == last.at for a in got.rows),
             }
+        else:  # the whole page lies in one second, or holds nothing new
+            entry["walk"] = {
+                **_begin(walk["at"], walk["to"]),
+                "id": taken[-1].id if taken else walk["id"],
+                "rank": offset + limit,
+            }
+            if not taken:
+                # The page holds the place reached and the platform says that rows follow: those
+                # that do not show are on its allow list.  The next page follows on this one, so
+                # its first row may lie beyond the place, and stepping back would never end.
+                entry["walk"]["firm"] = self.run_id
+        if entry["walk"]["at"] > walk["to"]:  # the end is reached, and its rows are stored
+            entry.update(read_to=walk["to"], walk=None)
         self.save()
-        return entry["in_progress"] is not None
+        return entry["walk"] is not None or entry["read_to"] < self.until
 
     def _store(self, taken: Sequence[Attribute]) -> list[dict[str, Any]]:
         """Write the rows of one page and return the queue entries of its batches.  The batches
         are named in the state before the first row is written."""
-        by_kind: dict[str, list[Attribute]] = {}
+        self.res.read += len(taken)
+        if not taken:
+            return []
+        kind, seen_day = KIND_OF_TYPE[taken[0].type], f"{self.day[0]:%Y-%m-%d}"
+        new: dict[str, IndicatorRow] = {}
         for a in taken:
-            by_kind.setdefault(KIND_OF_TYPE[a.type], []).append(a)
+            r = _row(a, self.ignore, batch_id="", seen_at=self.now, run_id=self.run_id)
+            new.setdefault(r.indicator_id, r)
+        stored = self.lake.known(list(new))
+        for i, r in list(new.items()):
+            if (i, SEARCH) in stored or (i, r.status) in stored:
+                del new[i]
+        self.res.known += len(taken) - len(new)
+        rows = list(new.values())
         batches = []
-        for kind, group in by_kind.items():
-            for k in range(0, len(group), self.batch_size):
-                chunk = group[k : k + self.batch_size]
-                ids = [a.id for a in chunk]
-                batch_id = digest(
-                    kind, group[0].type, str(min(ids)), str(max(ids)), f"{self.day[0]:%Y-%m-%d}"
-                )
-                built = []
-                for a in chunk:
-                    r = _row(
-                        a, self.ignore, batch_id=batch_id, seen_at=self.now, run_id=self.run_id
-                    )
-                    if (r.kind, r.value) in self.seen:
-                        continue
-                    self.seen.add((r.kind, r.value))
-                    built.append(r)
-                if built:
-                    batches.append((batch_id, kind, built))
+        for k in range(0, len(rows), self.batch_size):
+            chunk = rows[k : k + self.batch_size]
+            # named by what it holds: writing a batch replaces the rows of its name, and two pages of
+            # one day may begin and end with the same attributes
+            batch_id = digest(kind, taken[0].type, seen_day, *(r.indicator_id for r in chunk))
+            batches.append((batch_id, [replace(r, batch_id=batch_id) for r in chunk]))
         if not batches:
             return []
-        seen_day = f"{self.day[0]:%Y-%m-%d}"
-        self.doc["writing"] = [[batch_id, seen_day] for batch_id, _, _ in batches]
+        self.doc["writing"] = [[batch_id, seen_day] for batch_id, _ in batches]
         self.save()
         queued = []
-        for batch_id, kind, built in batches:
+        for batch_id, built in batches:
             self.lake.write(built, self.day)  # the rows are stored before the batch is queued
             n_search = sum(1 for r in built if r.status == SEARCH)
             for r in built:
@@ -261,45 +359,37 @@ def intake(
     ignore: Ignore,
     batch_size: int,
     pages_left: int,
+    first_s: int,
+    overlap_s: int,
     now: datetime,
     run_id: str,
     doc: dict[str, Any],
     save: Callable[[], None],
     lake: Lake,
 ) -> IntakeResult:
-    """Read new attributes of each type.  ``doc`` is the state's mapping (``types``, ``queue`` and
-    ``writing``) and ``save()`` writes it."""
+    """Read what changed of each type.  ``doc`` is the state's mapping (``types``, ``queue`` and
+    ``writing``) and ``save()`` writes it.  A platform that cannot be read is the result's
+    ``failed``, not raised: what was stored before it is still to be swept."""
     walk = _Walk(
-        intel, lake, ignore=ignore, batch_size=batch_size, now=now, run_id=run_id, doc=doc,
-        save=save,
+        intel, lake, ignore=ignore, batch_size=batch_size, overlap_s=overlap_s, now=now,
+        run_id=run_id, doc=doc, save=save,
     )  # fmt: skip
     res = walk.res
     walk.discard_unqueued()
-    if doc.get("marks") != MARKS:
-        tops = {t: intel.highest_id(t) for t in doc["types"]}  # all of them, or nothing changes
-        for t, top in tops.items():
-            print(
-                f"retro: {t}: watermark {doc['types'][t]['watermark_id']} is from before the search "
-                f"was ordered; replaced once by the highest id {top}",
-                file=sys.stderr,
-            )
-            doc["types"][t] = {"watermark_id": top, "in_progress": None}
-            res.started_at_id[t] = top
-        doc["marks"] = MARKS
-        save()
+    walk.set_marks(types, first_s)
     # the type that has waited longest for a page goes first, so a small page cap starves none
-    for t in sorted(types, key=lambda t: doc["types"].get(t, {}).get("read_at", "")):
-        if t not in doc["types"]:  # first install: the highest id is the watermark; take nothing
-            top = intel.highest_id(t)
-            doc["types"][t] = {"watermark_id": top, "in_progress": None}
-            res.started_at_id[t] = top
-            save()
-            continue
+    for t in sorted(types, key=lambda t: doc["types"][t].get("read_at", "")):
         more = True
-        while more and pages_left > 0:
-            more = walk.page(t)
+        while more and pages_left > 0 and not res.failed:
+            try:
+                more = walk.page(t)
+            except IntelError as exc:  # no further search in this run, for any type
+                res.failed = exc
             pages_left -= 1
             res.pages += 1
         if more:  # cut short, or no page at all
             res.types_unfinished.append(t)
+            if entry := doc["types"].get(t):
+                at = entry["walk"]["at"] if entry["walk"] else entry["read_to"]
+                res.left[t] = {"read_to": _iso(at), "hours": round((walk.until - at) / 3600, 1)}
     return res

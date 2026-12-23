@@ -23,9 +23,9 @@ metrics file that cannot be written fails the run.
 * Three secrets: `secret:retro-hunt/reader-password` (the lake login), `secret:retro-hunt/threat-intel-key`
   (a platform account of its own, read access to attributes only; never the ingest's key) and
   `secret:retro-hunt/ca` (the platform's CA).
-* Optionally the bounds (`retro_hunt_lookback_days`, `..._batch_size`, `..._max_statements_per_run`
-  and the others; each has a hard ceiling in the command, and a value above it stops the deploy),
-  `retro_hunt_ignore_domains`, `retro_hunt_ignore_networks`, `retro_hunt_oncalendar`.
+* Optionally the bounds and how the platform is read (`retro_hunt_lookback_days`, `..._batch_size`,
+  `..._first_days`, `..._overlap_hours` and the others; each has a hard ceiling in the command, and a value
+  above it stops the deploy), `retro_hunt_ignore_domains`, `..._ignore_networks`, `..._oncalendar`.
 
 ## Derived feeds (off by default)
 
