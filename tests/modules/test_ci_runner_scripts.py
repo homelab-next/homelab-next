@@ -689,6 +689,80 @@ def test_reserve_needs_another_repository():
             feeder.parse(base + bad)
 
 
+def _ups(waiting, working, prefix="hnx-ci-r"):
+    """The forge's runners of the first slots: so many wait for a job, so many have one."""
+    return [
+        {"id": i, "name": f"{prefix}{i}", "status": "online", "busy": i >= waiting}
+        for i in range(waiting + working)
+    ]
+
+
+def test_warm_lets_only_so_many_wait_and_tops_them_up_as_jobs_take_them():
+    def puts(status, runners=(), warm=3, **kw):
+        host = FakeHost(status)
+        extras = [(_OtherForge(0), ["ov"], "ov")]
+        forge = _IdleForge(list(runners))
+        feeder.Feeder(forge, host, _args(extras=extras, buffer=2, warm=warm, **kw)).round()
+        return len(host.puts)
+
+    assert puts(_status(["waiting"] * 8)) == 3
+    assert puts(_status(["waiting"] * 8), warm=0) == 8  # as before: every free slot
+    # spooled, booting and up without a job all wait; one with a job does not
+    st = _status(["running", "running", "booting", "waiting", "waiting"], spooled=["hnx-ci-t-a"])
+    assert puts(st, _ups(2, 0)) == 0
+    assert puts(st, _ups(1, 1)) == 0
+    assert puts(st, _ups(0, 2)) == 1
+    # a runner that is up and not listed yet still waits, another repository's never counts
+    st = _status(["running", "running", "waiting", "waiting", "waiting"])
+    assert puts(st) == 1
+    st["slots"]["0"]["runner"] = "hnx-ci-ov-1"
+    assert puts(st) == 2
+    # a slot that cannot be read says no name: it must not take a place for ever
+    st = _status(["unknown", "waiting", "waiting", "waiting", "waiting"])
+    st["slots"]["0"]["runner"] = None
+    assert puts(st) == 3
+    # the reserve still holds when it leaves less than that
+    assert puts(_status(["waiting"] * 8), reserve=6) == 2
+
+
+def test_with_warm_no_runner_of_the_main_repository_is_ever_released():
+    now = [0.0]
+    main, other = _IdleForge(_idle(3)), _OtherForge(2)
+    other.runners = lambda: _idle(1, "hnx-ci-ov-")
+    extras = [(other, ["ov"], "ov")]
+    status = _status(["running"] * 4, spooled=["hnx-ci-ov-a", "hnx-ci-ov-b"])  # no slot is free
+    args = _args(extras=extras, idle_ttl=100.0, warm=3)
+    f = feeder.Feeder(main, FakeHost(status), args, clock=lambda: now[0])
+    f.round()
+    now[0] = 150.0
+    f.round()
+    f.round()
+    assert main.deleted == []
+    assert other.deleted == [0]  # its own idle runners still go: nothing tops them up
+
+
+def test_who_works_is_asked_once_a_round_for_all_hosts_and_not_again_too_soon():
+    now, asked = [0.0], []
+    forge = _IdleForge([])
+    forge.runners = lambda: asked.append(now[0]) or []
+    hosts = [(t, FakeHost(_status(["waiting"] * 4))) for t in ("pma", "pmb")]
+    args = _args(warm=2, demand_interval=15.0, reap_every=100)
+    f = feeder.Feeder(forge, hosts, args, clock=lambda: now[0])
+    f.rounds = 1
+    for t in (0.0, 5.0, 10.0, 15.0):
+        now[0] = t
+        f.round()
+    assert asked == [0.0, 15.0]
+
+
+def test_warm_is_never_negative():
+    base = ["--repo", "o/r", "--host", "h", "--ssh-key", "k"]
+    assert feeder.parse(base).warm == 0
+    assert feeder.parse([*base, "--warm", "8"]).warm == 8
+    with pytest.raises(SystemExit):
+        feeder.parse([*base, "--warm", "-1"])
+
+
 def test_idle_runners_are_released_only_from_their_own_host():
     runners = _idle(2, "hnx-ci-pma-") + [
         {"id": 10 + i, "name": f"hnx-ci-pmb-{i}", "status": "online", "busy": False}

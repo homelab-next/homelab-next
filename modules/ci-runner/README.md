@@ -121,7 +121,11 @@ registrations are named `hnx-ci-<tag>-...`, and orphans and idle runners are jud
 that prefix, so one host's spooled registrations are never another host's orphans. A second
 repository (`--also`) is served on every host, with names `hnx-ci-<tag>-<also tag>-...`.
 `--reserve N` keeps N slots of every host free of the main repository's jobs, so that the second
-repository's never wait behind them. The selection variable stays `on` while any host answers and goes `off` only when none has for
+repository's never wait behind them. `--warm N` lets at most N runners of the main repository wait
+for a job on every host, tops them up as jobs take them, and never releases one. Without it they
+take every free slot and are deleted when the second repository's jobs need one; the forge can
+still hand a job to a runner deleted less than a minute before, and that job ends as cancelled
+without having started. Use it together with `--also`. The selection variable stays `on` while any host answers and goes `off` only when none has for
 `--down-after`; a host that fails does not stop the others' round (the round still reports it).
 
 ```sh

@@ -332,6 +332,19 @@ def taken(status: dict, also: list[str]) -> int:
     return sum(1 for x in names if not (marks and x.startswith(marks)))
 
 
+def unstarted(status: dict, also: list[str], busy: set[str]) -> int:
+    """The main repository's runners of one host that wait for a job or will soon: spooled, booting,
+    or up and not in ``busy``. A slot whose runner is unknown is not one of them."""
+    marks = tuple(f"{PREFIX}{x}-" for x in also)
+    names = {str(x) for x in status.get("spooled", [])}
+    names |= {
+        str(s["runner"])
+        for s in status.get("slots", {}).values()
+        if s.get("runner") and s.get("state") not in IDLE
+    }
+    return sum(1 for x in names - busy if not (marks and x.startswith(marks)))
+
+
 def new_name(tag: str) -> str:
     return f"{PREFIX}{tag}-{time.strftime('%m%d%H%M%S', time.gmtime())}-{secrets.token_hex(3)}"
 
@@ -370,6 +383,9 @@ class Feeder:
         self.host = self.targets[0].host
         self.extras = list(getattr(args, "extras", []) or [])  # [(Forge, labels, tag)]
         self.reserve = getattr(args, "reserve", 0)
+        self.warm = getattr(args, "warm", 0)
+        # (round asked in, when, names of the main repository's runners with a job)
+        self.working: tuple[int, float, set[str]] | None = None
         self.rounds = 0
         self.routed: str | None = None
         self.budget = getattr(forge, "budget", None) or Budget()
@@ -408,6 +424,17 @@ class Feeder:
             queued = None
         self.asked[i] = (self.rounds, now, queued)
         return self.asked[i]
+
+    def busy(self) -> set[str]:
+        """The main repository's runners that have a job, asked as seldom as a demand. An older
+        answer only makes the feeder wait a little before it tops up."""
+        now, last = self.clock(), self.working
+        every = getattr(self.args, "demand_interval", 0)
+        if last and (last[0] == self.rounds or now - last[1] < every):
+            return last[2]
+        names = {str(r.get("name", "")) for r in self.forge.runners() if r.get("busy")}
+        self.working = (self.rounds, now, names)
+        return names
 
     def round(self) -> None:
         self.rounds += 1
@@ -488,6 +515,9 @@ class Feeder:
                 also = [t.extra_tag(tag) for _, _, tag in self.extras]
                 share = st.get("slots_total", 0) - self.reserve - taken(st, also)
                 room = max(0, min(room, share))
+            if self.warm and room:
+                also = [t.extra_tag(tag) for _, _, tag in self.extras]
+                room = max(0, min(room, self.warm - unstarted(st, also, self.busy())))
             for _ in range(room):
                 name = new_name(t.tag)
                 t.host.put(name, self.forge.mint(name, self.args.labels))
@@ -504,17 +534,19 @@ class Feeder:
         queued jobs: when queued jobs of an ``--also`` repository wait and no slot is free, the
         main repository's idle runners are deleted (their VMs power off) one for one; and every
         repository's runners idle longer than ``--idle-ttl`` go too (all but ``--buffer`` of the
-        main repository's, which are its head start). Only this host's runners are considered."""
+        main repository's, which are its head start). Only this host's runners are considered.
+
+        With ``--warm`` no runner of the main repository is released: the forge still hands jobs to
+        a runner deleted less than a minute before, and such a job ends as cancelled, unstarted."""
         st, seen = t.status, t.seen
         now = self.clock()
         free = sum(1 for s in st.get("slots", {}).values() if s.get("state") in IDLE)
         ttl = getattr(self.args, "idle_ttl", 0)
         due = ttl > 0 and self.rounds % self.args.reap_every == 2 % self.args.reap_every
-        if not ((unmet > 0 and free == 0) or due):
+        if not ((unmet > 0 and free == 0 and not self.warm) or due):
             return
-        for forge, keep, starving in [(self.forge, self.args.buffer, unmet)] + [
-            (e[0], 0, 0) for e in self.extras
-        ]:
+        main = [] if self.warm else [(self.forge, self.args.buffer, unmet)]
+        for forge, keep, starving in main + [(e[0], 0, 0) for e in self.extras]:
             idle = idle_runners(forge.runners(), t.scope)
             ids = {r["id"] for r in idle}
             for rid in [k for k in seen if k not in ids]:
@@ -607,6 +639,13 @@ def parse(argv: list[str]):
         default=0,
         help="slots of every host the main repository never takes, free for the --also repositories",
     )
+    p.add_argument(
+        "--warm",
+        type=int,
+        default=0,
+        help="at most so many runners of the main repository wait for a job on every host, and none "
+        "of them is ever released (0: one for every idle slot, released when others need the slot)",
+    )
     p.add_argument("--token-command", nargs="+", default=["gh", "auth", "token"])
     p.add_argument("--once", action="store_true")
     a = p.parse_args(argv)
@@ -639,6 +678,8 @@ def parse(argv: list[str]):
             )
     if not a.demand_interval >= 0:
         p.error("--demand-interval is 0 or more seconds")
+    if a.warm < 0:
+        p.error("--warm is 0 or more")
     if a.reserve < 0 or (a.reserve and not a.extras):
         p.error("--reserve is 0 or more, and needs an --also repository to keep slots for")
     if not a.labels or a.buffer < 0 or a.reap_every < 1 or not all(t.isalnum() for t, _ in a.pools):
