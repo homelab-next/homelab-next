@@ -8,6 +8,9 @@ clamav_exclude_dirs: []
 # reported; a file that differs by one byte is.
 clamav_known_files: []
 clamav_private_mirror: ""
+# false: freshclam is installed but disabled and stopped, for a guest that cannot reach a mirror and whose signatures
+# are brought from outside; the health hook still judges their age (clamav_max_signature_age_days)
+clamav_freshclam_enabled: true
 clamav_max_signature_age_days: 3
 clamav_freshclam_config: /etc/clamav/freshclam.conf
 clamav_clamd_config: /etc/clamav/clamd.conf

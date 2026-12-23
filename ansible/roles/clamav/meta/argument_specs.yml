@@ -35,6 +35,10 @@ argument_specs:
         type: str
         description: "A lab signature mirror (host name) freshclam uses instead of the public one; empty = public."
         default: ""
+      clamav_freshclam_enabled: &enabled
+        type: bool
+        description: "false: freshclam is installed, disabled and stopped (the signatures are brought from outside the guest); their age is still judged."
+        default: true
       clamav_max_signature_age_days: &sigage
         type: int
         description: "The health hook fails when the daily signatures are older than this."
@@ -91,6 +95,7 @@ argument_specs:
       clamav_known_files: *known
       clamav_database_dir: *db
       clamav_private_mirror: *mirror
+      clamav_freshclam_enabled: *enabled
       clamav_freshclam_config: *freshclam
       clamav_clamd_config: *clamd
       clamav_cli: *cli
@@ -103,6 +108,7 @@ argument_specs:
   health:
     short_description: Fail unless a recent scan found nothing and the signatures are current.
     options:
+      clamav_freshclam_enabled: *enabled
       clamav_max_signature_age_days: *sigage
       clamav_database_dir: *db
       clamav_max_age_hours: *age
