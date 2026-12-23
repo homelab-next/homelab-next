@@ -105,25 +105,30 @@ Nothing here names a real host, address, VM id, account or domain; those live in
 
 ## Own image with a newer PHP
 
-The upstream image's PHP is older than the fix for CVE-2026-109618. `image/Dockerfile` builds the
-same upstream image (same reference and digest) with only Debian's `php8.4` packages upgraded to one
-exact version, and its Brotli library to the one with the fix for CVE-2026-111497. The application, user, entrypoint, command and ports are the upstream's. Using it is
-optional: with the upstream pin the role works as before.
+The upstream image is built once per release and keeps the Debian packages of that day: its PHP is
+older than the fix for CVE-2026-109618, its web server older than the fixes for CVE-2026-119618 and
+CVE-2026-137827. `image/Dockerfile` builds the same upstream image (same reference and digest) with
+every installed Debian package upgraded. The application, user, entrypoint, command and ports are the
+upstream's. Using it is optional: with the upstream pin the role works as before.
 
 **Build** (a checkout of this repository, on a machine with the network and the containerd image store):
 
 ```bash
-docker build --provenance=false --sbom=false -t localhost/hnx-freshrss:1.30.4-php8.4.29 modules/freshrss/image
+docker build --no-cache --provenance=false --sbom=false -t localhost/hnx-freshrss:1.30.4-php8.4.29 modules/freshrss/image
 docker run --rm --network none --entrypoint php localhost/hnx-freshrss:1.30.4-php8.4.29 -v
 docker image inspect --format '{{.Id}}' localhost/hnx-freshrss:1.30.4-php8.4.29      # sha256:<digest>, the pin
 docker save -o hnx-freshrss-1.30.4-php8.4.29.tar localhost/hnx-freshrss:1.30.4-php8.4.29
 sha256sum hnx-freshrss-1.30.4-php8.4.29.tar
 ```
 
-The build stops if a PHP package or `php -v` ends up older than wanted, or if any other package
-changes. The Debian security archive keeps only its newest version: when `ARG PHP_VERSION` is gone
-from it, set the version it then holds. A rebuild need not give the same digest; the pin is the one
-you built and saved.
+The build stops if the archive still offers an installed package something after the upgrade, or if
+Apache, PHP or Brotli end up below the `ARG` versions in the Dockerfile. `--no-cache` matters: a
+cached layer keeps the packages of the earlier build. The tag names the PHP that `php -v` prints.
+A rebuild does not give the same digest; the pin is the one you built and saved. Save a rebuild under
+a new archive name (add the date) and keep the old archive: going back needs it.
+
+Nothing rebuilds this image by itself. When a scan reports a fixed Debian package in it, build it
+again; for a fix that must be there, raise its `ARG` first.
 
 **Pin** (copy the archive to the guest first):
 
