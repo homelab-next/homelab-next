@@ -4,6 +4,7 @@ command, a setting it refuses stops the deploy, and the site must say whom the j
 
 from __future__ import annotations
 
+import grp
 import os
 import pwd
 import sys
@@ -142,3 +143,18 @@ def test_an_older_systemd_is_refused_before_a_unit_is_written(host, hook):
     r = run_role(host, ROLE, hook, role_vars(host, agent_watch_unit_dir=str(units)))
     assert r.returncode != 0 and "systemd 257 or later" in r.stdout, r.stdout + r.stderr
     assert not list(units.iterdir())
+
+
+def test_the_unit_runs_the_hnx_the_role_was_given(host):
+    """``agent_watch_hnx_bin`` checked and validated one program while ``ExecStart`` ran a fixed other one."""
+    units = host / "units"
+    units.mkdir()
+    r = run_role(host, ROLE, "units", role_vars(
+        host, agent_watch_unit_dir=str(units), agent_watch_last_run_dir=str(host / "last-run"),
+        agent_watch_last_run_group=grp.getgrgid(os.getgid()).gr_name,
+        agent_watch_last_run_writer=str(host / "libexec" / "hnx-last-run")))  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr
+    lines = (units / "hnx-agent-watch.service").read_text().splitlines()
+    assert [ln for ln in lines if ln.startswith("ExecStart=")] == [
+        f"ExecStart={host / 'bin' / 'hnx'} agent-watch run --config {host / 'etc/modules/watch/watch.yml'}"
+    ]

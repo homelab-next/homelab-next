@@ -554,7 +554,7 @@ budget) and the ten rotation slots.
 | `cti-fresh.timer` | C01 | `cti-schedule-fresh` | `0 * * * *` | `cti-fresh` | 50 |
 | `cti-publish.timer` | C02 | `cti-schedule-publish` | `20 * * * *` | `cti-publish` | 30 |
 | `cti-extract.timer` | C03 | `cti-schedule-extract` | `10 */4 * * *` | `cti-extract` | 60 |
-| `cti-cve.timer` | C04 | `cti-schedule-cve` | `0 14 * * *` | `cti-cve` | 60 |
+| `cti-cve.timer` | C04 | `cti-schedule-cve` | `30 9 * * *` | `cti-cve` | 60 |
 | `cti-enrich-honeypot.timer` | C05 | `cti-schedule-enrich-honeypot` | `30 21 * * *` | `cti-enrich-honeypot` | 70 |
 | `cti-graph-sync.timer` | C06 | `cti-schedule-graph-sync` | `0 13 * * *` | `cti-graph-sync` | 70 |
 | `cti-graph-report.timer` | C07 | `cti-schedule-graph-report` | `30 13 * * 0` | `cti-graph-report` | 70 |

@@ -18,7 +18,7 @@ User={{ agent_watch_user }}
 Group={{ agent_watch_group }}
 # the timer's runs are reported to the shared last-run record (the writer runs privileged: +)
 ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ agent_watch_last_run_dir }} --group {{ agent_watch_last_run_group }} --job timer:agent_watch/agent-watch --unit %n --calendar "{{ agent_watch_oncalendar }}" --delay 60
-ExecStart=/opt/hnx/bin/hnx agent-watch run --config {{ agent_watch_config_file }}
+ExecStart={{ agent_watch_hnx_bin }} agent-watch run --config {{ agent_watch_config_file }}
 ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ agent_watch_last_run_dir }} --group {{ agent_watch_last_run_group }} --job timer:agent_watch/agent-watch --unit %n --calendar "{{ agent_watch_oncalendar }}" --delay 60
 TimeoutStartSec=900
 TemporaryFileSystem={{ agent_watch_broker_state_root }}:ro {{ agent_watch_manifest | dirname }}:ro

@@ -93,7 +93,7 @@ TIMERS: tuple[tuple[str, str, str, int, int, str], ...] = (
     ("fresh", "0 * * * *", "cti-fresh", 50, 1800, "cti-fresh.timer"),
     ("publish", "20 * * * *", "cti-publish", 30, 1800, "cti-publish.timer"),
     ("extract", "10 */4 * * *", "cti-extract", 60, 7200, "cti-extract.timer"),
-    ("cve", "0 14 * * *", "cti-cve", 60, 43200, "cti-cve.timer"),
+    ("cve", "30 9 * * *", "cti-cve", 60, 43200, "cti-cve.timer"),
     (
         "enrich-honeypot",
         "30 21 * * *",
