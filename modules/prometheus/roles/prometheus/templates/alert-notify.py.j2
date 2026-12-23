@@ -6,13 +6,13 @@
 #   purpose: Post to the notify service when the set of firing alerts of the metrics service changes, and when the metrics service itself cannot be asked.
 #   owner: platform
 #   trigger: [timer:prometheus/alerts, role:prometheus]
-#   inputs: the metrics service's /api/v1/alerts on this host; the previous state files (and, with prometheus_alert_hold, how long each held alert has fired); each alert route's webhook token file; the event intake's token file (only when prometheus_event_intake_url is set); the mute file (planned work); the incident sender's state (only with prometheus_incident_routes); --mute, --unmute and --mutes (write and list the mute file); --test (post one channel-test message to the alert topic and to each route's topic; no event); --self-test-storm (render a 60-alert storm, post nothing)
-#   outputs: the state files and the last send's outcome (owner-only); for muted alerts, which are recorded and not paged, one minimum-priority "planned work" message when the set grows; with prometheus_alert_hold_textfile_dir the held and muted counts as node-exporter textfiles and, on a change of the firing set, one alert to the notify service (ntfy, publish token); for each alert route, on a change of the set it matches, one alert to its topic at its priority, and while that set is not empty a content-free POST to its webhook at most every webhook_every_minutes; and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes); and, only when prometheus_event_intake_url is set, one homelabnext.ops.alert.firing event per firing episode of an alert not on the ignore list to the event intake (names and the start time only, never alert text)
+#   inputs: the metrics service's /api/v1/alerts on this host; the previous state files (and, with prometheus_alert_hold, how long each held alert has fired); each alert route's webhook token file; the event intake's token file (only when prometheus_event_intake_url is set); the mute file (planned work); the incident sender's state (only with prometheus_incident_routes); --mute, --unmute and --mutes (write and list the mute file); --test (post one channel-test message to the alert topic, to each route's topic and to the quiet topic; no event); --self-test-storm (render a 60-alert storm, post nothing)
+#   outputs: the state files and the last send's outcome (owner-only); for muted alerts, which are recorded and not paged, one minimum-priority "planned work" message when the set grows; with prometheus_notify_quiet_topic that message, a post of only good news and the alerts of prometheus_alert_quiet to that topic at priority 2 at most; with prometheus_alert_hold_textfile_dir the held and muted counts as node-exporter textfiles and, on a change of the firing set, one alert to the notify service (ntfy, publish token); for each alert route, on a change of the set it matches, one alert to its topic at its priority, and while that set is not empty a content-free POST to its webhook at most every webhook_every_minutes; and, while the Watchdog rule fires, the dead-man heartbeat (one minimum-priority message to the heartbeat topic, at most every few minutes); and, only when prometheus_event_intake_url is set, one homelabnext.ops.alert.firing event per firing episode of an alert not on the ignore list to the event intake (names and the start time only, never alert text)
 #   installs_to: /usr/local/libexec/homelabnext/prometheus-alert-notify
 #   exit:
 #     "0": checked (and alerted, if the firing set changed)
 #     "1": the metrics service could not be asked (alerted once after the configured number of minutes) (or, with --test, the channel did not deliver; or, with --self-test-storm, a storm's message would not fit the receiver; or, with --mute or --unmute, it was refused and nothing was written)
-#     "2": the alert, a route's alert or webhook call, the heartbeat or an alert event could not be sent; it stays owed to the next run; or the mute file is broken and nothing is muted
+#     "2": the alert, a quiet alert, a route's alert or webhook call, the heartbeat or an alert event could not be sent; it stays owed to the next run; or the mute file is broken and nothing is muted; or the state of the quiet topic or an entry of prometheus_alert_quiet is broken and those alerts go to the alert topic
 """Managed by homelabnext (role prometheus); local changes are overwritten.  The metrics service
 evaluates the alert rules; this posts what fires.  State-diffed, as every alerting control here:
 a message goes out only when the SET of firing alerts differs from the set last posted (new ones
@@ -39,6 +39,13 @@ Incident routes (prometheus_incident_routes) have a sender of their own (prometh
 alert that sender has taken is not posted to the alert topic as well, but only while its state proves that
 it works: with no state, one that cannot be read, or no good run in INCIDENT_MAX_AGE, and for an alert it
 has not taken within INCIDENT_GRACE, everything is posted here as if there were no such route.
+
+The quiet topic (prometheus_notify_quiet_topic, none by default) takes, at priority 2 at most, what needs no sound:
+planned work, a post to the alert topic that is only good news, and the alerts prometheus_alert_quiet names, which
+are then not posted to the alert topic.  Those have a state of their own, so each topic hears of its own set.  A
+critical or a security alert is never quiet, and one the alert topic has been told of stays there until it ends.
+Every doubt goes to the alert topic: an entry that does not compile or fits any alert, a state that cannot be read
+or written, a quiet topic that has taken no post for QUIET_GRACE (what is new then).
 
 Alert routes (prometheus_alert_routes) are additive, the role-level equivalent of an Alertmanager
 receiver: each route picks the firing alerts it matches (alertname in `alertname_in`, OR every
@@ -76,6 +83,7 @@ API = {{ ('http://' ~ prometheus_bind ~ ':' ~ (prometheus_port | int | string)) 
 NOTIFY_URL = {{ prometheus_notify_url | to_json }}
 TOPIC = {{ prometheus_notify_topic | to_json }}
 PRIORITY = {{ prometheus_notify_priority | int }}
+QUIET_TOPIC = {{ prometheus_notify_quiet_topic | to_json }}  # "": none, and everything goes to TOPIC
 TOKEN_FILE = {{ prometheus_notify_auth_file | to_json }}
 LAB = {{ prometheus_logical_id | to_json }}
 HEARTBEAT_TOPIC = {{ prometheus_heartbeat_topic | to_json }}
@@ -130,6 +138,16 @@ INCIDENTS = [
     },
 {% endfor %}
 ]
+# quiet alerts: posted to QUIET_TOPIC instead of TOPIC
+QUIET_ALERTS = [
+{% for q in prometheus_alert_quiet %}
+    {
+        "alertname_in": {{ (q.alertname_in | default([])) | to_json }},
+        "label_regex": {{ (q.label_regex | default({})) | to_json }},
+    },
+{% endfor %}
+]
+QUIET_GRACE = 900  # seconds without one post that worked after which new quiet alerts are posted to TOPIC
 INCIDENT_MAX_AGE = 600  # seconds since the incident sender's last good run after which its alerts are posted here
 INCIDENT_GRACE = 180  # seconds that sender has to take an alert of its routes (it runs every minute)
 CLOCK_SLACK = 120  # seconds a time may lie ahead of now before the clock is taken to have stepped
@@ -145,6 +163,7 @@ MUTES = os.path.join(STATE_DIR, "mutes.json")  # the mute file: {"mutes": [{targ
 PLANNED = os.path.join(STATE_DIR, "planned-state.json")  # the muted alerts now firing
 INCIDENT_STATE = os.path.join(STATE_DIR, "incident-state.json")  # the incident sender's: read here, never written
 INCIDENT_WAIT = os.path.join(STATE_DIR, "incident-wait.json")  # {alert key: since when it is not taken}
+QUIET_STATE = os.path.join(STATE_DIR, "quiet-state.json")  # what QUIET_TOPIC has been told
 MUTE_MAX = 3600  # seconds: no mute is longer, and none is written further ahead
 MUTE_SLACK = 5  # seconds a mute's start may lie ahead of now
 MUTE_KEYS = {"target", "reason", "who", "since", "until"}
@@ -286,14 +305,25 @@ def send(title, body, priority=None, topic=None, tags="homelabnext,prometheus"):
     record()
 
 
+def send_quiet(quiet, title, body, priority=QUIET):
+    """Deliver one message to QUIET_TOPIC, never louder than QUIET, and keep in its state `quiet` since
+    when no post there has worked."""
+    try:
+        send(title, body, min(QUIET, PRIORITY, priority), topic=QUIET_TOPIC)
+    except Exception:
+        quiet["failing_since"] = quiet["failing_since"] or time.time()
+        raise
+    quiet["failing_since"] = 0
+
+
 def run_test():
     """`--test`: one low-priority message through exactly the path a real alert takes, to the alert
-    topic and to each alert route's topic (the publish token may not be allowed on one of them).
+    topic, to each alert route's topic and to the quiet topic (the publish token may not be allowed on one of them).
     No webhook is called: it starts an automated agent.  Exits 0 when every topic delivered, 1
     with the errors (never the token) when one did not."""
     text = f"metrics alert channel test from {LAB}"
     failed = []
-    for topic in [TOPIC] + sorted({r["topic"] for r in ROUTES} - {TOPIC}):
+    for topic in [TOPIC] + sorted({QUIET_TOPIC, *(r["topic"] for r in ROUTES)} - {TOPIC, ""}):
         try:
             send(text, text, priority=1, topic=topic)
         except Exception as exc:
@@ -370,7 +400,12 @@ def load_state():
     try:
         with open(STATE, encoding="utf-8") as fh:
             prev = json.load(fh)
-    except (OSError, ValueError):
+        if not isinstance(prev, dict):
+            raise ValueError("not a record of alerts")
+    except FileNotFoundError:
+        prev = {}
+    except (OSError, ValueError) as exc:
+        print(f"alert state: it cannot be read ({type(exc).__name__}); what fires is posted again", file=sys.stderr)
         prev = {}
     alerted = prev.get("alerted", {})
     if not isinstance(alerted, dict):
@@ -378,12 +413,12 @@ def load_state():
     misses = prev.get("misses", 0)
     parked = prev.get("parked", {})  # posted before a mute, and not yet settled after it
     return (alerted, misses if isinstance(misses, int) else 0, prev.get("unreachable_posted") is True,
-            parked if isinstance(parked, dict) else {})
+            parked if isinstance(parked, dict) else {}, prev.get("recovery_owed") is True)
 
 
-def save_state(alerted, misses, unreachable_posted, parked):
+def save_state(alerted, misses, unreachable_posted, parked, recovery_owed):
     write_private(STATE, {"alerted": alerted, "misses": misses, "unreachable_posted": unreachable_posted,
-                          **({"parked": parked} if parked else {})})
+                          **({"parked": parked} if parked else {}), **({"recovery_owed": True} if recovery_owed else {})})
 
 
 def utc_minute(epoch):
@@ -528,6 +563,63 @@ def seat_only_alerts(labelled):
     }, 0
 
 
+def quiet_alerts(labelled):
+    """(keys for QUIET_TOPIC, 0 or 2).  A critical or a security alert is never among them.  An entry that
+    does not compile, or with no real condition (it fits any alert), makes nothing quiet; the others count."""
+    matchers, rc = [], 0
+    for number, entry in enumerate(QUIET_ALERTS, 1):
+        try:
+            matches = route_matcher(entry)
+            if not (entry["alertname_in"] or entry["label_regex"]) or any(
+                matches(dict.fromkeys(entry["label_regex"], value)) for value in ("", "zz-no-such-value")
+            ):
+                raise ValueError("it would fit any alert")
+            matchers.append(matches)
+        except (re.error, ValueError) as exc:
+            print(f"quiet alerts: entry {number} is not used ({exc}); its alerts are posted to the alert topic", file=sys.stderr)
+            rc = 2
+    return {
+        key
+        for key, labels in labelled.items()
+        if labels.get("severity", "").strip().lower() != "critical" and not is_security(labels) and any(m(labels) for m in matchers)
+    }, rc
+
+
+def load_quiet(now):
+    """(what QUIET_TOPIC has been told, is that record good, why new quiet alerts go to TOPIC instead or "").
+    No file is an empty record.  It is written back at once: a post that could not be recorded after it would
+    be repeated on every run.  A topic that took no post for QUIET_GRACE is tried once more here, first."""
+    quiet = {"alerted": {}, "parked": {}, "failing_since": 0}
+    if not QUIET_TOPIC:
+        try:
+            os.remove(QUIET_STATE)  # turned off: what it says is of no use to a later start
+        except OSError:
+            pass
+        return quiet, True, ""
+    try:
+        try:
+            with open(QUIET_STATE, encoding="utf-8") as fh:
+                doc = json.load(fh)
+            told, since = [doc["alerted"], doc["parked"]], doc["failing_since"]
+            if not all(isinstance(text, str) for texts in told for text in texts.values()) or not 0 <= since < 1e11:
+                raise ValueError("not a record of alerts")
+            quiet = {"alerted": told[0], "parked": told[1], "failing_since": since}
+        except FileNotFoundError:
+            pass
+        write_private(QUIET_STATE, quiet)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        return quiet, False, f"its state cannot be read or written ({type(exc).__name__})"
+    if quiet["failing_since"] and not 0 <= now - quiet["failing_since"] < QUIET_GRACE:
+        since = utc_minute(quiet["failing_since"])
+        try:
+            send_quiet(quiet, f"the quiet topic of {LAB} works again", f"It had taken no post since {since}. What the alert topic was told meanwhile stays there until it ends.")
+        except Exception as exc:
+            print(f"quiet topic: {describe(exc)}", file=sys.stderr)
+            return quiet, True, f"no post to it has worked since {since}"
+        write_private(QUIET_STATE, quiet)  # now: a run killed later must not say it again
+    return quiet, True, ""
+
+
 def incident_alerts(labelled, now):
     """(keys left to the incident sender, why its alerts are posted here instead or "").  Security alerts
     are never left to it.  Any doubt leaves nothing."""
@@ -601,9 +693,10 @@ def planned_text(key, firing, entry):
     return f"PLANNED WORK {firing[key][1]} (muted until {entry['until']} by {clean(entry['who'], 64)}: {clean(entry['reason'], 200)})"
 
 
-def record_planned(firing, muted, prev):
-    """The record of the muted alerts, and one minimum-priority message to TOPIC when the set grows
-    (or a mute is replaced).  Returns 0, or 2 when the message or the record could not be written."""
+def record_planned(firing, muted, prev, quiet=None):
+    """The record of the muted alerts, and one minimum-priority message to TOPIC (to QUIET_TOPIC with its
+    state `quiet`) when the set grows (or a mute is replaced).  Returns 0, or 2 when the message or the
+    record could not be written."""
     records = {k: {"summary": firing[k][1], "who": e["who"], "reason": e["reason"], "until": e["until"],
                    "announced": prev.get(k, {}).get("announced") == e["until"] and e["until"]}
                for k, e in muted.items()}
@@ -612,7 +705,10 @@ def record_planned(firing, muted, prev):
         title = f"planned work on {LAB}: {len(muted)} alert(s) muted"
         items = [("new", planned_text(k, firing, muted[k])) for k in sorted(muted)]
         try:
-            send(title, fit(items, BODY_MAX), 1)
+            if quiet is None:
+                send(title, fit(items, BODY_MAX), 1)
+            else:
+                send_quiet(quiet, title, fit(items, BODY_MAX), 1)
             for r in records.values():
                 r["announced"] = r["until"]
         except Exception as exc:  # owed: tried again on the next run
@@ -801,10 +897,27 @@ def fit(items, limit):
     return text.encode("utf-8")[:limit].decode("utf-8", "ignore")
 
 
-def message(firing, alerted, recovered, since=None, waiting=0, planned=0, mute_ok=True, elsewhere=0, failing=""):
+def only_good_news(firing, alerted, mute_ok):
+    """Nothing new, the mute file fine and nothing critical left (resolved, cleared, the metrics service back).
+    A still-firing critical keeps the sound: it may have been a warning when it was posted (severity is not in
+    the key)."""
+    return not set(firing) - set(alerted) and mute_ok and not any(severity == "critical" for severity, _ in firing.values())
+
+
+def other_topic(kind, told, untold, where):
+    """What `message` says of the alerts that fire and belong to the other topic: how many were `told`
+    there, and how many (`untold`) nobody has been told of (held back, or the post failed)."""
+    return " ".join(
+        [f"{told} {kind} alert(s) still firing, told on the {where}."] * bool(told)
+        + [f"{untold} {kind} alert(s) still firing, told nowhere yet."] * bool(untold)
+    )
+
+
+def message(firing, alerted, recovered, since=None, waiting=0, planned=0, mute_ok=True, elsewhere=0, failing="", other="", unquiet=""):
     """`since`: the start of each alert that was held back until now; `waiting`: how many still are;
     `planned`: how many are muted; `mute_ok`: False when the mute file is broken; `elsewhere`: how many
-    the incident sender posts; `failing`: why it does not."""
+    the incident sender posts; `failing`: why it does not; `other`: what still fires on the other of TOPIC
+    and QUIET_TOPIC; `unquiet`: why the quiet alerts are posted to TOPIC."""
     since = since or {}
     new = sorted(set(firing) - set(alerted))
     new.sort(key=lambda k: firing[k][0] != "critical")  # critical first (stable: still by key)
@@ -827,16 +940,46 @@ def message(firing, alerted, recovered, since=None, waiting=0, planned=0, mute_o
         items.append(("head", f"{waiting} held alert(s) still firing, not posted yet."))
     if elsewhere and not firing:
         items.append(("head", f"{elsewhere} alert(s) of a running incident still firing, posted on the incident's topic."))
+    if other and not firing:
+        items.append(("head", other))
     if failing and new:
         items.append(("head", f"The alerts of the incident routes are posted here: {failing}."))
+    if unquiet and new:
+        items.append(("head", f"The alerts of the quiet topic are posted here: {unquiet}."))
     items += [("new", f"FIRING {firing[k][1]}" + (f" (firing since {utc_minute(since[k])}, held back until now)" if k in since else "")) for k in new]
     items += [("gone", f"RESOLVED {alerted[k]}") for k in gone]
     items += [("still", firing[k][1]) for k in sorted(set(firing) & set(alerted))]
     critical = any(firing[k][0] == "critical" for k in new)
-    # nothing new, the mute file fine and nothing critical left: only good news (resolved, cleared, the metrics service back).
-    # A still-firing critical keeps the sound: it may have been a warning when it was posted (severity is not in the key).
-    good = not new and mute_ok and not any(severity == "critical" for severity, _ in firing.values())
+    good = only_good_news(firing, alerted, mute_ok)
     return title[:200], fit(items, BODY_MAX), (min(QUIET, PRIORITY) if good else CRITICAL if critical else PRIORITY)
+
+
+def run_quiet(quiet, usable, calm, firing, held, since, muted, elsewhere, counts):
+    """The quiet alerts (`calm`): post QUIET_TOPIC when their set changed (a failed post, or one that is not
+    tried because the topic is not `usable`, stays owed), on a state of their own, written directly after the
+    post.  `elsewhere`: what TOPIC has been told, and the seat-only alerts (one that this topic was told
+    of is never left to the incident sender); `counts`: the figures for `message`.  Returns 0 or 2."""
+    told, parked = quiet["alerted"], quiet["parked"]
+    posted = park(told, muted, parked, firing)
+    # one that still fires and has been told elsewhere since (it became critical) goes without a RESOLVED line
+    told, parked, posted = ({k: v for k, v in d.items() if k not in firing or k not in elsewhere} for d in (told, parked, posted))
+    # one that is not quiet any more and not told elsewhere yet (that post failed) stays on record
+    kept = {k: v for k, v in {**parked, **told}.items() if k in firing and k not in calm and k not in muted}
+    told, parked = ({k: v for k, v in d.items() if k not in kept} for d in (told, parked))
+    shown = {k: firing[k] for k in calm if k not in held and k not in muted}
+    owed = set(shown) != set(told)
+    if owed and usable:
+        title, body, _priority = message(shown, told, False, since, **counts)
+        try:
+            send_quiet(quiet, ("quiet: " + title)[:200], body)  # TOPIC's own good news comes to this topic too
+            told, owed = {k: v[1] for k, v in shown.items()}, False
+        except Exception as exc:
+            print(f"quiet alert not sent: {describe(exc)}", file=sys.stderr)
+    if owed:
+        told, posted = unsettled(told, parked, posted)
+    # failing_since stays until a post there works, also when nothing is owed: an alert that comes and goes on a dead topic counts too
+    write_private(QUIET_STATE, {"alerted": {**kept, **told}, "parked": posted, "failing_since": quiet["failing_since"]})
+    return 2 if owed else 0
 
 
 def route_matcher(route):
@@ -1051,7 +1194,7 @@ def main():
         return run_test()
     if "--self-test-storm" in sys.argv[1:]:
         return run_self_test_storm()
-    alerted, misses, unreachable_posted, parked = load_state()
+    alerted, misses, unreachable_posted, parked, recovery_owed = load_state()
     here = {**parked, **alerted}  # what TOPIC has been told
     rc = 0
     try:
@@ -1066,13 +1209,21 @@ def main():
             except Exception as sent:
                 print(f"alert not sent: {describe(sent)}", file=sys.stderr)
                 rc = 2
-        save_state(alerted, misses, unreachable_posted, parked)
+        save_state(alerted, misses, unreachable_posted, parked, recovery_owed)
         return rc or 1
-    recovered = unreachable_posted
+    recovered = unreachable_posted or recovery_owed
+    try:
+        quiet, trusted, unquiet = load_quiet(time.time())
+    except Exception as exc:  # whatever went wrong, the alert is posted
+        quiet, trusted, unquiet = {"alerted": {}, "parked": {}, "failing_since": 0}, False, f"its state could not be judged ({type(exc).__name__})"
+    if unquiet:
+        print(f"quiet topic: {unquiet}; its alerts are posted to the alert topic", file=sys.stderr)
+    quiet_on = bool(QUIET_TOPIC) and not unquiet
+    told_quiet = {**quiet["parked"], **quiet["alerted"]}  # what QUIET_TOPIC has been told
     muted, mute_ok = muted_alerts(labelled, time.time())
     planned = load_planned()
     try:  # an alert posted before its mute is not held again after it
-        held, since, hold_rc = held_alerts(firing, labelled, active, here, watchdog, time.time())
+        held, since, hold_rc = held_alerts(firing, labelled, active, {**told_quiet, **here}, watchdog, time.time())
     except Exception as exc:  # whatever went wrong, the alert is posted
         print(f"alert hold failed ({type(exc).__name__}); nothing is held", file=sys.stderr)
         held, since, hold_rc = set(), {}, 2
@@ -1087,38 +1238,75 @@ def main():
         left, failing = set(), f"the incident sender's state could not be judged ({type(exc).__name__})"
     if failing:
         print(f"incident routes: {failing}; their alerts are posted to the alert topic", file=sys.stderr)
-    left -= seat | set(here)  # one that TOPIC has been told of stays there until it is resolved
-    waiting = len(held - seat - left)  # what TOPIC is still going to hear about
+    left -= seat | set(here) | set(told_quiet)  # one that TOPIC has been told of stays there until it is resolved
+    try:
+        calm, calm_rc = quiet_alerts(labelled) if QUIET_TOPIC and trusted else (set(), 0)
+    except Exception as exc:  # whatever went wrong, the alert is posted
+        print(f"quiet alerts failed ({type(exc).__name__}); every alert is posted to the alert topic", file=sys.stderr)
+        calm, calm_rc = set(), 2
+    if unquiet:  # what the quiet topic has been told already need not ring
+        calm &= set(quiet["alerted"])
+    calm -= seat | left | set(here)
+    waiting = len(held - seat - left - calm)  # what TOPIC is still going to hear about
     said = {k: e for k, e in muted.items() if k not in seat}  # planned work TOPIC is told about
-    mute_rc = record_planned(firing, said, planned)
-    write_held_gauge(waiting)
+    mute_rc = record_planned(firing, said, planned, quiet if quiet_on else None)
+    write_held_gauge(len(held - seat - left))
     write_mute_gauge(len(muted), mute_ok)
-    shown = {k: v for k, v in firing.items() if k not in held and k not in muted and k not in seat and k not in left}
+    shown = {k: v for k, v in firing.items() if k not in held and k not in muted and k not in seat and k not in left and k not in calm}
     summaries = {k: v[1] for k, v in shown.items()}
+    counts = {"planned": len(said), "mute_ok": mute_ok, "elsewhere": len(left)}
+    calm_now = calm - set(muted)
+    # a new one counts as told: it is posted in this very run, unless no post there works
+    calm_told = {k for k in calm_now if k in told_quiet or (k not in held and not quiet["failing_since"])}
+    quiet_rc = 2 if unquiet else 0
     if set(shown) != set(alerted) or recovered:
-        title, body, priority = message(shown, alerted, recovered, since, waiting, len(said), mute_ok, len(left), failing)
+        other = other_topic("quiet", len(calm_told), len(calm_now - calm_told), "quiet topic only")
+        title, body, priority = message(shown, alerted, recovered, since, waiting, failing=failing, other=other, unquiet=unquiet, **counts)
+        aside = quiet_on and only_good_news(shown, alerted, mute_ok)
         try:
-            send(title, body, priority)
-            alerted, unreachable_posted = summaries, False
+            if aside:
+                send_quiet(quiet, title, body)
+            else:
+                send(title, body, priority)
+            alerted, unreachable_posted, recovery_owed = summaries, False, False
         except Exception as exc:  # the alert stays owed
             print(f"alert not sent: {describe(exc)}", file=sys.stderr)
-            rc = 2
+            if aside:  # only the good news is owed: what comes back before it is told rings again
+                quiet_rc = 2
+                parked = {**parked, **{k: v for k, v in alerted.items() if k not in shown}}
+                unreachable_posted, recovery_owed = False, recovered
+            else:
+                rc = 2
             alerted, posted = unsettled(alerted, parked, posted)
-    save_state(alerted, 0, unreachable_posted, posted)
-    # the routes are additive: they run whatever the main post did, and never change it, and they
-    # get every firing alert and, for those with `hold`, which of them are held back
-    routes_rc = run_routes(firing, labelled, held, muted)
-    # a failing alert post (rc 2) skips the heartbeat on purpose: the notify path is broken, so the
-    # heartbeat could not be delivered either, and the watch's silence is then the honest signal
-    heartbeat_rc = 0 if rc else heartbeat(watchdog)
+    try:
+        save_state(alerted, 0, unreachable_posted, posted, recovery_owed)
+        # the routes are additive: they run whatever the main post did, and never change it, and they
+        # get every firing alert and, for those with `hold`, which of them are held back
+        routes_rc = run_routes(firing, labelled, held, muted)
+        # a failing alert post (rc 2) skips the heartbeat on purpose: the notify path is broken, so the
+        # heartbeat could not be delivered either, and the watch's silence is then the honest signal
+        heartbeat_rc = 0 if rc else heartbeat(watchdog)
+    finally:
+        # the quiet topic after everything that rings, also when that raised (a state that cannot be written); a
+        # failure of it fails the run and stops nothing.  A state that could not be read is started afresh only
+        # when TOPIC has been told
+        if QUIET_TOPIC and (trusted or not rc):
+            try:
+                rung = len(set(shown) & set(alerted))
+                counts["other"] = other_topic("other", rung, len(shown) - rung + waiting, "alert topic")
+                elsewhere = seat | set(alerted) | set(posted)
+                quiet_rc = run_quiet(quiet, quiet_on, calm, firing, held, since, muted, elsewhere, {**counts, "waiting": len(held & calm)}) or quiet_rc
+            except Exception as exc:
+                print(f"quiet alerts failed: {type(exc).__name__}", file=sys.stderr)
+                quiet_rc = 2
     # the alert events come last and cannot raise: a failure of theirs delays and stops nothing above
     try:
         events_rc = run_events(firing, labelled, active, muted)
     except Exception as exc:
         print(f"alert events failed: {type(exc).__name__}", file=sys.stderr)
         events_rc = 2
-    # a broken mute file, or planned work not announced, fails the run but never stops the heartbeat
-    return rc or heartbeat_rc or routes_rc or events_rc or hold_rc or seat_rc or mute_rc or (0 if mute_ok else 2)
+    # a broken mute file, planned work not announced or a failed quiet post fails the run but never stops the heartbeat
+    return rc or heartbeat_rc or routes_rc or events_rc or hold_rc or seat_rc or mute_rc or quiet_rc or calm_rc or (0 if mute_ok else 2)
 
 
 if __name__ == "__main__":

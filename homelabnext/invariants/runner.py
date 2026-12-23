@@ -34,8 +34,10 @@ import os
 import pathlib
 import re
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass
 
 from .api import ERROR, FAIL, PASS, SKIP, Context, Registry
 
@@ -44,6 +46,7 @@ __all__ = [
     "EXIT_FAIL",
     "EXIT_PASS",
     "RESULTS_SCHEMA",
+    "Ring",
     "diff_state",
     "load_state",
     "metrics_text",
@@ -392,6 +395,74 @@ def standing_body(
     return "\n".join(parts).encode("utf-8")[:PAGE_MAX_BYTES].decode("utf-8", "ignore")
 
 
+@dataclass(frozen=True)
+class Ring:
+    """The criteria (``ids``) whose red goes to a second ``sender``, on the channel named ``channel``.
+
+    What that channel has been told is kept beside the state file (``<state>.ring``) and counts
+    for that channel only: under another name every listed criterion that is red is told again.
+    So it is when the state file does not know that red: every doubt rings."""
+
+    ids: Collection[str]
+    sender: Callable[[str, str], None]
+    channel: str
+
+
+def _ring_path(state_path) -> pathlib.Path:
+    return pathlib.Path(str(state_path) + ".ring")
+
+
+def _load_told(state_path, ring: Ring) -> set[str]:
+    """The listed ids whose present red the ring channel knows.  In doubt none: it is told again."""
+    try:
+        doc = json.loads(_ring_path(state_path).read_text())
+        return set(doc["told"]) if doc["channel"] == ring.channel else set()
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+
+
+def _save_told(state_path, ring: Ring, told: set[str]) -> None:
+    from homelabnext.state import atomic_write_text
+
+    path = _ring_path(state_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    doc = {"channel": ring.channel, "told": sorted(told)}
+    atomic_write_text(path, json.dumps(doc, indent=2, sort_keys=True) + "\n")
+
+
+def _ring_changes(
+    results_doc: dict, prev: Mapping[str, str], state_path, ring: Ring, statements, baseline: bool
+) -> tuple[set[str], Exception | None]:
+    """Tell the ring channel its listed reds it does not know yet: ``(still owed, what failed)``."""
+    res = results_doc["results"]
+    # one that passes is forgotten at once, also when its recovery cannot be posted: its next red rings
+    told = {
+        i
+        for i in _load_told(state_path, ring)
+        if prev.get(i) in RED and res.get(i, {"status": SKIP})["status"] != PASS
+    }
+    owed = sorted(i for i in ring.ids if i in res and res[i]["status"] in RED and i not in told)
+    failed = None
+    if owed and not baseline:
+        try:
+            ring.sender("Invariant newly broken", page_body(owed, res, statements))
+        except Exception as ex:
+            # type only: a command's error repeats the whole page
+            print(
+                f"[invariants] not delivered to {ring.channel} ({type(ex).__name__}), "
+                f"owed for the next run: {', '.join(owed)}",
+                file=sys.stderr,
+            )
+            failed = ex
+    if failed is None:
+        told, owed = told | set(owed), []
+    try:
+        _save_told(state_path, ring, told)
+    except OSError as ex:
+        failed = failed or ex
+    return set(owed), failed
+
+
 def page_changes(
     results_doc: dict,
     state_path,
@@ -403,6 +474,7 @@ def page_changes(
     standing_every_s: int = 86400,
     now: dt.datetime | None = None,
     seat: Collection[str] = (),
+    ring: Ring | None = None,
 ) -> tuple[list[str], list[str]]:
     """Send at most one 'newly broken' and one 'recovered' message, then persist state.
 
@@ -421,9 +493,33 @@ def page_changes(
     ``seat`` holds the ids of the criteria with ``route: seat``: they are left out of all three
     messages.  Their status is still kept in the state and the standing file, and the return value
     still lists them.
+
+    ``ring`` (off when None) gives some criteria a channel of their own: their 'newly broken' goes
+    to ``ring.sender`` instead, one message, and everything else about them (recovered, still red)
+    stays with ``sender``.  Each channel owes its own set: the ring post goes first, a failed one
+    keeps back only its own criteria, and it is raised after the rest was sent and saved.  A listed
+    criterion is told here even when it is also in ``seat``.
     """
     prev = load_state(state_path)
     newly, rec = diff_state(prev, results_doc)
+    own: Collection[str] = ()
+    unsaid: set[str] = set()
+    ring_failed = None
+    if ring is not None:
+        own = ring.ids
+        seat = set(seat) - set(own)
+        unsaid, ring_failed = _ring_changes(
+            results_doc, prev, state_path, ring, statements, baseline
+        )
+        known = {
+            i: r
+            for i, r in results_doc["results"].items()
+            if i in own and i not in unsaid and r["status"] in RED
+        }
+        try:  # before the other channel is tried: a failure there would ring these again
+            save_state(state_path, prev, {"results": known})
+        except OSError as ex:
+            ring_failed = ring_failed or ex
     clock = (now or dt.datetime.now(dt.UTC)).replace(microsecond=0)
     digest_due, standing = False, None
     if standing_after_s is not None:
@@ -445,7 +541,7 @@ def page_changes(
         digest_due = last is None or (clock - last).total_seconds() >= standing_every_s
     if not baseline:
         res = results_doc["results"]
-        said_new = [i for i in newly if i not in seat]
+        said_new = [i for i in newly if i not in seat and i not in own]
         said_rec = [i for i in rec if i not in seat]
         if said_new:
             sender("Invariant newly broken", page_body(said_new, res, statements))
@@ -457,11 +553,15 @@ def page_changes(
             if rows:
                 sender(STANDING_TITLE, standing_body(rows, statements))
                 standing[_DIGEST_KEY] = clock.isoformat()
-    save_state(state_path, prev, results_doc)
+    # a listed red its channel was not told of is not remembered as told
+    said = {i: r for i, r in results_doc["results"].items() if i not in unsaid}
+    save_state(state_path, prev, {"results": said})
     if standing is not None:
         from homelabnext.state import atomic_write_text
 
         atomic_write_text(
             _since_path(state_path), json.dumps(standing, indent=2, sort_keys=True) + "\n"
         )
+    if ring_failed is not None:
+        raise ring_failed
     return newly, rec

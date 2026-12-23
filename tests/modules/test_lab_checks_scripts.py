@@ -469,6 +469,41 @@ def test_notify_posts_the_message_with_the_token_and_a_failed_delivery_exits_non
     assert notify.main(["only-one-arg"]) == 2
 
 
+@pytest.mark.parametrize(
+    "setting, said",
+    [
+        ({}, ["4", "2", "3"]),
+        ({"max_priority": 5}, ["4", "2", "3"]),  # a limit, never a raise
+        ({"max_priority": 3}, ["3", "2", "3"]),
+        ({"max_priority": 2}, ["2", "2", "2"]),
+        ({"max_priority": 1}, ["1", "1", "1"]),
+        ({"priority": 5}, ["5", "5", "5"]),  # the configuration of the checks that ring
+        ({"priority": 5, "max_priority": 2}, ["2", "2", "2"]),
+    ],
+)
+def test_the_priority_has_an_upper_limit(server, tmp_path, setting, said):
+    tok = tmp_path / "token"
+    tok.write_text("tk-test-fake\n")
+    cfg = tmp_path / "notify.json"
+    cfg.write_text(json.dumps({"url": server, "topic": "t", "token_file": str(tok), **setting}))
+    _Handler.routes = {"/t": (200, b"{}")}
+    got = []
+    for title in ("Invariant newly broken", "Invariant recovered", "Invariants still red"):
+        assert notify.main(["--config", str(cfg), title, "N-01"]) == 0
+        got.append(_Handler.log[-1][2]["Priority"])
+    assert got == said
+
+
+@pytest.mark.parametrize("key", ["priority", "max_priority"])
+@pytest.mark.parametrize("bad", [0, 6, "2", True, None, 2.5])
+def test_a_bad_priority_is_a_configuration_error(tmp_path, key, bad):
+    cfg = tmp_path / "notify.json"
+    cfg.write_text(
+        json.dumps({"url": "http://notify.invalid", "topic": "t", "token_file": "/x", key: bad})
+    )
+    assert notify.main(["--config", str(cfg), "Invariant newly broken", "N-01"]) == 2
+
+
 REGISTER = """\
 pillars:
 - {letter: N, title: Lab}

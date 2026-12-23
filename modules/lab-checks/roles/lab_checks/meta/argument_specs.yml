@@ -31,6 +31,23 @@ argument_specs:
         type: str
         description: The page channel's TLP ceiling (a page above it is withheld); red only for a channel only the operators read.
         default: red
+      lab_checks_notify_priority:
+        type: str
+        description: An upper limit (1 to 5) for the priority of every message, never a raise; empty for the message's own (4 newly broken, 2 recovered, 3 still red).
+        default: ''
+      lab_checks_ring_checks:
+        type: list
+        elements: str
+        description: The criterion ids whose "newly broken" goes to lab_checks_ring_topic at lab_checks_ring_priority instead; an id the register does not have, or one with route seat, is refused.
+        default: []
+      lab_checks_ring_topic:
+        type: str
+        description: The topic of those checks; empty for lab_checks_notify_topic.
+        default: ''
+      lab_checks_ring_priority:
+        type: int
+        description: The priority of those messages, one that makes a sound (3 to 5).
+        default: 4
       lab_checks_notify_allow_plain_http:
         type: bool
         description: Allow the publish token to go over plain http (a LAN endpoint with no TLS).

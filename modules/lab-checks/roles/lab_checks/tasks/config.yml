@@ -1,4 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
+# a runtime from before an option refuses it as a usage error: every hourly run would then fail. Asked before
+# anything is written: the pager's new configuration alone could silence the checks that ring
+- name: Ask the installed runtime what "invariants run" takes
+  ansible.builtin.command:
+    argv: ["{{ lab_checks_hnx_bin }}", invariants, run, --help]
+  register: lab_checks_run_help
+  changed_when: false
+  check_mode: false
+  when: lab_checks_textfile_dir | length > 0 or lab_checks_ring_checks | length > 0
+
+- name: The installed runtime can write the metrics
+  ansible.builtin.assert:
+    that: "'--metrics-out' in lab_checks_run_help.stdout"
+    fail_msg: "lab-checks: the hnx on this host does not know --metrics-out: update it first, or leave lab_checks_textfile_dir empty"
+  when: lab_checks_textfile_dir | length > 0
+
+- name: The installed runtime can let single checks ring
+  ansible.builtin.assert:
+    that: "'--ring-id' in lab_checks_run_help.stdout"
+    fail_msg: "lab-checks: the hnx on this host does not know --ring-id: update it first, or leave lab_checks_ring_checks empty"
+  when: lab_checks_ring_checks | length > 0
+
 - name: Resolve the notify endpoint
   ansible.builtin.set_fact:
     lab_checks_notify_url: "{{ lookup('hnx_registry', lab_checks_notify_id, field='url') }}"
@@ -41,14 +63,6 @@
     mode: "0644"
   no_log: true
   when: lab_checks_ca_ref != ''
-
-- name: Write the pager's configuration (no secret in it)
-  ansible.builtin.copy:
-    content: "{{ {'url': lab_checks_notify_url, 'topic': lab_checks_notify_topic, 'token_file': lab_checks_publish_file} | to_nice_json }}\n"
-    dest: "{{ lab_checks_notify_config }}"
-    owner: "{{ lab_checks_owner }}"
-    group: "{{ lab_checks_owner_group }}"
-    mode: "0644"
 
 # the register is checked on the host BEFORE the unit can run it: a register that does not validate would
 # otherwise be found at the first hourly run, as a fatal exit 2 nobody is paged for
@@ -104,21 +118,6 @@
     last_run_group: "{{ lab_checks_last_run_group }}"
     last_run_writer: "{{ lab_checks_last_run_writer }}"
 
-# a runtime from before --metrics-out refuses it as a usage error: every hourly run would then fail
-- name: Ask the installed runtime what "invariants run" takes
-  ansible.builtin.command:
-    argv: ["{{ lab_checks_hnx_bin }}", invariants, run, --help]
-  register: lab_checks_run_help
-  changed_when: false
-  check_mode: false
-  when: lab_checks_textfile_dir | length > 0
-
-- name: The installed runtime can write the metrics
-  ansible.builtin.assert:
-    that: "'--metrics-out' in lab_checks_run_help.stdout"
-    fail_msg: "lab-checks: the hnx on this host does not know --metrics-out: update it first, or leave lab_checks_textfile_dir empty"
-  when: lab_checks_textfile_dir | length > 0
-
 # The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
 # made only when it is missing, an existing one is never chowned or chmodded.
 - name: Look for the textfile directory
@@ -148,6 +147,13 @@
     modification_time: preserve
   when: lab_checks_textfile_dir | length > 0 and not ansible_check_mode
 
+# The order from here on: what the ringing topic heard and its configuration, the units, the reload, and only then the
+# pager's configuration. Were an install to stop before the last, systemd would run on with the unit of before: one that
+# knows of no check that rings, and would tell every one of them without a sound
+- name: What the ringing topic already heard (only with checks that ring)
+  ansible.builtin.include_tasks: ring.yml
+  when: lab_checks_ring_checks | length > 0
+
 - name: Write the units
   ansible.builtin.template:
     src: "{{ item.src }}"
@@ -162,14 +168,44 @@
     label: "{{ item.dest }}"
   register: lab_checks_units
 
-- name: Reload systemd after a unit changed
+# an install that stopped at the reload leaves units that are written and not in use: the next one sees no change
+- name: Ask systemd whether it runs an older unit than the one on disk
+  ansible.builtin.command:
+    argv: ["{{ lab_checks_systemctl_cli }}", show, --property=NeedDaemonReload, "{{ lab_checks_unit }}", "{{ lab_checks_timer }}"]
+  register: lab_checks_stale
+  changed_when: false
+  when: not ansible_check_mode and lab_checks_start | bool
+
+- name: Reload systemd when a unit is newer than the one it runs
   ansible.builtin.systemd_service:
     daemon_reload: true
-  when: lab_checks_units.changed | bool and not ansible_check_mode and lab_checks_start | bool
+  register: lab_checks_reload
+  when:
+    - not ansible_check_mode and lab_checks_start | bool
+    - lab_checks_units.changed or 'NeedDaemonReload=yes' in lab_checks_stale.stdout
+
+- name: Write the pager's configuration (no secret in it)
+  ansible.builtin.copy:
+    content: >
+      {{ {'url': lab_checks_notify_url, 'topic': lab_checks_notify_topic, 'token_file': lab_checks_publish_file}
+         | combine({'max_priority': lab_checks_notify_priority | int} if lab_checks_notify_priority | string | length > 0 else {})
+         | to_nice_json }}
+    dest: "{{ lab_checks_notify_config }}"
+    owner: "{{ lab_checks_owner }}"
+    group: "{{ lab_checks_owner_group }}"
+    mode: "0644"
+
+# after the reload, so that no run writes it again. A list that comes back later starts with nothing told
+- name: Remove what belongs to the checks that ring when there are none
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: ["{{ lab_checks_ring_config }}", "{{ lab_checks_ring_file }}"]
+  when: lab_checks_ring_checks | length == 0
 
 - name: Enable the timer (a run in progress is never restarted)
   ansible.builtin.systemd_service:
     name: "{{ lab_checks_timer }}"
     enabled: true
-    state: "{{ 'restarted' if lab_checks_units.changed else 'started' }}"
+    state: "{{ 'started' if lab_checks_reload is skipped else 'restarted' }}"
   when: not ansible_check_mode and lab_checks_start | bool

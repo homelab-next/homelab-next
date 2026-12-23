@@ -10,6 +10,11 @@
       - lab_checks_notify_topic is match('^[A-Za-z0-9_-]{1,64}\Z')
       - lab_checks_notify_publisher_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
       - lab_checks_ca_ref == '' or lab_checks_ca_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - lab_checks_notify_priority | string is match('^[1-5]?\Z')
+      - lab_checks_ring_checks is sequence and lab_checks_ring_checks is not string and lab_checks_ring_checks is not mapping
+      - lab_checks_ring_checks | reject('match', '^[A-Za-z0-9][A-Za-z0-9._/-]*\Z') | list | length == 0
+      - lab_checks_ring_topic == '' or lab_checks_ring_topic is match('^[A-Za-z0-9_-]{1,64}\Z')
+      - lab_checks_ring_priority | string is match('^[3-5]\Z')
       - lab_checks_notify_ceiling in ['clear', 'green', 'amber', 'red']
       - lab_checks_oncalendar is match('^[A-Za-z0-9 *:/,.-]{3,80} UTC\Z')
       - lab_checks_valid_for is match('^(hourly|daily|weekly|monthly|every-[0-9]{1,4}[mh])\Z')
@@ -29,7 +34,24 @@
       - lab_checks_reader_home is match('^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z')
     fail_msg: >-
       lab-checks: an input is invalid (the instance id, the register's path, the notify id, topic and
-      secret reference, the ceiling, a calendar with an explicit UTC, the caps, the reader keys, addresses and
+      secret reference, the priorities (1 to 5; 3 to 5 for the checks that ring) and those checks' ids, the ceiling, a calendar with an explicit UTC, the caps, the reader keys, addresses and
       account, absolute paths of at least two components and the optional results reader group, never root or
       the owner's, are all checked)
+  tags: [readiness, health, upgrade]
+
+# a wrong id would leave its check without a sound, and nobody would hear that
+- name: Every check that rings is one the runner tells of
+  ansible.builtin.assert:
+    that:
+      - lab_checks_ring_unknown | length == 0
+      - lab_checks_ring_seat | length == 0
+    fail_msg: >-
+      lab-checks: lab_checks_ring_checks must name criteria of {{ lab_checks_register_src }} that the runner tells of.
+      Not in the register: {{ lab_checks_ring_unknown | join(', ') or 'none' }}.
+      With route seat: {{ lab_checks_ring_seat | join(', ') or 'none' }}
+  vars:
+    lab_checks_ring_criteria: "{{ (lookup('ansible.builtin.file', lab_checks_register_src) | from_yaml).criteria }}"
+    lab_checks_ring_unknown: "{{ lab_checks_ring_checks | difference(lab_checks_ring_criteria | map(attribute='id') | list) }}"
+    lab_checks_ring_seat: "{{ lab_checks_ring_checks | intersect(lab_checks_ring_criteria | selectattr('route', 'defined') | selectattr('route', 'eq', 'seat') | map(attribute='id') | list) }}"
+  when: lab_checks_ring_checks | length > 0
   tags: [readiness, health, upgrade]
