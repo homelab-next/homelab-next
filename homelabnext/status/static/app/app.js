@@ -1022,6 +1022,7 @@
     if (here.name !== "request" || here.id !== id || stopped) return;
     const at = viewBox.querySelector(".told") || headBox.querySelector("h1");
     at.focus({ preventScroll: true });
+    if (at.classList.contains("told")) viewBox.scrollTop = 0; // it stands at the top
   }
 
   function conclude(id, sent, { doc }) {
@@ -1142,7 +1143,7 @@
         const node = keyed(id, button("btn no", () => submit("deny", without), label));
         return ageOf(shown) < TAP_MS ? set(node, { disabled: "" }) : node;
       };
-      const unsent = (bare || both) && d.note ? " The reason you typed is not sent with it." : "";
+      const unsent = (bare || both) && d.note ? " Deny without a reason leaves out what you typed." : "";
       const buttons = el("div", "btns", button("btn", () => turn(""), "Go back"),
         bare ? null : filing("file", false, "Deny this request"),
         bare || both ? filing("bare", true, "Deny without a reason") : null);
@@ -1343,11 +1344,11 @@
       const r = doc.request;
       const sent = sends.get(here.id);
       const unsure = sent && sent.phase === "unknown" ? unsureBar(here.id) : null;
-      if (!r && status !== 404) return { ...page, main: [told(sent), unmeasured(doc.why)], bar: unsure };
+      if (!r && status !== 404) return { ...page, main: unmeasured(doc.why), bar: unsure };
       if (!r) {
         const became = doc.became;
         return {
-          ...page, main: [told(sent), decision(became), el("div", "card", el("p", "", doc.why)),
+          ...page, main: [decision(became), el("div", "card", el("p", "", doc.why)),
             way("/app/requests", "btn wide", "All requests")], bar: unsure,
         };
       }
@@ -1381,7 +1382,7 @@
       return {
         ...page, bar,
         main: [
-          told(sent), changedNote(r),
+          changedNote(r),
           approved ? el("p", "st waits", "Waiting for the lab to apply it") : null,
           el("p", "m", oneLine(joined(r.agent, r.created && "asked " + stamp(r.created, now)))), title,
           r.summary ? el("p", "", r.summary) : null, requestTags(r), noteLines(r),
@@ -1626,7 +1627,9 @@
     const own = here.name === "request" ? here.id : null;
     const open = page.stop || page.wait ? [] : [...notices.keys()].filter((id) => !(id === own && page.bar))
       .sort((a, b) => (b === own) - (a === own));
-    fill(viewBox, [old, open.map((id) => noticed(id, id !== own, true)), page.main]);
+    // what became of a press: drawn here, so that no view of a request can leave it out
+    const said = page.stop || page.wait || own === null ? null : told(sends.get(own));
+    fill(viewBox, [old, open.map((id) => noticed(id, id !== own, true)), said, page.main]);
     barBox.hidden = !page.bar;
     fill(barBox, [page.bar]);
     tabsBox.hidden = Boolean(page.bar);

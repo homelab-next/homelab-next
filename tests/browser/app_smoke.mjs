@@ -418,9 +418,11 @@ for (const width of [360, 400]) {
     await ready(page);
     out[`locked ${width}`].push(await page.locator(HOLD).isDisabled());
     await view(page, width, "request-high-risk-unlocked");
+    await page.setViewportSize({ width, height: 1400 }); // a text that fits whole: nothing to scroll, no lock
     await opened_(page, "short");
     await ready(page);
     out[`locked ${width}`].push(await page.locator(HOLD).isDisabled());
+    await page.setViewportSize({ width, height: 860 });
     await edge(page, "viewer");
     await go(page, REQUEST);
     out[`viewer ${width}`] = { buttons: await page.locator("#app button").count(), text: await view(page, width, "viewer") };
@@ -522,6 +524,25 @@ await step("deciding", async (opened) => {
   await ready(page);
   got.renewed = await count(() => press(page, 1200));
   await says(page, "Your approval is recorded");
+
+  // approve with changes: an answer lost on the way says so under the box, the next press files it
+  const changes = "Rotate the keys on sensor-2.example.com instead.";
+  await opened_(page, "low");
+  await ready(page);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.locator("#edit").fill(changes);
+  await ready(page);
+  await post(page, "502");
+  got["changes refused posts"] = await count(() => press(page, 1200));
+  await says(page, "No answer came back");
+  got["changes refused"] = await view(page, 400, "changes-not-filed");
+  got["changes kept"] = await page.locator("#edit").inputValue();
+  got["changes refused filed"] = (await edge(page)).filed;
+  await post(page, "");
+  await ready(page);
+  got["changes posts"] = await count(() => press(page, 1200));
+  await says(page, "Your approval with changes is recorded");
+  got["changes filed"] = (await edge(page)).filed;
 
   // signed out on the press: a real trip to the sign-in and back to the same request
   await opened_(page, "low");

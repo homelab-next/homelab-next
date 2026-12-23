@@ -133,6 +133,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         how = edge.post
         if how == "401":
             return self.reply(401, {})
+        if how == "502":  # the way in front of the hub gives up: nothing reaches it
+            return self.reply(502, {"Content-Type": "text/plain"}, b"bad gateway\n")
         if how == "lost-before":
             self.close_connection = True
             return self.connection.close()
@@ -285,6 +287,26 @@ def test_the_stand_in_gives_every_day_and_every_silence(edge):
             with pytest.raises((urllib.error.URLError, ConnectionError, http.client.HTTPException)):
                 urllib.request.urlopen(sent, timeout=20)
         assert state()["filed"] == filed, how
+    # with changes: not filed where the way in front gives up, then filed
+    get("/__edge?set=low")
+    for how, filed in (("502", 0), ("", 1)):
+        get(f"/__edge?post={how}")
+        r = json.loads(get(f"/app/request.json?request={RID}")[1])["request"]
+        form = {"request_id": RID, "digest": r["digest"], "decision": "modify", "token": r["token"],
+                "modified_param": r["modified_param"], "modified_text": "Another text."}  # fmt: skip
+        sent = urllib.request.Request(
+            edge.base + "/approvals/decide", urllib.parse.urlencode(form).encode(),
+            {"Origin": edge.base, "Content-Type": "application/x-www-form-urlencoded",
+             "Accept": "application/json"},
+        )  # fmt: skip
+        if filed:
+            with urllib.request.urlopen(sent, timeout=20) as reply:
+                assert json.loads(reply.read())["ok"] is True
+        else:
+            with pytest.raises(urllib.error.HTTPError, match="502"):
+                urllib.request.urlopen(sent, timeout=20)
+        assert state()["filed"] == filed, how
+    assert edge.rig.broker.changes[-1] == (RID, "content", "Another text.")
     get("/__edge?post=")
     for day, risk in (("high", "high"), ("lapsed", "unrated")):
         get(f"/__edge?set={day}")
@@ -324,7 +346,7 @@ def no_errors(got):
 
 def views(got):
     """Every view fits a phone, blocks nothing, and has targets a finger can hit."""
-    assert len(got["views"]) == 3 * 2 * VIEWS + 2 * DECIDE_VIEWS + 4
+    assert len(got["views"]) == 3 * 2 * VIEWS + 2 * DECIDE_VIEWS + 5
     for name, v in {**got["views"], **got["states"]}.items():
         assert v["wide"] == [] and v["small"] == [], name
         assert v["page"] <= 400 and v.get("pageLarge", 0) <= 400, name
@@ -428,11 +450,13 @@ def deciding(got):
         assert d[name] == 0, name
     for name in ("fingerStays", "keysTwice", "changedPosts", "lost-before posts",
                  "lost-after posts", "lost-after filed", "double", "doubleFiled", "expired",
-                 "renewed"):  # fmt: skip
+                 "renewed", "changes refused posts", "changes posts", "changes filed"):  # fmt: skip
         assert d[name] == 1, name
     # Chromium repeats a request, a POST too, when the line closes without a byte of answer
     assert d["lost-before at the edge"] >= 1 and d["lost-after at the edge"] >= 1
     assert "Nothing was approved" in d["changed"] and "Step 41" in d["changed"]
+    assert d["changes refused filed"] == 0 and "No answer came back" in d["changes refused"]
+    assert d["changes kept"] == "Rotate the keys on sensor-2.example.com instead."
     assert "no decision on this request is recorded" in d["lost-before"]
     assert "This is what is recorded" in d["lost-after"] and "Approved by" in d["lost-after"]
     assert "Waiting for the lab to apply it" in d["waiting"]

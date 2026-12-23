@@ -6,6 +6,7 @@ page (docs/status.md, "The phone app")."""
 from __future__ import annotations
 
 import html
+import inspect
 import json
 import re
 
@@ -25,6 +26,7 @@ from test_app_decide import (
     form_of,
     held_down,
     rated,
+    send,
     with_reply,
 )
 from test_app_script import (
@@ -40,9 +42,10 @@ from test_app_script import (
     squeeze,
     told,
 )
-from test_approvals import RID
+from test_approvals import RID, FakeBroker
 from test_approvals_every_param import BRIDGE
 
+from homelabnext.broker.client import BrokerClient
 from homelabnext.status import approvals as A
 from homelabnext.status import appshell, mdsafe
 
@@ -543,7 +546,7 @@ def test_with_no_name_to_be_had_a_bare_denial_stands_beside_and_leaves_the_reaso
     )  # fmt: skip
     assert offered["buttons"][-3:] == ["Go back", DENY, "Deny without a reason"]
     assert posted(offered) == []  # it came where a press was: not at once
-    assert "The reason you typed is not sent with it." in offered["bar"]
+    assert "Deny without a reason leaves out what you typed." in offered["bar"]
     assert NOTHING in offered["bar"] and offered["fields"] == {"note": "mine"}
     assert posted(done) == [form_of(before, "deny")]
 
@@ -556,7 +559,7 @@ def test_the_bare_denial_of_a_waiting_box_says_the_reason_stays_and_waits_again_
         "show", ["tick", 600], "look", ["answers", before], "hide", "show", ["click", DENY], "look",
         url=AT_REQUEST,
     )  # fmt: skip
-    assert "The reason you typed is not sent with it." in bare["bar"]
+    assert "Deny without a reason leaves out what you typed." in bare["bar"]
     assert full["fields"] == {"note": "mine"} and posted(full) == []
 
 
@@ -641,3 +644,98 @@ def test_a_store_that_takes_nothing_is_not_said_to_have_kept(lab):
         url=AT_REQUEST,
     )  # fmt: skip
     assert "will be gone" in seen["view"] and "What you typed is kept." not in seen["view"]
+
+
+# ---------------------------------------------------------------- approve with changes, and after
+TEXT_ONLY = "refused: bad or expired form token\n"
+BY_HUB = {"ok": False, "outcome": "refused", "message": "broker: approval-invalid"}
+#: what can lead back to "Edit, then approve": the answer to the press, and the words then
+BACK_TO_EDIT = {
+    "a 502 of the way": ({"status": 502, "text": "x"}, "No answer came back."),
+    "no answer at all": ({"fail": True}, "No answer came back."),
+    "the form token ran out": ({"status": 403, "text": TEXT_ONLY}, "bad or expired form token"),
+    "refused at the door": (
+        {"status": 403, "text": "forbidden: host not allowed\n"},
+        "host not allowed",
+    ),
+    "refused by the broker": ({"status": 403, "doc": BY_HUB}, "broker: approval-invalid"),
+}
+CHANGES = [["click", "=Edit"], ["type", ["edit", MINE]]]
+
+
+def on_the_edit_view(seen):
+    assert seen["h1"] == ["Edit, then approve"] and seen["fields"] == {"edit": MINE}
+
+
+@in_jsdom
+@pytest.mark.parametrize("which", BACK_TO_EDIT)
+def test_the_edit_view_says_what_became_of_the_press_and_keeps_the_text(lab, which):
+    reply, words = BACK_TO_EDIT[which]
+    before = rated(lab)
+    seen, later = drive(
+        with_reply(before, reply), *CHANGES, ["scroll", 500], *held_down(WITH_CHANGES), "look",
+        ["tick", 6000], "look", url=AT_REQUEST,
+    )  # fmt: skip
+    for each in (seen, later):
+        on_the_edit_view(each)
+        assert words in each["view"]
+    assert seen["scroll"] == 0  # the line stands at the top, and the reader is there
+
+
+@in_jsdom
+def test_an_approval_that_ended_unused_is_said_on_the_edit_view(lab):
+    before = rated(lab)
+    r = before[REQUEST]["doc"]["request"]
+    ended = {"kind": "lapsed", "said": "Approved, and nothing used it", "why": None}
+    after = edit(before, REQUEST, request={**r, "approval": ended})
+    seen = one(
+        with_reply(before, BACK_TO_EDIT["refused by the broker"][0], after), *CHANGES,
+        *held_down(WITH_CHANGES), url=AT_REQUEST,
+    )  # fmt: skip
+    on_the_edit_view(seen)
+    assert "This is what is recorded:" in seen["view"]
+
+
+@in_jsdom
+def test_every_view_of_a_request_says_what_became_of_the_press(lab):
+    before = rated(lab)
+    lost = with_reply(before, {"fail": True})
+    r = before[REQUEST]["doc"]["request"]
+    gone = {"status": 404, "doc": {**before[REQUEST]["doc"], "request": None, "why": "Gone."}}
+    unmeasured = {"status": 502, "doc": {**gone["doc"], "why": "The broker is silent."}}
+    changed_to = {**before[REQUESTS], "doc": {**before[REQUESTS]["doc"], "requests": []}}
+    seen = drive(
+        lost, *CHANGES, *held_down(WITH_CHANGES), "look",  # the edit view
+        ["answers", nameless(before, "500")], "hide", "show", "look",  # it, waiting for a name
+        ["click", "Cancel"], "look",  # the request's own
+        ["answers", {REQUEST: unmeasured, REQUESTS: changed_to, HOME: before[HOME]}],
+        ["tick", 32000], "look",
+        ["answers", {REQUEST: gone}], ["tick", 32000], "look", url=AT_REQUEST,
+    )  # fmt: skip
+    assert r and len({(s["h1"][0], "edit" in s["fields"]) for s in seen}) >= 3
+    for each in seen:
+        assert "No answer came back." in each["view"], each["h1"]
+
+
+@in_jsdom
+def test_the_stand_in_takes_an_approval_with_changes_as_the_real_broker_does(lab):
+    for name in ("approve", "deny"):
+        real = inspect.signature(getattr(BrokerClient, name)).parameters
+        fake = inspect.signature(getattr(FakeBroker, name)).parameters
+        assert [(p.name, p.kind) for p in real.values()][4:] == [
+            (p.name, p.kind) for p in fake.values()
+        ][4:]
+        assert len(real) == len(fake)
+    before = rated(lab)
+    fields = form_of(before, "modify", modified_text=MINE, modified_param="content")
+    assert send(lab, fields)["status"] == 200
+    assert lab.broker.changes == [(RID, "content", MINE)]
+    for text, param, digest, reason in (
+        (" ", "content", None, "modified-text-invalid"),
+        (MINE, "no such", None, "modified-param-invalid"),
+        (MINE, "content", "sha256:" + "0" * 64, "modified-digest-mismatch"),
+    ):
+        rated(lab)  # the request waits again
+        with pytest.raises(RuntimeError, match=reason):
+            lab.broker.approve(RID, "sso", "operator", modified_text=text, modified_param=param,
+                               modified_digest=digest)  # fmt: skip
