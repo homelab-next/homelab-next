@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from rolerun import run_role
+from rolerun import fake, run_role
 
 from homelabnext.agent_watch.settings import load_settings
 
@@ -40,10 +40,18 @@ def role_vars(tmp: Path, **kw) -> dict:
         "agent_watch_manifest": str(tmp / "broker" / "manifest.yml"),
         "agent_watch_hnx_bin": str(tmp / "bin" / "hnx"),
         "agent_watch_as_service_user": [],
-        "agent_watch_systemctl_cli": "true",
+        "agent_watch_systemctl_cli": str(tmp / "bin" / "systemctl"),
         **kw,
     }
     return {k: v for k, v in out.items() if v is not None}
+
+
+def systemctl(tmp: Path, version: int) -> None:
+    """A ``systemctl`` that answers ``--version`` and accepts every other call."""
+    fake(
+        tmp / "bin" / "systemctl",
+        f'import sys\nif "--version" in sys.argv:\n    print("systemd {version} ({version}.1)")\n',
+    )
 
 
 @pytest.fixture
@@ -58,6 +66,7 @@ def host(tmp_path: Path) -> Path:
         f'#!/bin/sh\nexport PYTHONPATH="{ROOT}"\nexec "{sys.executable}" -m homelabnext.cli "$@"\n'
     )
     hnx.chmod(0o755)
+    systemctl(tmp_path, 257)
     return tmp_path
 
 
@@ -122,3 +131,14 @@ def test_readiness_refuses_a_host_without_the_broker(host):
     (host / "broker" / "state" / "audit").rmdir()
     r = run_role(host, ROLE, "readiness", role_vars(host))
     assert r.returncode != 0 and "broker's own guest" in r.stdout
+
+
+@pytest.mark.parametrize("hook", ["readiness", "units"])
+def test_an_older_systemd_is_refused_before_a_unit_is_written(host, hook):
+    """An older systemd ignores ``PrivatePIDs=`` with a warning only."""
+    systemctl(host, 256)
+    units = host / "units"
+    units.mkdir()
+    r = run_role(host, ROLE, hook, role_vars(host, agent_watch_unit_dir=str(units)))
+    assert r.returncode != 0 and "systemd 257 or later" in r.stdout, r.stdout + r.stderr
+    assert not list(units.iterdir())

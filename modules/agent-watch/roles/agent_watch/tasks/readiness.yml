@@ -3,6 +3,8 @@
 - block:
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
+    - name: The service manager is new enough for the unit
+      ansible.builtin.include_tasks: systemd.yml
     - name: The broker's audit folder, its manifest and the runtime release's hnx command
       ansible.builtin.stat:
         path: "{{ item }}"
