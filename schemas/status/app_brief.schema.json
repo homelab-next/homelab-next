@@ -1,0 +1,250 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/app_brief/1.0",
+  "x-draft": "ADR-0013 (amendment proposed): the signed-in hub as data for the phone app; not frozen until the owner has decided the amendment and the app reads it",
+  "title": "Phone app: the daily brief",
+  "description": "GET /app/brief.json (docs/status.md, \"The hub's data for the phone app\"): the newest stored brief as it was written, and what its page says of it. Every string is plain text.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "why",
+    "stale",
+    "last_read",
+    "page",
+    "brief"
+  ],
+  "properties": {
+    "schema": {
+      "const": "homelabnext.app_brief/1"
+    },
+    "why": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Why there is nothing here, in the hub's words; null when there is something."
+    },
+    "stale": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Said when no newer brief was written in time; else null."
+    },
+    "last_read": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "When the sources were read: the brief was written then."
+    },
+    "page": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "title",
+            "covers",
+            "summary",
+            "written_by",
+            "needs",
+            "calm",
+            "sections"
+          ],
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 1
+            },
+            "covers": {
+              "type": "string",
+              "minLength": 1
+            },
+            "summary": {
+              "type": "string"
+            },
+            "written_by": {
+              "type": "string",
+              "minLength": 1
+            },
+            "needs": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "look",
+                  "tag",
+                  "said"
+                ],
+                "properties": {
+                  "look": {
+                    "enum": [
+                      "ok",
+                      "warn",
+                      "fail",
+                      "unknown",
+                      "stale"
+                    ]
+                  },
+                  "tag": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "said": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            },
+            "calm": {
+              "type": "string",
+              "minLength": 1,
+              "description": "What to say when needs is empty."
+            },
+            "sections": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "title",
+                  "look",
+                  "tag",
+                  "said",
+                  "cards"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "look": {
+                    "enum": [
+                      "ok",
+                      "warn",
+                      "fail",
+                      "unknown",
+                      "stale"
+                    ]
+                  },
+                  "tag": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "said": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "cards": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "look",
+                        "tag",
+                        "title",
+                        "said",
+                        "meta"
+                      ],
+                      "properties": {
+                        "look": {
+                          "enum": [
+                            "ok",
+                            "warn",
+                            "fail",
+                            "unknown",
+                            "stale"
+                          ]
+                        },
+                        "tag": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "said": {
+                          "type": "string"
+                        },
+                        "meta": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "brief": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "https://schemas.example.internal/homelabnext/status/brief/1.0"
+        }
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "why": {
+        "type": "null"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "last_read": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "page": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "brief": {
+        "not": {
+          "type": "null"
+        }
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "last_read": {
+        "type": "null"
+      },
+      "page": {
+        "type": "null"
+      },
+      "brief": {
+        "type": "null"
+      }
+    }
+  }
+}

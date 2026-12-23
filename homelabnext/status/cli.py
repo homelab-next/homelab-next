@@ -582,6 +582,18 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     registers = _registers_site(args, clock)
     names = _names(reg, getattr(args, "guests", None), registers)
     served = approvals is not None
+    brief = _brief_site(args, clock)
+    hud = _hud_site(
+        views,
+        specs,
+        agents_cfg,
+        clock,
+        getattr(args, "hud_history", None),
+        names,
+        details=_hub(args, reg, specs, clock).details,
+        opens=_opens(views, reg),
+        waiting=approvals.waiting if approvals is not None else None,
+    )
     document = DocumentMemo(
         lambda: _document(args, reg, specs, views, clock, site, approvals=served, maps=maps),
         lambda: _document_inputs(args, store),
@@ -600,21 +612,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             projects=_projects_site(args, clock),
             orchestration=_orchestration_site(args, clock),
             registers=registers,
-            brief=_brief_site(args, clock),
+            brief=brief,
             baselines=_baseline_site(args),
             approvals=approvals,
             maps=maps,
-            hud=_hud_site(
-                views,
-                specs,
-                agents_cfg,
-                clock,
-                getattr(args, "hud_history", None),
-                names,
-                details=_hub(args, reg, specs, clock).details,
-                opens=_opens(views, reg),
-                waiting=approvals.waiting if approvals is not None else None,
-            ),
+            hud=hud,
+            app=_app_site(hud, approvals, brief),
             tls=tls,
             plain_http=args.plain_http,
             max_per_client=args.max_per_client,
@@ -905,6 +908,15 @@ def _hud_site(
         opens=opens,
         waiting=waiting,
     )
+
+
+def _app_site(hud, approvals, brief):
+    """The phone app's data, for a hub that has the signed-in home page."""
+    if hud is None:
+        return None
+    from .app import AppSite
+
+    return AppSite(hud, approvals=approvals, brief=brief)
 
 
 def _positive_int(text: str) -> int:

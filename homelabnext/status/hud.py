@@ -36,7 +36,7 @@ import re
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import hud_words as W
 from .hud_history import HudHistory
@@ -44,8 +44,6 @@ from .hud_words import (
     Limit,
     Reading,
     esc,
-    not_connected_html,
-    partly_connected_html,
     state_html,
 )
 from .model import SEVERITY, SourceSpec, parse_iso
@@ -67,6 +65,8 @@ MAX_STATIONS = 10
 MAX_PINS = 12
 #: the most reading rows one list page draws (the rest are counted, never silently dropped)
 LIST_CAP = 300
+#: the most running jobs the home page lists
+RUNNING_CAP = 20
 HTML = "text/html; charset=utf-8"
 DAY_S = 86400
 
@@ -122,16 +122,27 @@ class Group:
     silent: tuple[tuple[str, str | None], ...] = ()
     connected: bool = False  # a selected source was tried and is not :func:`never_read`
     partly: bool = False  # the views file declares a part of it that nothing reads yet
+    requests: bool = False  # it repeats the count of the Approvals page: no reading is behind it
+
+    @property
+    def tagged(self) -> tuple[str, str]:
+        """``(class, words)``: the state word with its shape, or NOT CONNECTED; PARTLY CONNECTED
+        instead of an OK that would speak for a part nothing reads."""
+        if not self.connected:
+            return "unknown", W.NOT_CONNECTED_TAG
+        if self.partly and self.state == "ok":
+            return "unknown", W.PARTLY_TAG
+        return W.clean_state(self.state), W.state_tag(self.state)
 
     @property
     def tag(self) -> str:
-        """The state word with its shape, or NOT CONNECTED; PARTLY CONNECTED instead of an OK
-        that would speak for a part nothing reads."""
-        if not self.connected:
-            return not_connected_html()
-        if self.partly and self.state == "ok":
-            return partly_connected_html()
-        return state_html(self.state)
+        return W.tag_html(*self.tagged)
+
+    @property
+    def few_words(self) -> str:
+        """Its few words where there is no room for the tag: they say a missing part themselves."""
+        partly = self.partly and self.state == "ok"
+        return f"{self.short}, partly connected" if partly else self.short
 
     @property
     def colour(self) -> str:
@@ -158,6 +169,78 @@ class Item:
     who: str = ""  # who of the lab takes it, in the lab's words; empty: the person
     do: str = ""  # what the person does about it, in the lab's words
     of: tuple[str, ...] = ()  # the keys of the readings, or the ids of the sources, it stands for
+
+
+@dataclass(frozen=True)
+class Trend:
+    """A trend line: its words, and the samples and the bound its picture draws."""
+
+    words: str
+    points: tuple[tuple[int, float], ...] = ()
+    bound: float | None = None
+
+
+@dataclass(frozen=True)
+class CardWords:
+    """What the card of an item says beside its title and its sentence, as plain text."""
+
+    when: str
+    who: str  # who of the lab has it; empty when nobody does
+    do: str  # what the person does about it; empty on a card that is not the person's
+    links: tuple[tuple[str, str], ...]  # (words, address)
+    trend: Trend | None
+
+
+@dataclass(frozen=True)
+class Pin:
+    """A pinned reading.  ``reading`` is None when the hub cannot read it now; ``said`` is then
+    since when."""
+
+    source: str
+    item: str
+    name: str
+    said: str
+    last_read: str  # empty: never
+    reading: Reading | None = None
+    normal: str = ""
+    trend: Trend | None = None
+
+
+class Fact(NamedTuple):
+    """One line of the facts of a reading; with ``href``, the text is a link."""
+
+    id: str
+    word: str
+    text: str
+    href: str = ""
+
+
+@dataclass(frozen=True)
+class Told:
+    """One reading told in full: what its own page says."""
+
+    reading: Reading
+    lead: str  # its sentence; empty when the name and the state have said it
+    facts: tuple[Fact, ...]
+    trend: Trend | None
+    technical: str  # the raw text of the source
+
+
+@dataclass(frozen=True)
+class Home:
+    """What the home page says, before anything is drawn."""
+
+    ctx: Ctx
+    sections: list[Group]
+    lanes: dict[str, list[Item]]  # by the ids of LANES
+    calm: dict[str, str]  # what an empty lane says
+    lines: list[tuple[str, str, list[Group]]]
+    pins: list[Pin]
+
+
+def unbuilt(exc: Exception) -> str:
+    """What a page says that could not be built."""
+    return f"This page could not be built ({type(exc).__name__})."
 
 
 def item_id(kind: str, key: str) -> str:
@@ -194,6 +277,7 @@ class Ctx:
     criteria: Mapping[str, str] = field(default_factory=dict)  # criterion id to its title
     #: :func:`.hud_words.waiting_words` of the Approvals page; None when this hub serves none
     waiting: tuple[str, str, str] | None = None
+    waiting_count: int | None = None  # the count itself; None when it could not be taken
     limits: dict[str, Limit] = field(default_factory=dict)
     seats: Mapping[str, str] = field(default_factory=dict)  # criterion id to its seat
     _series: dict[str, list[tuple[int, float]]] = field(default_factory=dict)
@@ -330,21 +414,27 @@ class Ctx:
         self._series.update(self.history.series_many(want))
         self._normals.update(self.history.normals(want))
 
-    def trend(self, r: Reading, *, always: bool = False) -> str:
-        """The trend line of a readable reading with its words.  Empty for a silent reading, one
-        with no known unit, or fewer than two samples; with ``always``, the last says
-        ``no history yet`` instead."""
+    def trend_of(self, r: Reading, *, always: bool = False) -> Trend | None:
+        """The trend of a readable reading.  None for a silent reading, one with no known unit, or
+        fewer than two samples; with ``always``, the last says ``no history yet`` instead."""
         if r.state in ("stale", "unknown"):
-            return ""
+            return None
         limit = self.limits.get(r.source, Limit(None))
         pts = self._series.get(r.key) or []
-        words = W.trend_text(pts, limit)
-        if not words:
-            if always and limit.unit is not None:
-                return f'<div class="trend"><span>Trend: {W.NO_HISTORY}.</span></div>'
+        if words := W.trend_text(pts, limit):
+            return Trend(words, tuple(pts), W.bound_of(limit))
+        return Trend(W.NO_HISTORY) if always and limit.unit is not None else None
+
+    def trend(self, r: Reading, *, always: bool = False) -> str:
+        """The trend line of :meth:`trend_of` with its words; empty for none."""
+        return self.trend_html(r, self.trend_of(r, always=always))
+
+    @staticmethod
+    def trend_html(r: Reading, t: Trend | None) -> str:
+        if t is None:
             return ""
-        pic = W.spark(pts, W.bound_of(limit), r.state, f"{r.name}: {words}")
-        return f'<div class="trend">{pic}<span>Trend: {esc(words)}.</span></div>'
+        pic = W.spark(t.points, t.bound, r.state, f"{r.name}: {t.words}") if t.points else ""
+        return f'<div class="trend">{pic}<span>Trend: {esc(t.words)}.</span></div>'
 
     def normal(self, r: Reading) -> str:
         """``Normal: usually ...``, or the words for no history; empty when no unit is known."""
@@ -368,6 +458,9 @@ FACT_WORDS = {
     "level": "Level",
     "ref": "Reference",
 }
+_FACT_ID = {word: key for key, word in FACT_WORDS.items()}
+#: what the page of a reading says when no source reports it any more
+NOT_REPORTED = "This is no longer reported: it was dealt with, or it has another name now."
 
 
 def reading_href(r: Reading) -> str:
@@ -426,7 +519,16 @@ def make_group(
         state, sentence, short = waiting
         sentence = sentence.rstrip(".") + W.missing_tail(missing) + "."
         return Group(
-            gid, title, True, state, sentence, short, href, connected=True, partly=bool(missing)
+            gid,
+            title,
+            True,
+            state,
+            sentence,
+            short,
+            href,
+            connected=True,
+            partly=bool(missing),
+            requests=True,
         )
     if select is None:
         sentence, short = W.unmapped_words(needs)
@@ -939,6 +1041,7 @@ class HudSite:
             ),
             "",
         )
+        count = self.waiting() if self.waiting is not None else None
         return Ctx(
             [dict(o) for o in doc.get("observations", [])],
             [dict(s) for s in doc.get("sources", [])],
@@ -950,7 +1053,8 @@ class HudSite:
             words=self.views.get("words") or {},
             names=self.names,
             details=self.details() if self.details is not None else {},
-            waiting=W.waiting_words(self.waiting()) if self.waiting is not None else None,
+            waiting=W.waiting_words(count) if self.waiting is not None else None,
+            waiting_count=count,
         )
 
     # -- the home page ----------------------------------------------------
@@ -972,8 +1076,7 @@ class HudSite:
 
     def _banner(self, doc: Mapping[str, Any], exc: Exception) -> Response:
         main = (
-            '<p class="calm"><span class="s fail">■ ACT</span> This page could not be built '
-            f"({esc(type(exc).__name__)}). The home page is at "
+            f'<p class="calm">{state_html("fail")} {esc(unbuilt(exc))} The home page is at '
             '<a href="/">/</a>, the raw status at <a href="/status.json">/status.json</a>.</p>'
         )
         html = shell_html({}, "Status", main, nav="<nav><h1>Status</h1></nav>", body_class="hudp")
@@ -983,42 +1086,54 @@ class HudSite:
     def _nav(doc: Mapping[str, Any], note: str) -> str:
         return nav_html(doc, live=True, private=True, panels=PANELS, note=f", {note}")
 
-    def _home(self, doc: Mapping[str, Any]) -> tuple[str, str]:
+    def homepage(self, doc: Mapping[str, Any]) -> Home:
+        """What the home page says, for the page and for the phone app
+        (:mod:`homelabnext.status.app`)."""
         ctx = self._context(doc)
         menu = self._menu(doc)
-        sections = self.sections(ctx, menu)
-        cards = self.cards(ctx, doc, menu)
-        lines = self.lines(ctx, menu)
         its = items(ctx)
         pins = self._pins(ctx)
         ctx.load_history(
             [p[0] for p in pins if p[0]]
             + [i.key for i in its if i.kind == "status"][: 2 * NOW_CAP + INCOMING_CAP]
         )
-        now_items, lab_items, inc_items = (_lane_of(its, x) for x in LANES)
-        rail = "".join(self._chip(g, now_items, lab_items) for g in sections)
-        control = "".join(self._cpc(g) for g in cards) or (
-            '<p class="calm">No page of this hub is a card yet.</p>'
-        )
         calm = "Nothing needs you right now."
         if ctx.waiting is not None and ctx.waiting[0] != "ok":  # said above: no "nothing" beside it
             calm = f"No reading needs you right now. Decisions: {ctx.waiting[1]}"
+        return Home(
+            ctx,
+            self.sections(ctx, menu),
+            {lane: _lane_of(its, lane) for lane in LANES},
+            {"now": calm, "lab": "", "incoming": "Nothing new."},
+            self.lines(ctx, menu),
+            [self.pin(ctx, *p) for p in pins],
+        )
+
+    def _home(self, doc: Mapping[str, Any]) -> tuple[str, str]:
+        home = self.homepage(doc)
+        ctx = home.ctx
+        cards = self.cards(ctx, doc, self._menu(doc))
+        now_items, lab_items, inc_items = (home.lanes[x] for x in LANES)
+        rail = "".join(self._chip(g, now_items, lab_items) for g in home.sections)
+        control = "".join(self._cpc(g) for g in cards) or (
+            '<p class="calm">No page of this hub is a card yet.</p>'
+        )
         centre = (
             f"<h3>{LANES['now']} ({len(now_items)})</h3>"
-            + self._lane(ctx, now_items, NOW_CAP, "now", calm)
+            + self._lane(ctx, now_items, NOW_CAP, "now", home.calm["now"])
             + (
                 f"<h3>{LANES['lab']} ({len(lab_items)})</h3>"
-                + self._lane(ctx, lab_items, NOW_CAP, "lab", "")
+                + self._lane(ctx, lab_items, NOW_CAP, "lab", home.calm["lab"])
                 if lab_items
                 else ""
             )
             + "<h3>What is running now</h3>"
-            + self._running(ctx, lines)
+            + self._running(ctx, home.lines)
         )
         right = f"<h3>{LANES['incoming']} ({len(inc_items)})</h3>" + self._lane(
-            ctx, inc_items, INCOMING_CAP, "incoming", "Nothing new."
+            ctx, inc_items, INCOMING_CAP, "incoming", home.calm["incoming"]
         )
-        left = f"<h3>Control plane</h3>{control}<h3>Pinned</h3>{self._pinned(ctx, pins)}"
+        left = f"<h3>Control plane</h3>{control}<h3>Pinned</h3>{self._pinned(home.pins)}"
         main = (
             f'<div class="hrail">{rail}</div>'
             f'<div class="hcols"><div>{left}</div><div>{centre}</div><div>{right}</div></div>'
@@ -1041,12 +1156,12 @@ class HudSite:
             out.append((key, sid, item))
         return out
 
-    def _pinned(self, ctx: Ctx, pins: Sequence[tuple[str, str, str]]) -> str:
+    def _pinned(self, pins: Sequence[Pin]) -> str:
         if not pins:
             return '<p class="calm">Nothing is pinned yet.</p>'
-        return "".join(self._pin(ctx, *p) for p in pins)
+        return "".join(self._pin(p) for p in pins)
 
-    def _pin(self, ctx: Ctx, key: str, sid: str, item: str) -> str:
+    def pin(self, ctx: Ctx, key: str, sid: str, item: str) -> Pin:
         r = ctx.readings.get(key) if key else None
         if r is None or r.state in ("stale", "unknown"):
             spec = ctx.specs.get(sid)
@@ -1065,30 +1180,50 @@ class HudSite:
             if last and W.clock_text(last) != "an unknown time":
                 words = f"No reading {W.since_text(ctx.now, last)}."
             else:
-                words = "Never read."
+                words, last = "Never read.", ""
+            return Pin(sid, item, name, words, last)
+        return Pin(
+            sid,
+            item,
+            r.name,
+            r.meaning if r.value_text else r.sentence,
+            r.observed_at,
+            r,
+            ctx.normal(r),
+            ctx.trend_of(r, always=True),
+        )
+
+    def _pin(self, p: Pin) -> str:
+        r = p.reading
+        if r is None:
             return (
                 f'<div class="hpin unknown"><div class="k">{state_html("unknown")}</div>'
-                f'<b class="t">{esc(name)}</b><p>{esc(words)}</p></div>'
+                f'<b class="t">{esc(p.name)}</b><p>{esc(p.said)}</p></div>'
             )
         limit = f"<div>Limit: {esc(r.limit_text)}</div>" if r.limit_text else ""
-        normal = ctx.normal(r)
-        normal = f"<div>{esc(normal)}</div>" if normal else ""
+        normal = f"<div>{esc(p.normal)}</div>" if p.normal else ""
         value = f'<div class="pv">{esc(r.value_text)}</div>' if r.value_text else ""
-        said = r.meaning if r.value_text else r.sentence
-        words = f"<p>{esc(said)}</p>" if said else ""
+        words = f"<p>{esc(p.said)}</p>" if p.said else ""
         return (
             f'<div class="hpin {W.clean_state(r.state)}"><div class="k">{state_html(r.state)}</div>'
-            f'<b class="t">{esc(r.name)}</b>{value}{words}'
-            f'{ctx.trend(r, always=True)}<div class="meta">{limit}{normal}</div></div>'
+            f'<b class="t">{esc(p.name)}</b>{value}{words}'
+            f'{Ctx.trend_html(r, p.trend)}<div class="meta">{limit}{normal}</div></div>'
         )
+
+    @staticmethod
+    def with_whom(g: Group, mine: Sequence[Item], labs: Sequence[Item]) -> tuple[int, int]:
+        """How many of the red cards are about a section: the person's, and the lab's."""
+        behind = {r.key for r in g.readings} | {sid for sid, _last in g.silent}
+        with_you, with_lab = (
+            sum(1 for i in rows if behind.intersection(i.of)) for rows in (mine, labs)
+        )
+        return with_you, with_lab
 
     def _chip(self, g: Group, mine: Sequence[Item], labs: Sequence[Item]) -> str:
         watches = SECTION_WORDS[g.id][1]
-        behind = {r.key for r in g.readings} | {sid for sid, _last in g.silent}
+        with_you, with_lab = self.with_whom(g, mine, labs)
         having = [
-            f"{word}: {n}"
-            for word, rows in (("with you", mine), ("with the lab", labs))
-            if (n := sum(1 for i in rows if behind.intersection(i.of)))
+            f"{word}: {n}" for word, n in (("with you", with_you), ("with the lab", with_lab)) if n
         ]
         taken = ", ".join(having)
         has = f'<div class="l">{taken[:1].upper()}{taken[1:]}.</div>' if having else ""
@@ -1114,26 +1249,38 @@ class HudSite:
             out += f'<p class="hmore"><a href="{LIST}?lane={lane}">+{len(rows) - cap} more</a></p>'
         return out
 
-    def _card(self, i: Item, now: float, ctx: Ctx) -> str:
-        when = W.since_text(now, i.since) if i.since else "never read"
-        read = f" &middot; last read {esc(W.ago(now, i.observed_at))} ago" if i.observed_at else ""
-        about = f"{esc(i.what)} &middot; " if i.what else ""
-        who = do = ""
-        if i.lane == "now" and i.who:
-            who = f'<div class="meta">Who: {esc(i.who)}</div>'
-        elif i.lane == "now":
-            do = f"<p><b>What to do:</b> {esc(i.do or 'not written down yet')}</p>"
-        label = f"see all {i.folded}" if i.kind == "group" else "see the sources list"
-        more = f'<p><a href="{esc(i.href)}">{label}</a></p>' if i.href else ""
+    @staticmethod
+    def card_words(i: Item, ctx: Ctx) -> CardWords:
+        when = W.since_text(ctx.now, i.since) if i.since else "never read"
+        links = []
+        if i.href:
+            said = f"see all {i.folded}" if i.kind == "group" else "see the sources list"
+            links.append((said, i.href))
         r = ctx.readings.get(i.key) if i.kind == "status" else None
-        trend = ctx.trend(r) if r is not None else ""
         if r is not None:
             when = " \u00b7 ".join(x for x in (ctx.when(r), ctx.where(r)) if x)
-            more += f'<p><a href="{esc(reading_href(r))}">details</a></p>'
+            links.append(("details", reading_href(r)))
+        red = i.lane == "now"
+        return CardWords(
+            when,
+            i.who if red else "",
+            (i.do or "not written down yet") if red and not i.who else "",
+            tuple(links),
+            ctx.trend_of(r) if r is not None else None,
+        )
+
+    def _card(self, i: Item, now: float, ctx: Ctx) -> str:
+        w = self.card_words(i, ctx)
+        read = f" &middot; last read {esc(W.ago(now, i.observed_at))} ago" if i.observed_at else ""
+        about = f"{esc(i.what)} &middot; " if i.what else ""
+        who = f'<div class="meta">Who: {esc(w.who)}</div>' if w.who else ""
+        do = f"<p><b>What to do:</b> {esc(w.do)}</p>" if w.do else ""
+        more = "".join(f'<p><a href="{esc(href)}">{esc(said)}</a></p>' for said, href in w.links)
+        trend = ctx.trend_html(ctx.readings[i.key], w.trend) if w.trend is not None else ""
         return (
             f'<div class="hcard {W.clean_state(i.state)}"><div class="k">{_KIND_WORD.get(i.kind, "Reading")} '
             f'{state_html(i.state)}</div><b class="t">{esc(i.title)}</b><p>{esc(i.sentence)}</p>{do}'
-            f'{who}<div class="meta">{esc(when)}{read}</div>{trend}{more}'
+            f'{who}<div class="meta">{esc(w.when)}{read}</div>{trend}{more}'
             f"<details><summary>about this reading</summary>{about}id <code>{esc(i.id)}</code></details></div>"
         )
 
@@ -1149,7 +1296,7 @@ class HudSite:
         if rows:
             lis = "".join(
                 f"<li>{esc(r['module'])} / {esc(r['item'])}: {esc(r['summary'])}</li>"
-                for r in rows[:20]
+                for r in rows[:RUNNING_CAP]
             )
             body += f'<h4 class="rj">Running jobs</h4><ul class="live">{lis}</ul>'
         return f'<div class="hcard">{body}</div>'
@@ -1157,12 +1304,12 @@ class HudSite:
     def _station(self, g: Group) -> str:
         s = g.colour
         mark = "!" if s == "fail" else ("?" if s in ("unknown", "stale") else "")
-        short = g.short
-        if g.partly and g.state == "ok":  # no tag here, and a phone shows no hover text
-            mark, short = "", f"{g.short}, partly connected"
+        if g.partly and g.state == "ok":
+            mark = ""
         return (
             f'<a class="stn" href="{esc(g.href)}" title="{esc(g.sentence)}">'
-            f'<span class="dot {s}">{mark}</span><b>{esc(g.title)}</b><span>{esc(short)}</span></a>'
+            f'<span class="dot {s}">{mark}</span><b>{esc(g.title)}</b>'
+            f"<span>{esc(g.few_words)}</span></a>"
         )
 
     # -- the named view ---------------------------------------------------
@@ -1328,65 +1475,91 @@ class HudSite:
         out.append("</div>")
         return "".join(out)
 
-    def _one(self, ctx: Ctx, menu, sid: str, item: str) -> str:
-        """The page of one reading: what it is, when, where, what to do, and the raw text last."""
-        title = ctx.source_title(sid)
-        back = f'<p><a href="{LIST}?source={_q(sid)}">everything from {esc(title)}</a></p>'
+    def told(self, doc: Mapping[str, Any], sid: str, item: str) -> tuple[Ctx, list[Told]]:
+        """What the page of one reading says, for the phone app
+        (:mod:`homelabnext.status.app`)."""
+        ctx = self._context(doc)
+        return ctx, self._told(ctx, self._menu(doc), sid, item)
+
+    def _told(self, ctx: Ctx, menu, sid: str, item: str) -> list[Told]:
         rows = [o for o in ctx.obs if o.get("source") == sid and o.get("item") == item]
-        if not rows:
-            return (
-                f'<div class="hlist"><h2>{esc(title)}</h2><p class="calm">This is no longer '
-                f"reported: it was dealt with, or it has another name now.</p>{back}</div>"
-            )
         said = ctx.source_words(sid)
         out = []
         ctx.load_history([ctx.of(o).key for o in rows])
         for o in rows:
             r = ctx.of(o)
-            facts: list[tuple[str, str]] = [("When", esc(ctx.when(r)))]
-            facts += [(w, esc(v)) for w, v in ctx.facts(r)]
+            facts = [Fact("when", "When", ctx.when(r))]
+            facts += [Fact(_FACT_ID[w], w, v) for w, v in ctx.facts(r)]
             if ctx.expects_details(r) and not ctx.facts(r):
-                facts.append(("Where", "No details delivered: the sender gave only a title."))
-            facts.append(("Reported by", esc(title)))
-            facts.append(("Last read", f"{esc(W.ago(ctx.now, r.observed_at))} ago"))
-            facts.append(("Limit", esc(r.limit_text)))
+                none = "No details delivered: the sender gave only a title."
+                facts.append(Fact("where", "Where", none))
+            facts.append(Fact("reported-by", "Reported by", ctx.source_title(sid)))
+            facts.append(Fact("last-read", "Last read", f"{W.ago(ctx.now, r.observed_at)} ago"))
+            facts.append(Fact("limit", "Limit", r.limit_text))
             waits = ctx.waiting_for_person(o)[0] if r.state != "ok" else []
-            facts.append(("Waits for you", esc(", ".join(_noted(w) for w in waits))))
-            facts.append(("What to do", esc(_steps(waits) if waits else said.get("do"))))
+            facts.append(Fact("waits", "Waits for you", ", ".join(_noted(w) for w in waits)))
+            do = _steps(waits) if waits else str(said.get("do") or "")
+            facts.append(Fact("do", "What to do", do))
             facts += self._ways_on(ctx, menu, r, said)
-            table = "".join(f"<dt>{esc(k)}</dt><dd>{v}</dd>" for k, v in facts if v)
-            lead = f'<p class="lead">{esc(r.sentence)}</p>' if W.adds(r) else ""
+            out.append(
+                Told(
+                    r,
+                    r.sentence if W.adds(r) else "",
+                    tuple(f for f in facts if f.text or f.href),
+                    ctx.trend_of(r),
+                    str(o.get("summary") or ""),
+                )
+            )
+        return out
+
+    def _one(self, ctx: Ctx, menu, sid: str, item: str) -> str:
+        """The page of one reading: what it is, when, where, what to do, and the raw text last."""
+        title = ctx.source_title(sid)
+        back = f'<p><a href="{LIST}?source={_q(sid)}">everything from {esc(title)}</a></p>'
+        told = self._told(ctx, menu, sid, item)
+        if not told:
+            return (
+                f'<div class="hlist"><h2>{esc(title)}</h2>'
+                f'<p class="calm">{esc(NOT_REPORTED)}</p>{back}</div>'
+            )
+        out = []
+        for t in told:
+            r = t.reading
+            table = "".join(
+                f"<dt>{esc(f.word)}</dt><dd>"
+                + (f'<a href="{esc(f.href)}">{esc(f.text)}</a>' if f.href else esc(f.text))
+                + "</dd>"
+                for f in t.facts
+            )
+            lead = f'<p class="lead">{esc(t.lead)}</p>' if t.lead else ""
             what = f'<p class="what">{esc(r.what)}</p>' if r.what else ""
             out.append(
                 f'<h2>{state_html(r.state)} {esc(r.name)}</h2>{lead}<dl class="facts">{table}</dl>'
-                f"{ctx.trend(r)}{what}<details><summary>Technical text</summary>"
-                f"<p><code>{esc(o.get('summary'))}</code></p>"
+                f"{ctx.trend_html(r, t.trend)}{what}<details><summary>Technical text</summary>"
+                f"<p><code>{esc(t.technical)}</code></p>"
                 f"<p>id <code>{esc(r.key)}</code></p></details>"
             )
         return f'<div class="hlist">{"".join(out)}{back}</div>'
 
-    def _ways_on(
-        self, ctx: Ctx, menu, r: Reading, said: Mapping[str, Any]
-    ) -> list[tuple[str, str]]:
+    def _ways_on(self, ctx: Ctx, menu, r: Reading, said: Mapping[str, Any]) -> list[Fact]:
         """The links that lead on from one reading; each only when its target exists."""
 
-        def entry(page: str, ident: str) -> str:
-            href = f"{page}?id={_q(ident)}#{_q(ident)}"
-            return f'<a href="{esc(href)}">{esc(ident)}</a>'
+        def entry(id_: str, word: str, page: str, ident: str) -> Fact:
+            return Fact(id_, word, ident, f"{page}?id={_q(ident)}#{_q(ident)}")
 
         out = []
         by_panel = {m.get("panel"): mid for mid, m in menu.items() if m.get("kind") == "page"}
         checks = self._page_href(menu, by_panel.get("invariants"))
         books = self._page_href(menu, by_panel.get("runbooks"))
         if checks and r.item in ctx.criteria:
-            out.append(("The check", entry(checks, r.item)))
+            out.append(entry("check", "The check", checks, r.item))
         if books and said.get("runbook"):
-            out.append(("Runbook", entry(books, str(said["runbook"]))))
+            out.append(entry("runbook", "Runbook", books, str(said["runbook"])))
         there = self.opens.get(r.source)
         ident = str((ctx.details.get(r.key) or {}).get("id") or "")
         if there and (ident or "{id}" not in there[0]):
             href = there[0].replace("{id}", _q(ident))
-            out.append(("Open it there", f'<a href="{esc(href)}">{esc(there[1])}</a>'))
+            out.append(Fact("open", "Open it there", there[1], href))
         return out
 
     def _row(self, r: Reading, ctx: Ctx, mixed: bool) -> str:

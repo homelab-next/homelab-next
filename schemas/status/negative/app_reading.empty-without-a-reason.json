@@ -1,0 +1,13 @@
+{
+  "schema": "homelabnext.app_reading/1",
+  "why": null,
+  "source": {
+    "id": "dataflow-status",
+    "title": "dataflow-status",
+    "state": "ok",
+    "tag": "● OK",
+    "last_read": "2026-09-21T14:13:20Z",
+    "last_try": "2026-09-21T14:13:20Z"
+  },
+  "readings": []
+}

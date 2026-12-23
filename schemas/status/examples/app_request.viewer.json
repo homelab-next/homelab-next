@@ -1,0 +1,43 @@
+{
+  "schema": "homelabnext.app_request/1",
+  "why": null,
+  "last_read": "2026-09-21T14:13:20Z",
+  "request": {
+    "id": "req-0a1b2c3d4e5f6a7b",
+    "digest": "sha256:abababababababababababababababababababababababababababababababab",
+    "risk": "unrated",
+    "kind": "service.restart",
+    "agent": "profile:triage",
+    "title": "service.restart svc:queue",
+    "summary": "",
+    "created": "2026-09-21T14:08:20Z",
+    "verdict": {
+      "said": "unvalidated",
+      "look": "none"
+    },
+    "grounding": {
+      "outcome": "none",
+      "said": "no validator answer",
+      "cited": null,
+      "grounded": null,
+      "absent": null,
+      "unknown_technique": null
+    },
+    "approval_state": "none",
+    "can_decide": false,
+    "action": "service.restart",
+    "actor": "profile:triage",
+    "target": "svc:queue",
+    "file": null,
+    "approval": null,
+    "note": "Waiting for an approver. You can read this request but not decide it.",
+    "review_html": null,
+    "proposal_html": null,
+    "proposal_text": null,
+    "others": [],
+    "params_text": "{\n  \"grace_s\": 30,\n  \"why\": \"the queue is stuck\"\n}",
+    "modified_param": null,
+    "token": null
+  },
+  "became": null
+}

@@ -1,0 +1,48 @@
+{
+  "schema": "homelabnext.app_request/1",
+  "why": null,
+  "last_read": "2026-09-21T14:13:20Z",
+  "request": {
+    "id": "req-1a2b3c4d5e6f7a8b",
+    "digest": "sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "risk": "unrated",
+    "kind": "proposal",
+    "agent": "j7-lead",
+    "title": "Rotate keys",
+    "summary": "",
+    "created": "2026-09-21T12:13:20Z",
+    "verdict": {
+      "said": "validated",
+      "look": "ok"
+    },
+    "grounding": {
+      "outcome": "review",
+      "cited": 2,
+      "grounded": 1,
+      "absent": [
+        {
+          "kind": "cve",
+          "count": 1
+        }
+      ],
+      "unknown_technique": 0,
+      "said": "grounding 1 of 2, not in the proposal: cve"
+    },
+    "approval_state": "none",
+    "can_decide": true,
+    "action": "vault.gate",
+    "actor": "profile:vault",
+    "target": null,
+    "file": "2026-12-01-j7-lead-rotate.md",
+    "approval": null,
+    "note": null,
+    "review_html": "<div class=\"md\"><p>Checked CVE-2026-0001 and CVE-2026-9999.</p></div>",
+    "proposal_html": "<div class=\"md\"><table class=\"fm\"><tbody><tr><th>type</th><td>proposal</td></tr><tr><th>agent</th><td>j7-lead</td></tr><tr><th>title</th><td>Rotate keys</td></tr></tbody></table><p>Rotate the keys on sensor-1.example.com after CVE-2026-0001.</p></div>",
+    "proposal_text": "---\ntype: proposal\nagent: j7-lead\ntitle: Rotate keys\n---\nRotate the keys on sensor-1.example.com after CVE-2026-0001.\n",
+    "others": [],
+    "params_text": null,
+    "modified_param": "content",
+    "token": "1000000000.0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "became": null
+}

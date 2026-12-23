@@ -1,0 +1,318 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/app_reading/1.0",
+  "x-draft": "ADR-0013 (amendment proposed): the signed-in hub as data for the phone app; not frozen until the owner has decided the amendment and the app reads it",
+  "title": "Phone app: one reading",
+  "description": "GET /app/reading.json?source=&item= (docs/status.md, \"The hub's data for the phone app\"): what the page of one reading says. Every string is plain text. An item the source no longer reports has an empty list, and why says so; an unknown source is null.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "why",
+    "source",
+    "readings"
+  ],
+  "properties": {
+    "schema": {
+      "const": "homelabnext.app_reading/1"
+    },
+    "why": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Why there is nothing here, in the hub's words; null when there is something."
+    },
+    "source": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/source"
+        }
+      ]
+    },
+    "readings": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reading"
+          }
+        }
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "why": {
+        "type": "null"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "source": {
+        "type": "object"
+      },
+      "readings": {
+        "type": "array",
+        "minItems": 1
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "readings": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "maxItems": 0
+      }
+    }
+  },
+  "$defs": {
+    "href": {
+      "type": "string",
+      "pattern": "^(/|https?://)[^\\s\\\"'<>]*$(?!\\n)",
+      "description": "A path of this hub, or an http(s) address the registry built."
+    },
+    "trend": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "said",
+        "points",
+        "bound"
+      ],
+      "properties": {
+        "said": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The trend in words."
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "items": false,
+            "minItems": 2
+          },
+          "description": "The samples a picture may draw, oldest first: [unix seconds, value]. Empty: no history yet."
+        },
+        "bound": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "The limit to draw, null for none."
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "state",
+        "tag",
+        "last_read",
+        "last_try"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "ok",
+            "warn",
+            "fail",
+            "unknown",
+            "stale"
+          ]
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "last_read": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "When the hub last read the source, never when the phone asked; null: never, or not known."
+        },
+        "last_try": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "When the hub last tried; null: never."
+        }
+      }
+    },
+    "reading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "state",
+        "tag",
+        "sentence",
+        "value",
+        "normal",
+        "since",
+        "last_read",
+        "facts",
+        "trend",
+        "what",
+        "technical"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "ok",
+            "warn",
+            "fail",
+            "unknown",
+            "stale"
+          ]
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sentence": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "Null when the name and the state have said it."
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "The figure with its unit; null for none."
+        },
+        "normal": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "As the source or the hub wrote it; null: never, or not known."
+        },
+        "last_read": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "When the hub last read the source, never when the phone asked; null: never, or not known."
+        },
+        "facts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "word",
+              "text",
+              "href"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z-]*$(?!\\n)"
+              },
+              "word": {
+                "type": "string",
+                "minLength": 1
+              },
+              "text": {
+                "type": "string"
+              },
+              "href": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/href"
+                  }
+                ]
+              }
+            }
+          },
+          "description": "In the page's order: when, the details the source gave, what waits for the person, what to do, and the ways on (check, runbook, open)."
+        },
+        "trend": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/trend"
+            }
+          ]
+        },
+        "what": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "What the reading is; null when nobody wrote it down."
+        },
+        "technical": {
+          "type": "string",
+          "description": "The raw text of the source."
+        }
+      }
+    }
+  }
+}

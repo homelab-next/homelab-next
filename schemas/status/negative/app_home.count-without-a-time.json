@@ -1,0 +1,398 @@
+{
+  "schema": "homelabnext.app_home/1",
+  "why": null,
+  "title": "Northwind status",
+  "requests": 2,
+  "requests_said": "2 requests are waiting for a decision.",
+  "requests_last_read": null,
+  "sections": [
+    {
+      "id": "alarms",
+      "title": "Alarms",
+      "state": "unknown",
+      "look": "unknown",
+      "tag": "○ NOT CONNECTED",
+      "sentence": "Not connected yet: Alarms firing now.",
+      "short": "not connected yet",
+      "href": "/hud/list?view=fleet",
+      "watches": "alerts firing in monitoring",
+      "with_you": null,
+      "with_lab": null
+    },
+    {
+      "id": "decisions",
+      "title": "Decisions waiting",
+      "state": "unknown",
+      "look": "unknown",
+      "tag": "○ NOT CONNECTED",
+      "sentence": "Not connected yet: approvals.",
+      "short": "not connected yet",
+      "href": "/approvals",
+      "watches": "proposals that need your approval",
+      "with_you": null,
+      "with_lab": null
+    },
+    {
+      "id": "cases",
+      "title": "Cases",
+      "state": "unknown",
+      "look": "unknown",
+      "tag": "○ NOT CONNECTED",
+      "sentence": "Not connected yet.",
+      "short": "not connected yet",
+      "href": "/hud/list?section=cases",
+      "watches": "alerts and cases in the case manager",
+      "with_you": null,
+      "with_lab": null
+    },
+    {
+      "id": "findings",
+      "title": "Findings",
+      "state": "unknown",
+      "look": "unknown",
+      "tag": "○ NOT CONNECTED",
+      "sentence": "Not connected yet.",
+      "short": "not connected yet",
+      "href": "/hud/list?section=findings",
+      "watches": "results of scans and audits",
+      "with_you": null,
+      "with_lab": null
+    },
+    {
+      "id": "agents",
+      "title": "Agents and LLM",
+      "state": "unknown",
+      "look": "unknown",
+      "tag": "? UNKNOWN",
+      "sentence": "Not connected yet: orchestrator-queues. The other reading is OK.",
+      "short": "1 of 2 not connected",
+      "href": "/hud/list?section=agents",
+      "watches": "AI agents and the model gateway",
+      "with_you": null,
+      "with_lab": null
+    },
+    {
+      "id": "data",
+      "title": "Data flowing",
+      "state": "warn",
+      "look": "warn",
+      "tag": "▲ WATCH",
+      "sentence": "1 of 2 flows needs attention. Worst: dataflow / flow-a: 31000 items, over the 10000 items warning line; fails at 100000 items.",
+      "short": "1 of 2 needs attention",
+      "href": "/hud/list?section=data",
+      "watches": "how fresh the security and lake data are",
+      "with_you": 0,
+      "with_lab": 0
+    },
+    {
+      "id": "hardware",
+      "title": "Hardware",
+      "state": "unknown",
+      "look": "unknown",
+      "tag": "○ NOT CONNECTED",
+      "sentence": "Not connected yet: a source that reads the temperature, power and disk metrics of the nodes.",
+      "short": "not connected yet",
+      "href": "/hud/list?section=hardware",
+      "watches": "heat, power, disks and guests",
+      "with_you": null,
+      "with_lab": null
+    },
+    {
+      "id": "safety",
+      "title": "Safety net",
+      "state": "fail",
+      "look": "fail",
+      "tag": "■ ACT",
+      "sentence": "Not connected yet: Scheduled jobs. 1 of 1 checks needs attention. Not counted here yet: restore drill.",
+      "short": "1 of 2 not connected",
+      "href": "/hud/list?section=safety",
+      "watches": "backups, restore tests and lab checks",
+      "with_you": 1,
+      "with_lab": null
+    }
+  ],
+  "lanes": [
+    {
+      "id": "now",
+      "title": "Needs you now",
+      "count": 1,
+      "calm": "No reading needs you right now. Decisions: 2 requests are waiting for a decision.",
+      "items": [
+        {
+          "id": "cb87d76901ae3b63",
+          "kind": "status",
+          "state": "fail",
+          "tag": "■ ACT",
+          "title": "Check failed: INV-001",
+          "sentence": "one host has no backup",
+          "who": null,
+          "do": "not written down yet",
+          "when": "since 14:13Z (under 1m ago) · invariants",
+          "since": "2026-09-21T14:13:20Z",
+          "last_read": "2026-09-21T14:13:20Z",
+          "stands_for": 0,
+          "trend_said": null,
+          "reading": {
+            "source": "invariants",
+            "item": "INV-001"
+          },
+          "links": [
+            {
+              "said": "details",
+              "href": "/hud/list?source=invariants&item=INV-001"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lab",
+      "title": "The lab is on it",
+      "count": 0,
+      "calm": "",
+      "items": []
+    },
+    {
+      "id": "incoming",
+      "title": "Incoming",
+      "count": 2,
+      "calm": "Nothing new.",
+      "items": [
+        {
+          "id": "eaf2d17f532a0dcf",
+          "kind": "source",
+          "state": "unknown",
+          "tag": "? UNKNOWN",
+          "title": "13 sources are not connected yet",
+          "sentence": "agent-push, agent-spool, backup-runs, certificate-dates, approvals and 8 more.",
+          "who": null,
+          "do": null,
+          "when": "never read",
+          "since": null,
+          "last_read": null,
+          "stands_for": 0,
+          "trend_said": null,
+          "reading": null,
+          "links": [
+            {
+              "said": "see the sources list",
+              "href": "/hud/panels#view-sources"
+            }
+          ]
+        },
+        {
+          "id": "9bd527314288f10a",
+          "kind": "status",
+          "state": "warn",
+          "tag": "▲ WATCH",
+          "title": "dataflow / flow-a",
+          "sentence": "31000 items, over the 10000 items warning line; fails at 100000 items",
+          "who": null,
+          "do": null,
+          "when": "since 13:53Z (20m ago) · dataflow-status",
+          "since": "2026-09-21T13:53:20Z",
+          "last_read": "2026-09-21T14:13:20Z",
+          "stands_for": 0,
+          "trend_said": "rising over the last 20m: from 3000 items to 31000 items, highest 31000 items",
+          "reading": {
+            "source": "dataflow-status",
+            "item": "flow-a"
+          },
+          "links": [
+            {
+              "said": "details",
+              "href": "/hud/list?source=dataflow-status&item=flow-a"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "lines": [
+    {
+      "title": "Governance",
+      "note": "proposal to decision",
+      "stations": [
+        {
+          "id": "governance.0",
+          "title": "Proposals",
+          "state": "unknown",
+          "look": "unknown",
+          "tag": "○ NOT CONNECTED",
+          "sentence": "Not connected yet: proposals.",
+          "short": "not connected yet",
+          "href": "/approvals"
+        },
+        {
+          "id": "governance.1",
+          "title": "Approvals",
+          "state": "unknown",
+          "look": "unknown",
+          "tag": "○ NOT CONNECTED",
+          "sentence": "Not connected yet: approvals.",
+          "short": "not connected yet",
+          "href": "/hud/list?view=governance"
+        },
+        {
+          "id": "governance.2",
+          "title": "Applied",
+          "state": "unknown",
+          "look": "unknown",
+          "tag": "○ NOT CONNECTED",
+          "sentence": "Not connected yet.",
+          "short": "not connected yet",
+          "href": "/hud/list?line=governance&station=2"
+        }
+      ]
+    },
+    {
+      "title": "Agent work",
+      "note": "queue to done",
+      "stations": [
+        {
+          "id": "agent-work.0",
+          "title": "Queue",
+          "state": "unknown",
+          "look": "unknown",
+          "tag": "○ NOT CONNECTED",
+          "sentence": "Not connected yet: orchestrator-queues.",
+          "short": "not connected yet",
+          "href": "/hud/list?line=agent-work&station=0"
+        },
+        {
+          "id": "agent-work.1",
+          "title": "Admitted",
+          "state": "unknown",
+          "look": "unknown",
+          "tag": "○ NOT CONNECTED",
+          "sentence": "Not connected yet: orchestrator-queues.",
+          "short": "not connected yet",
+          "href": "/hud/list?line=agent-work&station=1"
+        },
+        {
+          "id": "agent-work.2",
+          "title": "Done",
+          "state": "unknown",
+          "look": "unknown",
+          "tag": "○ NOT CONNECTED",
+          "sentence": "Not connected yet.",
+          "short": "not connected yet",
+          "href": "/hud/list?line=agent-work&station=2"
+        }
+      ]
+    }
+  ],
+  "running": [
+    {
+      "module": "orchestrator",
+      "item": "run-1",
+      "summary": "triage, 4 min",
+      "last_read": "2026-09-21T14:13:20Z"
+    }
+  ],
+  "running_count": 1,
+  "running_said": null,
+  "pins": [
+    {
+      "source": "dataflow-status",
+      "item": "flow-a",
+      "name": "dataflow / flow-a",
+      "state": "warn",
+      "tag": "▲ WATCH",
+      "value": "31000 items",
+      "said": "over the 10000 items warning line; fails at 100000 items",
+      "limit": "warns over 10000 items, fails over 100000 items",
+      "normal": "Normal: not enough history yet (needs 24 h)",
+      "last_read": "2026-09-21T14:13:20Z",
+      "trend": {
+        "said": "rising over the last 20m: from 3000 items to 31000 items, highest 31000 items",
+        "points": [
+          [
+            1789998800,
+            3000.0
+          ],
+          [
+            1789999100,
+            4000.0
+          ],
+          [
+            1789999400,
+            9000.0
+          ],
+          [
+            1789999700,
+            16000.0
+          ],
+          [
+            1790000000,
+            31000.0
+          ]
+        ],
+        "bound": 100000.0
+      }
+    },
+    {
+      "source": "orchestrator-queues",
+      "item": "queued",
+      "name": "orchestrator / queued",
+      "state": "unknown",
+      "tag": "? UNKNOWN",
+      "value": null,
+      "said": "Never read.",
+      "limit": null,
+      "normal": null,
+      "last_read": null,
+      "trend": null
+    }
+  ],
+  "sources": [
+    {
+      "id": "dataflow-status",
+      "title": "dataflow-status",
+      "state": "ok",
+      "tag": "● OK",
+      "last_read": "2026-09-21T14:13:20Z",
+      "last_try": "2026-09-21T14:13:20Z"
+    },
+    {
+      "id": "invariants",
+      "title": "invariants",
+      "state": "ok",
+      "tag": "● OK",
+      "last_read": "2026-09-21T14:13:20Z",
+      "last_try": "2026-09-21T14:13:20Z"
+    },
+    {
+      "id": "job-runs",
+      "title": "Scheduled jobs",
+      "state": "unknown",
+      "tag": "? UNKNOWN",
+      "last_read": null,
+      "last_try": null
+    },
+    {
+      "id": "metrics-alerts",
+      "title": "Alarms firing now",
+      "state": "unknown",
+      "tag": "? UNKNOWN",
+      "last_read": null,
+      "last_try": "2026-09-21T14:13:20Z"
+    },
+    {
+      "id": "orchestrator-queues",
+      "title": "orchestrator-queues",
+      "state": "unknown",
+      "tag": "? UNKNOWN",
+      "last_read": null,
+      "last_try": null
+    },
+    {
+      "id": "orchestrator-runs",
+      "title": "orchestrator-runs",
+      "state": "ok",
+      "tag": "● OK",
+      "last_read": "2026-09-21T14:13:20Z",
+      "last_try": "2026-09-21T14:13:20Z"
+    }
+  ]
+}

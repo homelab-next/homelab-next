@@ -1,0 +1,118 @@
+{
+  "schema": "homelabnext.app_brief/1",
+  "why": null,
+  "stale": null,
+  "last_read": "2026-03-10T12:30:00Z",
+  "page": {
+    "title": "Daily brief, 10 March 2026",
+    "covers": "Covers 9 Mar 12:00 to 10 Mar 12:00 UTC. Written 10 Mar 12:30 UTC.",
+    "summary": "2 kinds of alert fired at Medium or above in the last 24 hours. 1 of them did not fire on any earlier day of this week. 2 senders reported; 1 went silent. 4 sections have no source yet.",
+    "written_by": "Written by code (hnx.brief), no model.",
+    "needs": [
+      {
+        "look": "warn",
+        "tag": "▲ WATCH",
+        "said": "1 sender that reported earlier this week did not report in the last 24 hours."
+      },
+      {
+        "look": "warn",
+        "tag": "▲ WATCH",
+        "said": "1 alert at High or above fired for the first time this week."
+      }
+    ],
+    "calm": "Nothing needs you from what this brief can see.",
+    "sections": [
+      {
+        "id": "fired",
+        "title": "What fired",
+        "look": "ok",
+        "tag": "● WORKING",
+        "said": [
+          "Alerts of one rule are one card. 0 findings below Medium are not shown. New: not seen on any earlier day of the week. Chronic: seen on most of them. Recurring: on some."
+        ],
+        "cards": [
+          {
+            "look": "warn",
+            "tag": "High",
+            "title": "New service installed",
+            "said": "New. Starts 11:00 UTC",
+            "meta": "host-a · 1 in 24 h · 1 in 8 days"
+          },
+          {
+            "look": "unknown",
+            "tag": "Medium",
+            "title": "a title",
+            "said": "Chronic, steady",
+            "meta": "2 hosts · 2 in 24 h · 16 in 8 days"
+          }
+        ]
+      },
+      {
+        "id": "wild",
+        "title": "Reported in the wild, and we run it",
+        "look": "unknown",
+        "tag": "? NOT CONNECTED",
+        "said": [
+          "Not connected. It needs the vulnerability findings and a list of CVEs seen exploited."
+        ],
+        "cards": []
+      },
+      {
+        "id": "cases",
+        "title": "Cases and response",
+        "look": "unknown",
+        "tag": "? NOT CONNECTED",
+        "said": [
+          "Not connected. It needs the case store and the automation runs."
+        ],
+        "cards": []
+      },
+      {
+        "id": "honeypot",
+        "title": "Honeypot",
+        "look": "unknown",
+        "tag": "? NOT CONNECTED",
+        "said": [
+          "Not connected. It needs the decoy's event table."
+        ],
+        "cards": []
+      },
+      {
+        "id": "agents",
+        "title": "Our own agents",
+        "look": "unknown",
+        "tag": "? NOT CONNECTED",
+        "said": [
+          "Not connected. It needs the agent audit table."
+        ],
+        "cards": []
+      },
+      {
+        "id": "blind_spots",
+        "title": "Blind spots",
+        "look": "ok",
+        "tag": "● WORKING",
+        "said": [
+          "1 went silent in the last 24 hours"
+        ],
+        "cards": [
+          {
+            "look": "warn",
+            "tag": "",
+            "title": "host-gone",
+            "said": "last seen 7 Mar 12:00 UTC",
+            "meta": ""
+          },
+          {
+            "look": "unknown",
+            "tag": "Not covered",
+            "title": "",
+            "said": "Router logs arrive as plain syslog.",
+            "meta": "Written by the operator."
+          }
+        ]
+      }
+    ]
+  },
+  "brief": null
+}

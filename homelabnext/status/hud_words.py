@@ -97,19 +97,29 @@ def clean_state(state: Any) -> str:
     return state if state in STATES else "unknown"
 
 
-def state_html(state: Any) -> str:
+def state_tag(state: Any) -> str:
+    """``■ ACT``: the shape and the word of a state."""
     s = clean_state(state)
-    return f'<span class="s {s}">{SHAPE[s]} {WORD[s]}</span>'
+    return f"{SHAPE[s]} {WORD[s]}"
 
 
-def partly_connected_html() -> str:
-    """The tag of a thing whose readings are fine while a declared part of it is not read yet."""
-    return f'<span class="s unknown">{PARTLY_SHAPE} {PARTLY}</span>'
+#: the tag of a thing nothing feeds yet
+NOT_CONNECTED_TAG = f"{NOT_CONNECTED_SHAPE} {NOT_CONNECTED}"
+#: the tag of a thing whose readings are fine while a declared part of it is not read yet
+PARTLY_TAG = f"{PARTLY_SHAPE} {PARTLY}"
+
+
+def tag_html(look: str, tag: str) -> str:
+    """``look`` and ``tag`` come from the fixed tables above, never from data."""
+    return f'<span class="s {look}">{tag}</span>'
+
+
+def state_html(state: Any) -> str:
+    return tag_html(clean_state(state), state_tag(state))
 
 
 def not_connected_html() -> str:
-    """The tag of a thing nothing feeds yet."""
-    return f'<span class="s unknown">{NOT_CONNECTED_SHAPE} {NOT_CONNECTED}</span>'
+    return tag_html("unknown", NOT_CONNECTED_TAG)
 
 
 def worst_state(states: Sequence[str]) -> str:
