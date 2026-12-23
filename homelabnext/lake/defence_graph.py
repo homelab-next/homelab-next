@@ -176,6 +176,8 @@ def check_inputs(doc: Any) -> list[str]:
             aware = False
         if not aware:
             bad.append(f"{who}: checked_at is a time with a zone")
+        if not isinstance(e.get("rules") or [], list):
+            bad.append(f"{who}: rules is a list of rule ids")
     return bad
 
 

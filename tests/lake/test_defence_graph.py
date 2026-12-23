@@ -757,6 +757,7 @@ def test_the_detection_checks_answers_become_rows_and_their_count_is_not_recorde
         ({"technique": "cron"}, "technique"),
         ({"checked_at": "2026-07-30T10:00:00"}, "zone"),
         ({"check": ""}, "check are required"),
+        ({"rules": "101086"}, "rules is a list"),
     ],
 )
 def test_a_bad_recorded_answer_is_named(change, needle):
