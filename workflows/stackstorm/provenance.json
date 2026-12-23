@@ -1,5 +1,5 @@
 {
-  "binding": "sha256:26036b5d73bbad62b5b1c142edfd351afad12a9b665ffb0cfa01a96f67690115",
+  "binding": "sha256:51d790ddbd4bc33ed74cd61e1bcb1ec5a83b01bfdcddffa27b59c60c6c8cefc4",
   "packs": {
     "actor-update-detect": {
       "digest": "sha256:ddd3a9621903fdae6701d375a6b5ca3e3e658c3f6c75ab2cc98f1e67dca7f7ed",
@@ -27,6 +27,10 @@
     },
     "crash-loop-triage": {
       "digest": "sha256:9657625797124b85dceaae2f778924faf36535c7dba68b4d7554166340012766",
+      "mode": "shadow"
+    },
+    "decision-waits-notify": {
+      "digest": "sha256:cbf1cecdec35ff985a8b742fc8ae47864f24bf65949b4ea3dbba444559222e42",
       "mode": "shadow"
     },
     "proposal-validate": {

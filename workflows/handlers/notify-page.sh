@@ -14,7 +14,8 @@
 #
 # The workflow broker's handler for notify.page (workflows/broker.manifest.json).  The broker
 # validated the params against notify-page.handler.json; they go to the notify service as the
-# message, unchanged, with the alert id as its title.  The topic's publish URL is resolved by the
+# message, unchanged, with the alert id as its title.  A page rings (priority 4, rotating_light); one
+# whose params say `"quiet": true` goes at priority 2 without the tag.  The topic's publish URL is resolved by the
 # broker like a secret (NOTIFY_PAGE_URL), so no endpoint is in the tree.  The publish token
 # (NOTIFY_PAGE_TOKEN, resolved the same way) goes as the Authorization header through a 0600 header
 # file in the run's private TMPDIR, so it is never in curl's argv (visible to every local user in
@@ -37,12 +38,20 @@ params=$(cat)
 # the schema restricts the id to [A-Za-z0-9._:-], so it is safe in a header as it stands
 alert=$(printf '%s' "$params" | sed -n 's/.*"alert_id"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9._:-]*\)".*/\1/p')
 [ -n "$alert" ] || { echo "notify.page: no alert_id in the params" >&2; exit 1; }
+# quiet only as a key of the params: a quote inside a string value is written \" by the broker's
+# encoder, so no title or reason can match `{"quiet":` or `, "quiet":`.  Anything else rings.
+quiet=$(printf '%s' "$params" | sed -n 's/.*[{,][[:space:]]*"quiet"[[:space:]]*:[[:space:]]*true[[:space:]]*[,}].*/yes/p')
+if [ "$quiet" = yes ]; then
+  set -- --header 'Priority: 2'
+else
+  set -- --header 'Priority: 4' --header 'Tags: rotating_light'
+fi
 umask 077
 hdrs=$(mktemp "${TMPDIR:-/tmp}/notify-page.XXXXXX")
 trap 'rm -f "$hdrs"' EXIT
 printf 'Authorization: Bearer %s\n' "$token" >"$hdrs"
 out=$(printf '%s' "$params" | curl --silent --show-error --max-time 20 --proto '=https' \
-  --header "Title: page $alert" --header 'Priority: 4' --header 'Tags: rotating_light' \
+  --header "Title: page $alert" "$@" \
   --header "@$hdrs" --data-binary @- --write-out "${nl}%{http_code}" -- "$url") || {
   echo "notify.page: the notify service could not be reached" >&2
   exit 1

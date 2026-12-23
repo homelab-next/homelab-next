@@ -3,7 +3,7 @@
   "audit": true,
   "description": "Publish one page to the notify service's page topic (the alert id as its title, the params as its message; a page about an agent run adds agent, run_id, reason and, for a resubmit, new_run_id or refusal).",
   "handler": "handlers/notify-page.sh",
-  "handler_digest": "sha256:faa103021d0e45b3df778c7ca5e220d332898c13768c5114a43150e8fe0441b1",
+  "handler_digest": "sha256:7259a0bb392e68a8a9bb2e8a122e877c6cd6b19b4b61014751b61ed5aa9e9201",
   "idempotent": false,
   "max_output_bytes": 65536,
   "params_schema": {
@@ -66,6 +66,10 @@
           "pattern": "\\{\\{|\\{%|<%|%>"
         },
         "description": "why a resubmit was refused, when the controller said"
+      },
+      "quiet": {
+        "type": "boolean",
+        "description": "true: a notice nobody has to act on (priority 2, no rotating_light); otherwise the page rings"
       },
       "checks_failed": {
         "type": "array",

@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: Apache-2.0
+# N05: a request the broker holds for a person pages that a decision waits, so the approver need not
+# keep the Approvals page open and the broker needs no notifier and no network of its own: the pack
+# hears the `homelabnext.decision.requested` the broker emits anyway and calls `notify.page`, whose
+# handler runs as its own user with its own token.
+# The page's words are FIXED.  Nothing of the event goes into it: no title, file name, parameter,
+# actor or action, because a page is read on a lock screen.  Not the event's `link` either: who
+# may publish on the subject is the bus's permission, so a link from an event is not proven to be
+# the broker's.
+# `actions` lists what a person is asked about.  An approval drill (`approval.test`) is not in it,
+# and `notify.page` is not either: the step calls it or, when the site's broker manifest holds it,
+# SUBMITS it, and a held page emits this event too.  This list is what stops a page leading to a page.
+# A site action that waits for
+# a person and is not listed here is not paged.
+# The event says a request was filed, not that it still waits: one withdrawn a second later, or
+# one filed again in place of an older one, looks like any other.  A site folds a burst with
+# coalesce {key: $event.source, window_s: 1800}: normally one page for every agent together, since
+# each would say the same words (two requests in the same moment may give two).  That is a leading edge only: a request filed inside the window is not
+# paged later (docs/stackstorm.md "A decision that waits").
+pack: decision-waits-notify
+version: 1
+description: Page that a decision waits when the broker holds a request for a person.
+trigger:
+  event: homelabnext.decision.requested
+  where:
+    - {ref: $event.source, equals: "svc:broker"}  # the producer: the broker's approval hold
+    - {ref: $event.data.action, in: [vault.gate, agent.job.submit, dns.block-domains, host.isolate]}
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: page
+    kind: action
+    action: notify.page
+    target: svc:notify
+    params:
+      rota: lab-watch
+      alert_id: decision-waits
+      title: "Something is waiting for your decision on the Approvals page"
+fixtures:
+  - name: held-vault-proposal-pages-fixed-words
+    event:
+      specversion: "1.0"
+      id: evt-waits-0001
+      source: svc:broker
+      type: homelabnext.decision.requested
+      time: "2026-01-01T00:00:00Z"
+      subject: req-0001
+      data:
+        decision_id: req-0001
+        spec: broker-approval
+        subject: requests/req-0001.json
+        action: vault.gate
+        actor: profile:vault
+        request_digest: "0000000000000000000000000000000000000000000000000000000000000000"
+        link: "https://status.example/approvals?request=req-0001"
+    expect:
+      calls:
+        - action: notify.page
+          target: svc:notify
+          params: {rota: lab-watch, alert_id: decision-waits, title: "Something is waiting for your decision on the Approvals page"}
+          result: executed
+  - name: approval-drill-is-quiet
+    event:
+      specversion: "1.0"
+      id: evt-waits-0002
+      source: svc:broker
+      type: homelabnext.decision.requested
+      time: "2026-01-01T00:05:00Z"
+      subject: req-0002
+      data:
+        decision_id: req-0002
+        spec: broker-approval
+        subject: requests/req-0002.json
+        action: approval.test
+        actor: profile:triage
+        request_digest: "0000000000000000000000000000000000000000000000000000000000000000"
+    expect:
+      triggered: false
+      calls: []
+  - name: another-producer-ignored
+    event:
+      specversion: "1.0"
+      id: evt-waits-0003
+      source: svc:status-hub
+      type: homelabnext.decision.requested
+      time: "2026-01-01T00:10:00Z"
+      subject: req-0003
+      data:
+        decision_id: req-0003
+        spec: broker-approval
+        subject: requests/req-0003.json
+        action: vault.gate
+        actor: profile:vault
+        request_digest: "0000000000000000000000000000000000000000000000000000000000000000"
+    expect:
+      triggered: false
+      calls: []

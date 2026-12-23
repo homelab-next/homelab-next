@@ -192,8 +192,13 @@ def test_the_page_handler_is_pinned_and_takes_every_page_a_pack_sends():
         base | {"title": "{{ kv.leak }}"},
         base | {"alert_id": "a b"},
         base | {"extra": 1},
+        base | {"quiet": "true"},
     ):
         assert inline_errors(doc["params_schema"], bad), bad
+    for quiet in (True, False):
+        assert inline_errors(doc["params_schema"], base | {"quiet": quiet}) == []
+    for quiet in (1, 0, "true", "false", None):  # a boolean only
+        assert inline_errors(doc["params_schema"], base | {"quiet": quiet}), quiet
 
 
 def _fake_curl(tmp_path, code) -> dict:
@@ -260,6 +265,60 @@ def test_the_page_handler_needs_one_token_and_an_alert_id(token, params, why):
         env["NOTIFY_PAGE_TOKEN"] = token
     got = subprocess.run(["/bin/sh", str(HANDLER)], input=params, env=env, capture_output=True)
     assert got.returncode == 1 and why in got.stderr
+
+
+QUIET = ["Priority: 2"]
+RINGS = ["Priority: 4", "Tags: rotating_light"]
+PAGE = {"alert_id": "a", "title": "t"}
+
+
+@pytest.mark.parametrize(
+    ("params", "headers"),
+    [
+        (PAGE, RINGS),
+        (PAGE | {"quiet": False}, RINGS),
+        (PAGE | {"quiet": True}, QUIET),
+        ({"quiet": True} | PAGE, QUIET),  # the first key, a comma after it
+        # text that only says so never silences a page, as the broker encodes it
+        (PAGE | {"title": '"quiet": true'}, RINGS),
+        (PAGE | {"title": 'x, "quiet": true}'}, RINGS),
+        (PAGE | {"reason": '{"quiet": true, "a": 1}'}, RINGS),
+        (PAGE | {"title": 'back\\", "quiet": true, "', "quiet": False}, RINGS),
+        (PAGE | {"title": "quiet", "reason": "true"}, RINGS),
+    ],
+)
+def test_the_page_handler_is_quiet_only_when_the_params_say_so(tmp_path, params, headers):
+    env = _fake_curl(tmp_path, 200)
+    sent = json.dumps(params).encode()  # as the broker hands them to a handler
+    got = subprocess.run(["/bin/sh", str(HANDLER)], input=sent, env=env, capture_output=True)
+    assert got.returncode == 0, got.stderr
+    args = (tmp_path / "args").read_text().splitlines()
+    assert [a for a in args if a.startswith(("Priority:", "Tags:"))] == headers
+
+
+def test_a_page_without_quiet_is_the_request_it_was_before(tmp_path):
+    env = _fake_curl(tmp_path, 200)
+    sent = json.dumps(PAGE).encode()
+    got = subprocess.run(["/bin/sh", str(HANDLER)], input=sent, env=env, capture_output=True)
+    assert got.returncode == 0, got.stderr
+    args = (tmp_path / "args").read_text().split("\n")
+    (auth,) = [a for a in args if a.startswith("@") and a != "@-"]  # the private header file
+    assert args == [
+        *["--silent", "--show-error", "--max-time", "20", "--proto", "=https"],
+        *[
+            "--header",
+            "Title: page a",
+            "--header",
+            "Priority: 4",
+            "--header",
+            "Tags: rotating_light",
+        ],
+        *["--header", auth, "--data-binary", "@-", "--write-out", "", "%{http_code}", "--"],
+        env["NOTIFY_PAGE_URL"],
+        "",
+    ]
+    assert (tmp_path / "stdin").read_bytes() == sent
+    assert (tmp_path / "hdrs").read_text() == f"Authorization: Bearer {TOKEN}\n"
 
 
 def test_an_expired_results_document_is_no_table():

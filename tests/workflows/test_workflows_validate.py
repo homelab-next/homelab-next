@@ -29,6 +29,7 @@ ALL = (
     "actor-update-detect",
     "agent-accepted-page",
     "agent-rejected-escalate",
+    "decision-waits-notify",
 )
 
 
@@ -264,6 +265,7 @@ RUNNABLE = (
     "crash-loop-triage",
     "security-alert-diagnose",
     "actor-update-detect",
+    "decision-waits-notify",
     *(_cti.pack_name(t[0]) for t in _cti.TIMERS),
     "watch-cti-freshness",
     "watch-honeypot-lake",
