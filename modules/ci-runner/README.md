@@ -129,6 +129,22 @@ hnx-ci-feeder --repo <owner>/<name> --ssh-key <key> --known-hosts <file> \
   --pool pma=<account>@<host a> --pool pmb=<account>@<host b> --selection-var <SWITCH VARIABLE>
 ```
 
+The forge's REST allowance is shared by everything under the same account, so the feeder asks
+little:
+
+* A second repository's queued jobs are asked once for all hosts, in the first round at least
+  `--demand-interval` seconds (default 15) after the last question. So the question goes out every
+  `--demand-interval` rounded up to whole rounds: every round with the default `--interval` of 15,
+  about every 15 seconds with `--interval 5`, and every 30 seconds with 15 and a demand interval
+  of 20. A short `--interval` keeps the hosts' status and the head start over SSH quick.
+* GETs are conditional (`If-None-Match`); an unchanged answer (304) does not count against the
+  allowance.
+* On a rate limit (any 429; a 403 with no calls remaining, with `retry-after`, or naming a
+  secondary rate limit) the feeder sends nothing until the time the forge names, or for a minute
+  when it names none, an hour at most. It says so once when that starts and once when
+  it ends, keeps watching the hosts, and does not switch the selection variable off for it.
+* Once an hour it prints how many REST calls it sent and how many were answered 304.
+
 The token comes from `HNX_CI_FORGE_TOKEN` or, by default, the forge CLI's stored login
 (`--token-command`); it needs administration of the repository's runners, never leaves the
 feeder's process and is never printed. Health on the host fails when no slot holds a registration
