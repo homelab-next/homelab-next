@@ -13,7 +13,6 @@ import importlib.util
 import json
 import os
 import pwd
-import shutil
 import stat
 import sys
 from pathlib import Path
@@ -368,6 +367,14 @@ json.dump({"Golang errors": errors, "Issues": issues, "Stats": {"files": len(rea
 """
 
 
+def without_go(monkeypatch):
+    """No Go for the wrapper: not the stand-in's, and not one this machine has in /usr/bin."""
+    which = raptor.shutil.which
+    monkeypatch.setattr(
+        raptor.shutil, "which", lambda name, **kw: None if name == "go" else which(name, **kw)
+    )
+
+
 @pytest.fixture
 def tools(site):
     """A local repository with Python and two Go modules, and fakes for Bandit, go and gosec."""
@@ -485,9 +492,10 @@ def test_a_tool_that_breaks_or_hangs_says_so_and_the_other_still_runs(tools, cap
     assert record["tools"]["gosec"]["state"] == "ran"
 
 
-def test_a_tool_that_could_read_none_of_the_code_it_is_for_makes_the_run_degraded(tools, capsys):
+def test_a_tool_that_could_read_none_of_the_code_it_is_for_makes_the_run_degraded(
+    tools, capsys, monkeypatch
+):
     """Each names the tool and the reason; the other tool, which read its part, is not named."""
-    venv = tools.site.root / "venv" / "bin"
 
     def degraded(tool: str, why: str) -> dict:
         record = tools(capsys, expect=1)
@@ -510,10 +518,9 @@ def test_a_tool_that_could_read_none_of_the_code_it_is_for_makes_the_run_degrade
     for name in ("svc", "old"):
         (tools.repo / name / "needs-newer-go").write_text("")
     degraded("gosec", "svc not loaded: it needs Go 9.9 and this guest has Go 1.0")
-    go = (venv / "go").rename(venv / "go.away")
-    if not shutil.which("go", path="/usr/bin:/bin"):
+    with monkeypatch.context() as gone:
+        without_go(gone)
         degraded("gosec", "no Go toolchain on this guest")
-    go.rename(venv / "go")
     for name in ("svc", "old"):
         (tools.repo / name / "go.mod").unlink()
     degraded("gosec", "2 Go file(s) under no go.mod")
@@ -730,7 +737,7 @@ def test_the_files_gosec_did_not_fully_load_are_named_from_its_own_words():
 
 
 @pytest.mark.parametrize("how", ["bandit-breaks", "bandit-hangs", "no-toolchain", "rules"])
-def test_a_list_of_known_gaps_never_covers_a_tool_that_broke(tools, capsys, how):
+def test_a_list_of_known_gaps_never_covers_a_tool_that_broke(tools, capsys, monkeypatch, how):
     known = [gap(tools, "bandit", "a.py"), gap(tools, "gosec", "module dependencies")]
     known += [gap(tools, "gosec", f"{m}/main.go") for m in ("svc", "old")]
     tools.site(known_gaps=known, sast=tools.sast | {"bandit_timeout_s": 1})
@@ -739,9 +746,7 @@ def test_a_list_of_known_gaps_never_covers_a_tool_that_broke(tools, capsys, how)
         "no-toolchain": "gosec read nothing: any Go module: no Go toolchain", "rules": "1 rule pack(s) failed",
     }[how]  # fmt: skip
     if how == "no-toolchain":
-        if shutil.which("go", path="/usr/bin:/bin"):
-            pytest.skip("this machine has a Go toolchain on the wrapper's own path")
-        (tools.site.root / "venv" / "bin" / "go").unlink()
+        without_go(monkeypatch)
     elif how == "rules":
         packs = {
             "semgrep_failed_packs": ["xss"],

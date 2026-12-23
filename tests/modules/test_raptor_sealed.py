@@ -111,9 +111,12 @@ def git(cwd: Path, *args: str) -> str:
     return r.stdout.strip()
 
 
+CONTAINED = raptor.contained  # the wrapper's own, whatever a fixture puts in its place
+
+
 def userns_works() -> bool:
     try:
-        r = subprocess.run(raptor.contained(["/bin/true"]), capture_output=True)
+        r = subprocess.run(CONTAINED(["/bin/true"]), capture_output=True)
     except OSError:
         return False
     return r.returncode == 0
