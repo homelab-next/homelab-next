@@ -667,7 +667,10 @@ refilled from the audit trail at start.
 **Notices** go through the same notifier as approval pages (`--notify-topic`), one per action per
 900 s, naming how many runs it stands for, the target, outcome, score and reasons, never a param.
 The queue is in memory: a restart loses unsent notices, not the audit records. The `broker` role
-does not configure a notifier yet, so under it every `notify`-tier action is held in `enforce`.
+configures a notifier only when `broker_notify_topic` is set (off by default:
+[Deploying with Ansible](#deploying-with-ansible)). **Setting it changes what runs:** without a
+notifier every `auto_notify` action is held in `enforce`; with one it runs and a notice follows,
+and approval pages start to go out.
 
 **The emergency switch**, run on the broker host by a person:
 
@@ -943,8 +946,8 @@ none of its pages yet, so a ceiling below `red` turns every page into that notic
 `HNX_NOTIFY_PAIRS_DIR`), the notifier writes the pairs it holds to `DIR/broker/pairs.json` for the
 module census ([modules](modules/loader-deploy.md#the-loader-at-deploy-time), "Notify pairs"). The census reads
 `/var/lib/homelabnext/notify-pairs`; `DIR` (root's, `0755`) and `DIR/broker` (the broker user's,
-`0755`) are the operator's to make (the `broker` role, [below](#deploying-with-ansible), does not
-configure notifications yet), and a unit adds `DIR/broker` to its `ReadWritePaths`. Either one writable by anyone else, or reached through a
+`0755`) are the operator's to make (the `broker` role, [below](#deploying-with-ansible), makes
+them for `broker_notify_pairs_dir`), and a unit adds `DIR/broker` to its `ReadWritePaths`. Either one writable by anyone else, or reached through a
 link, stops the broker at start.
 
 A peer is listed once, in exactly one role: a caller, a relay, an operator, a Code Mode runner
@@ -1181,6 +1184,19 @@ restarts the service it belongs to; a re-run with nothing changed reports `chang
 bus by `broker_relay_events_id` (capability `events`; the endpoint defaults to that row's port on
 loopback, the bus having no TLS listener yet), the hub's allowed host by its own row's
 `public_hostname`.
+
+**The broker's notifier** (off unless `broker_notify_topic` is set; unset, the unit and its
+environment files are as without these settings). The role writes the topic to
+`<config_dir>/notify-topic` (the broker user's, `0400`), never into the unit or a command line, and
+the token's value into the broker's environment file. It takes the endpoint and the TLP ceiling
+from the registry's `notify` row (`broker_notify_id`) unless `broker_notify_endpoint` or
+`broker_notify_ceiling` says otherwise. Before anything is written it refuses: a topic without
+`broker_network: true`, without an endpoint, without a ceiling (or with one that disagrees with
+the row), without a token when the row declares `auth`, and a token that would cross plaintext
+`http` to another host. With `broker_notify_pairs_dir` the unit drops `ProcSubset=pid`, so the
+pairs record carries the boot id the census needs. `health` reads whether the topic file is there and says so; it sends
+nothing, so delivery is not proven until a real page arrives. The host's own firewall must also
+let the broker reach the server.
 
 **A bus client on another host** (the StackStorm event bridge) reaches the loopback bus through an
 SSH local forward: `events_bus_forward_logins` declares one login per client (`user`, its one

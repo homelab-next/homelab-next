@@ -78,8 +78,8 @@ written (UTC), the host's boot id, and the writer's pid and start time.
   else (group or other), or the process refuses to start. Every later step (the `flock` on the
   owner's directory itself, the temp file, the replace) is relative to that open directory, so a
   path swapped or a link planted after start cannot redirect a write, and there is no lock file to
-  plant. **No role in this repository deploys the broker or the status hub**, so the operator
-  makes the directories: `/var/lib/homelabnext/notify-pairs` owned by root, mode `0755`; and
+  plant. **The `broker` role makes the broker's** (`broker_notify_pairs_dir`); for the status
+  hub, or a broker deployed otherwise, the operator makes the directories: `/var/lib/homelabnext/notify-pairs` owned by root, mode `0755`; and
   `broker` and `status` beneath it, each owned by that service's user (or root), mode `0755` (a
   process running as root creates its own). A unit that writes there names its own `DIR/<owner>`
   in `ReadWritePaths`.

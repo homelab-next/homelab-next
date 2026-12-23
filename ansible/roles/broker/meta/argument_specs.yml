@@ -136,6 +136,30 @@ argument_specs:
         type: str
         description: "A path on the host under /etc, /var/lib or /run: while the file exists the emergency switch is on (checked on every request; hnx broker gate emergency on|off --file PATH). Empty: no switch."
         default: ""
+      broker_notify_topic: &ntopic
+        type: str
+        description: "The ntfy topic serve pages (or secret:<name> of it), written to <config_dir>/notify-topic for the broker alone. Empty: no notifier. WARNING: With a notifier, auto_notify actions RUN in enforce and a notice follows; without one they are held. So this setting changes what happens, not only who is told, and approval pages start to go out too (to broker_approvals_url when set). Needs broker_network: true."
+        default: ""
+      broker_notify_token_ref: &ntoken
+        type: str
+        description: "secret:<name> of the ntfy access token; required when the registry's notify row declares auth. Its value goes into the broker's 0640 environment file."
+        default: ""
+      broker_notify_ceiling: &nceil
+        type: str
+        description: "The channel's TLP ceiling (ADR-0033): clear, green, amber, amber+strict or red. Empty: the registry notify row's tlp_ceiling; a topic with neither is refused, as is a disagreement. The broker labels no page yet, so below red every page is a 'withheld' notice."
+        default: ""
+      broker_notify_endpoint: &nurl
+        type: str
+        description: "The ntfy server's URL. Empty: the registry notify row's url; else http(s)://host:port (the port is required, no path, no IPv6 literal). With a token it must be https, or http to a 127.x address."
+        default: ""
+      broker_notify_id: &nid
+        type: str
+        description: "The notify server's logical id in the registry."
+        default: notify
+      broker_notify_pairs_dir: &npairs
+        type: str
+        description: "A directory under /var/lib for the module census's notify pairs, made by the role (DIR root's, DIR/broker the broker's); the unit then drops ProcSubset=pid, so the record carries the boot id the census needs. Empty: none."
+        default: ""
       broker_network: &network
         type: bool
         description: "Give the broker a network (false: PrivateNetwork, the socket is its only door); a handler's network is its entry's in broker_handler_units."
@@ -223,6 +247,7 @@ argument_specs:
       broker_user: *user
       broker_clients_group: *clients
       broker_config_dir: *confdir
+      broker_notify_topic: *ntopic
       broker_socket_dir: *sockdir
       broker_socket_mode: *sockmode
       broker_relay: *relay

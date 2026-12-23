@@ -65,6 +65,26 @@ broker_approvals_url: ""
 broker_risk_policy: ""
 broker_risk_mode: "off"
 broker_risk_emergency_file: ""
+# Notices and approval pages from serve through ntfy (docs/broker.md "Notifications from serve").
+# All empty: none, and the unit and its environment files are as they are without these settings.
+# WARNING: with a notifier, actions of the gate's tier auto_notify RUN in enforce and a notice
+# follows; without one they are held. So broker_notify_topic changes what happens, not only who is
+# told, and approval pages start to go out as well (when broker_approvals_url is set, they link to
+# it). broker_notify_topic is the switch: the other broker_notify_* settings do nothing without it.
+# It needs broker_network: true. The topic (or secret:<name> of it, when anyone may subscribe to a
+# topic they know) reaches serve through <config_dir>/notify-topic, readable by the broker only.
+broker_notify_topic: ""
+# secret:<name> of the ntfy access token; required when the registry's notify row declares auth
+broker_notify_token_ref: ""
+# the channel's TLP ceiling; empty: the row's tlp_ceiling. The broker labels none of its pages, so
+# below red every page becomes a content-free "withheld" notice
+broker_notify_ceiling: ""
+# empty: the url of the registry's notify row. Else http(s)://host:port, the port always, no path.
+# No IPv6 literal. With a token it must be https (or http to a 127.x address)
+broker_notify_endpoint: ""
+broker_notify_id: notify
+# DIR for the module census's notify pairs, under /var/lib; empty: none written
+broker_notify_pairs_dir: ""
 # false: the broker has no network at all (PrivateNetwork), which serve itself never needs; true
 # for ntfy pages. A handler's network is its own unit's (broker_handler_units).
 broker_network: false
