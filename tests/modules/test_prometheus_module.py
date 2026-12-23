@@ -189,6 +189,9 @@ def test_the_module_ships_its_alert_script_with_a_catalogued_header():
     text = (MODULE / "roles/prometheus/templates/alert-notify.py.j2").read_text()
     assert "#   id: prometheus-alert-notify\n" in text
     assert "#   trigger: [timer:prometheus/alerts, role:prometheus]\n" in text
+    text = (MODULE / "roles/prometheus/templates/incident-notify.py.j2").read_text()
+    assert "#   id: prometheus-incident-notify\n" in text
+    assert "#   trigger: [timer:prometheus/incidents, role:prometheus]\n" in text
 
 
 # ----------------------------------------------------------------------------- the generated targets

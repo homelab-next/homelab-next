@@ -274,6 +274,101 @@
     label: "{{ ansible_loop.index }}"
   tags: [health, backup, restore, export, upgrade, readiness]
 
+# Incident routes (README "Incident routes"): the sender that leaves nothing on the alert topic must be
+# able to place, prove and tell, so a route without hosts, or a host without a proof, is refused.
+- name: Validate the incident routes list, the timezone and the history
+  ansible.builtin.assert:
+    that:
+      - prometheus_incident_routes is sequence and prometheus_incident_routes is not string
+      - prometheus_incident_routes | reject('mapping') | list | length == 0
+      - prometheus_incident_routes | map(attribute='name', default='') | unique | list | length == prometheus_incident_routes | length
+      - prometheus_incident_timezone is string and prometheus_incident_timezone is match('^[A-Za-z0-9_+-]{1,32}(/[A-Za-z0-9_+-]{1,32}){0,2}\Z')
+      - prometheus_incident_history is sequence and prometheus_incident_history is not string
+      - prometheus_incident_history | reject('mapping') | list | length == 0
+      - prometheus_incident_history | map('dict2items') | flatten(levels=1) | map(attribute='key') | difference(['host', 'start']) | length == 0
+      - prometheus_incident_history | map(attribute='host', default='') | reject('match', '^[a-z0-9][a-z0-9-]{0,39}\Z') | list | length == 0
+      - prometheus_incident_history | map(attribute='start', default='') | reject('string') | list | length == 0
+      - prometheus_incident_history | map(attribute='start', default='') | reject('match', '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z\Z') | list | length == 0
+    fail_msg: >-
+      prometheus: prometheus_incident_routes is a list of mappings with distinct names, prometheus_incident_timezone a
+      timezone name such as Europe/Berlin, and prometheus_incident_history a list of {host, start} with start in quotes
+      as "2026-01-31T12:00:00Z"
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+- name: Validate each incident route
+  ansible.builtin.assert:
+    that:
+      - item.keys() | difference(prometheus_incident_route_keys) | length == 0
+      - item.name | default('') is string and item.name | default('') is match('^[a-z][a-z0-9-]{0,31}\Z')
+      - item.topic | default('') is string and item.topic | default('') is match('^[A-Za-z0-9_-]{1,64}\Z')
+      - item.topic != prometheus_heartbeat_topic
+      - item.match | default(none) is mapping
+      - item.match.keys() | difference(prometheus_route_match_keys) | length == 0
+      - (item.match.alertname_in | default([]) | length) + (item.match.label_regex | default({}) | length) > 0
+      - item.match.alertname_in | default([]) is sequence and item.match.alertname_in | default([]) is not string
+      - item.match.alertname_in | default([]) | reject('string') | list | length == 0
+      - item.match.alertname_in | default([]) | reject('match', prometheus_alertname_pattern) | list | length == 0
+      - item.match.label_regex | default({}) is mapping
+      - item.match.label_regex | default({}) | list | reject('match', '^[A-Za-z_][A-Za-z0-9_]{0,127}\Z') | list | length == 0
+      - item.match.label_regex | default({}) | dict2items | map(attribute='value') | reject('string') | list | length == 0
+      - item.match.label_regex | default({}) | dict2items | map(attribute='value') | reject('match', '^[^\x00-\x1f]{1,400}\Z') | list | length == 0
+      - item.mode | default('quiet_then_ring') in prometheus_incident_modes
+      - item.ring_after_seconds | default(900) | string is match('^[1-9][0-9]{1,4}\Z')
+      - item.ring_after_seconds | default(900) | int >= 60 and item.ring_after_seconds | default(900) | int <= 86400
+      - item.lingers | default([]) is sequence and item.lingers | default([]) is not string
+      - item.lingers | default([]) | reject('string') | list | length == 0
+      - item.lingers | default([]) | reject('match', prometheus_alertname_pattern) | list | length == 0
+      - item.general_topic_too | default(false) is boolean
+      - item.subjects | default([{}]) is sequence and item.subjects | default([{}]) is not string
+      - item.subjects | default([{}]) | length > 0 and item.subjects | default([]) | reject('mapping') | list | length == 0
+      - item.subjects | default([]) | map('dict2items') | flatten(levels=1) | map(attribute='key') | difference(['name', 'alertname_in']) | length == 0
+      - item.subjects | default([]) | map(attribute='name', default='') | reject('match', prometheus_incident_text_pattern) | list | length == 0
+      - item.subjects | default([]) | map(attribute='name', default='') | select('match', '^.{41}') | list | length == 0
+      - item.subjects | default([]) | map(attribute='alertname_in', default=[]) | select('string') | list | length == 0
+      - item.subjects | default([]) | map(attribute='alertname_in', default=[]) | flatten | reject('match', prometheus_alertname_pattern) | list | length == 0
+      - item.hosts | default([]) is sequence and item.hosts | default([]) is not string and item.hosts | default([]) | length > 0
+      - item.hosts | reject('mapping') | list | length == 0
+      - item.hosts | map(attribute='name', default='') | unique | list | length == item.hosts | length
+    fail_msg: >-
+      prometheus: incident route {{ item.name | default('?') }}: only the keys {{ prometheus_incident_route_keys | join(', ') }};
+      a lowercase slug name; a topic that is not the heartbeat topic; a match of alertname_in and/or label_regex, not empty;
+      a mode of quiet_then_ring, at_once, quiet or off; ring_after_seconds 60-86400; lingers a list of alert names;
+      general_topic_too true or false; subjects a list of {name: <plain words, 40 at most>, alertname_in: [..]}; and
+      at least one host, with distinct names
+  loop: "{{ prometheus_incident_routes }}"
+  loop_control:
+    label: "{{ item.name | default('?') }}"
+  tags: [health, backup, restore, export, upgrade, readiness]
+
+- name: Validate each host of the incident routes
+  ansible.builtin.assert:
+    that:
+      - item.1.keys() | difference(prometheus_incident_host_keys) | length == 0
+      - item.1.name | default('') is string and item.1.name | default('') is match('^[a-z0-9][a-z0-9-]{0,39}\Z')
+      - (item.1.instance_regex | default('') | length) + (item.1.service_regex | default('') | length) + (item.1.label_regex | default({}) | length) > 0
+      - item.1.instance_regex | default('') is match('^[^\x00-\x1f]{0,400}\Z')
+      - item.1.service_regex | default('') is match('^[^\x00-\x1f]{0,400}\Z')
+      - item.1.label_regex | default({}) is mapping
+      - item.1.label_regex | default({}) | list | reject('match', '^[A-Za-z_][A-Za-z0-9_]{0,127}\Z') | list | length == 0
+      - item.1.label_regex | default({}) | dict2items | map(attribute='value') | reject('string') | list | length == 0
+      - item.1.label_regex | default({}) | dict2items | map(attribute='value') | reject('match', '^[^\x00-\x1f]{1,400}\Z') | list | length == 0
+      - item.1.self_repair | default('unset') is boolean
+      - item.1.note | default('') == '' or item.1.note is match(prometheus_incident_text_pattern)
+      - item.1.note | default('') | length <= 200
+      - item.1.recovered_when | default([]) is sequence and item.1.recovered_when | default([]) is not string
+      - item.1.recovered_when | default([]) | length > 0
+      - item.1.recovered_when | reject('string') | list | length == 0
+      - item.1.recovered_when | reject('match', '^[^\x00-\x1f]{1,1000}\Z') | list | length == 0
+    fail_msg: >-
+      prometheus: incident route {{ item.0.name }}, host {{ item.1.name | default('?') }}: only the keys
+      {{ prometheus_incident_host_keys | join(', ') }}; a lowercase name; at least one of instance_regex, service_regex
+      and label_regex; self_repair true or false (does the machine restart itself after this failure); recovered_when a
+      list of at least one PromQL expression; and a note, when set, of plain words, 200 characters at most
+  loop: "{{ prometheus_incident_routes | subelements('hosts') }}"
+  loop_control:
+    label: "{{ item.0.name }} {{ item.1.name | default('?') }}"
+  tags: [health, backup, restore, export, upgrade, readiness]
+
 - name: Validate the site's rule files
   ansible.builtin.assert:
     that:

@@ -571,6 +571,51 @@ argument_specs:
         type: str
         description: "The host exporter's textfile directory on this guest: the forwarder writes the gauge hnx_alerts_held there. Empty: no gauge."
         default: ""
+      prometheus_incident_routes: &incident_routes
+        type: list
+        elements: dict
+        description: "Incident routes (README): a sender of its own folds the alerts a route matches into one incident per host and posts it as one changing notification: dropped out (silent), still down (rings once), back (when proven). The forwarder leaves the alerts it has taken off prometheus_notify_topic while that sender is proven to work. Empty: the sender is not installed, and removed when it was."
+        default: []
+        options:
+          name: {type: str, required: true, description: "The route's name: a lowercase slug."}
+          topic: {type: str, required: true, description: "The notify topic the incidents are posted to (the publish token must be allowed on it; --test proves it at deploy)."}
+          match:
+            type: dict
+            required: true
+            description: "Which alerts it takes, as in an alert route: the alertname is in alertname_in OR every label_regex matches its label from the start."
+            options:
+              alertname_in: {type: list, elements: str, description: "Alert names."}
+              label_regex: {type: dict, description: "Label name to regular expression."}
+          mode: {type: raw, description: "quiet_then_ring (default), at_once (the first message rings), quiet (nothing rings) or off (no message; the forwarder posts the alerts as if there were no route)."}
+          ring_after_seconds: {type: int, description: "Seconds after the first sight at which a host that is not back rings (60-86400, default 900)."}
+          lingers: {type: list, elements: str, description: "Alerts whose rule fires on for a while after a repair: they do not stop the message that the host is back."}
+          subjects: {type: list, elements: dict, description: "What the title calls the failure: a list of {name, alertname_in}; the first whose alertname_in names an alert of the incident, or that has none, is used. Default: Graphics card."}
+          general_topic_too: {type: bool, description: "Post the alerts to prometheus_notify_topic as well, as if there were no route (default false). For the time until the owner has seen a message of this topic on the phone."}
+          hosts:
+            type: list
+            elements: dict
+            required: true
+            description: "The hosts; an alert belongs to the first that fits, and one that fits none is an incident of an unknown host, which rings at once."
+            options:
+              name: {type: str, required: true, description: "The name shown."}
+              instance_regex: {type: str, description: "Matches the whole instance label."}
+              service_regex: {type: str, description: "Matches the whole service label."}
+              label_regex: {type: dict, description: "Label name to a regular expression over the whole value; every one must match."}
+              self_repair: {type: bool, required: true, description: "True when the machine restarts itself after such a failure; false rings at the first sight."}
+              recovered_when: {type: list, elements: str, required: true, description: "PromQL expressions that prove the host back: each must give at least one sample not older than 3 minutes, and only samples above 0, in two runs in a row (use a comparison with bool)."}
+              note: {type: str, description: "A sentence for the message: what the failure means, or who does what."}
+      prometheus_incident_timezone: &incident_timezone
+        type: str
+        description: "Timezone of the times in an incident's messages, such as Europe/Berlin."
+        default: "UTC"
+      prometheus_incident_history: &incident_history
+        type: list
+        elements: dict
+        description: "Incidents from before the sender's own log, counted in how often it happened in 7 days."
+        default: []
+        options:
+          host: {type: str, required: true, description: "The host's name in the route."}
+          start: {type: str, required: true, description: "Its start in UTC, in quotes: 2026-01-31T12:00:00Z."}
       prometheus_event_intake_url: &event_intake_url
         type: str
         description: "Alert events, off by default: the events intake's POST URL (hnx events intake, path /v1/events). Set, the forwarder publishes one homelabnext.ops.alert.firing event per firing episode (names and start time only, never alert text) so a StackStorm rule can start a diagnosis agent. Empty: no events, and the forwarder behaves as before."
@@ -762,6 +807,9 @@ argument_specs:
       prometheus_alert_hold: *alert_hold
       prometheus_alert_seat_only: *alert_seat_only
       prometheus_alert_hold_textfile_dir: *alert_hold_textfile_dir
+      prometheus_incident_routes: *incident_routes
+      prometheus_incident_timezone: *incident_timezone
+      prometheus_incident_history: *incident_history
       prometheus_event_intake_url: *event_intake_url
       prometheus_event_intake_auth_ref: *event_intake_auth_ref
       prometheus_event_intake_allow_plain_http: *event_intake_allow_plain_http
@@ -903,6 +951,9 @@ argument_specs:
       prometheus_alert_hold: *alert_hold
       prometheus_alert_seat_only: *alert_seat_only
       prometheus_alert_hold_textfile_dir: *alert_hold_textfile_dir
+      prometheus_incident_routes: *incident_routes
+      prometheus_incident_timezone: *incident_timezone
+      prometheus_incident_history: *incident_history
       prometheus_event_intake_url: *event_intake_url
       prometheus_event_intake_auth_ref: *event_intake_auth_ref
       prometheus_event_intake_allow_plain_http: *event_intake_allow_plain_http
@@ -1042,6 +1093,9 @@ argument_specs:
       prometheus_alert_hold: *alert_hold
       prometheus_alert_seat_only: *alert_seat_only
       prometheus_alert_hold_textfile_dir: *alert_hold_textfile_dir
+      prometheus_incident_routes: *incident_routes
+      prometheus_incident_timezone: *incident_timezone
+      prometheus_incident_history: *incident_history
       prometheus_event_intake_url: *event_intake_url
       prometheus_event_intake_auth_ref: *event_intake_auth_ref
       prometheus_event_intake_allow_plain_http: *event_intake_allow_plain_http
@@ -1186,6 +1240,9 @@ argument_specs:
       prometheus_alert_hold: *alert_hold
       prometheus_alert_seat_only: *alert_seat_only
       prometheus_alert_hold_textfile_dir: *alert_hold_textfile_dir
+      prometheus_incident_routes: *incident_routes
+      prometheus_incident_timezone: *incident_timezone
+      prometheus_incident_history: *incident_history
       prometheus_event_intake_url: *event_intake_url
       prometheus_event_intake_auth_ref: *event_intake_auth_ref
       prometheus_event_intake_allow_plain_http: *event_intake_allow_plain_http

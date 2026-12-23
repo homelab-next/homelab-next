@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# The incident sender's state names its last good run (metrics service asked, every message due delivered).
+# Without a recent one the forwarder posts its alerts itself: nothing is lost, but a card's failure is told late.
+- name: Read the incident sender's state (the first run after an install is about a minute away)
+  ansible.builtin.slurp:
+    src: "{{ prometheus_state_dir }}/incident-state.json"
+  register: prometheus_incident_state
+  failed_when: false
+  until: (prometheus_incident_state.content | default('e30=') | b64decode | from_json).ok_at | default(0) | int > 0
+  retries: "{{ prometheus_forwarder_read_retries | int + 6 }}"
+  delay: "{{ prometheus_forwarder_read_delay }}"
+
+- name: Read the time now on the host
+  ansible.builtin.command:
+    argv: [date, -u, +%s]
+  register: prometheus_incident_now
+  changed_when: false
+  check_mode: false
+
+- name: Judge the age of its last good run
+  ansible.builtin.assert:
+    that: >-
+      (prometheus_incident_now.stdout | int)
+      - ((prometheus_incident_state.content | default('e30=') | b64decode | from_json).ok_at | default(0) | int) < 600
+    fail_msg: >-
+      prometheus: the incident sender has had no good run in 10 minutes (journalctl -u hnx-prometheus-incidents);
+      the alert forwarder posts its alerts to {{ prometheus_notify_topic }} meanwhile
