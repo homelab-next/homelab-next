@@ -3,11 +3,20 @@
 # one; it names no product, the agent's file layout being the vendor-neutral "ossec" one). The vendor
 # default already watches /etc, /usr/bin, /usr/sbin, /bin, /sbin and /boot on a schedule; these add
 # real-time watches on what an intruder edits to stay (ssh, pam, sudo, audit rules, cron) and
-# scheduled watches on locally installed code.
-siem_agent_watch_fim_realtime_paths: [/etc/ssh, /etc/pam.d, /etc/sudoers.d, /etc/audit/rules.d, /etc/cron.d, /etc/systemd/system, /etc/profile.d, /var/spool/cron/crontabs]
+# scheduled watches on locally installed code. /etc/default is in real time for the variables a service is started with (a
+# library path there changes what the service loads).
+siem_agent_watch_fim_realtime_paths: [/etc/ssh, /etc/pam.d, /etc/sudoers.d, /etc/audit/rules.d, /etc/cron.d, /etc/systemd/system, /etc/profile.d, /var/spool/cron/crontabs, /etc/default]
 # Folders one host or group adds to the list above (a list variable replaces the default, so adding one folder there would
 # mean repeating them all): the upload folder of a web application, for example.
 siem_agent_watch_fim_realtime_extra_paths: []
+# Files of an account, watched in real time under every home, one made a moment ago included: the accepted SSH keys and the
+# shell start files. Only these names are ever reported (the agent's restrict filter); the rest of a home is neither reported
+# nor hashed. `depth` is how many folder levels below the root are entered: 2 reaches /home/<account>/.ssh/<file>. Each name
+# is a path ending, "/" first and "$" last. An empty list in either variable switches the watch off.
+siem_agent_watch_fim_account_roots: [{path: /home, depth: 2}, {path: /root, depth: 1}]
+siem_agent_watch_fim_account_files:
+  [/.ssh/authorized_keys$, /.ssh/authorized_keys2$, /.bashrc$, /.bash_profile$, /.bash_login$, /.profile$, /.zshrc$,
+   /.zprofile$, /.xinitrc$, /.xprofile$, /.xsessionrc$]
 # /etc/systemd/system (a unit or drop-in an intruder adds to survive a reboot) and /etc/profile.d (a login hook) are the
 # persistence places the SIEM's native rules read. Package upgrades touch them too (new conffiles), so the noise is bounded
 # by what the agent never reports: the package manager's and editors' temporary and backup files (the list below). A

@@ -7,7 +7,12 @@
       - (siem_agent_watch_fim_realtime_paths + siem_agent_watch_fim_realtime_extra_paths + siem_agent_watch_fim_paths) | select('match', '^/[A-Za-z0-9._/-]*\Z') | list | length == (siem_agent_watch_fim_realtime_paths + siem_agent_watch_fim_realtime_extra_paths + siem_agent_watch_fim_paths) | length
       - siem_agent_watch_fim_ignore | select('match', '^(\^[A-Za-z0-9._/~-]+\$?|[A-Za-z0-9._/~-]+\$)(\|(\^[A-Za-z0-9._/~-]+\$?|[A-Za-z0-9._/~-]+\$))*\Z') | list | length == siem_agent_watch_fim_ignore | length
       - siem_agent_watch_audit_log is match('^/[A-Za-z0-9._/-]+\Z')
+      - siem_agent_watch_fim_account_files | select('match', '^/[A-Za-z0-9._/-]+\$\Z') | list | length == siem_agent_watch_fim_account_files | length
+      - siem_agent_watch_fim_account_roots | map(attribute='path') | select('match', '^(/(?!\.{1,2}(/|\Z))[A-Za-z0-9._-]+)+/?\Z') | list | length == siem_agent_watch_fim_account_roots | length
+      - siem_agent_watch_fim_account_roots | map(attribute='depth') | map('string') | select('match', '^[0-8]\Z') | list | length == siem_agent_watch_fim_account_roots | length
     fail_msg: >-
       siem_agent_watch: watched paths are absolute and of [A-Za-z0-9._/-] only (no markup), the audit
       log likewise, every |-separated piece of an ignore pattern starts with ^ or ends with $ and is plain
-      [A-Za-z0-9._/~-] otherwise (the agent's sregex knows no groups), and the audit mode is auto, enabled or disabled
+      [A-Za-z0-9._/~-] otherwise (the agent's sregex knows no groups), the audit
+      mode is auto, enabled or disabled, an account file is a path ending "/...$" and an account root an absolute path other
+      than / with a depth of 0 to 8
