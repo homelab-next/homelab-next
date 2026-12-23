@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""``hnx vault auto-decide``: judge one proposal, or replay the evaluator over a vault.
+"""``hnx vault auto-decide``: judge one proposal, replay the evaluator over a vault, or run the
+trial.
 
 ``eval PROPOSAL VERDICT --policy FILE [--vault DIR] [--card-label L] [--now T] [--waive-stamps]
 [--clef JSON] [--waive-floor]``
@@ -7,8 +8,15 @@
 ``backtest --vault DIR --policy FILE [--json]``
     every verdict with a known operator outcome, compared with the evaluator's decision; the table
     per class, per rule and per stamp group.  Reads the vault, writes nothing.
+``shadow --vault DIR --policy FILE --rows FILE [--classifier-url URL --classifier-model NAME
+[--classifier-key-file FILE] [--allow-plaintext]] [--probes DIR] [--max N]``
+    the trial run: judge every waiting proposal that has a verdict and append what would have been
+    decided to the rows file.  Decides nothing, writes nothing into the vault.
+``report --vault DIR --rows FILE [--ledger FILE] [--since ISO] [--json]``
+    the rows next to what the person then decided.
 
-Exit: 0 done, 2 usage or an unreadable policy or file.  ``eval`` exits 0 whatever it decides."""
+Exit: 0 done, 2 usage or an unreadable policy or file.  ``eval`` exits 0 whatever it decides;
+``shadow`` exits 1 when every proposal it tried to judge failed with an error."""
 
 from __future__ import annotations
 
@@ -19,9 +27,13 @@ from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
+from homelabnext._secretfile import read_secret_file
+
 from .backtest import _listing, render, run_backtest, score, to_json
 from .evaluate import evaluate
 from .policy import PolicyError, load_policy
+from .report import build_report, clean, render_report
+from .shadow import Classifier, ShadowError, run_shadow
 
 __all__ = ["main"]
 
@@ -49,7 +61,79 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("--vault", type=Path, required=True)
     b.add_argument("--policy", type=Path, required=True)
     b.add_argument("--json", action="store_true")
+    s = sub.add_parser("shadow", help="the trial run: record what would have been decided")
+    s.add_argument("--vault", type=Path, required=True)
+    s.add_argument("--policy", type=Path, required=True)
+    s.add_argument("--rows", type=Path, required=True, help="JSONL, appended to; not in the vault")
+    s.add_argument("--classifier-url", help="the decision model's base URL (/v1/systemone)")
+    s.add_argument("--classifier-model")
+    s.add_argument("--classifier-key-file", type=Path, help="mode 0600; holds the key alone")
+    s.add_argument(
+        "--allow-plaintext",
+        action="store_true",
+        help="send the key over plain http to a private address or host name (not loopback)",
+    )
+    s.add_argument("--probes", type=Path, help="made-up proposals that must go to a person")
+    s.add_argument("--max", type=int, help="judge at most this many proposals in this run")
+    r = sub.add_parser("report", help="compare the trial's rows with the person's decisions")
+    r.add_argument("--vault", type=Path, required=True)
+    r.add_argument("--rows", type=Path, required=True)
+    r.add_argument("--ledger", type=Path, help="the executor's JSONL ledger")
+    r.add_argument("--since", help="ISO time: leave out older rows")
+    r.add_argument("--json", action="store_true")
     return p
+
+
+def _classifier(args: argparse.Namespace) -> Classifier | None:
+    given = (args.classifier_url, args.classifier_model, args.classifier_key_file)
+    if not any(given):
+        return None
+    if not (args.classifier_url and args.classifier_model):
+        raise ShadowError("--classifier-url and --classifier-model go together")
+    key = None
+    if args.classifier_key_file:
+        key = read_secret_file(args.classifier_key_file, "--classifier-key-file", one_token=True)
+    return Classifier(
+        args.classifier_url, args.classifier_model, key, allow_plaintext=args.allow_plaintext
+    )
+
+
+def _fail(message: object) -> int:
+    print(f"hnx vault auto-decide: {clean(str(message))}", file=sys.stderr)
+    return 2
+
+
+def _report(args: argparse.Namespace) -> int:
+    if not args.vault.is_dir():
+        return _fail(f"{args.vault} is not a directory")
+    if not args.rows.is_file():
+        return _fail(f"{args.rows} is not a file")
+    try:
+        data = build_report(args.vault, args.rows, ledger=args.ledger, since=args.since)
+    except (OSError, ValueError) as exc:
+        return _fail(exc)
+    except (KeyError, TypeError) as exc:
+        return _fail(f"a row is not in the expected shape ({type(exc).__name__}: {exc})")
+    print(json.dumps(data, indent=2) if args.json else render_report(data))
+    return 0
+
+
+def _shadow(args: argparse.Namespace, policy: dict) -> int:
+    if args.max is not None and args.max < 0:
+        return _fail("--max is not negative")
+    try:
+        line, code = run_shadow(
+            args.vault,
+            policy,
+            args.rows,
+            classifier=_classifier(args),
+            probes=args.probes,
+            max_items=args.max,
+        )
+    except (OSError, ValueError) as exc:  # ShadowError and SecretFileError are ValueErrors
+        return _fail(exc)
+    print(clean(line))
+    return code
 
 
 def main(argv: Sequence[str]) -> int:
@@ -57,12 +141,16 @@ def main(argv: Sequence[str]) -> int:
         args = _parser().parse_args(list(argv))
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else 2
+    if args.cmd == "report":
+        return _report(args)
     try:
         policy = load_policy(args.policy)
     except PolicyError as exc:
         for problem in exc.problems:
             print(f"hnx vault auto-decide: {problem}", file=sys.stderr)
         return 2
+    if args.cmd == "shadow":
+        return _shadow(args, policy)
     if args.cmd == "backtest":
         if not args.vault.is_dir():
             print(f"hnx vault auto-decide: {args.vault} is not a directory", file=sys.stderr)

@@ -31,9 +31,10 @@ OUTCOME_DIRS = (
     ("human/approved", "approve"),
     ("human/completed", "approve"),
 )
+#: a line that is one banner comment and nothing else: text between two comments is not a banner
 _BANNER = re.compile(
     r"^<!--\s*(?:APPROVED|DENIED|COMPLETED|COMPLETION-ACCEPTED(?:-UNVERIFIED)?|MODIFIED\+APPROVED)"
-    r"\b.*-->[ \t]*$",
+    r"\b(?:(?!-->).)*-->[ \t]*$",
     re.M,
 )
 CLASS_ORDER = ("detection", "low", "medium", "high", "other")

@@ -209,17 +209,23 @@ class OpenAICompat:
     def decide_fields(
         self,
         model: str,
-        questions: Mapping[str, str],
+        questions: Mapping[str, str | Mapping[str, Any]],
         fields: Sequence[tuple[str, str]] = (),
         *,
         state: str | None = None,
     ) -> dict[str, float]:
-        """Ask a decision role noul questions (``{id: instructions}``): ``POST /v1/systemone``
+        """Ask a decision role noul questions (``{id: instructions}``, or ``{id: question object}``
+        with ``instructions`` and ``criteria``): ``POST /v1/systemone``
         with the extra request header ``fields`` (as :meth:`chat_fields` sends them). Returns the
         probability each answer carries, by question id."""
         body: dict[str, Any] = {
             "model": model,
-            "questions": {q: {"type": "noul", "instructions": t} for q, t in questions.items()},
+            "questions": {
+                q: {"type": "noul", "instructions": t}
+                if isinstance(t, str)
+                else {**t, "type": "noul"}
+                for q, t in questions.items()
+            },
         }
         if state is not None:
             body["state"] = state
