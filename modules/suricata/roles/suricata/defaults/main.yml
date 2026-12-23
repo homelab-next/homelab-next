@@ -23,7 +23,8 @@ suricata_eve_types: [alert, anomaly, http, tls, ssh, files, flow]
 suricata_stats_interval: 60
 # a capture NIC that is a bond or bridge port, or holds an IPv4 address, would be a path for traffic
 suricata_cluster_id_base: 99
-suricata_af_packet_buffer_bytes: 536870912
+# `buffer-size` of every af-packet capture interface, in bytes
+suricata_af_packet_buffer_bytes: 32768
 # a BPF capture filter applied to every af-packet interface (empty: capture everything). Its job is to
 # keep known bulk flows the sensor cannot inspect usefully off the capture path: a long, fast flow whose
 # segments the capture drops desynchronises the engine and costs CPU and ring space for nothing (backup

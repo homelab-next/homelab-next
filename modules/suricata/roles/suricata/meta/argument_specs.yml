@@ -88,8 +88,8 @@ argument_specs:
         default: 99
       suricata_af_packet_buffer_bytes: &id012
         type: int
-        description: Af packet buffer bytes.
-        default: 536870912
+        description: "buffer-size of every af-packet capture interface, in bytes (4096 or more)."
+        default: 32768
       suricata_capture_bpf_filter: &idbpf
         type: str
         description: BPF capture filter for every af-packet interface (empty captures everything); excluded traffic is not inspected.
