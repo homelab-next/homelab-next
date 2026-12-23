@@ -54,6 +54,10 @@ def test_the_job_sees_the_audit_folder_and_the_manifest_alone_and_has_no_network
         assert line in lines, line
 
 
+def test_the_unit_has_its_own_process_view():
+    assert "PrivatePIDs=yes" in SERVICE.splitlines()
+
+
 def test_the_defaults_are_the_broker_roles_own():
     for mine, theirs in (
         ("user", "user"),

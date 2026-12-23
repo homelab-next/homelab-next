@@ -5,7 +5,9 @@
 # It runs as the broker's user, because only that user may read the audit records. So the rest of the
 # broker is taken out of its sight: its state root is an empty folder that holds the audit folder
 # alone, its settings folder one that holds the manifest alone, both read only; its sockets, its
-# handlers' sockets, the agents' data and the backups are hidden, and there is no network.
+# handlers' sockets, the agents' data and the backups are hidden, and there is no network. It has its
+# own process view, so it cannot see other processes of its user (systemd 257 or later; the role
+# refuses an older one, which would ignore the setting).
 [Unit]
 Description=Agent watch: tell which request the broker refused
 After=hnx-broker.service
@@ -42,6 +44,7 @@ RestrictRealtime=yes
 RestrictNamespaces=yes
 LockPersonality=yes
 ProtectProc=invisible
+PrivatePIDs=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 CapabilityBoundingSet=

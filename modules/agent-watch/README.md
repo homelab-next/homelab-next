@@ -25,8 +25,9 @@ ansible-playbook -i <inventory with --selection> modules/agent-watch/playbooks/i
 Only that user may read the audit records, and this module opens them to nobody else. The unit then
 takes the rest of the broker out of the job's sight. Of the broker's folders it sees the audit folder and
 the manifest alone, both read only. The broker's state, key and secrets, its socket and its handlers'
-sockets, the agents' data and the backups are hidden, and there is no network. A site that moved one of
-these folders sets `agent_watch_hidden_paths`.
+sockets, the agents' data and the backups are hidden, and there is no network. The unit has its own
+process view, so it cannot see other processes of its user; this needs systemd 257 or later, and the
+role refuses an older one. A site that moved one of these folders sets `agent_watch_hidden_paths`.
 
 ## Proof after the install
 
