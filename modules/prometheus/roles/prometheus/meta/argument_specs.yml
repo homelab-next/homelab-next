@@ -289,6 +289,11 @@ argument_specs:
         type: bool
         description: "A site that runs module intel-ingest sets true: IntelIngestStale then also fires when there is no hnx_intel_ingest_last_finished_timestamp_seconds series at all."
         default: false
+      prometheus_alert_broker_gate: &alert_broker_gate
+        type: str
+        description: "Which alerts watch the broker's risk gate. off (default): none. wired: its test actions must keep reaching it and be scored by the site's policy (true in shadow too). enforcing: also that it gives them the enforcing answers and that its mode is enforce."
+        choices: ["off", "wired", "enforcing"]
+        default: "off"
       prometheus_alert_job_failed_for: &alert_job_failed_for
         type: str
         description: How long JobLastRunFailed must hold (a scheduled job whose last run did not succeed).
@@ -773,6 +778,7 @@ argument_specs:
       prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
       prometheus_alert_siem_delivery_expected: *alert_siem_delivery_expected
       prometheus_alert_intel_ingest_expected: *alert_intel_ingest_expected
+      prometheus_alert_broker_gate: *alert_broker_gate
       prometheus_alert_job_failed_for: *alert_job_failed_for
       prometheus_alert_job_overdue_for: *alert_job_overdue_for
       prometheus_alert_agent_job_failed_window: *alert_agent_job_failed_window
@@ -921,6 +927,7 @@ argument_specs:
       prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
       prometheus_alert_siem_delivery_expected: *alert_siem_delivery_expected
       prometheus_alert_intel_ingest_expected: *alert_intel_ingest_expected
+      prometheus_alert_broker_gate: *alert_broker_gate
       prometheus_alert_job_failed_for: *alert_job_failed_for
       prometheus_alert_job_overdue_for: *alert_job_overdue_for
       prometheus_alert_agent_job_failed_window: *alert_agent_job_failed_window
@@ -1067,6 +1074,7 @@ argument_specs:
       prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
       prometheus_alert_siem_delivery_expected: *alert_siem_delivery_expected
       prometheus_alert_intel_ingest_expected: *alert_intel_ingest_expected
+      prometheus_alert_broker_gate: *alert_broker_gate
       prometheus_alert_job_failed_for: *alert_job_failed_for
       prometheus_alert_job_overdue_for: *alert_job_overdue_for
       prometheus_alert_agent_job_failed_window: *alert_agent_job_failed_window
@@ -1218,6 +1226,7 @@ argument_specs:
       prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
       prometheus_alert_siem_delivery_expected: *alert_siem_delivery_expected
       prometheus_alert_intel_ingest_expected: *alert_intel_ingest_expected
+      prometheus_alert_broker_gate: *alert_broker_gate
       prometheus_alert_job_failed_for: *alert_job_failed_for
       prometheus_alert_job_overdue_for: *alert_job_overdue_for
       prometheus_alert_agent_job_failed_window: *alert_agent_job_failed_window

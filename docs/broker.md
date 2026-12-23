@@ -765,6 +765,13 @@ makes it exit 1 when that one is not yes. `hnx broker gate metrics` prints the s
 `hnx_broker_gate_*` gauges for the host exporter's textfile collector, from the last day of the
 trail; `--out FILE` writes them into a file that already exists.
 
+On a host the role `broker` deploys, `broker_gate_metrics_dir` (off by default) installs a timer that
+does this every five minutes, two minutes after the rounds begin. It runs as the broker's user, the
+only one who may read the trail, and sees nothing else of the broker's. The metrics module's
+`prometheus_alert_broker_gate` turns the gauges into alerts in two steps, `wired` and `enforcing`
+([its README](../modules/prometheus/README.md#the-brokers-risk-gate)), so that neither the time
+before the test actions run nor the time in shadow stands red.
+
 The trail does grow: a round leaves 6 records in `shadow` and 4 in `enforce`, 576 or 384 a day,
 kept as long as every other record (`retention.audit_days`).
 
@@ -1237,7 +1244,7 @@ a handler that acts.
 |---|---|
 | `hnx_runtime` | homelab-next itself: a wheel pinned by sha256 and every dependency by the hashes of the same commit's `constraints/ci.txt` (`pip --require-hashes --only-binary=:all:`), one virtualenv per release under `/opt/hnx/releases/`, switched to (`/opt/hnx/current`, `/opt/hnx/bin/hnx`) only after it installed and passed `pip check`. After the switch every system service with a process still running a replaced release is restarted (`hnx_runtime_restart_stale`, on; `hnx_runtime_restart_exclude` names units to leave): a oneshot in the middle of a run is left to finish and a process outside a system service (a login session) is reported, never signalled; `--check` only reports. A release a live process still runs from is never pruned. `health` fails while a service runs a replaced release, and the `runtime_release` collector of `hardware_metrics` exports it (alert `RuntimeServiceOnReplacedRelease`) |
 | `events_bus` | the events bus ([events](events.md)): the pinned NATS server release (sha256), the streams and the operator's user in the bus account and every client in an account of its own that imports only its own calls (a reply subject is not permission-checked: [The bus ACL](#publishing-events-the-outbox-relay)), each user an allow-list and nothing else (the lab's grants), bcrypt-hashed passwords, loopback only until a TLS listener exists, the standing stream and its DLQ provisioned with limits by the operator's user |
-| `broker` | the unit above and the relay's, the users and groups, the directories with the modes [State](#state) names, the operator's manifest and handlers (checked by `hnx broker validate` on the host), each exec handler's user and units ([Handlers and their users](#handlers-and-their-users)), the handler secrets and the relay's bus password resolved from their references into 0640 environment files |
+| `broker` | the unit above and the relay's, the users and groups, the directories with the modes [State](#state) names, the operator's manifest and handlers (checked by `hnx broker validate` on the host), each exec handler's user and units ([Handlers and their users](#handlers-and-their-users)), the handler secrets and the relay's bus password resolved from their references into 0640 environment files; with `broker_gate_metrics_dir`, the timer that writes the [risk gate's verdicts](#the-test-actions) for the host exporter |
 | `status_hub` | `hnx status serve` under `hnx-hub` over the lab's registry, the private tier and the [Approvals page](#front-door-approvals), bound to one address (the edge reaches it, [status hub](status.md#the-private-tier-caddy--auth-proxy--idp-setup)) |
 
 Every secret is a `secret:<name>` reference resolved on the controller by the `hnx_secret` lookup
