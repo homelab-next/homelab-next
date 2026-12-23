@@ -617,6 +617,7 @@ PRODUCT_SECRET_NAMES = frozenset(
         "IMAGES_OPENAI_API_KEY",  # an Open WebUI setting the open_webui role reserves
         "LDR_LLM_OPENAI_ENDPOINT_API_KEY",  # the model endpoint's key in Local Deep Research, set by the research role
         "SERVICE_API_KEY",  # the key AssemblyLine's analysis services present to its service API, set by the assemblyline role
+        "_REQUIRES_API_KEY",  # the end of a yes/no setting of Local Deep Research's engines (does it need a key), set by the research role
     }
 )
 

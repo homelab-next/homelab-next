@@ -15,7 +15,7 @@ argument_specs:
       research_search_id:
         type: str
         required: true
-        description: The registry id of the lab's metasearch service (capability web-search); the service's only search engine.
+        description: The registry id of the lab's metasearch service (capability web-search); the service's primary search engine, and its only one unless research_agent_engines names more.
       research_image:
         type: str
         default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
@@ -81,6 +81,15 @@ argument_specs:
         type: bool
         default: false
         description: Sign-up. true only for the first run of a fresh install, so the role can create the account from the secrets; then false again.
+      research_agent_engines:
+        type: list
+        elements: str
+        default: []
+        description: The product's own engines that stay on as tools of the research agent beside the metasearch service (keyless ones only, e.g. arxiv, github, pubmed); each asks its site directly.
+      research_search_delay_s:
+        type: int
+        default: 5
+        description: Whole seconds between two searches at the metasearch service, across all runs and their parallel steps (0 to 60; 0 for none).
       research_login_rate_limit:
         type: str
         default: 5 per 15 minutes
@@ -135,7 +144,7 @@ argument_specs:
       research_search_id:
         type: str
         required: true
-        description: The registry id of the lab's metasearch service (capability web-search); the service's only search engine.
+        description: The registry id of the lab's metasearch service (capability web-search); the service's primary search engine, and its only one unless research_agent_engines names more.
       research_image:
         type: str
         default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
@@ -201,6 +210,15 @@ argument_specs:
         type: bool
         default: false
         description: Sign-up. true only for the first run of a fresh install, so the role can create the account from the secrets; then false again.
+      research_agent_engines:
+        type: list
+        elements: str
+        default: []
+        description: The product's own engines that stay on as tools of the research agent beside the metasearch service (keyless ones only, e.g. arxiv, github, pubmed); each asks its site directly.
+      research_search_delay_s:
+        type: int
+        default: 5
+        description: Whole seconds between two searches at the metasearch service, across all runs and their parallel steps (0 to 60; 0 for none).
       research_login_rate_limit:
         type: str
         default: 5 per 15 minutes
@@ -255,7 +273,7 @@ argument_specs:
       research_search_id:
         type: str
         required: true
-        description: The registry id of the lab's metasearch service (capability web-search); the service's only search engine.
+        description: The registry id of the lab's metasearch service (capability web-search); the service's primary search engine, and its only one unless research_agent_engines names more.
       research_image:
         type: str
         default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
@@ -321,6 +339,15 @@ argument_specs:
         type: bool
         default: false
         description: Sign-up. true only for the first run of a fresh install, so the role can create the account from the secrets; then false again.
+      research_agent_engines:
+        type: list
+        elements: str
+        default: []
+        description: The product's own engines that stay on as tools of the research agent beside the metasearch service (keyless ones only, e.g. arxiv, github, pubmed); each asks its site directly.
+      research_search_delay_s:
+        type: int
+        default: 5
+        description: Whole seconds between two searches at the metasearch service, across all runs and their parallel steps (0 to 60; 0 for none).
       research_login_rate_limit:
         type: str
         default: 5 per 15 minutes
@@ -375,7 +402,7 @@ argument_specs:
       research_search_id:
         type: str
         required: true
-        description: The registry id of the lab's metasearch service (capability web-search); the service's only search engine.
+        description: The registry id of the lab's metasearch service (capability web-search); the service's primary search engine, and its only one unless research_agent_engines names more.
       research_image:
         type: str
         default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
@@ -441,6 +468,15 @@ argument_specs:
         type: bool
         default: false
         description: Sign-up. true only for the first run of a fresh install, so the role can create the account from the secrets; then false again.
+      research_agent_engines:
+        type: list
+        elements: str
+        default: []
+        description: The product's own engines that stay on as tools of the research agent beside the metasearch service (keyless ones only, e.g. arxiv, github, pubmed); each asks its site directly.
+      research_search_delay_s:
+        type: int
+        default: 5
+        description: Whole seconds between two searches at the metasearch service, across all runs and their parallel steps (0 to 60; 0 for none).
       research_login_rate_limit:
         type: str
         default: 5 per 15 minutes
@@ -495,7 +531,7 @@ argument_specs:
       research_search_id:
         type: str
         required: true
-        description: The registry id of the lab's metasearch service (capability web-search); the service's only search engine.
+        description: The registry id of the lab's metasearch service (capability web-search); the service's primary search engine, and its only one unless research_agent_engines names more.
       research_image:
         type: str
         default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
@@ -561,6 +597,15 @@ argument_specs:
         type: bool
         default: false
         description: Sign-up. true only for the first run of a fresh install, so the role can create the account from the secrets; then false again.
+      research_agent_engines:
+        type: list
+        elements: str
+        default: []
+        description: The product's own engines that stay on as tools of the research agent beside the metasearch service (keyless ones only, e.g. arxiv, github, pubmed); each asks its site directly.
+      research_search_delay_s:
+        type: int
+        default: 5
+        description: Whole seconds between two searches at the metasearch service, across all runs and their parallel steps (0 to 60; 0 for none).
       research_login_rate_limit:
         type: str
         default: 5 per 15 minutes
@@ -615,7 +660,7 @@ argument_specs:
       research_search_id:
         type: str
         required: true
-        description: The registry id of the lab's metasearch service (capability web-search); the service's only search engine.
+        description: The registry id of the lab's metasearch service (capability web-search); the service's primary search engine, and its only one unless research_agent_engines names more.
       research_image:
         type: str
         default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
@@ -681,6 +726,15 @@ argument_specs:
         type: bool
         default: false
         description: Sign-up. true only for the first run of a fresh install, so the role can create the account from the secrets; then false again.
+      research_agent_engines:
+        type: list
+        elements: str
+        default: []
+        description: The product's own engines that stay on as tools of the research agent beside the metasearch service (keyless ones only, e.g. arxiv, github, pubmed); each asks its site directly.
+      research_search_delay_s:
+        type: int
+        default: 5
+        description: Whole seconds between two searches at the metasearch service, across all runs and their parallel steps (0 to 60; 0 for none).
       research_login_rate_limit:
         type: str
         default: 5 per 15 minutes
@@ -739,7 +793,7 @@ argument_specs:
       research_search_id:
         type: str
         required: true
-        description: The registry id of the lab's metasearch service (capability web-search); the service's only search engine.
+        description: The registry id of the lab's metasearch service (capability web-search); the service's primary search engine, and its only one unless research_agent_engines names more.
       research_image:
         type: str
         default: docker.io/localdeepresearch/local-deep-research:1.10.7@sha256:ce95481a35d3eebc2c1ae7bd34fad426108c3fb8d1a22f66c9e772276869c2f0
@@ -805,6 +859,15 @@ argument_specs:
         type: bool
         default: false
         description: Sign-up. true only for the first run of a fresh install, so the role can create the account from the secrets; then false again.
+      research_agent_engines:
+        type: list
+        elements: str
+        default: []
+        description: The product's own engines that stay on as tools of the research agent beside the metasearch service (keyless ones only, e.g. arxiv, github, pubmed); each asks its site directly.
+      research_search_delay_s:
+        type: int
+        default: 5
+        description: Whole seconds between two searches at the metasearch service, across all runs and their parallel steps (0 to 60; 0 for none).
       research_login_rate_limit:
         type: str
         default: 5 per 15 minutes

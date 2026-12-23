@@ -22,7 +22,7 @@ overlay.
 | Role | `research` (role interface v1), a wrapper of the core `compose_app` |
 | Needs | the `inference` slot (the lab's gateway, the only source of models), the `web-search` slot (the lab's metasearch service), `secrets` |
 | Secrets | `secret:research/username`, `secret:research/password` (the account) and `secret:gateway/key-research` (this service's own gateway key, the gateway spec's `keys:` entry for it) |
-| Egress | the internet: the pages a research cites, and the embedding model and language data the product downloads on first use |
+| Egress | the internet: the pages a research cites, the engines the site leaves on as tools (`research_agent_engines`), and the embedding model and language data the product downloads on first use |
 | Public route | **none**. The row declares no `public_hostname` |
 
 ## How it is wired
@@ -37,11 +37,50 @@ overlay.
   the site's variable, not a UI choice.
 - **Search: the metasearch service, by registry id.** `research_search_id` names the web-search row
   (capability `web-search`); its URL is the product's SearXNG instance URL. It is also the product's
-  **selected** engine (`LDR_SEARCH_TOOL`, the search row's `impl`, which must be the product's own engine key: `searxng` for the metasearch module) under a strict egress policy
-  (`LDR_POLICY_EGRESS_SCOPE=strict`: only the primary engine), with every other engine off as an
-  agent tool and in the automatic choice, so there is no fall-back to an open-internet engine.
+  **primary** engine (`LDR_SEARCH_TOOL`, the search row's `impl`, which must be the product's own
+  engine key: `searxng` for the metasearch module). Every other engine is off as an agent tool and in
+  the automatic choice, except the ones `research_agent_engines` names (next section).
 - **Nothing is an address.** Both URLs come from the registry (`lookup('hnx_registry', id, field='url')`),
   so moving the gateway or the search service is a registry change.
+
+## What a run may reach
+
+`LDR_POLICY_EGRESS_SCOPE=adaptive`, set by environment, so neither the web UI nor a request changes
+it. The scope follows the run's primary engine, and the metasearch service counts as a **public**
+engine although it has a private address. A web run therefore
+
+| | |
+|---|---|
+| may read | public pages, and the account's collections marked public |
+| is refused | every private address, given as a number or as a name (`scope_mismatch_public_only`), private collections and the search over the whole library |
+| still reaches | the gateway and the metasearch service on their private addresses: the scope judges the pages and engines the agent picks, not these two set addresses |
+
+So public material belongs in a collection marked public and everything else in a private one.
+
+**Not `strict`.** Under it a run is refused every public page (`strict_public_host`) and every
+collection, the public ones too, so its reports rest on search snippets alone; and its policy allows
+private addresses, where only the product's separate address check still refuses them.
+
+**More engines as tools.** `research_agent_engines` (default empty) names the product's own engines
+that stay on beside the metasearch service, for example `[arxiv, github, pubmed]`. Each asks its site
+directly from the service's guest, not through the metasearch service. Only engines that work without
+a key can be named (`research_keyless_engines` in the role's `vars/main.yml`); GitHub works at its
+lower limit for callers without a key. All others are switched off by environment, but four: `nasa_ads`,
+`serper`, `scaleserp` and `paperless` have no such switch in the pinned release and stay out only
+because they need a key and the account holds none, so store no key for them. A new release may bring
+engines this list does not know: compare it with the product's `engine_registry.py` at a bump.
+
+**Seconds between two searches.** `research_search_delay_s` (default 5, 0 to 60, 0 for none) is the
+least time between two searches at the metasearch service. Without it one run sends its searches in a
+burst (its steps work in parallel); the web engines behind the metasearch service answer a burst with a
+refusal, and then **every** caller of that service gets no results for a while. The product keeps the
+distance itself, with one clock for all runs and parallel steps of the container.
+
+The waits add up: `n` searches take at least `(n - 1) x delay`, so 140 searches take about 12 minutes
+at 5 seconds. The product gives a parallel step 30 minutes, waiting included, and drops its result after
+that; a caller may have a limit of its own. Raise the delay only as far as the shorter of the two allows
+for the number of searches your runs make. The delay does not cover the engines that
+`research_agent_engines` names: they are not asked through the metasearch service.
 
 ## The account
 
@@ -190,7 +229,8 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
    `research_logical_id` (the instance's registry id), `research_gateway_id`, `research_gateway_impls`
    (the product the gateway row names) and `research_search_id` (the search row). Optional, with their
    defaults: `research_gateway_model: main-reasoner`, `research_port: 8087`, `research_allow_registrations: false`,
-   `research_login_rate_limit: "5 per 15 minutes"`, `research_mem_limit: 3g`,
+   `research_login_rate_limit: "5 per 15 minutes"`, `research_mem_limit: 3g`, `research_agent_engines: []`,
+   `research_search_delay_s: 5`,
    `research_username_ref`, `research_passphrase_ref`, `research_gateway_key_ref`. `research_bind`
    defaults to the inventory's `ansible_host` (the guest's IPv4 address); a hostname is refused.
 6. **Apply**: `docker_engine` on the module group (`mod_research_server`), then the rendered
@@ -206,7 +246,8 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
 - **A research can finish "completed" with an error inside** when the model endpoint fails; the health
   hook proves the service and the account, not the gateway's models. Read a first report.
 - **Settings set by environment are locked in the product's web UI** (the model, its endpoint and key,
-  the search instance, the rate limit, sign-up). Change them through the variables.
+  the search instance, the egress scope, the engine switches, the rate limit, sign-up). Change them
+  through the variables.
 - **The container's network is Docker's default bridge**, so `egress: internet` is a declaration the
   site grants, not a rule the module enforces.
 - **The image's version feed is GitHub releases**; a bump is a tag and its digest together, with

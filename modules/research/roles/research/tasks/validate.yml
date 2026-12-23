@@ -31,6 +31,12 @@
         [research_gateway_key_ref, research_username_ref, research_passphrase_ref] | reject('match', research_ref_pattern) | list | length == 0
       - >-
         [research_gateway_key_ref, research_username_ref, research_passphrase_ref] | unique | list | length == 3
+      # engines of the product that work without a key, each once
+      - research_agent_engines is sequence and research_agent_engines is not string and research_agent_engines is not mapping
+      - research_agent_engines | difference(research_keyless_engines) | length == 0
+      - research_agent_engines | unique | list | length == research_agent_engines | length
+      - research_search_delay_s is integer and research_search_delay_s is not boolean
+      - research_search_delay_s | int >= 0 and research_search_delay_s | int <= 60
       - research_allow_registrations is boolean
       - research_login_rate_limit is string and research_login_rate_limit is match(research_rate_pattern)
       - research_mem_limit is match('^[1-9][0-9]{0,5}[kmg]\Z')
@@ -41,7 +47,7 @@
       the gateway's products (a list), a model role of 1 to 128 printable characters, an image pinned
       by tag and digest, the guest's IPv4 address to publish on (not all interfaces), a port, an account
       uid and gid of 1 or more (never root), absolute canonical directories, three distinct secret: references (the gateway key, the account's name,
-      its password), sign-up true or false, a sign-in rate limit like "5 per 15 minutes", a memory
+      its password), the engines that stay on as tools (a list, each once, of {{ research_keyless_engines | join(', ') }}), a search delay of 0 to 60 whole seconds, sign-up true or false, a sign-in rate limit like "5 per 15 minutes", a memory
       limit like 3g and positive timeouts
   tags: [health, backup, restore, export, upgrade]
 

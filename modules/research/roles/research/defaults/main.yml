@@ -19,6 +19,14 @@ research_image_archive_sha256: ""
 research_gateway_model: main-reasoner
 # the gateway key of this service (the gateway spec's `keys:` entry for it), read by name
 research_gateway_key_ref: secret:gateway/key-research
+# the product's own engines that stay ON as tools of the research agent beside the metasearch service
+# (a list; of research_keyless_engines in vars/main.yml, e.g. [arxiv, github, pubmed]). Each asks its
+# site directly, not through the metasearch service. Empty: the metasearch service is the only engine
+research_agent_engines: []
+# whole seconds between two searches at the metasearch service (0 to 60; 0: none). The product keeps the
+# distance across all runs and parallel steps. Without it a run sends its searches in a burst, and the
+# engines behind the metasearch service then refuse it, for every caller
+research_search_delay_s: 5
 # the account the lab's jobs sign in as: its name and password, read by name. The password is the key
 # of the account's encrypted database, so a site that already has the account points these at the
 # secrets it holds (the account's data was made with that password)

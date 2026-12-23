@@ -16,12 +16,11 @@
   ansible.builtin.include_tasks: dirs.yml
 
 # the gateway key is this service's own (the gateway scopes and limits it); only the 0600 env_file
-# holds it
+# holds it (and the engines' "needs a key" switches, no secret, but compose_app judges a name)
 - name: Read the gateway key
   ansible.builtin.set_fact:
     research_secret_env:
-      app:
-        LDR_LLM_OPENAI_ENDPOINT_API_KEY: "{{ lookup('hnx_secret', research_gateway_key_ref) }}"
+      app: "{{ {'LDR_LLM_OPENAI_ENDPOINT_API_KEY': lookup('hnx_secret', research_gateway_key_ref)} | combine(research_engine_key_switches_env) }}"
   no_log: true
 
 - name: Render and start the research service
