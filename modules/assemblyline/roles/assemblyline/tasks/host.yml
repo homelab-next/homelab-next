@@ -45,6 +45,8 @@
     creates: "{{ assemblyline_data_root }}/config/nginx.key"
   when: assemblyline_tls_self_signed | bool and not assemblyline_cert.stat.exists
 
+# the front's master process is the container's root and reads both at start, before its workers drop to
+# their own user; the key therefore needs its owner's read only
 - name: The certificate and key are the front's (readable by it, the key by no one else)
   ansible.builtin.file:
     path: "{{ item.path }}"
@@ -53,7 +55,7 @@
     mode: "{{ item.mode }}"
   loop:
     - {path: "{{ assemblyline_data_root }}/config/nginx.crt", mode: "0644"}
-    - {path: "{{ assemblyline_data_root }}/config/nginx.key", mode: "0644"}
+    - {path: "{{ assemblyline_data_root }}/config/nginx.key", mode: "0400"}
   loop_control:
     label: "{{ item.path }}"
   when: not ansible_check_mode

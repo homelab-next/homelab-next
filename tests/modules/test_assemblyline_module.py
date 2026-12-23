@@ -278,6 +278,8 @@ SECRETS = {
     "cape/api-token": "capetokenexample05",
 }
 BACKEND = {"url": "http://cape.example.org", "api_token_secret_name": "secret:cape/api-token"}
+# what the certificate's tasks take from the role's defaults, which an included task list does not load
+DEFAULTS_FOR_TLS = {"assemblyline_domain": "triage.example.org"}
 
 
 def _ansible(
@@ -390,6 +392,8 @@ def test_the_default_project_pins_every_service_and_publishes_only_the_front(tmp
         assert not svc.get("privileged"), name
     published = {n: s["ports"] for n, s in services.items() if s.get("ports")}
     assert published == {"nginx": [f"{GUEST}:443:443"]}
+    # the front reads its key, which only its owner may open, as the container's root: no other user
+    assert "user" not in services["nginx"] and "DAC_OVERRIDE" in services["nginx"]["cap_add"]
     sockets = sorted(
         n for n, s in services.items() if any("docker.sock" in v for v in s.get("volumes", []))
     )
@@ -448,6 +452,22 @@ def test_a_changed_configuration_changes_every_reader(tmp_path):
         seen.append(services["ui"]["environment"])
     assert seen[0]["HNX_CONFIG_SHA256"] != seen[1]["HNX_CONFIG_SHA256"]
     assert "https_proxy" not in seen[0]
+
+
+@ansible
+def test_the_fronts_private_key_is_readable_by_its_owner_only(tmp_path):
+    config = tmp_path / "data" / "config"
+    config.mkdir(parents=True)
+    host = yaml.safe_load((ROLE / "tasks" / "host.yml").read_text())
+    tasks = [t for t in host if "certificate" in t["name"].lower()]
+    assert len(tasks) == 3, [t["name"] for t in tasks]  # look for one, create it, set its modes
+    for wider in (None, 0o644):  # a first install, then a guest that holds the key too open
+        if wider:
+            (config / "nginx.key").chmod(wider)
+        r = _ansible(tmp_path, tasks, {**DEFAULTS_FOR_TLS, "assemblyline_tls_self_signed": True})
+        assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+        assert oct((config / "nginx.key").stat().st_mode & 0o777) == "0o400"
+        assert oct((config / "nginx.crt").stat().st_mode & 0o777) == "0o644"
 
 
 @ansible
