@@ -7,22 +7,25 @@ procedure is [docs/private-overlay.md](docs/private-overlay.md), "Bootstrapping 
 
 ## 1. Repository settings (GitHub settings no test can check)
 
-- [ ] **Require `lab-ok` on `main`.** It is the one stable check over the real lab-in-a-box stack
+- [x] **Require `lab-ok` on `main`.** It is the one stable check over the real lab-in-a-box stack
   that CI runs on every pull request. Until it is required, a pull request can merge with the
   real stack failing.
-- [ ] **Require `real-tools` on `main`.** It runs the `nft -c`, `dnsmasq --test` and root-only
+  Checked 2026-12-23: the ruleset on `main` requires it.
+- [x] **Require `real-tools` on `main`.** It runs the `nft -c`, `dnsmasq --test` and root-only
   user-switching tests with the tools installed and required (`HNX_REQUIRE_TOOLS`); it feeds no
   aggregate check, so until it is required a red run does not block a merge.
+  Checked 2026-12-23: the ruleset on `main` requires it.
 - [x] **Never require the `experimental` job.** It runs the tests of components listed in
   `tools/experimental.yml` and is allowed to fail. Before any experimental component is enabled
   anywhere, return it to the blocking set: delete its `tools/experimental.yml` entry and restore
   its gates and invariants in one change.
-- [ ] **Create the `experimental-growth` label** (Issues, Labels). CI's precheck job (the experimental
+- [x] **Create the `experimental-growth` label** (Issues, Labels). CI's precheck job (the experimental
   ratchet) lets `tools/experimental.yml` grow only on a pull request carrying it (CONTRIBUTING.md, "Experimental
   and frozen components"); until it exists, no change can add to the list. Apply it yourself only:
   anyone with triage or write access can label a pull request, so the label is only as strong as
   that access. It approves only the head it is applied to: apply it on the final diff, and remove
   and re-apply it after any later push.
+  Checked 2026-12-23: the label exists.
 - [ ] **In the private overlay, require the `checks` job on `main`**, with pull requests and Code
   Owners review. It is the last job of `checks.yml` and needs every other one, `swap-gate`
   included, so it is the one check to require.
@@ -41,7 +44,8 @@ procedure is [docs/private-overlay.md](docs/private-overlay.md), "Bootstrapping 
   In the same pull request, change the overlay's own `CLAUDE.md` ("Validate lab data") to read
   the pin from `locks/hnx-ref` instead of `gh variable get HNX_REF`, so agents stop reading the
   variable you delete.
-- [ ] **Give agents their own GitHub identity, if you accept ADR-0046** (decisions 1, 2 and 8;
+- [ ] **Give agents their own GitHub identity** (ADR-0046, accepted 2026-12-22, decisions 1, 2
+  and 8; the GitHub App build is planned for January;
   [ADR-0046](docs/adr/0046-repository-governance-agents-are-not-the-operator.md)). Until then
   agents act with your token, so GitHub cannot tell them from you:
   - create the GitHub App with decision 1's permissions and install it on homelab-next and the
@@ -106,7 +110,9 @@ procedure is [docs/private-overlay.md](docs/private-overlay.md), "Bootstrapping 
   6. give other users a temporary password and enrol their one-time-password device with them in
      person (first-sign-in enrolment trusts whoever holds the password at that moment).
 - [ ] **Verify sign-in live** (none of this has run against a real identity provider yet):
-  - a user with no one-time password is refused at the browser, and on a password grant;
+  - a user with no passkey cannot finish a browser sign-in without registering one (unless in the
+    exempt group, if one is set), and every password grant is refused (passkeys, not one-time codes:
+    [modules/keycloak](modules/keycloak/README.md));
   - a signed-in user outside a site's groups gets 403;
   - a sign-in return link whose query contains `&` comes back intact.
 
@@ -161,14 +167,23 @@ procedure is [docs/private-overlay.md](docs/private-overlay.md), "Bootstrapping 
   runtime's `FileBackend(..., deny_path=)` at the same path (`memory.deny_path_from`). Keep the
   memory state file owned by the runtime user, which must not be root; run `hnx agent memory`
   via sudo.
+  Checked 2026-12-23: does not apply yet. The shipped agent runtime runs with memory off and no
+  operators file is deployed; do this before any agent gets memory.
 
 ## 5. Decisions waiting on you (not blocking stand-up)
 
-- [ ] **Accept ADR-0036 (novelty baselines).** That ends the draft status of its novelty spec
+- [x] **Accept ADR-0036 (novelty baselines).** That ends the draft status of its novelty spec
   schema and of its amendment to ADR-0033 decision 6. Accept, too, the other ADRs whose code has
   shipped but whose **Status** line still reads `proposed`.
-- [ ] **Decide the proposed ADRs listed in ADR-0046 decision 10**: accept, reject or leave each,
+  Checked 2026-12-23: ADR-0036 reads `accepted` (2026-12-18). The operator accepted ten more
+  records on 2026-12-22 and deferred the rest (the item below). The novelty spec schema is still
+  marked draft until it is frozen.
+- [x] **Decide the proposed ADRs listed in ADR-0046 decision 10**: accept, reject or leave each,
   the batch 0039 to 0049 as the last group. Accepting one decides it; its implementation follows.
+  Checked 2026-12-23: each listed record is accepted, superseded (0022) or deferred by the
+  operator (0008, 0031, 0035, 0048; the item below).
+- [ ] **Decide the deferred records**: 0008, 0031, 0035, 0048, 0050 and 0059 still read `proposed`.
+  The operator deferred their acceptance on 2026-12-22 (for 0031 the build goes on).
 - [ ] **Confirm or overturn the defaults in pull request #59 (broker-only actors).** The first is
   ADR-0030 decision 1: a site's `--classes` table may not class a packaged capability or tier
   down. The second, that there is no per-record waiver for the tool-class floors, is in #59's
