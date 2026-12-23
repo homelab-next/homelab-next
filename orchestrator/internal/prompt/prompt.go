@@ -58,8 +58,14 @@ type Input struct {
 	// FullRunbooks is how many of the best matched runbooks render in full, as numbered steps
 	// with their verify lines; the others keep title and summary. 0 = none.
 	FullRunbooks int
-	// Logf receives the notices (a key-ring file left out, full runbooks dropped to summaries);
-	// nil = none.
+	// ReferenceFactsFile is the reference facts file (lessons.LoadFacts), read for each prompt: the
+	// facts that share a system with Systems and best match the task follow the register block, at
+	// most MaxFacts of them in at most MaxFactChars characters. "" = no [reference-facts] block. A
+	// missing or invalid file leaves the block out and says so in Meta.FactsNotice.
+	ReferenceFactsFile     string
+	MaxFacts, MaxFactChars int
+	// Logf receives the notices (a key-ring or facts file left out, full runbooks dropped to
+	// summaries); nil = none.
 	Logf func(format string, args ...any)
 }
 
@@ -74,8 +80,12 @@ type Meta struct {
 	FullRunbookUIDs []string
 	SystemUIDs      []string
 	Keyring         bool
-	SHA256          string
-	Bytes           int
+	// FactIDs are the reference facts the prompt carries, in order; FactsNotice says why it carries
+	// none although a facts file is set ("" when it was read: a profile may have no fact).
+	FactIDs     []string
+	FactsNotice string
+	SHA256      string
+	Bytes       int
 }
 
 // Build composes the prompt. In order, each block separated by a blank line:
@@ -84,6 +94,7 @@ type Meta struct {
 //     (the [key-ring] block, when Input.KeyringDir is set, follows the task);
 //  2. [dispatch-context]: the lessons and runbooks matched to the task (and Paths), the best
 //     FullRunbooks runbooks with their steps;
+//     (the [reference-facts] block, when Input.ReferenceFactsFile is set, follows them);
 //  3. the contracts, in order (DefaultContracts unless Input.Contracts is set);
 //  4. from the profile's prompt context, each only when the profile turns it on:
 //     [known-incidents] (known_incidents_key), [deterministic-facts] (facts), [own-state]
@@ -157,14 +168,24 @@ func Build(ctx context.Context, in Input) (string, Meta, error) {
 		add(text)
 	}
 
-	// The register block with the most full runbooks asked for; over the bound, one fewer full
-	// runbook at a time, down to summaries only, before the prompt fails.
+	facts, factIDs, notice := referenceFacts(in)
+	meta.FactIDs, meta.FactsNotice = factIDs, notice
+
+	// The register block with the most full runbooks asked for; over the bound, the reference facts
+	// go first, then one full runbook at a time, down to summaries only, before the prompt fails.
 	var out string
 	for full := max(in.FullRunbooks, 0); ; full = min(full, len(meta.FullRunbookUIDs)) - 1 {
 		res := lessons.ResolveContextQuery(in.Index, lessons.Query{Task: in.Task, Paths: in.Paths, Systems: in.Systems, FullRunbooks: full})
 		out = pre
 		if res.Payload != "" {
 			out += "\n\n" + res.Payload
+		}
+		if facts != "" && len(out)+len("\n\n")+len(facts)+post.Len() > MaxPromptBytes {
+			facts, meta.FactIDs = "", nil
+			meta.FactsNotice = noFacts(in, fmt.Sprintf("the prompt would be over the %d-byte bound", MaxPromptBytes))
+		}
+		if facts != "" {
+			out += "\n\n" + facts
 		}
 		out += post.String()
 		meta.LessonUIDs, meta.RunbookUIDs, meta.FullRunbookUIDs, meta.SystemUIDs = res.LessonUIDs, res.RunbookUIDs, res.FullRunbookUIDs, res.SystemUIDs

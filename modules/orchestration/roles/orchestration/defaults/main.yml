@@ -215,6 +215,16 @@ orchestration_lessons_unfixed_statuses: []
 orchestration_runbooks_full: 2
 # optional: the sidecar mapping an agent key to its canonical systems, so records sharing a system are chosen
 orchestration_profile_systems_file: ""
+# optional: a file of short facts, each tagged with the systems it is about, already on the host (docs/orchestration-controller.md
+# "Reference facts"); a run gets the few that share a system with its profile and best match its task, as quoted data. Needs
+# orchestration_profile_systems_file. Read for each prompt: a new file needs no restart, and a missing or broken one leaves a run without
+# facts and a notice in its record. Never under /home, /root or /tmp. Empty: no prompt carries facts and nothing changes.
+orchestration_reference_facts_file: ""
+# only these agent keys' runs get facts (a careful start); empty: every profile that has systems
+orchestration_reference_facts_agents: []
+# the most facts, and the most characters of facts, one prompt carries (1 to 40, 1 to 10000)
+orchestration_reference_facts_max: 12
+orchestration_reference_facts_max_chars: 2500
 # optional: the directory of generated key-ring files (<agent key>.<lane>.yaml); a prompt carries its agent's as [key-ring]
 orchestration_keyring_dir: ""
 # optional: the directory of acceptance contracts (<agent key>.yml, one per profile), already on the host; empty: no run is verified. Read once

@@ -237,9 +237,11 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 	if cfg.OrphanGraceSeconds < 0 {
 		orphanGrace = -1
 	}
+	maxFacts, maxFactChars := cfg.ReferenceFactsLimits()
 	sch, err := queue.New(queue.Config{
 		Store: st, Pool: pool, Profiles: s.profiles, Lessons: s.lessons, Contracts: s.contracts, Acceptance: s.acceptance, Grants: s.catalog,
 		KeyringDir: s.path(cfg.KeyringDir), ProfileSystems: s.profileSystems, RunbooksFull: cfg.RunbooksFullCount(),
+		ReferenceFactsFile: s.path(cfg.ReferenceFactsFile), ReferenceFactsAgents: cfg.ReferenceFactsAgents, MaxFacts: maxFacts, MaxFactChars: maxFactChars,
 		Concurrency: max(cfg.Concurrency, 1), UsageDir: filepath.Join(filepath.Dir(dbPath), "usage"),
 		TreeRoot: cfg.TreeRoot, FindingsRecordOnly: cfg.FindingsCheck == config.FindingsRecord,
 		GatewayTagPrefix: cfg.Events.GatewayTagPrefix, OrphanGrace: orphanGrace, Log: lg.Printf,

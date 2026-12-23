@@ -54,7 +54,7 @@ type Store interface {
 	UpdateUsageFields(runID string, u store.UsageFields) error
 	UpdateCallSizing(runID string, c store.CallSizing) error
 	UpdateAcceptance(runID, record string) error
-	UpdatePromptProvenance(runID string, lessonIDs, runbookIDs []string, promptSHA256 string, promptBytes int) error
+	UpdatePromptProvenance(runID string, p store.PromptProvenance) error
 	UpdateProfileRevision(runID, revision string) error
 	UpdateAttempts(runID string, attempts int) error
 	Requeue(runID string, from store.State, attempts int) error
@@ -84,6 +84,12 @@ type Config struct {
 	ProfileSystems map[string][]string
 	// RunbooksFull is how many matched runbooks a prompt renders in full; 0 = none.
 	RunbooksFull int
+	// ReferenceFactsFile is the reference facts file prompts take facts from
+	// (prompt.Input.ReferenceFactsFile), at most MaxFacts in at most MaxFactChars characters; "" =
+	// none. ReferenceFactsAgents, when not empty, limits them to these agent keys' runs.
+	ReferenceFactsFile     string
+	ReferenceFactsAgents   []string
+	MaxFacts, MaxFactChars int
 	// Contracts are the contracts every prompt carries: nil is prompt.DefaultContracts(), an
 	// empty, non-nil slice none (config.Config.PromptContractTexts gives the site's list, loaded
 	// once at start).

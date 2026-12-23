@@ -420,6 +420,19 @@ type Config struct {
 	// the human_text of its agent's file as a [key-ring] block. Relative to the config's
 	// directory. Unset: no block. A missing file leaves one prompt's block out and logs a notice.
 	KeyringDir string `yaml:"keyring_dir"`
+	// ReferenceFactsFile holds short facts, each tagged with the systems it is about (package
+	// lessons, LoadFacts): a prompt carries the few that share a system with the job's profile
+	// (profile_systems_file, required with it) and best match its task, as quoted data. Relative to
+	// the config's directory. Unset: none. Read for each prompt; a missing or invalid file leaves
+	// one prompt's block out, and the run's record says so.
+	ReferenceFactsFile string `yaml:"reference_facts_file"`
+	// ReferenceFactsAgents limits the facts to these agent keys' runs. Unset: every profile that
+	// has systems.
+	ReferenceFactsAgents []string `yaml:"reference_facts_agents"`
+	// ReferenceFactsMax and ReferenceFactsMaxChars bound one prompt's facts. Unset:
+	// DefaultReferenceFactsMax and DefaultReferenceFactsMaxChars.
+	ReferenceFactsMax      int `yaml:"reference_facts_max"`
+	ReferenceFactsMaxChars int `yaml:"reference_facts_max_chars"`
 	// PromptContracts replace the built-in contracts every dispatch prompt carries (package
 	// prompt's DefaultContracts) with these files' texts, in order. Unset: the built-in ones.
 	// An explicit empty list is none: the site's opt-out, for a runner with no output tool to name
@@ -646,8 +659,58 @@ func (c Config) checkRegisterPrompt() error {
 	return nil
 }
 
+// The bounds of one prompt's reference facts: the defaults, and the most a site may set.
+const (
+	DefaultReferenceFactsMax      = 12
+	DefaultReferenceFactsMaxChars = 2500
+	maxReferenceFacts             = 40
+	maxReferenceFactsChars        = 10000
+)
+
+// ReferenceFactsLimits are reference_facts_max and reference_facts_max_chars, or their defaults.
+func (c Config) ReferenceFactsLimits() (facts, chars int) {
+	facts, chars = c.ReferenceFactsMax, c.ReferenceFactsMaxChars
+	if facts == 0 {
+		facts = DefaultReferenceFactsMax
+	}
+	if chars == 0 {
+		chars = DefaultReferenceFactsMaxChars
+	}
+	return facts, chars
+}
+
+// checkReferenceFacts holds the reference_facts_* keys to their bounds.
+func (c Config) checkReferenceFacts() error {
+	if c.ReferenceFactsFile == "" {
+		if len(c.ReferenceFactsAgents) > 0 || c.ReferenceFactsMax != 0 || c.ReferenceFactsMaxChars != 0 {
+			return errors.New("reference_facts_agents, reference_facts_max and reference_facts_max_chars need reference_facts_file")
+		}
+		return nil
+	}
+	if c.ProfileSystemsFile == "" {
+		return errors.New("reference_facts_file needs profile_systems_file: a fact is chosen by the systems it shares with a profile")
+	}
+	if n := c.ReferenceFactsMax; n < 0 || n > maxReferenceFacts {
+		return fmt.Errorf("reference_facts_max %d: want 1 to %d", n, maxReferenceFacts)
+	}
+	if n := c.ReferenceFactsMaxChars; n < 0 || n > maxReferenceFactsChars {
+		return fmt.Errorf("reference_facts_max_chars %d: want 1 to %d", n, maxReferenceFactsChars)
+	}
+	seen := map[string]bool{}
+	for _, a := range c.ReferenceFactsAgents {
+		if strings.TrimSpace(a) == "" || seen[a] {
+			return fmt.Errorf("reference_facts_agents: %q is empty or listed twice", a)
+		}
+		seen[a] = true
+	}
+	return nil
+}
+
 func (c Config) check() error {
 	if err := c.checkRegisterPrompt(); err != nil {
+		return err
+	}
+	if err := c.checkReferenceFacts(); err != nil {
 		return err
 	}
 	if c.APIPprof && !c.APIAuth.On() {

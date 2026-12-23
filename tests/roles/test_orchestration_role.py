@@ -367,6 +367,26 @@ def test_registers_and_the_key_ring_render_when_asked_for(tmp_path, binary):
     assert cfg["acceptance_dir"] == "/srv/orchestration/acceptance"
     # a tree root alone records: nothing fails until the site says enforce
     assert cfg["tree_root"] == "/srv/tree" and cfg["findings_check"] == "record"
+    assert not [k for k in cfg if k.startswith("reference_facts")]
+
+
+@pytest.mark.parametrize("agents", [[], ["collector", "watcher"]])
+def test_reference_facts_render_when_asked_for(tmp_path, binary, agents):
+    r, _ = main(
+        tmp_path,
+        binary,
+        orchestration_lessons_disabled=False,
+        orchestration_lessons_path="/srv/registers/lessons",
+        orchestration_profile_systems_file="/srv/registers/profile-systems.yml",
+        orchestration_reference_facts_file="/srv/registers/facts.yml",
+        orchestration_reference_facts_agents=agents,
+        orchestration_reference_facts_max=8,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    cfg = yaml.safe_load((tmp_path / "etc" / "orchestration" / "controller.yaml").read_text())
+    assert cfg["reference_facts_file"] == "/srv/registers/facts.yml"
+    assert cfg["reference_facts_max"] == 8 and cfg["reference_facts_max_chars"] == 2500
+    assert cfg.get("reference_facts_agents", []) == agents
 
 
 def test_the_key_ring_alone_leaves_the_registers_off(tmp_path, binary):
@@ -377,6 +397,12 @@ def test_the_key_ring_alone_leaves_the_registers_off(tmp_path, binary):
     assert not {"lessons_path", "runbooks_path", "runbooks_full", "profile_systems_file"} & set(cfg)
 
 
+FACTS = {
+    "orchestration_lessons_disabled": False,
+    "orchestration_lessons_path": "/srv/registers/lessons",
+    "orchestration_profile_systems_file": "/srv/registers/ps.yml",
+    "orchestration_reference_facts_file": "/srv/registers/facts.yml",
+}
 BAD = [
     ("bind_name", {"orchestration_bind": "orchestrator.example.internal"}),
     ("bind_all", {"orchestration_bind": "0.0.0.0"}),
@@ -399,6 +425,14 @@ BAD = [
     ("status_repeated", {"orchestration_lessons_disabled": False, "orchestration_lessons_path": "/srv/registers/lessons", "orchestration_lessons_unfixed_statuses": ["open", "open"]}),
     ("runbooks_full_range", {"orchestration_runbooks_full": 9}),
     ("systems_file_while_disabled", {"orchestration_profile_systems_file": "/srv/registers/ps.yml"}),
+    ("facts_without_systems_file", {"orchestration_reference_facts_file": "/srv/registers/facts.yml"}),
+    ("facts_file_in_tmp", {**FACTS, "orchestration_reference_facts_file": "/tmp/facts.yml"}),
+    ("facts_file_relative", {**FACTS, "orchestration_reference_facts_file": "facts.yml"}),
+    ("facts_agents_without_file", {"orchestration_reference_facts_agents": ["collector"]}),
+    ("facts_agent_twice", {**FACTS, "orchestration_reference_facts_agents": ["a", "a"]}),
+    ("facts_agent_bad_key", {**FACTS, "orchestration_reference_facts_agents": ["A b"]}),
+    ("facts_max_zero", {**FACTS, "orchestration_reference_facts_max": 0}),
+    ("facts_max_chars_range", {**FACTS, "orchestration_reference_facts_max_chars": 10001}),
     ("keyring_dir_relative", {"orchestration_keyring_dir": "keyring"}),
     ("keyring_dir_in_tmp", {"orchestration_keyring_dir": "/tmp/keyring"}),
     ("acceptance_dir_relative", {"orchestration_acceptance_dir": "acceptance"}),

@@ -107,6 +107,8 @@ type JobResponse struct {
 	CacheReadTokens  int      `json:"cache_read_tokens,omitempty"`
 	InjectedLessons  string   `json:"injected_lessons,omitempty"`
 	InjectedRunbooks string   `json:"injected_runbooks,omitempty"`
+	InjectedFacts    string   `json:"injected_facts,omitempty"`
+	FactsNotice      string   `json:"facts_notice,omitempty"`
 	PromptSHA256     string   `json:"prompt_sha256,omitempty"`
 	PromptBytes      int      `json:"prompt_bytes,omitempty"`
 	Model            string   `json:"model,omitempty"`
@@ -395,6 +397,7 @@ func handleGetJob(s *store.Store) http.HandlerFunc {
 			SessionID: j.SessionID, LegacySessionID: j.SessionID, Completed: j.Completed, Failed: j.Failed,
 			TurnExitReason: j.TurnExitReason, CostUSD: j.Usage.CostUSD, CacheReadTokens: j.CacheReadTokens,
 			InjectedLessons: j.InjectedLessons, InjectedRunbooks: j.InjectedRunbooks,
+			InjectedFacts: j.InjectedFacts, FactsNotice: j.FactsNotice,
 			PromptSHA256: j.PromptSHA256, PromptBytes: j.PromptBytes, Model: j.Model,
 			RetryOfRunID: j.RetryOfRunID, RetriedByRunID: j.RetriedByRunID, Resubmits: j.Resubmits,
 			FailureClass: j.FailureReason(), ProfileRevision: j.ProfileRevision,

@@ -157,6 +157,17 @@ func loadSite(path string) (*site, []error) {
 			}
 		}
 	}
+	if cfg.ReferenceFactsFile != "" {
+		// a notice, not a problem: a run goes on without facts, and its record says so
+		if _, err := lessons.LoadFacts(s.path(cfg.ReferenceFactsFile)); err != nil {
+			s.notes = append(s.notes, fmt.Sprintf("reference_facts_file cannot be used, prompts carry no reference facts: %v", err))
+		}
+		for _, k := range cfg.ReferenceFactsAgents {
+			if len(s.profileSystems[k]) == 0 {
+				s.notes = append(s.notes, "reference_facts_agents lists "+k+", which profile_systems_file gives no system: it gets no facts")
+			}
+		}
+	}
 	if cfg.KeyringDir != "" {
 		if fi, err := os.Stat(s.path(cfg.KeyringDir)); err != nil {
 			problems = append(problems, fmt.Errorf("keyring_dir: %w", err))

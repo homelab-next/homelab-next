@@ -593,7 +593,7 @@ const jobColumns = `run_id, agent_key, profile_id, profile_revision, priority, s
 		local_backend_used, input_tokens, output_tokens, reasoning_tokens, api_calls, retry_of_run_id,
 		completed, failed, turn_exit_reason, cost_usd, cache_read_tokens, aux_by_task,
 		injected_lessons, injected_runbooks, prompt_sha256, prompt_bytes, attempts, submitted_by,
-		failure_class, resubmits, parent_profile_revision, model, task_sha256, acceptance,
+		failure_class, resubmits, parent_profile_revision, model, task_sha256, acceptance, injected_facts, facts_notice,
 		(SELECT c.run_id FROM jobs c WHERE c.retry_of_run_id = jobs.run_id ORDER BY c.seq ASC LIMIT 1)`
 
 // MaxListLimit bounds one ListJobs page.
@@ -994,13 +994,22 @@ func (s *Store) UpdateAcceptance(runID, record string) error {
 	return err
 }
 
-// UpdatePromptProvenance records what a dispatch was fed: the lesson and runbook ids put into the
-// prompt and the final prompt's SHA-256 and length. It runs before the runner starts.
-func (s *Store) UpdatePromptProvenance(runID string, lessonIDs, runbookIDs []string, promptSHA256 string, promptBytes int) error {
+// PromptProvenance is what a dispatch was fed: the ids of the lessons, runbooks and reference facts
+// put into the prompt, why it carries no facts when they were asked for and could not be used, and
+// the final prompt's SHA-256 and length.
+type PromptProvenance struct {
+	LessonIDs, RunbookIDs, FactIDs []string
+	FactsNotice                    string
+	SHA256                         string
+	Bytes                          int
+}
+
+// UpdatePromptProvenance records a dispatch's PromptProvenance. It runs before the runner starts.
+func (s *Store) UpdatePromptProvenance(runID string, p PromptProvenance) error {
 	_, err := s.db.Exec(
-		`UPDATE jobs SET injected_lessons = ?, injected_runbooks = ?, prompt_sha256 = ?, prompt_bytes = ? WHERE run_id = ?`,
-		nullIfEmpty(strings.Join(lessonIDs, ",")), nullIfEmpty(strings.Join(runbookIDs, ",")),
-		nullIfEmpty(promptSHA256), promptBytes, runID,
+		`UPDATE jobs SET injected_lessons = ?, injected_runbooks = ?, injected_facts = ?, facts_notice = ?, prompt_sha256 = ?, prompt_bytes = ? WHERE run_id = ?`,
+		nullIfEmpty(strings.Join(p.LessonIDs, ",")), nullIfEmpty(strings.Join(p.RunbookIDs, ",")),
+		nullIfEmpty(strings.Join(p.FactIDs, ",")), nullIfEmpty(p.FactsNotice), nullIfEmpty(p.SHA256), p.Bytes, runID,
 	)
 	return err
 }
@@ -1172,7 +1181,7 @@ func scanJob(row scannable) (*Job, error) {
 	var taskDescription, responseBody, localBackendUsed, retryOfRunID sql.NullString
 	var inputTokens, outputTokens, reasoningTokens, apiCalls sql.NullInt64
 	var completed, failed, cacheReadTokens, promptBytes, attempts sql.NullInt64
-	var turnExitReason, auxByTask, injLessons, injRunbooks, promptSHA sql.NullString
+	var turnExitReason, auxByTask, injLessons, injRunbooks, injFacts, factsNotice, promptSHA sql.NullString
 	var costUSD sql.NullFloat64
 	var submittedBy, failureClass, retriedBy, parentProfileRevision, model, taskSHA, acceptance sql.NullString
 	var resubmits sql.NullInt64
@@ -1185,7 +1194,7 @@ func scanJob(row scannable) (*Job, error) {
 		&localBackendUsed, &inputTokens, &outputTokens, &reasoningTokens, &apiCalls, &retryOfRunID,
 		&completed, &failed, &turnExitReason, &costUSD, &cacheReadTokens, &auxByTask,
 		&injLessons, &injRunbooks, &promptSHA, &promptBytes, &attempts, &submittedBy,
-		&failureClass, &resubmits, &parentProfileRevision, &model, &taskSHA, &acceptance, &retriedBy,
+		&failureClass, &resubmits, &parentProfileRevision, &model, &taskSHA, &acceptance, &injFacts, &factsNotice, &retriedBy,
 	); err != nil {
 		return nil, err
 	}
@@ -1236,6 +1245,7 @@ func scanJob(row scannable) (*Job, error) {
 	j.AuxByTask = auxByTask.String
 	j.InjectedLessons = injLessons.String
 	j.InjectedRunbooks = injRunbooks.String
+	j.InjectedFacts, j.FactsNotice = injFacts.String, factsNotice.String
 	j.PromptSHA256 = promptSHA.String
 	j.PromptBytes = int(promptBytes.Int64)
 	j.Attempts = int(attempts.Int64)
