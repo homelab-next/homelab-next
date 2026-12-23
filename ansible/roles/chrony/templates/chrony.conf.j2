@@ -6,6 +6,9 @@ server {{ host }} iburst
 {% for pool in chrony_pools %}
 pool {{ pool }} iburst
 {% endfor %}
+{% if chrony_host_clock | bool %}
+refclock PHC {{ chrony_dev_dir }}/ptp_kvm refid KVM poll 2 dpoll -2 stratum 3
+{% endif %}
 keyfile /etc/chrony/chrony.keys
 driftfile /var/lib/chrony/chrony.drift
 ntsdumpdir /var/lib/chrony

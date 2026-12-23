@@ -6,13 +6,41 @@ argument_specs:
       chrony_server_ids: &servers
         type: list
         elements: str
-        description: Logical ids of the lab's time sources in the registry (their host is used; NTP is UDP 123). May be empty only when chrony_pools names a pool.
+        description: Logical ids of the lab's time sources in the registry (their host is used; NTP is UDP 123). May be empty only when chrony_pools names a pool or chrony_host_clock is on.
         required: true
       chrony_pools: &pools
         type: list
         elements: str
         description: Public NTP pool host names to add (opt-in; only for zones with internet egress).
         default: []
+      chrony_host_clock: &hostclock
+        type: bool
+        description: Read the KVM host's clock (module ptp_kvm, a PHC reference clock) for a guest that reaches no time server; chrony_server_ids and chrony_pools may then both be empty. The guest trusts its host's clock, so the host has to be synchronised itself.
+        default: false
+      chrony_modprobe_cli: &modprobe
+        type: str
+        description: The modprobe command (loads ptp_kvm when chrony_host_clock is on).
+        default: modprobe
+      chrony_udevadm_cli: &udevadm
+        type: str
+        description: The udevadm command (waits for the clock's device after the load).
+        default: udevadm
+      chrony_ptp_class_dir: &ptpclass
+        type: path
+        description: Where the kernel lists PTP clocks and their names.
+        default: /sys/class/ptp
+      chrony_dev_dir: &devdir
+        type: path
+        description: Where udev puts its ptp_kvm link to the host's clock.
+        default: /dev
+      chrony_modules_load_dir: &modload
+        type: path
+        description: Where the role's file that loads ptp_kvm at boot goes.
+        default: /etc/modules-load.d
+      chrony_unit_dir: &unitdir
+        type: path
+        description: Where the role's drop-in for the daemon's unit goes.
+        default: /etc/systemd/system
       chrony_makestep_threshold: &step
         type: float
         description: Step the clock when it is off by more than this many seconds...
@@ -71,6 +99,13 @@ argument_specs:
     options:
       chrony_server_ids: *servers
       chrony_pools: *pools
+      chrony_host_clock: *hostclock
+      chrony_modprobe_cli: *modprobe
+      chrony_udevadm_cli: *udevadm
+      chrony_ptp_class_dir: *ptpclass
+      chrony_dev_dir: *devdir
+      chrony_modules_load_dir: *modload
+      chrony_unit_dir: *unitdir
       chrony_makestep_threshold: *step
       chrony_makestep_limit: *limit
       chrony_max_offset: *offset
@@ -88,10 +123,22 @@ argument_specs:
     options:
       chrony_cli: *cli
       chrony_max_offset: *offset
+      chrony_host_clock: *hostclock
+      chrony_server_ids:
+        type: list
+        elements: str
+        description: As for main; health reads it to know whether the host's clock is the only source.
+      chrony_pools: *pools
+      chrony_modprobe_cli: *modprobe
+      chrony_ptp_class_dir: *ptpclass
+      chrony_dev_dir: *devdir
   readiness:
     short_description: Fail unless every time source resolves through the registry.
     options:
       chrony_server_ids: *servers
+      chrony_pools: *pools
+      chrony_host_clock: *hostclock
+      chrony_dev_dir: *devdir
   backup:
     short_description: Record that chrony holds no data a backup must keep (the configuration is rendered).
     options:

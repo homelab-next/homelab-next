@@ -3,6 +3,11 @@
 # system time offset (seconds), last offset, RMS offset, frequency, residual frequency, skew, root
 # delay, root dispersion, update interval, leap status.
 - block:
+    - name: Fail unless this guest can read its host's clock (nothing is changed)
+      ansible.builtin.import_tasks: host_clock.yml
+      vars:
+        chrony_host_clock_load: false
+      when: chrony_host_clock | bool
     - name: Read the tracking state
       ansible.builtin.command:
         argv: ["{{ chrony_cli }}", -c, tracking]
@@ -19,4 +24,31 @@
           - chrony_fields[2] | int > 0 and chrony_fields[2] | int < 16
           - (chrony_fields[4] | float) | abs < chrony_max_offset | float
         fail_msg: "chrony: not synchronised, or the offset is over {{ chrony_max_offset }}s ({{ chrony_tracking.stdout | trim }})"
+    # with no other source, being synchronised to anything else is wrong (4B564D00 is refid KVM)
+    - name: Fail unless the host's clock is the selected source when it is the only one
+      ansible.builtin.assert:
+        that: chrony_tracking.stdout.strip().split(',')[0] == '4B564D00'
+        fail_msg: "chrony: the selected source is not the host's clock ({{ chrony_tracking.stdout | trim }})"
+      when:
+        - chrony_host_clock | bool
+        - (chrony_server_ids | default([]) | length) + (chrony_pools | length) == 0
+    # tracking keeps naming the reference clock as synchronised after its device stops answering
+    # (only its reference time stands still); sources turns "#,*" into "#,?" within about 40 s
+    - name: Fail unless the host's clock is still being read, when it is the only source
+      when:
+        - chrony_host_clock | bool
+        - (chrony_server_ids | default([]) | length) + (chrony_pools | length) == 0
+      block:
+        - name: Read the sources' state
+          ansible.builtin.command:
+            argv: ["{{ chrony_cli }}", -c, sources]
+          register: chrony_sources
+          changed_when: false
+          check_mode: false
+        - name: Fail unless the host's clock is the source in use
+          ansible.builtin.assert:
+            that: chrony_sources.stdout_lines | select('match', '^#,[*],KVM,') | list | length == 1
+            fail_msg: >-
+              chrony: the host's clock is no longer read
+              (sources: {{ chrony_sources.stdout_lines | join('; ') or 'none' }})
   tags: [health]
