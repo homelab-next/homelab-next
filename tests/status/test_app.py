@@ -695,7 +695,7 @@ def test_hostile_text_stays_text_in_every_field_of_a_request(rig):
         assert row["approval_state"] is None
         for name, t in texts(doc):
             if name.endswith("_html"):
-                assert not re.search(r"<(script|img|svg|iframe|a [^>]*javascript)", t), t
+                assert not re.search(r"(?i)<(script|img|svg|iframe|a [^>]*javascript)", t), t
             else:
                 assert "&lt;" not in t.replace("&amp;", ""), (name, t)
     assert (row["action"], row["actor"], row["target"]) == (NASTY, NASTY, NASTY)

@@ -1075,6 +1075,7 @@ def ask_health(args: argparse.Namespace) -> int:
     """Print what the service says of itself, and how long its certificate lasts.  Asked the way a
     sender asks: by its name, over TLS verified with the CA.  No answer is exit 2, never "well"."""
     ctx = ssl.create_default_context(cafile=args.ca)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     with (
         socket.create_connection((args.address, args.port), timeout=args.timeout) as plain,
         ctx.wrap_socket(plain, server_hostname=args.hostname) as sock,
