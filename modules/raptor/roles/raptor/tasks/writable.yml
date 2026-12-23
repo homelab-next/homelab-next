@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upstream makes these under its own tree on every start, before it reads anything, and stops if it
+# cannot (they are gitignored or empty, so the checkout stays clean). The service user writes only
+# out/ (its logs); the other two only need to exist, and stay root's like the rest of the tree.
+- name: Make the directories upstream creates on every start
+  ansible.builtin.file:
+    path: "{{ raptor_src }}/{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ raptor_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: out, owner: "{{ raptor_user }}", mode: "0750"}
+    - {path: codeql_dbs, owner: root, mode: "0750"}
+    - {path: engine/schemas, owner: root, mode: "0750"}
+  loop_control:
+    label: "{{ item.path }}"

@@ -10,11 +10,12 @@
 #   outputs: results/<run id>/ (the report tree and summary.json), one line per run in results/index.jsonl, and export snapshots (files and listing.jsonl)
 #   exit:
 #     "0": done (a run that ended succeeded, a target that is on the allowlist, an export written)
-#     "1": the run ended failed or timed-out
+#     "1": the run ended failed or timed-out, or the probe could not start the framework
 #     "2": a refusal (a target not on the allowlist or not in a known form, an unusable config, a snapshot that fails its checks)
 #     "3": run by the wrong user
 """The operator-started wrapper for the RAPTOR self-assessment framework (modules/raptor README).
 
+    hnx-raptor probe                 start the framework far enough to see it can run (--version), as the service user
     hnx-raptor list                  the allowlist (empty: nothing is runnable)
     hnx-raptor check <target-spec>   exit 0 if the target is on the allowlist, 2 if not; runs nothing
     hnx-raptor run <target-spec>     run one assessment of an allowlisted target, as the service user
@@ -126,6 +127,7 @@ def child_env(cfg: dict, out_dir: str) -> dict[str, str]:
         "LANG": "C.UTF-8",
         "TZ": "UTC",
         "PYTHONNOUSERSITE": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",  # the code tree is not the service user's to write
         "RAPTOR_OUT_DIR": out_dir,
     }
 
@@ -138,13 +140,47 @@ def argv_for(cfg: dict, target: str, repo_dir: str | None) -> list[str]:
     return [*cmd, "scan", "--repo", repo_dir or rest]
 
 
+def wrong_user(cfg: dict, cmd: str) -> bool:
+    if pwd.getpwuid(os.geteuid()).pw_name == cfg["user"]:
+        return False
+    print(
+        f"hnx-raptor: run as {cfg['user']} (sudo -u {cfg['user']} hnx-raptor {cmd})",
+        file=sys.stderr,
+    )
+    return True
+
+
+def probe(cfg: dict) -> int:
+    """The launcher's own ``--version`` in a run's environment: it starts the framework's logger,
+    which creates its directories and fails where the service user cannot. No run, no target."""
+    if wrong_user(cfg, "probe"):
+        return 3
+    try:
+        p = subprocess.run(
+            [*cfg["launcher"], "--version"],
+            # upstream opens its log file on the first line it keeps, and keeps none on --version:
+            # at DEBUG it writes one at start, so a log directory a run cannot write is found here
+            env={**child_env(cfg, cfg["results"]), "RAPTOR_LOG_FILE_LEVEL": "DEBUG"},
+            cwd=cfg["workspace"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=120,
+        )
+    except (subprocess.SubprocessError, OSError) as e:
+        print(f"hnx-raptor: the framework did not start: {e}", file=sys.stderr)
+        return 1
+    if p.returncode != 0:
+        tail = "\n".join((p.stdout + p.stderr).splitlines()[-5:])
+        print(f"hnx-raptor: the framework did not start:\n{tail}", file=sys.stderr)
+        return 1
+    print(p.stdout.strip())
+    return 0
+
+
 def run(cfg: dict, spec: str) -> int:
     target = allowed(cfg, spec)
-    if pwd.getpwuid(os.geteuid()).pw_name != cfg["user"]:
-        print(
-            f"hnx-raptor: run as {cfg['user']} (sudo -u {cfg['user']} hnx-raptor run ...)",
-            file=sys.stderr,
-        )
+    if wrong_user(cfg, "run ..."):
         return 3
     run_id = (
         datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)
@@ -328,7 +364,15 @@ def restore(cfg: dict, snapshot: str) -> int:
 
 def main(argv: list[str]) -> int:
     try:
-        if len(argv) < 2 or argv[1] not in ("list", "check", "run", "runs", "export", "restore"):
+        if len(argv) < 2 or argv[1] not in (
+            "list",
+            "probe",
+            "check",
+            "run",
+            "runs",
+            "export",
+            "restore",
+        ):
             print(__doc__, file=sys.stderr)
             return 2
         cmd, args = argv[1], argv[2:]
@@ -337,6 +381,8 @@ def main(argv: list[str]) -> int:
             if cfg["_allow"]:
                 print("\n".join(cfg["_allow"]))
             return 0
+        if cmd == "probe":
+            return probe(cfg)
         if cmd == "runs":
             path = os.path.join(cfg["results"], "index.jsonl")
             if os.path.exists(path):

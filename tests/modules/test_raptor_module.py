@@ -105,7 +105,7 @@ def test_the_pin_is_a_tag_with_its_commit_and_the_source_is_the_upstream_reposit
     assert re.fullmatch(VARS["raptor_commit_pattern"], DEFAULTS["raptor_source_commit"])
     assert DEFAULTS["raptor_source_repository"] == "https://github.com/gadievron/raptor.git"
     source = (ROLE / "tasks" / "source.yml").read_text()
-    assert "HEAD" in source and "raptor_source_commit" in source and "depth: 1" in source
+    assert "HEAD" in source and "raptor_source_commit" in source and "else 1" in source
     assert re.fullmatch(VARS["raptor_pypi_version_pattern"], DEFAULTS["raptor_semgrep_version"])
     venv = (ROLE / "tasks" / "venv.yml").read_text()
     assert "requirements.txt" in venv and "semgrep==" in venv
@@ -319,6 +319,26 @@ def _flat(tasks):
         yield t
         for key in ("block", "always"):
             yield from _flat(t.get(key, []))
+
+
+def test_the_tree_stays_roots_except_the_log_directory_upstream_insists_on():
+    (task,) = _tasks("writable.yml")
+    made = {i["path"]: (i["owner"], i["mode"]) for i in task["loop"]}
+    assert made == {
+        "out": ("{{ raptor_user }}", "0750"),
+        "codeql_dbs": ("root", "0750"),
+        "engine/schemas": ("root", "0750"),
+    }
+    assert task["ansible.builtin.file"]["path"] == "{{ raptor_src }}/{{ item.path }}"
+    order = [t["ansible.builtin.include_tasks"] for t in _tasks("main.yml")]
+    assert order.index("writable.yml") == order.index("source.yml") + 1  # a clone needs no dest yet
+
+
+def test_the_health_hook_starts_the_framework_as_the_service_user():
+    (task,) = [t for t in _flat(_tasks("health.yml")) if "framework starts" in t.get("name", "")]
+    assert task["ansible.builtin.command"]["argv"] == [
+        "sudo", "-n", "-u", "{{ raptor_user }}", "{{ raptor_wrapper_path }}", "probe",
+    ]  # fmt: skip
 
 
 def test_every_tool_download_is_checked_against_a_pinned_sha256():
