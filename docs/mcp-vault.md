@@ -85,8 +85,17 @@ lanes:
   `severity`, `title` and `proposal` (both the proposal's name). `LABEL` is one of `VALIDATED`,
   `VALIDATED-WITH-CAVEATS`, `STALE`, `SCOPE-MISMATCH`, `DUPLICATE`, `SUPERSEDED`, `NOT-URGENT`,
   `CONTRADICTED` (the set the validator uses; any other label is refused).
+* **The verdict is bound to the text that was read.** The caller first reads the whole proposal with
+  `read_vault_file`: from the start, then page by page while the answer is `truncated`. The server
+  remembers the sha256 of that text and how far it was read, per agent, lane and proposal.
+  `write_verdict` is refused when the proposal was not read, was read in part, or is another text by
+  then (`judged another text`; the same when a later page, `md_section` or `md_find` met another
+  text). The answer says what to do: read it (again) from the start or on from the named offset,
+  then write the verdict. The memory is the server's own (the last 1000 reads): after a restart a
+  proposal is read again. A proposal over 8 MiB can be read, not judged. The lane's `readable` list
+  has to cover `proposed/`.
 * **Stamp (server-side).** The server adds `proposal_sha256` (sha256 of the proposal's bytes in
-  `proposed/` of the snapshot as it read them for this call) and `written_at` (UTC,
+  `proposed/` of the snapshot, the text that was read) and `written_at` (UTC,
   `YYYY-MM-DDTHH:MM:SSZ`), both double-quoted. A caller cannot set them; an argument of that name
   is ignored. A reader that wants "this verdict judged this text" compares the sha with its own
   sha of the proposal: an edit after the verdict shows as a mismatch.
