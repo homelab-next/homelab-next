@@ -835,6 +835,7 @@ The workflow decision table, `workflows/broker.manifest.json`:
 | `notify.post` | write | 1 | 0 | 0 | 1 | 2 | `auto` | `auto` | `auto` | a message to the operator: exempt class `notify`, so paging keeps working |
 | `dns.block-domains` | execute | 1 | 3 | 2 | 1 | 7 | `needs_approval` | `needs_approval` | `needs_approval` | the resolver serves the fleet |
 | `host.isolate` | privileged | 1 | 1 | 2 | 1 | 5 | `auto_notify` | `needs_approval` | `needs_approval` | never automatic: the override and the `privileged` floor |
+| `container.restart` | execute | 1 | 0 | 1 | 0 | 2 | `auto` | `needs_approval` | `needs_approval` | one container starts again and nothing else is touched; not `relaxable`, so `requires_approval` holds it |
 | `checks.run` | read | 0 | 0 | 2 | 0 | 2 | `auto` | `auto` | `auto` | the worst of its checks: a firewall file or a client table is read; nothing changes |
 | `checks.probe` | read | 1 | 1 | 0 | 0 | 2 | `auto` | `auto` | `needs_approval` | `port-probe` sends one connection attempt or ping from a guest; held while the emergency switch is on |
 | `gate.canary-run` | write | 0 | 0 | 0 | 0 | 0 | `auto` | `auto` | `auto` | a [test action](#the-test-actions): writes one small file |
@@ -1066,6 +1067,48 @@ handler never opens a case.
 
 The packs `new-critical-alert` and `phishing-report` call `case.open` with a title of their own for a
 SIEM event. This handler refuses such params; a site that binds those two supplies its own.
+
+### Restarting a container (`container.restart`)
+
+One container on one guest, and only where the guest agrees. The request names a `guest`, a
+`container` and, as its target, the service the container belongs to (`svc:NAME`, required: a
+policy's `target_floors` count on it). The broker's side (`workflows/handlers/container-restart.sh`)
+decides nothing. It looks the guest's address up in a file and sends three words over one SSH
+connection: `restart CONTAINER SERVICE`.
+
+**The guest decides.** The key opens one program there (a forced command, `restrict`, `from=` the
+broker), under an account of its own (`hnx-restart`) that holds no shell and is not in the Docker
+group. That program is the site's. What it must do:
+
+- take the two names only from a list that root alone can change, and refuse a service that is not the
+  one the list gives the container;
+- restart only a running container whose own health check says `unhealthy`; one that is healthy is
+  `not-needed`, one a person stopped is `refused`;
+- refuse the same container a second time within an hour;
+- wait a bounded time (under four minutes: the handler document allows 300 s) and say what health it saw;
+- answer one JSON line with `status` (`restarted`, `not-needed` or `refused`) and exit 0 for all three.
+
+The broker's audit record holds that the handler ran and its exit code, not the answer. Let the guest's
+program write what it decided to the guest's own journal as well.
+
+It restarts the **container**, never its systemd unit. A unit that starts a compose project acts on
+every container of the project, and a unit that runs compose in the foreground with
+`--abort-on-container-exit` stops the whole project when one container stops: a container of such a
+project does not belong on a list, nor does one whose network another container shares.
+
+**What the site adds** on the broker's host, all root's, readable by the handler's user:
+
+| File in `/etc/hnx-container-restart/` | Holds |
+|---|---|
+| `guests` | one line per guest: `NAME ADDRESS` |
+| `known_hosts` | the guests' host keys; an unknown or changed one ends the request |
+| `key` | the private half of the one key |
+
+The action has `requires_approval: true` and is not `relaxable`: a person says yes to each run, also when
+the risk gate enforces, although its score is only 2. Letting it run without that yes takes a change of its
+own that adds `relaxable: true` here and in the site's manifest. Exit 1 means nothing is known (the
+connection broke, say): look at the container before asking again. The pack
+`unhealthy-container-restart` is a reference: it names an invented guest, and a site writes its own.
 
 ## Running the service
 

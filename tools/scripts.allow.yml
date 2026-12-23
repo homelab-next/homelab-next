@@ -100,6 +100,10 @@ uncalled:
     workflows/broker.manifest.json (pinned by workflows/handlers/case-open.handler.json) when a
     StackStorm rule in live mode opens a case for a metrics alert or follows the cases up (D05, D06);
     a manifest is data, not a caller the scanner reads
+  workflow-broker-container-restart: >-
+    the workflow broker's handler for container.restart: the broker runs it through
+    workflows/broker.manifest.json (pinned by workflows/handlers/container-restart.handler.json) after
+    a person's yes; a manifest is data, not a caller the scanner reads
   workflow-broker-checks-run: >-
     the workflow broker's handler for checks.run and checks.probe: the broker runs it through
     workflows/broker.manifest.json (pinned by workflows/handlers/checks-run.handler.json and

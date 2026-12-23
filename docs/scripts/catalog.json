@@ -4652,6 +4652,24 @@
     },
     {
       "exit": {
+        "0": "the guest's program answered; its status says what happened, a refusal included",
+        "1": "nothing is known (a param, the target or the guest is not usable, the guest was not reached, or it gave no answer); look at the container before asking again"
+      },
+      "id": "workflow-broker-container-restart",
+      "inputs": "the validated params as JSON on stdin (guest, container); HNX_BROKER_TARGET (svc:NAME, the service the container belongs to); the site's directory with guests, key and known_hosts",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "the guest program's answer, one JSON line, on stdout (status restarted, not-needed or refused; reason; the health it saw)",
+      "owner": "broker",
+      "path": "workflows/handlers/container-restart.sh",
+      "purpose": "Broker handler for container.restart; asks one guest's own restart program, over one SSH connection, to restart one container of that guest's list.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "the host was read; verdicts is empty when no container loops",
         "1": "docker could not be read, or the collector is not installed"
       },
