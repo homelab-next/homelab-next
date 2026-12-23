@@ -36,7 +36,7 @@ pins:
   - {pack: cti-schedule-fresh, digest: "sha256:e11537fe8d368ee4ee13a494f711535561325572b36144d49658244076d9cca6"}
   - {pack: cti-schedule-publish, digest: "sha256:35f7627290eab873bb5006e595086598e83feaf234d85940e9ffbea6e1e19fb0"}
   - {pack: cti-schedule-extract, digest: "sha256:5b74e7523b0d0eed2a20b988336f0781d9a6f397bd4c2a86dc90042a0942bbae"}
-  - {pack: cti-schedule-cve, digest: "sha256:35b82ea4225fd43902749c72cb25b5c19ff520fd441e470d2630c854b8b86b68"}
+  - {pack: cti-schedule-cve, digest: "sha256:6869e7c555e9d48dc9c1812864fe99e54208039d9682df5166956801f8046017"}
   - {pack: cti-schedule-enrich-honeypot, digest: "sha256:fd26c3944890ab32065d0269b60991f962bc0c86ca0db3e5b709821390064556"}
   - {pack: cti-schedule-graph-sync, digest: "sha256:447db571cf1fe56535e6a70e5c8bdf07cd8ccbe453b8ac6e6704e446b3516357"}
   - {pack: cti-schedule-graph-report, digest: "sha256:598f0f5173fe50cb174510bfa334dd7acabee72d78d9a5b87dba53f8de475761"}

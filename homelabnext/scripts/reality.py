@@ -65,6 +65,8 @@ DEFAULT_REGISTERS = ("examples/registers/invariants.yml",)
 DEFAULT_FLEET_SPECS = ("**/fleet_units.yml", "**/fleet_units/*.yml")
 TIMER_KINDS = ("fleet-unit", "timer")  # plus ci jobs of a scheduled workflow
 _INTERPRETERS = {"env", "python", "python3", "bash", "sh", "exec"}
+# a role's template names the program through its variable; ``<role>_hnx_bin`` is the path to ``hnx``
+_HNX_BIN_VAR = re.compile(r"\{\{\s*\w+_hnx_bin\s*\}\}")
 _PATHLIKE = r"(?:\./)?[A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:py|sh|bash)"
 # a path anywhere in a command line (for callers of known scripts)
 _MENTION = re.compile(r"(?:^|(?<=[\s;&|(=\"'/]))(?P<p>" + _PATHLIKE + r")(?![\w.-])", re.M)
@@ -176,6 +178,7 @@ class _Index:
 
     def resolve_exec(self, cmdline: str) -> tuple[str, str]:
         """('hnx'|'script'|'unknown', detail) for an ExecStart/exec line."""
+        cmdline = _HNX_BIN_VAR.sub("hnx", cmdline)
         try:
             argv = shlex.split(cmdline.lstrip("-@+!:"))
         except ValueError:

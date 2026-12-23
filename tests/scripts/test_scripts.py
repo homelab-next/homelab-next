@@ -439,6 +439,21 @@ def test_m04_check_on_a_role_timer_or_a_scheduled_workflow(tmp_path):
     ]
 
 
+@pytest.mark.parametrize(
+    "program,found", [("{{ sweeper_hnx_bin }}", []), ("{{ sweeper_bin }}", ["timer:sweeper/demo"])]
+)
+def test_m02_a_role_timer_may_name_hnx_through_its_variable(tmp_path, program, found):
+    root = good_tree(tmp_path)
+    tree(
+        root,
+        {
+            "ansible/roles/sweeper/templates/demo.timer.j2": "[Timer]\nOnCalendar=daily UTC\n",
+            "ansible/roles/sweeper/templates/demo.service.j2": f"[Service]\nExecStart={program} demo run\n",
+        },
+    )
+    assert [p.split(":", 2)[0] + ":" + p.split(":", 2)[1] for p in verdicts(root)[1]] == found
+
+
 def test_m04_check_that_no_criterion_runs_and_its_allowlist(tmp_path):
     root = good_tree(tmp_path)
     (root / "examples/registers/invariants.yml").write_text("criteria: []\n")

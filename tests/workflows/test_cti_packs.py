@@ -279,7 +279,7 @@ EXPECTED_RULES = [
     ("C01", "0 * * * *", "cti-fresh"),
     ("C02", "20 * * * *", "cti-publish"),
     ("C03", "10 */4 * * *", "cti-extract"),
-    ("C04", "0 14 * * *", "cti-cve"),
+    ("C04", "30 9 * * *", "cti-cve"),
     ("C05", "30 21 * * *", "cti-enrich-honeypot"),
     ("C06", "0 13 * * *", "cti-graph-sync"),
     ("C07", "30 13 * * 0", "cti-graph-report"),
