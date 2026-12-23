@@ -139,6 +139,20 @@ argument_specs:
         type: int
         description: The entities that may see a value before it is called noisy (1 to 500).
         default: 50
+      retro_hunt_first_days:
+        type: int
+        description: The days the first run reads the platform back (0 to 30); 0 only sets the mark to now.
+        default: 0
+      retro_hunt_overlap_hours:
+        type: int
+        description: >-
+          The hours before its mark at which each walk starts (1 to 168), for attributes that arrive with an older
+          time; what arrives later than that is not read.
+        default: 12
+      retro_hunt_search_timeout_s:
+        type: int
+        description: The seconds one search of the platform may take (1 to 600); after a timeout the run starts no other.
+        default: 60
       retro_hunt_ignore_domains:
         type: list
         description: Names that are never searched.

@@ -60,6 +60,7 @@ _JOB_ONLY = frozenset(
     {
         "statement_deadline_s", "batch_size", "max_statements_per_run", "max_runtime_s",
         "max_indicators_per_day", "max_pages_per_run", "max_entities",
+        "first_days", "overlap_hours", "search_timeout_s",
     }
 )  # fmt: skip
 JOB_RETRO_KEYS = SWEEP_RETRO_KEYS | _JOB_ONLY
@@ -77,6 +78,9 @@ DEFAULTS: dict[str, int] = {
     "max_indicators_per_day": 20_000,
     "max_pages_per_run": 50,
     "max_entities": 50,
+    "first_days": 0,
+    "overlap_hours": 12,
+    "search_timeout_s": 60,
 }
 #: the most each bound may be set to; a setting above it is refused
 CEILINGS: dict[str, int] = {
@@ -90,7 +94,12 @@ CEILINGS: dict[str, int] = {
     "max_indicators_per_day": 200_000,
     "max_pages_per_run": 500,
     "max_entities": 500,
+    "first_days": 30,
+    "overlap_hours": 168,
+    "search_timeout_s": 600,
 }
+#: the least each bound may be set to, where that is not 1
+_LEAST = {"first_days": 0}
 
 
 @dataclass(frozen=True)
@@ -116,6 +125,11 @@ class RunSettings:
     max_indicators_per_day: int
     max_pages_per_run: int
     max_entities: int
+    #: how far back the first run reads the platform (0: it only sets the mark)
+    first_days: int
+    #: how far before its mark each walk starts, for attributes that arrive with an older time
+    overlap_hours: int
+    search_timeout_s: int
     ignore: Ignore = field(default_factory=Ignore)
     #: a textfile for the host exporter (the run's hits and its last good run); empty: none
     metrics_file: str = ""
@@ -151,8 +165,9 @@ def read_sections(path: str, *, allowed_top: frozenset[str] = TOP_KEYS):
 
 def _bound(retro: Mapping[str, Any], key: str) -> int:
     v = retro.get(key, DEFAULTS[key])
-    if type(v) is not int or v < 1:
-        raise RetroError(f"settings: retro.{key} is a whole number, at least 1")
+    least = _LEAST.get(key, 1)
+    if type(v) is not int or v < least:
+        raise RetroError(f"settings: retro.{key} is a whole number, at least {least}")
     if v > CEILINGS[key]:
         raise RetroError(f"settings: retro.{key} is {v}; the most it may be is {CEILINGS[key]}")
     return v

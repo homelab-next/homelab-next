@@ -14,8 +14,10 @@
       - retro_hunt_intel_types | length > 0
       - retro_hunt_intel_types | unique | list | length == retro_hunt_intel_types | length
       - retro_hunt_intel_types | difference(retro_hunt_known_types) | length == 0
-      # every bound is a whole number from 1 up to its ceiling in the command (nothing is clamped)
-      - retro_hunt_bounds | dict2items | selectattr('value', 'lt', 1) | list | length == 0
+      # every bound is a whole number from 1 (first_days: 0) up to its ceiling in the command (nothing is clamped)
+      - retro_hunt_bounds | dict2items | rejectattr('key', 'equalto', 'first_days') | selectattr('value', 'lt', 1) | list | length == 0
+      - retro_hunt_first_days | int >= 0
+      - retro_hunt_first_days | string is match('^[0-9]+\Z')  # a word would read as 0
       - retro_hunt_lookback_days | int <= retro_hunt_ceilings.lookback_days
       - retro_hunt_span_days | int <= retro_hunt_ceilings.span_days
       - retro_hunt_statement_deadline_s | int <= retro_hunt_ceilings.statement_deadline_s
@@ -26,6 +28,9 @@
       - retro_hunt_max_indicators_per_day | int <= retro_hunt_ceilings.max_indicators_per_day
       - retro_hunt_max_pages_per_run | int <= retro_hunt_ceilings.max_pages_per_run
       - retro_hunt_max_entities | int <= retro_hunt_ceilings.max_entities
+      - retro_hunt_first_days | int <= retro_hunt_ceilings.first_days
+      - retro_hunt_overlap_hours | int <= retro_hunt_ceilings.overlap_hours
+      - retro_hunt_search_timeout_s | int <= retro_hunt_ceilings.search_timeout_s
       - retro_hunt_ignore_domains is sequence and retro_hunt_ignore_domains is not string
       - retro_hunt_ignore_domains | map('string') | reject('match', retro_hunt_ignore_pattern) | list | length == 0
       - retro_hunt_ignore_networks is sequence and retro_hunt_ignore_networks is not string

@@ -128,7 +128,7 @@ def test_the_intel_reader_only_reads_attributes():
     public = {
         f.name for f in cls.body if isinstance(f, ast.FunctionDef) and not f.name.startswith("_")
     }
-    assert public == {"highest_id", "page"}
+    assert public == {"page"}
     assert not re.search(r"sighting|report|edit|add_|delete", " ".join(public), re.I)
 
 

@@ -2,7 +2,7 @@
 """One run from start to finish, and the state it keeps.
 
 Steps: lock, load the state, make sure the tables exist, run the negative control (a failure stops
-the run before the platform is read), read new indicators above each type's watermark, sweep the
+the run before the platform is read), read what changed on the platform since each type's mark, sweep the
 queued batches oldest first inside the bounds, write the summary.  Work over a bound is never
 dropped and never reported as "nothing found": it stays queued and the summary's ``waiting`` block
 counts it.  This module sends no message and opens no case: the run's result is its exit code, its
@@ -21,7 +21,7 @@ from typing import Any
 from homelabnext.state.store import StateLockBusy, StateStore, atomic_write_text, file_lock
 
 from .batch import BatchRef, Meter, OutOfStatements, OutOfTime, sweep_batch, worst_case
-from .intake import Intel, intake
+from .intake import IntakeResult, Intel, intake
 from .model import IndicatorRow, RetroError
 from .selftest import SelfTestResult, self_test
 from .settings import RunSettings
@@ -35,12 +35,12 @@ LAST_RUN = "last-run.json"
 LOCK_FILE = "run.lock"
 _KEY = "retro"
 _RECENT_DAYS = 7
-#: how far back the intake looks for an attribute it has stored already
+#: how far back the intake looks for a value it has stored already
 _STORED_DAYS = 366
 
 
 class State:
-    """The job's memory: a watermark per type, the queue of waiting batches, the day's count."""
+    """The job's memory: a mark (a time) per type, the queue of waiting batches, the day's count."""
 
     def __init__(self, state_dir: str | Path, *, read_only: bool = False):
         self.dir = Path(state_dir)
@@ -80,15 +80,7 @@ class RunSummary:
         return {
             "run_id": self.run_id,
             "self_test": self.self_test,
-            "intake": self.intake
-            or {
-                "read": 0,
-                "search": 0,
-                "never_searched": 0,
-                "by_reason": {},
-                "started_at_id": {},
-                "types_unfinished": [],
-            },
+            "intake": self.intake or IntakeResult().as_dict(),
             "sweep": self.sweep
             or {
                 "batches_done": 0,
@@ -162,9 +154,9 @@ class _IntakeLake:
     def discard(self, batch_id: str, day: tuple[datetime, datetime]) -> None:
         self._store.delete_indicator_batch(batch_id, lo=day[0], hi=day[1])
 
-    def stored(self, type_: str, above: int) -> list[tuple[int, str, str]]:
+    def known(self, ids: Sequence[str]) -> set[tuple[str, str]]:
         lo = self._hi - timedelta(days=_STORED_DAYS)
-        return self._store.stored_indicators(type_, above, lo=lo, hi=self._hi)
+        return self._store.known_indicators(ids, lo=lo, hi=self._hi)
 
 
 def run_once(
@@ -227,6 +219,8 @@ def _locked(settings, engine, intel, clock, state, started, run_id) -> RunSummar
         ignore=settings.ignore,
         batch_size=settings.batch_size,
         pages_left=settings.max_pages_per_run,
+        first_s=settings.first_days * 86400,
+        overlap_s=settings.overlap_hours * 3600,
         now=started,
         run_id=run_id,
         doc=doc,
@@ -235,7 +229,7 @@ def _locked(settings, engine, intel, clock, state, started, run_id) -> RunSummar
     )
     summary.intake = got.as_dict()
     if got.types_unfinished:
-        why.append("page cap")
+        why.append("platform not read" if got.failed else "page cap")
     spans = plan_spans(started, settings.lookback_days, settings.span_days)
     meter = Meter(
         engine.query, statements=settings.max_statements_per_run, until=deadline, clock=clock
@@ -324,7 +318,11 @@ def _locked(settings, engine, intel, clock, state, started, run_id) -> RunSummar
         summary.tables_short = probe.short(spans[0][0])
     if left or got.types_unfinished:
         summary.status = "waiting"
+    if got.failed:
+        summary.status = "platform not read"
     _write_last_run(Path(settings.state_dir), summary)
+    if got.failed:  # said last: what was stored before is searched all the same
+        raise got.failed
     if settings.metrics_file:
         doc["last_success"] = int(clock().timestamp())
         state.save()

@@ -1,6 +1,6 @@
 ---
 summary: "The retro job: sightings, tables, bounds, self-test, commands, the derived feeds (inbound pairs, rare domains) and the retro-hunt module."
-summary_of: outline:sha256:c29a303302805e7f
+summary_of: outline:sha256:c6912b0ca97b0e26
 ---
 # The retro job
 
@@ -48,7 +48,7 @@ adds optional columns only. The DDL is pinned by golden files in `tests/retro/go
 `batch_id`, `run_id`, `tlp`, `source`.
 
 - `intel_at` is when the job first read the indicator. The platform's own attribute time is not
-  used: some feeds re-touch it daily, so it cannot say when a value became known.
+  used for it: some feeds re-touch it daily, so it cannot say when a value became known.
 - `lag_s` is `intel_at - first_event` in seconds; negative when the event came after.
 - `table_oldest` later than `window_from` means the table did not hold the whole window.
 - `noisy` is true when more entities than `max_entities` saw the value. Then `entity` is `*`,
@@ -106,6 +106,9 @@ refused, never clamped. The defaults are starting notes, not gates.
 | `max_indicators_per_day` | 20000 | 200000 |
 | `max_pages_per_run` | 50 | 500 |
 | `max_entities` | 50 | 500 |
+| `first_days` (the first run reads this far back) | 0 | 30 |
+| `overlap_hours` (each walk starts this long before its mark) | 12 | 168 |
+| `search_timeout_s` (one search of the platform) | 60 | 600 |
 
 The platform page size is fixed at 1000. At load, one batch must fit in one run and in one day;
 otherwise the settings are refused with the two numbers.
@@ -114,21 +117,10 @@ otherwise the settings are refused with the two numbers.
 
 1. Load the state, make sure the tables exist.
 2. **Self-test** (below). A failure stops the run: exit 3, the platform is not read, nothing moves.
-3. **Intake**, per platform type (`domain`, `hostname`, `ip-src`, `ip-dst`, `sha256`, `url`). A first
-   install keeps the highest id as the watermark and takes nothing. Later runs take ids above the
-   watermark, newest first (asked with the search's `order` parameter; a reply in another order, or
-   one without an attribute list, fails the run). The watermark moves only when the walk reached the
-   old one.
-   The platform pages by position and attributes are added and deleted while a walk runs or waits, so
-   a walk resumes by the lowest id it covered, not by a page number: each further page starts a
-   little above that place and counts only when its first id is at or above that id (otherwise the
-   walk steps back). An id already in `retro.indicator` is not stored again. An attribute edited
-   after it was stored keeps the value first read. A walk saved by an earlier release (a page
-   number) starts again at the top and skips what is stored.
-   Under a small `max_pages_per_run` the type that has waited longest for a page goes first, and a
-   type that got none is listed in `types_unfinished`.
-   Watermarks stored before the search was ordered are replaced once by the current highest ids, with
-   a log line; what lies between is left to a person's sweep.
+3. **Intake**, per platform type (`domain`, `hostname`, `ip-src`, `ip-dst`, `sha256`, `url`): what was
+   created or changed since the type's mark, see [below](#how-the-platform-is-read). Under a small
+   `max_pages_per_run` the type that has waited longest for a page goes first, and a type that was
+   not read to the end is listed in `types_unfinished`.
 4. **Sweep**, oldest batch first: per event table and span one joined summary statement, then the
    per-entity detail for values on few entities. Work over a bound waits and is counted.
 5. Write the summary: standard output and `state_dir/last-run.json`.
@@ -138,11 +130,45 @@ between them redoes the work: the intake names its batches in the state before w
 removes those rows before reading the page again, and the sweep's write deletes that batch's old
 rows first.
 
+## How the platform is read
+
+The job keeps one **mark** per type: a time up to which every attribute has been read. It asks for
+everything the platform changed from the mark (less an overlap) to the moment the run began, oldest
+first, in slices of two days and pages of 1000, and moves the mark when that walk is at its end. Every
+search has a time bound and is ordered by time, then id; a platform with tens of millions of
+attributes answers it from its index in well under a second, while a search ordered by id alone sorts
+everything it holds and may not end. A reply outside the bound or in another order fails the run.
+
+| Case | What happens |
+|---|---|
+| The first run | The mark is set to now and no history is read. `first_days` reads that many days back. One search a type is sent, so a wrong key fails here. The mark is kept once the platform has answered: a first run that never reached it leaves none. |
+| Many rows with the same time at a page border | The next page starts at that same second again. A second with more rows than a page is paged by position, each page starting a little above the place reached. |
+| A row arrives with an older time (a feed or another server that keeps the source's time, a long import, an event opened to the account later) | It is read when it is at most `overlap_hours` behind the mark. **Later than that it is not read**: raise the overlap for such a feed, or sweep its values with `hnx retro sweep`. |
+| A row with a time in the future | It is read when that time has come; it does not move the mark. |
+| The same row or value comes again | Known by kind and normalised value for 366 days: not stored and not searched again, whichever attribute, event or sibling type carries it. A value stored as never searched that may be searched now (it left the ignore list) is new when it comes again. |
+| An old attribute was changed | A new value is searched like a new one. So is one the job never stored, because it is older than the first run. With the value already stored (a new comment, a feed's daily touch) it is known. |
+| A bulk import larger than the page cap | The run stops at `max_pages_per_run`; the next one goes on at that place, not at the overlap. `left` names the type, the time it is read to and the hours still to read (the platform cannot count them without reading them). |
+| A search gets no answer in `search_timeout_s` | The run starts no other search: the first one may still run in the platform's database, where it has to be ended. What was stored before is swept, then the run fails with exit 100. The next run starts with another type. For a week the type is asked for in quarter slices (a quarter again after each further timeout, never under an hour), then in whole ones. |
+| The platform takes values on its allow list out of a page | Its own count says whether more follows, and the walk goes on. |
+| The account's role allows fewer rows a search than a page | The run fails with exit 100 and says how many rows the role allows: lift the role's result limit. The mark does not pass the rows that were held back. |
+| The clock is wrong | A run whose clock is more than five minutes ahead of the platform's, or behind a time already read to, is refused (exit 2) before a mark moves. |
+| The state holds the id marks of an earlier version | They are ignored with a log line, and each type starts as on a first run. The waiting queue stays. |
+
+The platform's clock comes from its reply; behind a proxy that leaves the `Date` header out, a clock that
+is ahead cannot be seen. When it was an *earlier* run's clock that was ahead, the marks lie in the
+future and every run is refused. Then stop the timer, take the types' entries out of `types` in
+`state.json`, set `first_days` to reach back before that run, and run the job once: values that are
+stored already are known.
+
 ## Reading the summary
+
+`intake.read` is what the platform gave, and is the sum of `known`, `search` and `never_searched`; with an
+overlap, some `known` on every run is normal.
 
 `waiting` is never left out and never folded into "nothing found": a run that found nothing and left
 work waiting says so (`status: waiting`; `why` is `daily cap`, `statement budget`, `time budget` or
-`page cap`). `tables_short` names event tables that held less than the window: a zero there is not
+`page cap`). A run that could not read the platform to the end sweeps what it has, writes its summary
+(`status` and `why` are `platform not read`) and then fails. `tables_short` names event tables that held less than the window: a zero there is not
 clean days. There is no `retro.sweep` table yet, so the state file and `hnx retro status` are the
 only record that a batch was swept and found nothing.
 
@@ -178,7 +204,7 @@ or unknown setting stops the deploy and the old file stays. The unit runs exactl
 `hnx retro run --config <file>`, so the self-test cannot be skipped, and reports each run to the
 shared last-run record. Exit 2, 3 and 100 fail the unit on purpose; nothing is paged.
 
-The state (`state.json`) holds the watermarks and the waiting queue. The module exports and restores
+The state (`state.json`) holds the marks and the waiting queue. The module exports and restores
 it with a sha256, and never restores over a state that holds a queue.
 
 The lake grants are the site's, not this repository's: the login `retro-hunt` may `SELECT` on the

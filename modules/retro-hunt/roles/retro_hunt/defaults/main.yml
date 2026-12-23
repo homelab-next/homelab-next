@@ -23,6 +23,11 @@ retro_hunt_max_runtime_s: 3000
 retro_hunt_max_indicators_per_day: 20000
 retro_hunt_max_pages_per_run: 50
 retro_hunt_max_entities: 50
+# how the platform is read (docs/retro.md, "How the platform is read"): the days the first run reads back (0: it only sets
+# the mark), how far before the mark each walk starts, and the seconds one search may take
+retro_hunt_first_days: 0
+retro_hunt_overlap_hours: 12
+retro_hunt_search_timeout_s: 60
 retro_hunt_ignore_domains: []
 retro_hunt_ignore_networks: []
 # the host exporter's textfile directory: the job writes its hits and its last good run there (empty: no metrics).

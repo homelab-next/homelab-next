@@ -10,7 +10,7 @@ manifest_version: "1.0"
 id: retro-hunt
 kind: feature
 title: Retro hunt
-description: Reads the threat-intel platform's new indicators once a day, stores them in its own lake namespace and searches the lake's event history for them inside fixed bounds; a hit is found later, not caught at the time; a run first proves on a test table that a planted indicator is found, and a run that cannot prove it stops before the platform is read; work over a bound waits and is counted.
+description: Reads what is new or changed among the threat-intel platform's indicators once a day, stores them in its own lake namespace and searches the lake's event history for them inside fixed bounds; a hit is found later, not caught at the time; a run first proves on a test table that a planted indicator is found, and a run that cannot prove it stops before the platform is read; work over a bound waits and is counted.
 owner: platform-team
 author: agent:claude
 status: draft
@@ -50,7 +50,7 @@ contributes:
 data:
   - id: state
     kind: state
-    description: "The job's state (state.json): per type the highest platform id read, the queue of waiting batches and the day's count. Losing it loses the queue, and the job refuses to start blind (exit 2); the lake still holds what was stored and found."
+    description: "The job's state (state.json): per type the time up to which the platform is read, the queue of waiting batches and the day's count. Losing it loses the queue, and the job refuses to start blind (exit 2); the lake still holds what was stored and found."
     export: {formats: [object-tree], via: role:retro_hunt}
     import: {formats: [object-tree], via: role:retro_hunt}
     retention: {keep: forever}

@@ -441,18 +441,21 @@ class Store:
             )
         self._insert("indicator", [r.as_row() for r in rows])
 
-    def stored_indicators(
-        self, type_: str, above: int, *, lo: datetime, hi: datetime
-    ) -> list[tuple[int, str, str]]:
-        """``(attribute_id, kind, value)`` of the rows of one platform type with an id above
-        ``above``, seen from ``lo`` to ``hi``."""
+    def known_indicators(
+        self, ids: Sequence[str], *, lo: datetime, hi: datetime
+    ) -> set[tuple[str, str]]:
+        """``(indicator_id, status)`` of the rows of ``ids`` (one page of them) seen from ``lo`` to
+        ``hi``."""
+        if not ids:
+            return set()
+        params: dict[str, Any] = {f"i{n}": i for n, i in enumerate(ids)}
         rows = self._run(
-            f'SELECT "attribute_id", "kind", "value" FROM {self.table("indicator")} '
-            'WHERE "intel_type" = :type AND "attribute_id" > :above '
+            f'SELECT DISTINCT "indicator_id", "status" FROM {self.table("indicator")} '
+            f'WHERE "indicator_id" IN ({", ".join(f":{k}" for k in params)}) '
             'AND "seen_at" >= :lo AND "seen_at" < :hi',
-            {"type": type_, "above": above, "lo": lo, "hi": hi},
+            {**params, "lo": lo, "hi": hi},
         )
-        return [(int(r["attribute_id"]), r["kind"], r["value"]) for r in rows]
+        return {(r["indicator_id"], r["status"]) for r in rows}
 
     def write_sightings(
         self, batch: str, rows: Sequence[SightingRow], *, since: datetime, until: datetime

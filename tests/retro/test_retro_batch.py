@@ -282,7 +282,8 @@ def test_a_setting_above_its_ceiling_is_refused(tmp_path, key):
     bad = write_settings(tmp_path, retro={key: CEILINGS[key] + 1})
     with pytest.raises(RetroError, match=f"retro.{key} is {CEILINGS[key] + 1}.*{CEILINGS[key]}"):
         load_settings(bad)
-    for v in (0, -1, "5", 1.5, True):
+    least = 0 if key == "first_days" else 1  # no days back is the default of a first run
+    for v in (least - 1, -1, "5", 1.5, True):
         with pytest.raises(RetroError):
             load_settings(write_settings(tmp_path, retro={key: v}))
 

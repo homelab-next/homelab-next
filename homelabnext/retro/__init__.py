@@ -6,7 +6,7 @@ not be searched (with the reason), plan whole-day spans, build read-only stateme
 what the lake held.  It stores nothing and tells no one.  A hit is a thing to look at, never a
 finding: every sighting is labelled ``found_how = "retro"`` and ``caught_at_the_time = False``.
 
-Slice R2 adds the job (``hnx retro run``): intake above a per-type watermark, batch sweeps joined
+Slice R2 adds the job (``hnx retro run``): intake since a per-type mark (a time), batch sweeps joined
 against the lake's history inside fixed bounds, and a negative control before every run.  It writes
 only its own ``retro`` namespace (``tables.py``) and sends nothing (``docs/retro.md``).
 """

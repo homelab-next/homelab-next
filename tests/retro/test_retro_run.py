@@ -52,7 +52,9 @@ def test_a_three_run_scenario_on_the_fake_lake(tmp_path):
     eng, intel = FakeEngine(), FakeIntel()
     intel.add("domain", 5, "old.example.com")
     r1 = go(s, eng, intel)  # first install: takes nothing
-    assert r1.intake["started_at_id"]["domain"] == 5 and r1.sweep["indicators_swept"] == 0
+    assert (
+        r1.intake["started_at"]["domain"] == NOW.isoformat() and r1.sweep["indicators_swept"] == 0
+    )
     eng.dns(NOW - timedelta(days=3), "bad.example.com", src=addr(192, 0, 2, 50))
     intel.add("domain", 6, "bad.example.com")
     r2 = go(s, eng, intel)  # stores and sweeps
@@ -61,7 +63,9 @@ def test_a_three_run_scenario_on_the_fake_lake(tmp_path):
     assert r["lag_s"] == 3 * 86400 and r["window_from"] < r["first_event"]
     r3 = go(s, eng, intel)  # nothing new
     assert (
-        r3.intake["read"] == 0 and r3.sweep["batches_done"] == 0 and len(eng.rows("sighting")) == 1
+        r3.intake["search"] == 0
+        and r3.sweep["batches_done"] == 0
+        and len(eng.rows("sighting")) == 1
     )
 
 
@@ -124,11 +128,11 @@ def test_nothing_is_dropped_over_three_runs(tmp_path):
 
 def test_a_second_start_while_one_runs_does_nothing(tmp_path):
     s, eng, intel = build(tmp_path, [("domain", "bad.example.com")])
-    before = len(eng.statements)
+    before, searches = len(eng.statements), intel.searches
     with file_lock(os.path.join(s.state_dir, "run.lock")):
         out = go(s, eng, intel)
     assert out.status == "already running" and out.exit_code == 0
-    assert len(eng.statements) == before and not [c for c in intel.calls if c[0] == "page"][1:]
+    assert len(eng.statements) == before and intel.searches == searches
 
 
 def test_a_crash_after_the_lake_write_and_before_the_state_save_leaves_no_duplicate(
@@ -168,7 +172,8 @@ def test_the_summary_has_every_key_on_an_empty_run(tmp_path):
         "status",
     }  # fmt: skip
     assert set(d["intake"]) == {
-        "read", "search", "never_searched", "by_reason", "started_at_id", "types_unfinished",
+        "read", "known", "search", "never_searched", "by_reason", "started_at", "types_unfinished",
+        "left",
     }  # fmt: skip
     assert set(d["sweep"]) == {
         "batches_done", "indicators_swept", "statements", "sightings", "noisy", "redone",
@@ -203,7 +208,7 @@ def test_exit_codes(tmp_path, capsys):
     assert _main(cfg, ["run"], broken, FakeIntel()) == 3
 
     class Down(FakeIntel):
-        def highest_id(self, t):
+        def page(self, *a, **k):
             raise IntelError("the platform could not be reached")
 
     fresh = write_settings(
@@ -279,7 +284,7 @@ def test_the_key_never_appears_in_output_or_errors(tmp_path, capsys, monkeypatch
         opener=lambda *a, **k: (_ for _ in ()).throw(urllib.error.URLError(key)),
     )
     with pytest.raises(IntelError) as e:
-        reader.highest_id("domain")
+        reader.page("domain", since=1, until=2)
     assert key not in str(e.value)
     assert issubclass(IntelError, LakeError)
 
