@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import re
 import subprocess
 from email.utils import formatdate
 from urllib.parse import quote
 
+import app_driver
 import pytest
 from status_helpers import T0
 from test_app import BOTH, BUSY, NASTY, Rig, d, proposal_row
@@ -66,8 +66,9 @@ def told(r, *paths, headers=BOTH):
     return out
 
 
-def drive(answers, *steps, url="/app", ok=True, **more):
-    given = {
+def scenario(answers, *steps, url="/app", **more):
+    """What the driver is given: the built shell and script, the hub's answers and the steps."""
+    return {
         "shell": appshell.cached("app.html").decode(),
         "script": appshell.cached("app.js").decode(),
         "url": ORIGIN + url,
@@ -76,13 +77,10 @@ def drive(answers, *steps, url="/app", ok=True, **more):
         "steps": [s if isinstance(s, (list, tuple)) else [s] for s in steps],
         **more,
     }
-    run = subprocess.run(
-        ["node", str(appshell.STATIC.parents[3] / "tests/status/fixtures/app_drive.js")],
-        env={**os.environ, "NODE_PATH": _jsdom_dir() or ""},
-        input=json.dumps(given), capture_output=True, text=True, timeout=60,
-    )  # fmt: skip
-    assert run.returncode == 0, run.stderr
-    got = json.loads(run.stdout)
+
+
+def drive(answers, *steps, url="/app", ok=True, **more):
+    got = json.loads(app_driver.SHARED.ask(scenario(answers, *steps, url=url, **more)))
     if ok:
         assert got["errors"] == []
     return got["seen"]
@@ -286,7 +284,6 @@ def test_a_request_shows_its_whole_text_its_buttons_and_the_full_page(lab):
     assert "Rotate the keys on sensor-1.example.com after CVE-2026-0001." in seen["view"]
     assert "Checked CVE-2026-0001 and CVE-2026-9999." in seen["view"]
     assert r["grounding"]["said"] in seen["view"] and r["digest"] in seen["view"]
-    assert seen["tables"] == ["frame"]  # its first lines, as a table in a frame that scrolls
     # the buttons of a decision, and no tab that could be hit instead; the website is a small link
     assert seen["buttons"] == ["Deny", "Edit", "Hold to approve"] and seen["tabs"] is None
     assert [f"/approvals?request={RID}", "Full page"] in seen["links"]
@@ -294,36 +291,9 @@ def test_a_request_shows_its_whole_text_its_buttons_and_the_full_page(lab):
 
 
 @in_jsdom
-def test_the_first_lines_of_a_text_leave_out_what_the_head_says_and_nothing_else(lab):
-    answers = told(lab)
-    r = answers[REQUEST]["doc"]["request"]
-    assert (r["agent"], r["title"]) == ("j7-lead", "Rotate keys")
-
-    def lines(*rows, body="", **head):
-        table = "".join(f"<tr><th>{k}</th><td>{v}</td></tr>" for k, v in rows)
-        html = f'<div class="md"><table class="fm"><tbody>{table}</tbody></table>{body}</div>'
-        doc = {**r, "proposal_html": html, **head}
-        return one(edit(answers, REQUEST, request=doc), url=AT_REQUEST)
-
-    assert one(answers, url=AT_REQUEST)["lines"] == [["type", "proposal"]]
-    said = [("agent", "j7-lead"), ("title", "Rotate keys")]
-    # wherever they stand
-    assert lines(said[1], ("severity", "low"), said[0])["lines"] == [["severity", "low"]]
-    assert lines(*said)["tables"] == []  # no empty frame
-    # another value, the same value of another thing, another case, or more than its letters
-    others = [("agent", "j8-lead"), ("title", "Rotate all keys"), ("reviewer", "j7-lead"),
-              ("title", "rotate keys"), ("agent", '<a href="https://example.com/x">j7-lead</a>'),
-              ("title", "Rotate <strong>keys</strong>"), ("constructor", "x"), ("agent", "")]  # fmt: skip
-    for row in others:
-        assert len(lines(*said, row)["lines"]) == 1, row
-    assert lines(("agent", ""), agent="")["lines"] == [["agent", ""]]
-    # a table of the text itself is the text
-    own = "<table><tbody><tr><th>agent</th><td>j7-lead</td></tr></tbody></table>"
-    assert lines(*said, body=own)["lines"] == [["agent", "j7-lead"]]
-    others = [
-        {"name": "more", "text": "x", "text_html": own.replace("<table", '<table class="fm"')}
-    ]
-    assert ["agent", "j7-lead"] in lines(*said, others=others)["lines"]
+def test_the_first_lines_of_a_text_stand_as_they_were_written(lab):
+    seen = one(told(lab), url=AT_REQUEST)
+    assert "--- type: proposal agent: j7-lead title: Rotate keys ---" in seen["view"]
 
 
 @in_jsdom

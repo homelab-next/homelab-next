@@ -39,9 +39,12 @@
   const FRESH_MS = OLD_MS; // an older copy of a text is read again before it can be approved
   const MAX_REASON = 500;
   const SWAP_MS = 3000; // after the text on the screen changed, no hold: a finger may be coming down
-  // what a page draws as nothing, or turns the words around with: control and format characters,
-  // line and paragraph separators, a carriage return that ends no line.  Tab and line break are not.
-  const HIDDEN = /(\r(?!\n)|(?![\t\n\r])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}])/u;
+  // What the hub's page marks (mdsafe.unseen): control, format, private and half characters, blanks
+  // other than the plain space, separators, fillers and variation selectors, and a combining mark
+  // with no letter before it.  Tab and line break are not.
+  const UNSEEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\p{Zs}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u2800\u3164\uffa0\ufe00-\ufe0f\ufff0-\ufff8\u{e0000}-\u{e0fff}]/u;
+  // the broker's stand-in for a secret argument
+  const KEYED = /^hmac-sha256:[0-9a-f]{64}$/;
   // any other risk, and none, keeps Approve locked until the end of the text was on the screen
   const FREE_RISKS = ["medium", "low", "info"];
   const DRAFT = "hubapp-draft:"; // in sessionStorage, for the trip to the sign-in only
@@ -68,9 +71,30 @@
   }
 
   const code = (c) => "U+" + c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
+  /** `[text, hidden character, text, ...]` of a text, a CR of a CRLF being part of the break. */
+  function pieces(text) {
+    const out = [""];
+    let carried = false; // the run of combining marks has a letter to stand on
+    let marks = false;
+    let before = "";
+    for (const ch of text.replace(/\r\n/g, "\n")) {
+      const combining = /\p{M}/u.test(ch);
+      if (combining && !marks) carried = /\p{L}/u.test(before);
+      marks = combining;
+      const emoji = ch === "\ufe0f" && before >= "\u2600" && /\p{So}/u.test(before);
+      const hidden = !emoji && ch !== "\t" && ch !== "\n" && ch !== " " && (UNSEEN.test(ch) || (combining && !carried));
+      if (hidden) out.push(ch, "");
+      else out[out.length - 1] += ch;
+      before = ch;
+    }
+    return out;
+  }
+  const mark_ = (ch) => el("span", "hid", "[" + code(ch) + "]");
   /** A text as nodes, every hidden character of it drawn as its code. */
-  const inked = (text) => text.split(HIDDEN)
-    .map((part, n) => (n % 2 ? el("span", "hid", "\u27e8" + code(part) + "\u27e9") : document.createTextNode(part)));
+  const inked = (text) => pieces(text).map((part, n) => (n % 2 ? mark_(part) : document.createTextNode(part)));
+  /** A value or a name: in a text of one line a tab is marked too. */
+  const oneLine = (text) => (text.includes("\n") ? text
+    : text.split("\t").flatMap((part, n) => (n ? [mark_("\t"), part] : [part])));
 
   function add(node, kids) {
     for (const kid of kids.flat(Infinity)) {
@@ -111,8 +135,8 @@
   }
 
   // The elements homelabnext/status/mdsafe.py writes.  Of any other element only its text is kept.
-  const KEPT = new Set(("P BR HR UL OL LI H2 H3 H4 H5 H6 PRE CODE STRONG EM BLOCKQUOTE "
-    + "TABLE THEAD TBODY TR TH TD A").split(" "));
+  const KEPT = new Set(["PRE", "CODE", "STRONG", "EM", "B", "A", "SPAN"]);
+  const SPANS = new Set(["hid", "mk"]); // a hidden character's mark, and a quiet mark of Markdown
 
   function copy(from, to) {
     for (const node of from.childNodes) {
@@ -120,9 +144,10 @@
       else if (node.nodeType === Node.ELEMENT_NODE) {
         let into = to;
         if (KEPT.has(node.nodeName)) {
-          const link = node.nodeName === "A";
-          into = link ? out(node.getAttribute("href"), "") : el(node.nodeName);
-          to.append(node.nodeName === "TABLE" ? el("div", "frame", into) : into); // a wide one scrolls in there
+          const cls = node.getAttribute("class");
+          into = node.nodeName === "A" ? out(node.getAttribute("href"), "")
+            : el(node.nodeName, node.nodeName === "SPAN" && SPANS.has(cls) ? cls : "");
+          to.append(into);
         }
         copy(node, into);
       }
@@ -132,28 +157,11 @@
   /** HTML of the hub read into a document of its own, where nothing of it runs or loads. */
   const parsed = (html) => new DOMParser().parseFromString(String(html || ""), "text/html").body;
 
-  /** The one place where HTML becomes nodes: `name` is a field of `from` that the hub rendered.
-   *  `above`: what the head of the view says already, by the name a text gives it in its first lines. */
-  function rendered(from, name, above) {
+  /** The one place where HTML becomes nodes: `name` is a field of `from` that the hub rendered. */
+  function rendered(from, name) {
     if (!name.endsWith("_html")) throw new Error("this field is text");
     const box = el("div", "md");
-    const body = parsed(from[name]);
-    const cut = body.querySelector("p.muted"); // only the hub writes a class
-    if (cut) cut.textContent = name === "review_html"
-      ? "The rest of the validator's answer is not in the app. The full page on the website has it."
-      : "The rest is not drawn here. All of it is under Exact text below.";
-    const first = above && body.querySelector("table.fm");
-    if (first) {
-      // Left out only where name and value are the same, letter for letter: another value than the
-      // head's, or one with a link in it, is something to see before a decision.
-      for (const line of [...first.rows]) {
-        const [word, value] = line.cells;
-        const said = Object.hasOwn(above, word.textContent) && above[word.textContent];
-        if (said && value.textContent === said && !value.childElementCount) line.remove();
-      }
-      if (!first.rows.length) first.remove();
-    }
-    copy(body, box);
+    copy(parsed(from[name]), box);
     return box;
   }
 
@@ -198,7 +206,9 @@
 
   // ---------------------------------------------------------------- words and shapes
   const LOOKS = { ok: "ok", warn: "warn", fail: "fail", unknown: "unk", stale: "stale" };
-  const VERDICTS = { ok: "good", caveat: "cav", warn: "dup", bad: "bad" };
+  const VERDICTS = { ok: "good", caveat: "cav", warn: "dup", bad: "bad", sky: "sky", stale: "amber" };
+  // the grounding check: green only when all was found, plain with nothing to check, else amber
+  const GROUNDINGS = { grounded: "good", "no-claims": "" };
   const DECIDED = { approved: "say g", applied: "say g", denied: "say r" }; // a lapsed one is neither
   const RISKS = ["critical", "high", "medium", "low", "info"];
   const NOT_MEASURED = "Could not measure";
@@ -556,22 +566,15 @@
   }
 
   // ---- the exact text beside the rendered one
-  // Two things of the text that are no words a person misses: the number a line of a list begins
-  // with (the page numbers a list itself), and the bare name of a language on a code fence.
-  const LIST_NUMBER = /^([ \t>]*)\d{1,2}[.)](?=[ \t])/gm;
-  const LANGUAGE = /^( {0,3}(?:```|~~~))(?:bash|sh|shell|console|yaml|yml|json|toml|ini|python|py|diff|text)[ \t]*\r?$/gm;
-  function counted(text) {
-    const words = new Map();
-    for (const word of text.match(/[\p{L}\p{N}]+/gu) || []) words.set(word, (words.get(word) || 0) + 1);
-    return words;
-  }
-  /** Is a word of the text less often in its rendering, or was the rendering cut? */
+  /** Is the rendering anything but the text, character for character?  The hub draws every
+   *  character in its place and a hidden one as a mark of its own, so there is no allowance. */
   function incomplete(text, html) {
     const body = parsed(html);
-    if (body.querySelector("p.muted")) return true;
-    const drawn = counted(lines(body));
-    const written = text.replace(LIST_NUMBER, "$1").replace(LANGUAGE, "$1");
-    return [...counted(written)].some(([word, n]) => (drawn.get(word) || 0) < n);
+    for (const mark of body.querySelectorAll("span.hid")) {
+      const at = /^\[U\+([0-9A-F]{4,6})\]$/.exec(mark.textContent);
+      if (at) mark.textContent = String.fromCodePoint(parseInt(at[1], 16));
+    }
+    return body.textContent !== text.replace(/\r\n/g, "\n");
   }
   const judged = new WeakMap(); // a request as the hub gave it -> its exact texts
   /** `{ label, text, lost }` for the proposal and for every further text. */
@@ -596,16 +599,45 @@
     return keyed("exact " + draftKey(form.id, form.digest) + " " + label, lost ? set(node, { open: "" }) : node);
   }
 
-  // the elements that end a line of a rendered text
-  const BLOCKS = new Set("P LI H2 H3 H4 H5 H6 PRE TR BLOCKQUOTE BR HR".split(" "));
-  const lines = (node) => [...node.childNodes].map((n) => {
-    if (n.nodeType === Node.TEXT_NODE) return n.data;
-    return lines(n) + (BLOCKS.has(n.nodeName) ? "\n" : n.nodeName === "TD" || n.nodeName === "TH" ? " " : "");
-  }).join("");
-  const plain = (html) => lines(parsed(html));
+  const plain = (html) => parsed(html).textContent;
+
+  // ---- every parameter, and what stands in the way of an approval
+  const ODD_NAME = /[\n\r:\t"'`]|\s\s/;
+  /** A name as the hub writes it: quoted where it could pose as words or hide where it ends. */
+  const nameOf = (name) => (!name || name !== name.trim() || ODD_NAME.test(name) ? JSON.stringify(name) : name);
+  const named = (name) => ["parameter ", el("code", "nm", oneLine(nameOf(name)))];
+  /** A text that would be read as something else stands in quotes, as on the page. */
+  function quoted(text) {
+    if (text.includes("\n")) return text;
+    if (text && text === text.trim() && !/^-?(NaN|Infinity)$/.test(text)) {
+      try {
+        JSON.parse(text);
+      } catch (err) {
+        return text;
+      }
+    }
+    return JSON.stringify(text);
+  }
+  function alsoEntry(e) {
+    const value = e.is_json || e.header_lines ? e.value : quoted(e.value);
+    const hidden = !e.is_json && KEYED.test(e.value) ? el("em", "", "hidden by the lab: ", named(e.name), " ") : null;
+    return el("div", "xp", e.header_lines ? "header lines of " : "", named(e.name), ": ", hidden,
+      el("code", "", oneLine(value)));
+  }
+  const alsoPart = (r) => ((r.also || []).length ? [el("h3", "", "Also part of this request"), r.also.map(alsoEntry)] : null);
+  const noteLines = (r) => (r.notes || []).map((said) => el("p", "m", said));
+  /** The page refuses an approval of this request: so does the app.  No list: not known, refused. */
+  const lacking = (r) => !Array.isArray(r.not_shown) || r.not_shown.length > 0;
+  function whyNot(r) {
+    const why = r.not_shown_why || "part of this request is not shown here";
+    return why[0].toUpperCase() + why.slice(1) + ". It cannot be approved here; denying it stays possible.";
+  }
+
   /** The words of a request as lines, to tell what changed between two copies. */
   const wordsOf = (r) => [r.title, r.summary, "risk: " + r.risk, "kind: " + r.kind, r.action && "action: " + r.action,
     r.target && "target: " + r.target, plain(r.review_html), r.proposal_text,
+    ...(r.also || []).map((e) => (e.header_lines ? "header lines of " : "") + "parameter " + e.name + ": " + e.value),
+    ...(r.not_shown || []).map((name) => "not shown: parameter " + name), ...(r.notes || []),
     ...r.others.map((o) => o.name + ":\n" + o.text), r.params_text,
   ].filter(Boolean).join("\n").split("\n").filter((l) => l.trim());
 
@@ -693,7 +725,7 @@
     || (!form.seen && (Boolean(form.changed) || form.again || !FREE_RISKS.includes(r.risk)));
   const swapped = () => Boolean(form.swapped) && ageOf({ at: form.swapped }) < SWAP_MS;
   const sameText = (a, b) => a.replace(/\r\n?/g, "\n") === b.replace(/\r\n?/g, "\n");
-  const canEdit = (r) => typeof r.modified_param === "string" && typeof r.proposal_text === "string";
+  const canEdit = (r) => !lacking(r) && typeof r.modified_param === "string" && typeof r.proposal_text === "string";
 
   /** The end of the text, or of an exact text, has been on the screen. */
   function readEnd() {
@@ -741,7 +773,7 @@
     const r = entry && entry.doc.request;
     if (!r || stopped || here.name !== "request" || here.id !== r.id || r.digest !== form.digest
       || !r.can_decide || !r.token || !["", "done"].includes((sends.get(r.id) || {}).phase || "")) return;
-    if (op !== "deny" && swapped()) return;
+    if (op !== "deny" && (lacking(r) || swapped())) return;
     if (op !== "deny" && (!isFresh(entry) || locked(r))) {
       show();
       ask();
@@ -887,6 +919,8 @@
       sent.said = (other ? hub + " " : "") + "This is what is recorded:";
     } else if (r && r.digest !== sent.digest) {
       sent.said = ""; // the changed text says it
+    } else if (hub && op !== "deny" && r && lacking(r)) {
+      sent.said = nothing + ". " + hub; // no "again": the reason stands where Approve was
     } else if (hub) {
       sent.said = nothing + ". " + hub + " The request was read again: you can give your decision again.";
     } else {
@@ -974,6 +1008,10 @@
         el("div", "btns", button("btn small", () => turn(""), "Cancel"),
           holdButton("modify", "Hold to approve with changes", !why && changed))];
     }
+    if (lacking(r)) {
+      return [keyed("why not", set(el("div", "say", whyNot(r)), { role: "status" })),
+        el("div", "btns", button("btn no", () => turn("deny"), "Deny"))];
+    }
     return [hint(why), holdHow(), el("div", "btns", button("btn no", () => turn("deny"), "Deny"),
       canEdit(r) ? button("btn small", () => turn("edit"), "Edit") : null,
       holdButton("approve", "Hold to approve", !why))];
@@ -994,7 +1032,7 @@
   // ---------------------------------------------------------------- parts of the views
   /** A box to type in draws hidden characters as nothing: say which it holds. */
   function unseen(text) {
-    const found = [...new Set(text.match(new RegExp(HIDDEN.source, "gu")) || [])];
+    const found = [...new Set(pieces(text).filter((_, n) => n % 2))];
     return found.length ? keyed("unseen", el("p", "say", "The box holds hidden characters it does not show: "
       + found.map(code).join(", ") + ". Cancel: the exact text marks where they stand.")) : null;
   }
@@ -1081,8 +1119,12 @@
 
   const RISK_CLASS = Object.fromEntries(RISKS.map((r) => [r, r]));
   const requestTags = (r) => el("div", "tags",
-    el("span", "tag " + from(RISK_CLASS, r.risk, ""), r.risk === "unrated" ? "risk unrated" : r.risk + " risk"),
-    el("span", "tag " + from(VERDICTS, r.verdict.look, ""), r.verdict.said), el("span", "tag", r.kind));
+    el("span", "tag " + from(RISK_CLASS, r.risk === "low" ? "" : r.risk, ""), // nobody's green but the filer's own
+      r.risk === "unrated" ? "risk unrated" : r.risk + " risk, the filer's own word"),
+    el("span", "tag " + from(VERDICTS, r.verdict.look, ""), r.verdict.said),
+    r.grounding && r.grounding.outcome !== "none"
+      ? el("span", "tag " + from(GROUNDINGS, r.grounding.outcome, "amber"), r.grounding.said) : null,
+    el("span", "tag", r.kind));
 
   // how the hub's sentence of a standing approval ends; the view's own line says it on the phone
   const TO_APPLY = / - waiting for the bridge to apply it\.$/;
@@ -1166,7 +1208,7 @@
             el("p", "m gap", "You approve exactly the text in this box. The agent sees that you changed it."),
             set(el("label", "", "Proposal text"), { for: "edit" }),
             field("textarea", "edit", d.edit === null ? r.proposal_text : d.edit, { rows: "14", spellcheck: "false" }),
-            unseen(d.edit === null ? r.proposal_text : d.edit)],
+            unseen(d.edit === null ? r.proposal_text : d.edit), noteLines(r), alsoPart(r)],
         };
       }
       const list = held.get(REQUESTS);
@@ -1184,14 +1226,18 @@
           told(sent), changedNote(r),
           approved ? el("p", "st waits", "Waiting for the lab to apply it") : null,
           el("p", "m", joined(r.agent, r.created && "asked " + stamp(r.created, now))), title,
-          r.summary ? el("p", "", r.summary) : null, requestTags(r),
+          r.summary ? el("p", "", r.summary) : null, requestTags(r), noteLines(r),
+          // for one who gets no button the reason stands here
+          lacking(r) && !bar ? el("div", "say", whyNot(r)) : null,
           decision(r.approval),
           r.note ? el("div", "say", r.note) : null,
           el("section", "rev " + verdict,
-            r.review_html ? [el("h3", "", "The validator says: ", r.verdict.said), rendered(r, "review_html"),
-              el("p", "m", r.grounding.said)] : el("h3", "up", r.grounding.said)),
-          r.proposal_html ? rendered(r, "proposal_html", { agent: r.agent, title: r.title }) : null,
-          r.others.map((o) => [el("h3", "", o.name), rendered(o, "text_html")]),
+            r.review_html ? [el("h3", "", "The validator says: ", r.verdict.said), rendered(r, "review_html")]
+              : el("h3", "up", r.grounding.said)),
+          r.text_param ? el("p", "m", "the proposal is the ", named(r.text_param)) : null,
+          r.proposal_html ? rendered(r, "proposal_html") : null,
+          alsoPart(r),
+          r.others.map((o) => [el("h3", "", named(o.name)), rendered(o, "text_html")]),
           r.params_text ? el("pre", "", r.params_text) : null,
           exactTexts(r).map(exactFold),
           el("div", "card", el("dl", "", fact("Asked by", r.agent), r.actor !== r.agent && fact("Sent by", r.actor),
@@ -1436,15 +1482,7 @@
       viewBox.scrollTop = 0;
       toTop = false;
     }
-    wide();
     readEnd();
-  }
-
-  /** A table wider than the screen says that it goes on (app.css). */
-  function wide() {
-    for (const frame of viewBox.querySelectorAll(".frame")) {
-      frame.classList.toggle("wide", frame.scrollWidth > frame.clientWidth);
-    }
   }
 
   function tab(to, name, page) {
@@ -1563,10 +1601,7 @@
   });
   viewBox.addEventListener("scroll", readEnd, { passive: true });
   viewBox.addEventListener("toggle", readEnd, true); // an exact text was opened
-  window.addEventListener("resize", () => {
-    wide();
-    readEnd();
-  });
+  window.addEventListener("resize", readEnd);
 
   history.scrollRestoration = "manual";
   ask();

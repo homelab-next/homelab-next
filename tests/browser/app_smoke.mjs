@@ -170,9 +170,9 @@ for (const day of ["busy", "next-day", "hostile"]) {
         if (shown) await picture(page, name);
         if (shown && ["approvals", "request"].includes(name)) out.tags.push(...await page.evaluate(tagsOff));
         if (shown && name === "request") {
-          out.table = await page.evaluate(() => {
-            const table = document.querySelector("#view .md table");
-            return [table.getBoundingClientRect().width, table.closest(".md").getBoundingClientRect().width];
+          out.text = await page.evaluate(() => {
+            const text = document.querySelector("#view .md pre");
+            return [text.scrollWidth, text.closest(".md").getBoundingClientRect().width];
           });
         }
         await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });

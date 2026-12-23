@@ -1656,6 +1656,9 @@ state, word and count comes from the function the page draws from.
   `is_json`, `header_lines`; empty without a proposal text, where `params_text` holds everything) and `not_shown`,
   the names the page could not show. While `not_shown` is not empty an approval is refused and
   `modified_param` is `null`; `can_decide` is still about this person's right, and denying works.
+  `not_shown_why` is the card's reason, `text_param` the parameter the proposal text is, and `notes`
+  the card's other lines about the request (cut by the bridge, right-to-left letters, an unreadable
+  header, compact JSON, a secret the lab keeps back).
 - **Text.** Every string is plain text, for the app to insert as text. Only a field whose name ends
   in `_html` holds HTML, made by the hub's own renderer (`homelabnext.status.mdsafe`).
 - **Access log.** Polling is one line an hour per person and route; opening one request is a line
@@ -1687,11 +1690,11 @@ thing: a person's decision on a request, [sent as the website's own form](#decid
   (`401`, or a redirect to the sign-in), not allowed (`403`), an answer that is not the hub's, and
   the lab out of reach. Signing in returns to the same address. After a lost round the view comes
   back where its reader was, with the new answer.
-- **A request.** Its text stands there whole. Of the table of its first lines the app leaves out
-  `agent` and `title` where they say, letter for letter, what the head of the view says; any other
-  value stays. The file, the text id and, for a proposal (`vault.gate`), the action and target are
-  behind *Technical text*; for a program's request action and target are what is asked for, and stay
-  in sight.
+- **A request.** Its text stands there as written, as on the card, followed by every parameter
+  under *Also part of this request*, never folded, and by the card's notes.  The file, the text id
+  and, for a proposal (`vault.gate`), the action and target are behind *Technical text*; for a
+  program's request action and target are what is asked for, and stay in sight.  The grounding badge
+  is green when all was found, plain when there was nothing to check, and else amber.
 - **Text.** Every value goes in as text; only a field ending in `_html` becomes elements, through a
   fixed list of them. The policy of `/app` allows the hub's own files and nothing inline.
 - **What the phone keeps.** The service worker (`/app/sw.js`) keeps the page, the script, the style
@@ -1725,13 +1728,14 @@ The app is only stricter.
   Approve waits until the end of the text has been on the screen. After a changed text, or a `409`,
   every risk does, also for a person who left the request and came back.
 - **The exact text.** Under the rendered text stands the proposal's own, and every further text,
-  folded.  Where the rendering has a word less often than the text, or was cut, it stands open and
-  Approve waits, for every risk, until its end has been on the screen.  A list's numbers and the bare
-  name of a language on a code fence are not counted.  The validator's answer has no raw text in the
-  app: a cut one says that the website has the rest.
-- **Hidden characters** (control and format characters other than tab and line break) are drawn as
-  marks with their code; what is edited and posted keeps them.  A table wider than the screen says
-  that it goes on sideways.
+  folded.  The app compares the two character for character (a mark of a hidden character standing
+  for that character); where they differ it stands open and Approve waits, for every risk, until its
+  end has been on the screen.
+- **What the card refuses.** While the card cannot show part of a request, the app offers no
+  Approve and no edit, in no state and from no kept draft, and says why in the card's words; Deny
+  stays.
+- **Hidden characters** are drawn as the card draws them, as marks with their code; what is edited
+  and posted keeps them.
 - **Deny** asks for a reason (optional, 500 characters), then a second button. **Edit** shows the
   proposal text only, and is approved with the same hold.
 - **A fresh copy.** A text that can be decided is read again once it is a minute old and on return

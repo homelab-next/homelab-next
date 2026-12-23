@@ -337,8 +337,8 @@ def views(got):
 
 def drawing(got):
     assert got["tags"] and all(abs(off) <= 1 for off in got["tags"]), got["tags"]
-    table, room = got["table"]
-    assert abs(table - room) <= 1  # the first lines of a request's text use the whole width
+    text, room = got["text"]
+    assert text <= room + 1  # a request's text wraps: nothing of it goes off sideways
 
 
 def states(got):

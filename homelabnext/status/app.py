@@ -28,6 +28,7 @@ insert as text; only a field whose name ends in ``_html`` holds HTML, which
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -264,6 +265,26 @@ def _read(r: Mapping[str, Any]) -> tuple[Mapping[str, Any], A.Texts]:
         return _broken(f, type(exc).__name__)
 
 
+def _notes(r: Mapping[str, Any], f: Mapping[str, Any], texts: A.Texts) -> list[str]:
+    """The lines the card says about the request beside its texts and parameters."""
+    said = (
+        (A.RTL_WORDS, A._right_to_left(r)),
+        (A.UNREAD_WORDS, f.get("unread_header")),
+        (A.COMPACT_WORDS, texts.compact),
+    )
+    notes = [words for words, on in said if on]
+    if cut := A._cut_words(f):
+        notes.append(re.sub(r"<[^>]*>", "", cut))
+    raw = r.get("params")
+    if not texts.proposal and isinstance(raw, Mapping):
+        notes += [
+            f"hidden by the lab: parameter {k}"
+            for k, v in sorted(raw.items())
+            if isinstance(v, str) and A._KEYED_RE.fullmatch(v)
+        ]
+    return notes
+
+
 def _request_row(
     r: Mapping[str, Any], f: Mapping[str, Any], texts: A.Texts, may_decide: bool
 ) -> dict[str, Any]:
@@ -474,13 +495,15 @@ class AppSite:
         assert self.approvals is not None
         f, texts = _read(r)
         unshown: list[str] = []
+        notes: list[str] = []
         if "error" not in f:
             try:
                 unshown = A.request_content(r, f)[1]
+                notes = _notes(r, f, texts)
             except Exception as exc:
                 f, texts = _broken(f, type(exc).__name__)
         if "error" in f:
-            unshown = ["params"]
+            unshown, notes = ["params"], []
         row = _request_row(r, f, texts, can)
         decided = self.approvals._decided_by([r], ()).get(row["id"])
         kind = "approved" if A.approval_valid(r) else "lapsed" if A.approval_lapsed(r) else None
@@ -508,6 +531,15 @@ class AppSite:
             "params_text": _or_none(texts.params),
             "also": [] if "error" in f else [e._asdict() for e in A.also_params(r, f)],
             "not_shown": unshown,
+            "not_shown_why": (
+                None
+                if not unshown
+                else A.undrawable(f["error"])
+                if "error" in f
+                else A.lock_words(f, unshown)
+            ),
+            "text_param": proposal[0] if proposal else None,
+            "notes": notes,
             "modified_param": (
                 proposal[0] if may and not unshown and proposal and A.editable(proposal) else None
             ),

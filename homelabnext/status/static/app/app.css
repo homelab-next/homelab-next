@@ -130,6 +130,8 @@ a.card:active, a.row:active { background: var(--up); }
 .tag.low, .tag.good { background: #12402a; color: #c9ffdc; }
 .tag.info { background: #26304a; color: #d5e2ff; }
 .tag.cav { background: #3a4708; color: #ecffb0; }
+.tag.amber { background: #5a4a05; color: #ffe58a; }
+.tag.sky { background: #0c3b52; color: #c9ecff; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
 .chips button { padding: 0 14px; min-height: 44px; border-radius: 22px; background: var(--pan); color: var(--mut); font-size: .9375rem; }
 .chips [aria-pressed=true] { background: var(--ink); color: #09090b; font-weight: 600; }
@@ -192,8 +194,10 @@ a.pin { margin: 0 0 10px; }
 .rev.cav { background: #2a3307; }
 .rev.dup { background: #3b1e0a; }
 .rev.bad { background: #401516; }
+.rev.amber { background: #332b04; }
+.rev.sky { background: #0a2633; }
 .rev .m { color: inherit; opacity: .85; }
-.md :is(p, ul, ol, blockquote, pre, .frame) { margin: 0 0 12px; }
+.md :is(p, ul, ol, blockquote, pre) { margin: 0 0 12px; }
 .md > :last-child { margin-bottom: 0; }
 .md + .card, .md + .m, pre + .card { margin-top: 14px; }
 .md :is(ul, ol) { padding-left: 20px; }
@@ -201,15 +205,14 @@ a.pin { margin: 0 0 10px; }
 .md a { color: var(--link); text-decoration: underline; }
 .md hr { border: 0; border-top: 1px solid var(--line); }
 .md blockquote { border-left: 4px solid var(--line); padding-left: 12px; color: var(--mut); }
-.frame { overflow-x: auto; }
-.frame.wide::before {
-  content: "The table goes on sideways \2192"; position: sticky; left: 0; display: block;
-  color: var(--mut); font-size: .8125rem;
-}
 .hid { font: .75rem ui-monospace, Menlo, monospace; background: #641d1d; color: #ffd6d6; border-radius: 4px; padding: 0 2px; }
 .told:focus { outline: 0; }
-.md table { width: 100%; border-collapse: collapse; font-size: .9375rem; overflow-wrap: break-word; }
-.md :is(th, td) { min-width: 5rem; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.mk { color: var(--mut); }
+/* every parameter: blanks stand, a long value wraps and pushes nothing sideways */
+.xp { margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* a text is laid out in the order it is stored, as on the page */
+#view pre, .nm, .xp code, textarea { direction: ltr; unicode-bidi: isolate-override; }
+#bar .say { max-height: 30vh; overflow-y: auto; }
 pre, code { font-family: ui-monospace, Menlo, monospace; font-size: .875rem; }
 pre { background: var(--pan); padding: 12px; border-radius: 12px; margin: 0 0 12px; line-height: 1.45; white-space: pre-wrap; }
 .rev pre { background: var(--bg); }

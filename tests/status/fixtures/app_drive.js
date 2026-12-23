@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Drives the phone app's script in jsdom for tests/status/test_app_script.py.  The clock, the timers
 // and the hub's answers are this file's; the test gives the steps and judges what each "look" saw.
-// Input (stdin): {shell, script, url, answers: {address: answer}, steps: [[name, argument], ...]}
+// One scenario: {shell, script, url, answers: {address: answer}, steps: [[name, argument], ...]}
+// in, {seen, errors} out.  Without an argument stdin is one scenario.  With --serve every line of
+// stdin is one and every line of stdout its answer (tests/status/app_driver.py): a scenario has its
+// window, clocks, timers, storage, answers and errors inside scenario(), so none sees another's.
+// A scenario that cannot be run answers {broke} and ends the process.
 // An answer: {doc | text, status, date} | {redirect: true} | {fail: n | true} | {hang: true}, or with
 // {late: ms} one that comes then even if nobody waits for it any more, and {deaf: true}, a request
 // that ends neither by itself nor when it is given up.  A POST is answered by the answer of its
@@ -12,7 +16,13 @@
 "use strict";
 const { JSDOM, VirtualConsole } = require("jsdom");
 
-const input = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
+
+const settle = async () => { for (let n = 0; n < 40; n += 1) await new Promise((done) => setImmediate(done)); };
+
+const words = (node) => node.textContent.replace(/\s+/g, " ").trim();
+
+async function scenario(input) {
 const START = Date.parse(input.now);
 const seen = [];
 const errors = [];
@@ -21,9 +31,6 @@ let clock = 0, wall = input.skew || 0, mono = 0, dom, win, asked, timers, serial
 let session = input.session || {}, endAt = input.endAt === undefined ? 400 : input.endAt;
 const exactAt = input.exactAt === undefined ? 300 : input.exactAt; // the end of an exact text
 const posted = [];
-const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
-
-const settle = async () => { for (let n = 0; n < 40; n += 1) await new Promise((done) => setImmediate(done)); };
 
 function answerFor(url, signal) {
   const a = Object.hasOwn(answers, url) ? answers[url] : { status: 404, text: "not found" };
@@ -63,9 +70,6 @@ function start(url) {
         }
         return answer;
       };
-      for (const [name, px] of [["scrollWidth", input.wide ? 900 : 400], ["clientWidth", 400]]) {
-        Object.defineProperty(w.Element.prototype, name, { get() { return this.classList.contains("frame") ? px : 0; } });
-      }
       w.Element.prototype.getBoundingClientRect = function () {
         if (this.id === "view") return box(0, 0, 400, 600);
         if (this.classList.contains("end")) return box(0, endAt - this.closest("#view").scrollTop, 400, 1);
@@ -103,7 +107,6 @@ async function tick(ms) {
   await settle();
 }
 
-const words = (node) => node.textContent.replace(/\s+/g, " ").trim();
 // what a person sees: no text of a hidden part
 const visible = (id) => { const n = win.document.getElementById(id); return n.hidden ? null : words(n); };
 
@@ -123,7 +126,10 @@ function look() {
     exacts: Object.fromEntries([...d.querySelectorAll("#view details.exact")].map((n) => [words(n.querySelector("summary")), words(n)])),
     endLast: [...d.querySelectorAll("#view details.exact")].every((n) => n.compareDocumentPosition(d.querySelector(".end")) & 4),
     marks: [...d.querySelectorAll("#app .hid")].map(words),
-    wide: d.querySelectorAll("#view .frame.wide").length,
+    also: [...d.querySelectorAll("#view .xp")].map((n) => n.textContent),
+    badges: [...d.querySelectorAll("#view .tags .tag")].map((n) => [n.className.replace(/^tag ?/, ""), words(n)]),
+    order: [...d.querySelectorAll("#view .md, #view .xp, #view details")].map((n) => (n.matches(".xp") ? "also"
+      : n.matches("details") ? "fold" : "text")),
     hold: hold && { said: words(hold), off: hold.disabled, on: hold.classList.contains("on") },
     fields: Object.fromEntries([...d.querySelectorAll("#app input, #app textarea")].map((n) => [n.id, n.value])),
     outside: d.getElementById("app").textContent,
@@ -234,13 +240,44 @@ const DO = {
   // the app started anew at another address, on a phone that keeps nothing
   at: async (path) => { dom.window.close(); stored = {}; session = {}; start(new URL(path, input.url).href); await settle(); },
   forget: () => { asked = []; },
+  linger: () => { setTimeout(() => {}, 30000); }, // for the driver's own test: a timer of node
 };
 
-(async () => {
-  start(input.url);
-  await settle();
-  for (const [name, argument] of input.steps) await DO[name](argument);
-  process.stdout.write(JSON.stringify({ seen, errors }), () => process.exit(0));
-})().catch((err) => {
-  process.stderr.write(String(err.stack) + "\n" + errors.join("\n"), () => process.exit(1));
-});
+start(input.url);
+await settle();
+for (const [name, argument] of input.steps) await DO[name](argument);
+const said = JSON.stringify({ seen, errors });
+dom.window.close();
+timers.clear();
+return said;
+}
+
+/** One line of the answer to a scenario that did not run to its end; the process is not used again. */
+function broke(err, then) {
+  process.stdout.write(JSON.stringify({ broke: String((err && err.stack) || err) }) + "\n", then);
+}
+
+async function serve() {
+  const die = (err) => broke(err, () => process.exit(1));
+  process.on("uncaughtException", die);
+  process.on("unhandledRejection", die);
+  const timersOfNode = () => process.getActiveResourcesInfo().filter((kind) => kind === "Timeout").length;
+  for await (const line of require("readline").createInterface({ input: process.stdin, crlfDelay: Infinity })) {
+    try {
+      const said = await scenario(JSON.parse(line));
+      await settle(); // what comes late comes now, and is this scenario's
+      if (timersOfNode()) throw new Error("the scenario left a timer of node running");
+      process.stdout.write(said + "\n");
+    } catch (err) {
+      die(err);
+      return;
+    }
+  }
+}
+
+if (process.argv[2] === "--serve") serve();
+else {
+  scenario(JSON.parse(require("fs").readFileSync(0, "utf8")))
+    .then((said) => process.stdout.write(said, () => process.exit(0)))
+    .catch((err) => process.stderr.write(String(err.stack) + "\n", () => process.exit(1)));
+}

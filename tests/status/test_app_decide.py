@@ -31,7 +31,7 @@ from test_approvals import DIGEST, OTHER_DIGEST, RID, VIEWER, _post
 from test_approvals_grounding import PROPOSAL, _content
 
 from homelabnext.broker import modified_text_digest
-from homelabnext.status import appshell, mdsafe
+from homelabnext.status import mdsafe
 from homelabnext.status.approvals import FORM_FIELDS, ON_FILE, TOKEN_TTL_S
 
 __all__ = ["lab"]  # the fixture
@@ -689,7 +689,7 @@ def test_the_worker_never_answers_a_decision():
 # ---------------------------------------------------------------- the exact text beside the rendered one
 def with_text(answers, text, **more):
     r = answers[REQUEST]["doc"]["request"]
-    new = {**r, "proposal_text": text, "proposal_html": mdsafe.render(text), **more}
+    new = {**r, "proposal_text": text, "proposal_html": mdsafe.literal(text), **more}
     return edit(answers, REQUEST, request=new)
 
 
@@ -715,42 +715,61 @@ systemctl restart sensor
 
 > and *tell* the owner
 """
-SPACED = "1. one\n\n2. two\n\n3. three\n\n```bash\nls\n```\n\n~~~yaml\na: b\n~~~"
-DROPPED = "| host |\n|---|\n| alpha | then wipe the disk |"
+DROPPED = "Delete /srv/*/old now."
+
+
+def drawn_as(answers, text, shown):
+    """The request with this text, and a rendering that draws ``shown`` in its place."""
+    return with_text(answers, text, proposal_html=mdsafe.literal(shown))
+
+
 LOSSY = {
-    "a cell beyond the header": DROPPED,
-    "a word on the fence line": "```sh and-wipe\nls\n```",
-    "a word on the closing line": "```\nls\n``` then wipe",
-    "a comment in the front matter": "---\ntitle: a\n# then wipe the disk\n---\nbody",
-    "the first of two equal keys": "---\nhost: every-host\nhost: alpha\n---\nbody",
-    "more than is drawn": "word " * 40001 + "then wipe the disk",
+    "a star": ("Delete /srv/*/old now.", "Delete /srv//old now."),
+    "a blank": ("rm -rf /srv /old", "rm -rf /srv/old"),
+    "a line break": ("keep\nthis", "keepthis"),
+    "another order": ("a then b", "b then a"),
+    "a character more": ("do not stop", "do not  stop"),
+    "a mark of markdown": ("| a | b |", "a  b"),
+    "cut short": ("word " * 40 + "then wipe the disk", "word " * 40),
 }
 UNREAD = "Parts of this text are not shown above. Read the exact text to approve."
 
 
 @in_jsdom
-def test_a_text_drawn_whole_has_its_exact_text_folded(lab):
-    seen = one(with_text(rated(lab), WHOLE), url=AT_REQUEST)
-    assert seen["opens"] == [["Exact text", False]] and seen["endLast"] is True
-    assert "systemctl restart sensor" in seen["exacts"]["Exact text"]
-    assert seen["hold"]["off"] is False
+@pytest.mark.parametrize(
+    "text",
+    [
+        WHOLE,
+        "1. one\n\n2. two\n\n```sh and more\nls\n``` closing words",
+        "---\nhost: every-host\nhost: alpha\n# a comment\n---\n| h |\n|---|\n| a | more |",
+        "\nstarts with a break, has\ta tab, a CR\r\nand a bare one\rhere",
+        "hidden \u202e \u200b \ufe0f \u00a0 \U000e0041 marks, and [U+202E] written out",
+        "word " * 50000,
+    ],
+    ids=["markdown", "fences", "front matter", "breaks", "hidden", "past the limit"],
+)
+def test_what_the_hubs_renderer_draws_is_the_text_and_no_exact_text_opens(lab, text):
+    seen = one(with_text(rated(lab), text), url=AT_REQUEST, exactAt=LONG_TEXT)
+    assert seen["opens"] == [["Exact text", False]] and seen["hold"]["off"] is False
 
 
 @in_jsdom
 @pytest.mark.parametrize("how", LOSSY)
-def test_a_text_the_rendering_loses_words_of_shows_the_exact_text_open(lab, how):
-    seen = one(with_text(rated(lab), LOSSY[how]), url=AT_REQUEST, exactAt=LONG_TEXT)
+def test_a_rendering_that_is_not_the_text_shows_the_exact_text_open(lab, how):
+    text, shown = LOSSY[how]
+    seen = one(drawn_as(rated(lab), text, shown), url=AT_REQUEST, exactAt=LONG_TEXT)
     ((summary, opened),) = seen["opens"]
     assert opened is True and summary.startswith("Exact text") and seen["endLast"] is True
-    assert ("wipe" if "wipe" in LOSSY[how] else "every-host") in seen["exacts"][summary]
-    assert "see the raw text" not in seen["view"]
+    assert squeeze(text) in seen["exacts"][summary]
     assert seen["hold"]["off"] is True and UNREAD in seen["bar"]
 
 
 @in_jsdom
 @pytest.mark.parametrize("risk", ["low", "medium", "high"])
 def test_what_the_rendering_drops_is_read_to_its_end_before_approve(lab, risk):
-    answers = with_reply(with_text(rated(lab, risk), DROPPED), {"fail": True})
+    answers = with_reply(
+        drawn_as(rated(lab, risk), DROPPED, "Delete /srv//old now."), {"fail": True}
+    )
     first, folded, opened, read = drive(
         answers, *held_down(), "look", ["open", "Exact text"], ["scroll", SEEN], "look",
         ["scroll", 0], ["open", "Exact text"], "look", ["scroll", SEEN], "look",
@@ -766,28 +785,12 @@ def test_what_the_rendering_drops_is_read_to_its_end_before_approve(lab, risk):
 def test_every_further_text_has_its_exact_text_and_a_closed_one_stays_closed(lab):
     before = rated(lab)
     r = before[REQUEST]["doc"]["request"]
-    others = [{"name": "plan", "text": DROPPED, "text_html": mdsafe.render(DROPPED)}]
+    others = [{"name": "plan", "text": DROPPED, "text_html": mdsafe.literal("Delete now.")}]
     answers = edit(before, REQUEST, request={**r, "others": others})
     first, later = drive(answers, "look", ["open", "Exact text: plan"], ["tick", 90000], "look",
                          url=AT_REQUEST)  # fmt: skip
     assert [o for _s, o in first["opens"]] == [False, True]
     assert [o for _s, o in later["opens"]] == [False, False]
-
-
-@in_jsdom
-def test_a_cut_validator_answer_does_not_name_a_raw_text_the_app_does_not_have(lab):
-    before = rated(lab)
-    r = before[REQUEST]["doc"]["request"]
-    long = mdsafe.render("word " * 40001)
-    seen = one(edit(before, REQUEST, request={**r, "review_html": long}), url=AT_REQUEST)
-    assert "see the raw text" not in seen["view"]
-    assert "The rest of the validator's answer is not in the app." in seen["view"]
-
-
-@in_jsdom
-def test_list_numbers_and_the_name_of_a_language_are_no_lost_words(lab):
-    seen = one(with_text(rated(lab), SPACED), url=AT_REQUEST, exactAt=LONG_TEXT)
-    assert seen["opens"] == [["Exact text", False]] and seen["hold"]["off"] is False
 
 
 # ---------------------------------------------------------------- what is recorded, and no more
@@ -936,21 +939,13 @@ def test_hidden_characters_are_drawn_as_marks_and_sent_as_they_are(lab):
         ["type", ["edit", hidden + "!"]], *held_down(WITH_CHANGES), "look", url=AT_REQUEST,
     )  # fmt: skip
     for code in ("202E", "2066", "200B", "FEFF", "0007"):
-        assert f"\u27e8U+{code}\u27e9" in reading["marks"], code
+        assert f"[U+{code}]" in reading["marks"], code
     for code in ("0009", "000A", "000D"):
-        assert f"\u27e8U+{code}\u27e9" not in reading["marks"], code
+        assert f"[U+{code}]" not in reading["marks"], code
     assert not set("\u202e\u2066\u200b\ufeff\u0007") & set(reading["outside"])
     assert "hidden characters" in editing["view"] and "U+202E" in editing["view"]
     assert "\u202e" in editing["fields"]["edit"]
     assert "\u202e" in done["posted"][0]["fields"]["modified_text"]
-
-
-@in_jsdom
-def test_a_table_wider_than_the_screen_is_marked_as_going_on(lab):
-    answers = with_text(rated(lab), WHOLE)
-    assert one(answers, url=AT_REQUEST, wide=True)["wide"] == 2
-    assert one(answers, url=AT_REQUEST)["wide"] == 0
-    assert ".frame.wide::before" in appshell.cached("app.css").decode()
 
 
 # ---------------------------------------------------------------- guards the review broke unseen
