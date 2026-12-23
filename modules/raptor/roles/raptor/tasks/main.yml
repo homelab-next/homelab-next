@@ -14,6 +14,9 @@
 - name: Clone the pinned source
   ansible.builtin.include_tasks: source.yml
 
+- name: Make the few directories the code insists on inside its own tree
+  ansible.builtin.include_tasks: writable.yml
+
 - name: Build the virtual environment from the pinned requirements
   ansible.builtin.include_tasks: venv.yml
 

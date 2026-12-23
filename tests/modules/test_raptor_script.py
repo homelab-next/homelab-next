@@ -149,7 +149,15 @@ def test_a_run_gets_a_minimal_environment_and_never_the_gateway_credentials(site
     assert raptor.main(["hnx-raptor", "run", "host:app.example.org"]) == 0
     report = next((site.root / "results").glob("*/report"))
     env = json.loads((report / "env.json").read_text())
-    assert sorted(env) == ["HOME", "LANG", "PATH", "PYTHONNOUSERSITE", "RAPTOR_OUT_DIR", "TZ"]
+    assert sorted(env) == [
+        "HOME",
+        "LANG",
+        "PATH",
+        "PYTHONDONTWRITEBYTECODE",
+        "PYTHONNOUSERSITE",
+        "RAPTOR_OUT_DIR",
+        "TZ",
+    ]
 
 
 def test_a_run_by_another_user_is_refused_after_the_allowlist_check(site):
@@ -216,3 +224,39 @@ def test_the_wrapper_is_standard_library_only_and_holds_no_provider_name():
     assert imports <= set(sys.stdlib_module_names) | {"__future__"}, imports
     assert not any(n in text for n in ("OPENAI", "GEMINI", "MISTRAL", "AWS_", "AZURE"))
     assert stat.S_IMODE(os.stat(SCRIPT).st_mode) in (0o644, 0o755)
+
+
+#: what upstream does before anything else, ``--version`` included: it creates directories inside its
+#: own tree (``out/`` among them) and stops if it cannot
+TREE_STUB = """\
+import os, sys
+logs = os.path.join(os.path.dirname(__file__), "out", "logs")
+os.makedirs(logs, exist_ok=True)
+if os.environ.get("RAPTOR_LOG_FILE_LEVEL") == "DEBUG":  # upstream opens the log file only then
+    open(os.path.join(logs, "raptor.jsonl"), "a").close()
+assert sys.argv[1:] == ["--version"] and os.environ["PYTHONDONTWRITEBYTECODE"] == "1"
+print("9.9.9")
+"""
+
+
+def test_the_probe_fails_where_the_framework_cannot_start_and_passes_once_it_can(site, capsys):
+    src = site.root / "src"
+    src.mkdir()
+    (src / "stub.py").write_text(TREE_STUB)
+    site(launcher=[sys.executable, str(src / "stub.py")], targets=[])
+    (src / "out").write_text(
+        ""
+    )  # in the way, as an unwritable tree is: the directory cannot be made
+    assert raptor.main(["hnx-raptor", "probe"]) == 1
+    assert "did not start" in capsys.readouterr().err
+    (src / "out").unlink()
+    (src / "out").mkdir()
+    assert raptor.main(["hnx-raptor", "probe"]) == 0
+    assert capsys.readouterr().out.strip() == "9.9.9"
+    assert runs(site) == []  # a probe is not a run
+    # the directory is there (made by hand as another user, say) and the service user cannot write in it
+    (src / "out" / "logs" / "raptor.jsonl").unlink()
+    (src / "out" / "logs" / "raptor.jsonl").mkdir()
+    assert raptor.main(["hnx-raptor", "probe"]) == 1
+    site(user="someone-else")
+    assert raptor.main(["hnx-raptor", "probe"]) == 3

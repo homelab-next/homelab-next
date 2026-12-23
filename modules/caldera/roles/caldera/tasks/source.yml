@@ -1,15 +1,66 @@
 # SPDX-License-Identifier: Apache-2.0
-# The pinned source tag, shallow, with its plugin submodules. force resets local drift in tracked
-# files; conf/local.yml, data/ and logs/ are gitignored upstream and so survive a re-clone.
+# The pinned source tag, shallow, with its plugin submodules. Local drift in tracked files is
+# reset; conf/local.yml, data/ and logs/ are gitignored upstream and so survive a re-clone.
+# A checkout already at the pinned commit is left without asking the remote (drift in tracked files
+# is put back from the checkout itself). Only the first clone is shallow: ansible's git module
+# crashes on any later run with `depth` over a tag checkout, so an existing one is fetched without.
+- name: Read the checked-out commit and the one the pinned tag names here
+  ansible.builtin.command:
+    argv: [git, -C, "{{ caldera_src }}", rev-parse, HEAD, "refs/tags/{{ caldera_version }}^{commit}"]
+  register: caldera_local
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Read the state of the submodules
+  ansible.builtin.command:
+    argv: [git, -C, "{{ caldera_src }}", submodule, status, --recursive]
+  register: caldera_submodules
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Decide whether the pinned release is already checked out
+  ansible.builtin.set_fact:
+    caldera_pinned: >-
+      {{ caldera_local.stdout_lines == [caldera_source_commit, caldera_source_commit]
+      and caldera_submodules.rc == 0
+      and caldera_submodules.stdout_lines | select('match', '[-+U]') | list | length == 0 }}
+
+# else git's fetch asks each plugin's remote for every commit the newly fetched history records, and
+# fails on one that is gone; the git module's submodule update fetches the ones the pinned release needs
+- name: Keep the fetch of an existing checkout out of the submodules
+  ansible.builtin.command:
+    argv: [git, -C, "{{ caldera_src }}", config, fetch.recurseSubmodules, "false"]
+  changed_when: false
+  when: not caldera_pinned and caldera_local.stdout | length > 0
+
 - name: Clone the source at the pinned release tag (force resets drift in tracked files)
   ansible.builtin.git:
     repo: "{{ caldera_source_repository }}"
     dest: "{{ caldera_src }}"
     version: "{{ caldera_version }}"
-    depth: 1
+    depth: "{{ omit if caldera_local.stdout else 1 }}"
     force: true
     recursive: true
   register: caldera_clone
+  when: not caldera_pinned
+
+- name: Put drift in tracked files back from the checkout
+  when: caldera_pinned
+  block:
+    - name: Look for drift in tracked files
+      ansible.builtin.command:
+        argv: [git, -C, "{{ caldera_src }}", status, --porcelain, --untracked-files=no, --ignore-submodules=untracked]
+      register: caldera_drift
+      changed_when: false
+      check_mode: false
+
+    - name: Reset the drifted files
+      ansible.builtin.command:
+        argv: [git, -C, "{{ caldera_src }}", reset, --hard, --recurse-submodules]
+      changed_when: true
+      when: caldera_drift.stdout | length > 0
 
 - name: Read the commit that was checked out
   ansible.builtin.command:

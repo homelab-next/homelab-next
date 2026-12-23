@@ -30,7 +30,11 @@ def fake_docker(tmp, answers, code=0):
 def export(tmp, answers, code=0):
     out = tmp / "textfile"
     out.mkdir(exist_ok=True)
-    env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
+    env = jinja2.Environment(
+        undefined=jinja2.StrictUndefined,
+        keep_trailing_newline=True,
+        autoescape=jinja2.select_autoescape(default_for_string=False),
+    )
     env.filters["to_json"] = json.dumps
     script = tmp / "script.py"
     script.write_text(env.from_string(TEMPLATE.read_text()).render(

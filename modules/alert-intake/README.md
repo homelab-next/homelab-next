@@ -39,9 +39,11 @@ body one `homelabnext.alert.created` 1.4 event (CloudEvents structured JSON, `sc
 
 1. **Idempotent by event id** (the shared state store, newest 5000; a corrupt file stops the service rather than starting empty): a redelivery is answered from the state and runs nothing.
 2. **Dedup key** = `detection`, the sorted `entities` (ADR-0049) and `data.origin.rule` when present; `create_alert(..., dedup_key=)` collapses a
-   repeat into the open alert's `count` (the contract's rule, done by the case store). A repeat never pages.
+   repeat into the open alert's `count` (the contract's rule, done by the case store). A repeat never pages. When the
+   answer to `create_alert` was lost, the same event's retry finds the alert it made itself with a count above 1; that
+   is still a NEW alert, unless another event had made it.
 3. **Promotion** only if `alert_intake_promote_min` names a severity (default empty: alerts, not cases).
-4. **Paging**: a NEW alert (count 1) at or above `alert_intake_page_min` (default `high`; the old lab paged only
+4. **Paging**: a NEW alert (not a repeat) at or above `alert_intake_page_min` (default `high`; the old lab paged only
    its top tier, so a SIEM level mapped below `high` never pages) is sent once to `alert_intake_notify_url`
    (the shared notification sender: bearer token, no redirect, topic `alert_intake_notify_topic`). `info` is recorded as `low`.
 5. **Canary**: a detection id under `alert_intake_canary_prefix` (default `det:canary`) is recorded, dismissed with the
@@ -51,7 +53,7 @@ body one `homelabnext.alert.created` 1.4 event (CloudEvents structured JSON, `sc
 ## An event for a triage agent
 
 Off by default. With **`alert_intake_event_intake_url`** set (the events intake's POST URL, path `/v1/events`,
-[events](../../docs/events.md)) each NEW alert (count 1) that is not a canary, whatever its severity, is also
+[events](../../docs/events.md)) each NEW alert (not a repeat) that is not a canary, whatever its severity, is also
 announced as one `homelabnext.ops.alert.firing` event of source `svc:alert-intake`, so that a StackStorm rule can
 start a triage agent at once ([docs/stackstorm.md](../../docs/stackstorm.md), D03).
 

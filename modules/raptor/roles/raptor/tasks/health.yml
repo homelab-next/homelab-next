@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Healthy means: the checkout is at the pinned commit, the environment imports upstream's own
-# runtime, the env file is the service user's 0600 and names only the gateway variables, nothing
+# runtime, upstream starts as the service user, the env file is the service user's 0600 and names only the gateway variables, nothing
 # is scheduled to start a run, and (when probed) the gateway accepts this instance's key.
 # Read-only: no run is started and no model is called.
 - block:
@@ -22,6 +22,10 @@
       register: raptor_health_semgrep
       changed_when: false
       failed_when: raptor_health_semgrep.rc != 0 or (raptor_health_semgrep.stdout | trim) != raptor_semgrep_version
+    - name: The framework starts as the service user, with a run's environment
+      ansible.builtin.command:
+        argv: [sudo, -n, -u, "{{ raptor_user }}", "{{ raptor_wrapper_path }}", probe]
+      changed_when: false
     - name: Bandit is at the pin
       ansible.builtin.command:
         argv: [sudo, -n, -u, "{{ raptor_user }}", "{{ raptor_bandit_venv }}/bin/bandit", --version]

@@ -49,9 +49,12 @@ module. The module declares what it needs (below); it does not open it.
   the data root (`/var/lib/hnx-modules/raptor`), and which writes only those and the results
   directory. The code (`src/`, `venv/`) and the configuration (`/etc/hnx-raptor`) are root's, so a
   run cannot change what runs the next one.
+  The one exception is `src/out`, the service user's: upstream creates it (its logs) on every start and
+  stops if it cannot. It also wants `src/codeql_dbs` and `src/engine/schemas` to exist; those stay root's.
 - **Source.** `git clone` of `https://github.com/gadievron/raptor.git` at the tag `raptor_version`
-  into `<data root>/src` (depth 1, `force`). The checked-out `HEAD` must equal `raptor_source_commit`:
-  a tag that moved is refused before anything is installed.
+  into `<data root>/src` (first clone depth 1, `force`). The checked-out `HEAD` must equal `raptor_source_commit`:
+  a tag that moved is refused before anything is installed. A checkout already at that commit is left
+  without contacting the remote (a local edit to a tracked file is still reset).
 - **Environment.** A virtualenv at `<data root>/venv` built with upstream's own documented
   prerequisites for the standalone CLI: Python 3.13 or newer (checked), the release's pinned
   `requirements.txt`, and Semgrep at `raptor_semgrep_version` (upstream: "Semgrep is needed for
@@ -155,6 +158,7 @@ same grammar to the list, so a malformed entry fails the deploy rather than bein
 
 ```text
 hnx-raptor list                       # the allowlist (no output: nothing is runnable)
+sudo -u hnx-raptor hnx-raptor probe  # can the framework start? runs nothing
 hnx-raptor check <target-spec>        # exit 0 if listed, 2 if not; runs nothing
 sudo -u hnx-raptor hnx-raptor run <target-spec>
 hnx-raptor runs                       # one summary line per past run
@@ -207,7 +211,7 @@ same targets as `raptor_targets`.
 |---|---|
 | `main` | validates, checks the key's form, creates the user and directories, installs the packages, clones the pinned source, builds the environment, writes the env file and the configuration, installs the wrapper |
 | `readiness` | the inputs are valid and the gateway key resolves in its form (preflight) |
-| `health` | the checkout is the pinned commit, the environment imports upstream's runtime and Semgrep is at the pin, the env file is 0600 and the service user's and holds only the gateway variables, the wrapper lists exactly the configured allowlist, the gateway accepts this instance's key for its model list (read-only; `raptor_probe_gateway: false` skips it) |
+| `health` | the checkout is the pinned commit, the environment imports upstream's runtime and Semgrep is at the pin, the env file is 0600 and the service user's and holds only the gateway variables, the framework starts as the service user with a run's environment (`hnx-raptor probe`), the wrapper lists exactly the configured allowlist, the gateway accepts this instance's key for its model list (read-only; `raptor_probe_gateway: false` skips it) |
 | `backup` | writes a fresh export, then a manifest naming the results and export directories (not the configuration directory, which holds the key) |
 | `restore` | `-e raptor_restore_source=<snapshot>`: checks the snapshot, then adds its files to the results; an existing run is never overwritten |
 | `upgrade` | validates a newer release and its 40-hex commit and records it as pending; the playbook exports, then converges (re-clone, commit check, reinstall) |

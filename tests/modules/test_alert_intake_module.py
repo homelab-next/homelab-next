@@ -131,7 +131,12 @@ def test_the_readiness_hook_looks_for_systemd_as_a_directory():
 
 
 def _render_env(**over) -> str:
-    env = jinja2.Environment(trim_blocks=True, undefined=jinja2.StrictUndefined)
+    env = jinja2.Environment(
+        trim_blocks=True,
+        undefined=jinja2.StrictUndefined,
+        # an environment file, not HTML
+        autoescape=jinja2.select_autoescape(default_for_string=False),
+    )
     env.filters["bool"] = bool
     values = yaml.safe_load((ROLE / "defaults" / "main.yml").read_text())
     for name, raw in yaml.safe_load((ROLE / "vars" / "main.yml").read_text()).items():

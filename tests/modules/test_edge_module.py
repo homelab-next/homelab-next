@@ -294,7 +294,8 @@ def _role_vars(**over) -> dict:
     v = {**ld.load_yaml(role / "defaults" / "main.yml"), **ld.load_yaml(role / "vars" / "main.yml")}
     v.update(caddy_logical_id="edge", **over)
     # the one Jinja expression among them, rendered as Ansible does
-    block = jinja2.Environment().from_string(v["caddy_trusted_proxies_block"]).render(v)
+    env = jinja2.Environment(autoescape=jinja2.select_autoescape(default_for_string=False))
+    block = env.from_string(v["caddy_trusted_proxies_block"]).render(v)
     v["caddy_trusted_proxies_block"] = block
     return v
 

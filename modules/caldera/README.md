@@ -38,9 +38,10 @@ posture: the server opens no connection of its own.
 ## What the role does
 
 - **Source.** `git clone` of `https://github.com/apache/caldera.git` at the tag `caldera_version`
-  into `<data root>/src` (depth 1, with the plugin submodules, `force` so a local edit to a tracked
+  into `<data root>/src` (first clone depth 1, with the plugin submodules; a local edit to a tracked
   file is reset). The checked-out `HEAD` must equal `caldera_source_commit`: a tag that moved is
-  refused before anything is built. `conf/local.yml`, `data/` and `logs/` are gitignored upstream,
+  refused before anything is built. A checkout already at that commit is left without contacting the
+  remote. `conf/local.yml`, `data/` and `logs/` are gitignored upstream,
   so a re-clone never touches them.
 - **Image.** `docker build` of the tree's own Dockerfile (variant `full`, so the offline atomic and
   emulation libraries are baked in), tagged `localhost/hnx-caldera:<version>` and labelled with the

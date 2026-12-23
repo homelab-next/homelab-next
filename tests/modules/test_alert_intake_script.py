@@ -554,6 +554,99 @@ def test_a_state_failure_is_one_true_log_line_and_never_raises(tmp_path, caplog,
     assert len(post.events) == 2
 
 
+class LosesTheAnswer(FakeCaseStore):
+    """Records the alert, but the answer to the first ``lost`` calls never arrives; with ``made``
+    False those calls did not reach the store at all."""
+
+    def __init__(self, lost=1, made=True):
+        super().__init__()
+        self.lost, self.made = lost, made
+
+    def create_alert(self, *a, **k):
+        if self.lost and not self.made:
+            self.lost -= 1
+            raise ConnectionError("refused")
+        alert = super().create_alert(*a, **k)
+        if self.lost:
+            self.lost -= 1
+            raise TimeoutError("no answer")
+        return alert
+
+
+@pytest.mark.parametrize("lost", [1, 3])
+def test_an_alert_whose_first_answer_was_lost_is_still_new(tmp_path, lost):
+    """The retry finds the alert its own lost attempt made, with a count above 1."""
+    intake, pages, post = eventing(tmp_path, store=LosesTheAnswer(lost))
+    for _ in range(lost):
+        with pytest.raises(ai.Downstream):
+            deliver(intake, event(severity="critical"))
+    assert pages.sent == [] and post.events == []
+    out = deliver(intake, event(severity="critical"))
+    assert out["paged"] is True and len(pages.sent) == 1 and len(post.events) == 1
+    # the next one of its kind is a repeat, and a redelivery runs nothing
+    assert deliver(intake, event("evt-2", severity="critical"))["paged"] is False
+    assert deliver(intake, event(severity="critical"))["duplicate"] is True
+    assert len(pages.sent) == 1 and len(post.events) == 1
+
+
+def test_an_alert_whose_first_answer_was_lost_is_new_after_a_restart_too(tmp_path):
+    store = LosesTheAnswer()
+    intake, _, _ = eventing(tmp_path, store=store)
+    with pytest.raises(ai.Downstream):
+        deliver(intake, event())
+    intake, pages, post = eventing(tmp_path, store=store)
+    assert deliver(intake, event())["paged"] is True
+    assert len(pages.sent) == 1 and len(post.events) == 1
+
+
+def test_an_attempt_recorded_by_the_version_before_counts_as_a_lost_answer(tmp_path):
+    store = LosesTheAnswer()
+    intake, pages, post = eventing(tmp_path, store=store)
+    with pytest.raises(ai.Downstream):
+        deliver(intake, event())
+    rec = intake.state.get("evt-1")
+    del rec["tries"]  # what the version before this counter left behind
+    intake.state.put("evt-1", rec)
+    assert deliver(intake, event())["paged"] is True
+    assert len(pages.sent) == 1 and len(post.events) == 1
+
+
+def test_a_crash_during_the_call_counts_as_a_lost_answer(tmp_path):
+    class Dies(FakeCaseStore):
+        def create_alert(self, *a, **k):
+            super().create_alert(*a, **k)
+            raise KeyboardInterrupt  # the process ends here: nothing after the call runs
+
+    store = Dies()
+    intake, _, _ = eventing(tmp_path, store=store)
+    with pytest.raises(KeyboardInterrupt):
+        deliver(intake, event())
+    store.__class__ = FakeCaseStore
+    intake, pages, _ = eventing(tmp_path, store=store)
+    assert deliver(intake, event())["paged"] is True and len(pages.sent) == 1
+
+
+@pytest.mark.parametrize("made", [True, False])
+def test_a_repeat_of_a_known_alert_stays_a_repeat_after_a_failed_attempt(tmp_path, made):
+    store = LosesTheAnswer(0, made)
+    intake, pages, post = eventing(tmp_path, store=store)
+    deliver(intake, event("evt-1"))
+    store.lost = 1
+    with pytest.raises(ai.Downstream):
+        deliver(intake, event("evt-2"))
+    assert deliver(intake, event("evt-2"))["paged"] is False
+    assert len(pages.sent) == 1 and len(post.events) == 1
+
+
+def test_a_repeat_that_comes_before_the_retry_does_not_take_the_page_away(tmp_path):
+    intake, pages, post = eventing(tmp_path, store=LosesTheAnswer())
+    with pytest.raises(ai.Downstream):
+        deliver(intake, event("evt-1"))
+    assert deliver(intake, event("evt-2"))["paged"] is False  # it cannot know of the lost one
+    assert deliver(intake, event("evt-1"))["paged"] is True
+    assert len(pages.sent) == 1 and len(post.events) == 1
+
+
 def test_a_409_is_final(tmp_path):
     intake, _, post = eventing(tmp_path, post=Posts("conflict"))
     deliver(intake, event())
