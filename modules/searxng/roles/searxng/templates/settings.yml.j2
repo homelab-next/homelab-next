@@ -27,5 +27,6 @@ engines:
 {% for name in searxng_engines_enabled %}
   - name: {{ name | to_json }}
     disabled: false
+    inactive: false
 {% endfor %}
 {% endif %}

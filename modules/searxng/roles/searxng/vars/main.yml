@@ -18,4 +18,7 @@ searxng_key_pattern: '^[A-Za-z0-9._~+=-]{32,256}\Z'
 searxng_name_pattern: '^[ -~]{1,64}\Z'
 # an engine's name as the product spells it (letters, digits, spaces, dots, dashes, underscores)
 searxng_engine_pattern: '^[a-z0-9][a-z0-9 ._-]{0,63}\Z'
+searxng_encyclopaedia_pattern: '^(.*\.)?(britannica\.com|wikidata\.org|wikimedia\.org|wikipedia\.org|wiktionary\.org)$'
+# fixed: the program's header names where it is installed
+searxng_canary_program: /usr/local/libexec/homelabnext/hnx-search-canary
 searxng_query_pattern: '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}\Z'

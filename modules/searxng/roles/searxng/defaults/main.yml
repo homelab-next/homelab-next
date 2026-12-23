@@ -34,5 +34,22 @@ searxng_validate_with_docker: true
 searxng_health_timeout: 20
 # the query the health hook searches for, and whether a search with no results fails health (it
 # does: a metasearch whose every engine is blocked answers 200 with nothing, which is not healthy)
-searxng_health_query: debian
+searxng_health_query: how to check disk usage on linux
 searxng_health_require_results: true
+# the search canary (tasks/canary.yml): empty is off. The node exporter's textfile directory on this guest
+searxng_canary_textfile_dir: ''
+# fixed, harmless questions any working web search answers; a query with fewer than min_results results
+# outside the general encyclopaedias counts as blind
+searxng_canary_queries:
+  - how to check disk usage on linux
+  - openssl security advisory
+  - python list comprehension
+searxng_canary_min_results: 3
+searxng_canary_pause_s: 30
+# 3 runs a day of 3 queries: often enough to see a blind day, far too few to get an address refused
+searxng_canary_oncalendar: "*-*-* 01,09,17:40:00 UTC"
+searxng_unit_dir: /etc/systemd/system
+# the shared last-run record of the canary's timer (role last_run)
+searxng_canary_last_run_dir: /var/lib/homelabnext/last-run
+searxng_canary_last_run_group: root
+searxng_canary_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run

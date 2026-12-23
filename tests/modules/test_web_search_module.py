@@ -183,7 +183,7 @@ def test_the_defaults_are_the_ported_settings():
     d = ld.load_yaml(MODULE / "roles" / MID / "defaults" / "main.yml")
     assert d[P + "port"] == 8095 and d[P + "safe_search"] == 0 and d[P + "request_timeout"] == 3.0
     assert d[P + "engines_disabled"] == [] and d[P + "health_require_results"] is True
-    assert d[P + "health_query"] == "debian"
+    assert d[P + "health_query"] == "how to check disk usage on linux"
     manifest = ld.load_yaml(MODULE / "module.yml")
     assert d[P + "key_ref"] in {c["secret"] for c in manifest["credentials"]}
 

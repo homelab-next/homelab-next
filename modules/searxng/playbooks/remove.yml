@@ -15,3 +15,12 @@
       ansible.builtin.file:
         path: "{{ searxng_data_root | default('/var/lib/hnx-modules/searxng') }}/config/settings.yml"
         state: absent
+    - name: Remove the search canary
+      ansible.builtin.include_role:
+        name: searxng
+        tasks_from: canary_off
+    - name: Delete the search canary's metrics
+      ansible.builtin.file:
+        path: "{{ searxng_canary_textfile_dir }}/{{ searxng_logical_id }}-canary.prom"
+        state: absent
+      when: searxng_canary_textfile_dir | default('') | length > 0

@@ -52,12 +52,24 @@
           - searxng_search.json.results is defined
           - searxng_search.json.results is sequence and searxng_search.json.results is not string
         fail_msg: "searxng: the JSON search did not answer a document with a results list (is the json format enabled?)"
-    - name: The search found something (an empty answer is not healthy)
+    # An encyclopaedia answers by title even while every web engine refuses the address, so its pages
+    # are no proof that the web search works.
+    - name: The search found something outside the encyclopaedias
       ansible.builtin.assert:
-        that: searxng_search.json.results | length > 0
+        that: >-
+          searxng_search.json.results | map(attribute='url') | map('urlsplit', 'hostname')
+          | reject('match', searxng_encyclopaedia_pattern) | list | length > 0
         fail_msg: >-
-          searxng: the search for '{{ searxng_health_query }}' returned no results (every engine may be
-          blocked or the guest may have no route out); set searxng_health_require_results to false
-          only for a site that accepts that
+          searxng: the search for '{{ searxng_health_query }}' returned no results outside the general
+          encyclopaedias (the web engines may refuse this address, or the guest has no route out); set
+          searxng_health_require_results to false only for a site that accepts that
       when: searxng_health_require_results | bool
+    - name: The canary's timer is armed
+      ansible.builtin.command:
+        argv: [systemctl, is-active, "hnx-{{ searxng_logical_id }}-canary.timer"]
+      changed_when: false
+      check_mode: false
+      when:
+        - searxng_canary_textfile_dir | length > 0
+        - searxng_start | bool
   tags: [health]

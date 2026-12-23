@@ -51,9 +51,15 @@ directory. It is never put in the compose file, the container's environment or a
 touch it run under `no_log`, and the health hook fails if the file is not 0600.
 
 **Enabling engines.** `searxng_engines_enabled` (default `[]`) switches on engines the product ships
-switched off (`disabled: false`, merged by name the same way). Use it when the default web engines refuse or
-throttle the site's address: the search then answers with what is left, often an encyclopaedia only, and the
-health query still passes.
+switched off or inactive (`disabled: false`, `inactive: false`, merged by name the same way). Use it when
+the default web engines refuse or throttle the site's address: the search then answers with what is left,
+often an encyclopaedia only. Keep several engines with indexes of their own on, so that one refusal does
+not blind the service, and measure a candidate from the site's own address before switching it on.
+
+**A burst blinds everyone.** An engine that refuses (too many requests, a CAPTCHA) is suspended for the
+whole instance, not for the caller that caused it (by default 3 minutes, an hour after a CAPTCHA). The
+role leaves those times alone. Space requests at the caller that sends bursts (many research products have
+a setting for the seconds between searches).
 
 **Disabling engines.** `searxng_engines_disabled` (default `[]`) is a list of engine names; each is
 rendered as `engines: [{name: <name>, disabled: true}]`. Because the file uses
@@ -70,11 +76,11 @@ this role does not render.
   refusal names the reference, never a value) and is 32 or more characters of the allowed alphabet.
 - **health** (read-only): the container is running and healthy; the settings file is 0600; `/healthz`
   answers 200; **and a real JSON search** (`/search?q=<searxng_health_query>&format=json`, default
-  query `debian`) answers 200 with a `results` list. **Zero results fail health**: a metasearch whose
-  engines are all blocked (or whose guest has no route out) still answers 200 with an empty list, so a
-  health check that stopped at `/healthz` would pass on a service that finds nothing. A site that
-  accepts an empty answer sets `searxng_health_require_results: false`; a body that is not a
-  result list fails either way.
+  query `how to check disk usage on linux`) answers 200 with a `results` list holding **at least one
+  result outside the general encyclopaedias**. A metasearch whose web engines all refuse it still answers
+  200, empty or with encyclopaedia pages found by title, and a health check that stopped at `/healthz`
+  or at "not empty" would pass it. A site that accepts that sets `searxng_health_require_results: false`;
+  a body that is not a result list fails either way. With the canary on, its timer must be armed.
 - **upgrade**: refuses a target that is not pinned by tag **and** digest or is another repository,
   records the bump, then the playbook converges on it. Nothing is exported first.
 - **backup, export, restore**: the service is stateless (the settings are rendered from the site's
@@ -85,6 +91,21 @@ this role does not render.
 
 A change to the rendered settings restarts a container that was already running (the product reads
 its settings at start); a first run and an unchanged re-run do not.
+
+## The search canary: seeing a blind search later
+
+A health hook runs at a deploy; engines start refusing on any day. Set `searxng_canary_textfile_dir` to the
+node exporter's textfile directory on the guest (off by default) and a timer asks
+`searxng_canary_queries` (three fixed, harmless questions) three times a day (`searxng_canary_oncalendar`),
+30 seconds apart: 9 queries a day, far below what gets an address refused. Each run of the timer (`timer:searxng/canary`)
+is written to the shared last-run record (role `last_run`, `/var/lib/homelabnext/last-run`). It writes
+`<dir>/<instance>-canary.prom`: `searxng_canary_timestamp_seconds`, `searxng_canary_blind_queries`
+(queries with fewer than `searxng_canary_min_results` = 3 results outside the encyclopaedias, or no answer),
+`searxng_canary_results{query="1"}`, `searxng_canary_engines_answering` and
+`searxng_canary_engine_unresponsive{engine="..."}`. No query or result text is written, and no other
+caller's search is read. The alert is the site's lab check on those metrics
+([`lab-checks`](../lab-checks/README.md), `route: seat` to keep it off the phone); require the timestamp
+to be fresh, so that a stopped canary is not a pass.
 
 ## Using it in a site
 
@@ -112,8 +133,8 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
 5. **The role's variables** (the overlay's `group_vars/mod_searxng_server.yml`):
    `searxng_logical_id: <instance>` (required). Optional, with their defaults: `searxng_port: 8095`,
    `searxng_safe_search: 0`, `searxng_instance_name: SearXNG`, `searxng_request_timeout: 3.0`,
-   `searxng_engines_disabled: []`, `searxng_health_query: debian`,
-   `searxng_health_require_results: true`. `searxng_bind` defaults to the inventory's `ansible_host`
+   `searxng_engines_disabled: []`, `searxng_health_query: how to check disk usage on linux`,
+   `searxng_health_require_results: true`, `searxng_canary_textfile_dir: ''` (off). `searxng_bind` defaults to the inventory's `ansible_host`
    (the guest's IPv4 address); a hostname is refused.
 6. **Apply**: `docker_engine` on the module group (`mod_searxng_server`), then the rendered
    `modules.yml` twice (the second `changed=0`), then the `health` hook.
@@ -126,8 +147,8 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
 - **Plain HTTP inside the lab.** No TLS and no accounts: the per-VM firewall is the only access
   control. Do not admit a network, only addresses.
 - **Search engines rate-limit and block.** A metasearch from one address is throttled or captcha'd by
-  some engines from time to time; the service then returns fewer results, and the health hook's
-  non-empty check is what notices when it returns none.
+  some engines from time to time; the service then returns fewer results. The health hook notices at a
+  deploy and the canary between deploys; neither tells which caller's burst caused it.
 - **The container's network is Docker's default bridge**, so `egress: internet` is a declaration the
   site grants, not a rule the module enforces; an outbound rule on Docker's FORWARD path is a
   follow-up.

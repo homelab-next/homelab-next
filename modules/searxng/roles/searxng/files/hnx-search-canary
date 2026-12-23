@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# hnx-script:
+#   id: searxng-search-canary
+#   kind: tool
+#   purpose: Ask the metasearch a few fixed questions and write how many results lie outside the general encyclopaedias, and which engines refused, as node exporter textfile metrics.
+#   owner: platform
+#   trigger: [role:searxng, timer:searxng/canary]
+#   inputs: "--url URL --out FILE --query TEXT (repeated) [--min-results N] [--pause S] [--timeout S]"
+#   outputs: the metrics file (query numbers and engine names, never a query or a result)
+#   exit:
+#     "0": the file was written
+#     "2": usage error
+#   installs_to: /usr/local/libexec/homelabnext/hnx-search-canary
+"""Ask the metasearch a few fixed, harmless questions and write what came back as node exporter
+textfile metrics. The product answers 200 with an empty list, or with encyclopaedia pages only, while
+every web engine refuses it: liveness does not show that, so this counts results.
+
+Writes query numbers and engine names only, never a query or a result. Always exits 0 once the file is
+written: the check that reads the metrics decides what is red.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+
+ENCYCLOPAEDIAS = (
+    "britannica.com",
+    "wikidata.org",
+    "wikimedia.org",
+    "wikipedia.org",
+    "wiktionary.org",
+)
+NAME = "searxng_canary"
+
+
+def outside_encyclopaedias(url: object) -> bool:
+    try:
+        host = urllib.parse.urlsplit(str(url)).hostname or ""
+    except ValueError:
+        return False
+    return bool(host) and not any(host == e or host.endswith("." + e) for e in ENCYCLOPAEDIAS)
+
+
+def ask(base: str, query: str, timeout: float):
+    """(results outside encyclopaedias, engines that found them, engines that did not answer), or None
+    when the service gave no result document."""
+    url = base.rstrip("/") + "/search?" + urllib.parse.urlencode({"q": query, "format": "json"})
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:  # noqa: S310 (the role's own URL)
+            doc = json.load(r)
+        good = [x for x in doc["results"] if outside_encyclopaedias(x.get("url"))]
+        engines = {str(e) for x in good for e in (x.get("engines") or [x.get("engine")]) if e}
+        refused = {str(e[0]) for e in doc.get("unresponsive_engines") or []}
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return None
+    return len(good), engines, refused
+
+
+def label(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+
+
+def render(answers: list, min_results: int, now: float) -> str:
+    engines: set[str] = set()
+    refused: set[str] = set()
+    lines = [f"{NAME}_timestamp_seconds {int(now)}", f"{NAME}_queries {len(answers)}"]
+    blind = 0
+    for n, got in enumerate(answers, 1):
+        count = 0
+        if got is not None:
+            count, found, unresponsive = got
+            engines |= found
+            refused |= unresponsive
+        blind += count < min_results
+        lines.append(f'{NAME}_results{{query="{n}"}} {count}')
+    lines.append(f"{NAME}_blind_queries {blind}")
+    lines.append(f"{NAME}_failed_requests {sum(got is None for got in answers)}")
+    lines.append(f"{NAME}_engines_answering {len(engines)}")
+    lines += [f'{NAME}_engine_unresponsive{{engine="{label(e)}"}} 1' for e in sorted(refused)]
+    return "\n".join(lines) + "\n"
+
+
+def write(path: str, text: str) -> None:
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".canary-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--url", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--query", action="append", required=True)
+    p.add_argument("--min-results", type=int, default=3)
+    p.add_argument("--pause", type=float, default=30.0)
+    p.add_argument("--timeout", type=float, default=30.0)
+    a = p.parse_args(argv)
+    answers = []
+    for i, query in enumerate(a.query):
+        if i:
+            time.sleep(a.pause)  # spaced: a burst is what gets an address refused
+        answers.append(ask(a.url, query, a.timeout))
+    write(a.out, render(answers, a.min_results, time.time()))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

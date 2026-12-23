@@ -33,12 +33,15 @@ def test_by_default_no_engine_is_named():
 @pytest.mark.parametrize(
     "off,on,want",
     [
-        ([], ["bing"], [{"name": "bing", "disabled": False}]),
+        ([], ["bing"], [{"name": "bing", "disabled": False, "inactive": False}]),
         (["qwant"], [], [{"name": "qwant", "disabled": True}]),
         (
             ["qwant"],
             ["bing"],
-            [{"name": "qwant", "disabled": True}, {"name": "bing", "disabled": False}],
+            [
+                {"name": "qwant", "disabled": True},
+                {"name": "bing", "disabled": False, "inactive": False},
+            ],
         ),
     ],
 )

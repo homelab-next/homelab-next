@@ -2291,6 +2291,7 @@
         "timer:retro_hunt/retro-hunt-run",
         "timer:risk_score/risk-score-run",
         "timer:rkhunter/scan",
+        "timer:searxng/canary",
         "timer:source_census/source-census-run",
         "timer:status_hub/hnx-hub-collect",
         "timer:status_hub/hnx-hub-login-token",
@@ -3375,6 +3376,26 @@
         "code:homelabnext/cli.py",
         "make:schemas",
         "script:product-name-lint"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the file was written",
+        "2": "usage error"
+      },
+      "id": "searxng-search-canary",
+      "inputs": "--url URL --out FILE --query TEXT (repeated) [--min-results N] [--pause S] [--timeout S]",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-search-canary",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the metrics file (query numbers and engine names, never a query or a result)",
+      "owner": "platform",
+      "path": "modules/searxng/roles/searxng/files/hnx-search-canary",
+      "purpose": "Ask the metasearch a few fixed questions and write how many results lie outside the general encyclopaedias, and which engines refused, as node exporter textfile metrics.",
+      "status": "active",
+      "trigger": [
+        "role:searxng",
+        "timer:searxng/canary"
       ]
     },
     {

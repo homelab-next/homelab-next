@@ -14,7 +14,7 @@ title: Web search on SearXNG
 description: Fills the web-search slot with SearXNG, one compose_app container with the default
   engine set, the JSON format on for API callers, the limiter off (an internal service whose
   callers are programs), settings rendered from variables and one secret key read by name at deploy;
-  stateless, with a health hook that must see a real JSON search return results.
+  stateless, with a health hook that must see a real JSON search return results outside the encyclopaedias.
 owner: operator
 author: agent:claude
 status: draft

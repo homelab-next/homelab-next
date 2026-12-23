@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Take the search canary away (switched off, or the module removed). Does nothing where it never was.
+- name: Is the canary's timer installed
+  ansible.builtin.stat:
+    path: "{{ searxng_unit_dir }}/hnx-{{ searxng_logical_id }}-canary.timer"
+  register: searxng_canary_timer
+
+- name: Stop the canary's timer
+  ansible.builtin.systemd_service:
+    name: "hnx-{{ searxng_logical_id }}-canary.timer"
+    enabled: false
+    state: stopped
+  when:
+    - searxng_canary_timer.stat.exists
+    - not ansible_check_mode
+
+- name: Delete the canary's units and program
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ searxng_unit_dir }}/hnx-{{ searxng_logical_id }}-canary.timer"
+    - "{{ searxng_unit_dir }}/hnx-{{ searxng_logical_id }}-canary.service"
+    - "{{ searxng_canary_program }}"
+  register: searxng_canary_gone
+
+- name: Forget the deleted units
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when:
+    - searxng_canary_gone is changed
+    - not ansible_check_mode

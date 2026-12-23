@@ -53,6 +53,7 @@
 #     - timer:retro_hunt/retro-hunt-run
 #     - timer:risk_score/risk-score-run
 #     - timer:rkhunter/scan
+#     - timer:searxng/canary
 #     - timer:source_census/source-census-run
 #     - timer:status_hub/hnx-hub-collect
 #     - timer:status_hub/hnx-hub-login-token
