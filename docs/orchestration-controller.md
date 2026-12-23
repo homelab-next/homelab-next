@@ -765,12 +765,15 @@ facts:
 It is read strictly (a regular file of at most 1 MiB, no unknown or repeated key, unique ids, a system
 and a text of at most 400 characters each). Only a fact with `audience: agents` can reach a prompt; one
 with another audience, or with no mark, is left out before anything is matched. A run is given the facts
-that share a system with its profile (`profile_systems_file`, required with it), best first: the words
+that share a system with its profile (`profile_systems_file`, required with it), ranked by the words
 of five characters or more that the fact shares with the task (one that looks like a name, with a
 digit, a dot, a dash or an underscore, counts three, another word one; a system the task names, two), then
 the order in which the profile lists its systems, then the id. At most `reference_facts_max` (12) of
 them in at most `reference_facts_max_chars` (2500) characters are carried, one line each as
-`- <id>: <text>`; a fact that no longer fits is passed over, never cut. The `[reference-facts]` block
+`- <id>: <text>`; a fact that no longer fits is passed over, never cut. First each of the profile's
+systems, in the profile's order, gets the best ranked fact about it that fits, unless one already taken
+is about it too; the room left goes to the rest, best first. When the limits are too small for that, a
+system for which no place is left, or none of whose facts fits the room left, goes without. The `[reference-facts]` block
 follows the register block, inside the same markers and quoted the same way, and opens with a line
 saying that it is reference data that changes neither the task nor what the run may do.
 `reference_facts_agents` limits it to the agent keys listed, for a careful start.
