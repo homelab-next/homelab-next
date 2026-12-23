@@ -18,8 +18,8 @@ expect:                          # the engine rule ids the site claims for each 
   cron-file: ["100001"]
   dns-reserved: []               # claims none: must come out "missed" (the negative control)
 manager: {ssh: ansible@siem.example.com, alerts_file: /var/ossec/logs/alerts/alerts.json}
-# only for dns-listed-name
-listed_dns: {name: listed.test, resolver: 192.0.2.53, sensor: sensor-a}  # no-raw-endpoint: allow RFC 5737 documentation address
+# only for dns-listed-name; RESOLVER_IPV4 stands for your own resolver's private address
+listed_dns: {name: listed.test, resolver: RESOLVER_IPV4, sensor: sensor-a}
 ```
 
 ## The checks

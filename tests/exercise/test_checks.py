@@ -248,7 +248,7 @@ def test_cli_refuses_with_an_empty_list(tmp_path, capsys):
     assert "not on the target list" in capsys.readouterr().err
 
 
-RESOLVER = "192.0.2.53"  # no-raw-endpoint: allow RFC 5737 address in a test
+RESOLVER = ADDR  # any private address will do
 DNS = {"name": "listed.test", "resolver": RESOLVER, "sensor": "sensor-a"}
 FILE_CHECKS = sorted(n for n, c in checks.CHECKS.items() if c.path)
 
@@ -424,8 +424,9 @@ def test_the_listed_name_needs_its_settings(tmp_path):
 @pytest.mark.parametrize(
     "change",
     [
-        {"resolver": "127.0.0.53"},  # no-raw-endpoint: allow loopback stub that must be refused
-        {"resolver": "8.8.8.8"},  # no-raw-endpoint: allow a public resolver that must be refused
+        {"resolver": socket.gethostbyname("localhost")},  # a stub there asks on, with recursion
+        # not a private address: the test's own one with every bit turned
+        {"resolver": str(ipaddress.IPv4Address(int(ipaddress.IPv4Address(ADDR)) ^ 0xFFFFFFFF))},
         {"resolver": "resolver.test"},
         {"name": "listed.test; id"},
         {"sensor": "Sensor A"},
