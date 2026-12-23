@@ -30,6 +30,7 @@
     name: "{{ agent_users_controller_user }}"
     groups: "{{ agent_users_profiles | map('regex_replace', '^', 'hnx-agent-') | list }}"
     append: true
+    create_home: false   # the module's default makes a missing home, and /nonexistent must stay missing
   when: agent_users_profiles | length > 0 and not ansible_check_mode
 
 - name: Remove what is no longer declared
