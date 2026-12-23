@@ -15,8 +15,9 @@ Read-only by construction: the handler answers ``GET`` and ``HEAD`` (every other
 - **withheld** (:data:`~homelabnext.status.views.WITHHELD_ROUTES`, ``red``): the strategy,
   projects, orchestration, baselines, map and directory pages, the HUD's lists (``/hud``) and the
   maps' script, the web app's manifest and icons (:mod:`homelabnext.status.webapp`) and the
-  phone app's data (``/app``, :mod:`homelabnext.status.app`), ``403`` unless the request passes the
-  trusted front door, judged before any site does any work, and access-logged;
+  phone app (``/app``: its page and files, :mod:`homelabnext.status.appshell`, and its data,
+  :mod:`homelabnext.status.app`), ``403`` unless the request passes the trusted front door, judged
+  before any site does any work, and access-logged;
 - **private** (:data:`~homelabnext.status.views.PRIVATE_ROUTES`, ``red``): ``/private/*``, front
   door plus the access log; ``/approvals``, front door plus the approver group.
 
@@ -76,7 +77,7 @@ from typing import Any
 from homelabnext._http import is_loopback
 from homelabnext.edge_identity import IDENTITY_HEADERS
 
-from . import webapp
+from . import appshell, webapp
 from .release import ReleaseError
 from .render import render_html, style_hash
 from .tls import CONNECTION_DEADLINE_S, HANDSHAKE_TIMEOUT_S, TLSSettings
@@ -520,7 +521,8 @@ def make_server(
     the HUD's named view.  ``/status.json`` is never either.
 
     ``app``: a :class:`homelabnext.status.app.AppSite`: what those pages say as JSON, under
-    ``/app`` (a withheld route).
+    ``/app`` (a withheld route), and with it the phone app's page and files
+    (:mod:`homelabnext.status.appshell`).
 
     The public view: ``/`` and ``/index.html`` (for every request the HUD does not take) and
     ``/status.json`` are the document through its release transform
@@ -739,7 +741,8 @@ def make_server(
                 if decision is None and agents:
                     decision = agents.authorize(client, self.headers)
                 if decision is None or not decision.allowed:
-                    return 403, "text/plain; charset=utf-8", b"forbidden: private view\n"
+                    plain = 403, "text/plain; charset=utf-8", b"forbidden: private view\n"
+                    return appshell.refused(route) or plain
                 if app is not None:
                     log = agents.access_log if agents else None
                     if hit := app.handle(
@@ -752,8 +755,10 @@ def make_server(
                         log=log,
                     ):
                         return hit
-                if hit := webapp.response(route):  # packaged files: no site and no document
-                    if agents.access_log is not None:
+                # packaged files: no site and no document
+                hit = (appshell.gone if app is None else appshell.response)(route)
+                if hit := hit or webapp.response(route, app=app is not None):
+                    if agents.access_log is not None and hit[0] == 200:
                         # a browser asks again with every page it loads: one line an hour
                         agents.access_log.append_throttled(decision.user or "", route.lstrip("/"))
                     return hit

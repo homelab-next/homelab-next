@@ -28,6 +28,7 @@ WHEEL_ALLOW = re.compile(
     r"|homelabnext/agent/terms\.md"  # the terms every agent session pack carries
     r"|homelabnext/status/maps/static/maps\.(?:js|css)"  # the interactive maps' script and style
     r"|homelabnext/status/static/[\w-]+\.png"  # the installed web app's icons
+    r"|homelabnext/status/static/app/(?:app\.(?:html|js|css)|sw(?:-gone)?\.js)"  # the phone app
     # the ATT&CK technique to tactic table the risk scorer reads (tools/build_attack_tactics.py)
     r"|homelabnext/risk/attack_tactics\.json"
     # what a range manifest and the list of templates must look like (homelabnext/range/plan.py)

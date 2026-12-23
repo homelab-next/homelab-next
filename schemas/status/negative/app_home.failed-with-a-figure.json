@@ -2,6 +2,8 @@
   "schema": "homelabnext.app_home/1",
   "why": "This page could not be built (KeyError).",
   "title": "Northwind status",
+  "user": null,
+  "website": null,
   "requests": 2,
   "requests_said": "2 requests are waiting for a decision.",
   "requests_last_read": "2026-09-21T14:13:20Z",

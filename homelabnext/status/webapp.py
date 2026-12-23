@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """The hub as an installable web app: the manifest, its icons and what a signed-in page adds to
-``<head>`` for them.  No service worker and no script.
+``<head>`` for them.  The app the icon opens is :mod:`homelabnext.status.appshell`.
 
 The files are packaged in ``static/`` and hold no lab data; their routes are withheld all the
 same, like the maps' script (:data:`~homelabnext.status.views.WITHHELD_ROUTES`), so the manifest
 link carries ``crossorigin="use-credentials"``: without it a browser asks with no cookie.  The
 icons are ``docs/brand/mark-dark.svg`` on ``#09090b`` (the maskable one keeps the mark inside the
 middle 80 percent); the touch icon is a copy of ``docs/brand/apple-touch-icon.png``.  ``id`` is
-``/app`` while ``start_url`` is ``/``, so that an installed app stays the same one when a page at
-``/app`` exists."""
+``/app`` on every hub, so an installed app stays the same one when its hub gains the page at
+``/app``; ``start_url`` is that page where the hub has it, else its home page."""
 
 from __future__ import annotations
 
@@ -43,7 +43,8 @@ HEAD = (
 )
 
 
-def manifest() -> bytes:
+def manifest(app: bool = False) -> bytes:
+    """``app``: whether this hub serves the phone app's page."""
     icons = [
         {"src": f"/static/{name}", "sizes": f"{size}x{size}", "type": "image/png"}
         | ({"purpose": purpose} if purpose else {})
@@ -51,7 +52,7 @@ def manifest() -> bytes:
     ]
     doc = {
         "id": "/app",
-        "start_url": "/",
+        "start_url": "/app" if app else "/",
         "scope": "/",
         "display": "standalone",
         "name": "Lab hub",
@@ -68,11 +69,11 @@ def _png(name: str) -> bytes:
     return (STATIC / name).read_bytes()
 
 
-def response(route: str) -> tuple[int, str, bytes] | None:
+def response(route: str, *, app: bool = False) -> tuple[int, str, bytes] | None:
     """``(200, content type, body)`` for one of :data:`ROUTES`, else None.  The caller has
-    already judged the request at the front door."""
+    already judged the request at the front door.  ``app``: as :func:`manifest`."""
     if route == MANIFEST_ROUTE:
-        return 200, MANIFEST_TYPE, manifest()
+        return 200, MANIFEST_TYPE, manifest(app)
     name = _PNG_ROUTES.get(route)
     return None if name is None else (200, "image/png", _png(name))
 
@@ -80,7 +81,7 @@ def response(route: str) -> tuple[int, str, bytes] | None:
 def page_csp(csp: str, ctype: str, body: bytes) -> str:
     """``csp``, plus ``manifest-src 'self'`` when the reply is a page that links the manifest.
     Every other reply keeps its policy as it is.  (``img-src 'self'``, which the icons need, is in
-    every page policy already.)"""
-    if ctype.startswith("text/html") and HEAD.encode("utf-8") in body:
+    every page policy already.)  The phone app's own policy names it already."""
+    if "manifest-src" not in csp and ctype.startswith("text/html") and HEAD.encode() in body:
         return f"{csp}; manifest-src 'self'"
     return csp

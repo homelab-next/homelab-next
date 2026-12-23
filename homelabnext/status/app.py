@@ -41,6 +41,7 @@ from . import hud_words as W
 from . import mdsafe
 from .agents.auth import AccessLog, Decision
 from .model import iso
+from .views import REGISTER_PANELS
 
 __all__ = ["ROUTES", "AppSite"]
 
@@ -60,6 +61,8 @@ NO_READING = "The hub has no such source, or the address does not name one readi
 NOT_WAITING = "This request is not waiting for a decision."
 NOT_TOLD = f"{NOT_WAITING} What became of it could not be read."
 NO_VALIDATOR = "no validator answer"
+#: the website's wide or long pages, which the app links instead of drawing them
+WIDE_PAGES = REGISTER_PANELS | {"topology", "dataflow"}
 NO_WORK_READ = "Running work could not be measured: no source that reports it has been read."
 WORK_SILENT = "Running work could not be measured: a source that reports it is silent."
 NOT_KNOWN_WHO = "Who decided this, and when, could not be read."
@@ -333,7 +336,7 @@ class AppSite:
                 log.append_throttled(user, route.lstrip("/"))
         try:
             if route == HOME:
-                code, said = self._home(document)
+                code, said = self._home(document, user)
             elif route == READING:
                 code, said = self._reading(q, document)
             elif route == BRIEF:
@@ -358,7 +361,7 @@ class AppSite:
         return code, JSON_TYPE, json.dumps(doc, allow_nan=False).encode("utf-8"), {}
 
     # -- readings ---------------------------------------------------------
-    def _home(self, document: Callable[[], Mapping[str, Any]]) -> Answer:
+    def _home(self, document: Callable[[], Mapping[str, Any]], user: str) -> Answer:
         if self.hud is None:
             return 404, {**_EMPTY[HOME], "why": NOT_CONNECTED}
         # asked for before the page takes its count: the time can be too old, never too new
@@ -371,6 +374,12 @@ class AppSite:
         return 200, {
             "why": None,
             "title": str(doc.get("title") or "Status"),
+            "user": _or_none(user),
+            "website": [
+                {"title": str(m["title"]), "href": m["href"]}
+                for m in doc["menu"]
+                if m.get("panel") in WIDE_PAGES and m["available"]
+            ],
             "requests": ctx.waiting_count,
             "requests_said": waits,
             "requests_last_read": iso(read) if read is not None else None,
@@ -563,8 +572,9 @@ def _decision(kind: str, rec: Mapping[str, Any] | None, now: float) -> dict[str,
 _EMPTY: dict[str, dict[str, Any]] = {
     HOME: dict.fromkeys(
         (
-            "why", "title", "requests", "requests_said", "requests_last_read", "sections", "lanes",
-            "lines", "running", "running_count", "running_said", "pins", "sources",
+            "why", "title", "user", "website", "requests", "requests_said", "requests_last_read",
+            "sections", "lanes", "lines", "running", "running_count", "running_said", "pins",
+            "sources",
         )
     ),
     READING: dict.fromkeys(("why", "source", "readings")),

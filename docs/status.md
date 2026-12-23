@@ -1,6 +1,6 @@
 ---
-summary: 'The read-only status hub: sources, views, status.json, events, agents, the collector, the mTLS edge hop, Approvals, the registers and a phone app''s data.'
-summary_of: outline:sha256:7206dc938e060022
+summary: 'The read-only status hub: sources, views, status.json, events, agents, the collector, the mTLS edge hop, Approvals, the registers and the phone app.'
+summary_of: outline:sha256:35c5fb1b20c3e8b6
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -488,7 +488,7 @@ Each sits in the `private` group at `red` (`WITHHELD_PANELS` in `homelabnext/sta
 | `links`, `schedule`, `roster`, `mcp-servers` | `group: directory` | the service directory and its sign-ins, every scheduled job, the agent roster (which reads the sessions unfiltered) and the MCP servers with their grants |
 
 `hnx status serve` judges their routes (`WITHHELD_ROUTES`: each page's path, anything below it,
-the phone app's data under `/app`, and the maps' script) before any site does any work: `403` to anyone not through the trusted
+the phone app and its data under `/app`, and the maps' script) before any site does any work: `403` to anyone not through the trusted
 front door, the same `403` whether or not that site is configured, and always when no activity
 store with a front door is configured; a request that passes is access-logged like every private
 view. They get the full document, since only the
@@ -504,9 +504,10 @@ The signed-in pages link a web app manifest (`/manifest.webmanifest`) and icons 
 (`homelabnext.status.webapp`), so a phone or tablet can put the hub on its home screen and open it
 full screen. The routes are withheld like the maps' script (`403` without the front door), and the
 manifest link carries `crossorigin="use-credentials"` so the browser sends the sign-in cookie. Those
-pages' Content-Security-Policy adds `manifest-src 'self'`. There is no service worker: with the hub
-out of reach the app shows the browser's own error. The public page and written files link none of
-it. Installing on Android makes the browser build a small package through its vendor, so assume the
+pages' Content-Security-Policy adds `manifest-src 'self'`. The icon opens
+[the phone app](#the-phone-app) (`start_url` is `/app`); on a hub without it, the home page. The
+`id` is `/app` on both, so what is installed stays the same app. The public page and written files
+link none of it. Installing on Android makes the browser build a small package through its vendor, so assume the
 app's name, icon and address leave the device; no hub data does.
 
 ## 5. Events and the graph
@@ -1633,7 +1634,7 @@ state, word and count comes from the function the page draws from.
 
 | Route | What it says |
 |---|---|
-| `/app/home.json` | the home page: sections, the three lanes, lines, running work, pins with their trend, and how many requests wait |
+| `/app/home.json` | the home page: sections, the three lanes, lines, running work, pins with their trend, how many requests wait, who asks, and which wide pages of the website this hub has |
 | `/app/reading.json?source=&item=` | the page of one reading: its facts, what to do, the runbook and the way on |
 | `/app/requests.json` | the requests on the Approvals page, without their text and without a token |
 | `/app/request.json?request=` | one waiting request in full, with its form token for `POST /approvals/decide` when this person may decide |
@@ -1659,6 +1660,58 @@ state, word and count comes from the function the page draws from.
   in `_html` holds HTML, made by the hub's own renderer (`homelabnext.status.mdsafe`).
 - **Access log.** Polling is one line an hour per person and route; opening one request is a line
   every time, with the request's id.
+
+### The phone app
+
+`/app` is the hub for a phone: a page that holds no data, one script and one style sheet
+(`homelabnext/status/static/app/`, served by `homelabnext.status.appshell`), which draw the answers
+above. A hub serves it when it serves those (`hnx status serve` with a front door). This first
+version only reads: a decision is made on the website, one press away.
+
+| Address | View |
+|---|---|
+| `/app` | Now: how many requests wait, then the home page's three lanes |
+| `/app/requests`, `/app/requests?request=` | the requests, and one in full, with a link to it on `/approvals` |
+| `/app/lab` | pins, lines, running jobs, every section, and when each source was last read |
+| `/app/reading?source=&item=` | one reading: what to do, its facts, runbook and trend |
+| `/app/more`, `/app/brief` | the website's wide pages and who is signed in; the daily brief |
+
+- **Left out on purpose.** The home page's Control plane cards are not in `home.json` and so not in
+  the app: they are on the website, which *More* links.
+- **Who.** All of `/app` is withheld (`403` without the front door), the files too.
+- **How old.** It asks every 30 seconds while it is on the screen, at once on return, never while
+  hidden. A view says when the hub last read its source; *Now* and *Lab* have many sources and name
+  the newest reading, and *Lab* lists every source's own. An answer older than a minute gets a line
+  that says so and takes the count off the tab; the page's title never holds a count.
+- **No answer is not a figure.** Each has a screen of its own, without old figures: signed out
+  (`401`, or a redirect to the sign-in), not allowed (`403`), an answer that is not the hub's, and
+  the lab out of reach. Signing in returns to the same address. After a lost round the view comes
+  back where its reader was, with the new answer.
+- **A request.** Its text stands there whole. Of the table of its first lines the app leaves out
+  `agent` and `title` where they say, letter for letter, what the head of the view says; any other
+  value stays. The file, the text id and, for a proposal (`vault.gate`), the action and target are
+  behind *Technical text*; for a program's request action and target are what is asked for, and stay
+  in sight.
+- **Text.** Every value goes in as text; only a field ending in `_html` becomes elements, through a
+  fixed list of them. The policy of `/app` allows the hub's own files and nothing inline.
+- **What the phone keeps.** The service worker (`/app/sw.js`) keeps the page, the script, the style
+  sheet and one icon, each checked against its hash, under a name made from their content: a new
+  release is there at the next start. It never answers or keeps a request for data, and if the
+  phone's storage fails the app opens from the hub. `localStorage` holds the ids of the readings a
+  person pinned, and nothing the hub said.
+- **Taking the app back.** The app has no switch of its own: a hub serves it with its data, whenever
+  it has the signed-in home page (`hud:`). A phone keeps an installed service worker until the hub
+  gives it another, so a hub without the app answers `/app/sw.js` with one that removes itself and
+  the app's stores (`sw-gone.js`): a phone that opens the app gives it up by itself, about a second
+  later, and then finds a page that links the website. **After going back to a release from before
+  the app, a phone keeps the old version until somebody presses *Load the new app* on it**: such a
+  hub answers `/app/sw.js` with `404`, and a browser then keeps the worker it has. The old version
+  shows no figures there, only *This hub has no phone app* with that button and a link to the
+  website. So take the app back with a release that has `sw-gone.js`, where there is a choice.
+
+The tests run the script in jsdom (`tests/status/test_app_script.py`, with `HNX_JSDOM_DIR`) and in
+a browser (`tests/browser/test_app_browser.py`, in named steps, which `pytest -s` shows;
+`HNX_APP_SHOTS=DIR` saves a picture of every view).
 
 ## 7. Product collectors (stage 2)
 

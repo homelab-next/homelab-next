@@ -114,6 +114,9 @@ homelabnext = [
   "status/maps/static/*.js",
   "status/maps/static/*.css",
   "status/static/*.png",
+  "status/static/app/*.html",
+  "status/static/app/*.js",
+  "status/static/app/*.css",
 ]
 
 [tool.ruff]
