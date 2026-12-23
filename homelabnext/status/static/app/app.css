@@ -237,6 +237,8 @@ input, textarea {
 }
 textarea { min-height: 300px; line-height: 1.45; resize: vertical; }
 label { display: block; font-size: .875rem; color: var(--mut); margin-bottom: 6px; }
+dd code { direction: ltr; unicode-bidi: isolate-override; white-space: pre-wrap; overflow-wrap: anywhere; }
+ins, del { white-space: pre-wrap; }
 ins { background: #4a3f05; color: #fff0a6; text-decoration: none; padding: 1px 3px; border-radius: 4px; }
 del { color: var(--mut); }
 .end, .exactend { height: 1px; }

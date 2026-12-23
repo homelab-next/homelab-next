@@ -47,13 +47,15 @@ class Driver:
     def ask(self, given: dict, limit: float = LIMIT_S) -> str:
         """The driver's answer to one scenario, as it wrote it."""
         proc = self.proc or self._start()
-        line, why = b"", ""
         try:
             proc.stdin.write(json.dumps(given).encode() + b"\n")
             proc.stdin.flush()
             line, why = self._line(proc, time.monotonic() + limit)
         except OSError as exc:
-            why = f"the driver is gone: {exc}"
+            line, why = b"", f"the driver is gone: {exc}"
+        except BaseException:  # its answer may still come, and would be the next one's
+            self._end()
+            raise
         if not why and line.startswith(b'{"broke":'):
             why = json.loads(line)["broke"]
         if why:

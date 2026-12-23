@@ -278,7 +278,7 @@ def _notes(r: Mapping[str, Any], f: Mapping[str, Any], texts: A.Texts) -> list[s
     raw = r.get("params")
     if not texts.proposal and isinstance(raw, Mapping):
         notes += [
-            f"hidden by the lab: parameter {k}"
+            f"hidden by the lab: parameter {mdsafe.quoted_name(k)}"
             for k, v in sorted(raw.items())
             if isinstance(v, str) and A._KEYED_RE.fullmatch(v)
         ]
@@ -439,27 +439,31 @@ class AppSite:
         }
 
     # -- requests ---------------------------------------------------------
-    def _pending(self, empty: Mapping[str, Any]) -> tuple[list[Mapping[str, Any]] | None, Any]:
-        """``(rows, None)``, or ``(None, the answer)`` when there are none to be had."""
+    def _pending(
+        self, empty: Mapping[str, Any]
+    ) -> tuple[tuple[list[Mapping[str, Any]], int] | None, Any]:
+        """``((rows, how many were no object), None)``, or ``(None, the answer)`` when there are
+        none to be had."""
         if self.approvals is None:
             return None, (404, {**empty, "why": NOT_CONNECTED})
         try:
             answered = list(self.approvals.client.pending())
             rows = [r for r in answered if isinstance(r, Mapping)]
-            if len(rows) < len(answered):
-                left = len(answered) - len(rows)
+            left = len(answered) - len(rows)
+            if left:
                 print(f"hnx status serve: approvals: {left} row(s) not an object", file=sys.stderr)
             self._answered = self.approvals.clock()
-            return rows, None
+            return (rows, left), None
         except Exception as exc:  # down, or it refused the relay: the page's own status and words
             times = [t for t in (self._answered, self.approvals.last_counted()) if t is not None]
             last = iso(max(times)) if times else None
             return None, (502, {**empty, "why": A.broker_silent(exc), "last_read": last})
 
     def _requests(self, can: bool) -> Answer:
-        rows, failed = self._pending({**_EMPTY[REQUESTS], "can_decide": can})
-        if rows is None or self.approvals is None:
+        got, failed = self._pending({**_EMPTY[REQUESTS], "can_decide": can})
+        if got is None or self.approvals is None:
             return failed
+        rows, unread = got
         said = []
         for r in rows:
             f, texts = _read(r)
@@ -468,7 +472,8 @@ class AppSite:
             "why": None,
             "last_read": iso(self.approvals.clock()),
             "can_decide": can,
-            "waiting": A.undecided(rows),
+            "waiting": A.undecided(rows) + unread,  # as the page counts them
+            "unread": unread,
             "requests": said,
         }
 
@@ -476,9 +481,10 @@ class AppSite:
         empty = _EMPTY[REQUEST]
         if rid is None:
             return 404, {**empty, "why": NOT_WAITING}
-        rows, failed = self._pending(empty)
-        if rows is None or self.approvals is None:
+        got, failed = self._pending(empty)
+        if got is None or self.approvals is None:
             return failed
+        rows = got[0]
         site, now = self.approvals, self.approvals.clock()
         read = {"last_read": iso(now)}
         r = next((r for r in rows if r.get("request_id") == rid), None)
@@ -610,7 +616,7 @@ _EMPTY: dict[str, dict[str, Any]] = {
         )
     ),
     READING: dict.fromkeys(("why", "source", "readings")),
-    REQUESTS: {**dict.fromkeys(("why", "last_read", "waiting", "requests")), "can_decide": False},
+    REQUESTS: {**dict.fromkeys(("why", "last_read", "waiting", "unread", "requests")), "can_decide": False},
     REQUEST: dict.fromkeys(("why", "last_read", "request", "became")),
     BRIEF: dict.fromkeys(("why", "stale", "last_read", "page", "brief")),
 }  # fmt: skip

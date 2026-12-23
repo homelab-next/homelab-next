@@ -53,7 +53,7 @@ def logged(lab):
 def stashed(lab):
     """It ends signed out, with what was typed in the tab's store."""
     given = left_behind(
-        lab, ["click", "=Deny"], ["type", ["note", "kept"]], ["click", "Deny this request"], "look",
+        lab, ["click", "=Deny"], ["type", ["note", "kept"]], ["tick", 600], ["click", "Deny this request"], "look",
     )  # fmt: skip
     given["answers"] = {**given["answers"], "/approvals/decide": {"status": 401, "text": "x"}}
     return given
@@ -101,3 +101,21 @@ def test_the_shared_process_ends_with_its_input(lab, driver):
     proc = driver.proc
     driver.close()
     assert proc.returncode == 0 and driver.proc is None
+
+
+@in_jsdom
+@pytest.mark.parametrize("stopped", [KeyboardInterrupt, RuntimeError])
+def test_an_answer_that_was_not_waited_for_is_nobody_elses(lab, driver, monkeypatch, stopped):
+    first = scenario(told(lab), "look", url=AT_REQUEST)
+    second = scenario(told(lab), "look", url="/app/requests")
+    wanted = app_driver.alone(second)
+    driver.ask(first)
+
+    def gave_up(*_a):
+        raise stopped
+
+    with monkeypatch.context() as patched:
+        patched.setattr(app_driver.Driver, "_line", gave_up)
+        with pytest.raises(stopped):
+            driver.ask(first)
+    assert driver.proc is None and driver.ask(second) == wanted

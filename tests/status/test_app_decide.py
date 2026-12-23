@@ -315,7 +315,7 @@ def test_a_denial_whose_answer_is_lost_is_read_from_the_decisions(lab):
     _reply, after = filed(lab, "deny")
     assert after[REQUEST]["status"] == 404 and after[REQUEST]["doc"]["became"]["kind"] == "denied"
     seen = one(with_reply(before, {"fail": True}, after), ["click", "=Deny"],
-               ["click", "Deny this request"], ["tick", 2000], url=AT_REQUEST)  # fmt: skip
+               ["tick", 600], ["click", "Deny this request"], ["tick", 2000], url=AT_REQUEST)  # fmt: skip
     assert "Denied by sso:operator" in seen["view"] and seen["hold"] is None
 
 
@@ -403,7 +403,7 @@ def test_deny_asks_for_a_reason_in_place_and_then_a_second_button(lab):
     reply, after = filed(lab, "deny", note="not tonight")
     opened, back, done = drive(
         with_reply(before, reply, after), ["click", "=Deny"], "look", ["type", ["note", "not tonight"]],
-        ["click", "Go back"], "look", ["click", "=Deny"], ["click", "Deny this request"], "look",
+        ["click", "Go back"], "look", ["click", "=Deny"], ["tick", 600], ["click", "Deny this request"], "look",
         url=AT_REQUEST, endAt=LONG_TEXT,
     )  # fmt: skip
     assert (
@@ -420,8 +420,8 @@ def test_deny_asks_for_a_reason_in_place_and_then_a_second_button(lab):
 def test_a_reason_is_at_most_500_characters_and_may_be_empty(lab):
     answers = with_reply(rated(lab), {"fail": True})
     empty, long = drive(
-        answers, ["click", "=Deny"], ["click", "Deny this request"], ["tick", 2000], "look",
-        ["type", ["note", "x" * 600]], ["click", "Deny this request"], ["tick", 2000], "look",
+        answers, ["click", "=Deny"], ["tick", 600], ["click", "Deny this request"], ["tick", 2000], "look",
+        ["type", ["note", "x" * 600]], ["tick", 600], ["click", "Deny this request"], ["tick", 2000], "look",
         url=AT_REQUEST,
     )  # fmt: skip
     assert "note" not in empty["posted"][0]["fields"]
@@ -576,7 +576,7 @@ def test_signed_out_on_the_press_keeps_the_note_for_the_return_and_nothing_else(
     before = rated(lab)
     lost, back = drive(
         with_reply(before, out), ["click", "=Deny"], ["type", ["note", "not tonight"]],
-        ["click", "Deny this request"], "look", "reload", "look", url=AT_REQUEST,
+        ["tick", 600], ["click", "Deny this request"], "look", "reload", "look", url=AT_REQUEST,
     )  # fmt: skip
     assert lost["h1"] == ["Your sign-in has ended"] and "What you typed is kept." in lost["view"]
     assert "sensor-1" not in lost["outside"] and "Rotate keys" not in lost["outside"]

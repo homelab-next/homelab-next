@@ -196,6 +196,9 @@ const DO = {
     n.dispatchEvent(new win.Event("input", { bubbles: true }));
     await settle();
   },
+  // a box that holds something without having said so
+  poke: async ([id, value]) => { win.document.getElementById(id).value = value; await settle(); },
+  pageshow: async () => { win.dispatchEvent(Object.assign(new win.Event("pageshow"), { persisted: true })); await settle(); },
   endAt: (px) => { endAt = px; },
   look: () => seen.push(look()),
   answers: (more) => { answers = { ...answers, ...more }; },

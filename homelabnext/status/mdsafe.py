@@ -180,6 +180,9 @@ def _name(name: str) -> str:
     return json.dumps(name, ensure_ascii=False) if odd else name
 
 
+quoted_name = _name  # the same quoting where a name stands in words that are not HTML
+
+
 def name_html(name: str) -> str:
     """How every parameter's name is written, wherever the card names one."""
     return f'parameter <code class="nm">{one_line(_name(name))}</code>'

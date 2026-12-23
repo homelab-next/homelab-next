@@ -779,7 +779,8 @@ def test_a_row_that_is_no_object_does_not_take_the_page(served, broker, capsys, 
     assert status == 200 and "This request cannot be drawn: TypeError." in bad
     assert "<button" not in bad and 'value="approve"' in page
     code, listed = AppSite(None, approvals=site)._requests(True)
-    assert code == 200 and [r["id"] for r in listed["requests"]] == [RID] and listed["waiting"] == 1
+    assert code == 200 and [r["id"] for r in listed["requests"]] == [RID]
+    assert (listed["waiting"], listed["unread"]) == (2, 1)  # counted, and said
     assert "1 row(s) not an object" in capsys.readouterr().err
     assert site.waiting() is None  # the count of such an answer stays not measured
     status, _, _ = _post(base, _form(site))

@@ -1636,7 +1636,7 @@ state, word and count comes from the function the page draws from.
 |---|---|
 | `/app/home.json` | the home page: sections, the three lanes, lines, running work, pins with their trend, how many requests wait, who asks, and which wide pages of the website this hub has |
 | `/app/reading.json?source=&item=` | the page of one reading: its facts, what to do, the runbook and the way on |
-| `/app/requests.json` | the requests on the Approvals page, without their text and without a token |
+| `/app/requests.json` | the requests on the Approvals page, without their text and without a token; `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too |
 | `/app/request.json?request=` | one waiting request in full, with its form token for `POST /approvals/decide` when this person may decide |
 | `/app/brief.json` | the newest daily brief, as stored and in its page's words |
 
@@ -1690,8 +1690,11 @@ thing: a person's decision on a request, [sent as the website's own form](#decid
   (`401`, or a redirect to the sign-in), not allowed (`403`), an answer that is not the hub's, and
   the lab out of reach. Signing in returns to the same address. After a lost round the view comes
   back where its reader was, with the new answer.
-- **A request.** Its text stands there as written, as on the card, followed by every parameter
-  under *Also part of this request*, never folded, and by the card's notes.  The file, the text id
+- **A request.** The card's notes stand above the text.  The text stands there as written, as on
+  the card, followed by every parameter under *Also part of this request*, never folded.  Title,
+  agent, kind, action, target and actor mark a tab and every hidden character, as the card does.  A
+  row of the broker's answer that cannot be read is not listed; the list says how many there are and
+  sends the reader to the Approvals page.  The file, the text id
   and, for a proposal (`vault.gate`), the action and target are behind *Technical text*; for a
   program's request action and target are what is asked for, and stay in sight.  The grounding badge
   is green when all was found, plain when there was nothing to check, and else amber.
@@ -1736,14 +1739,19 @@ The app is only stricter.
   stays.
 - **Hidden characters** are drawn as the card draws them, as marks with their code; what is edited
   and posted keeps them.
-- **Deny** asks for a reason (optional, 500 characters), then a second button. **Edit** shows the
-  proposal text only, and is approved with the same hold.
+- **Deny** asks for a reason (optional, 500 characters), then a second button, which takes no press
+  for the first 0.6 s: two quick taps file nothing. **Edit** puts the proposal text in a box, with
+  the card's notes and every other parameter below it, and is approved with the same hold.
+- **What is sent is what the box shows.** Where the two differ, nothing is sent and the screen says
+  so.
 - **A fresh copy.** A text that can be decided is read again once it is a minute old and on return
   to the app (so an open request is a line in the access log each minute). A changed text is shown
-  with what changed, and says that nothing was approved or denied.
+  with what changed, and says that nothing was approved or denied.  In those lines blanks stand, and
+  a line that ends in one is in quotes.
 - **Sent once.** The app queues nothing and sends nothing again, the service worker never sees the
   request, and one request has at most one decision under way. A browser may repeat a POST by
-  itself when the connection closes without an answer; the hub files it once.
+  itself when the connection closes without an answer; the hub files it once.  A refusal is said
+  with its reason, also one in plain text from before the request was judged.
 - **What happened is read, not guessed.** After every answer, and after none, the app reads the
   request and its recorded decision and says that.  With a decision on record it says nothing of
   what this press did, except for a request somebody had approved otherwise.  If it cannot read:
@@ -1751,11 +1759,15 @@ The app is only stricter.
   signed-out, not-allowed and out-of-reach screens.
 - **Signed out.** A typed reason or edited text is kept in `sessionStorage` under the request's id
   and digest, with the name of the person, until that person is back.  Anybody else's is dropped.
-  It goes with a decision or another digest.
+  It goes with a decision or another digest, from the tab's store too.
+- **Who is here now.** After the app was out of sight or signed out, and while the tab's store holds
+  a draft, no box opens until `home.json` has named the person.  A reason or a changed text is sent
+  only after it has named the same person once more; otherwise nothing is sent.
 - **A viewer** who may not decide gets no button and no token, and is told why.
 
 The tests run the script in jsdom (`tests/status/test_app_script.py`, the decisions in
-`tests/status/test_app_decide.py`, with `HNX_JSDOM_DIR`) and in
+`tests/status/test_app_decide.py`, `test_app_card.py` and `test_app_review.py`, with
+`HNX_JSDOM_DIR`) and in
 a browser (`tests/browser/test_app_browser.py`, in named steps, which `pytest -s` shows;
 `HNX_APP_SHOTS=DIR` saves a picture of every view).
 
