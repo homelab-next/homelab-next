@@ -408,6 +408,9 @@ def test_the_controller_joins_each_group_and_must_already_exist():
     t = _task("main.yml", "Put the controller")
     assert t["ansible.builtin.user"]["append"] is True
     assert (
+        t["ansible.builtin.user"]["create_home"] is False
+    )  # else the module creates a missing home
+    assert (
         t["ansible.builtin.user"]["groups"]
         == "{{ agent_users_profiles | map('regex_replace', '^', 'hnx-agent-') | list }}"
     )
