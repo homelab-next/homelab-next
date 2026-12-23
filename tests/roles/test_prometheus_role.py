@@ -17,9 +17,11 @@ nothing is started): the steps main does before the container.
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import json
 import os
+import pty
 import pwd
 import shutil
 import subprocess
@@ -888,6 +890,20 @@ def test_an_unfinished_or_malformed_record_fails_health(tmp_path, finished):
     assert r.returncode != 0 and "no fresh last-run record" in r.stdout
 
 
+def _lines(cmd, env, cwd):
+    """The lines of a program as it writes them, and then its exit code.  Through a terminal: ansible
+    does not flush, so through a pipe all its lines can come at the end; PYTHONUNBUFFERED does not
+    help an installed copy whose start line says ``python -E``."""
+    main, side = pty.openpty()
+    with subprocess.Popen(
+        cmd, stdin=subprocess.DEVNULL, stdout=side, stderr=side, env=env, cwd=cwd
+    ) as play:
+        os.close(side)
+        with open(main, encoding="utf-8", errors="replace") as said, contextlib.suppress(OSError):
+            yield from said  # the end of a terminal is an error (EIO) on Linux
+    yield play.returncode
+
+
 def test_a_read_during_a_run_is_repeated_until_the_run_has_ended(tmp_path):
     """The record of a run under way has no finish time: health reads again, no false red."""
     d = _record(tmp_path, None)
@@ -899,18 +915,14 @@ def test_a_read_during_a_run_is_repeated_until_the_run_has_ended(tmp_path):
     }
     cmd, env = _invocation(tmp_path, ROLE, "forwarder", values)
     out = []
-    with subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        env={**env, "PYTHONUNBUFFERED": "1"}, cwd=tmp_path,
-    ) as play:  # fmt: skip
-        for line in play.stdout:
-            out.append(line)
-            # the run "ends" only after a read has found it unfinished, however slow this machine is
-            if "FAILED - RETRYING" in line and not (d / ".ended").exists():
-                (d / ".ended").write_text(json.dumps(finished))
-                shutil.copy(d / ".ended", d / ".next")
-                (d / ".next").replace(d / "timer%3Aprometheus%2Falerts.json")
-    assert play.returncode == 0, "".join(out)
+    for line in _lines(cmd, env, tmp_path):
+        out.append(line)
+        # the run "ends" only after a read has found it unfinished, however slow this machine is
+        if "FAILED - RETRYING" in str(line) and not (d / ".ended").exists():
+            (d / ".ended").write_text(json.dumps(finished))
+            shutil.copy(d / ".ended", d / ".next")
+            (d / ".next").replace(d / "timer%3Aprometheus%2Falerts.json")
+    assert out.pop() == 0, "".join(out)
     assert (d / ".ended").exists(), "no read was repeated: nothing was shown"
 
 
