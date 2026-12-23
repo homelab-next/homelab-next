@@ -17,7 +17,7 @@ and lane (a write tool is not even listed to a lane that may not use it):
 * ``list_proposals_waiting()``: only for a lane with ``proposals: true``; no arguments. Every note
   directly in ``proposed/``, newest first (at most :data:`PROPOSALS_MAX`), each with its title,
   type, severity, status, creation time, age and the label of its adjudication verdict (``""``
-  when none). It reads only ``proposed/`` and ``agents/findings/adjudication/``, whatever the
+  when none; ``VALIDATED`` only for the text that the proposal has now). It reads only ``proposed/`` and ``agents/findings/adjudication/``, whatever the
   lane's ``readable`` entries (:meth:`Vault.list_proposals_waiting`).
 * ``write_finding(title, status, body, severity?, escalate?)``: a new note under the lane's
   ``findings_prefix``.
@@ -1152,7 +1152,7 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
                 "The proposals waiting on the operator: every note directly in proposed/, newest "
                 f"first, at most {PROPOSALS_MAX}. Each has name, title, type, severity, status, "
                 "created (UTC), age_s and verdict (the label of its adjudication verdict, or '' "
-                "when it has none: not yet validated). No arguments; the answer has total and "
+                "when it has none for its present text: not yet validated). No arguments; the answer has total and "
                 "truncated."
             ),
             "inputSchema": {**obj, "properties": {}},
@@ -1724,18 +1724,41 @@ class Vault(CallerAuth):
         return out
 
     def _verdict_label(self, bases: Sequence[int], name: str) -> str:
-        """The label of the verdict filed under the proposal's own name ('' when none)."""
+        """The label of the verdict filed under the proposal's own name ('' when none). A
+        ``VALIDATED`` one counts for the text whose sha256 it names (``proposal_sha256``)."""
         for base in bases:
             got = self._head(base, ADJUDICATION + name)
             if got is None:
                 continue
-            for key, val in self._front(got[0]).items():
+            front, label = self._front(got[0]), ""
+            for key, val in front.items():
                 if key.lower() == "verdict" and _LABEL.fullmatch(val):
-                    return val
-            m = _VERDICT_LINE.search(got[0].decode("utf-8", "replace"))
-            if m and _LABEL.fullmatch(m.group(1).upper()):
-                return m.group(1).upper()
+                    label = val
+                    break
+            else:
+                m = _VERDICT_LINE.search(got[0].decode("utf-8", "replace"))
+                if m and _LABEL.fullmatch(m.group(1).upper()):
+                    label = m.group(1).upper()
+            if label.startswith("VALIDATED") and not self._is_text(
+                bases, "proposed/" + name, front.get("proposal_sha256", "")
+            ):
+                continue
+            if label:
+                return label
         return ""
+
+    @staticmethod
+    def _is_text(bases: Sequence[int], path: str, sha: str) -> bool:
+        """Whether ``path`` is the text with this sha256: the vault's file (the last of ``bases``),
+        else the one in the outbox."""
+        for base in reversed(bases):
+            try:
+                return hashlib.sha256(_read_whole(_open_file(base, path))).hexdigest() == sha
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except (_Refused, ToolError):
+                return False
+        return False
 
     @staticmethod
     def _created(front: Mapping[str, str], mtime: float, now: datetime) -> datetime:

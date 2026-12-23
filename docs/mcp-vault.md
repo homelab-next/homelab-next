@@ -145,7 +145,10 @@ lanes:
   modification time), `age_s` (seconds from `created` to now) and `verdict`: the label of the
   verdict filed as `agents/findings/adjudication/<name>` (a `verdict: LABEL` line, or `Verdict:
   LABEL`; `LABEL` is `[A-Z][A-Z-]+`), or `""` when there is none, so the proposal is not yet
-  validated. The label is not checked against the verdict set above: a person is the judge.
+  validated. A `VALIDATED` or `VALIDATED-WITH-CAVEATS` label is given only when the verdict's
+  `proposal_sha256` is the sha256 of the proposal as it is now; for another text, or without that
+  line, the label is `""`. Other labels are shown as they are and not checked against the verdict
+  set above: a person is the judge.
 * **Text is data.** A title is written by an agent; a client that passes it on treats it as
   untrusted text.
 

@@ -1825,7 +1825,12 @@ def test_proposals_come_newest_first_with_their_verdict_and_age(waiting, vault):
     proposal(vault, "2027-01-08-a-old.md", title="Old one", date="2027-01-08", severity="high")
     proposal(vault, "2027-01-10-a-new.md", title="New one", date="2027-01-10", time="0900Z")
     proposal(vault, "2027-01-09-a-mid.md", title="Mid one", kind="rule change")
-    verdict_note(vault, "2027-01-09-a-mid.md", "---\nverdict: VALIDATED-WITH-CAVEATS\n---\n\nok\n")
+    mid = hashlib.sha256((vault / "snapshot/proposed/2027-01-09-a-mid.md").read_bytes()).hexdigest()
+    verdict_note(
+        vault,
+        "2027-01-09-a-mid.md",
+        f"---\nverdict: VALIDATED-WITH-CAVEATS\nproposal_sha256: {mid}\n---\n\nok\n",
+    )
     verdict_note(vault, "2027-01-08-a-old.md", "Verdict: stale\n\nbody\n", tree="outbox")
     srv = waiting()
     try:
@@ -1842,6 +1847,61 @@ def test_proposals_come_newest_first_with_their_verdict_and_age(waiting, vault):
     assert rows[1]["verdict"] == "VALIDATED-WITH-CAVEATS" and rows[1]["type"] == "rule change"
     assert rows[2]["verdict"] == "STALE" and rows[2]["severity"] == "high"
     assert rows[2]["age_s"] == int((NOW - datetime(2027, 1, 8, 8, tzinfo=UTC)).total_seconds())
+
+
+def test_a_validated_label_is_given_for_the_present_text_only(waiting, vault):
+    name = "2027-01-10-a-x.md"
+    proposal(vault, name)
+    note = vault / "snapshot" / "proposed" / name
+    sha = hashlib.sha256(note.read_bytes()).hexdigest()
+    stamped = f'---\nverdict: VALIDATED\nproposal_sha256: "{sha}"\n---\n\nok\n'
+    srv = waiting()
+
+    def label():
+        return tool(srv, "list_proposals_waiting")[1]["proposals"][0]["verdict"]
+
+    try:
+        for text, want in (
+            (stamped, "VALIDATED"),
+            ("---\nverdict: VALIDATED\n---\n\nok\n", ""),
+            ("Verdict: VALIDATED\n\nok\n", ""),
+            (f"---\nverdict: VALIDATED\n---\n\nproposal_sha256: {sha}\n", ""),
+            ("---\nverdict: STALE\n---\n\nno\n", "STALE"),
+            (stamped.replace("VALIDATED", "UNSUPPORTED").replace(sha, "0" * 64), "UNSUPPORTED"),
+        ):
+            verdict_note(vault, name, text)
+            assert label() == want, text
+        verdict_note(vault, name, stamped)
+        before = note.read_bytes()
+        note.write_bytes(before + b"one more line\n")
+        assert label() == ""
+        new = hashlib.sha256(note.read_bytes()).hexdigest()
+        verdict_note(vault, name, stamped.replace(sha, new))
+        assert label() == "VALIDATED"
+        (vault / "outbox" / "proposed").mkdir(parents=True, exist_ok=True)
+        (vault / "outbox" / "proposed" / name).write_bytes(before)  # the vault's file is the one
+        assert label() == "VALIDATED"
+        note.unlink()
+        assert label() == ""
+        verdict_note(vault, name, stamped)  # not in the vault yet: the outbox has the text
+        assert label() == "VALIDATED"
+    finally:
+        srv.close()
+
+
+def test_a_newer_verdict_in_the_vault_counts_behind_an_old_one_in_the_outbox(waiting, vault):
+    name = "2027-01-10-a-x.md"
+    proposal(vault, name)
+    sha = hashlib.sha256((vault / "snapshot" / "proposed" / name).read_bytes()).hexdigest()
+    head = "---\nverdict: VALIDATED\nproposal_sha256: "
+    verdict_note(vault, name, f"{head}{'0' * 64}\n---\n\nold\n", tree="outbox")
+    verdict_note(vault, name, f"{head}{sha}\n---\n\nnew\n")
+    srv = waiting()
+    try:
+        got = tool(srv, "list_proposals_waiting")[1]["proposals"][0]["verdict"]
+    finally:
+        srv.close()
+    assert got == "VALIDATED"
 
 
 def test_a_proposal_without_front_matter_uses_its_name_and_mtime(waiting, vault):
