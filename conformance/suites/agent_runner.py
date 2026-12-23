@@ -76,7 +76,8 @@ class World:
         base = os.environ.get("HNX_CONFORM_WORLD_DIR") or None
         self.tmp = Path(tempfile.mkdtemp(prefix="hnx-runner-world-", dir=base))
         if base:
-            os.chmod(self.tmp, 0o777)
+            # sticky, as /tmp is: each account may remove or rename only what it made itself
+            os.chmod(self.tmp, 0o1777)
         self.handles: list[tuple[Any, Any]] = []
         self.servers: dict[str, dict[str, Any]] = {
             "lake": {

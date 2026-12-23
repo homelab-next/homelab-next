@@ -353,6 +353,7 @@ moved:
   - from: tests/workflows/test_workflows_st2.py
     to: workflows/stackstorm/homelabnext/rules/on_proposal_validate_vault.yaml
     reason: "the rendered rule of the proposal-validate-vault pack (C-024) names the engine's webhook trigger type, as every rendered rule does; the same change took two mentions out of the st2 tests"
+  - from: tests/workflows/test_workflows_st2.py
     to: workflows/stackstorm/homelabnext/rules/on_crash_loop_triage.yaml
     reason: "the rendered rule of the crash-loop-triage pack: every rendered rule names the engine's webhook trigger type; the same change took one mention out of the tests that name the engine"
   - from: tests/workflows/test_workflows_st2.py

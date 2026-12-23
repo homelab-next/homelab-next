@@ -38,6 +38,7 @@ __all__ = [
     "expanded_size",
     "load_unique",
     "safe_load",
+    "unique_keys",
 ]
 
 
@@ -229,6 +230,14 @@ UniqueKeyStrDateLoader.yaml_implicit_resolvers = {
     k: [(tag, rx) for tag, rx in v if tag != "tag:yaml.org,2002:timestamp"]
     for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()
 }
+
+
+def unique_keys(base: type) -> type:
+    """A subclass of the safe loader ``base`` that refuses duplicate mapping keys, for a reader
+    that keeps its own parser (libyaml's ``CSafeLoader``); it adds no expansion budget."""
+    loader = type(f"UniqueKeys{base.__name__}", (base,), {})
+    loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
+    return loader
 
 
 def load_unique(path: Path, error: type[Exception]) -> Any:

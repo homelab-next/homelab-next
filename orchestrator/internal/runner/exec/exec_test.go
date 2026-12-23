@@ -430,6 +430,28 @@ func TestNew_AStandalonePromptFollowsDoubleDash(t *testing.T) {
 	}
 }
 
+// The lists appended to argv for some sessions are held to the same rule, each by itself.
+func TestNew_AStandalonePromptInAnAppendedListFollowsDoubleDash(t *testing.T) {
+	bare, dashed := []string{"--extra", "{prompt}"}, []string{"--", "{prompt}"}
+	for name, cfg := range map[string]Config{
+		"usage":             {Argv: []string{"agent"}, UsageArgs: bare},
+		"toolsets":          {Argv: []string{"agent"}, ToolsetsArgs: bare},
+		"first of its list": {Argv: []string{"agent", "--"}, UsageArgs: []string{"{prompt}"}},
+	} {
+		if _, err := New(cfg); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	for name, cfg := range map[string]Config{
+		"usage":    {Argv: []string{"agent"}, UsageArgs: dashed},
+		"toolsets": {Argv: []string{"agent"}, ToolsetsArgs: dashed},
+	} {
+		if _, err := New(cfg); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // A prompt over the system's argument limit is named as such, with no class: the pool does not
 // take a configuration's limit for the backend's.
 func TestRun_APromptTooLongForArgv(t *testing.T) {
