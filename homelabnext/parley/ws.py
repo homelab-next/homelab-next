@@ -32,7 +32,9 @@ class WebSocketError(Exception):
 
 
 def accept_key(key: str) -> str:
-    return base64.b64encode(hashlib.sha1((key + GUID).encode()).digest()).decode()
+    # RFC 6455 fixes SHA-1 for this handshake value; it protects nothing
+    digest = hashlib.sha1((key + GUID).encode(), usedforsecurity=False).digest()
+    return base64.b64encode(digest).decode()
 
 
 def check_upgrade(headers: Mapping[str, str]) -> str | None:
