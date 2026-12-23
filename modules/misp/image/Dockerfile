@@ -1,30 +1,38 @@
 # SPDX-License-Identifier: Apache-2.0
-# The upstream application image with only its PHP upgraded (modules/misp/README.md, "Own image with a
-# newer PHP"): the upstream image's PHP is older than the fix for CVE-2026-109618. Everything else,
-# the application, its version, user, entrypoint, command and ports, is the upstream's. FROM is the
-# reference the role's default pins (tests hold the two together); move them in one change.
-#   docker build --provenance=false --sbom=false -t <repository>:<tag> modules/misp/image
+# The upstream application image with its Debian packages upgraded (modules/misp/README.md, "Own image
+# with a newer PHP"): the upstream image is built once per release and keeps the packages of that day,
+# among them a PHP and a web server with published holes. The application, its version, user,
+# entrypoint, command and ports are the upstream's. FROM is the reference the role's default pins
+# (tests hold the two together); move them in one change.
+#   docker build --no-cache --provenance=false --sbom=false -t <repository>:<tag> modules/misp/image
 FROM ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
-# An exact Debian version. The security archive keeps only its newest one, so a later rebuild
-# stops here until this is moved to the version the archive then holds.
+# The lowest versions a build may end with, each the fix the image must carry: the web server's HTTP/2
+# overflow (CVE-2026-123007), PHP (CVE-2026-109618 and later ones) and Brotli (CVE-2026-111497).
+ARG NGINX_VERSION=1.26.3-3+deb13u11
 ARG PHP_VERSION=8.4.29-1~deb13u1
-# Upgrades the installed binary packages of Debian's source package php8.4 (php8.4-* and the web
-# server's module) from the image's own signed repositories, then refuses the build when one of
-# them or `php -v` is older than wanted, or when any other package changed, appeared or went.
+ARG BROTLI_VERSION=1.1.0-2+deb13u1
+# Upgrades every installed Debian package from the image's own signed repositories (what is not a
+# Debian package, the application and its libraries, stays; an edited configuration file stays), then
+# refuses the build when the archive still offers an installed package something or one of the
+# versions above was not reached.
 RUN set -eu; \
     export DEBIAN_FRONTEND=noninteractive; \
-    listing() { dpkg-query -W -f='${source:Package} ${binary:Package} ${Version} ${db:Status-Status}\n' | awk '$4 == "installed"'; }; \
-    listing | awk '$1 != "php8.4"' > /tmp/other.before; \
-    wanted=""; for p in $(listing | awk '$1 == "php8.4" {print $2}'); do wanted="$wanted $p=${PHP_VERSION}"; done; \
-    [ -n "$wanted" ] || { echo "no installed php8.4 package in the base image"; exit 1; }; \
-    apt-get update; \
-    apt-get install -y --no-install-recommends --only-upgrade $wanted; \
-    listing | awk '$1 == "php8.4" {print $2, $3}' | while read -r p v; do \
-      dpkg --compare-versions "$v" ge "$PHP_VERSION" || { echo "$p is $v, below $PHP_VERSION"; exit 1; }; \
-    done; \
+    apt-get update --error-on=any; \
+    apt-get upgrade -y --with-new-pkgs --no-install-recommends -o Dpkg::Options::=--force-confold; \
+    apt-get -s dist-upgrade > /tmp/pending; \
+    ! grep -E '^(Inst|Remv) ' /tmp/pending || { echo "packages are left behind by the upgrade"; exit 1; }; \
+    floor() { \
+      dpkg-query -W -f='${source:Package} ${binary:Package} ${Version} ${db:Status-Status}\n' \
+        | awk -v s="$1" '$1 == s && $4 == "installed" {print $2, $3}' > /tmp/floor; \
+      [ -s /tmp/floor ] || { echo "no installed $1 package in the image"; exit 1; }; \
+      while read -r p v; do \
+        dpkg --compare-versions "$v" ge "$2" || { echo "$p is $v, below $2"; exit 1; }; \
+      done < /tmp/floor; \
+    }; \
+    floor nginx "$NGINX_VERSION"; \
+    floor php8.4 "$PHP_VERSION"; \
+    floor brotli "$BROTLI_VERSION"; \
     have=$(php -v | awk 'NR == 1 {print $2}'); \
     dpkg --compare-versions "$have" ge "${PHP_VERSION%%-*}" || { echo "php -v says $have, below ${PHP_VERSION%%-*}"; exit 1; }; \
-    listing | awk '$1 != "php8.4"' > /tmp/other.after; \
-    cmp /tmp/other.before /tmp/other.after || { echo "a package other than PHP's changed"; exit 1; }; \
     apt-get clean; \
-    rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /tmp/other.before /tmp/other.after
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /tmp/pending /tmp/floor
