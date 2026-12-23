@@ -22,6 +22,29 @@ ROOT = str(Path(__file__).resolve().parents[2])
 TODAY = date(2026, 1, 1)
 
 
+def doubled_test_names(root: Path) -> dict[str, list[str]]:
+    """Test files with one name in two folders that are no packages: pytest imports both as the same
+    top-level module and stops at the second ("import file mismatch"), in every shard that draws it."""
+    seen: dict[str, list[str]] = {}
+    for top in ("tests", "tools/tests", "conformance"):
+        for path in sorted((root / top).rglob("test_*.py")):
+            if not (path.parent / "__init__.py").exists():
+                seen.setdefault(path.name, []).append(path.relative_to(root).as_posix())
+    return {name: paths for name, paths in seen.items() if len(paths) > 1}
+
+
+@pytest.mark.static
+def test_no_two_test_files_share_a_name(tmp_path):
+    assert doubled_test_names(Path(ROOT)) == {}
+    for folder in ("a", "b", "package"):
+        (tmp_path / "tests" / folder).mkdir(parents=True)
+        (tmp_path / "tests" / folder / "test_record.py").write_text("")
+    (tmp_path / "tests" / "package" / "__init__.py").write_text("")
+    assert doubled_test_names(tmp_path) == {
+        "test_record.py": ["tests/a/test_record.py", "tests/b/test_record.py"]
+    }
+
+
 def test_parse_budgets():
     assert sp.parse_budgets(["tests/roles = 480", " tools/tests/ =2.5"]) == {
         "tests/roles": 480.0,
