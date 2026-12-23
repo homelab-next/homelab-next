@@ -2,8 +2,8 @@
 """Auto-decide validated vault proposals: the pure evaluator, its policy and the backtest.
 
 ``hnx vault auto-decide eval`` judges one proposal; ``hnx vault auto-decide backtest`` replays the
-evaluator over a vault's old verdicts and scores it against what the operator decided.  Nothing
-here writes to a vault or calls the broker."""
+evaluator over a vault's old verdicts and scores it against what the operator decided; ``shadow``
+and ``report`` are the trial run.  Nothing here writes to a vault or calls the broker."""
 
 from . import floor
 from .evaluate import POLICY_ID, Decision, evaluate, proposal_sha256

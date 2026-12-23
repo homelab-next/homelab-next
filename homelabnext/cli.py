@@ -365,7 +365,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "connecting socket, read from the kernel's table, and its scope is the settings'; "
         "--check verifies the snapshot and outbox trees) | auto-decide (eval: judge one proposal "
         "and its verdict by a policy | backtest: score that judgement against the operator's "
-        "past decisions in a vault, read only)",
+        "past decisions in a vault, read only | shadow: the trial run, record what would be "
+        "decided | report: compare that with what the person decided)",
         lambda a: (
             importlib.import_module("homelabnext.autodecide.cli").main(a[1:])
             if a[:1] == ["auto-decide"]

@@ -754,7 +754,12 @@ def _floor_fm(args: Mapping[str, Any]) -> str:
 
 
 def _floor_props() -> dict[str, Any]:
-    return {k: {"type": "string", "enum": list(FLOOR_ANSWERS)} for k in FLOOR_FIELDS}
+    out = {k: {"type": "string", "enum": list(FLOOR_ANSWERS)} for k in FLOOR_FIELDS}
+    out["affects_other_systems"]["description"] = (
+        "Could it harm another lab system? An automatic response to an alert, or a change to an "
+        "existing detection rule or exception list, is a yes."
+    )
+    return out
 
 
 def _slug(title: str) -> str:

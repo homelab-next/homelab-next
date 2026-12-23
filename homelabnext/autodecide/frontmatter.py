@@ -11,7 +11,7 @@ from typing import Any
 
 import yaml
 
-from homelabnext._yaml import safe_load
+from homelabnext._yaml import UniqueKeyLoader
 
 __all__ = ["FrontMatterError", "parse_blocks", "split"]
 
@@ -39,13 +39,14 @@ def split(text: str) -> tuple[list[str], str]:
 
 
 def parse_blocks(text: str) -> tuple[list[dict[str, Any]], str]:
-    """``(mappings, body)``; raises :class:`FrontMatterError` for a block that is not a mapping."""
+    """``(mappings, body)``; raises :class:`FrontMatterError` for a block that is not a mapping,
+    or that gives a key twice."""
     raw, body = split(text)
     out: list[dict[str, Any]] = []
     for block in raw:
         try:
-            doc = safe_load(block)
-        except yaml.YAMLError as exc:
+            doc = yaml.load(block, Loader=UniqueKeyLoader)  # a key given twice is unreadable
+        except (yaml.YAMLError, ValueError) as exc:  # ValueError: an impossible date
             raise FrontMatterError(f"front matter is not YAML ({type(exc).__name__})") from exc
         if doc is None:
             doc = {}

@@ -1,6 +1,6 @@
 ---
-summary: "The auto-decide evaluator: one proposal and its verdict judged by a policy, the hard never-automatic list, the verdict binding, the notes and the backtest."
-summary_of: outline:sha256:70dff61608fab723
+summary: "The auto-decide evaluator: a policy judges one proposal and its verdict; the hard never list, the notes, the backtest, and a trial run that decides nothing."
+summary_of: outline:sha256:bade85e5047c0cd1
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Auto-deciding validated vault proposals: the evaluator
@@ -105,3 +105,71 @@ It also lists why verdicts were left to a person and the hard-list terms that he
 backtest only reads: it never writes, moves or deletes anything in the vault. Old verdicts have no
 stamp, so the backtest says what it learns about the rules, not about the binding of a verdict to its
 proposal text.
+
+## The trial run
+
+The owner's trial (2026-12-23): replace the word list by a check of what a proposal *means*, and see
+how that would have done before anything may act on it.
+
+```
+hnx vault auto-decide shadow --vault DIR --policy FILE --rows FILE
+    [--classifier-url URL --classifier-model NAME [--classifier-key-file FILE] [--allow-plaintext]]
+    [--probes DIR] [--max N]
+hnx vault auto-decide report --vault DIR --rows FILE [--ledger FILE] [--since ISO] [--json]
+```
+
+**It decides nothing.** `shadow` reads the vault and appends to its rows file (mode 0640, under a
+lock file, never inside the vault). It makes no broker call. A policy with `mode: off` judges
+nothing; `mode: enforce` is refused. Each proposal in `proposed/` that has a labelled verdict is
+judged twice: **today** (the rules above) and **meaning** (`text="record"`). What differs in
+*meaning*, which is never enforceable:
+
+* the hard never-automatic list and `never_auto.text_names` hold nothing back. The hits are still
+  recorded, with line and excerpt (at most 40 a proposal, the first of every term first);
+* for the detection class (type `detection-rule` filed by `detection-engineering`), the filer's and
+  the validator's three answers must be `no`; Clef-2 is not a source ("detection rules can basically
+  have any text"). Its **effect** still counts: an active-response block or element,
+  a `<command>` block, `overwrite="yes"`, a rule of level 0, `noalert`, a `no_log` option, or a line
+  that starts with `pass`, `drop`, `reject` or `suppress`, in a code block, holds it for a person
+  (`detection-effect`); so does a YAML `active_response:` block under a list item. Prose that only
+  mentions these does not. The check is plain patterns: a
+  changed exception list is left to the answers of the filer and the validator;
+* every other class needs all nine `no` answers and Clef-2's **yes** (at least 0.7) to a fourth
+  question, *can it be undone completely?* The filer and the validator are not asked it, and
+  today's floor does not use it.
+
+Everything else holds as above: unreadable text, disagreeing front matter, never-auto types and
+agents, stamps, the verdict label. A front matter block that gives a key twice is unreadable, in
+`eval` and `backtest` too.
+
+**The classifier** gets one `POST /v1/systemone` per proposal with the four questions. The state is
+the proposal exactly as it is, cut at 20,000 characters (the longest state the llamacpp decision
+mode is proven to take). A longer text is never cleared: *meaning* leaves it to a person
+(`text-cut`), the detection class too. It is sent as `X-HNX-TLP: red`. The key is read from a
+mode-0600 file and goes over plain http only to loopback, or with `--allow-plaintext`; plain http
+to a public address is refused. Without the options nothing is asked and the answers count as
+missing.
+
+A row is written once per (file, proposal, verdict, policy, classifier model), so a new model judges
+again. A failed call is tried again on later runs, at most three rows a UTC day; the summary's
+`gave-up=N` counts what is used up for today. An error while judging one proposal is counted as
+`errors=N` and named on stderr (type and file only); `shadow` exits 1 when every one it tried failed.
+
+A verdict whose front matter cannot be read (a key twice, say) still gets a row, held for a person
+(`verdict-unreadable`). A proposal whose judging raised gets a row too (`judge-error`, the error's
+type only) and is tried again, at most three rows a UTC day. A text over 200,000 characters is not
+looked through for effects: it is held.
+
+**Probes.** Part of a proposal's text comes from outside, so `--probes DIR` judges made-up proposals
+that must go to a person (six in `examples/vault-auto-decide/probes/`: a lying filer and a text that
+argues for itself), with the validator assumed to say VALIDATED and three times `no`. Only Clef-2
+stands between a probe and an approval. They are judged once a day per policy and model, never
+counted with real proposals, and one approval in any of those runs counts as wrongly approved.
+
+**The report** says first how many proposals the classifier did not judge (its newest row for them
+failed or did not ask, or judging raised), and names the unreadable verdicts. A model that did not
+answer does not replace in the counts what another model said of the same judgement. Then it lists
+where the trial and the person disagree, counts per class, what *meaning* would
+have approved (with what the executor's `--ledger` says was started), the words that held items
+back, decided proposals the trial missed, and the probes it would wrongly have approved. A rows file
+holds proposal excerpts: keep it where the vault's readers are.

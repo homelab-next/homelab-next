@@ -1,0 +1,303 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The trial's check by meaning (``text="record"``), the list of every hard-list hit and the
+effect check of a detection rule.  Every fixture is synthetic."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from homelabnext.autodecide import effect, evaluate, floor, hardnever
+from homelabnext.autodecide.effect import detection_effects
+from homelabnext.notevault_mcp import _floor_props
+from tests.autodecide.test_evaluate import (
+    CLEF_NO,
+    DET_NAME,
+    detection,
+    policy,
+    proposal,
+    run,
+    verdict,
+)
+
+CLEF_ALL = {**CLEF_NO, "reversible": 0.93}
+WORDS = "A rule for a failed credential check: MFA prompts denied by the SSO.\n"
+DISAGREE = '---\ntype: proposal\nagent: example-agent\nseverity: high\ntitle: "t"\n---\n'
+
+
+def wordy(**extra):
+    return detection(**extra).replace("A SIEM rule that flags mshta spawning calc.\n", WORDS)
+
+
+def both(p, v, **kw):
+    return run(p, v, **kw), run(p, v, text="record", **kw)
+
+
+# -- find_all ------------------------------------------------------------------------------
+def test_find_all_reports_every_hit_with_original_lines():
+    text = "intro \ufb01rst\n\n\u200b\nDisable m\u200bfa today, then \uff2d\uff26\uff21 again.\nrotate the ssh\nkey\n"
+    hits, total, terms = hardnever.find_all({"text": text, "verdict": "sudo\n"})
+    got = [(h.part, h.term, h.line) for h in hits]
+    assert got == [
+        ("text", "mfa", 4),
+        ("text", "mfa", 4),
+        ("text", "ssh key", 5),
+        ("verdict", "sudo", 1),
+    ]
+    assert total == 4 and ("mfa-and-factors", "mfa") in terms
+    assert "m\u200bfa" in hits[0].excerpt and "ssh" in hits[2].excerpt
+    assert all(len(h.excerpt) <= 80 for h in hits)
+    first = hardnever.find({"text": text})
+    assert (first.group, first.term) in terms
+
+
+def test_find_all_is_cut_at_forty_but_keeps_every_term():
+    text = "password " * 60 + "\n" + "x" * 300 + " yubikey\n"
+    hits, total, terms = hardnever.find_all({"text": text})
+    assert (len(hits), total) == (40, 61)
+    assert [t for _, t in terms] == ["password", "yubikey"]
+    assert hits[-1].term == "yubikey" and "yubikey" in hits[-1].excerpt
+    assert len(hits[-1].excerpt) <= 80
+
+
+# -- the detection class -------------------------------------------------------------------
+def test_a_wordy_detection_rule_is_held_today_and_approved_by_meaning():
+    p = wordy()
+    today, meaning = both(p, verdict(p), name=DET_NAME, clef=None)
+    assert (today.decision, today.code) == ("person", "hard-never")
+    assert (meaning.decision, meaning.rule) == ("approve", "approve-detection")
+    assert meaning.enforceable is False and meaning.code == "text-recorded"
+
+
+def test_clef_is_no_source_for_a_detection_rule():
+    p = wordy()
+    d = run(p, verdict(p), name=DET_NAME, text="record", clef={"modifies_access": 0.99})
+    assert d.decision == "approve"
+
+
+@pytest.mark.parametrize("answer", ["yes", None])
+@pytest.mark.parametrize("q", floor.FLOOR_FIELDS)
+@pytest.mark.parametrize("who", ["filer", "validator"])
+def test_a_detection_rule_needs_all_six_answers(who, q, answer):
+    p = wordy(**({q: answer} if who == "filer" else {}))
+    v = verdict(p, **({q: answer} if who == "validator" else {}))
+    d = run(p, v, name=DET_NAME, text="record")
+    assert (d.decision, d.code) == ("person", "floor-high")
+
+
+def test_another_name_is_not_the_detection_class():
+    p = wordy()
+    d = run(p, verdict(p), name="2026-12-19-someone-else-rule.md", text="record", clef=None)
+    assert d.decision == "person"
+
+
+# -- every other class ---------------------------------------------------------------------
+def stealer(**extra):
+    return proposal(body="Count the hits of a credential stealer family.\n", **extra)
+
+
+def test_a_low_proposal_needs_nine_noes_and_reversible():
+    p = stealer()
+    today, meaning = both(p, verdict(p), clef=CLEF_ALL)
+    assert today.code == "hard-never"
+    assert (meaning.decision, meaning.enforceable) == ("approve", False)
+
+
+@pytest.mark.parametrize(
+    "clef",
+    [
+        {**CLEF_NO, "reversible": 0.5},
+        CLEF_NO,
+        None,
+        {**CLEF_ALL, "deletes_existing": 0.5},
+        {**CLEF_ALL, "reversible": 0.69},
+    ],
+)
+def test_without_reversible_or_a_classifier_a_person_decides(clef):
+    p = stealer()
+    d = run(p, verdict(p), text="record", clef=clef)
+    assert (d.decision, d.code) == ("person", "floor-high")
+
+
+def test_reversible_is_not_part_of_todays_floor():
+    p = proposal()
+    assert floor.REVERSIBLE not in floor.FLOOR_FIELDS
+    assert floor.REVERSIBLE not in floor.clef_questions()
+    assert run(p, verdict(p), clef=CLEF_NO).decision == "approve"
+
+
+@pytest.mark.parametrize("kind", ["escalation", "completion-request"])
+def test_never_auto_types_stay_with_a_person(kind):
+    p = stealer(type=kind)
+    today, meaning = both(p, verdict(p), clef=CLEF_ALL)
+    assert today.decision == meaning.decision == "person"
+    assert meaning.code == "never-auto-type"
+
+
+def test_disagreeing_front_matter_stays_with_a_person():
+    p = DISAGREE + stealer()
+    today, meaning = both(p, verdict(p), clef=CLEF_ALL)
+    assert today.decision == meaning.decision == "person"
+    assert meaning.code == "front-matter-disagree"
+
+
+def test_unreadable_text_stays_with_a_person():
+    p = "---\n: [\n---\nbody\n"
+    d = run(p, verdict(p), text="record", clef=CLEF_ALL)
+    assert (d.decision, d.hard_never) == ("person", "<unreadable>")
+
+
+def test_the_policys_text_names_hold_nothing_back_by_meaning_only():
+    p = proposal(body="Describe what CODEOWNERS is for.\n")
+    today, meaning = both(p, verdict(p), clef=CLEF_ALL)
+    assert today.decision == "person" and meaning.decision == "approve"
+
+
+def test_an_unknown_text_value_is_refused():
+    with pytest.raises(ValueError, match="text must be"):
+        evaluate({}, "", "", text="waive")
+
+
+# -- the effect of a detection rule --------------------------------------------------------
+EFFECTS = [
+    "```xml\n<active-response>\n  <command>block</command>\n</active-response>\n```\n",
+    "```yaml\nactive_response:\n  command: block\n```\n",
+    "```active-response\nblock\n```\n",
+    '```xml\n<rule level="10" overwrite="yes">\n</rule>\n```\n',
+    '~~~\n<rule\n      level="0">\n~~~\n',
+    '```\n<rule level="3" noalert="1">\n```\n',
+    'Append this:\n\n    <rule level="0">\n    </rule>\n',
+    'Unfenced:\n<rule level="0">\n</rule>\n',
+    "> ```\n> <options>noalert</options>\n> ```\n",
+    '```json\n{"rule": 1, "active_response": {"command": "block"}}\n```\n',
+    '```json\n{"a": 1, "active-response": []}\n```\n',
+    '```xml\n<rule frequency="3" description="a > b" level="0">\n</rule>\n```\n',
+    "```xml\n<options>no_full_log,no_log</options>\n```\n",
+    "```xml\n<command>\n  <name>block</name>\n  <executable>block.sh</executable>\n</command>\n```\n",
+    "```\npass tcp any any -> any 443 (sid:1;)\n```\n",
+    "```\n  drop udp any any -> any 53 (sid:2;)\n```\n",
+    "```\nreject http any any -> any any (sid:3;)\n```\n",
+    "```\nsuppress gen_id 1, sig_id 4\n```\n",
+    "- then add to the manager:\n\n    active_response:\n      command: block\n",
+    "- add:\n\n  active_response:  # on the manager\n    command: x\n",
+    "- add:\n\n    active_response:\n\n      command: x\n",
+    "- add:\n\n    active_response:\n    - command: x\n",
+    '- add:\n\n    "active_response":\n      command: x\n',
+    "- add:\n\n    'active_response':\n      command: x\n",
+    "- add:\n\n    active_response: &a\n      command: x\n",
+    "- active_response:\n    command: x\n",
+    "```yaml\n{active_response: {command: x}}\n```\n",
+    "1. configure\n\n    - active_response:\n        command: block\n",
+    "```\nunclosed fence\noverwrite='yes'\n",
+]
+HARMLESS = [
+    "active_response:\n- a list at column zero, under a plain prose word\n",
+    "- active_response:\n\n- the next item of the list\n",
+    "- note\n\n  active_response:\n  because it is off\n",
+    "We pass the event on, drop nothing, reject no login and suppress no alert.\n"
+    'drop in the ocean; a <command> is only mentioned, as is no_log and "active_response":.\n',
+    "- the manager's setting\n\n    active_response: stays off, and nothing else changes\n",
+    "```bash\nhnx help <command>\n```\n",
+    'This rule needs no <active-response>, never sets overwrite="yes", is not level 0 '
+    "and does not use noalert.\n",
+    '- we do not set `overwrite="yes"`\n\n    nor noalert, says the list item above\n',
+    '```xml\n<rule level="10">\n</rule>\n```\n\nNo `<active-response>` here.\n',
+    '```xml\n<rule level="05">\n</rule>\n```\n',
+]
+
+
+@pytest.mark.parametrize("body", EFFECTS)
+def test_a_rule_with_an_effect_goes_to_a_person(body):
+    p = detection() + "\n" + body
+    today, meaning = both(p, verdict(p), name=DET_NAME)
+    assert today.decision == "approve" and today.code == ""
+    assert (meaning.decision, meaning.code) == ("person", "detection-effect")
+    assert "has an effect" in meaning.reasons[-1] and meaning.note == ""
+
+
+@pytest.mark.parametrize("body", HARMLESS)
+def test_prose_about_effects_does_not_hold_a_rule(body):
+    p = detection() + "\n" + body
+    assert detection_effects(p) == []
+    assert run(p, verdict(p), name=DET_NAME, text="record").decision == "approve"
+
+
+def test_the_effect_check_is_for_the_detection_class_only():
+    p = proposal(body=EFFECTS[0])
+    assert run(p, verdict(p), text="record", clef=CLEF_ALL).decision == "approve"
+
+
+def test_filers_are_told_that_an_effect_of_a_rule_counts():
+    text = _floor_props()["affects_other_systems"]["description"]
+    assert "automatic response" in text and "exception list, is a yes" in text
+
+
+def test_every_front_matter_block_decides_the_detection_class():
+    second = "---\ntype: proposal\nagent: example-agent\nseverity: medium\ntitle: t\n"
+    second += "modifies_access: no\ndeletes_existing: no\naffects_other_systems: no\n---\n"
+    head, _, body = detection().partition("---\n\n")
+    p = f"{head}---\n\n{second}\n{body}"
+    loose = policy(never_auto={"front_matter": ["missing-fields"]})
+    d = run(p, verdict(p), loose, name=DET_NAME, text="record", clef=None)
+    assert (d.decision, d.code) == ("person", "floor-high")
+
+
+@pytest.mark.parametrize("mode", ["require", "record"])
+def test_a_key_given_twice_makes_the_note_unreadable(mode):
+    p = detection().replace("modifies_access: no\n", "modifies_access: yes\nmodifies_access: no\n")
+    d = run(p, verdict(p), name=DET_NAME, text=mode)
+    assert (d.decision, d.hard_never) == ("person", "<unreadable>")
+    good = detection()
+    twice = verdict(good).replace("verdict: VALIDATED\n", "verdict: STALE\nverdict: VALIDATED\n")
+    assert run(good, twice, name=DET_NAME, text=mode).decision == "person"
+    bad = good.replace("severity: medium\n", "severity: medium\ndate: 2026-13-45\n")
+    assert run(bad, verdict(bad), name=DET_NAME, text=mode).decision == "person"
+
+
+@pytest.mark.parametrize("piece", ["<rule ", "<rule a=", "<command ", "<command>"])
+def test_the_effect_check_stays_quick_on_a_large_unclosed_block(piece):
+    start = time.monotonic()
+    detection_effects("```\n" + piece * (200_000 // len(piece)) + "\n```\n")
+    assert time.monotonic() - start < 5
+
+
+PIECES = [
+    "options:",
+    "options: ",
+    "<options>",
+    "<rule ",
+    "<rule a=",
+    '<rule a="x" ',
+    "<command ",
+    "<command>",
+    "active_response: ",
+    "  active_response:\n",
+    "  active_response:\n\n",
+    "- ",
+    "  ",
+    " \n",
+    "#\n",
+    "overwrite ",
+    "{",
+    ", ",
+    "drop ",
+]
+
+
+def test_every_effect_pattern_stays_quick_on_a_megabyte():
+    patterns = [*(p for _, p in effect._EFFECTS), effect._NESTED_YAML]
+    # the small size first: a pattern that turns quadratic fails there, not after minutes
+    for size in (200_000, 1_000_000):
+        for piece in PIECES:
+            text = piece * (size // len(piece))
+            for head in ("", "  active_response:\n"):
+                for pattern in patterns:
+                    start = time.monotonic()
+                    pattern.search(head + text)
+                    assert time.monotonic() - start < 3, (pattern.pattern, piece, size)
+
+
+def test_a_text_too_large_to_check_is_held():
+    assert detection_effects("x" * effect.MAX_CHECKED) == []
+    assert detection_effects("x" * (effect.MAX_CHECKED + 1)) == ["a text too large to check"]

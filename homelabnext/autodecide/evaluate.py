@@ -23,6 +23,11 @@ Order of judgement (first to speak wins):
 
 A result of ``person`` always carries a ``code`` saying why.  ``enforceable`` is true only when the
 mode is ``enforce``, the rule is not ``shadow_only`` and its group is on in the policy's ``enforce``.
+
+``text="record"`` is the trial's check by meaning (owner, 2026-12-23), never enforceable: the hard
+word list and ``never_auto.text_names`` hold nothing back.  Instead the floor also needs Clef-2's
+yes to "can it be undone", except for the detection class, where Clef-2 is not asked to decide
+("detection rules can basically have any text") and the code blocks are checked for an effect.
 """
 
 from __future__ import annotations
@@ -36,6 +41,7 @@ from typing import Any
 
 from . import floor as floor_mod
 from . import hardnever
+from .effect import detection_effects
 from .frontmatter import FrontMatterError, parse_blocks
 from .policy import DEFAULT_NOTE_MAX
 
@@ -125,6 +131,7 @@ def evaluate(
     stamps: str = "require",
     clef: Mapping[str, Any] | None = None,
     floor: str = "require",
+    text: str = "require",
 ) -> Decision:
     """Judge one proposal.  ``policy`` is a validated policy (:func:`.policy.parse_policy`).
 
@@ -138,11 +145,17 @@ def evaluate(
     ``clef`` is Clef-2's answers to the three floor questions (a probability, a ``{"noul": p}``
     object or yes/no/unsure per question id); ``None`` means it did not answer.  ``floor`` is
     ``require`` (live: a missing answer is unsure, so HIGH, so a person) or ``waive`` (a backtest of
-    old verdicts only; it reports the rules without the floor and never acts)."""
+    old verdicts only; it reports the rules without the floor and never acts).  ``text`` is
+    ``require`` (live) or ``record`` (the trial: see the module's notes; never enforceable)."""
     if stamps not in ("require", "waive"):
         raise ValueError(f"stamps must be require or waive, not {stamps!r}")
     if floor not in ("require", "waive"):
         raise ValueError(f"floor must be require or waive, not {floor!r}")
+    if text not in ("require", "record"):
+        raise ValueError(f"text must be require or record, not {text!r}")
+    record = text == "record"
+    if record:
+        policy = {**policy, "never_auto": {**(policy.get("never_auto") or {}), "text_names": ()}}
     try:
         pblocks, _ = parse_blocks(proposal_text) if proposal_front is None else ([], "")
         problem = None
@@ -157,25 +170,35 @@ def evaluate(
     vfront = dict(verdict_front) if verdict_front is not None else (vblocks[0] if vblocks else {})
 
     extra = (policy.get("hard_never") or {}) if isinstance(policy.get("hard_never"), dict) else {}
-    hit = hardnever.find(
-        {
-            "name": proposal_name or "",
-            "title": str(front.get("title") or ""),
-            "text": proposal_text,
-            "verdict": verdict_text,
-        },
-        extra.get("add", ()),
+    hit = (
+        None
+        if record
+        else hardnever.find(
+            {
+                "name": proposal_name or "",
+                "title": str(front.get("title") or ""),
+                "text": proposal_text,
+                "verdict": verdict_text,
+            },
+            extra.get("add", ()),
+        )
     )
     unreadable = problem or vproblem
     # the floor reads EVERY block of each note (a later block cannot hide a yes), and it is not
     # one of the policy's switchable front matter checks
     ffront = floor_mod.merge_blocks(pblocks) if pblocks else front
     fvfront = floor_mod.merge_blocks(vblocks) if vblocks else vfront
-    fa = (
-        floor_mod.assess(ffront, fvfront, floor_mod.clef_answers(clef))
-        if floor == "require"
-        else None
-    )
+    detection = record and _is_detection(pblocks or [front], proposal_name)
+    fa = None
+    if floor == "require":
+        fa = floor_mod.assess(
+            ffront,
+            fvfront,
+            floor_mod.clef_answers(clef),
+            sources=floor_mod.SOURCES[:2] if detection else floor_mod.SOURCES,
+        )
+        if record and not detection:
+            fa = _with_reversible(fa, floor_mod.reversible_answer(clef))
     state = _stamp_state(vfront, proposal_text)
     base = _judge(
         policy,
@@ -221,7 +244,52 @@ def evaluate(
             ),
             fa,
         )
-    return _with_floor(replace(base, stamp=state), fa)
+    d = _with_floor(replace(base, stamp=state), fa)
+    return _record_only(d, proposal_text, detection) if record else d
+
+
+def _is_detection(blocks: list[Mapping[str, Any]], name: str | None) -> bool:
+    """Type detection-rule filed by detection-engineering, in every front matter block and in the
+    file name (the policy's own class)."""
+    return (
+        name is not None
+        and "detection-engineering" in name.casefold()
+        and all(
+            _str(b.get("type")) == "detection-rule"
+            and _str(b.get("agent")) == "detection-engineering"
+            for b in blocks
+        )
+    )
+
+
+def _with_reversible(fa: floor_mod.FloorAssessment, answer: str) -> floor_mod.FloorAssessment:
+    if answer == "yes":
+        return fa
+    return replace(
+        fa,
+        floor=floor_mod.SEVERITY_FLOOR,
+        auto_ok=False,
+        reasons=(*fa.reasons, f"floor HIGH: {floor_mod.REVERSIBLE}={answer}"),
+    )
+
+
+def _record_only(d: Decision, ptext: str, detection: bool) -> Decision:
+    """A ``text="record"`` result: never enforceable, and a detection rule that does more than
+    raise an alert goes to a person."""
+    found = detection_effects(ptext) if detection else []
+    if found:
+        return replace(
+            d,
+            decision="person",
+            code="detection-effect",
+            reasons=(*d.reasons, "the rule has an effect: " + ", ".join(found)),
+            enforceable=False,
+            underlying=d.underlying or _would(d),
+            note="",
+        )
+    if d.decision == "person":
+        return d
+    return replace(d, enforceable=False, code=d.code or "text-recorded")
 
 
 def _with_floor(d: Decision, fa: floor_mod.FloorAssessment | None) -> Decision:
