@@ -88,8 +88,6 @@ GOOD = {
         "host": "host-a-01",
         "name": "web",
         "expect": ["web", "db"],
-        "logs": "web",
-        "tail": 20,
     },
     "host-health": {"hosts": ["host-a-01", "host-b-02"], "max_disk_pct": 85},
     "pve-vm": {"hosts": ["hv-1"], "vmids": [101, 102], "fw": True},
@@ -997,3 +995,9 @@ def test_in_the_brokers_environment_a_system_python_without_the_package_is_never
         got = run(bad)
         said = got.stdout if script == "checks-run.sh" else got.stderr
         assert b"cannot be imported" in said or b"no interpreter" in said, (bad, got)
+
+
+@pytest.mark.parametrize("extra", [{"logs": "web"}, {"tail": 20}, {"grep": "Error"}])
+def test_docker_state_takes_no_log_arguments(extra):
+    assert valid("docker-state", {"host": "host-a-01"})
+    assert not valid("docker-state", {"host": "host-a-01", **extra})
