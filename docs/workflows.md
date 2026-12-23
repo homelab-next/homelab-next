@@ -127,7 +127,8 @@ in the tree, a pinned pack does not validate, or a pinned pack cannot run
 StackStorm render refuses the same two (`st2-handler`, `st2-source`), so "deployable" means one
 thing on every path. `case-opened-notify`, `new-critical-alert` and `phishing-report` are reference
 packs - their handlers are site code and their triggers pin no producer - and are not pinned.
-`cti-watch-site` and `cti-watch-lake` are deployable but not pinned either: nothing writes their
+`unhealthy-container-restart` is one too: it names an invented guest and container, and a site
+writes its own. `cti-watch-site` and `cti-watch-lake` are deployable but not pinned either: nothing writes their
 table yet. To
 change a deployed pack: edit it, run `hnx workflows digest workflows/packs`, update its pin in the
 same commit.

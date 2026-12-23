@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: Apache-2.0
+# Reference pack, not pinned in deploy.yml and bound to no rule: when the metrics service says a container
+# of one guest is unhealthy, ask for the restart of ONE container that is named here.  A site copies it and
+# writes its own names.
+# The names are literals on purpose.  The alert event carries no container name (alert text is chosen by
+# whoever can write a metric), and the guest's own program restarts the container only when it is on that
+# guest's list AND its own health check says unhealthy.  So an alert about another container of the guest
+# ends as not-needed.  One container, one pack: a list of containers would be a loop over guesses.
+# container.restart needs a person's yes for each run (docs/broker.md "Restarting a container"); the target names the service, which the policy's target floors count on.
+pack: unhealthy-container-restart
+version: 1
+description: Ask for the restart of one named container when its guest reports an unhealthy container.
+trigger:
+  event: homelabnext.ops.alert.firing
+  where:
+    - {ref: $event.source, equals: "svc:metrics"}  # the producer: the metrics service's alert forwarder
+    - {ref: $event.data.alertname, equals: ContainerUnhealthy}
+    - {ref: $event.data.instance, equals: "host-a.example:9100"}
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: restart
+    kind: action
+    action: container.restart
+    target: svc:dashboards
+    params:
+      guest: host-a
+      container: dashboards-web-1
+fixtures:
+  - name: held-without-a-yes
+    event: &unhealthy
+      specversion: "1.0"
+      id: evt-restart-0001
+      source: svc:metrics
+      type: homelabnext.ops.alert.firing
+      time: "2026-01-01T09:00:00Z"
+      data:
+        alert_ref: alert:ContainerUnhealthy@host-a.example:9100
+        alertname: ContainerUnhealthy
+        severity: warning
+        instance: host-a.example:9100
+        active_at: "2026-01-01T08:45:00Z"
+    now: "2026-01-01T09:05:00Z"
+    expect:
+      calls:
+        - action: container.restart
+          target: svc:dashboards
+          params: {guest: host-a, container: dashboards-web-1}
+          result: held
+          reason: approval-required
+  - name: restarted-after-a-yes
+    event: *unhealthy
+    now: "2026-01-01T09:05:00Z"
+    approvals:
+      - approval_id: apr-restart-0001
+        request_id: restart-f78ca00de4b2
+        request_digest: "sha256:e67266cf78c032b1800a1ed7b00cf204a5eeae93f7b984c2eed1dc2684b89227"
+        decision: approved
+        approver: {issuer: sso, subject: approver-one}
+        approved_at: "2026-01-01T09:03:00Z"
+    expect:
+      calls:
+        - action: container.restart
+          target: svc:dashboards
+          params: {guest: host-a, container: dashboards-web-1}
+          result: executed
+          reason: approved
+  - name: a-yes-for-another-container-refused
+    event: *unhealthy
+    now: "2026-01-01T09:05:00Z"
+    approvals:
+      - approval_id: apr-restart-0002
+        request_id: restart-f78ca00de4b2
+        request_digest: "sha256:5f14228a481cf210b19903a5f7fc9fd6f497390bd7d2cf5fffa51587b9189d3d"
+        decision: approved
+        approver: {issuer: sso, subject: approver-one}
+        approved_at: "2026-01-01T09:03:00Z"
+        note: given for dashboards-db-1
+    expect:
+      calls:
+        - action: container.restart
+          target: svc:dashboards
+          params: {guest: host-a, container: dashboards-web-1}
+          result: denied
+          reason: approval-digest-mismatch
+  - name: another-guest-not-triggered
+    event:
+      specversion: "1.0"
+      id: evt-restart-0002
+      source: svc:metrics
+      type: homelabnext.ops.alert.firing
+      time: "2026-01-01T09:00:00Z"
+      data:
+        alert_ref: alert:ContainerUnhealthy@host-b.example:9100
+        alertname: ContainerUnhealthy
+        severity: warning
+        instance: host-b.example:9100
+        active_at: "2026-01-01T08:45:00Z"
+    expect:
+      triggered: false
+      calls: []
+  - name: another-alert-not-triggered
+    event:
+      specversion: "1.0"
+      id: evt-restart-0003
+      source: svc:metrics
+      type: homelabnext.ops.alert.firing
+      time: "2026-01-01T09:00:00Z"
+      data:
+        alert_ref: alert:ContainerNotRunning@host-a.example:9100
+        alertname: ContainerNotRunning
+        severity: critical
+        instance: host-a.example:9100
+        active_at: "2026-01-01T08:45:00Z"
+    expect:
+      triggered: false
+      calls: []
