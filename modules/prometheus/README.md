@@ -331,7 +331,7 @@ prometheus_alert_quiet:                         # default []: no alert is quiet 
   next run and stays there until it ends (its one "resolved" too); so does every alert the alert topic knew before it was listed.
 - **Two sets, two states:** what the quiet topic has been told is in `<state dir>/quiet-state.json`, so each topic
   hears of its own set, and a failed post is repeated on its own topic only. "Cleared" on one says how many still
-  fire on the other. Holds, mutes, seat-only alerts and incident routes come first and mean what they meant; alert
+  fire on the other, and how many nobody has been told of (held back, or a post that failed). Holds, mutes, seat-only alerts and incident routes come first and mean what they meant; alert
   routes, webhooks and events see every alert as before.
 - **Every doubt rings.** An entry that does not compile, or that fits any alert, makes nothing quiet (the role refuses
   it, the script exits 2). A state that cannot be read or written leaves the alerts to the alert topic. So does a
@@ -339,6 +339,8 @@ prometheus_alert_quiet:                         # default []: no alert is quiet 
 - **A failed quiet post** ends the run with exit 2 but stops neither the heartbeat nor the routes nor the events.
   A run that dies in a route or the heartbeat (a state that cannot be written) has still made the quiet post.
   Good news that could not be posted stays owed, and an alert that comes back meanwhile rings again.
+  `<state dir>/send-status.json` (what the health hook reads) has the outcome of the run's last post only, on whichever
+  topic: a post refused earlier in the same run shows in the exit code and the journal, not there.
 - The quiet topic must be a topic of its own: the role refuses the alert topic, the heartbeat topic and the topic of
   a route (an alert would be told twice there, or ring). The publish token must be allowed on it; the deploy's
   `--test` posts to it too.

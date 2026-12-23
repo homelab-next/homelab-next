@@ -2102,6 +2102,66 @@ def test_cleared_says_what_still_fires_on_the_other_topic(q):
     assert second[3].startswith("1 other alert(s) still firing, told on the alert topic.\n")
 
 
+def test_cleared_does_not_call_told_what_was_told_nowhere(q):
+    hold = {
+        "match": {"alertname_in": ["JobFailed", "TargetDown"], "label_regex": {}},
+        "for_seconds": 3600,
+    }
+    young = {"activeAt": ago(60)}
+    q.run(job("own-told"), disk())
+    q.new()
+    q.install(prometheus_alert_hold=[hold])
+    held = [{**job("own-held"), **young}, {**on_host("TargetDown", severity="warning"), **young}]
+    assert q.run(job("own-told"), *held) == 0  # the alert topic's only one ended
+    ((_, _, title, body),) = q.new()
+    assert title == "alerts cleared on metrics"
+    assert (
+        "1 quiet alert(s) still firing, told on the quiet topic only. "
+        "1 quiet alert(s) still firing, told nowhere yet.\n" in body
+    )
+    assert q.run(disk(), *held) == 0  # and now the quiet topic's
+    body = next(p[3] for p in q.new() if p[2] == "quiet: alerts cleared on metrics")
+    assert (
+        "1 other alert(s) still firing, told on the alert topic. "
+        "1 other alert(s) still firing, told nowhere yet.\n" in body
+    )
+
+
+def test_cleared_calls_told_what_is_told_in_the_same_run_or_was_before_a_failure(q):
+    told = "1 quiet alert(s) still firing, told on the quiet topic only."
+
+    def cleared():
+        return next(p[3] for p in q.new() if p[2] == "alerts cleared on metrics")
+
+    q.run(disk())
+    q.new()
+    assert q.run(job("own-a")) == 0  # new, and posted right after this message
+    assert cleared().startswith(told + "\n")
+    q.run(job("own-a"), disk())
+    q.refuse("quiet-topic")
+    assert q.run(job("own-a"), job("own-b"), disk()) == 2
+    q.new()
+    assert q.run(job("own-a"), job("own-b")) == 2
+    assert cleared().startswith(told + " 1 quiet alert(s) still firing, told nowhere yet.\n")
+
+
+def test_cleared_does_not_call_told_what_a_topic_refused(q):
+    q.run(job())
+    q.new()
+    q.refuse("alerts")
+    assert q.run(disk()) == 2
+    body = next(p[3] for p in q.new() if p[2] == "quiet: alerts cleared on metrics")
+    assert body.startswith("1 other alert(s) still firing, told nowhere yet.\n")
+    q.refuse()
+    q.run(disk())
+    q.refuse("quiet-topic")
+    assert q.run(disk(), job()) == 2  # refused, so the quiet topic knows nothing of it
+    q.new()
+    assert q.run(job()) == 2
+    body = next(p[3] for p in q.new() if p[2] == "alerts cleared on metrics")
+    assert body.startswith("1 quiet alert(s) still firing, told nowhere yet.\n")
+
+
 def test_only_good_news_goes_to_the_quiet_topic_and_news_or_a_critical_alert_does_not(q):
     q.install(prometheus_alert_quiet=[])
     q.run(disk(), labelled("TargetDown"), labelled("Third", severity="warning"))
@@ -2406,6 +2466,19 @@ def test_an_incident_route_that_has_taken_a_quiet_alert_keeps_it(tmp_path, q):
     assert [p[0] for p in q.new()] == ["quiet-topic"]
 
 
+def test_a_quiet_alert_of_an_incident_route_rings_when_it_turns_critical(tmp_path, q):
+    q.run(job())  # told on the quiet topic, so it is not the incident sender's
+    (key,) = json.loads(q.state.read_text())["alerted"]
+    q.install(prometheus_incident_routes=[INCIDENT])
+    now = time.time()  # hermetic: allow the forwarder under test reads the real clock
+    (tmp_path / "state" / "incident-state.json").write_text(
+        json.dumps({"ok_at": now, "taken": [key]})
+    )
+    q.new()
+    assert q.run(job(severity="critical")) == 0
+    assert [p[:2] for p in q.new()] == [("alerts", 4)]
+
+
 def test_a_failed_quiet_post_stops_neither_heartbeat_nor_routes_nor_events(
     tmp_path, q, servers, monkeypatch
 ):
@@ -2501,6 +2574,43 @@ def test_a_failure_of_the_quiet_topic_ends_with_the_first_post_that_works(q):
     q.refuse()
     assert q.run(job()) == 0
     assert json.loads(q.state.read_text())["failing_since"] == 0
+
+
+def test_a_run_killed_after_it_said_that_the_quiet_topic_works_does_not_say_it_twice(q):
+    q.refuse("quiet-topic")
+    q.run(job())
+    q.edit(failing_since=json.loads(q.state.read_text())["failing_since"] - 901)
+    q.refuse()
+    q.new()
+    module = {"__name__": "forwarder"}
+    exec(compile(q.script.read_text(), "forwarder", "exec"), module)
+
+    def killed(*a):
+        raise KeyboardInterrupt
+
+    module["muted_alerts"] = killed
+    argv, sys.argv = sys.argv, ["forwarder"]
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            module["main"]()
+    finally:
+        sys.argv = argv
+    assert [p[2] for p in q.new()] == ["the quiet topic of metrics works again"]
+    assert q.run(job()) == 0
+    assert [p[3] for p in q.new()] == ["FIRING job own-report"]
+
+
+@pytest.mark.parametrize("raw", ["[]", "1", "null", '"text"', "{"])
+@pytest.mark.parametrize("quiet", ["quiet-topic", ""])
+def test_an_alert_state_that_is_no_record_is_as_an_unreadable_one(q, raw, quiet):
+    q.install(prometheus_notify_quiet_topic=quiet, prometheus_alert_quiet=[])
+    assert q.run(disk()) == 0 and q.err == ""  # no file yet: the first run, nothing to say
+    q.new()
+    (q.tmp_path / "state" / "alert-state.json").write_text(raw)
+    assert q.run(disk()) == 0
+    assert "alert state: it cannot be read" in q.err
+    assert [(p[0], p[3]) for p in q.new()] == [("alerts", "FIRING disk")]
+    assert q.run(disk()) == 0 and q.new() == [] and q.err == ""
 
 
 def test_a_post_to_the_quiet_topic_is_never_louder_than_quiet_whoever_asks(q):

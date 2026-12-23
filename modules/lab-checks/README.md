@@ -41,6 +41,9 @@ lab_checks_ring_priority: 4            # 3 to 5
 - An id that is not in the register, or one with `route: seat`, is refused by the role (at run time it is named in the
   journal), so a typing error silences nothing. The role also refuses a runtime that does not know `--ring-id`, before
   it changes a topic.
+- The pager's configuration (which topic is silent) is written last, after systemd has loaded the unit with the list. An
+  install that stops before that leaves the old pair at work, and the next one reloads systemd when it runs an older unit
+  than the one on disk. To see that it took: `systemctl show -p ExecStart <unit>` has `--ring-id`.
 - **That the runner itself does not run is not the runner's to say.** Its last-run record is: `JobNotRunRecently`,
   `JobLastRunFailed` and `SystemdUnitFailed` of module prometheus. Keep its unit out of `prometheus_alert_quiet`.
 

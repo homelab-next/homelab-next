@@ -8,16 +8,21 @@ written; health passes only with the timer armed and a recent results document."
 from __future__ import annotations
 
 import grp
+import http.server
 import json
 import os
 import pwd
 import re
+import shlex
+import subprocess
+import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from rolerun import fake, first_run, last_run_vars, run_cases, run_role
 
 ROOT = Path(__file__).resolve().parents[2]
+LOOP = ".".join(["127", "0", "0", "1"])
 ROLE = str(ROOT / "modules" / "lab-checks" / "roles" / "lab_checks")
 P = "lab_checks_"
 USER = pwd.getpwuid(os.getuid()).pw_name
@@ -267,7 +272,7 @@ def test_the_install_starts_a_run_only_with_the_switch_and_only_after_a_change(t
 
 
 def test_only_the_run_on_install_tasks_start_the_checks_service():
-    # the unit is named elsewhere only to write its file
+    # the unit is named elsewhere only to write its file and to ask whether systemd has read it
     users = {
         path.name
         for path in Path(ROLE, "tasks").glob("*.yml")
@@ -276,7 +281,9 @@ def test_only_the_run_on_install_tasks_start_the_checks_service():
     assert users == {"config.yml", "run_on_install.yml"}
     config = Path(ROLE, "tasks", "config.yml").read_text(encoding="utf-8")
     assert re.findall(r".*lab_checks_unit\b.*", config) == [
-        '    - {src: lab-checks.service.j2, dest: "{{ lab_checks_unit }}"}'
+        '    - {src: lab-checks.service.j2, dest: "{{ lab_checks_unit }}"}',
+        '    argv: ["{{ lab_checks_systemctl_cli }}", show, --property=NeedDaemonReload, '
+        '"{{ lab_checks_unit }}", "{{ lab_checks_timer }}"]',
     ]
 
 
@@ -443,6 +450,119 @@ def test_an_install_that_stops_half_way_silences_nothing(tmp_path):
     # the unit of before runs on: it still posts where it rings, and nothing is taken as told
     assert (tmp_path / "etc" / "notify.json").read_text() == before
     assert not (tmp_path / "data" / "state" / "checks.hourly.json.ring").exists()
+
+
+# systemd in small: it runs the units it read at its last reload, and the first reload after `fail` is made fails
+SYSTEMCTL = r"""
+import filecmp, os, shutil, sys
+units, run = {UNITS}, {RUN}
+a = [x for x in sys.argv[1:] if not x.startswith("-")]
+open(f"{run}/calls", "a").write(" ".join(sys.argv[1:]) + "\n")
+stale = lambda u: not (os.path.exists(f"{run}/{u}") and filecmp.cmp(f"{units}/{u}", f"{run}/{u}", False))
+if a[0] == "daemon-reload":
+    if os.path.exists(f"{run}/fail"):
+        os.remove(f"{run}/fail")
+        sys.exit("Failed to reload daemon: Connection timed out")
+    for u in os.listdir(units):
+        shutil.copy(f"{units}/{u}", f"{run}/{u}")
+elif a[0] == "show":
+    for u in a[1:]:
+        print("LoadState=loaded\nActiveState=active\nNeedDaemonReload=" + ("yes" if stale(u) else "no"))
+elif a[0] == "is-enabled":
+    print("enabled")
+"""
+
+
+def test_an_apply_that_stops_at_the_reload_silences_nothing_and_the_next_repairs_it(tmp_path):
+    v, loud = _ring_env(tmp_path)
+    running, etc = tmp_path / "running", tmp_path / "etc"
+    running.mkdir()
+    (tmp_path / "path").mkdir()
+    code = SYSTEMCTL.replace("{UNITS}", repr(v[P + "unit_dir"])).replace(
+        "{RUN}", repr(str(running))
+    )
+    cli = fake(tmp_path / "path" / "systemctl", code)
+    env = {**SECRETS, "PATH": f"{tmp_path / 'path'}:{os.environ['PATH']}"}
+    on = {P + "start": True, P + "systemctl_cli": cli}
+    r = run_role(tmp_path, ROLE, "main", {**v, **on}, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    before = (etc / "notify.json").read_text()
+
+    (running / "fail").touch()
+    r = run_role(tmp_path, ROLE, "main", {**loud, **on}, env=env)
+    assert r.returncode != 0 and "Failed to reload daemon" in r.stdout + r.stderr
+    # systemd runs the unit of before, which knows of no check that rings: its pager is the one of before
+    assert "--ring-id" not in (running / "hnx-checks.service").read_text()
+    assert (etc / "notify.json").read_text() == before
+
+    (running / "calls").unlink()
+    r = run_role(tmp_path, ROLE, "main", {**loud, **on}, env=env)  # no unit changes, and yet
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "--ring-id N-01,N-03" in (running / "hnx-checks.service").read_text()
+    assert json.loads((etc / "notify.json").read_text())["topic"] == "quiet-topic"
+    # a changed calendar counts from now on too
+    assert "restart hnx-checks.timer" in (running / "calls").read_text().splitlines()
+
+    (running / "calls").unlink()
+    r = run_role(tmp_path, ROLE, "main", {**loud, **on}, env=env)
+    assert r.returncode == 0 and "changed=0" in r.stdout, r.stdout
+    calls = (running / "calls").read_text()
+    assert "daemon-reload" not in calls and "restart" not in calls
+
+
+def test_the_reminder_of_standing_reds_is_silent_also_for_a_check_that_rings(tmp_path):
+    """The installed command itself, against a notify service of our own: only the newly broken listed one rings."""
+    posts = []
+
+    class Notify(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            posts.append(
+                (self.path[1:], int(self.headers["Priority"]), self.headers["Title"], body)
+            )
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer((LOOP, 0), Notify)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        _, loud = _ring_env(tmp_path)
+        (tmp_path / "registry.yml").write_text(
+            f"services:\n  notify:\n    host: {LOOP}\n    port: {srv.server_port}\n    scheme: http\n"
+        )
+        # the first and the third are red: one that rings and one that does not
+        (tmp_path / "invariants.src.yml").write_text(TWO.replace("echo fine", "exit 1"))
+        loud.update({P + "standing_after_h": 24, P + "ring_checks": ["N-01"]})
+        r = run_role(tmp_path, ROLE, "main", loud, env=SECRETS)
+        assert r.returncode == 0, r.stdout + r.stderr
+        unit = (tmp_path / "units" / "hnx-checks.service").read_text()
+        (start,) = [ln for ln in unit.splitlines() if ln.startswith("ExecStart=")]
+        cmd = shlex.split(start.removeprefix("ExecStart="))
+        cmd[0] = loud[P + "hnx_bin"]
+
+        def hourly():
+            posts.clear()
+            done = subprocess.run(cmd, capture_output=True, text=True, timeout=60, cwd=tmp_path)
+            assert done.returncode == 1, done.stdout + done.stderr  # red
+            return [(topic, prio, title) for topic, prio, title, _ in posts]
+
+        broken = "Invariant newly broken"
+        assert hourly() == [("lab-checks", 4, broken), ("quiet-topic", 2, broken)]
+        assert hourly() == []
+        since = tmp_path / "data" / "state" / "checks.hourly.json.standing"
+        doc = json.loads(since.read_text())
+        assert sorted(doc["red_since"]) == ["N-01", "N-02", "N-03"]
+        doc["red_since"] = dict.fromkeys(doc["red_since"], "2026-01-01T00:00:00+00:00")
+        since.write_text(json.dumps(doc))
+        assert hourly() == [("quiet-topic", 2, "Invariants still red")]
+        assert [ln[:4] for ln in posts[0][3].splitlines()] == ["N-01", "N-03"]
+        assert hourly() == []  # once a day
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 
 def test_a_check_that_cannot_ring_is_refused_by_name(tmp_path):

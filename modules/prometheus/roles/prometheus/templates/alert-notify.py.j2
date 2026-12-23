@@ -400,7 +400,12 @@ def load_state():
     try:
         with open(STATE, encoding="utf-8") as fh:
             prev = json.load(fh)
-    except (OSError, ValueError):
+        if not isinstance(prev, dict):
+            raise ValueError("not a record of alerts")
+    except FileNotFoundError:
+        prev = {}
+    except (OSError, ValueError) as exc:
+        print(f"alert state: it cannot be read ({type(exc).__name__}); what fires is posted again", file=sys.stderr)
         prev = {}
     alerted = prev.get("alerted", {})
     if not isinstance(alerted, dict):
@@ -611,6 +616,7 @@ def load_quiet(now):
         except Exception as exc:
             print(f"quiet topic: {describe(exc)}", file=sys.stderr)
             return quiet, True, f"no post to it has worked since {since}"
+        write_private(QUIET_STATE, quiet)  # now: a run killed later must not say it again
     return quiet, True, ""
 
 
@@ -896,6 +902,15 @@ def only_good_news(firing, alerted, mute_ok):
     A still-firing critical keeps the sound: it may have been a warning when it was posted (severity is not in
     the key)."""
     return not set(firing) - set(alerted) and mute_ok and not any(severity == "critical" for severity, _ in firing.values())
+
+
+def other_topic(kind, told, untold, where):
+    """What `message` says of the alerts that fire and belong to the other topic: how many were `told`
+    there, and how many (`untold`) nobody has been told of (held back, or the post failed)."""
+    return " ".join(
+        [f"{told} {kind} alert(s) still firing, told on the {where}."] * bool(told)
+        + [f"{untold} {kind} alert(s) still firing, told nowhere yet."] * bool(untold)
+    )
 
 
 def message(firing, alerted, recovered, since=None, waiting=0, planned=0, mute_ok=True, elsewhere=0, failing="", other="", unquiet=""):
@@ -1240,10 +1255,12 @@ def main():
     shown = {k: v for k, v in firing.items() if k not in held and k not in muted and k not in seat and k not in left and k not in calm}
     summaries = {k: v[1] for k, v in shown.items()}
     counts = {"planned": len(said), "mute_ok": mute_ok, "elsewhere": len(left)}
-    calm_now = len(calm - set(muted))
+    calm_now = calm - set(muted)
+    # a new one counts as told: it is posted in this very run, unless no post there works
+    calm_told = {k for k in calm_now if k in told_quiet or (k not in held and not quiet["failing_since"])}
     quiet_rc = 2 if unquiet else 0
     if set(shown) != set(alerted) or recovered:
-        other = f"{calm_now} quiet alert(s) still firing, told on the quiet topic only." if calm_now else ""
+        other = other_topic("quiet", len(calm_told), len(calm_now - calm_told), "quiet topic only")
         title, body, priority = message(shown, alerted, recovered, since, waiting, failing=failing, other=other, unquiet=unquiet, **counts)
         aside = quiet_on and only_good_news(shown, alerted, mute_ok)
         try:
@@ -1275,8 +1292,8 @@ def main():
         # when TOPIC has been told
         if QUIET_TOPIC and (trusted or not rc):
             try:
-                rings = len(shown) + waiting
-                counts["other"] = f"{rings} other alert(s) still firing, told on the alert topic." if rings else ""
+                rung = len(set(shown) & set(alerted))
+                counts["other"] = other_topic("other", rung, len(shown) - rung + waiting, "alert topic")
                 elsewhere = seat | set(alerted) | set(posted)
                 quiet_rc = run_quiet(quiet, quiet_on, calm, firing, held, since, muted, elsewhere, {**counts, "waiting": len(held & calm)}) or quiet_rc
             except Exception as exc:

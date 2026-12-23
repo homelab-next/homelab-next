@@ -3438,6 +3438,11 @@ def _quiet(*entries, topic="quiet-topic", **over):
     }
 
 
+def _long(size):
+    """An entry with one pattern of so many characters: the names that are never quiet add up."""
+    return {"label_regex": {"name": f"own-(?!.*({'x' * (size - 12)}))"}}
+
+
 def test_the_quiet_topic_is_off_by_default():
     defaults = yaml.safe_load((Path(ROLE) / "defaults" / "main.yml").read_text())
     assert defaults["prometheus_notify_quiet_topic"] == ""
@@ -3445,7 +3450,8 @@ def test_the_quiet_topic_is_off_by_default():
 
 
 @pytest.mark.parametrize(
-    "good", [_quiet(), _quiet(OWN_JOBS, {"alertname_in": ["ContainerNotRunning"]})]
+    "good",
+    [_quiet(), _quiet(OWN_JOBS, {"alertname_in": ["ContainerNotRunning"]}), _quiet(_long(800))],
 )
 def test_a_well_formed_quiet_setup_is_accepted(tmp_path, good):
     routes = {"prometheus_alert_routes": [_route()], "prometheus_incident_routes": [_incident()]}
@@ -3476,6 +3482,7 @@ def test_a_well_formed_quiet_setup_is_accepted(tmp_path, good):
         _quiet({"label_regex": {"name": "(?!.*backup)"}}),
         _quiet({"match": OWN_JOBS}),
         _quiet({**OWN_JOBS, "for_seconds": 60}),
+        _quiet(_long(801)),
     ],
     ids=lambda b: json.dumps(b)[:110],
 )

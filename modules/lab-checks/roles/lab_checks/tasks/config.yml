@@ -147,22 +147,12 @@
     modification_time: preserve
   when: lab_checks_textfile_dir | length > 0 and not ansible_check_mode
 
-# the topics directly before the units, and after all that can refuse: were an install to stop between the two, the
-# unit of before would tell the checks that ring without a sound
+# The order from here on: what the ringing topic heard and its configuration, the units, the reload, and only then the
+# pager's configuration. Were an install to stop before the last, systemd would run on with the unit of before: one that
+# knows of no check that rings, and would tell every one of them without a sound
 - name: What the ringing topic already heard (only with checks that ring)
   ansible.builtin.include_tasks: ring.yml
   when: lab_checks_ring_checks | length > 0
-
-- name: Write the pager's configuration (no secret in it)
-  ansible.builtin.copy:
-    content: >
-      {{ {'url': lab_checks_notify_url, 'topic': lab_checks_notify_topic, 'token_file': lab_checks_publish_file}
-         | combine({'max_priority': lab_checks_notify_priority | int} if lab_checks_notify_priority | string | length > 0 else {})
-         | to_nice_json }}
-    dest: "{{ lab_checks_notify_config }}"
-    owner: "{{ lab_checks_owner }}"
-    group: "{{ lab_checks_owner_group }}"
-    mode: "0644"
 
 - name: Write the units
   ansible.builtin.template:
@@ -178,7 +168,34 @@
     label: "{{ item.dest }}"
   register: lab_checks_units
 
-# after the units, so that no run writes it again. A list that comes back later starts with nothing told
+# an install that stopped at the reload leaves units that are written and not in use: the next one sees no change
+- name: Ask systemd whether it runs an older unit than the one on disk
+  ansible.builtin.command:
+    argv: ["{{ lab_checks_systemctl_cli }}", show, --property=NeedDaemonReload, "{{ lab_checks_unit }}", "{{ lab_checks_timer }}"]
+  register: lab_checks_stale
+  changed_when: false
+  when: not ansible_check_mode and lab_checks_start | bool
+
+- name: Reload systemd when a unit is newer than the one it runs
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  register: lab_checks_reload
+  when:
+    - not ansible_check_mode and lab_checks_start | bool
+    - lab_checks_units.changed or 'NeedDaemonReload=yes' in lab_checks_stale.stdout
+
+- name: Write the pager's configuration (no secret in it)
+  ansible.builtin.copy:
+    content: >
+      {{ {'url': lab_checks_notify_url, 'topic': lab_checks_notify_topic, 'token_file': lab_checks_publish_file}
+         | combine({'max_priority': lab_checks_notify_priority | int} if lab_checks_notify_priority | string | length > 0 else {})
+         | to_nice_json }}
+    dest: "{{ lab_checks_notify_config }}"
+    owner: "{{ lab_checks_owner }}"
+    group: "{{ lab_checks_owner_group }}"
+    mode: "0644"
+
+# after the reload, so that no run writes it again. A list that comes back later starts with nothing told
 - name: Remove what belongs to the checks that ring when there are none
   ansible.builtin.file:
     path: "{{ item }}"
@@ -186,14 +203,9 @@
   loop: ["{{ lab_checks_ring_config }}", "{{ lab_checks_ring_file }}"]
   when: lab_checks_ring_checks | length == 0
 
-- name: Reload systemd after a unit changed
-  ansible.builtin.systemd_service:
-    daemon_reload: true
-  when: lab_checks_units.changed | bool and not ansible_check_mode and lab_checks_start | bool
-
 - name: Enable the timer (a run in progress is never restarted)
   ansible.builtin.systemd_service:
     name: "{{ lab_checks_timer }}"
     enabled: true
-    state: "{{ 'restarted' if lab_checks_units.changed else 'started' }}"
+    state: "{{ 'started' if lab_checks_reload is skipped else 'restarted' }}"
   when: not ansible_check_mode and lab_checks_start | bool

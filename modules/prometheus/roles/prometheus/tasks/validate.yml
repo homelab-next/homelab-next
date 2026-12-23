@@ -288,7 +288,7 @@
       - item.label_regex | default({}) is mapping
       - item.label_regex | default({}) | list | reject('match', '^[A-Za-z_][A-Za-z0-9_]{0,127}\Z') | list | length == 0
       - item.label_regex | default({}) | dict2items | map(attribute='value') | reject('string') | list | length == 0
-      - item.label_regex | default({}) | dict2items | map(attribute='value') | reject('match', '^[^\x00-\x1f]{1,400}\Z') | list | length == 0
+      - item.label_regex | default({}) | dict2items | map(attribute='value') | reject('match', '^[^\x00-\x1f]{1,800}\Z') | list | length == 0
       - prometheus_quiet_fits == 'named alerts'
     fail_msg: >-
       prometheus: quiet alerts entry {{ ansible_loop.index }}: only the keys {{ prometheus_route_match_keys | join(', ') }};
