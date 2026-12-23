@@ -36,6 +36,7 @@
         checksum: "sha256:{{ raptor_codeql_sha256 }}"
         mode: "0600"
         timeout: 60
+      environment: "{{ raptor_install_environment }}"
     - name: Remove the older tree (files of two releases do not mix)
       ansible.builtin.file:
         path: "{{ raptor_codeql_dir }}/codeql"

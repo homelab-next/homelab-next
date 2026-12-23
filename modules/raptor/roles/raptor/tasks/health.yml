@@ -1,11 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
-# Healthy means: the checkout is at the pinned commit, the environment imports upstream's own
-# runtime, upstream starts as the service user, the env file is the service user's 0600 and names only the gateway variables, nothing
-# is scheduled to start a run, and (when probed) the gateway accepts this instance's key.
-# Read-only: no run is started and no model is called.
+# Healthy means: the last install was finished, the checkout is at the pinned commit, the environment imports upstream's own
+# runtime, the cached rules are the ones recorded at the install, a scan of a built-in sample as the
+# service user finds its known finding (with no network), every tool is at its pin and the wrapper lists
+# the configured allowlist. Where the gateway is on: its env file is root's 0600 and names only the
+# gateway variables, and (when probed) the gateway accepts this instance's key; where it is off there
+# is no such file. No run is started and no model is called.
 - block:
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
+    - name: Look for the mark of an unfinished install
+      ansible.builtin.stat:
+        path: "{{ raptor_installing_marker }}"
+      register: raptor_health_installing
+    - name: The last install was finished
+      ansible.builtin.assert:
+        that: not raptor_health_installing.stat.exists
+        fail_msg: "raptor: an install is going on or broke off; no run starts until it is run again to its end"
     - name: Read the checked-out commit
       ansible.builtin.command:
         argv: [git, -C, "{{ raptor_src }}", rev-parse, HEAD]
@@ -22,10 +32,12 @@
       register: raptor_health_semgrep
       changed_when: false
       failed_when: raptor_health_semgrep.rc != 0 or (raptor_health_semgrep.stdout | trim) != raptor_semgrep_version
-    - name: The framework starts as the service user, with a run's environment
+    - name: The cached rules are the ones the install recorded
       ansible.builtin.command:
-        argv: [sudo, -n, -u, "{{ raptor_user }}", "{{ raptor_wrapper_path }}", probe]
+        argv: ["{{ raptor_wrapper_path }}", rules, check]
       changed_when: false
+    - name: Scan the built-in sample
+      ansible.builtin.include_tasks: selftest.yml
     - name: Bandit is at the pin
       ansible.builtin.command:
         argv: [sudo, -n, -u, "{{ raptor_user }}", "{{ raptor_bandit_venv }}/bin/bandit", --version]
@@ -56,10 +68,16 @@
       changed_when: false
       failed_when: raptor_health_snyk.rc != 0 or raptor_snyk_version not in raptor_health_snyk.stdout.split()
       when: raptor_snyk_enabled | bool
-    - name: The env file is the service user's, 0600
+    - name: Look at the env file
       ansible.builtin.stat:
         path: "{{ raptor_env_file }}"
       register: raptor_health_env
+    - name: The env file is there only where the gateway is on, and then root's, 0600
+      ansible.builtin.assert:
+        that:
+          - raptor_health_env.stat.exists == (raptor_gateway_enabled | bool)
+          - not raptor_health_env.stat.exists or raptor_health_env.stat.mode == '0600'
+          - not raptor_health_env.stat.exists or raptor_health_env.stat.pw_name == 'root'
     - name: The env file holds only the two gateway variables
       ansible.builtin.command:
         argv: [grep, -Evc, '^(#.*|HNX_GATEWAY_BASE_URL=.*|HNX_GATEWAY_KEY=.*|)$', "{{ raptor_env_file }}"]
@@ -67,12 +85,7 @@
       changed_when: false
       failed_when: raptor_health_other.stdout | trim != '0'
       no_log: true
-    - name: The file's mode and owner are right
-      ansible.builtin.assert:
-        that:
-          - raptor_health_env.stat.exists
-          - raptor_health_env.stat.mode == '0600'
-          - raptor_health_env.stat.pw_name == raptor_user
+      when: raptor_gateway_enabled | bool
     - name: The wrapper lists exactly the configured allowlist
       ansible.builtin.command:
         argv: [sudo, -n, -u, "{{ raptor_user }}", "{{ raptor_wrapper_path }}", list]
@@ -90,5 +103,7 @@
         timeout: "{{ raptor_health_timeout | int }}"
       changed_when: false
       no_log: true
-      when: raptor_probe_gateway | bool
+      when:
+        - raptor_gateway_enabled | bool
+        - raptor_probe_gateway | bool
   tags: [health]

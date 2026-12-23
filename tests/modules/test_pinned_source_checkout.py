@@ -75,6 +75,7 @@ class Upstream:
             f"{m}_version": version,
             f"{m}_source_commit": commit,
             f"{m}_src": str(self.src),
+            f"{m}_config_dir": str(self.tmp),
             f"{m}_owner": pwd.getpwuid(os.getuid()).pw_name,
             f"{m}_group": grp.getgrgid(os.getgid()).gr_name,
         }
@@ -143,6 +144,11 @@ def test_a_version_change_to_a_moved_tag_or_with_the_old_commit_is_refused(up):
     assert up.run("v1", up.v1)[0] == 0
     rc, _, out = up.run("v2", up.v1)  # the version was bumped, the commit was not
     assert rc != 0 and "the tag moved or the pin is wrong" in out, out
+    if up.module == "raptor":
+        assert (up.tmp / "installing").read_text() == f"v1 at {up.v1}\n"  # not marked for v2
+        # refused before the fetch: the unchecked release is not put there
+        assert up.git(up.src, "rev-parse", "HEAD") == up.v1
+        assert (up.src / "f").read_text() == "one\n" and "source was not touched" in out
     up.git(up.repo, "tag", "-f", "v3", up.v2)
     rc, _, out = up.run("v3", up.v1)
     assert rc != 0 and "the tag moved or the pin is wrong" in out, out

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# The last steps of an install: everything before it worked, so this release, at the commit that was
+# checked, is what a later converge must not silently replace by an older one (release.yml).
+- name: Record the installed release
+  ansible.builtin.copy:
+    dest: "{{ raptor_installed_record }}"
+    content: "{{ {'version': raptor_version, 'commit': raptor_source_commit} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Take the mark of an unfinished install away (installing.yml)
+  ansible.builtin.file:
+    path: "{{ raptor_installing_marker }}"
+    state: absent
+  changed_when: false

@@ -12,8 +12,10 @@
     requirements: "{{ raptor_src }}/requirements.txt"
     virtualenv: "{{ raptor_venv }}"
     virtualenv_command: python3 -m venv
+  environment: "{{ raptor_install_environment }}"
 
 - name: Install Semgrep at the pinned version
   ansible.builtin.pip:
     name: "semgrep=={{ raptor_semgrep_version }}"
     virtualenv: "{{ raptor_venv }}"
+  environment: "{{ raptor_install_environment }}"

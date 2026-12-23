@@ -8,9 +8,9 @@
       ansible.builtin.include_tasks: dirs.yml
     - name: Install the wrapper and its configuration (no key is needed to export)
       ansible.builtin.include_tasks: wrapper.yml
-    - name: Copy the results out (a directory with no run in it is refused, not exported empty)
+    - name: Copy the results out (before the first run there are none, and no snapshot is written)
       ansible.builtin.command:
         argv: ["{{ raptor_wrapper_path }}", export, "{{ raptor_export_dir }}"]
       register: raptor_export
-      changed_when: true
+      changed_when: raptor_export.stdout is search('^exported ')
   tags: [export]

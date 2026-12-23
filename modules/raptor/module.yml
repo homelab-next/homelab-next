@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Lab-owned self-audit and self-assessment, as a feature module (docs/modules.md; README.md beside
 # this file): the RAPTOR framework (github.com/gadievron/raptor, MIT) installed from a pinned upstream
-# commit on an ISOLATED guest, run only when an operator starts it, only against a site allowlist, with
-# every model call going through the site's own gateway on this instance's own key. It is not a slot
-# provider. There is no public route, no timer and no reverse proxy. Every real value (the guest, the
-# gateway address, the key, the allowlist, the network rules to the listed targets) is the site's: the
-# overlay's lab/modules.yml, lab/guests and secret store.
+# commit on an ISOLATED guest, run only when an operator starts it, only against a site allowlist, a
+# repository with no network at all. No scan calls a model; the site's gateway is a switch, off by
+# default. It is not a slot provider. There is no public route, no timer and no reverse proxy. Every
+# real value (the guest, the allowlist, the bundles, the network rules to the listed targets) is the
+# site's: the overlay's lab/modules.yml, lab/guests and secret store.
 manifest_version: "1.0"
 id: raptor
 kind: feature
@@ -13,12 +13,12 @@ title: Self-assessment of the lab's own code and systems, isolated
 description: Installs the RAPTOR self-assessment framework from a pinned upstream commit with its own
   Python environment, under a dedicated user, with Bandit and gosec (CodeQL and Snyk only where switched
   on). An operator-started wrapper (hnx-raptor) runs the framework only against an allowlist of lab-owned
-  repositories and hosts. Its models are reached only through the site's gateway; results are exported
-  before a removal.
+  repositories (a path, an address or a git bundle; scanned without network) and hosts. Results are
+  exported before a removal.
 owner: operator
 author: agent:claude
 status: draft
-version: 0.2.0
+version: 0.3.0
 origin: {kind: in-tree}
 identifiers:
   - {kind: secret-name, name: raptor, on_remove: keep}
@@ -26,10 +26,7 @@ requires:
   capabilities:
     - cap: cap:secrets
       version: "1.0"
-      purpose: the gateway key for this instance is read by name at deploy time and written to a 0600 env file
-    - cap: cap:inference
-      version: "1.0"
-      purpose: every model call goes through the site's gateway on this instance's own key (ADR-0038, ADR-0045); no other provider credential is installed
+      purpose: with the gateway switched on, this instance's key is read by name at deploy time and written to a 0600 file of root's
   hosts:
     - role: server
       kind: vm
@@ -39,10 +36,17 @@ requires:
         baselines: [base]
       roles: [role:raptor]
       purpose: holds the pinned checkout, its environment, the service user and the results; lands only on a host the site marks isolated
+prefers:
+  capabilities:
+    - cap: cap:inference
+      version: "1.0"
+      purpose: only with raptor_gateway_enabled (off by default), for the health hook's model list; no scan of this release calls a model (ADR-0038, ADR-0045)
+      fallback:
+        behaviour: nothing changes; no gateway address or key is installed
 egress:
   - host: server
     to: [internet]
-    purpose: install and upgrade only (the pinned clone, pip, the pinned tool releases from github.com and static.snyk.io); at run time the gateway and the allowlisted targets, by the site's own rules
+    purpose: install and upgrade only, a proxy will do (github.com, PyPI, semgrep.dev, static.snyk.io); at run time only an allowlisted address or host and, where switched on, the gateway, by the site's own rules
     optional: true
 contributes:
   roles:
@@ -64,16 +68,26 @@ config:
     description: the pinned upstream release tag installed (raptor_version); the role also pins its commit (raptor_source_commit)
     default: "v3.1.0"
     overlay: optional
+  raptor_install_proxy:
+    type: string
+    description: an HTTP proxy for the install's and upgrade's downloads; a scan never gets it
+    default: ""
+    overlay: optional
+  raptor_gateway_enabled:
+    type: boolean
+    description: install the gateway's base URL and this instance's key; nothing in this release uses them (README)
+    default: false
+    overlay: optional
   gateway_key:
     type: secret
-    description: this instance's own gateway key, written to a 0600 env file at every converge (raptor_gateway_key_ref)
+    description: this instance's own gateway key, read only with raptor_gateway_enabled (raptor_gateway_key_ref)
     default: secret:raptor/gateway-key
     overlay: optional
   gateway_base_url:
     type: string
-    description: the site's gateway base URL (raptor_gateway_base_url); no default is shipped
+    description: the site's gateway base URL (raptor_gateway_base_url), needed only with raptor_gateway_enabled
     default: ""
-    overlay: required
+    overlay: optional
   raptor_gosec_version:
     type: string
     description: pinned gosec release (moves with raptor_gosec_sha256)
@@ -100,8 +114,8 @@ config:
     default: "1.1298.1"
     overlay: optional
 lifecycle:
-  install: {playbook: playbooks/install.yml, note: "clones the pinned source and installs its requirements, Semgrep, Bandit and gosec (CodeQL and Snyk where switched on); the egress needed is install-time only; no provider credential; starts no run"}
-  upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned release bump (tag and commit): the role's upgrade hook validates and records it, the results are exported, then it converges and reinstalls"}
+  install: {playbook: playbooks/install.yml, note: "clones the pinned source and installs its requirements, Semgrep with its rules, Bandit and gosec (CodeQL and Snyk where switched on), then scans a built-in sample; the egress needed is install-time only, a proxy will do; no provider credential; starts no run"}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned release bump (tag and commit): the role's upgrade hook validates and records it, the results are exported, then it converges, reinstalls and scans the built-in sample; raise the pin in the settings too, or the next converge is refused"}
   remove:
     playbook: playbooks/remove.yml
     export_first: true

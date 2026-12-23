@@ -3,19 +3,21 @@
 # hnx-script:
 #   id: hnx-raptor
 #   kind: tool
-#   purpose: Operator-started wrapper that runs the RAPTOR self-assessment framework only against targets on the site's allowlist, runs Bandit and gosec over a repository target too, writes each run's report with a JSON summary record, and exports the results as an object tree.
+#   purpose: Operator-started wrapper that runs the RAPTOR self-assessment framework only against targets on the site's allowlist (a repository from a path, an address or a git bundle, scanned with no network), runs Bandit and gosec over it too, writes each run's report with a JSON summary record, keeps the cached rules and their checksums, and exports the results as an object tree.
 #   owner: operator
 #   trigger: [role:raptor]
-#   inputs: a target spec (repo:<absolute path>, repo:<https git url> or host:<lab-owned name>), the role's config file (the allowlist and paths)
-#   outputs: results/<run id>/ (the report tree and summary.json), one line per run in results/index.jsonl, and export snapshots (files and listing.jsonl)
+#   inputs: a target spec (repo:<absolute path>, repo:<https git url>, bundle:<name>@<commit> or host:<lab-owned name>), the role's config file (the allowlist and paths), the bundle folder, the rule cache and its record
+#   outputs: results/<run id>/ (the report tree and summary.json), one line per run in results/index.jsonl, export snapshots (files and listing.jsonl), and for rules fetch the rule cache and its record
 #   exit:
-#     "0": done (a run that ended succeeded, a target that is on the allowlist, an export written)
-#     "1": the run ended failed, timed-out or incomplete (a rule pack failed or was dropped), or the probe could not start the framework
-#     "2": a refusal (a target not on the allowlist or not in a known form, an unusable config, a snapshot that fails its checks)
+#     "0": done (a run that ended succeeded, a target that is on the allowlist, the sample's finding found, the rules as recorded, an export written)
+#     "1": the run ended failed, timed-out, interrupted or degraded (not every rule ran, no file was read, or that cannot be told), the framework could not start or missed the sample's finding, or the rules are not as recorded or could not be fetched whole
+#     "2": a refusal (a target not on the allowlist or not in a known form, a bundle that fails its checks, another run going, an unfinished install, no namespaces to scan in, an unusable config, a snapshot that fails its checks)
 #     "3": run by the wrong user
 """The operator-started wrapper for the RAPTOR self-assessment framework (modules/raptor README).
 
     hnx-raptor probe                 start the framework far enough to see it can run (--version), as the service user
+    hnx-raptor selftest              scan a built-in sample as a run would, and expect its one known finding
+    hnx-raptor rules check|fetch     are the cached rules the ones installed / (root, at install) fetch and record them
     hnx-raptor list                  the allowlist (empty: nothing is runnable)
     hnx-raptor check <target-spec>   exit 0 if the target is on the allowlist, 2 if not; runs nothing
     hnx-raptor run <target-spec>     run one assessment of an allowlisted target, as the service user
@@ -23,9 +25,11 @@
     hnx-raptor export <dest>         write an object-tree snapshot of the results directory (any user)
     hnx-raptor restore <snapshot>    check a snapshot, then add its files to the results (never overwrites)
 
-A target spec is one of ``repo:<absolute path>``, ``repo:<https git url>`` or ``host:<name>``. It is
-canonicalised and must equal an allowlist entry; anything else is refused before any file is
-written or process started. There is no timer: a run exists only because an operator started it.
+A target spec is one of ``repo:<absolute path>``, ``repo:<https git url>``, ``bundle:<name>@<commit>``
+or ``host:<name>``. It is canonicalised and must equal an allowlist entry (a bundle's entry has no
+commit); anything else is refused before any file is written or process started. There is no timer:
+a run exists only because an operator started it. A repository is scanned in a network namespace with
+no interface, so nothing in it can connect anywhere or fetch a rule (README, "No network in a scan").
 The child process gets a minimal environment and **no credential**: the gateway env file is not
 read by the wrapper (README, "Models": no mode of this release can use the gateway). Standard
 library only: it runs on a guest with no repository checkout.
@@ -35,6 +39,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import fcntl
 import glob
 import hashlib
 import json
@@ -47,8 +52,10 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
+import zipfile
 
 CONFIG_ENV = "HNX_RAPTOR_CONFIG"
 DEFAULT_CONFIG = "/etc/hnx-raptor/config.json"
@@ -57,7 +64,27 @@ HOST_RE = re.compile(
 )
 PATH_RE = re.compile(r"^(/[A-Za-z0-9_.@+-]+)+\Z")
 URL_RE = re.compile(r"^https://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9_.@+~-]+)+\Z")
+BUNDLE_RE = re.compile(r"^(?P<name>[a-z0-9]+(?:[._-][a-z0-9]+)*)(?:@(?P<commit>.*))?\Z")
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}\Z")
+RUN_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\Z")
 CHUNK = 1 << 20
+CLONE_TIMEOUT_S = 600
+#: what `selftest` scans, and where the finding is: a rule of the fetched packs (security-audit,
+#: default), so an empty cache fails it. The id is compared by its end: Semgrep puts the rule file's
+#: path before it.
+SAMPLE = """\
+import subprocess
+import sys
+
+
+def run(command):
+    return subprocess.call(command, shell=True)
+
+
+run(sys.argv[1])
+"""
+SAMPLE_RULE = "python.lang.security.audit.subprocess-shell-true.subprocess-shell-true"
+SAMPLE_LINE = 6
 
 
 class Refused(Exception):
@@ -70,14 +97,23 @@ def canonical(spec: str) -> str:
         raise Refused("a target spec is one printable token with no space")
     kind, sep, rest = spec.partition(":")
     if not sep or not rest:
-        raise Refused("a target spec is repo:<absolute path>, repo:<https url> or host:<name>")
+        raise Refused(
+            "a target spec is repo:<absolute path>, repo:<https url>, bundle:<name>@<commit> "
+            "or host:<name>"
+        )
     if kind == "host":
         name = rest.lower().rstrip(".")
         if not HOST_RE.match(name) or name.replace(".", "").isdigit():
             raise Refused("a host target is a lab-owned DNS name (no address, no port, no path)")
         return f"host:{name}"
+    if kind == "bundle":
+        found = BUNDLE_RE.match(rest)
+        commit = found and found["commit"]
+        if not found or (commit is not None and not COMMIT_RE.match(commit)):
+            raise Refused("a bundle target is bundle:<name>@<40-hex commit>")
+        return f"bundle:{rest}"
     if kind != "repo":
-        raise Refused("a target spec starts with repo: or host:")
+        raise Refused("a target spec starts with repo:, bundle: or host:")
     if rest.startswith("/"):
         if ".." in rest.split("/") or "//" in rest or not PATH_RE.match(rest.rstrip("/") or "/"):
             raise Refused("a repository path is absolute, canonical and has no .. segment")
@@ -102,19 +138,23 @@ def load_config(path: str | None = None) -> dict:
             cfg = json.load(f)
     except (OSError, ValueError) as e:
         raise Refused(f"config {path} unusable: {e}") from e
-    need = ("user", "targets", "results", "workspace", "home", "launcher", "timeout_s")
+    need = ("user", "targets", "results", "workspace", "home", "launcher", "timeout_s", "rules")
+    need += ("installing",)
     missing = [k for k in need if k not in cfg]
     if missing or not isinstance(cfg["targets"], list):
         raise Refused(f"config {path} is missing {missing} or has no target list")
     cfg["_allow"] = sorted({canonical(t) for t in cfg["targets"]})
+    if [t for t in cfg["_allow"] if t.startswith("bundle:") and "@" in t]:
+        raise Refused(f"config {path}: a bundle's allowlist entry is bundle:<name>, with no commit")
     return cfg
 
 
 def allowed(cfg: dict, spec: str) -> str:
     target = canonical(spec)
-    if target not in cfg["_allow"]:
+    entry = target.partition("@")[0] if target.startswith("bundle:") else target
+    if entry not in cfg["_allow"]:
         raise Refused(
-            f"{target} is not on the allowlist (hnx-raptor list shows it; an empty list runs nothing)"
+            f"{entry} is not on the allowlist (hnx-raptor list shows it; an empty list runs nothing)"
         )
     return target
 
@@ -207,7 +247,7 @@ def go_packages(module: str, modules: list[str]) -> tuple[list[str], int]:
         dirs[:] = [
             d
             for d in dirs
-            if d not in ("vendor", "testdata")
+            if d not in ("vendor", "testdata", "node_modules")
             and not d.startswith((".", "_"))
             and os.path.join(base, d) not in modules
         ]
@@ -222,11 +262,26 @@ def go_packages(module: str, modules: list[str]) -> tuple[list[str], int]:
     return packages, files
 
 
-def tool_process(argv: list[str], env: dict, cwd: str, timeout: float):
-    """(exit code, stdout, stderr) of one tool; at the time limit, or when the run is stopped, its
-    whole process group dies."""
+def contained(argv: list[str], network: bool = False) -> list[str]:
+    """The command in a process namespace that ends with the wrapper however the wrapper ends
+    (SIGKILL included, and whatever started a session of its own), and unless ``network`` in a
+    network namespace with no interface: a connection fails there whatever the guest's firewall
+    lets through. Where the kernel refuses this the command does not start: it never runs open."""
+    return [
+        "/usr/bin/setpriv", "--pdeathsig", "KILL",
+        "/usr/bin/unshare", "--user", "--map-current-user", "--pid", "--kill-child", "--mount-proc",
+        *([] if network else ["--net"]), "--", *argv,
+    ]  # fmt: skip
+
+
+def tool_process(
+    argv: list[str], env: dict, cwd: str, timeout: float, network: bool = False, log=None
+):
+    """(exit code, stdout, stderr) of one contained command, or both streams in the file ``log``; at
+    the time limit, or when the run is stopped, all it started dies."""
     with subprocess.Popen(
-        argv, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        contained(argv, network), env=env, cwd=cwd, stdout=log or subprocess.PIPE,
+        stderr=subprocess.STDOUT if log else subprocess.PIPE,
         text=True, errors="replace", start_new_session=True,
     ) as p:  # fmt: skip
         try:
@@ -238,9 +293,100 @@ def tool_process(argv: list[str], env: dict, cwd: str, timeout: float):
     return p.returncode, out, err
 
 
-def last_line(text: str) -> str:
+def need_containment(cfg: dict) -> None:
+    """Refused where the kernel does not allow the namespaces: asked first, so that this is what is
+    reported and not whichever command of a run it stopped."""
+    try:
+        code, _, err = tool_process(["/usr/bin/true"], {}, cfg["workspace"], 30)
+    except (OSError, subprocess.SubprocessError) as e:
+        code, err = 1, str(e)
+    if code:
+        raise Refused(f"a scan cannot be cut off from the network here: {last_line(err)}")
+
+
+def git(cfg: dict, args: list[str], cwd: str, network: bool = False):
+    """git with no configuration but this: no hook, no prompt, no proxy, no one's own settings, and
+    a link in the repository checked out as a small text file, so no scan follows it out of there."""
+    env = {
+        "PATH": "/usr/bin:/bin", "HOME": cfg["home"], "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+    }  # fmt: skip
+    argv = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.symlinks=false", *args]
+    return tool_process(argv, env, cwd, CLONE_TIMEOUT_S, network)
+
+
+def bundle_path(cfg: dict, name: str) -> str:
+    """The bundle an administrator put down under this name, or Refused. The wrapper runs as the
+    service user, so what it can write is what an earlier scan could have replaced."""
+    folder, owners = cfg.get("bundles", ""), cfg.get("bundle_owners", ["root"])
+    path = os.path.join(folder, name + ".bundle")
+    for what, where, folder_wanted in (
+        ("the bundle folder", folder, True),
+        (f"{name}.bundle", path, False),
+    ):
+        try:
+            st = os.lstat(where)
+        except OSError as e:
+            missing = isinstance(e, FileNotFoundError)
+            raise Refused(f"{what} {'is not there' if missing else 'cannot be read'}") from e
+        if folder_wanted and not stat.S_ISDIR(st.st_mode):
+            raise Refused(f"{what} is not a directory")
+        if not folder_wanted and (not stat.S_ISREG(st.st_mode) or st.st_nlink > 1):
+            raise Refused(f"{what} is a link or not a regular file")
+        try:
+            owner = pwd.getpwuid(st.st_uid).pw_name
+        except KeyError:
+            owner = str(st.st_uid)
+        if owner not in owners:
+            raise Refused(f"{what} belongs to {owner}, not to {' or '.join(owners)}")
+        if os.access(where, os.W_OK):
+            raise Refused(f"{what} can be written by the service user")
+        if not os.access(where, os.R_OK):
+            raise Refused(f"{what} cannot be read by the service user")
+    return path
+
+
+def check_out(cfg: dict, target: str, work: str) -> str:
+    """The directory to scan: the path itself, or a checkout in the run's own folder. git's own
+    messages about a bundle are not passed on (they quote commit subjects): a step that says nothing
+    about the bundle is named with its exit code."""
+    kind, _, rest = target.partition(":")
+    if rest.startswith("/"):
+        return rest
+    repo = os.path.join(work, "repo")
+    if kind == "repo":
+        only_https = ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always"]
+        clone = ["clone", "--depth", "1", "--no-recurse-submodules", rest, repo]
+        code = git(cfg, [*only_https, *clone], work, network=True)[0]
+        if code:
+            raise OSError(f"git clone ended with {code}")
+        return repo
+    name, _, commit = rest.partition("@")
+    path = bundle_path(cfg, name)
+    # unbundle names every object by its content, so the commit id covers every file checked out
+    for step, args, means in (
+        ("init", ["init", "-q", repo], {}),
+        ("bundle verify", ["-C", repo, "bundle", "verify", "-q", path], None),
+        ("bundle unbundle", ["-C", repo, "bundle", "unbundle", path], None),
+        ("rev-parse", ["-C", repo, "rev-parse", "-q", "--verify", commit + "^{commit}"],
+         {1: f"commit {commit} is not in {name}.bundle"}),
+        ("checkout", ["-C", repo, "checkout", "-q", "--detach", commit], {}),
+    ):  # fmt: skip
+        code, said, _ = git(cfg, args, work)
+        if code and means is None:
+            raise Refused(f"{name}.bundle is damaged or incomplete (git {step} ended with {code})")
+        if code in (means or {}):
+            raise Refused(means[code])
+        if code:
+            raise OSError(f"git {step} ended with {code}")
+        if step == "rev-parse" and said.strip() != commit:  # git follows a tag to its commit
+            raise Refused(f"{commit} is a tag in {name}.bundle, not a commit: name the commit")
+    return repo
+
+
+def last_line(text: str, which: int = -1) -> str:
     lines = [x.strip() for x in text.splitlines() if x.strip()]
-    return lines[-1][:300] if lines else "no message"
+    return lines[which][:300] if lines else "no message"
 
 
 def tool_result(state: str, reason: str = "", findings: list[str] | None = None) -> dict:
@@ -292,7 +438,10 @@ def run_bandit(sast: dict, repo: str, env: dict, work: str, out: str) -> dict:
     python = sum(n.endswith(".py") for _b, _d, names in walk(repo, unreadable) for n in names)
     notes = [f"{len(unreadable)} directories could not be read"] if unreadable else []
     if not python:
-        return tool_result("not run", "; ".join(notes) or "no Python file in the repository")
+        return tool_result(
+            "read nothing" if notes else "not run",
+            "; ".join(notes) or "no Python file in the repository",
+        )
     report, ini = os.path.join(work, "bandit.json"), os.path.join(work, "bandit.ini")
     with open(ini, "w", encoding="utf-8") as f:
         f.write("[bandit]\n")
@@ -311,14 +460,15 @@ def run_bandit(sast: dict, repo: str, env: dict, work: str, out: str) -> dict:
         for r in data["results"]
         if r["issue_severity"] != "LOW"  # mostly asserts in tests: they would bury the rest
     ]  # fmt: skip
-    write_sarif(os.path.join(out, "bandit.sarif"), "Bandit", found)
-    read = len(set(data["metrics"]) - {"_totals"})
-    if data.get("errors"):
+    # a file it could not parse is under "errors", and under "metrics" all the same
+    read = len(set(data["metrics"]) - {"_totals"} - {e["filename"] for e in data["errors"]})
+    if data["errors"]:
         notes.append(f"{len(data['errors'])} file(s) could not be parsed or read")
     if read < python:
         notes.append(f"{read} of {python} Python files read")
-    if not read:
-        return tool_result("not run", "; ".join(notes))
+    if not read:  # and no bandit.sarif: an empty one would look clean
+        return tool_result("read nothing", "; ".join(notes))
+    write_sarif(os.path.join(out, "bandit.sarif"), "Bandit", found)
     totals = data["metrics"]["_totals"]  # bandit's own, LOW included though the SARIF has none
     severities = [s for s in ("HIGH", "MEDIUM", "LOW") for _ in range(int(totals[f"SEVERITY.{s}"]))]
     return tool_result("ran", "; ".join(notes), severities)
@@ -331,11 +481,16 @@ def run_gosec(sast: dict, repo: str, env: dict, work: str, out: str) -> dict:
     unreadable: list[str] = []
     modules = go_modules(repo, unreadable)
     notes = [f"{len(unreadable)} directories could not be read"] if unreadable else []
+    code_of = {m: go_packages(m, modules) for m in modules}
+    outside = 0 if repo in modules else go_packages(repo, modules)[1]
+    if outside:
+        notes.append(f"{outside} Go file(s) under no go.mod")
+    unread = "read nothing" if notes or any(files for _, files in code_of.values()) else "not run"
     if not modules:
-        return tool_result("not run", "; ".join(notes) or "no go.mod in the repository")
+        return tool_result(unread, "; ".join(notes) or "no go.mod in the repository")
     go = shutil.which("go", path=env["PATH"])
     if not go:
-        return tool_result("not run", "no Go toolchain on this guest")
+        return tool_result(unread, "; ".join([*notes, "no Go toolchain on this guest"]))
     env = env | {
         "GOTOOLCHAIN": "local",
         "GOPROXY": "off",
@@ -347,9 +502,8 @@ def run_gosec(sast: dict, repo: str, env: dict, work: str, out: str) -> dict:
     }
     deadline = time.monotonic() + sast["gosec_timeout_s"]
     found, loaded, broke = [], 0, ""
-    for number, module in enumerate(modules):
+    for number, (module, (packages, files)) in enumerate(code_of.items()):
         name = os.path.relpath(module, repo)
-        packages, files = go_packages(module, modules)
         if not packages:
             notes.append(f"{name}: no Go file")
             continue
@@ -358,7 +512,8 @@ def run_gosec(sast: dict, repo: str, env: dict, work: str, out: str) -> dict:
                 [go, "list", "-deps", "./..."], env, module, deadline - time.monotonic()
             )
             if code != 0:
-                notes.append(f"{name} not loaded: {last_line(err)}")
+                # go names the cause first and what to type last
+                notes.append(f"{name} not loaded: {last_line(err, 0)}")
                 continue
             report = os.path.join(work, f"gosec-{number}.json")
             argv = [sast["gosec"], "-fmt=json", f"-out={report}", "-no-fail", "-nosec", *packages]
@@ -391,7 +546,7 @@ def run_gosec(sast: dict, repo: str, env: dict, work: str, out: str) -> dict:
             notes.append(f"{name}: {type(e).__name__}: {e}"[:300])
     if loaded:
         write_sarif(os.path.join(out, "gosec.sarif"), "gosec", found)
-    state = broke or ("ran" if loaded else "not run")
+    state = broke or ("ran" if loaded else unread)
     return tool_result(state, "; ".join(notes), [f[1] for f in found] if loaded else None)
 
 
@@ -409,11 +564,12 @@ def semgrep_findings(out_dir: str) -> dict:
     severity = {"error": "high", "warning": "medium", "note": "low", "none": "low"}
     try:
         with open(os.path.join(report_dir(out_dir), "combined.sarif"), encoding="utf-8") as f:
-            found = []
+            found, ran = [], False
             for part in json.load(f)["runs"]:
                 driver = part["tool"]["driver"]
                 if not driver.get("name", "").lower().startswith("semgrep"):
                     continue
+                ran = True
                 rules = {
                     r.get("id"): r.get("defaultConfiguration", {}).get("level")
                     for r in driver.get("rules", [])
@@ -423,23 +579,167 @@ def semgrep_findings(out_dir: str) -> dict:
                     found.append(severity.get(level, "medium"))
     except (OSError, ValueError, LookupError, TypeError, AttributeError) as e:
         return tool_result("not run", f"no readable combined.sarif ({type(e).__name__})")
+    if not ran:  # upstream writes a run without results for code without findings
+        return tool_result("not run", "no Semgrep run in combined.sarif")
     return tool_result("ran", "", found)
 
 
-def rule_packs(out_dir: str) -> tuple[dict, str]:
-    """(the summary's pack lists, why the scan is not complete or ""). Upstream's scan exits 0 while
-    some rule packs failed or were dropped; only its ``scan_metrics.json`` says so."""
+def scan_gaps(out_dir: str) -> tuple[dict, list[str]]:
+    """(the summary's pack lists, why the scan is not complete). Upstream's scan exits 0 while rule
+    packs failed or were dropped, and where it read nothing; only ``scan_metrics.json`` says so. Its
+    file count is one pack's, not the scan's: only its zero means something."""
     keys = ("semgrep_failed_packs", "dropped_registry_packs")
     try:
         with open(os.path.join(report_dir(out_dir), "scan_metrics.json"), encoding="utf-8") as f:
             metrics = json.load(f)
+        files = metrics["total_files_scanned"]
+        if type(files) is not int or not all(isinstance(metrics[k], list) for k in keys):
+            raise TypeError
         names = {k: [str(n) for n in metrics[k]] for k in keys}
     except (OSError, ValueError, LookupError, TypeError) as e:
-        return {}, f"no readable pack lists in scan_metrics.json ({type(e).__name__})"
+        return {}, [f"no readable scan_metrics.json, or a partial one ({type(e).__name__})"]
     lists = {k: {"count": len(v), "names": v} for k, v in names.items()}
     failed, dropped = (len(names[k]) for k in keys)
-    why = f"{failed} rule pack(s) failed and {dropped} dropped" if failed or dropped else ""
-    return lists, why
+    gaps = [f"{failed} rule pack(s) failed and {dropped} dropped"] if failed or dropped else []
+    if files < 1:
+        gaps.append("no file was scanned")
+    semgrep = semgrep_findings(out_dir)
+    if semgrep["state"] != "ran":
+        gaps.append(semgrep["reason"])
+    return lists, gaps
+
+
+def file_sha256(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(CHUNK):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def cached_pack(cfg: dict, name: str) -> str:
+    return os.path.join(cfg["rules"]["cache"], f"c.p.{name}.json")  # upstream's own file name
+
+
+def rule_gaps(cfg: dict) -> list[str]:
+    """What in the rule cache is not as the install recorded it."""
+    try:
+        with open(cfg["rules"]["record"], encoding="utf-8") as f:
+            installed = {k: v["sha256"] for k, v in json.load(f)["packs"].items()}
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return ["no readable record of the installed rules"]
+    gaps = []
+    for name in sorted(cfg["rules"]["packs"]):
+        try:
+            if file_sha256(cached_pack(cfg, name)) != installed.get(name):
+                gaps.append(f"{name} differs from the content installed")
+        except OSError:
+            gaps.append(f"{name} is not in the rule cache")
+    return gaps
+
+
+def replace_file(path: str, content: bytes, mode: int) -> None:
+    with open(path + ".new", "wb") as f:
+        f.write(content)
+    os.chmod(path + ".new", mode)
+    os.replace(path + ".new", path)
+
+
+def fetch_rules(cfg: dict) -> int:
+    """Fetch every pack with upstream's own tool, then replace the cache and its record; with one
+    pack missing or empty nothing is replaced. The registry has no version to ask for, so the
+    record says what was fetched and when. The one place that passes a proxy on."""
+    rules = cfg["rules"]
+    env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"} | {
+        k: v
+        for k, v in os.environ.items()
+        if k.lower() in ("http_proxy", "https_proxy", "no_proxy")
+    }
+    content, packs = {}, {}
+    try:
+        with tempfile.TemporaryDirectory(prefix="hnx-raptor-rules-") as work:
+            archive = os.path.join(work, "rules.zip")
+            wanted = ",".join(sorted(set(rules["packs"].values())))
+            p = subprocess.run(
+                [*rules["fetcher"], "fetch", "--packs", wanted, "-o", archive],
+                env=env, cwd=work, capture_output=True, text=True, errors="replace", timeout=900,
+            )  # fmt: skip
+            if not os.path.exists(archive):
+                raise OSError(f"nothing was fetched: {last_line(p.stdout + p.stderr)}")
+            with zipfile.ZipFile(archive) as z:
+                for name, registry_name in rules["packs"].items():
+                    member = f"c.p.{registry_name}.json"
+                    data = z.read(member) if member in z.namelist() else b"{}"
+                    count = len(json.loads(data).get("rules") or [])
+                    if not count:
+                        raise OSError(f"{registry_name} was not fetched, or has no rule")
+                    content[name] = data
+                    packs[name] = {"sha256": hashlib.sha256(data).hexdigest(), "rules": count}
+        for name, data in content.items():
+            replace_file(cached_pack(cfg, name), data, 0o644)
+        record = {"schema": "hnx-raptor-rules/1", "fetched_utc": now(), "packs": packs}
+        text = json.dumps(record, indent=2, sort_keys=True) + "\n"
+        replace_file(rules["record"], text.encode(), 0o644)
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError,
+            zipfile.BadZipFile) as e:  # fmt: skip
+        print(f"hnx-raptor: the rules were not all replaced: {e}", file=sys.stderr)
+        return 1
+    print(f"fetched {len(packs)} rule packs, {sum(p['rules'] for p in packs.values())} rules")
+    return 0
+
+
+def check_rules(cfg: dict) -> int:
+    gaps = rule_gaps(cfg)
+    for gap in gaps:
+        print(f"hnx-raptor: {gap}", file=sys.stderr)
+    return 1 if gaps else 0
+
+
+def sample_found(out_dir: str) -> bool:
+    try:
+        with open(os.path.join(report_dir(out_dir), "combined.sarif"), encoding="utf-8") as f:
+            results = [r for part in json.load(f)["runs"] for r in part.get("results", [])]
+        return any(
+            r["ruleId"].endswith("." + SAMPLE_RULE)
+            and r["locations"][0]["physicalLocation"]["region"]["startLine"] == SAMPLE_LINE
+            for r in results
+        )
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return False
+
+
+def selftest(cfg: dict) -> int:
+    """Scan the built-in sample as a run would, contained and with the cached rules, and expect its
+    one known finding from a complete scan. Not a run: nothing goes into the results."""
+    if wrong_user(cfg, "selftest"):
+        return 3
+    need_containment(cfg)
+    gaps = rule_gaps(cfg)
+    with tempfile.TemporaryDirectory(prefix="selftest-", dir=cfg["workspace"]) as work:
+        repo, out_dir = os.path.join(work, "sample"), os.path.join(work, "report")
+        os.mkdir(repo)
+        os.mkdir(out_dir)
+        with open(os.path.join(repo, "app.py"), "w", encoding="utf-8") as f:
+            f.write(SAMPLE)
+        try:
+            with open(os.path.join(work, "log"), "w+", encoding="utf-8", errors="replace") as log:
+                code, _, _ = tool_process(
+                    argv_for(cfg, f"repo:{repo}", repo), child_env(cfg, out_dir),
+                    cfg["workspace"], cfg.get("selftest_timeout_s", 900), log=log,
+                )  # fmt: skip
+                log.seek(0)
+                if code:
+                    gaps.append(f"the framework ended with {code}: {last_line(log.read())}")
+        except (OSError, subprocess.SubprocessError) as e:
+            gaps.append(f"the framework did not run: {e}")
+        gaps += scan_gaps(out_dir)[1]
+        if not sample_found(out_dir):
+            gaps.append("the known finding was not found")
+    if gaps:
+        print(f"hnx-raptor: the sample scan failed: {'; '.join(gaps)}", file=sys.stderr)
+        return 1
+    print(f"the sample scan found {SAMPLE_RULE}")
+    return 0
 
 
 def run_sast(
@@ -467,104 +767,175 @@ def run_sast(
             results[name] = tool_result("crashed", f"{type(e).__name__}: {e}")
 
 
+def save_record(cfg: dict, record: dict, ended: bool = True) -> None:
+    text = json.dumps(record, indent=2, sort_keys=True) + "\n"
+    path = os.path.join(cfg["results"], record["run_id"], "summary.json")
+    replace_file(path, text.encode(), 0o640)
+    if ended:
+        with open(os.path.join(cfg["results"], "index.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(record, sort_keys=True) + "\n")
+
+
+def unfinished(cfg: dict) -> list[dict]:
+    """The records of runs that started and have no end: the one that is going, or killed ones."""
+    found = []
+    for name in sorted(n for n in os.listdir(cfg["results"]) if RUN_RE.match(n)):
+        with contextlib.suppress(OSError, ValueError):
+            with open(os.path.join(cfg["results"], name, "summary.json"), encoding="utf-8") as f:
+                record = json.load(f)
+            if not isinstance(record, dict):  # not one of ours
+                continue
+            if record.get("outcome") == "unfinished" and record.get("run_id") == name:
+                found.append(record)
+    return found
+
+
+@contextlib.contextmanager
+def locked(cfg: dict):
+    """One run or rule fetch at a time; the kernel drops the lock with this process. It is on the
+    workspace directory itself: a lock file in there would be the service user's to replace, and
+    root, which fetches the rules, would open what it finds."""
+    fd = os.open(cfg["workspace"], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refused(
+                "another run is going (hnx-raptor runs shows it), or the rules are being fetched"
+            ) from None
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def only_run(cfg: dict):
+    """The lock, for a run. Whoever holds it knows that a run without an end was killed: its record
+    gets one, and its checkout is removed."""
+    with locked(cfg):
+        for record in unfinished(cfg):
+            why = "killed, or the machine stopped: no end was recorded"
+            save_record(cfg, record | {"outcome": "interrupted", "detail": why})
+        for name in filter(RUN_RE.match, os.listdir(cfg["workspace"])):
+            shutil.rmtree(os.path.join(cfg["workspace"], name), ignore_errors=True)
+        yield
+
+
+def install_time(cfg: dict) -> int:
+    """Changes with every install: each one adds its marker to the configuration directory (which
+    only root can write) and takes it away at its end, so this tells even when it is gone again."""
+    return os.stat(os.path.dirname(cfg["installing"])).st_mtime_ns
+
+
+def finished_install(cfg: dict) -> int:
+    """:func:`install_time`, or Refused while an install is unfinished. The time is read first, so
+    a marker written in between is noticed at the end of the run."""
+    before = install_time(cfg)
+    try:
+        os.lstat(cfg["installing"])
+    except FileNotFoundError:
+        return before
+    raise Refused(
+        "an install is going on or broke off, and a scan would use old and new parts mixed: "
+        "run the install again to its end, then start this run again"
+    )
+
+
 def run(cfg: dict, spec: str) -> int:
     target = allowed(cfg, spec)
+    kind, _, rest = target.partition(":")
+    if kind == "bundle" and "@" not in rest:
+        raise Refused(f"name the commit to scan: {target}@<40-hex commit>")
     if wrong_user(cfg, "run ..."):
         return 3
+    if kind == "bundle":
+        bundle_path(cfg, rest.partition("@")[0])
+    need_containment(cfg)
+    with only_run(cfg):
+        return assess(cfg, target, finished_install(cfg))
+
+
+def assess(cfg: dict, target: str, installed: int) -> int:
     run_id = (
         datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)
     )
     run_dir = os.path.join(cfg["results"], run_id)
     out_dir = os.path.join(run_dir, "report")
     os.makedirs(out_dir, mode=0o750)
-    started, outcome, code, detail = now(), "failed", None, ""
-    kind, _, rest = target.partition(":")
+    is_repo = not target.startswith("host:")
+    record = {
+        "schema": "hnx-raptor-run/1",
+        "run_id": run_id,
+        "target": target,
+        "mode": "scan" if is_repo else "web",
+        "started_utc": now(),
+        "ended_utc": None,
+        "outcome": "unfinished",
+        "exit_code": None,
+        "report_path": out_dir,
+        "detail": "started; no end is recorded",
+    }
+    save_record(cfg, record, ended=False)
+    outcome, code, detail = "failed", None, ""
     work = os.path.join(cfg["workspace"], run_id)
     env = child_env(cfg, out_dir)
-    repo_dir, packs = None, {}
+    repo_dir, packs, partly = None, {}, []
     tools: dict = {}
-    if kind == "repo":  # replaced as each one ends
+    if is_repo:  # replaced as each one ends
         tools = {n: tool_result("not run", "the run was interrupted") for n in ("bandit", "gosec")}
     started_tools = False
     try:
         try:
             os.makedirs(work, mode=0o700)
-            if kind == "repo" and rest.startswith("https://"):
-                repo_dir = os.path.join(work, "repo")
-                clone = [
-                    "git",
-                    "-c",
-                    "core.hooksPath=/dev/null",
-                    "-c",
-                    "protocol.allow=never",
-                    "-c",
-                    "protocol.https.allow=always",
-                    "clone",
-                    "--depth",
-                    "1",
-                    "--no-recurse-submodules",
-                    rest,
-                    repo_dir,
-                ]
-                subprocess.run(
-                    clone,
-                    check=True,
-                    env={"PATH": "/usr/bin:/bin", "HOME": cfg["home"], "GIT_TERMINAL_PROMPT": "0"},
-                    timeout=600,
-                    capture_output=True,
-                )
-            elif kind == "repo":
-                repo_dir = rest
+            if is_repo:
+                repo_dir = check_out(cfg, target, work)
+            gaps = rule_gaps(cfg) if is_repo else []
             with open(os.path.join(run_dir, "run.log"), "wb") as log:
                 try:
-                    p = subprocess.run(
-                        argv_for(cfg, target, repo_dir),
-                        env=env,
-                        cwd=cfg["workspace"],
-                        stdout=log,
-                        stderr=subprocess.STDOUT,
-                        timeout=int(cfg["timeout_s"]),
-                    )
-                    code = p.returncode
+                    code, _, _ = tool_process(
+                        argv_for(cfg, target, repo_dir), env, cfg["workspace"],
+                        int(cfg["timeout_s"]), network=not is_repo, log=log,
+                    )  # fmt: skip
                     outcome = "succeeded" if code == 0 else "failed"
                 except subprocess.TimeoutExpired:
                     outcome, detail = "timed-out", f"no result within {cfg['timeout_s']} s"
-            if kind == "repo":
-                packs, incomplete = rule_packs(out_dir)
-                if incomplete and outcome == "succeeded":
-                    outcome, detail = "incomplete", incomplete
+            if is_repo:
+                packs, missing = scan_gaps(out_dir)
                 started_tools = True
                 run_sast(cfg, repo_dir, env, work, out_dir, tools)
-        except (Refused, subprocess.SubprocessError, OSError) as e:
-            detail = str(e)[:300]
-        if kind == "repo" and not started_tools:  # the run broke before they could start
+                gaps += missing
+                gaps += [g for g in rule_gaps(cfg) if g not in gaps]  # what the scan really used
+                broken = ("crashed", "timed out", "read nothing")
+                for name, tool in tools.items():
+                    if tool["state"] in broken:
+                        gaps.append(f"{name} {tool['state']}: {tool['reason']}")
+                    elif tool["state"] == "ran" and tool["reason"]:
+                        partly.append(f"{name}: {tool['reason']}")
+            if install_time(cfg) != installed:
+                gaps.append("an install ran during the scan, which may have used old and new parts")
+            if gaps and outcome == "succeeded":
+                outcome, detail = "degraded", "; ".join(gaps)
+            elif partly and outcome == "succeeded":
+                detail = "read in part: " + "; ".join(partly)
+        except Refused as e:
+            outcome, detail = "refused", str(e)
+        except (subprocess.SubprocessError, OSError) as e:
+            outcome, detail = "failed", str(e)[:300]
+        if is_repo and not started_tools:  # the run broke before they could start
             run_sast(cfg, None, env, work, out_dir, tools)
     except BaseException:  # stopped by the operator or a lost session: what ran is still recorded
-        detail = detail or "interrupted"
+        outcome, detail = "interrupted", "stopped before its end"
         raise
     finally:
         shutil.rmtree(work, ignore_errors=True)
-        record = {
-            "schema": "hnx-raptor-run/1",
-            "run_id": run_id,
-            "target": target,
-            "mode": "web" if kind == "host" else "scan",
-            "started_utc": started,
-            "ended_utc": now(),
-            "outcome": outcome,
-            "exit_code": code,
-            "report_path": out_dir,
-            "detail": detail,
-        }
+        record |= {"ended_utc": now(), "outcome": outcome, "exit_code": code, "detail": detail}
         record |= packs
-        if kind == "repo":
+        if is_repo:
             record["tools"] = {"semgrep": semgrep_findings(out_dir)} | tools
-        with open(os.path.join(run_dir, "summary.json"), "w", encoding="utf-8") as f:
-            json.dump(record, f, indent=2, sort_keys=True)
-            f.write("\n")
-        with open(os.path.join(cfg["results"], "index.jsonl"), "a", encoding="utf-8") as f:
-            f.write(json.dumps(record, sort_keys=True) + "\n")
+        save_record(cfg, record)
     print(json.dumps(record, sort_keys=True))
+    if outcome == "refused":
+        raise Refused(detail)
     return 0 if outcome == "succeeded" else 1
 
 
@@ -578,8 +949,10 @@ def export(cfg: dict, dest: str) -> int:
     stage = final + ".partial"
     shutil.rmtree(stage, ignore_errors=True)
     os.makedirs(os.path.join(stage, "files"))
-    rows, skipped = [], 0
-    for base, dirs, names in os.walk(src, followlinks=False):
+    rows, skipped, unreadable = [], 0, []
+    for base, dirs, names in os.walk(
+        src, followlinks=False, onerror=lambda e: unreadable.append(e.filename)
+    ):
         dirs.sort()
         for name in sorted(names):
             full = os.path.join(base, name)
@@ -598,9 +971,12 @@ def export(cfg: dict, dest: str) -> int:
             rows.append(
                 {"key": key, "size": st.st_size, "sha256": digest.hexdigest(), "dataset": "runs"}
             )
-    if not rows:
+    if unreadable or not rows:
         shutil.rmtree(stage, ignore_errors=True)
-        raise Refused("the results directory holds no file: a snapshot of nothing proves nothing")
+        if unreadable or skipped:
+            raise Refused(f"the results cannot be read whole: {', '.join(unreadable) or src}")
+        print("nothing to export: there was no run yet, and no snapshot is written")
+        return 0
     with open(os.path.join(stage, "listing.jsonl"), "w", encoding="utf-8") as f:
         for row in rows:
             f.write(json.dumps(row, sort_keys=True) + "\n")
@@ -637,11 +1013,7 @@ def read_listing(snapshot: str) -> list[dict]:
         st = os.lstat(full) if os.path.lexists(full) else None
         if st is None or not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
             raise Refused(f"{key!r} is missing, a link or not a regular file")
-        digest = hashlib.sha256()
-        with open(full, "rb") as r:
-            while chunk := r.read(CHUNK):
-                digest.update(chunk)
-        if st.st_size != row.get("size") or digest.hexdigest() != row.get("sha256"):
+        if st.st_size != row.get("size") or file_sha256(full) != row.get("sha256"):
             raise Refused(f"{key!r} differs from the size or sha256 listed")
     for base, _dirs, names in os.walk(files, followlinks=False):
         for name in names:
@@ -675,6 +1047,8 @@ def main(argv: list[str]) -> int:
         if len(argv) < 2 or argv[1] not in (
             "list",
             "probe",
+            "selftest",
+            "rules",
             "check",
             "run",
             "runs",
@@ -691,14 +1065,25 @@ def main(argv: list[str]) -> int:
             return 0
         if cmd == "probe":
             return probe(cfg)
+        if cmd == "selftest":
+            return selftest(cfg)
         if cmd == "runs":
             path = os.path.join(cfg["results"], "index.jsonl")
             if os.path.exists(path):
                 with open(path, encoding="utf-8") as f:
                     sys.stdout.write(f.read())
+            for record in unfinished(cfg):
+                print(json.dumps(record, sort_keys=True))
             return 0
         if len(args) != 1:
             raise Refused(f"{cmd} takes exactly one argument")
+        if cmd == "rules":
+            if args[0] not in ("check", "fetch"):
+                raise Refused("rules takes check or fetch")
+            if args[0] == "check":
+                return check_rules(cfg)
+            with locked(cfg):
+                return fetch_rules(cfg)
         if cmd == "check":
             print(allowed(cfg, args[0]))
             return 0

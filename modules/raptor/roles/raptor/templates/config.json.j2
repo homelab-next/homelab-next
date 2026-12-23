@@ -8,6 +8,16 @@
   'venv': raptor_venv,
   'launcher': [raptor_venv ~ '/bin/python', raptor_src ~ '/raptor.py'],
   'timeout_s': raptor_run_timeout_s | int,
+  'selftest_timeout_s': raptor_selftest_timeout_s | int,
+  'bundles': raptor_bundles,
+  'bundle_owners': ['root'] + ([raptor_admin_user] if raptor_admin_user else []),
+  'installing': raptor_installing_marker,
+  'rules': {
+    'packs': raptor_rule_packs,
+    'cache': raptor_rule_cache,
+    'record': raptor_rules_record,
+    'fetcher': [raptor_venv ~ '/bin/python', raptor_src ~ '/engine/semgrep/tools/cache-packs.py']
+  },
   'sast': {
     'bandit': raptor_bandit_venv ~ '/bin/bandit',
     'bandit_timeout_s': raptor_bandit_timeout_s | int,

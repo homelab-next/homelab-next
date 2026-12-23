@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import pwd
+import shutil
 import stat
 import sys
 from pathlib import Path
@@ -40,15 +41,17 @@ out = os.environ["RAPTOR_OUT_DIR"]
 os.makedirs(out, exist_ok=True)
 open(os.path.join(out, "report.md"), "w").write("report for " + " ".join(sys.argv[1:]))
 open(os.path.join(out, "env.json"), "w").write(json.dumps(sorted(os.environ)))
-packs = {"semgrep_failed_packs": [], "dropped_registry_packs": []}
+packs = {"semgrep_failed_packs": [], "dropped_registry_packs": [], "total_files_scanned": 1}
 open(os.path.join(out, "scan_metrics.json"), "w").write(json.dumps(packs))
+open(os.path.join(out, "combined.sarif"), "w").write(
+    '{"runs": [{"tool": {"driver": {"name": "Semgrep OSS"}}, "results": []}]}')
 sys.exit(0)
 """
 
 
 @pytest.fixture
 def site(tmp_path, monkeypatch):
-    for d in ("results", "workspace", "home"):
+    for d in ("results", "workspace", "home", "etc"):
         (tmp_path / d).mkdir(mode=0o750)
     stub = tmp_path / "stub.py"
     stub.write_text(STUB)
@@ -57,7 +60,12 @@ def site(tmp_path, monkeypatch):
         "workspace": str(tmp_path / "workspace"), "home": str(tmp_path / "home"),
         "launcher": [sys.executable, str(stub)],
         "timeout_s": 20,
+        "rules": {"packs": {}, "cache": str(tmp_path), "record": str(tmp_path / "rules.json")},
+        "installing": str(tmp_path / "etc" / "installing"),
     }  # fmt: skip
+    (tmp_path / "rules.json").write_text('{"packs": {}}')
+    # the containment has its own tests (test_raptor_sealed.py), where the kernel allows it
+    monkeypatch.setattr(raptor, "contained", lambda argv, network=False: argv)
     path = tmp_path / "config.json"
     path.write_text(json.dumps(cfg))
     monkeypatch.setenv(raptor.CONFIG_ENV, str(path))
@@ -112,7 +120,9 @@ def test_a_scan_run_writes_the_report_and_the_summary_and_passes_no_credential(s
     assert set(rec) == {"schema", "run_id", "target", "mode", "started_utc", "ended_utc", "outcome",
                         "exit_code", "report_path", "detail", "tools",
                         "semgrep_failed_packs", "dropped_registry_packs"}  # fmt: skip
-    assert {v["state"] for v in rec["tools"].values()} == {"not run"}  # none configured here
+    assert {k: v["state"] for k, v in rec["tools"].items()} == {
+        "semgrep": "ran", "bandit": "not run", "gosec": "not run",  # neither is configured here
+    }  # fmt: skip
     assert (
         rec["target"] == "repo:/srv/example/code"
         and rec["outcome"] == "succeeded"
@@ -199,8 +209,22 @@ def test_export_writes_a_listed_snapshot_and_restore_checks_it(site, tmp_path):
     assert (site.root / "results" / "r1" / "report" / "report.md").read_text() == "findings\n"
 
 
-def test_export_and_restore_refuse_nothing_to_export_and_a_tampered_snapshot(site, tmp_path):
-    assert raptor.main(["hnx-raptor", "export", str(tmp_path / "e0")]) == 2  # no run yet
+def test_an_export_before_the_first_run_writes_nothing_and_stops_nothing(site, tmp_path, capsys):
+    """The upgrade, the removal and the backup export first: a guest without a run has nothing to
+    lose. A results directory that is not there, or holds something else, is not that."""
+    dest = tmp_path / "e0"
+    assert raptor.main(["hnx-raptor", "export", str(dest)]) == 0
+    assert "nothing to export" in capsys.readouterr().out
+    assert list(dest.iterdir()) == []
+    (site.root / "results" / "link").symlink_to("/etc/hostname")
+    assert raptor.main(["hnx-raptor", "export", str(dest)]) == 2
+    site(results=str(tmp_path / "gone"))
+    assert raptor.main(["hnx-raptor", "export", str(dest)]) == 2
+    assert "cannot be read whole" in capsys.readouterr().err
+    assert list(dest.iterdir()) == []
+
+
+def test_export_and_restore_refuse_a_tampered_snapshot(site, tmp_path):
     seed_results(site)
     dest = tmp_path / "e1"
     assert raptor.main(["hnx-raptor", "export", str(dest)]) == 0
@@ -279,7 +303,7 @@ results = [{"ruleId": "r-error"}, {"ruleId": "other"}, {"ruleId": "r-error", "le
 driver = {"name": "Semgrep OSS", "rules": rules}
 runs = [{"tool": {"driver": driver}, "results": results}]
 open(os.path.join(out, "combined.sarif"), "w").write(json.dumps({"runs": runs}))
-packs = {"semgrep_failed_packs": [], "dropped_registry_packs": []}
+packs = {"semgrep_failed_packs": [], "dropped_registry_packs": [], "total_files_scanned": 1}
 if os.path.exists("packs.json"):  # the test's own, in the workspace
     packs = json.load(open("packs.json"))
 if packs:
@@ -296,10 +320,12 @@ if os.path.exists(os.path.join(repo, "bandit-hangs")):
     time.sleep(30)
 read = [os.path.join(b, n) for b, _d, names in os.walk(repo) for n in names if n.endswith(".py")]
 read = [p for p in read if "skipped" not in p]
+# as the real one: a file that does not parse is in "errors" and in "metrics" both
+errors = [{"filename": p, "reason": "syntax error"} for p in read if "python2" in p]
 rows = [{"test_id": "B602", "issue_severity": s, "issue_text": "t", "line_number": 3,
          "filename": os.path.join(repo, "a.py")} for s in ("HIGH", "LOW", "LOW")]
 totals = {"SEVERITY.HIGH": 1, "SEVERITY.MEDIUM": 0, "SEVERITY.LOW": 2}
-json.dump({"results": rows, "errors": [], "metrics": dict.fromkeys(read, {}) | {"_totals": totals}},
+json.dump({"results": rows, "errors": errors, "metrics": dict.fromkeys(read, {}) | {"_totals": totals}},
           open(out, "w"))
 """
 FAKE_GO = """\
@@ -307,7 +333,7 @@ import os, sys
 assert os.environ["GOTOOLCHAIN"] == "local" and os.environ["GOPROXY"] == "off"
 assert os.environ["GOFLAGS"] == "-buildvcs=false" and os.environ["CGO_ENABLED"] == "0"
 if os.path.exists("needs-newer-go"):
-    sys.exit("go: go.mod requires go >= 9.9 (running go 1.0; GOTOOLCHAIN=local)")
+    sys.exit("go: go.mod requires go >= 9.9 (running go 1.0; GOTOOLCHAIN=local)\\n\\tgo get x")
 """
 FAKE_GOSEC = """\
 import json, os, sys
@@ -356,6 +382,8 @@ def tools(site):
 def test_bandit_and_gosec_run_after_the_scan_and_their_findings_do_not_fail_it(tools, capsys):
     record = tools(capsys)
     assert record["outcome"] == "succeeded" and record["exit_code"] == 0
+    # it does not say it read everything: the module it could not load is named
+    assert record["detail"].startswith("read in part: gosec: old not loaded: go: go.mod requires")
     bandit, gosec = record["tools"]["bandit"], record["tools"]["gosec"]
     assert bandit["state"] == "ran" and bandit["findings"] == {"high": 1, "medium": 0, "low": 2}
     assert bandit["reason"] == ""
@@ -389,16 +417,18 @@ def test_code_a_tool_did_not_read_is_said_and_never_counted_as_clean(tools, caps
     (svc / "main.go").unlink()
     (svc / "inner" / "go.mod").unlink()
     (svc / "inner" / "n.go").unlink()
-    gosec = tools(capsys)["tools"]["gosec"]
-    assert gosec["state"] == "not run" and "findings" not in gosec
+    gosec = tools(capsys, expect=1)["tools"]["gosec"]
+    assert gosec["state"] == "read nothing" and "findings" not in gosec
     assert "svc: 0 of 1 Go files read" in gosec["reason"]
 
 
 def test_one_module_breaking_keeps_what_the_others_found(tools, capsys):
     (tools.repo / "old" / "needs-newer-go").unlink()
     (tools.repo / "old" / "gosec-breaks").write_text("")
-    record = tools(capsys)
-    assert record["outcome"] == "succeeded"
+    record = tools(capsys, expect=1)
+    assert record["outcome"] == "degraded" and record["detail"].startswith(
+        "gosec crashed: old: exit 1"
+    )
     gosec = record["tools"]["gosec"]
     assert gosec["state"] == "crashed" and "old: exit 1: panic: it broke" in gosec["reason"]
     assert gosec["findings"]["medium"] == 1
@@ -413,15 +443,15 @@ def test_a_run_stopped_during_a_tool_still_has_its_record(tools, capsys, monkeyp
         raptor.main(["hnx-raptor", "run", f"repo:{tools.repo}"])
     (summary,) = (tools.site.root / "results").glob("*/summary.json")
     record = json.loads(summary.read_text())
-    assert record["outcome"] == "succeeded" and record["detail"] == "interrupted"
+    assert record["outcome"] == "interrupted" and record["exit_code"] == 0
     assert record["tools"]["bandit"]["state"] == "ran"
     assert record["tools"]["gosec"] == {"state": "not run", "reason": "the run was interrupted"}
 
 
 def test_a_tool_that_breaks_or_hangs_says_so_and_the_other_still_runs(tools, capsys):
     (tools.repo / "bandit-breaks").write_text("")
-    record = tools(capsys)
-    assert record["outcome"] == "succeeded"
+    record = tools(capsys, expect=1)
+    assert record["outcome"] == "degraded" and record["detail"].startswith("bandit crashed: exit 1")
     assert record["tools"]["bandit"] == {
         "state": "crashed",
         "reason": "exit 1: Traceback: it broke",
@@ -430,32 +460,66 @@ def test_a_tool_that_breaks_or_hangs_says_so_and_the_other_still_runs(tools, cap
     (tools.repo / "bandit-breaks").unlink()
     (tools.repo / "bandit-hangs").write_text("")
     tools.site(sast=tools.sast | {"bandit_timeout_s": 1})
-    record = tools(capsys)
+    record = tools(capsys, expect=1)
     assert record["tools"]["bandit"] == {"state": "timed out", "reason": "no result within 1 s"}
     assert record["tools"]["gosec"]["state"] == "ran"
 
 
-def test_a_tool_with_nothing_it_can_read_is_not_run_and_says_why(tools, capsys):
-    (tools.repo / "svc" / "needs-newer-go").write_text("")
+def test_a_tool_that_could_read_none_of_the_code_it_is_for_makes_the_run_degraded(tools, capsys):
+    """Each names the tool and the reason; the other tool, which read its part, is not named."""
+    venv = tools.site.root / "venv" / "bin"
+
+    def degraded(tool: str, why: str) -> dict:
+        record = tools(capsys, expect=1)
+        entry = record["tools"][tool]
+        assert record["outcome"] == "degraded" and entry["state"] == "read nothing"
+        assert (
+            record["detail"] == f"{tool} read nothing: {entry['reason']}" and why in entry["reason"]
+        )
+        assert "findings" not in entry
+        # nor a file that reads as a clean result
+        assert not list(Path(record["report_path"]).rglob(f"{tool}.sarif"))
+        return record
+
+    (tools.repo / "a.py").rename(tools.repo / "python2.py")
+    degraded("bandit", "1 file(s) could not be parsed or read; 0 of 1 Python files read")
+    (tools.repo / "b.py").write_text("x = 1\n")
+    assert tools(capsys)["tools"]["bandit"]["reason"].endswith("1 of 2 Python files read")
+    (tools.repo / "svc" / "needs-newer-go").write_text("")  # as one with missing dependencies
+    degraded("gosec", "svc not loaded: go: go.mod requires go >= 9.9")
+    go = (venv / "go").rename(venv / "go.away")
+    if not shutil.which("go", path="/usr/bin:/bin"):
+        degraded("gosec", "no Go toolchain on this guest")
+    go.rename(venv / "go")
+    for name in ("svc", "old"):
+        (tools.repo / name / "go.mod").unlink()
+    degraded("gosec", "2 Go file(s) under no go.mod")
+
+
+def test_a_repository_without_code_for_a_tool_is_not_degraded_by_it(tools, capsys):
     (tools.repo / "a.py").unlink()
+    for name in ("svc", "old"):  # only what no build of the module reads
+        (tools.repo / name / "main.go").rename(tools.repo / name / "main_test.go")
     record = tools(capsys)
+    assert record["outcome"] == "succeeded" and record["detail"] == ""
     assert record["tools"]["bandit"] == {
         "state": "not run",
         "reason": "no Python file in the repository",
     }
-    gosec = record["tools"]["gosec"]
-    assert gosec["state"] == "not run" and "requires go >= 9.9" in gosec["reason"]
-    assert "findings" not in gosec and not list(Path(record["report_path"]).rglob("gosec.sarif"))
+    assert record["tools"]["gosec"]["state"] == "not run"
     for name in ("svc", "old"):
         (tools.repo / name / "go.mod").unlink()
-    assert tools(capsys)["tools"]["gosec"]["reason"] == "no go.mod in the repository"
+    assert tools(capsys)["tools"]["gosec"] == {
+        "state": "not run",
+        "reason": "no go.mod in the repository",
+    }
     tools.site(sast=None)
     assert tools(capsys)["tools"]["gosec"] == {"state": "not run", "reason": "not configured"}
     assert raptor.main(["hnx-raptor", "run", "host:app.example.org"]) == 0
     assert "tools" not in json.loads(capsys.readouterr().out.splitlines()[-1])
 
 
-def test_a_scan_with_a_failed_or_dropped_rule_pack_is_incomplete_and_names_it(tools, capsys):
+def test_a_scan_with_a_failed_or_dropped_rule_pack_is_degraded_and_names_it(tools, capsys):
     record = tools(capsys)
     assert record["outcome"] == "succeeded"
     assert record["semgrep_failed_packs"] == {"count": 0, "names": []}
@@ -463,13 +527,19 @@ def test_a_scan_with_a_failed_or_dropped_rule_pack_is_incomplete_and_names_it(to
     packs = tools.site.root / "workspace" / "packs.json"
     for failed, dropped in ((["p/one"], []), ([], ["p/two", "p/three"])):
         packs.write_text(
-            json.dumps({"semgrep_failed_packs": failed, "dropped_registry_packs": dropped})
+            json.dumps(
+                {
+                    "semgrep_failed_packs": failed,
+                    "dropped_registry_packs": dropped,
+                    "total_files_scanned": 1,
+                }
+            )
         )
         record = tools(capsys, expect=1)
-        assert record["outcome"] == "incomplete" and record["exit_code"] == 0
+        assert record["outcome"] == "degraded" and record["exit_code"] == 0
         assert record["semgrep_failed_packs"] == {"count": len(failed), "names": failed}
         assert record["dropped_registry_packs"] == {"count": len(dropped), "names": dropped}
         assert record["detail"] == f"{len(failed)} rule pack(s) failed and {len(dropped)} dropped"
     packs.write_text("{}")  # no scan_metrics.json at all: nothing says the scan was complete
     record = tools(capsys, expect=1)
-    assert record["outcome"] == "incomplete" and "no readable pack lists" in record["detail"]
+    assert record["outcome"] == "degraded" and "no readable scan_metrics" in record["detail"]

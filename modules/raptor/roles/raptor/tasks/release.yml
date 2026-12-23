@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# An upgrade is kept only where the settings name it too: a converge on settings that still name an
+# older release stops here, instead of putting that one back without a word. What counts is the record
+# the last COMPLETE install wrote (installed.yml), never the checkout: an upgrade that broke off has
+# moved that, and must be free to go on or back. An install from before there was a record has none;
+# there the settings decide, and this converge writes the first one.
+- name: Look for the source
+  ansible.builtin.stat:
+    path: "{{ raptor_src }}"
+  register: raptor_source_there
+
+- name: Forget the installed release where its source is gone
+  ansible.builtin.file:
+    path: "{{ raptor_installed_record }}"
+    state: absent
+  when: not raptor_source_there.stat.exists
+
+- name: Read the release of the last complete install
+  ansible.builtin.slurp:
+    src: "{{ raptor_installed_record }}"
+  register: raptor_installed
+  failed_when: false
+  when: raptor_source_there.stat.exists
+
+- name: Refuse to put an older release back
+  ansible.builtin.assert:
+    that: raptor_was.version[1:] is version(raptor_version[1:], '<=')
+    fail_msg: >-
+      raptor: {{ raptor_was.version }} is installed and the settings name the older {{ raptor_version }}.
+      Set raptor_version: {{ raptor_was.version }} and raptor_source_commit: {{ raptor_was.commit }} (what
+      was checked and installed); to go back on purpose, remove {{ raptor_src }} first
+  vars:
+    raptor_was: "{{ raptor_installed.content | b64decode | from_json }}"
+  when: raptor_installed.content is defined

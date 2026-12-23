@@ -26,6 +26,7 @@
         dest: "{{ raptor_download_dir }}/gosec.tar.gz"
         checksum: "sha256:{{ raptor_gosec_sha256 }}"
         mode: "0600"
+      environment: "{{ raptor_install_environment }}"
     - name: Unpack the gosec binary
       ansible.builtin.unarchive:
         src: "{{ raptor_download_dir }}/gosec.tar.gz"

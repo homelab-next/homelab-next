@@ -20,7 +20,12 @@
       - raptor_user != 'root'
       - "[raptor_data_root, raptor_config_dir, raptor_wrapper_path] | reject('match', raptor_path_pattern) | list | length == 0"
       - raptor_data_root != raptor_config_dir
-      - raptor_gateway_base_url is match(raptor_url_pattern)
+      - raptor_admin_user == '' or raptor_admin_user is match(raptor_account_pattern)
+      - raptor_admin_user != raptor_user
+      - raptor_install_proxy is match(raptor_proxy_pattern)
+      - raptor_rules_refresh is boolean
+      - raptor_gateway_enabled is boolean
+      - not raptor_gateway_enabled or raptor_gateway_base_url is match(raptor_url_pattern)
       - raptor_gateway_key_ref is match(raptor_ref_pattern)
       - raptor_gateway_key_ref.split('/')[0] == 'secret:raptor'
       - raptor_run_timeout_s | int >= 60 and raptor_run_timeout_s | int <= 86400
@@ -32,7 +37,9 @@
       - raptor_probe_gateway is boolean
     fail_msg: >-
       raptor: a release tag vX.Y.Z with its 40-hex commit, an https clone address ending .git, Python
-      3.N, pinned x.y.z package versions, a non-root service user, absolute canonical directories, the
-      gateway's base URL (http or https, no credentials) and a secret:<name> reference in the raptor/ namespace for its key, a
-      run timeout, and an allowlist of repo:<absolute path>, repo:<https url> or host:<name> entries
+      3.N, pinned x.y.z package versions, a non-root service user (and an administrator who is not that
+      user), absolute canonical directories, an install proxy that is empty or an http or https address
+      without credentials, with the gateway on its base URL (http or https, no credentials), a
+      secret:<name> reference in the raptor/ namespace for its key, a run timeout, and an allowlist of
+      repo:<absolute path>, repo:<https url>, bundle:<name> (no commit) or host:<name> entries
   tags: [readiness, health, export, upgrade]
