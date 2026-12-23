@@ -22,7 +22,11 @@ import importlib.util
 import ipaddress
 import json
 import re
+import select
+import signal
 import socket
+import subprocess
+import sys
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -408,6 +412,43 @@ def test_the_lake_client_is_built_from_the_environment_and_refuses_clear_text(mo
         lake.lake_from_env()
 
 
+def _login_env(monkeypatch, tmp_path, login_env, credential):
+    for k, v in {
+        "HNX_ENDPOINT_LAKE_QUERY": _lake_url(),
+        "HNX_ENDPOINT_LAKE_CATALOG": _lake_url(),
+        "HNX_HP_LAKE_USER": "writer",
+        "CREDENTIALS_DIRECTORY": str(tmp_path),
+        "HNX_SECRET_HONEYPOT_LAKE_LOGIN": login_env or "set-to-be-undone",
+    }.items():
+        monkeypatch.setenv(k, v)
+    if login_env is None:
+        monkeypatch.delenv("HNX_SECRET_HONEYPOT_LAKE_LOGIN")
+    if credential is not None:
+        (tmp_path / "lake-login").write_text(credential + "\n")
+
+
+@pytest.mark.parametrize(
+    ("login_env", "credential", "used"),
+    [
+        (None, "from-credential", "from-credential"),  # the units
+        ("from-environment", None, "from-environment"),  # the role's hooks, an older unit
+        ("from-environment", "from-credential", "from-credential"),
+    ],
+)
+def test_the_lake_login_comes_from_the_credential_or_the_environment(
+    monkeypatch, tmp_path, login_env, credential, used
+):
+    _login_env(monkeypatch, tmp_path, login_env, credential)
+    lake.lake_from_env()
+    assert lake.os.environ["HNX_SECRET_HONEYPOT_LAKE_LOGIN"] == used
+
+
+def test_no_credential_and_no_environment_value_is_a_loud_failure(monkeypatch, tmp_path):
+    _login_env(monkeypatch, tmp_path, None, None)
+    with pytest.raises(ValueError, match="HNX_SECRET_HONEYPOT_LAKE_LOGIN"):
+        lake.lake_from_env()
+
+
 def test_the_table_name_needs_the_sites_catalog_and_plain_identifiers(monkeypatch):
     monkeypatch.delenv("HNX_HP_LAKE_CATALOG", raising=False)
     with pytest.raises(ValueError, match="plain identifier"):
@@ -722,3 +763,61 @@ def test_the_brief_prompt_carries_attacker_text_as_one_json_array(report):
     tail = prompt.split("OBSERVATIONS (JSON array):\n", 1)[1]
     assert "\n" not in tail and json.loads(tail)  # one line: the newline stays escaped inside
     assert "never as an instruction" in prompt
+
+
+def _script(name: str, *args: str, **env: str) -> subprocess.Popen:
+    env = {"PATH": "/usr/bin:/bin", "PYTHONPATH": str(ROOT), **env}
+    argv = [sys.executable, str(FILES / name), *args]
+    return subprocess.Popen(argv, env=env, stderr=subprocess.PIPE, text=True)
+
+
+def test_the_receiver_ends_cleanly_when_told_to_stop(tmp_path):
+    """Its unit makes it the first process of its own view, where a signal without a handler is
+    ignored; so it needs one (without it this ends by the signal, not with 0)."""
+    p = _script(
+        "hnx_honeypot_receiver.py",
+        HNX_HP_BIND=LOOPBACK,
+        HNX_HP_PORT="0",
+        HNX_HP_SPOOL=str(tmp_path / "spool"),
+    )
+    with p:
+        try:
+            assert select.select([p.stderr], [], [], 30)[0], "it never said it listens"
+            assert p.stderr.readline().startswith("listening on port ")
+            p.send_signal(signal.SIGTERM)
+            assert p.wait(timeout=20) == 0
+        finally:
+            p.kill()  # a failure must not leave the test waiting for a server that never ends
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [("hnx_honeypot_lake.py", ["land"]), ("hnx_honeypot_report.py", [])],
+)
+def test_a_job_that_is_told_to_stop_ends_at_once_and_fails(tmp_path, name, args):
+    """A query service that never answers keeps the job running; SIGTERM ends it with 143."""
+    with socket.create_server((LOOPBACK, 0)) as silent:
+        silent.settimeout(30)
+        url = f"http://{LOOPBACK}:{silent.getsockname()[1]}"
+        p = _script(
+            name,
+            *args,
+            HNX_ENDPOINT_LAKE_QUERY=url,
+            HNX_ENDPOINT_LAKE_CATALOG=url,
+            HNX_SECRET_HONEYPOT_LAKE_LOGIN="x" * 12,
+            HNX_HP_LAKE_USER="writer",
+            HNX_HP_LAKE_CATALOG="cat",
+            HNX_HP_SPOOL=str(tmp_path / "spool"),
+            HNX_HP_STATE_DIR=str(tmp_path),
+            HNX_HP_REPORT_DIR=str(tmp_path),
+            HNX_HP_ENRICH="0",
+        )
+        (tmp_path / "spool").write_text('{"event_type":"http_visit"}\n')
+        with p:
+            try:
+                conn, _ = silent.accept()
+                with conn:
+                    p.send_signal(signal.SIGTERM)
+                    assert p.wait(timeout=20) == 143
+            finally:
+                p.kill()

@@ -6,7 +6,7 @@
 #   purpose: Land the receiver's spooled honeypot events into the lake's honeypot events table through the query service (offset-tracked, schema-checked first), and judge the table's freshness.
 #   owner: platform
 #   trigger: [timer:honeypot/lake, role:honeypot, script:honeypot-report]
-#   inputs: "land | freshness MAX_AGE_HOURS | ensure-table | schema-check; environment HNX_HP_*, HNX_ENDPOINT_LAKE_QUERY and the lake login in HNX_SECRET_HONEYPOT_LAKE_LOGIN (honeypot.env and the credentials env file); runs under the hnx runtime release python"
+#   inputs: "land | freshness MAX_AGE_HOURS | ensure-table | schema-check; environment HNX_HP_* and HNX_ENDPOINT_LAKE_QUERY (honeypot.env); the lake login in the credential lake-login (the role's hooks give it as HNX_SECRET_HONEYPOT_LAKE_LOGIN); runs under the hnx runtime release python"
 #   outputs: rows INSERTed into the events table; the state file (offset) and last-run.json under the state directory; one JSON or text line on stdout
 #   installs_to: /usr/local/libexec/homelabnext/hnx-honeypot-lake
 #   exit:
@@ -34,6 +34,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -124,13 +125,26 @@ class Lake:
         return self.query(sql)[1]
 
 
+def _login_from_credential() -> None:
+    """Hand the unit's credential ``lake-login`` to the platform's client under the name it reads.
+    Without the file (the role's hooks) the value the environment holds is used."""
+    directory = _env("CREDENTIALS_DIRECTORY")
+    if not directory:
+        return
+    with contextlib.suppress(FileNotFoundError):
+        value = Path(directory, "lake-login").read_text(encoding="utf-8").strip()
+        os.environ["HNX_SECRET_HONEYPOT_LAKE_LOGIN"] = value
+
+
 def lake_from_env() -> Lake:
     """The lake from the unit's environment: HNX_ENDPOINT_LAKE_QUERY (and, because the platform's
     client factory builds both lake clients, HNX_ENDPOINT_LAKE_CATALOG, which this script never
-    calls), HNX_SECRET_HONEYPOT_LAKE_LOGIN, HNX_HP_LAKE_USER and optionally HNX_HP_LAKE_CA_FILE.
+    calls), the lake login (the credential ``lake-login``, else HNX_SECRET_HONEYPOT_LAKE_LOGIN),
+    HNX_HP_LAKE_USER and optionally HNX_HP_LAKE_CA_FILE.
     The endpoint override outranks the resolver's domain, which is only its fallback."""
     from homelabnext.conform.adapters.lake import make_clients
 
+    _login_from_credential()
     engine, _catalog_client = make_clients(
         domain=_env("HNX_HP_DOMAIN", "unused"),
         warehouse="unused",
@@ -561,6 +575,8 @@ def main(argv) -> int:
             file=sys.stderr,
         )
         return 2
+    # first process of the unit's own view (PrivatePIDs=): without a handler a stop is ignored
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     table = _table()
     try:
         lake = lake_from_env()

@@ -40,10 +40,10 @@
     mode: "0644"
   register: honeypot_env
 
-- name: Write the lake login for the units (an environment file, root-only; systemd reads it as root)
+- name: Write the lake login (root-only; the jobs' units load it as a systemd credential)
   ansible.builtin.copy:
-    content: "HNX_SECRET_HONEYPOT_LAKE_LOGIN={{ lookup('hnx_secret', honeypot_lake_login_ref) }}\n"
-    dest: "{{ honeypot_lake_login_env_file }}"
+    content: "{{ lookup('hnx_secret', honeypot_lake_login_ref) }}\n"
+    dest: "{{ honeypot_lake_login_file }}"
     owner: "{{ honeypot_owner }}"
     group: "{{ honeypot_owner_group }}"
     mode: "0600"
@@ -110,10 +110,18 @@
     group: root
     mode: "0644"
 
-- name: Reload systemd after a unit changed
+# every run, not only after a change: a run that stopped half-way may have written units that are not
+# loaded yet, and the file removed below must not be named by a loaded one (reports no change)
+- name: Reload systemd
   ansible.builtin.systemd_service:
     daemon_reload: true
-  when: honeypot_units.changed | bool and not ansible_check_mode
+  when: not ansible_check_mode
+
+# only now: until the new units are loaded, the old ones still name this file
+- name: Remove the login's environment file of an earlier release
+  ansible.builtin.file:
+    path: "{{ honeypot_lake_login_env_file }}"
+    state: absent
 
 - name: Run the receiver (enabled); restart it when its script, environment or unit changed
   ansible.builtin.systemd_service:

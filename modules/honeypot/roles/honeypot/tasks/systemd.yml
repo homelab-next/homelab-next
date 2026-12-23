@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# PrivatePIDs= is new in systemd 257; an older one only warns and starts the units without it.
+- name: Ask systemd for its version
+  ansible.builtin.command:
+    argv: ["{{ honeypot_systemctl_cli }}", --version]
+  register: honeypot_systemd_version
+  changed_when: false
+  check_mode: false
+
+- name: It can give each unit a process view of its own
+  ansible.builtin.assert:
+    that: >-
+      (honeypot_systemd_version.stdout | regex_search('^systemd ([0-9]+)', '\\1')
+       | default(['0'], true) | first | int) >= 257
+    fail_msg: >-
+      honeypot: the units need systemd 257 or later (PrivatePIDs=); this host answers
+      "{{ honeypot_systemd_version.stdout_lines | first | default('nothing') }}"

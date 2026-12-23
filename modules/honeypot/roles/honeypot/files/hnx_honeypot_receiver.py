@@ -25,6 +25,7 @@ is dropped and counted (never written half), and the counts are logged.
 import contextlib
 import json
 import os
+import signal
 import socketserver
 import sys
 import threading
@@ -173,7 +174,13 @@ def main() -> int:
     except OSError as exc:
         print(f"cannot start: {exc}", file=sys.stderr)
         return 1
+    # the unit gives the process its own view (PrivatePIDs=), in which it is the first one: a signal
+    # it has no handler for is ignored there, and a stop would wait for the unit's timeout. os._exit,
+    # at once: the interpreter's own shutdown, with a sender connected, is slow enough for systemd to
+    # kill it first and record the stop as failed. Nothing is buffered here (the spool is os.write)
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     with srv, contextlib.suppress(KeyboardInterrupt):
+        print(f"listening on port {srv.server_address[1]}", file=sys.stderr, flush=True)
         srv.serve_forever()
     return 0
 

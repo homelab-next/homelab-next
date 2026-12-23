@@ -16,6 +16,8 @@
       ansible.builtin.assert:
         that: honeypot_systemd_stat.stat.isdir | default(false)
         fail_msg: "honeypot: the host does not run systemd (the receiver and the jobs are units)"
+    - name: The service manager is new enough for the units
+      ansible.builtin.include_tasks: systemd.yml
     - name: The receiver's interpreter is there
       ansible.builtin.command:
         argv: [python3, -I, -c, "import json, socketserver"]
