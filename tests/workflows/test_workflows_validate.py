@@ -275,6 +275,7 @@ RUNNABLE = (
     "approved-dispatch",
     "approved-sweep",
     "executor-digest",
+    "gate-canary",
 )
 #: deployable (notify.page's handler is in the tree, a schedule pins the producer) and deliberately
 #: not pinned: nothing writes their table (table:cti.watch) yet, so they stay reference packs

@@ -12,11 +12,12 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import os
 import re
 import sys
 import types
 import urllib.parse
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import yaml
@@ -24,6 +25,8 @@ from wf_support import PACKS, ROOT, manifest, pack, universe
 
 from conformance.fakes.event_bus import FakeEventBus
 from conformance.protocols.broker import Denied
+from homelabnext.broker import gate
+from homelabnext.broker.server import BrokerServer, supported
 from homelabnext.broker.service import BrokerService
 from homelabnext.events.envelope import event_problems
 from homelabnext.orchestration.model import CONTROLLER_EVENT_SOURCES, CONTROLLER_SOURCES
@@ -38,7 +41,7 @@ from homelabnext.workflows import (
     triggered,
 )
 from homelabnext.workflows.st2 import evidence_tracked, render, render_repo
-from homelabnext.workflows.st2_runtime import admit_event, encode, run_step
+from homelabnext.workflows.st2_runtime import admit, admit_event, decode, encode, run_step, step
 from homelabnext.workflows.tables import TableError, read_table
 
 BINDING = ROOT / "workflows" / "stackstorm.yml"
@@ -1236,6 +1239,122 @@ def test_on_hold_submit_does_not_file_a_call_the_broker_holds(tmp_path, keys):
 def test_any_refusal_but_a_hold_ends_denied_whatever_on_hold_says(keys):
     broker = FakeBroker(deny="risk-operator-only")
     assert _restart(broker, risky=False, **keys) == ("denied", "risk-operator-only")
+
+
+# ---------------------------------------------------------------- the risk gate's test actions (G01)
+# End to end: the rendered pack, the step runtime, the broker's real socket and the risk gate under
+# the example policy.  The verdict comes from the broker's own trail, never from what a run reports.
+needs_socket = pytest.mark.skipif(not supported(), reason="the broker's socket needs SO_PEERCRED")
+
+
+class GateSite:
+    """A site that binds pack ``gate-canary`` in ``rule`` mode, before a broker whose gate runs in
+    ``gate_mode``."""
+
+    def __init__(self, tmp_path, sockets, *, rule="live", gate_mode="enforce"):
+        self.now, self.pack = T0, pack("gate-canary")
+        bound = {
+            "pack": "gate-canary",
+            "id": "G01",
+            "mode": rule,
+            "schedule": {"id": "gate-canary", "cron": "*/15 * * * *"},
+        }
+        if rule == "live":
+            bound["promotion"] = {
+                "shadow_from": "2026-01-01",
+                "live_from": "2026-01-08",
+                "evidence": "docs/parity/g01.md",
+            }
+        self.pins = pinned_dir(
+            tmp_path, {**binding(), "rules": [bound]}, {"gate-canary": self.pack}
+        )
+        policy = load_doc(ROOT / "examples/broker/risk/policy.yml")
+        (tmp_path / "policy.yml").write_text(yaml.safe_dump({**policy, "mode": "enforce"}))
+        served = manifest()
+        served["actions"] = [a for a in served["actions"] if a["action"] in gate.CANARIES]
+        del served["handler_docs"]
+        served["callers"] = [{"uid": os.getuid(), "profile": gate.CANARY_CALLER}]
+        self.svc = BrokerService(
+            tmp_path / "state",
+            served,
+            data_root=tmp_path / "data",
+            clock=lambda: self.now,
+            page_timers=False,
+            risk=gate.RiskConfig(policy=tmp_path / "policy.yml", mode=gate_mode),
+        )
+        self.socket, self.audit = sockets / "b.sock", tmp_path / "state"
+
+    def fire(self) -> dict[str, tuple[str, str]]:
+        """One firing of the timer: ``{step: (result, reason)}``."""
+        got = admit(
+            pack="gate-canary", pinned_dir=self.pins, fired_at=self.now.isoformat(), kv=None
+        )
+        assert got["admitted"], got
+        state = ""
+        with BrokerServer(self.svc, self.socket):
+            for st in self.pack["steps"]:
+                state = step(
+                    {"broker_socket": str(self.socket)},
+                    pack="gate-canary",
+                    step=st["id"],
+                    event=got["event"],
+                    state=state,
+                    pinned_dir=self.pins,
+                )["state"]
+        return {c["step"]: (c["result"], c["reason"]) for c in decode(state)["calls"]}
+
+    def verdict(self) -> dict:
+        return gate.verdict(gate.read_audit(self.audit), self.now)
+
+
+@needs_socket
+def test_an_enforcing_gate_answers_run_dropped_denied(tmp_path, short_sock_dir):
+    site = GateSite(tmp_path, short_sock_dir)
+    assert site.fire() == {
+        "run": ("executed", "allowed"),
+        "hold": ("dropped", "approval-required"),
+        "never": ("denied", "risk-operator-only"),
+    }
+    got = site.verdict()
+    assert (got["wired"], got["enforcing"]) == (True, True), got
+    assert site.svc.pending() == [] and site.svc.state.outbox() == []  # nobody is asked
+
+
+@needs_socket
+def test_a_shadow_gate_runs_all_three_test_actions_and_is_wired(tmp_path, short_sock_dir):
+    site = GateSite(tmp_path, short_sock_dir, gate_mode="shadow")
+    assert set(site.fire().values()) == {("executed", "allowed")}
+    got = site.verdict()
+    assert (got["wired"], got["enforcing"]) == (True, False), got
+
+
+@needs_socket
+def test_a_rule_in_shadow_never_brings_the_test_actions_to_the_broker(tmp_path, short_sock_dir):
+    site = GateSite(tmp_path, short_sock_dir, rule="shadow")
+    assert {r for r, _ in site.fire().values()} == {"shadow"}
+    got = site.verdict()
+    assert (got["wired"], got["enforcing"]) == (False, False)
+    assert gate.read_audit(site.audit) == []
+
+
+@needs_socket
+def test_an_hour_without_a_firing_turns_both_verdicts_red(tmp_path, short_sock_dir):
+    site = GateSite(tmp_path, short_sock_dir)
+    for _ in range(2):
+        site.fire()
+        site.now += timedelta(minutes=15)
+    assert site.verdict()["wired"]
+    site.now += timedelta(hours=1)
+    got = site.verdict()
+    assert (got["wired"], got["enforcing"]) == (False, False)
+    assert got["not_wired"] == ["the last full set is 75 minutes old"]
+
+
+def test_the_gate_canary_pack_asks_for_every_test_action_and_drops_each():
+    doc = pack("gate-canary")
+    assert [s["action"] for s in doc["steps"]] == list(gate.CANARIES)
+    assert {s["on_hold"] for s in doc["steps"]} == {"drop"}
+    assert doc["actor"] == gate.CANARY_CALLER
 
 
 # ---------------------------------------------------------------- the shims

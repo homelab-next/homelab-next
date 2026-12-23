@@ -128,7 +128,8 @@ pins each deployable pack to one digest. `hnx workflows validate` fails when the
 is untracked, a pin names a missing pack or names one twice, a pin's digest differs from the pack
 in the tree, a pinned pack does not validate, or a pinned pack cannot run
 (`deployable_problems`): an action's handler is not in the tree pinned by its
-`<handler>.handler.json`, or an event-triggered pack does not pin its producer (`$event.source`
+`<handler>.handler.json` (a lane write, `builtin/lane`, is the broker's own code and needs none),
+or an event-triggered pack does not pin its producer (`$event.source`
 `equals` one logical id) and so would start for any service emitting that event type. The
 StackStorm render refuses the same two (`st2-handler`, `st2-source`), so "deployable" means one
 thing on every path. `case-opened-notify`, `new-critical-alert` and `phishing-report` are reference

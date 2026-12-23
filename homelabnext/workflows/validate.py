@@ -38,7 +38,8 @@ Rules (each problem is reported as ``<path>: <rule>: <detail>``):
 ``deploy``               the deploy manifest is valid and tracked; every pin names a pack that
                          validates cleanly, once, with exactly that pack's digest (R-01), and
                          that can run (:func:`deployable_problems`): every broker action it calls
-                         has its handler in the tree, pinned by a ``<handler>.handler.json``,
+                         has its handler in the tree, pinned by a ``<handler>.handler.json``
+                         (a lane write is the broker's own code and has none),
                          and an event-triggered pack pins its producer (``$event.source``
                          ``equals`` one logical id).  The orchestrator adapter's render refuses
                          the same two, with its own handler and producer checks.
@@ -483,9 +484,13 @@ def validate_repo(
 
 def handler_problem(root: Path, manifest_rel: str, handler: str) -> str | None:
     """Why ``handler`` (relative to the manifest's directory) is not in the tree, pinned: the file
-    and a ``<stem>.handler.json`` beside it whose ``handler_digest`` is the file's."""
+    and a ``<stem>.handler.json`` beside it whose ``handler_digest`` is the file's.  A lane write
+    has no handler file: the broker's own code runs it, in a lane the manifest declares."""
     from homelabnext.broker.execute import file_digest
+    from homelabnext.broker.lanes import LANE_HANDLER
 
+    if handler == LANE_HANDLER:
+        return None
     base = (root / manifest_rel).parent
     path = base / handler
     if not path.resolve().is_relative_to(root.resolve()) or not path.is_file():

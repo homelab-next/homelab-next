@@ -714,8 +714,8 @@ cover what retention keeps.
 ### The test actions
 
 A gate that is switched on is not yet a gate that is in the way. Three actions exist only to prove
-it. They are for an automatic response that asks for all three every 15 minutes, through the same
-login and the same socket as every other response:
+it. The pack `gate-canary` (`workflows/packs/gate-canary.yml`, [G01](stackstorm.md)) asks for all
+three every 15 minutes, through the same login and the same socket as every other automatic response:
 
 | Action | What the gate must say | Answer in `enforce` | In `shadow` |
 |---|---|---|---|
@@ -725,8 +725,8 @@ login and the same socket as every other response:
 
 Each writes the time into a file of its own in the lane `gate-canary`, over the last one: three
 files of at most 64 bytes, however long it goes on. The manifest itself lets all three run, so a
-refusal can only come from the gate. They are asked for with `call`, which never files a request:
-nobody is paged. Each has its own hourly count (4 of the default 6), so they use up no other
+refusal can only come from the gate. The pack's steps say `on_hold: drop`, so a held one is given up
+and never filed: nobody is paged. Each has its own hourly count (4 of the default 6), so they use up no other
 action's.
 
 One exception: a risk line changed to a score of the notify band sends that band's ordinary notice
@@ -734,7 +734,8 @@ once the gate enforces. *wired* is NO then as well.
 
 A site needs the lane, the three actions with these risk lines and the grant to
 `profile:workflow-agents` in its manifest (copy them from `workflows/broker.manifest.json`), and
-`gate.canary-never` in its policy's `hard_deny`.
+`gate.canary-never` in its policy's `hard_deny`. It binds the pack like any scheduled one. While that
+rule is in shadow it asks the broker nothing, so *wired* stays NO until the rule is live.
 
 `gate status` reads the answers back **from the broker's own audit trail**, never from the asker:
 
