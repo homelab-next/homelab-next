@@ -90,7 +90,7 @@ def test_the_client_lists_the_eight_case_tools_and_calls_two_with_post_only(
 ):
     c = HttpMcpClient(cases_server)
     tools = c.list_tools()
-    assert len(tools) == 8 and {t.name for t in tools} == set(cases_mcp.tools_for())
+    assert len(tools) == 9 and {t.name for t in tools} == set(cases_mcp.tools_for())
     assert all(t.read_only for t in tools)
     a = c.call_tool("iris_list_cases", {"limit": 5}, 2.0)
     b = c.call_tool("iris_list_case_notes", {"case_id": 15}, 2.0)

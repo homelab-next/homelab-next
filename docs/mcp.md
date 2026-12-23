@@ -348,6 +348,20 @@ call is one `GET`.
   1-200 (default 50), `status_id` defaults to 2, `sort` is `asc` (oldest first, default) or `desc`.
 * `iris_get_alert(alert_id, include_content?)`: one alert; `alert_source_content` only with
   `include_content`, capped at `content_cap` bytes with a marker.
+* `iris_earlier_outcomes(rule?, host?, program?, limit?)`: how earlier alerts like one ended. At least
+  one of the first three, compared exactly with what alert-intake wrote on each closed alert
+  (`alert_context.hnx_rule`, `hnx_host`, `hnx_process`). The answer counts the matches per outcome,
+  splits them by what was the same (`by_match`), and holds up to `limit` alerts (10, at most 25), the
+  closest and newest first: id, time, rule, host, program, outcome, `decided_by` and the note cut to
+  300 characters. `decided_by` is `the intake`, `an agent` (the note starts with its signature,
+  `Claude`) or `unknown`: the product records only the account, so an unsigned closing is never
+  called a person's. Owner and history are not requested; a note is free text and is returned as it
+  was written. `coverage` says what it did not see:
+  the closed alerts in the store and those read (at most 1000, `cut_short` when there are more), how
+  many had no outcome, and how many do not say the asked field at all. A page that cannot be read
+  makes the call an error, never "nothing found". Alerts that became a case are not in it, and the
+  program is a file name only (several, joined by a comma, when the event named several). An earlier
+  outcome is a hint, never a ruling.
 * `iris_list_cases(limit?)`: the newest cases (id, name, open and close date, state, owner).
 * `iris_list_case_iocs`, `iris_list_case_assets`, `iris_list_case_timeline`,
   `iris_list_case_notes(case_id, limit?)` (note ids and titles) and `iris_get_case_note(case_id,
