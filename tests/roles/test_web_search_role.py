@@ -279,7 +279,9 @@ def test_health_passes_with_a_real_json_search_and_only_reads(tmp_path):
         r = _health(tmp_path, front)
         paths = list(front.paths)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert paths == ["/healthz", "/search?q=debian&format=json"]
+    # the default query
+    asked = "/search?q=how%20to%20check%20disk%20usage%20on%20linux&format=json"
+    assert paths == ["/healthz", asked]
 
 
 def test_health_asks_the_query_the_site_names(tmp_path):
