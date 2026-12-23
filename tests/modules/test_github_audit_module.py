@@ -73,7 +73,10 @@ def test_the_table_is_the_lake_writers_and_opt_in():
 
 def test_the_env_file_and_the_units_render_with_no_undefined_variable():
     env = jinja2.Environment(
-        undefined=jinja2.StrictUndefined, trim_blocks=True, keep_trailing_newline=True
+        undefined=jinja2.StrictUndefined,
+        trim_blocks=True,
+        keep_trailing_newline=True,
+        autoescape=jinja2.select_autoescape(default_for_string=False),
     )
     env.filters["bool"] = bool
     values = {**_yaml(ROLE / "defaults" / "main.yml"), **_yaml(ROLE / "vars" / "main.yml")}

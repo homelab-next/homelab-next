@@ -96,7 +96,10 @@ def test_the_role_wires_group_writable_results_the_reader_group_reads():
 def test_an_account_appends_no_group_when_the_ssh_group_is_empty(tasks_file, variable):
     tasks = yaml.safe_load((ROOT / tasks_file).read_text())
     (user,) = [t["ansible.builtin.user"] for t in tasks if "ansible.builtin.user" in t]
-    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    env = jinja2.Environment(
+        undefined=jinja2.StrictUndefined,
+        autoescape=jinja2.select_autoescape(default_for_string=False),
+    )
     for group, expected in (("", "False"), ("hnx-ssh", "True")):
         assert env.from_string(user["append"]).render({variable: group}) == expected
 
