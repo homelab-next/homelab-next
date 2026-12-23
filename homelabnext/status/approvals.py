@@ -94,6 +94,10 @@ under the line carrying that marker is the proposal-validator's response (:func:
 card shows it above the proposal, and the edit box and *Approve with changes* never include it.  The
 marker is random per filing, so text inside a proposal cannot pose as the validator.
 
+**Every parameter.**  The card shows every name and value of the params (:func:`also_params`
+lists what nothing else shows), and checks its finished HTML for them (:func:`not_shown`): with
+one missing, the card says so and no approval is filed.
+
 **Approve with changes.**  A card whose proposal has text carries an *Edit before approving* box
 (a ``<details>`` holding a ``<textarea>`` of the proposal body, never the bridge's header, and a note);
 its form posts ``decision=modify`` with ``modified_text`` (UTF-8, bounded, no control characters; line
@@ -116,6 +120,7 @@ import sys
 import threading
 import time
 import traceback
+import unicodedata
 import urllib.parse
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -135,6 +140,7 @@ from homelabnext.broker.state import is_id
 from . import grounding_record, mdsafe
 from .agents.auth import AccessLog, Decision, authorize
 from .agents.config import ApprovalsSettings, FrontDoor
+from .mdsafe import marked, name_html, name_words, one_line
 from .render import _e, nav_html, shell_html
 from .serve import RefusalLimiter, host_header_name, style_hash
 
@@ -594,7 +600,15 @@ _RISK_KEYS = ("risk", "risk_level", "severity")
 _SORTS = {"queue": "queue order", "oldest": "oldest first", "newest": "newest first",
           "risk": "worst risk first"}  # fmt: skip
 _REFRESH = (15, 30, 60)
+#: the params a request's text may stand in, in the order they are asked: never chosen by a
+#: text's length or its lines, so a short harmless one cannot stand in front of the real one
 _TEXT_PARAMS = ("content", "body", "text", "proposal", "note")
+#: who files the vault bridge's requests, as the broker records it.  Only then does a text's
+#: bridge header, and the validator's answer under its marker, count; from anyone else it is text
+BRIDGE_ACTION = "vault.gate"
+BRIDGE_ACTOR = "profile:vault"
+#: more parameters than this are not drawn, and such a request is not approved here
+MAX_PARAMS = 500
 
 
 def _kind_class(kind: str) -> str:
@@ -632,6 +646,7 @@ _HDR_KEYS = {"file": 200, "title": 300, "agent": 80, "type": 60, "validator verd
              "response marker": 32}  # fmt: skip
 #: the marker the bridge's header declares (random per filing, so a proposal's own text cannot forge
 #: the line that opens the validator's response)
+_KEY_RE = re.compile(r"^([a-z][a-z0-9 ]{0,30}):")
 _MARKER_RE = re.compile(r"^[0-9a-f]{16,32}$")
 REVIEW_LINE = "===== proposal-validator response {marker} ====="
 _DATE_NAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-(.*)$")
@@ -641,19 +656,25 @@ def parse_bridge(text: str) -> tuple[dict[str, str] | None, str]:
     """``(header, body)`` of a vault.gate ``content`` param: the bridge's header block (its first line,
     ``key: value`` lines, a rule of dashes) and the proposal text after it; ``(None, text)`` for
     anything else.  ``approve = ...`` and any unknown line are skipped, so header versions 1 and 2
-    both parse.  Display only."""
+    both parse.  The header ends at its first rule, whatever the text below it says.  A header
+    that says a key twice is not read at all.  Display only."""
     lines = text.replace("\r\n", "\n").split("\n")
     if not lines[0].startswith(_BRIDGE_FIRST):
         return None, text
     hdr: dict[str, str] = {}
+    said: set[str] = set()
     for i, ln in enumerate(lines[1:60], 1):
         if _RULE_RE.match(ln):
             rest = lines[i + 1 :]
-            if rest and not rest[0].strip():
+            if rest and not rest[0].strip(" \r"):
                 rest = rest[1:]
             return hdr, "\n".join(rest)
+        if k := _KEY_RE.match(ln):
+            if k.group(1).strip() in said:
+                break
+            said.add(k.group(1).strip())
         m = _HDR_RE.match(ln)
-        if m and m.group(1).strip() in _HDR_KEYS and m.group(1).strip() not in hdr:
+        if m and m.group(1).strip() in _HDR_KEYS:
             key = m.group(1).strip()
             hdr[key] = " ".join(m.group(2).split())[: _HDR_KEYS[key]]
     return None, text
@@ -740,14 +761,35 @@ def verdict_words(verdict: str) -> tuple[str, str]:
     return "", (word.lower() if word and word != "UNVALIDATED" else "unvalidated")[:40]
 
 
-def verdict_badge(verdict: str) -> str:
-    """The verdict badge; an unknown or missing value is the dashed grey ``unvalidated`` look."""
+#: what an unfinished grounding check adds to a verdict that would be green
+_UNGROUNDED = {
+    "review": "not all grounded",
+    "no-claims": "nothing to check",
+    "error": "grounding not measured",
+    "none": "grounding not recorded",
+}
+
+
+def verdict_shown(verdict: str, grounded: str, bridge: bool = True) -> tuple[str, str]:
+    """``(class, label)`` of the verdict as page and phone app say it.  Only the bridge brings a
+    validator's answer.  A validated verdict is green only when :func:`grounding_of` the card's
+    answer found everything; else it is amber and says why."""
+    if not bridge:
+        return "", "no validator answer"
     cls, label = verdict_words(verdict)
+    if cls in ("vd-ok", "vd-caveat") and grounded != "grounded":
+        cls, label = "vd-stale", f"{label}, {_UNGROUNDED[grounded]}"
+    return cls, label
+
+
+def verdict_badge(verdict: str, grounded: str = "none", bridge: bool = True) -> str:
+    """The verdict badge; an unknown or missing value is a dashed grey look."""
+    cls, label = verdict_shown(verdict, grounded, bridge)
     if cls:
         return f'<span class="bd {cls}" title="proposal-validator verdict">{_e(label)}</span>'
     return (
         f'<span class="unval" title="no recognised proposal-validator verdict; advisory only, '
-        f'the request is decidable as normal">{_e(label)}</span>'
+        f'the request is decidable as normal">{marked(label)}</span>'
     )
 
 
@@ -852,6 +894,11 @@ def measure_response(review: str, evidence: str | None) -> Measured:
         return _not_measured(f"check failed: {type(exc).__name__}")
 
 
+def grounding_of(review: str, evidence: str | None) -> str:
+    """The outcome of :func:`measure_response`, or ``none`` with no answer to measure."""
+    return measure_response(review, evidence).outcome if review.strip() else "none"
+
+
 def grounding_words(m: Measured) -> str:
     """What the grounding badge says; the missing values are not in it."""
     if m.outcome == "no-claims":
@@ -911,25 +958,23 @@ def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
     nothing here reaches the decision."""
     raw = r.get("params", {})
     raw = raw if isinstance(raw, Mapping) else {}
-    pairs = [(k, raw[k]) for k in _TEXT_PARAMS if isinstance(raw.get(k), str)]
-    pairs += [(k, v) for k, v in sorted(raw.items()) if isinstance(v, str) and (k, v) not in pairs]
+    bridge = r.get("action") == BRIDGE_ACTION and r.get("actor") == BRIDGE_ACTOR
+    primary: tuple[str, str] | None = next(
+        ((k, raw[k]) for k in _TEXT_PARAMS if isinstance(raw.get(k), str)), None
+    )
     hdr: dict[str, str] | None = None
-    primary: tuple[str, str] | None = None
     review = ""
-    for k, v in pairs:
-        h, body = parse_bridge(v)
+    unread = False
+    if bridge and primary:
+        unread = primary[1].startswith(_BRIDGE_FIRST)
+        h, body = parse_bridge(primary[1])
         if h is not None:
+            unread = False
             body, review = split_review(h, body)
-            hdr, primary = h, (k, body)
-            break
-    if primary is None:
-        primary = next(((k, v) for k, v in pairs if "\n" in v), None)
+            hdr, primary = h, (primary[0], body)
     fm: dict[str, str] = {}
-    for text in ([primary[1]] if primary else []) + [v for _, v in pairs]:
-        found, _ = mdsafe.split_frontmatter(text[: mdsafe.MAX_CHARS])
-        if found:
-            fm = found
-            break
+    if primary:
+        fm = mdsafe.split_frontmatter(primary[1][: mdsafe.MAX_CHARS])[0] or {}
     risk = next(
         (
             r
@@ -941,7 +986,8 @@ def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
         "",
     )
     fname = ""
-    agent = fm.get("agent", "").strip()
+    # who asks is what the broker recorded; only the bridge speaks for another agent
+    agent = fm.get("agent", "").strip() if bridge else str(r.get("actor") or "")
     title = fm.get("title") or next(
         (str(raw[k]) for k in ("title", "name") if isinstance(raw.get(k), str) and raw[k]), ""
     )
@@ -965,7 +1011,50 @@ def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
         "verdict": (hdr or {}).get("validator verdict", ""),
         "review": review,
         "body": primary,
+        "bridge": bridge,
+        "unread_header": unread,
     }
+
+
+def _read(r: Mapping[str, Any]) -> dict[str, Any]:
+    """:func:`_facts`, or for a row it cannot read, facts that say which error: the page stays."""
+    try:
+        if isinstance(r, _NotARow):
+            raise TypeError("not an object")
+        return _facts(r)
+    except Exception as exc:
+        print(f"hnx status serve: approvals row: {type(exc).__name__}", file=sys.stderr)
+        return {
+            "risk": "",
+            "kind": "request",
+            "title": str(r.get("request_id", "")),
+            "summary": "",
+            "agent": "",
+            "date": "",
+            "file": "",
+            "verdict": "",
+            "review": "",
+            "body": None,
+            "bridge": False,
+            "unread_header": False,
+            "error": type(exc).__name__,
+        }
+
+
+def undrawable(error: str) -> str:
+    return f"this request cannot be drawn: {error}"
+
+
+def cannot_approve(r: Mapping[str, Any]) -> str:
+    """Why the card of ``r`` offers no Approve, or "": part of it is not shown, or not drawn."""
+    f = _read(r)
+    if "error" in f:
+        return undrawable(f["error"])
+    try:
+        unshown = request_content(r, f)[1]
+    except Exception as exc:
+        return undrawable(type(exc).__name__)
+    return lock_words(f, unshown) if unshown else ""
 
 
 class Texts(NamedTuple):
@@ -975,6 +1064,30 @@ class Texts(NamedTuple):
     proposal: tuple[str, str] | None  # (param, the text without the bridge's header)
     others: list[tuple[str, str]]  # every other param of several lines
     params: str  # with no proposal text: every param, as JSON
+    compact: bool = False  # that JSON is on one line: too deep or too large to lay out
+
+
+#: nesting past this, or a layout longer than this, is not laid out: each level indents every line
+#: under it, so the page grows with the square of the depth
+MAX_DEPTH = 32
+MAX_LAID_OUT = 500_000
+COMPACT_WORDS = "Nested too deeply or too large to lay out: shown as compact JSON, whole."
+
+
+def _laid_out(value: Any) -> tuple[str, bool]:
+    """``value`` as JSON for a person, and whether it had to stay compact."""
+    stack = [(value, 0)]
+    while stack:
+        v, depth = stack.pop()
+        if isinstance(v, (Mapping, list, tuple)):
+            if depth >= MAX_DEPTH:
+                break
+            stack.extend((x, depth + 1) for x in (v.values() if isinstance(v, Mapping) else v))
+    else:
+        text = json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False)
+        if len(text) <= MAX_LAID_OUT:
+            return text, False
+    return json.dumps(value, sort_keys=True, ensure_ascii=False), True
 
 
 def request_texts(r: Mapping[str, Any], f: Mapping[str, Any]) -> Texts:
@@ -982,15 +1095,329 @@ def request_texts(r: Mapping[str, Any], f: Mapping[str, Any]) -> Texts:
     raw = r.get("params", {})
     raw = raw if isinstance(raw, Mapping) else {}
     primary = f.get("body")
+    many = len(raw) > MAX_PARAMS
     if not primary:
-        params = json.dumps(raw, indent=2, sort_keys=True, ensure_ascii=False)
-        return Texts(f.get("review") or "", None, [], params)
+        params, compact = (
+            (f"({len(raw)} parameters: too many to show)", False) if many else _laid_out(raw)
+        )
+        return Texts(f.get("review") or "", None, [], params, compact)
+    if many:
+        return Texts(f.get("review") or "", primary, [], "")
     others = [
         (k, v)
         for k, v in sorted(raw.items())
         if k != primary[0] and isinstance(v, str) and "\n" in v
     ]
     return Texts(f.get("review") or "", primary, others, "")
+
+
+# ---- every parameter in sight: what the card shows of the params, and the net under it --------
+#: characters of a listed value shown before "show all"
+LONG_VALUE = 200
+ALSO_HEADING = "Also part of this request"
+#: the broker's stand-in for a secret argument (docs/broker.md, ``hmac-sha256:<hex>``)
+_KEYED_RE = re.compile(r"hmac-sha256:[0-9a-f]{64}")
+#: the bridge's own sentences, whole: these lines carry nothing of the request
+_BRIDGE_SENTENCES = frozenset(
+    {
+        "Hermes vault proposal (filed by the bridge)",
+        "Hermes vault proposal (bridge header v2)",
+        "header: 2",
+        "header: 3",
+        "approve = file moves to human/approved/, deny = human/denied/ (a completion-request "
+        "also sweeps its related items); approve with changes applies your edit of the text below",
+        "approve = file moves to human/approved/, deny = human/denied/; reply by re-proposing, "
+        "there is no edit",
+    }
+)
+_BRIDGE_NAMED_RE = re.compile(r"Hermes vault proposal \(filed by [a-z]+(?:_[a-z]+)*_bridge\.py\)")
+_FIGURE_RE = re.compile(r"(sha256|bytes): +([0-9a-f]+)")
+
+
+class Also(NamedTuple):
+    """One parameter the card lists on its own line."""
+
+    name: str
+    value: str  # a text as it is; anything else as JSON
+    is_json: bool
+    header_lines: bool = False  # lines of the bridge's header in that param
+
+
+def _also(name: str, value: Any) -> Also:
+    if isinstance(value, str):
+        return Also(name, value, False)
+    return Also(name, json.dumps(value, sort_keys=True, ensure_ascii=False), True)
+
+
+def _quoted(text: str) -> str:
+    """A text that would be read as something else (nothing, a number, ``true``, or one with
+    blanks at an end) stands in quotes.  A text of several lines is never quoted."""
+    if "\n" in text:
+        return text
+    if text and text == text.strip():
+        try:
+            json.loads(text)
+        except (ValueError, RecursionError):
+            return text
+    return json.dumps(text, ensure_ascii=False)
+
+
+def _also_line(e: Also) -> str:
+    value = e.value if e.is_json or e.header_lines else _quoted(e.value)
+    whole = f"<code>{one_line(value)}</code>"
+    if len(value) > LONG_VALUE:
+        whole = (
+            f'<details class="more"><summary>{one_line(value[:LONG_VALUE])}… show all '
+            f"({len(value)} characters)</summary>{whole}</details>"
+        )
+    hidden = ""
+    if not e.is_json and _KEYED_RE.fullmatch(e.value):
+        hidden = f"<em>hidden by the lab: {name_html(e.name)}</em> "
+    of = "header lines of " if e.header_lines else ""
+    return f'<div class="xp">{of}{name_html(e.name)}: {hidden}{whole}</div>'
+
+
+def _spoken_of(rest: str, marker: str) -> list[bytes]:
+    """The texts a header's ``sha256`` and ``bytes`` may speak of: what stands under its rule,
+    without the validator's answer (the bridge takes the line breaks before that one away)."""
+    texts = [rest]
+    if _MARKER_RE.match(marker):
+        head, found, _ = rest.partition("\n" + REVIEW_LINE.format(marker=marker))
+        if found:
+            texts = [head.rstrip("\n\r") + "\n" * n for n in range(5)]
+    texts += [t.removeprefix("\n") for t in texts]
+    return [t.encode("utf-8", "replace") for t in texts]
+
+
+def _header_rest(text: str, f: Mapping[str, Any]) -> str:
+    """The lines of a bridge header that say something the card does not.  Left out: the bridge's
+    own sentences, ``sha256``, ``bytes`` and the marker when they fit the text they speak of, and
+    a line whose value stands on the card as written."""
+    lines = text.split("\n")
+    end = next(i for i, ln in enumerate(lines) if _RULE_RE.match(ln.removesuffix("\r")))
+    hdr = parse_bridge(text)[0] or {}
+    marker = hdr.get("response marker", "")
+    spoken = _spoken_of("\n".join(lines[end + 1 :]), marker)
+    fits = {
+        "sha256": {hashlib.sha256(t).hexdigest() for t in spoken},
+        "bytes": {str(len(t)) for t in spoken},
+    }
+    rest = []
+    for i, ln in enumerate(lines[:end]):
+        ln = ln.removesuffix("\r")
+        if not ln.strip(" ") or ln in _BRIDGE_SENTENCES:
+            continue
+        if i == 0 and _BRIDGE_NAMED_RE.fullmatch(ln):
+            continue
+        if (m := _FIGURE_RE.fullmatch(ln)) and m.group(2) in fits[m.group(1)]:
+            continue
+        if _MARKER_RE.match(marker) and f.get("review") and ln == f"response marker: {marker}":
+            continue
+        m = _HDR_RE.match(ln)
+        key = m.group(1).strip() if m else ""
+        if m and key in _HDR_KEYS and key != "response marker":
+            said = m.group(2).strip()
+            if key == "validator verdict":
+                drawn = verdict_words(str(f.get("verdict", "")))[1].replace("-", " ")
+                if not said or drawn == said.lower().replace("-", " ").replace("_", " "):
+                    continue
+            elif not said or said == f.get({"type": "kind"}.get(key, key)):
+                continue
+        rest.append(ln)
+    return "\n".join(rest)
+
+
+def _header_entry(name: str, text: str, f: Mapping[str, Any]) -> Also | None:
+    if not f.get("bridge") or parse_bridge(text)[0] is None:
+        return None
+    rest = _header_rest(text, f)
+    return Also(name, rest, False, True) if rest else None
+
+
+def also_params(r: Mapping[str, Any], f: Mapping[str, Any]) -> list[Also]:
+    """Every parameter of a request with a proposal text that the card does not show otherwise.
+    Without a proposal text the card shows all params as JSON: none here."""
+    raw, primary = r.get("params", {}), f.get("body")
+    if not primary or not isinstance(raw, Mapping) or len(raw) > MAX_PARAMS:
+        return []
+    out = []
+    for k, v in sorted(raw.items()):
+        if k == primary[0]:
+            if entry := _header_entry(k, v, f):
+                out.append(entry)
+        elif not (isinstance(v, str) and "\n" in v):
+            out.append(_also(k, v))
+    return out
+
+
+def _other_html(name: str, text: str, draw: Callable[[str], str]) -> str:
+    return f'<p class="muted">{name_html(name)}</p><div class="body">{draw(text)}</div>'
+
+
+def _text_name_html(name: str) -> str:
+    return f'<p class="muted prop-h">the proposal is the {name_html(name)}</p>'
+
+
+def _proposal_html(name: str, text: str, draw: Callable[[str], str]) -> str:
+    return _text_name_html(name) + f'<div class="body">{draw(text)}</div>'
+
+
+RTL_WORDS = "Right-to-left letters here are shown in stored order, so they read reversed."
+UNREAD_REASON = "the bridge header of this text cannot be read"
+UNREAD_WORDS = (
+    "The bridge header of this text cannot be read: no verdict and no answer is taken from it. "
+    "All its lines stand in the text below."
+)
+#: the note the bridge ends a text with where it cut it
+_CUT_RE = re.compile(r"\[TRUNCATED at (\d{1,12}) bytes: (\d{1,12}) in the vault file\]\s*\Z")
+
+
+def _right_to_left(r: Mapping[str, Any]) -> bool:
+    said = json.dumps(
+        [r.get("params"), r.get("action"), r.get("actor"), r.get("target")], ensure_ascii=False
+    )
+    return any(
+        unicodedata.bidirectional(c) in ("R", "AL") and not mdsafe.unseen(c) for c in set(said)
+    )
+
+
+def _cut_words(f: Mapping[str, Any]) -> str:
+    body = f.get("body")
+    m = _CUT_RE.search(body[1][-200:]) if f.get("bridge") and body else None
+    if not m:
+        return ""
+    return f'<p class="muted cut">cut: {int(m[1]):,} of {int(m[2]):,} bytes</p>'
+
+
+def _has(content: str, piece: str, at: list[int]) -> bool:
+    """``piece in content``, asked first from where the last one ended: pieces come in the
+    page's own order, so the net reads the page once, not once for each."""
+    i = content.find(piece, at[0])
+    if i < 0:
+        i = content.find(piece)
+    if i < 0:
+        return False
+    at[0] = i + len(piece)
+    return True
+
+
+def not_shown(
+    r: Mapping[str, Any],
+    f: Mapping[str, Any],
+    content: str,
+    draw: Callable[[str], str] | None = None,
+    line: Callable[[Also], str] | None = None,
+) -> list[str]:
+    """The net: the names of the params whose name and value are not both in ``content``, the
+    HTML the card shows.  It asks the finished page, so a kind of value nobody thought of is
+    caught rather than left out in silence.  Past :data:`MAX_PARAMS` nothing is drawn or
+    looked for.  ``draw`` and ``line`` hand in the card's own drawing of a text and of a listed
+    line, so that nothing is drawn twice."""
+    raw, primary, review = r.get("params", {}), f.get("body"), f.get("review")
+    if not isinstance(raw, Mapping):
+        return ["params"] if raw else []
+    if len(raw) > MAX_PARAMS:
+        return sorted(raw)
+    draw, line = draw or functools.cache(mdsafe.literal_with_raw), line or _also_line
+    compact = not primary and _laid_out(raw)[1]
+    at_others, at_listed = [0], [0]
+    missing = []
+    for k, v in sorted(raw.items()):
+        if primary and k == primary[0]:
+            entry = _header_entry(k, v, f)
+            texts = [primary[1], review] if review else [primary[1]]
+            shown = (
+                all(map(draw, texts))  # a text drawn as nothing is not shown
+                and _proposal_html(k, primary[1], draw) in content
+                and all(draw(t) in content for t in texts)
+                and (entry is None or line(entry) in content)
+            )
+        elif primary and isinstance(v, str) and "\n" in v:
+            shown = bool(draw(v)) and _has(content, _other_html(k, v, draw), at_others)
+        elif _has(content, line(_also(k, v)), at_listed):
+            shown = True
+        elif not primary:
+            key = json.dumps(k, ensure_ascii=False)
+            if compact:
+                member = f"{key}: {json.dumps(v, sort_keys=True, ensure_ascii=False)}"
+                around = [(a, b) for a in ("{", ", ") for b in (", ", "}")]
+            else:
+                member = json.dumps(v, indent=2, sort_keys=True, ensure_ascii=False)
+                member = f"{key}: " + member.replace("\n", "\n  ")
+                around = [("\n  ", ",\n"), ("\n  ", "\n}")]
+            # to its end: a 1 that is drawn does not stand for a 10 that is filed
+            shown = any(marked(a + member + b) in content for a, b in around)
+        else:
+            shown = False
+        if not shown:
+            missing.append(k)
+    return missing
+
+
+def not_shown_words(names: list[str]) -> str:
+    if len(names) > MAX_PARAMS:
+        return f"too many parameters to show ({len(names)})"
+    said = ", ".join(map(name_words, names[:10]))
+    more = f" and {len(names) - 10} more" if len(names) > 10 else ""
+    return f"part of this request is not shown here: {said}{more}"
+
+
+def lock_words(f: Mapping[str, Any], unshown: list[str]) -> str:
+    """Why a card with ``unshown`` parts offers no Approve."""
+    return UNREAD_REASON if f.get("unread_header") else not_shown_words(unshown)
+
+
+def request_content(r: Mapping[str, Any], f: Mapping[str, Any]) -> tuple[str, list[str]]:
+    """``(the card's text of the request, the names it does not show)``; ``f``: :func:`_facts`."""
+    # the proposal text (the bridge's header block already stripped) is the card's main content,
+    # drawn by ``mdsafe.literal``: every character stands where it was written, markup only
+    # styles it, and the unstyled text stays one click away.  A request with no text body (a plain
+    # action) shows its params as JSON instead, so a person still sees what they approve.
+    # Display only: the digest the form carries is the broker's, over the params as filed.
+    # The validator's response, when the bridge sent one, sits above the proposal it is about:
+    # the person reads the reasoning behind the verdict badge before the text they decide on
+    review, primary, others, params, compact = request_texts(r, f)
+    grounded = grounding_of(review, primary[1] if primary else None)
+    pane = verdict_pane_class(f.get("verdict", ""))
+    if pane in ("rv-ok", "rv-caveat") and grounded != "grounded":
+        pane = "rv-stale"  # amber: a green answer beside an unfinished check reads as praise
+    # each text and line is drawn once, for the page and for the net under it
+    draw, line = functools.cache(mdsafe.literal_with_raw), functools.cache(_also_line)
+    answer = draw(review) if review else ""
+    review_html = (
+        f'<details class="review {pane}" open>'
+        '<summary class="muted">proposal-validator response '
+        f"{verdict_badge(f.get('verdict', ''), grounded)} (advisory; not part of the proposal; "
+        "model: not recorded)</summary>"
+        f'<div class="body">{answer}</div></details>'
+        if review
+        else ""
+    )
+    said = [w for w, on in ((RTL_WORDS, _right_to_left(r)), (UNREAD_WORDS, f.get("unread_header")),
+                            (COMPACT_WORDS, compact)) if on]  # fmt: skip
+    content = "".join(f'<p class="muted">{w}</p>' for w in said)
+    if primary:
+        content += review_html + _proposal_html(*primary, draw)
+        content += "".join(_other_html(k, v, draw) for k, v in others)
+        cut, entries = _cut_words(f), also_params(r, f)
+        if entries:
+            content += f'<p class="muted">{ALSO_HEADING}</p>'
+            for e in entries:
+                content += line(e) + (cut if e.header_lines else "")
+        if not any(e.header_lines for e in entries):
+            content += cut
+    else:
+        content += f'<pre class="body">{marked(params)}</pre>'
+        raw = r.get("params", {})
+        content += "".join(
+            f'<p class="muted">hidden by the lab: {name_html(k)}</p>'
+            for k, v in sorted(raw.items() if isinstance(raw, Mapping) else ())
+            if isinstance(v, str) and _KEYED_RE.fullmatch(v)
+        )
+    unshown = not_shown(r, f, content, draw, line)
+    if f.get("unread_header") and primary and primary[0] not in unshown:
+        unshown.append(primary[0])  # its verdict is not shown as what it is: nothing to approve
+    return content, unshown
 
 
 def editable(primary: tuple[str, str] | None) -> bool:
@@ -1042,6 +1469,14 @@ def approval_valid(row: Mapping[str, Any]) -> bool:
     if state is not None:
         return state == "valid"
     return bool(row.get("approved"))
+
+
+class _NotARow(dict):
+    """A row of the broker's answer that is not an object: a card without an id or a button."""
+
+
+def as_rows(pending: Any) -> list[Mapping[str, Any]]:
+    return [r if isinstance(r, Mapping) else _NotARow() for r in pending]
 
 
 def undecided(rows: Any) -> int:
@@ -1262,7 +1697,7 @@ class ApprovalsSite:
     ) -> Response:
         user = d.user or ""
         try:
-            pending = self.client.pending()
+            pending = as_rows(self.client.pending())
             recent = self._recent()
         except Exception as exc:  # the broker is down or refused the relay: say so, show nothing
             main = f'<h2>Approvals</h2><p class="fail">{_e(broker_silent(exc))}</p>'
@@ -1314,7 +1749,7 @@ class ApprovalsSite:
         measured: list[dict] = []
         silent = 0
         for r in pending:
-            f = _facts(r)
+            f = _read(r)
             review = f.get("review") or ""
             if not review.strip():
                 silent += 1
@@ -1372,7 +1807,7 @@ class ApprovalsSite:
     def _record_json(self) -> Response:
         """The waiting cards' measurements and the record's totals, for a program."""
         try:
-            pending = self.client.pending()
+            pending = as_rows(self.client.pending())
         except Exception as exc:
             body = {"error": f"the broker did not answer ({_reason(exc)})"}
             return 502, "application/json", json.dumps(body).encode("utf-8"), {}
@@ -1501,7 +1936,7 @@ class ApprovalsSite:
         decided = decided or {}
         items = []
         for r in rows:
-            f = _facts(r)
+            f = _read(r)
             age = _age_s(str(r.get("created", "")), now)
             items.append({"row": r, "f": f, "age": age, "armed": approval_valid(r)})
 
@@ -1550,11 +1985,13 @@ class ApprovalsSite:
             want = {**sel, "sort": "" if sort == "queue" else sort,
                     "open": "all" if self._view(q, "open") == "all" else "",
                     "refresh": refresh, **change}  # fmt: skip
-            qs = urllib.parse.urlencode({k: v for k, v in want.items() if v})
+            # a lone surrogate a filer wrote must not take the page away
+            kept = {k: v for k, v in want.items() if v}
+            qs = urllib.parse.urlencode(kept, errors="surrogatepass")
             return _e(PAGE + ("?" + qs if qs else ""))
 
         def chip(label: str, key: str, value: str, cls: str = "", count: int | None = None) -> str:
-            text = _e(label) + (f" {count}" if count is not None else "")
+            text = one_line(label) + (f" {count}" if count is not None else "")
             if sel.get(key, "") == value:
                 return f'<b class="on {cls}">{text}</b>'
             return f'<a class="{cls}" href="{href(**{key: value})}">{text}</a>'
@@ -1647,44 +2084,71 @@ class ApprovalsSite:
         expand: bool = False,
         decided: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> str:
-        f = f if f is not None else _facts(r)
+        f = f if f is not None else _read(r)
+        if "error" not in f:
+            try:
+                return self._card(r, user, now, can_decide, f, age, expand, decided)
+            except Exception as exc:
+                print(f"hnx status serve: approvals card: {type(exc).__name__}", file=sys.stderr)
+                f = {**f, "error": type(exc).__name__}
+        return self._bare_card(r, user, can_decide, f["error"])
+
+    def _bare_card(self, r: Mapping[str, Any], user: str, can_decide: bool, error: str) -> str:
+        """The card of a request that cannot be drawn: what it is, why, and Deny."""
         rid, digest = str(r.get("request_id", "")), str(r.get("digest", ""))
-        # the proposal text (the bridge's header block already stripped) is the card's main content,
-        # rendered by ``mdsafe``: it escapes every character and emits only its own small tag set,
-        # and the exact raw text stays one click away.  A request with no text body (a plain
-        # action) shows its params as JSON instead, so a person still sees what they approve.
-        # Display only: the digest the form carries is the broker's, over the params as filed.
-        # The validator's response, when the bridge sent one, sits above the proposal it is about:
-        # the person reads the reasoning behind the verdict badge before the text they decide on
-        review, primary, others, params = request_texts(r, f)
-        review_html = (
-            f'<details class="review {verdict_pane_class(f.get("verdict", ""))}" open>'
-            '<summary class="muted">proposal-validator response '
-            f"{verdict_badge(f.get('verdict', ''))} (advisory; not part of the proposal; "
-            "model: not recorded)</summary>"
-            f'<div class="body">{mdsafe.with_raw(review)}</div></details>'
-            if review
-            else ""
+        said = undrawable(error)
+        facts = "".join(
+            f"<dt>{k}</dt><dd><code>{one_line(str(r.get(k) or '')[:200])}</code></dd>"
+            for k in ("action", "actor", "digest")
         )
-        if primary:
-            content = (
-                review_html
-                + ('<p class="muted prop-h">the proposal</p>' if review else "")
-                + f'<div class="body">{mdsafe.with_raw(primary[1])}</div>'
+        out = (
+            f'<div class="pane" id="{_e(rid)}" data-needs="1"><div class="ap r-none">'
+            f'<details open><summary><span class="t">{_e(rid)}</span></summary><dl>{facts}</dl>'
+            f'</details><p class="xmiss">{_e(said[0].upper() + said[1:])}. It cannot be approved '
+            "here; denying it stays possible.</p>"
+        )
+        if can_decide and not isinstance(r, _NotARow) and not approval_valid(r):
+            values = (
+                ("request_id", rid),
+                ("digest", digest),
+                ("token", self.token(rid, digest, user)),
             )
-            content += "".join(
-                f'<p class="muted">{_e(k)}</p><div class="body">{mdsafe.with_raw(v)}</div>'
-                for k, v in others
+            hidden = "".join(f'<input type="hidden" name="{k}" value="{_e(v)}">' for k, v in values)
+            out += (
+                f'<form class="act" method="post" action="{DECIDE}">{hidden}'
+                f'<input type="text" name="note" maxlength="{MAX_NOTE}" '
+                'placeholder="reason / note (optional)" aria-label="reason or note">'
+                '<div class="btns"><button type="submit" class="btn deny" name="decision" '
+                'value="deny">Deny</button></div></form>'
             )
-        else:
-            content = f'<pre class="body">{_e(params)}</pre>'
+        return out + "</div></div>"
+
+    def _card(
+        self,
+        r: Mapping[str, Any],
+        user: str,
+        now: float,
+        can_decide: bool,
+        f: Mapping[str, Any],
+        age: int | None,
+        expand: bool,
+        decided: Mapping[str, Mapping[str, Any]] | None,
+    ) -> str:
+        rid, digest = str(r.get("request_id", "")), str(r.get("digest", ""))
+        primary, review = f.get("body"), f.get("review") or ""
+        content, unshown = request_content(r, f)
         facts = "".join(
             f"<dt>{_e(k)}</dt><dd>{v}</dd>"
             for k, v in (
-                ("action", f"<code>{_e(r.get('action'))}</code>"),
-                ("actor", f"<code>{_e(r.get('actor'))}</code>"),
-                ("target", _e(r.get("target") or "")),
-                ("file", f"<code>{_e(f['file'])}</code>" if f.get("file") else ""),
+                ("action", f"<code>{one_line(str(r.get('action') or ''))}</code>"),
+                ("actor", f"<code>{one_line(str(r.get('actor') or ''))}</code>"),
+                (
+                    "target",
+                    f"<code>{one_line(str(r.get('target') or ''))}</code>"
+                    if r.get("target")
+                    else "",
+                ),
+                ("file", f"<code>{marked(f['file'])}</code>" if f.get("file") else ""),
                 ("created", _e(r.get("created"))),
                 ("age", _e(_age(str(r.get("created", "")), now))),
                 ("digest", f"<code>{_e(digest)}</code>"),
@@ -1693,36 +2157,52 @@ class ApprovalsSite:
         )
         valid = approval_valid(r)
         risk = f["risk"]
-        sev = f'<span class="bd sev-{risk}">{risk}</span>' if risk else ""
+        tone = "none" if risk == "low" else risk  # nobody's green but the filer's own
+        sev = (
+            f'<span class="bd sev-{tone}" title="rated by whoever filed it; the lab has not '
+            f"checked it\">{risk}, the filer's own word</span>"
+            if risk
+            else ""
+        )
         agecls = (
             "" if age is None else " age-3" if age >= 259200 else " age-1" if age >= 86400 else ""
         )
         meta = (
             (
-                f'<span class="bd agent" title="originating agent">{_e(f["agent"])}</span>'
+                f'<span class="bd agent" title="originating agent">{one_line(f["agent"])}</span>'
                 if f["agent"]
                 else ""
             )
-            + f'<span class="bd {_kind_class(f["kind"])}" title="request type">{_e(f["kind"])}</span>'
-            + verdict_badge(f.get("verdict", ""))
+            + f'<span class="bd {_kind_class(f["kind"])}" title="request type">{one_line(f["kind"])}</span>'
+            + verdict_badge(
+                f.get("verdict", ""),
+                grounding_of(review, primary[1] if primary else None),
+                f["bridge"],
+            )
             + grounding_note(review, primary[1] if primary else None)
             + sev
             + f'<span class="{agecls.strip()}" title="{_e(r.get("created") or "")}">'
             f"{_e(_age(str(r.get('created', '')), now)) or '?'} old</span>"
-            + (f"<span>{_e(f['date'])}</span>" if f["date"] else "")
+            + (f"<span>{marked(f['date'])}</span>" if f["date"] else "")
             + f'<code class="rid" title="request id">{_e(rid)}</code>'
             + ('<span class="bd armed">approved, not yet run</span>' if valid else "")
         )
-        summ = f'<div class="sm">{_e(f["summary"])}</div>' if f["summary"] else ""
+        summ = f'<div class="sm">{marked(f["summary"])}</div>' if f["summary"] else ""
         opened = " open" if expand else ""
         needs = can_decide and not valid
         out = [
             f'<div class="pane" id="{_e(rid)}" data-needs="{1 if not valid else 0}">'
-            f'<div class="ap r-{risk or "none"}">'
-            f'<details{opened}><summary><span class="t">{_e(f["title"])}</span>{summ}'
+            f'<div class="ap r-{tone or "none"}">'
+            f'<details{opened}><summary><span class="t">{one_line(f["title"])}</span>{summ}'
             f'<div class="meta">{meta}</div></summary>'
             f"{content}<dl>{facts}</dl></details>",
         ]
+        if unshown:
+            said = lock_words(f, unshown)
+            out.append(
+                f'<p class="xmiss">{_e(said[0].upper() + said[1:])}. It cannot be '
+                "approved here; denying it stays possible.</p>"
+            )
         if approval_lapsed(r):
             out.append(self._state_line("lapsed", (decided or {}).get(rid), now))
         if needs:
@@ -1737,10 +2217,15 @@ class ApprovalsSite:
                 'placeholder="reason / note (optional)" aria-label="reason or note">'
                 '<div class="btns">'
                 '<button type="submit" class="btn deny" name="decision" value="deny">Deny</button>'
-                '<button type="submit" class="btn approve" name="decision" value="approve">'
-                "Approve</button></div></form>"
+                + (
+                    ""
+                    if unshown
+                    else '<button type="submit" class="btn approve" name="decision" '
+                    'value="approve">Approve</button>'
+                )
+                + "</div></form>"
             )
-            out.append(self._edit_form(rid, hidden, primary))
+            out.append("" if unshown else self._edit_form(rid, hidden, primary))
         elif valid:
             out.append(self._state_line("approved", (decided or {}).get(rid), now))
         elif not can_decide:
@@ -1832,7 +2317,7 @@ class ApprovalsSite:
             tail=f"<script>{_JS}</script>",
             app=private,  # an approver outside the viewer groups cannot fetch what the tags link
         )
-        return code, HTML, html.encode("utf-8"), dict(_PAGE_HEADERS)
+        return code, HTML, html.encode("utf-8", "backslashreplace"), dict(_PAGE_HEADERS)
 
     # ---------------------------------------------------------------- the decision
     def refuse(self, client: str | None, headers: Any, code: int, reason: str) -> Response:
@@ -1929,7 +2414,7 @@ class ApprovalsSite:
         now = self.clock()
         sent = False  # whether the broker has been asked to act
         try:
-            pending = {r.get("request_id"): r for r in self.client.pending()}
+            pending = {r.get("request_id"): r for r in as_rows(self.client.pending())}
             row = pending.get(rid)
             if row is None or (approval_valid(row) and bop == "approve"):
                 # "already" only while the decision still stands: a denial removes the request,
@@ -1978,6 +2463,8 @@ class ApprovalsSite:
                 return refuse(409, op, "not awaiting approval")
             if row.get("digest") != digest:
                 return refuse(409, op, "digest mismatch: the request is not what was shown")
+            if bop == "approve" and (why := cannot_approve(row)):
+                return refuse(409, op, f"{why}; nothing was filed")
             if op == "modify":
                 primary = _facts(row)["body"]
                 if primary is None or primary[0] != param:

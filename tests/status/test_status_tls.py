@@ -110,7 +110,7 @@ def serve():
     def start(document=lambda: DOC, **kw):
         kw.setdefault("allowed_hosts", [HUB_HOST])
         srv = make_server(document, host=LOOPBACK, port=0, **kw)
-        threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+        threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True).start()
         servers.append(srv)
         return srv.server_address[1]
 
@@ -458,7 +458,7 @@ def test_refused_handshakes_are_counted_and_said(pki, capsys):
         done.set()
 
     srv._refusal = refusal
-    threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+    threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True).start()
     try:
         with pytest.raises(REFUSED):
             _get(srv.server_address[1], pki, None)
@@ -504,7 +504,7 @@ def test_the_ingest_serves_tls_and_refuses_a_peer_without_a_client_certificate(p
         ActivityStore(tmp_path / "activity.db"), _ingest_settings(), tls=_settings(pki),
         allowed_hosts=[HUB_HOST],
     )  # fmt: skip
-    threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+    threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True).start()
     port = srv.server_address[1]
     try:
         with pytest.raises(REFUSED):

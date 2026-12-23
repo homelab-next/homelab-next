@@ -128,7 +128,7 @@ def served(tmp_path):
             host=LOOPBACK,
             allowed_hosts=["status.lab.example"],
         )
-        threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+        threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True).start()
         servers.append(srv)
         host, port = srv.server_address[:2]
         return f"http://{host}:{port}"

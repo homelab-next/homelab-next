@@ -233,7 +233,7 @@ def test_the_access_log_page_shows_an_unknown_outcome(served, broker, tmp_path):
     _post(base, _form(site))
     agents = AgentSite(ActivityStore(tmp_path / "a.db"), front_door=front_door(tmp_path))
     srv = make_server(lambda: _doc_without_approvals(), agents=agents)
-    threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+    threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True).start()
     try:
         url = "http://{}:{}".format(*srv.server_address[:2])
         page = request(url, "/private/access-log", headers=AUTHORIZED)[2].decode()
@@ -297,7 +297,7 @@ def _real_broker(tmp_path, clock, registry, action="service.restart"):
         )
         site = ApprovalsSite.from_settings(settings, front_door(tmp_path), clock=clock)
         srv = make_server(lambda: _doc(registry), approvals=site)
-        threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+        threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True).start()
         base = "http://{}:{}".format(*srv.server_address[:2])
         digest = svc.pending()[0]["digest"]
 

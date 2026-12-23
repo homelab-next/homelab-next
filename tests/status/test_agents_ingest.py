@@ -31,7 +31,7 @@ def ingest(tmp_path, clock):
     store = ActivityStore(tmp_path / "activity.db", clock=clock)
     published = []
     srv = make_ingest_server(store, SETTINGS, clock=clock, publish=published.extend)
-    th = threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True)
+    th = threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True)
     th.start()
     host, port = srv.server_address[:2]
     yield f"http://{host}:{port}", store, published, clock
@@ -240,7 +240,7 @@ OWNED = IngestSettings(
 def owned(tmp_path, clock):
     store = ActivityStore(tmp_path / "activity.db", clock=clock)
     srv = make_ingest_server(store, OWNED, clock=clock)
-    threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+    threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True).start()
     host, port = srv.server_address[:2]
     yield f"http://{host}:{port}", store
     srv.shutdown()
@@ -363,7 +363,7 @@ def test_hnx_status_ingest_publish_to_puts_stored_summaries_on_the_bus(tmp_path,
             publish_to=fwd.url, publish_state=None, publish_source="svc:status-hub"
         )
         srv = make_ingest_server(store, SETTINGS, clock=clock, publish=_publisher(args, cfg))
-        threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+        threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True).start()
         host, port = srv.server_address[:2]
         base = f"http://{host}:{port}"
         try:
@@ -384,7 +384,7 @@ def test_hnx_status_ingest_publish_to_puts_stored_summaries_on_the_bus(tmp_path,
 
 
 def _serving(srv):
-    th = threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True)
+    th = threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True)
     th.start()
     return srv.server_address[:2]
 

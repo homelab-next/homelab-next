@@ -297,6 +297,8 @@
         "proposal_text",
         "others",
         "params_text",
+        "also",
+        "not_shown",
         "modified_param",
         "token"
       ],
@@ -452,6 +454,43 @@
           ],
           "minLength": 1,
           "description": "Without a proposal text: every parameter, as JSON text."
+        },
+        "also": {
+          "type": "array",
+          "description": "With a proposal text: every parameter the page does not show otherwise, as the page lists them under \"Also part of this request\". The value is exact, hidden characters not marked.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "value",
+              "is_json",
+              "header_lines"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              },
+              "is_json": {
+                "type": "boolean",
+                "description": "true: value is the JSON of something that is not a text; false: the text itself."
+              },
+              "header_lines": {
+                "type": "boolean",
+                "description": "true: value is lines of the bridge's header in that parameter that the card says nowhere else."
+              }
+            }
+          }
+        },
+        "not_shown": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The names of parameters the page could not show. While there is one, approving is refused (deny stays possible); can_decide still says only what this person may do."
         },
         "modified_param": {
           "type": [

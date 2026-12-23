@@ -1404,7 +1404,7 @@ created, digest, age) and the last 20 approvals and denials, with an approve/den
 request. `?request=ID` shows one request (the broker's notification links there). The page is laid out as the
 old approvals board: an amber "Needs your approval" panel with a count, a risk-coloured edge and
 badge per request (from the request's own `risk`/`severity`), a kind badge (the note `type`, else
-the action), summary, age, agent, and expandable details with the safely rendered Markdown. The
+the action), summary, age, agent, and expandable details with the text as written, lightly styled (see *The text is shown as written*). The
 query string drives `risk=`, `kind=`, `agent=`, `state=pending|approved`, `sort=queue|oldest|newest|risk`,
 `open=all` and `refresh=15|30|60` (opt-in meta refresh). **Nothing needs the Back button.** A card
 opens and closes with its native `<details>`; Approve, Deny and *Approve with changes* are plain forms
@@ -1429,7 +1429,7 @@ only, never green):
 
 | verdict | colour | meaning |
 |---|---|---|
-| `VALIDATED` | green, filled | the claims check out |
+| `VALIDATED` | green, filled | the claims check out, and every indicator it cites was found (below); else yellow, with why in the badge |
 | `VALIDATED-WITH-CAVEATS` | lime | holds, with caveats to read |
 | `NOT-URGENT` | sky | valid, can wait |
 | `STALE` | yellow | the facts it rests on have aged |
@@ -1443,7 +1443,10 @@ are in the proposal text it was given (`hnx grounding check`, plain code, no mod
 `grounding 3 of 3` (green), or `grounding 2 of 3, not in the proposal: cve` (orange; hover for the
 values). A response that cites nothing checkable, or a response with no proposal text to check against, or a failed
 check, shows dashed grey (`cites nothing checkable`, `grounding not measured`), never a score or a
-pass. Observe only: it does not change the verdict, the buttons or the decision, and a person can
+pass. A validated verdict is **green only when the grounding check found everything**; else its badge
+and pane are yellow and say `validated, not all grounded`, `nothing to check`, `grounding not
+measured` or `grounding not recorded` (no response). The app reads `grounding.outcome` (`grounded`
+for green). Observe only: the grounding check does not change the verdict, the buttons or the decision, and a person can
 overrule it. The proposal text is the body only: a hash or file name the validator quotes from the
 bridge's header block shows as not in the proposal. A technique id outside the pinned ATT&CK
 table shows as `unknown technique id`, even when the proposal has it. Above 20,000 characters of
@@ -1574,6 +1577,49 @@ already puts every path and method of the hostname behind `import hnx_forward_au
 front-door `header_up`; it has no path matcher, so `/approvals` and `POST /approvals/decide` are
 covered with no change (a test pins this).
 
+**The text is shown as written.** The proposal, the validator's response and every other text on the
+card, and the `_html` fields of `request.json`, come from `mdsafe.literal`: every character stands
+where it was written, and Markdown only styles it (the marks stay, in a quiet colour). The hub
+compares the text of the HTML it built with the source; where they differ, or past 200,000
+characters, it shows the source unstyled and whole. So nothing is cut or lost.
+
+**Which text is the proposal.** The first of the params `content`, `body`, `text`, `proposal` and
+`note` that holds a text, in that order, never by its length or its lines; the line *the proposal is
+the parameter `content`* stands directly above it. **Who speaks.** A vault bridge header, and the
+validator's response under its marker, count only for a request whose `action` is `vault.gate` and
+whose `actor` is `profile:vault`, as the broker recorded them. From anyone else they are part of the
+text, the agent shown is the actor, and the badge says `no validator answer`.
+
+**Every parameter is on the card.** A card with a proposal text lists under *Also part of this
+request* each parameter it does not show otherwise: one line with the name and the exact value
+(lists, objects, numbers, booleans and null as JSON; a text in quotes when it is empty, has blanks
+at an end or could be read as a number or a word of JSON). A name is always written `parameter
+<name>`, quoted as a JSON text when it holds a line break, a colon, quotes, or blanks at an end or
+in a row, so it cannot pose as the page's own words. Of a bridge header, only the bridge's own
+sentences, whole and exact, and a `sha256` or `bytes` that fits the text are left out; every other
+line that says something the card does not is listed. A value of more than 200 characters shows its
+start and a *show all* (no script) with the whole. Hidden, control and direction characters, blanks
+other than the plain space, variation selectors and private-use characters are drawn as a mark with
+their code, in names, values, target, actor, title and the filter chips; a tab in a text of one
+line too. Text is laid out left to right in the order it is written. A request without a proposal
+text shows all params as JSON (JSON writes C0 controls as `\u....`; the others are drawn as marks).
+The hub hides no value. Where the broker put its keyed stand-in for a secret argument
+([broker](broker.md)), the card says `hidden by the lab: parameter <name>`.
+
+The page then checks its own output: if a name or a value of the params is not on the card, the
+card says which (*Part of this request is not shown here*), offers no Approve and no edit, and
+`POST /approvals/decide` refuses an approval with `409` and that reason, filing nothing. Past 500
+parameters the card says *too many parameters to show* and does the same. Denying stays possible.
+
+**What the card also says.** A bridge header that cannot be read (a key said twice, or no rule
+that ends it) gives no verdict and no answer; the whole stands as text and the card offers *Deny*
+only, and an approval, with changes or without, answers `409`.
+JSON nested deeper than 32, or longer than 500,000 characters laid out, is shown compact and whole.
+A risk badge says it is the filer's own word, and `low` is grey, not green. A text the bridge cut
+says `cut: N of M bytes`. Right-to-left letters are announced: text is shown in stored order. A
+combining mark with no letter before it is marked. A request that cannot be drawn gets its own card
+with the type of the error and *Deny* only; the other cards stay.
+
 ### The hub's data for the phone app
 
 Five `GET` routes give the signed-in pages as JSON (`homelabnext.status.app`), each with a schema
@@ -1600,6 +1646,10 @@ state, word and count comes from the function the page draws from.
 - **When.** `last_read` is when the hub last read the source, never when the phone asked, and there
   is no age. A few of the pages' sentences do count time ("since 13:53Z (20m ago)"): they count from
   the answer's `Date` header.
+- **Parameters.** `request.json` carries the card's list as `also` (`name`, `value` as exact text,
+  `is_json`, `header_lines`; empty without a proposal text, where `params_text` holds everything) and `not_shown`,
+  the names the page could not show. While `not_shown` is not empty an approval is refused and
+  `modified_param` is `null`; `can_decide` is still about this person's right, and denying works.
 - **Text.** Every string is plain text, for the app to insert as text. Only a field whose name ends
   in `_html` holds HTML, made by the hub's own renderer (`homelabnext.status.mdsafe`).
 - **Access log.** Polling is one line an hour per person and route; opening one request is a line

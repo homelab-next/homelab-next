@@ -90,10 +90,13 @@ def test_an_empty_response_gives_no_badge():
 def test_the_page_shows_the_score_beside_the_verdict_and_leaves_the_verdict_alone(served, board):  # noqa: F811
     ok = _card(_vget(served, board, [_vrow(1, _content("Seen on CVE-2026-0001."))]), 1)
     bad = _card(_vget(served, board, [_vrow(1, _content("Seen on CVE-2026-9999."))]), 1)
-    for c, cls in ((ok, "gr-ok"), (bad, "gr-bad")):
+    for c, cls, said in (
+        (ok, "gr-ok", "validated"),
+        (bad, "gr-bad", "validated, not all grounded"),
+    ):
         head = _meta(c)
-        assert cls in head and 'title="proposal-validator verdict">validated</span>' in head
-        assert head.index("validated</span>") < head.index(cls)
+        assert cls in head and f'title="proposal-validator verdict">{said}</span>' in head
+        assert head.index(f"{said}</span>") < head.index(cls)
         assert "Approve" in c and "Deny" in c  # observe only: the decision is still a person's
     assert "cve-2026-9999" in bad.lower()
 
@@ -106,7 +109,9 @@ def test_a_card_without_a_validator_response_has_no_grounding_badge(served, boar
         "approve = x\n" + "-" * 60 + "\n\n" + body
     )
     c = _card(_vget(served, board, [_vrow(1, plain)]), 1)
-    assert "grounding" not in c.split("<script>")[0]
+    head = _meta(c)
+    assert "gr-" not in head and "validated, grounding not recorded</span>" in head
+    assert "vd-ok" not in head
 
 
 def test_hostile_indicator_values_and_kinds_are_escaped(monkeypatch):
@@ -299,3 +304,21 @@ def test_what_the_validator_wrote_in_the_front_matter_is_still_a_claim(lines):
 def test_an_unclosed_block_of_indented_lines_returns_at_once():
     text = "---\nnew_items:\n" + "  - x\n" * 400 + "# CVE-2026-9999"
     assert "cve-2026-9999" in grounding_note(text, PROPOSAL).lower()
+
+
+@pytest.mark.parametrize(
+    "review, cls, said",
+    [
+        ("Seen on CVE-2026-0001.", "vd-ok", "validated"),
+        ("Seen on CVE-2026-9999.", "vd-stale", "validated, not all grounded"),
+        ("Looks fine to me.", "vd-stale", "validated, nothing to check"),
+        (None, "vd-stale", "validated, grounding not measured"),
+    ],
+)
+def test_a_validated_verdict_is_green_only_with_everything_found(review, cls, said):
+    outcome = approvals.grounding_of(review or "x" * 30_000, PROPOSAL)
+    assert approvals.verdict_badge("VALIDATED", outcome) == (
+        f'<span class="bd {cls}" title="proposal-validator verdict">{said}</span>'
+    )
+    assert "vd-ok" not in approvals.verdict_badge("VALIDATED")
+    assert "vd-bad" in approvals.verdict_badge("CONTRADICTED", outcome)

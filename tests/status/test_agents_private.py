@@ -61,7 +61,7 @@ def served(tmp_path, clock, store, registry):
     def start(fd):
         site = AgentSite(store, front_door=fd, clock=clock)
         srv = make_server(lambda: _doc(registry, site), agents=site)
-        threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+        threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True).start()
         servers.append(srv)
         host, port = srv.server_address[:2]
         return f"http://{host}:{port}", site

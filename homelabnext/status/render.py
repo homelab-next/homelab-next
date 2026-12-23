@@ -165,6 +165,13 @@ font-size:.85rem}.flt>span{color:var(--mute);min-width:3.6rem}.flt .chips{margin
 .btn.deny{color:var(--ap-crit);background:rgba(248,113,113,.1);border-color:rgba(248,113,113,.4)}
 .ap .body{margin-top:.6rem;padding:.4rem .75rem;background:var(--bg);border-radius:.3rem;
 max-height:34rem;overflow:auto}.tblwrap{overflow-x:auto}
+.md.lit{font-family:inherit;margin:.4rem 0;padding:0;border:0;background:none}
+.lit code{font-family:ui-monospace,monospace}.lit .mk{color:var(--mute)}.lit .lh{font-size:1.05rem}
+.ap .lit,.ap pre,.ap .nm,.ap .xp code,.ap dd code{direction:ltr;unicode-bidi:isolate-override}
+.ap .nm,.ap dd code{white-space:pre-wrap}.ap .t,.ap .sm,.ap .bd{unicode-bidi:isolate}
+.ap .xp{margin:.25rem 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.ap .xmiss{color:var(--ap-crit);font-weight:600;overflow-wrap:anywhere}
+.ap .hid{border:1px solid var(--ap-crit);color:var(--ap-crit);border-radius:.2rem;font-size:.75em;padding:0 .15rem}
 .dec-approve{color:var(--ap-low)}.dec-deny{color:var(--ap-crit)}
 .state{margin-top:.55rem;padding:.5rem .75rem;border-radius:.3rem;background:var(--bg);
 border-left:3px solid var(--mute)}.st-approved{border-left-color:var(--ap-low)}
