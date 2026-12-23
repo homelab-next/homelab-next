@@ -13,6 +13,7 @@
 #     "0": landed (or nothing new), or the table is fresh, or the schema is as expected
 #     "1": failed (the lake refused, a total parse failure, a stale or empty table; the reason on stderr)
 #     "2": refused before any write (the table is missing or its schema differs from the contract) or a usage error
+#     "143": stopped by SIGTERM
 """Land the honeypot's spooled events into ``<catalog>.<schema>.<table>`` (the events table).
 
 The receiver appends newline-delimited JSON to the spool; ``land`` reads it from a saved byte
@@ -36,6 +37,7 @@ import os
 import re
 import signal
 import sys
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -521,7 +523,10 @@ def land(
             total += n
         save_offset(state_file, end)
         with contextlib.suppress(OSError):
-            id_file.write_text(spool_identity(spool, end))
+            # beside, then renamed: an empty one would land the whole spool a second time
+            beside = id_file.with_suffix(".tmp")
+            beside.write_text(spool_identity(spool, end))
+            os.replace(beside, id_file)
         result["landed"], result["skipped"] = total, skipped_total
     print(f"landed {total} honeypot event(s) -> {table}")
     if skipped_total:
@@ -568,6 +573,23 @@ def ensure_table(lake, table: str) -> None:
     lake.run(f"CREATE TABLE IF NOT EXISTS {table} ({cols}) WITH ({CREATE_WITH})")
 
 
+def end_at_once_on_sigterm(name: str) -> None:
+    """A stop ends the job with 143, whatever it waits for, also as the first process of its own
+    view (PrivatePIDs=). A handler would not do: Python runs it between two steps of the main thread,
+    so a signal that comes just before that thread starts to wait for an answer is seen only after
+    the wait. Neither the offset, its record nor the report's page is ever half-written."""
+    sys.stdout.reconfigure(line_buffering=True)  # what was printed is out before the end
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})  # for the thread below alone
+
+    def wait():
+        signal.sigwait({signal.SIGTERM})
+        with contextlib.suppress(OSError):
+            os.write(2, f"{name}: stopped (SIGTERM)\n".encode())
+        os._exit(143)
+
+    threading.Thread(target=wait, daemon=True).start()
+
+
 def main(argv) -> int:
     if len(argv) < 2 or argv[1] not in ("land", "freshness", "ensure-table", "schema-check"):
         print(
@@ -575,8 +597,6 @@ def main(argv) -> int:
             file=sys.stderr,
         )
         return 2
-    # first process of the unit's own view (PrivatePIDs=): without a handler a stop is ignored
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     table = _table()
     try:
         lake = lake_from_env()
@@ -613,4 +633,5 @@ def main(argv) -> int:
 
 
 if __name__ == "__main__":
+    end_at_once_on_sigterm("honeypot-lake")
     sys.exit(main(sys.argv))

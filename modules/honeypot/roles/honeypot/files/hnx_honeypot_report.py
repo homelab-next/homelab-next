@@ -12,6 +12,7 @@
 #   exit:
 #     "0": the report was written (the brief may say the model tier did not answer; the data below it is complete)
 #     "1": the lake could not be queried or the report could not be written
+#     "143": stopped by SIGTERM
 """Daily honeypot intel report. Queries the honeypot events table for the last 24h, enriches every
 attacker IP (geo/ASN, a scanner-vs-malicious classification, Tor exit), has the model tier analyse
 the payloads, optionally cross-references a threat-intelligence table, and renders a styled HTML
@@ -25,7 +26,6 @@ import ipaddress
 import json
 import os
 import re
-import signal
 import socket
 import sys
 import urllib.parse
@@ -1562,8 +1562,9 @@ def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     day = datetime.now(UTC).strftime("%Y-%m-%d")
     for dest in (OUT, os.path.join(OUT_DIR, f"honeypot-report-{day}.html")):
-        # write beside, then rename: a reader never sees a half-written page
-        tmp = dest + ".tmp"
+        # write beside, then rename: a reader never sees a half-written page. One name for both, so
+        # what a stop leaves is written over by the next run
+        tmp = OUT + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.write(page)
         os.replace(tmp, dest)
@@ -1580,9 +1581,8 @@ def main():
 
 
 if __name__ == "__main__":
-    # first process of the unit's own view (PrivatePIDs=): without a handler a stop is ignored
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
+        _load_lake_client().end_at_once_on_sigterm("honeypot-report")
         main()
     except Exception as exc:  # the lake could not be queried, or the page not written
         print(f"honeypot-report: FAILED: {type(exc).__name__}: {str(exc)[:300]}", file=sys.stderr)
