@@ -946,3 +946,58 @@ def test_a_rewritten_accounts_file_takes_a_new_indexer_container(tmp_path, rewri
                        capture_output=True, text=True, cwd=tmp_path)  # fmt: skip
     assert r.returncode == 0, r.stdout + r.stderr
     assert ("got=indexer;" if rewritten else "got=;") in r.stdout
+
+
+def _integrations(url: str, ids: list) -> list[ET.Element]:
+    import jinja2
+
+    text = role_text("templates", "ossec.conf.j2")
+    block = text[text.index("{% if " + P + "alert_forward_url") : text.rindex("</ossec_config>")]
+    out = jinja2.Environment(autoescape=True, trim_blocks=True, keep_trailing_newline=True).from_string(block).render(
+        **{P + "alert_forward_url": url, P + "alert_forward_level": 12, P + "alert_forward_rule_ids": ids}
+    )  # fmt: skip
+    return ET.fromstring(f"<c>{out}</c>").findall("integration")
+
+
+def test_rules_forwarded_by_number_get_a_block_of_their_own_with_no_level():
+    url = "https://intake.example.test/v1/alerts"
+    assert defaults()[P + "alert_forward_rule_ids"] == []
+    assert len(_integrations(url, [])) == 1
+    by_level, by_number = _integrations(url, ["100901", "100902"])
+    assert by_level.findtext("level") == "12" and by_level.find("rule_id") is None
+    assert by_number.findtext("rule_id") == "100901,100902" and by_number.find("level") is None
+    assert by_number.findtext("name") == by_level.findtext("name")
+    assert by_number.findtext("hook_url") == url
+    assert _integrations("", []) == []
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_only_exact_rule_numbers_are_forwarded_by_number(tmp_path):
+    checks = yaml.safe_load(role_text("tasks", "validate.yml"))
+    that = [
+        c
+        for t in checks
+        for c in t.get("ansible.builtin.assert", {}).get("that", [])
+        if P + "alert_forward_rule_ids" in c
+    ]
+    assert len(that) == 5
+    cases = [
+        ([], True),
+        (["100901"], True),
+        ([100901, 100902], True),
+        (["100901-100909"], False),
+        (["1009*"], False),
+        (["100901,100902"], False),
+        (["100901", 100901], False),
+        ("100901", False),
+    ]
+    for i, (ids, ok) in enumerate(cases):
+        play = [{
+            "hosts": "localhost", "connection": "local", "gather_facts": False,
+            "vars": {P + "alert_forward_rule_ids": ids, P + "alert_forward_url": "https://x.example.test/"},
+            "tasks": [{"ansible.builtin.assert": {"that": that}}],
+        }]  # fmt: skip
+        (tmp_path / f"p{i}.yml").write_text(_dump(play))
+        r = subprocess.run(["ansible-playbook", "-i", "localhost,", str(tmp_path / f"p{i}.yml")],
+                           capture_output=True, text=True, cwd=tmp_path, timeout=120)  # fmt: skip
+        assert (r.returncode == 0) is ok, f"{ids!r}: {r.stdout[-600:]}"

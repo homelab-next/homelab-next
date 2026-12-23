@@ -520,3 +520,11 @@ def test_two_devices_under_one_rule_are_two_dedup_keys_and_one_device_twice_is_o
 
     assert key("1.1", "AP hall") != key("1.2", "AP gym")
     assert key("1.3", "AP hall") == key("1.4", "AP hall")
+
+
+def test_the_same_alert_sent_twice_has_the_same_body():
+    """A rule both at the forward level and on the by-number list is sent by two integration
+    blocks; the intake takes the second as a duplicate only if not one byte differs."""
+    first, second = alert.build(ALERT, CFG), alert.build(ALERT, CFG)
+    assert first == second
+    assert first["time"] == first["data"]["observed_at"]

@@ -107,6 +107,10 @@ wazuh_detection_ids: {}
 # no integration. Alerts at or above the level are posted as homelabnext.alert.created.
 wazuh_alert_forward_url: ""
 wazuh_alert_forward_level: 12
+# rule numbers posted although they are below the level (README, "Recorded without a page"): exact numbers only.
+# For a finding somebody should read in the case store and nobody should be woken for. A rule somebody wants to
+# hear about goes to the level or above instead, not onto this list; whoever adds one says who reads the record.
+wazuh_alert_forward_rule_ids: []
 # the CA bundle the integration verifies the intake's certificate against, as a path INSIDE the manager
 # container (it reaches the entry script as HNX_ALERT_CA_FILE).  Empty: the image's OS bundle,
 # /etc/pki/tls/cert.pem (public authorities); a site with a private CA names its bundle here

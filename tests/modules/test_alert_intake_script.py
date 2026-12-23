@@ -795,3 +795,11 @@ def test_build_reads_the_event_settings(tmp_path, monkeypatch, url):
     intake, server = ai.build()
     server.server_close()
     assert (intake.poster is None) is (url == "")
+
+
+def test_a_medium_alert_opens_a_record_and_sends_no_message(parts):
+    """What the SIEM's by-number forwarding relies on (a rule of level 8 to 11 is medium)."""
+    intake, store, pages, _ = parts
+    out = intake.handle(event(severity="medium"))
+    assert out["paged"] is False and pages.sent == []
+    assert [(a.status, a.severity) for a in store.list_alerts()] == [("new", "medium")]
