@@ -232,8 +232,15 @@ nodes:
       severities: [warning, error, unknown]  # the default; unknown is forwarded system mail
       priority: 4                            # ntfy priority 1-5, default 4
       default_mail: false                    # the default: turn off the built-in mail matcher
+      info_priority: 2                       # optional: `info` too, at this priority (2: no sound)
       credential: secret:token               # optional: publish with a bearer token (below)
 ```
+
+`info_priority` adds a second webhook target `hnx-notify-<node>-quiet` and matcher
+`hnx-notify-<node>-quiet-route` for the node's `info` notifications (a backup that succeeded):
+the same topic at that priority. It needs `default_mail: false` and no `info` in `severities`,
+else the same notification arrives twice. A failed backup (`error`) keeps `priority`. Deleting the
+key later leaves the two entries on the node: run the old script with `--remove`, then apply.
 
 `hnx guests render --target node-notify` writes `notify/<node>/hnx-notify.sh`. Run on the node as
 root, it creates or updates a webhook target `hnx-notify-<node>` that POSTs each notification to

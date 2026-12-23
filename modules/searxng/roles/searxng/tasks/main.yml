@@ -69,3 +69,12 @@
   delay: 5
   changed_when: false
   when: searxng_start | bool
+
+- name: Install the search canary
+  ansible.builtin.include_tasks: canary.yml
+  when: searxng_canary_textfile_dir | length > 0
+
+# switched off again: take the timer away (its last metrics file stays for the operator)
+- name: Remove the search canary when it is off
+  ansible.builtin.include_tasks: canary_off.yml
+  when: searxng_canary_textfile_dir | length == 0

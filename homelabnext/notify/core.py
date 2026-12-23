@@ -44,6 +44,8 @@ from homelabnext import tlp
 log = logging.getLogger("homelabnext.notify")
 LEVELS = ("info", "warn", "crit")
 _LEVEL_PRIORITY = {"info": 3, "warn": 4, "crit": 5}
+#: a recovery (level ``info``, tag ``recovered``) with no priority of its own: shown, without a sound
+_RECOVERY_PRIORITY = 2
 OK = "ok"
 
 
@@ -61,7 +63,7 @@ class Message:
     title: str
     body: str
     level: str = "info"  # info | warn | crit
-    priority: int | None = None  # 1..5, default derived from level
+    priority: int | None = None  # 1..5, default derived from level (a recovery: 2)
     tags: tuple[str, ...] = ()
     topic: str | None = None  # None -> the sender's default topic
     email: str | None = None  # optional extra email target
@@ -86,7 +88,11 @@ class Message:
 
     @property
     def effective_priority(self) -> int:
-        return self.priority if self.priority is not None else _LEVEL_PRIORITY[self.level]
+        if self.priority is not None:
+            return self.priority
+        if self.level == "info" and "recovered" in self.tags:
+            return _RECOVERY_PRIORITY
+        return _LEVEL_PRIORITY[self.level]
 
 
 class Sender(Protocol):

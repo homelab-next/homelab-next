@@ -17,7 +17,7 @@ loopback stand-ins for the metrics service and the notify service.
   time only, ignoring the agent-job and event-bridge alerts; a failed post stays owed without
   touching the other posts.
 * Alert routes match by alertname OR every label regex, keep their own state-diffed set, post a
-  stable title at their own priority ("cleared" at 3), and call their webhook, paced, with a
+  stable title at their own priority (nothing new: 2), and call their webhook, paced, with a
   fixed body that never carries alert text; a failed post or call stays owed.
 * Muted alerts (planned work): a mute names one host or instance and ends within an hour; a muted
   alert is recorded and announced quietly, posted by nothing else, and posted as new if it still
@@ -202,6 +202,33 @@ def test_a_critical_alert_is_posted_at_priority_four(tmp_path, env, servers):
     assert notify.posts[0][2]["Priority"] == "4"
 
 
+def test_only_resolved_is_quiet_while_others_still_fire_and_a_new_critical_one_is_not(
+    tmp_path, env, servers
+):
+    both = [alert("TargetDown", severity="warning"), alert("DiskAlmostFull")]
+    metrics, notify = servers(alerts=both), servers()
+    script = env(metrics, notify)
+    assert run(script).returncode == 0
+    metrics.alerts = both[:1]
+    assert run(script).returncode == 0
+    assert "Still firing" in notify.posts[1][3] and notify.posts[1][2]["Priority"] == "2"
+    metrics.alerts = [alert("TargetDown", instance="b", severity="critical")]
+    assert run(script).returncode == 0
+    assert "RESOLVED" in notify.posts[2][3] and notify.posts[2][2]["Priority"] == "4"
+
+
+def test_a_resolved_post_keeps_its_sound_when_a_known_warning_turned_critical(
+    tmp_path, env, servers
+):
+    both = [alert("TargetDown"), alert("DiskAlmostFull")]
+    metrics, notify = servers(alerts=both), servers()
+    script = env(metrics, notify)
+    assert run(script).returncode == 0
+    metrics.alerts = [alert("TargetDown", severity="critical")]
+    assert run(script).returncode == 0
+    assert "RESOLVED" in notify.posts[1][3] and notify.posts[1][2]["Priority"] == "3"
+
+
 def test_a_pending_alert_is_not_posted(tmp_path, env, servers):
     metrics, notify = servers(alerts=[alert("TargetDown", state="pending")]), servers()
     assert run(env(metrics, notify)).returncode == 0
@@ -218,9 +245,11 @@ def test_a_change_names_new_and_resolved_alerts_and_an_empty_set_says_cleared_on
     assert run(script).returncode == 0
     body = notify.posts[1][3]
     assert "FIRING MemoryPressure on b" in body and "RESOLVED DiskAlmostFull on a" in body
+    assert notify.posts[1][2]["Priority"] == "3"  # new and resolved together: as loud as before
     metrics.alerts = []
     assert run(script).returncode == 0
     assert notify.posts[2][2]["Title"] == "alerts cleared on metrics"
+    assert notify.posts[2][2]["Priority"] == "2"
     assert run(script).returncode == 0 and len(notify.posts) == 3  # empty and empty: silent
 
 
@@ -279,6 +308,7 @@ def test_the_unreachable_metrics_service_is_alerted_once_and_its_recovery_once(
     metrics.alerts = []
     assert run(script).returncode == 0
     assert len(notify.posts) == 2 and "answers again" in notify.posts[1][3]
+    assert notify.posts[1][2]["Priority"] == "2"
     assert run(script).returncode == 0 and len(notify.posts) == 2
     assert state(tmp_path)["misses"] == 0
 
@@ -573,10 +603,11 @@ def test_a_route_posts_its_own_set_once_per_change_with_a_stable_title(tmp_path,
     assert h["Title"] == "gpu alerts firing on metrics"
     assert "RESOLVED ProbeDown on a" in body
     assert body.endswith("firing now: 1, new: 0, resolved: 1")
+    assert h["Priority"] == "2"  # only resolved, though another alert of the route still fires
     metrics.alerts = [labelled("TargetDown", instance="c")]  # the main set still fires
     assert run(script).returncode == 0
     h, body = on(notify, "gpu-critical")[2][2:]
-    assert h["Title"] == "gpu alerts cleared on metrics" and h["Priority"] == "3"
+    assert h["Title"] == "gpu alerts cleared on metrics" and h["Priority"] == "2"
     assert run(script).returncode == 0 and len(on(notify, "gpu-critical")) == 3  # cleared once
 
 

@@ -741,7 +741,9 @@ def tell(state, routes, asked, muted, now):
                 print(f"incident {incident['host']}: log not written: {type(exc).__name__}", file=sys.stderr)
                 logged = False
         if owed["post"] and incident["route"] in routes:
-            priority = SILENT if routes[incident["route"]][0]["mode"] == "quiet" else NORMAL
+            # a proven "back" is good news: shown (the phone updates its notification), no sound. "no longer reported"
+            # proves nothing, so it keeps its sound
+            priority = SILENT if owed["proven"] or routes[incident["route"]][0]["mode"] == "quiet" else NORMAL
             owed["post"] = not deliver("back" if owed["proven"] else "quiet", incident, entry(incident), owed["end"], priority)
             sent = sent and not owed["post"]
         if not owed["log"] and not owed["post"]:

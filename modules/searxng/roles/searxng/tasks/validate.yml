@@ -24,8 +24,22 @@
       - searxng_engines_disabled | reject('string') | list | length == 0
       - searxng_engines_disabled | reject('match', searxng_engine_pattern) | list | length == 0
       - searxng_engines_disabled | unique | list | length == searxng_engines_disabled | length
+      - searxng_engines_enabled is sequence and searxng_engines_enabled is not string
+      - searxng_engines_enabled | reject('string') | list | length == 0
+      - searxng_engines_enabled | reject('match', searxng_engine_pattern) | list | length == 0
+      - searxng_engines_enabled | unique | list | length == searxng_engines_enabled | length
+      - searxng_engines_enabled | intersect(searxng_engines_disabled) | length == 0
       - searxng_health_query is string and searxng_health_query is match(searxng_query_pattern)
       - searxng_health_require_results is boolean
+      - >-
+        searxng_canary_textfile_dir is string
+        and (searxng_canary_textfile_dir == '' or searxng_canary_textfile_dir is match(searxng_path_pattern))
+      - searxng_unit_dir is match(searxng_path_pattern)
+      - searxng_canary_queries is sequence and searxng_canary_queries is not string
+      - searxng_canary_queries | length >= 1 and searxng_canary_queries | length <= 5
+      - searxng_canary_queries | reject('match', searxng_query_pattern) | list | length == 0
+      - searxng_canary_min_results | int >= 1 and searxng_canary_min_results | int <= 20
+      - searxng_canary_pause_s | int >= 0 and searxng_canary_pause_s | int <= 120
       - searxng_health_timeout | int >= 1 and searxng_health_timeout | int <= 300
       - searxng_mem_limit is match('^[1-9][0-9]{0,5}[kmg]\Z')
     fail_msg: >-

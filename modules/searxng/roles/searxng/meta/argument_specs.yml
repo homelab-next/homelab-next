@@ -64,6 +64,10 @@ argument_specs:
         description: Engine names to disable, each rendered as an engines entry with disabled true. use_default_settings merges an entry into the default engine of that name by name, so every other engine
           keeps its default; a misspelled name adds a stray engine entry instead of disabling one.
         default: []
+      searxng_engines_enabled:
+        type: list
+        description: Engine names to switch on that the product ships switched off, each rendered as an engines entry with disabled false; none may also be disabled.
+        default: []
       searxng_mem_limit:
         type: str
         description: Container memory limit.
@@ -83,11 +87,51 @@ argument_specs:
       searxng_health_query:
         type: str
         description: The query the health hook searches for.
-        default: debian
+        default: how to check disk usage on linux
       searxng_health_require_results:
         type: bool
-        description: A search that returns no results fails health (a metasearch whose engines are all blocked still answers 200). false only for a site that accepts that.
+        description: A search with no result outside the general encyclopaedias fails health (a metasearch whose web engines all refuse it still answers 200). false only for a site that accepts that.
         default: true
+      searxng_canary_textfile_dir:
+        type: str
+        description: The node exporter's textfile directory on the guest; set, a timer asks fixed questions and writes searxng_canary_* metrics. Empty (the default) is off.
+        default: ''
+      searxng_canary_queries:
+        type: list
+        elements: str
+        description: One to five fixed, harmless questions any working web search answers.
+        default:
+          - how to check disk usage on linux
+          - openssl security advisory
+          - python list comprehension
+      searxng_canary_min_results:
+        type: int
+        description: A query with fewer results outside the general encyclopaedias counts as blind.
+        default: 3
+      searxng_canary_pause_s:
+        type: int
+        description: Seconds between the canary's queries.
+        default: 30
+      searxng_canary_oncalendar:
+        type: str
+        description: When the canary runs (systemd calendar). Keep it to a few runs a day.
+        default: '*-*-* 01,09,17:40:00 UTC'
+      searxng_unit_dir:
+        type: str
+        description: Where systemd units are installed.
+        default: /etc/systemd/system
+      searxng_canary_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+      searxng_canary_last_run_group:
+        type: str
+        description: The group that may read the last-run records.
+        default: root
+      searxng_canary_last_run_writer:
+        type: path
+        description: Where the shared last-run writer is installed.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
   health:
     short_description: Fail unless the container is healthy, the health path answers and a real JSON search returns a list of results (not empty unless the site allows it).
     options:
@@ -142,11 +186,51 @@ argument_specs:
       searxng_health_query:
         type: str
         description: The query the health hook searches for.
-        default: debian
+        default: how to check disk usage on linux
       searxng_health_require_results:
         type: bool
-        description: A search that returns no results fails health (a metasearch whose engines are all blocked still answers 200). false only for a site that accepts that.
+        description: A search with no result outside the general encyclopaedias fails health (a metasearch whose web engines all refuse it still answers 200). false only for a site that accepts that.
         default: true
+      searxng_canary_textfile_dir:
+        type: str
+        description: The node exporter's textfile directory on the guest; set, a timer asks fixed questions and writes searxng_canary_* metrics. Empty (the default) is off.
+        default: ''
+      searxng_canary_queries:
+        type: list
+        elements: str
+        description: One to five fixed, harmless questions any working web search answers.
+        default:
+          - how to check disk usage on linux
+          - openssl security advisory
+          - python list comprehension
+      searxng_canary_min_results:
+        type: int
+        description: A query with fewer results outside the general encyclopaedias counts as blind.
+        default: 3
+      searxng_canary_pause_s:
+        type: int
+        description: Seconds between the canary's queries.
+        default: 30
+      searxng_canary_oncalendar:
+        type: str
+        description: When the canary runs (systemd calendar). Keep it to a few runs a day.
+        default: '*-*-* 01,09,17:40:00 UTC'
+      searxng_unit_dir:
+        type: str
+        description: Where systemd units are installed.
+        default: /etc/systemd/system
+      searxng_canary_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+      searxng_canary_last_run_group:
+        type: str
+        description: The group that may read the last-run records.
+        default: root
+      searxng_canary_last_run_writer:
+        type: path
+        description: Where the shared last-run writer is installed.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
   readiness:
     short_description: Fail unless the container engine is ready and the secret key resolves in its expected form.
     options:
@@ -203,14 +287,58 @@ argument_specs:
         description: Engine names to disable, each rendered as an engines entry with disabled true. use_default_settings merges an entry into the default engine of that name by name, so every other engine
           keeps its default; a misspelled name adds a stray engine entry instead of disabling one.
         default: []
+      searxng_engines_enabled:
+        type: list
+        description: Engine names to switch on that the product ships switched off, each rendered as an engines entry with disabled false; none may also be disabled.
+        default: []
       searxng_health_query:
         type: str
         description: The query the health hook searches for.
-        default: debian
+        default: how to check disk usage on linux
       searxng_health_require_results:
         type: bool
-        description: A search that returns no results fails health (a metasearch whose engines are all blocked still answers 200). false only for a site that accepts that.
+        description: A search with no result outside the general encyclopaedias fails health (a metasearch whose web engines all refuse it still answers 200). false only for a site that accepts that.
         default: true
+      searxng_canary_textfile_dir:
+        type: str
+        description: The node exporter's textfile directory on the guest; set, a timer asks fixed questions and writes searxng_canary_* metrics. Empty (the default) is off.
+        default: ''
+      searxng_canary_queries:
+        type: list
+        elements: str
+        description: One to five fixed, harmless questions any working web search answers.
+        default:
+          - how to check disk usage on linux
+          - openssl security advisory
+          - python list comprehension
+      searxng_canary_min_results:
+        type: int
+        description: A query with fewer results outside the general encyclopaedias counts as blind.
+        default: 3
+      searxng_canary_pause_s:
+        type: int
+        description: Seconds between the canary's queries.
+        default: 30
+      searxng_canary_oncalendar:
+        type: str
+        description: When the canary runs (systemd calendar). Keep it to a few runs a day.
+        default: '*-*-* 01,09,17:40:00 UTC'
+      searxng_unit_dir:
+        type: str
+        description: Where systemd units are installed.
+        default: /etc/systemd/system
+      searxng_canary_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+      searxng_canary_last_run_group:
+        type: str
+        description: The group that may read the last-run records.
+        default: root
+      searxng_canary_last_run_writer:
+        type: path
+        description: Where the shared last-run writer is installed.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
       searxng_health_timeout:
         type: int
         description: Seconds for each health request (a search asks several engines, so more than a plain page).
@@ -292,14 +420,58 @@ argument_specs:
         description: Engine names to disable, each rendered as an engines entry with disabled true. use_default_settings merges an entry into the default engine of that name by name, so every other engine
           keeps its default; a misspelled name adds a stray engine entry instead of disabling one.
         default: []
+      searxng_engines_enabled:
+        type: list
+        description: Engine names to switch on that the product ships switched off, each rendered as an engines entry with disabled false; none may also be disabled.
+        default: []
       searxng_health_query:
         type: str
         description: The query the health hook searches for.
-        default: debian
+        default: how to check disk usage on linux
       searxng_health_require_results:
         type: bool
-        description: A search that returns no results fails health (a metasearch whose engines are all blocked still answers 200). false only for a site that accepts that.
+        description: A search with no result outside the general encyclopaedias fails health (a metasearch whose web engines all refuse it still answers 200). false only for a site that accepts that.
         default: true
+      searxng_canary_textfile_dir:
+        type: str
+        description: The node exporter's textfile directory on the guest; set, a timer asks fixed questions and writes searxng_canary_* metrics. Empty (the default) is off.
+        default: ''
+      searxng_canary_queries:
+        type: list
+        elements: str
+        description: One to five fixed, harmless questions any working web search answers.
+        default:
+          - how to check disk usage on linux
+          - openssl security advisory
+          - python list comprehension
+      searxng_canary_min_results:
+        type: int
+        description: A query with fewer results outside the general encyclopaedias counts as blind.
+        default: 3
+      searxng_canary_pause_s:
+        type: int
+        description: Seconds between the canary's queries.
+        default: 30
+      searxng_canary_oncalendar:
+        type: str
+        description: When the canary runs (systemd calendar). Keep it to a few runs a day.
+        default: '*-*-* 01,09,17:40:00 UTC'
+      searxng_unit_dir:
+        type: str
+        description: Where systemd units are installed.
+        default: /etc/systemd/system
+      searxng_canary_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+      searxng_canary_last_run_group:
+        type: str
+        description: The group that may read the last-run records.
+        default: root
+      searxng_canary_last_run_writer:
+        type: path
+        description: Where the shared last-run writer is installed.
+        default: /usr/local/libexec/homelabnext/hnx-last-run
       searxng_health_timeout:
         type: int
         description: Seconds for each health request (a search asks several engines, so more than a plain page).

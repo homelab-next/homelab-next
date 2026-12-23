@@ -361,7 +361,8 @@ def main():
         reasons = sorted(set(reasons) | set(alerted))
     if reasons != alerted:
         try:
-            send(*message(host, reasons, services))
+            # "reboot cleared" is good news: shown, without a sound
+            send(*message(host, reasons, services), priority=None if reasons else min(2, PRIORITY))
             alerted = reasons
         except Exception as exc:  # the alert stays owed
             print(f"alert not sent: {clean(exc, 200)}", file=sys.stderr)

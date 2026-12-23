@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Managed by Ansible (role searxng). Do not edit.
+[Unit]
+Description=Search canary of {{ searxng_logical_id }}
+
+[Timer]
+OnCalendar={{ searxng_canary_oncalendar }}
+Persistent=false
+
+[Install]
+WantedBy=timers.target

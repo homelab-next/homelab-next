@@ -704,6 +704,7 @@ def main(argv=None):
             f"{host}: GPU escalation cleared",
             "all cards present, all enabled units healthy",
             dry,
+            priority=2,  # good news: shown, without a sound
         )
 
     history = (state.get("actions", []) + [x for x in actions if not x["dry_run"]])[-50:]

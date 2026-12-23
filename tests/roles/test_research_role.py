@@ -270,6 +270,14 @@ BAD = [
     ({"login_rate_limit": "often"}, "rate limit"),
     ({"login_rate_limit": "5 per 15 minutes; rm -rf"}, "rate limit"),
     ({"mem_limit": "lots"}, "memory limit"),
+    ({"agent_engines": "github"}, "stay on as tools"),  # a list, not one name
+    ({"agent_engines": ["github", "github"]}, "stay on as tools"),
+    ({"agent_engines": ["brave"]}, "stay on as tools"),  # needs a key the module does not hold
+    ({"agent_engines": ["no-such-engine"]}, "stay on as tools"),
+    ({"agent_engines": [SEARCH_ENGINE]}, "stay on as tools"),  # it is the primary engine already
+    ({"search_delay_s": -1}, "search delay"),
+    ({"search_delay_s": 61}, "search delay"),
+    ({"search_delay_s": True}, "search delay"),
     ({"gateway_model": "bad model"}, "model role"),
     ({"gateway_id": "engine"}, "never an engine"),
     ({"gateway_id": "other"}, "never an engine"),
@@ -497,22 +505,78 @@ def test_backup_names_the_data_root(tmp_path):
 # ----------------------------------------------------------------------------- search, restore, playbooks
 
 
-def test_the_search_service_is_selected_as_the_only_search_engine(tmp_path):
-    """The product's primary engine is its own setting (search.tool), not implied by the instance
-    URL: the env selects the search row's engine (its impl), the egress policy is strict (the primary engine only) and every
-    other engine is off as an agent tool and in the automatic choice."""
-    r = run_role(tmp_path, ROLE, "main", dv(tmp_path), env=ENV)
+# what the pinned release registers and can ask the open internet (or a server) with, the search
+# row's engine aside: a run may be offered none of them unless the site names it
+OTHER_ENGINES = {
+    *("arxiv", "brave", "elasticsearch", "exa", "github", "google_pse", "gutenberg", "mojeek"),
+    *("openalex", "openlibrary", "pubchem", "pubmed", "semantic_scholar", "serpapi", "sofya"),
+    *("stackexchange", "tavily", "tinyfish", "wayback", "wikinews", "wikipedia", "zenodo"),
+}
+# the ones with no agent_enabled setting of their own in that release: "needs a key" keeps them out
+UNSWITCHED = {"gutenberg", "openlibrary", "pubchem", "stackexchange", "zenodo"}
+
+
+def _engine_switches(tmp_path, **kw) -> tuple[dict, dict, dict]:
+    """The container's environment, the engines' agent switches in it and the env_file's
+    "needs a key" switches, by engine."""
+    r = run_role(tmp_path, ROLE, "main", dv(tmp_path, **kw), env=ENV)
     assert r.returncode == 0, r.stdout + r.stderr
     env = compose(tmp_path)["services"]["app"]["environment"]
+    stored = (tmp_path / "app" / "secrets" / "app.env").read_text()
+    lines = dict(x.split("=", 1) for x in stored.splitlines() if "=" in x)
+
+    def by_engine(source, end):
+        head = "LDR_SEARCH_ENGINE_WEB_"
+        return {
+            k[len(head) : -len(end)].lower(): v.strip("'")
+            for k, v in source.items()
+            if k.startswith(head) and k.endswith(end)
+        }
+
+    return env, by_engine(env, "_AGENT_ENABLED"), by_engine(lines, "_REQUIRES_API_KEY")
+
+
+def test_the_egress_scope_follows_the_metasearch_service_and_is_locked(tmp_path):
+    """The primary engine is the product's own setting (search.tool), not implied by the instance
+    URL: the env selects the search row's engine (its impl). The scope is adaptive: that engine is a
+    public one, so a run reads public pages and public collections and is refused private addresses
+    and private collections. strict is the wrong way round: it refuses every public page and every
+    collection, and its policy lets a private address through."""
+    env, _, _ = _engine_switches(tmp_path)
     assert env["LDR_SEARCH_TOOL"] == SEARCH_ENGINE
-    assert env["LDR_POLICY_EGRESS_SCOPE"] == "strict"
-    off = {k for k, v in env.items() if k.endswith(("_AGENT_ENABLED", "_USE_IN_AUTO_SEARCH"))}
-    assert {k for k in off if env[k] != "false"} == set()
-    for engine in ("WIKIPEDIA", "ARXIV", "PUBMED", "BRAVE", "TAVILY", "EXA", "GITHUB"):
-        assert env[f"LDR_SEARCH_ENGINE_WEB_{engine}_AGENT_ENABLED"] == "false"
-    assert env["LDR_SEARCH_ENGINE_WEB_WIKIPEDIA_USE_IN_AUTO_SEARCH"] == "false"
-    # the selected engine stays on as a tool
-    assert not any(SEARCH_ENGINE.upper() in k and k.endswith("_AGENT_ENABLED") for k in env)
+    assert env["LDR_POLICY_EGRESS_SCOPE"] == "adaptive"
+
+
+@pytest.mark.parametrize(("over", "seconds"), [({}, "5"), ({"search_delay_s": 0}, "0")])
+def test_the_searches_are_spaced_by_the_products_own_setting(tmp_path, over, seconds):
+    """A burst of searches gets the metasearch service's engines to refuse it, for every caller. The
+    setting is the selected engine's, by the product's name for it."""
+    env, _, _ = _engine_switches(tmp_path, **over)
+    head = f"LDR_SEARCH_ENGINE_WEB_{SEARCH_ENGINE.upper()}_DEFAULT_PARAMS_"
+    assert env[head + "DELAY_BETWEEN_REQUESTS"] == seconds
+    assert env[head + "INSTANCE_URL"].startswith("http://")  # beside it, not instead of it
+
+
+def test_no_other_engine_is_offered_by_default(tmp_path):
+    """The adaptive scope lets the agent have every public engine, so each one is switched off."""
+    env, agent, needs_key = _engine_switches(tmp_path)
+    assert agent == dict.fromkeys(OTHER_ENGINES, "false")  # the selected engine has no switch here
+    assert needs_key == dict.fromkeys(UNSWITCHED, "true")
+    auto = {k: v for k, v in env.items() if k.endswith("_USE_IN_AUTO_SEARCH")}
+    assert len(auto) == 7 and set(auto.values()) == {"false"}
+
+
+def test_the_engines_the_site_names_stay_on_as_tools_and_no_other(tmp_path):
+    named = ["github", "arxiv", "stackexchange"]
+    env, agent, needs_key = _engine_switches(tmp_path, agent_engines=named)
+    assert {e for e, v in agent.items() if v == "true"} == set(named)
+    assert {e for e, v in agent.items() if v == "false"} == OTHER_ENGINES - set(named)
+    # github works without a key, which the product must be told; an engine that is on is not
+    # told that it needs one
+    assert needs_key == {"github": "false", **dict.fromkeys(UNSWITCHED - set(named), "true")}
+    # the scope and the automatic choice do not depend on it
+    assert env["LDR_POLICY_EGRESS_SCOPE"] == "adaptive"
+    assert env["LDR_SEARCH_ENGINE_WEB_GITHUB_USE_IN_AUTO_SEARCH"] == "false"
 
 
 def _restore_fixture(tmp_path):

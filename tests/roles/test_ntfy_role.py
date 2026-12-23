@@ -600,6 +600,7 @@ def test_silence_pages_once_at_urgent_priority_and_the_return_pages_once(tmp_pat
     c.close()
     assert run(script).returncode == 0 and len(srv.posts) == 2
     assert srv.posts[1][1]["Title"] == "dead-man: metrics is back on notify"
+    assert [p[1]["Priority"] for p in srv.posts] == ["5", "2"]
     assert run(script).returncode == 0 and len(srv.posts) == 2
 
 
@@ -673,6 +674,7 @@ def test_a_watch_that_cannot_read_pages_once_after_n_runs_and_once_when_it_reads
     cache(tmp_path / "cache.db", [("beat", 3, "message")])
     assert run(script).returncode == 0
     assert [p[1]["Title"] for p in srv.posts][1] == "dead-man watch reads again on notify"
+    assert srv.posts[1][1]["Priority"] == "2"
     assert run(script).returncode == 0 and len(srv.posts) == 2
     assert state(tmp_path)["failures"] == 0
 

@@ -33,7 +33,10 @@ write `<lane root>/out/<job>/<run_id>.json` (schema `hnx-cti-research/1`) and
 `<lane root>/state/<job>.last.json`. Statuses: `ok`; `empty` (no model-failure marker but a report
 under `min_report_chars` or fewer than `min_sources` cited sources); `engine_error` (a known
 model-failure marker in the report); `timeout`; `engine_unavailable` (a refused or failed sign-in,
-never retried, or the service not answering); `failed` (the research was ok but an alert post was
+never retried, or the service not answering); `no-result` (only general encyclopaedias cited, fewer than
+`min_public_hosts` distinct public hosts, or every section of the report `not found`); `private-source` (the
+source list holds something that is not public, or the report names something of the site's own: read the
+record before another run); `failed` (the research was ok but an alert post was
 refused). Only `ok` exits 0.
 
 **Not in release 1:** lake tables, the overlay placement (it waits for the pin to move), moving any job
@@ -45,6 +48,18 @@ out of `cti-pipeline`, the hub screens.
 
 - **`ok` is not "the service said completed"** (LL-655): a report with no findings and no error marker
   is `empty`, a failure, never a success. Defaults 1500 characters and 3 sources, per-job override.
+- **What is cited decides, not the model** (`no-result`): the floors count what the report's prose cites
+  (addresses and numbered citations), not everything the search turned up; an address the query itself
+  gave does not count as a finding. A section that opens "not found" is empty. The research service must be
+  able to search, and for more than snippets to fetch pages: a strict egress policy (module `research`)
+  lets it read search results only.
+- **Public only** (`private-source`), judged by form, nothing is resolved, in two places. The **source list**
+  (the service's, and the one it appends to the report): every entry is an http(s) address on a public host,
+  none out of a document library. **Anywhere in the text:** the site's own domains
+  (`cti_research_private_domains`), its IPv4 ranges (`cti_research_private_networks`) and relative
+  `/library/document/` paths. Any other address in the prose is something the report writes about (an
+  indicator, a router, a path) and is not judged, so a private address that is not the site's own, cited
+  only in the prose, passes this check.
 - **A refused alert fails the run** (LL-676): a post that raises or answers non-2xx is counted in
   `alerts_failed`; the run still finishes its work and writes its record, then its final status is
   `failed` (when the research was ok) and the exit code is non-zero. No notify service configured is not

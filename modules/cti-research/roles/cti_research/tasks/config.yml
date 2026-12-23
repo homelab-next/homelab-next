@@ -79,6 +79,9 @@
           'notify_url': ((lookup('hnx_registry', cti_research_notify_id, field='url') ~ '/' ~ cti_research_notify_topic) if cti_research_notify_id != '' else ''),
           'min_report_chars': cti_research_min_report_chars | int,
           'min_sources': cti_research_min_sources | int,
+          'min_public_hosts': cti_research_min_public_hosts | int,
+          'private_domains': cti_research_private_domains,
+          'private_networks': cti_research_private_networks,
           'poll_interval_s': cti_research_poll_interval_s | int} | to_nice_json }}
     dest: "{{ cti_research_config_dir }}/settings.json"
     owner: "{{ cti_research_owner }}"

@@ -1099,7 +1099,8 @@ class _NotifyHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"])).decode()
         self.server.messages.append({"path": self.path, "title": self.headers.get("Title"),
-                                     "auth": self.headers.get("Authorization"), "body": body})  # fmt: skip
+                                     "auth": self.headers.get("Authorization"), "body": body,
+                                     "priority": self.headers.get("Priority")})  # fmt: skip
         self.send_response(200)
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -1196,6 +1197,7 @@ def test_maintenance_alerts_once_per_change_of_the_failing_set_and_once_when_it_
         third = maintenance(engine, notify)
         assert third.returncode == 0
         assert len(notify.messages) == 2 and "recovered" in notify.messages[1]["title"]
+        assert notify.messages[1]["priority"] == "2" != m["priority"]
         assert maintenance(engine, notify).returncode == 0 and len(notify.messages) == 2
     finally:
         engine.shutdown(), notify.shutdown()

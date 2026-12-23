@@ -4,11 +4,15 @@
 # model and the search service are the registry rows' URLs. The image starts as root (its entrypoint
 # fixes the ownership of /data and drops to the product's own account), so the container runs with
 # every capability dropped but the five that entrypoint needs, and no-new-privileges.
-# The metasearch service is the ONLY search engine: the product's primary engine (search.tool,
-# LDR_SEARCH_TOOL) is the engine the search row's impl names (the product's own engine key; this role
-# never names a product), the egress policy is strict (only the primary engine, no expansion
-# to another engine; LDR_POLICY_EGRESS_SCOPE) and every other engine is off as an agent tool and
-# in the automatic choice. A setting set by an environment variable is locked in the product.
+# The metasearch service is the product's primary engine (search.tool, LDR_SEARCH_TOOL): the engine the
+# search row's impl names (the product's own engine key; this role never names a product). Every other
+# engine is off as an agent tool and in the automatic choice, but the ones research_agent_engines names.
+# LDR_POLICY_EGRESS_SCOPE is adaptive: what a run may reach follows its primary engine. The metasearch
+# service counts as a public engine although it has a private address, so a run may read public pages
+# and use public collections, and is refused every private address and every private collection.
+# Not strict: strict refuses every PUBLIC page (reason strict_public_host: a run then has no page to
+# read, only snippets) and every collection, the public ones too, and its policy ALLOWS private addresses.
+# A setting set by an environment variable is locked in the product.
 - name: Build the container's environment
   ansible.builtin.set_fact:
     research_env:
@@ -21,13 +25,16 @@
       LDR_LLM_OPENAI_ENDPOINT_URL: "{{ lookup('hnx_registry', research_gateway_id, field='url') }}/v1"
       LDR_LLM_MODEL: "{{ research_gateway_model }}"
       LDR_SEARCH_TOOL: "{{ research_search_engine }}"
-      LDR_POLICY_EGRESS_SCOPE: strict
+      LDR_POLICY_EGRESS_SCOPE: adaptive
   tags: [health, backup, restore, export, upgrade]
 
-# the instance setting is named for the engine (a key is not templated inside a literal mapping)
-- name: Build the search engine's instance setting
+# the settings are named for the engine (a key is not templated inside a literal mapping). The delay is
+# the product's own: one clock per instance URL, so parallel steps wait for each other
+- name: Build the search engine's settings (its instance and the seconds between two searches)
   ansible.builtin.set_fact:
-    research_search_env: "{{ {'LDR_SEARCH_ENGINE_WEB_' ~ (research_search_engine | upper) ~ '_DEFAULT_PARAMS_INSTANCE_URL': lookup('hnx_registry', research_search_id, field='url')} }}"
+    research_search_env: >-
+      {{ {'LDR_SEARCH_ENGINE_WEB_' ~ (research_search_engine | upper) ~ '_DEFAULT_PARAMS_INSTANCE_URL': lookup('hnx_registry', research_search_id, field='url'),
+      'LDR_SEARCH_ENGINE_WEB_' ~ (research_search_engine | upper) ~ '_DEFAULT_PARAMS_DELAY_BETWEEN_REQUESTS': research_search_delay_s | string} }}
   tags: [health, backup, restore, export, upgrade]
 
 - name: Build the application spec
@@ -47,7 +54,7 @@
             image: "{{ research_repository }}"
             tag: "{{ research_tag }}"
             digest: "{{ research_digest }}"
-            environment: "{{ research_env | combine(research_search_env, research_engines_off_env, research_auto_engines_off_env) }}"
+            environment: "{{ research_env | combine(research_search_env, research_agent_engines_env, research_auto_engines_off_env) }}"
             cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
             ports: ["{{ research_bind }}:{{ research_port | int }}:{{ research_container_port }}"]
             volumes:

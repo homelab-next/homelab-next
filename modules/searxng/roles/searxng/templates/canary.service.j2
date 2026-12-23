@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# Managed by Ansible (role searxng). Do not edit.
+[Unit]
+Description=Search canary of {{ searxng_logical_id }}: does a normal question still bring results
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# the timer's runs are reported to the shared last-run record (the writer runs privileged: +)
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ searxng_canary_last_run_dir }} --group {{ searxng_canary_last_run_group }} --job timer:searxng/canary --unit %n --calendar "{{ searxng_canary_oncalendar }}" --delay 0
+ExecStart=/usr/local/libexec/homelabnext/hnx-search-canary --url http://{{ searxng_bind }}:{{ searxng_port | int }} --out {{ searxng_canary_textfile_dir }}/{{ searxng_logical_id }}-canary.prom --min-results {{ searxng_canary_min_results | int }} --pause {{ searxng_canary_pause_s | int }}{% for q in searxng_canary_queries %} --query "{{ q }}"{% endfor %}
+
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ searxng_canary_last_run_dir }} --group {{ searxng_canary_last_run_group }} --job timer:searxng/canary --unit %n --calendar "{{ searxng_canary_oncalendar }}" --delay 0
+# every query may take its 30 s request timeout, plus the pauses between them
+TimeoutStartSec={{ (searxng_canary_queries | length) * (30 + searxng_canary_pause_s | int) + 60 }}
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths={{ searxng_canary_textfile_dir }}

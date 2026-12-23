@@ -225,7 +225,9 @@ def main():
     rc = 0
     if now != alerted and MODE != "none":
         try:
-            send(*message(now))
+            # "nothing needs a restart now" is good news: shown, without a sound
+            quiet = None if now["services"] or now["kernel"] else min(2, PRIORITY)
+            send(*message(now), priority=quiet)
             alerted = now
         except Exception as exc:  # the alert stays owed
             print(f"alert not sent: {exc}", file=sys.stderr)

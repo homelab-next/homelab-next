@@ -49,7 +49,7 @@ requires:
       purpose: the lab's gateway, the service's only source of models (no engine and no provider is called directly); the gateway key is the service's own, scoped by the gateway's spec
     - cap: cap:web-search
       provisional: true
-      purpose: the lab's metasearch service, the service's only search engine (queried by its registry id)
+      purpose: the lab's metasearch service, the service's primary search engine and its only one unless the site's research_agent_engines names more (queried by its registry id)
   hosts:
     - role: server
       kind: vm
@@ -68,7 +68,7 @@ provides:
 egress:
   - host: server
     to: [internet]
-    purpose: the pages a research cites are fetched by the service itself, and the embedding model and language data it needs are downloaded on first use
+    purpose: the pages a research cites, the engines the site leaves on as tools (research_agent_engines), and the embedding model and language data, downloaded on first use
 contributes:
   roles:
     - file: roles/research

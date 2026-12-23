@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import importlib.util
+import ipaddress
 import json
 import os
 import re
@@ -32,15 +33,22 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)  # type: ignore[union-attr]
 
 URLS = "\n".join(f"- https://source{i}.example.com/post" for i in range(4))
+CITED = " ".join(f"(https://source{i}.example.com/post)" for i in range(4)) + "\n"
 GOOD = (
-    "## Summary\n" + "Activity was reported against example networks. " * 40 + "\n"
-    "## Who\nA group tracked as Example Group exploited CVE-2026-12345 and cve-2025-0001.\n"
+    "## Summary\n"
+    + "Activity was reported against example networks. " * 40
+    + "\n"
+    + CITED
+    + "## Who\nA group tracked as Example Group exploited CVE-2026-12345 and cve-2025-0001.\n"
     "Techniques: T1566, T1059.001 and the lookalike XT1566 or T12345 which are not ids.\n"
     "## Sources\n" + URLS + "\n"
 )
 COUNTRY = (
-    "## Diplomatic\n" + "Talks were held and reported by several outlets. " * 3 + "\n"
-    "## Information\nNot found.\n"
+    "## Diplomatic\n"
+    + "Talks were held and reported by several outlets. " * 3
+    + "\n"
+    + CITED
+    + "## Information\nNot found.\n"
     "## Military\n### Posture\nExercises were reported in the region this month, per sources.\n"
     "## Economic\n\n"
     "## Financial\nnot found in the sources checked\n"
@@ -214,6 +222,7 @@ def test_too_few_sources_is_empty(env):
 
 def test_a_per_job_floor_overrides_the_default(env):
     jobs = {"weekly-brief": {**JOBS["weekly-brief"], "min_sources": 1, "min_report_chars": 10}}
+    jobs["weekly-brief"]["min_public_hosts"] = 1
     with Front(report=report("short text https://a.example.com")) as f:
         make_config(env, f.url, jobs=jobs)
         assert run(env) == 0
@@ -599,3 +608,278 @@ def test_status_refuses_a_stale_failed_or_altered_record(env, capsys):
     assert verdict(alerts_failed=1)[0] == 1
     assert verdict(record_sha256="0" * 64) == (1, "the record does not match its recorded hash")
     assert verdict(record=str(env / "gone.json")) == (1, "the record is missing")
+
+
+# ----------------------------------------------------------------------------- what is cited
+
+# the shape of a real run whose metasearch engines all refused: only encyclopaedia pages with a
+# title that happens to match, and every section "not found" with a long explanation under it
+STUBS = [
+    {"url": f"https://en.wikipedia.org/wiki/{t}", "title": t}
+    for t in ("Test", "Chinese", "Sanction", "China_trade", "Cyber")
+]
+HEADINGS = (
+    "Diplomatic", "Information", "Military", "Economic", "Financial", "Intelligence",
+    "Law enforcement",
+)  # fmt: skip
+NOTHING = "".join(
+    f"## {h}\n\n**not found**\n\n" + "No source retrieved reports anything on this. [1] " * 8 + "\n"
+    for h in HEADINGS
+)
+
+
+def web(*hosts):
+    return [{"url": f"https://{h}/post", "title": h} for h in hosts]
+
+
+def listed(sources):
+    """The source list as the research service appends it to a report."""
+    rows = "".join(
+        f"[{n}] {x['title']} (source nr: {n})\n   URL: {x['url']}\n\n"
+        for n, x in enumerate(sources, 1)
+    )
+    return "\n## Sources\n\n" + rows
+
+
+def cite(*numbers):
+    return "Talks were held and reported by several outlets " + "".join(f"[{n}]" for n in numbers)
+
+
+THREE = web("a.example.com", "b.example.org", "c.example.net")
+FOUND = "## Diplomatic\n" + (cite(1, 2, 3) + ". ") * 30 + "\n"
+
+
+def run_country(env, body, sources, tail=None, **settings):
+    text = body + (listed(sources) if tail is None else tail)
+    with Front(report=report(text, sources)) as f:
+        make_config(env, f.url, **settings)
+        code = run(env, job="country")
+    return code, record(env, job="country")
+
+
+def test_a_report_that_cites_only_encyclopaedias_is_no_result(env):
+    code, rec = run_country(env, FOUND, STUBS)
+    assert code == 1
+    assert rec["status"] == rec["research_status"] == "no-result"
+    assert "encyclopaedias" in rec["why"]
+    assert last(env, job="country")["status"] == "no-result"
+
+
+def test_what_the_search_turned_up_but_nothing_cites_does_not_count(env):
+    code, rec = run_country(env, FOUND, STUBS[:3] + THREE)
+    assert code == 1 and rec["status"] == "no-result"
+    assert "encyclopaedias" in rec["why"]
+
+
+@pytest.mark.parametrize(
+    "citation",
+    ["[1, 2, 3]", "[1-3]", "[1\u20133]", "\u30101\u3011\u30102\u3011\u30103\u3011", "[1, 3][2]"],
+)
+def test_the_citation_forms_are_read(env, citation):
+    code, rec = run_country(env, FOUND.replace("[1][2][3]", citation), THREE)
+    assert code == 0, rec["why"]
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "**not found**\n\n",
+        "**Not found.** ",
+        "Not found \u2014 ",
+        "**Not found** in the provided sources. ",
+        "- Not found in open sources for this period.\n",
+        "### Detail\n\nNot found. ",
+    ],
+)
+def test_a_not_found_section_with_a_long_explanation_holds_no_finding(env, opening):
+    nothing = "".join(
+        f"## {h}\n\n{opening}"
+        + "No source retrieved reports anything on this [1][2][3]. " * 8
+        + "\n"
+        for h in HEADINGS
+    )
+    code, rec = run_country(env, nothing, THREE)
+    assert code == 1 and rec["status"] == "no-result", rec["why"]
+    assert rec["why"] == "every section of the report is not found"
+    assert rec["tags"]["dimefil"] == []
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        "Not found for exercises, but an arrest was reported [1].",
+        "### Posture\n\nNot found.\n\n### Spending\n\nThe budget rose this year [1].",
+        "### Posture\n\nExercises were reported in the region [1].",
+    ],
+)
+def test_a_section_with_a_finding_beside_a_not_found_is_content(section):
+    assert mod.has_content(section)
+
+
+def test_one_section_with_findings_among_not_found_ones_is_ok(env):
+    code, rec = run_country(env, FOUND + "## Information\n\nNot found.\n", THREE)
+    assert code == 0 and rec["status"] == "ok", rec["why"]
+
+
+def test_fewer_public_hosts_than_the_floor_is_no_result(env):
+    two = web("a.example.com", "www.a.example.com", "b.example.org")
+    code, rec = run_country(env, FOUND, two)
+    assert code == 1 and rec["status"] == "no-result"
+    assert rec["why"] == "fewer than 3 distinct public hosts cited"
+
+
+def test_the_public_host_floor_is_a_setting(env):
+    two = [*web("a.example.com", "b.example.org"), STUBS[0]]
+    code, rec = run_country(env, FOUND, two, min_public_hosts=4)
+    assert code == 1 and "fewer than 4" in rec["why"]
+    code, rec = run_country(env, FOUND, two)
+    assert code == 0, rec["why"]
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "## Sources",
+        "## References",
+        "## 8. Sources consulted",
+        "#### Works Cited",
+        "**Sources**",
+        "**Sources:**",
+        "Sources:",
+        "## Bibliography (retrieved)",
+    ],
+)
+def test_addresses_listed_under_a_sources_label_are_not_cited(env, label):
+    rows = "".join(f"- {s['url']} [{n}]\n" for n, s in enumerate(THREE, 1))
+    body = "## Diplomatic\n" + "Talks were held and reported widely [1]. " * 20 + "\n"
+    code, rec = run_country(env, body + f"\n{label}\n\n{rows}", STUBS[:1], tail="")
+    assert code == 1 and rec["status"] == "no-result", rec["why"]
+
+
+def test_the_prose_goes_on_at_the_next_heading_after_a_section_s_own_sources():
+    text = "## A\nx\n**Sources:**\n- https://a.example.com\n## B\nhttps://b.example.org\n"
+    assert mod.cited_urls(text) == {"https://b.example.org"}
+
+
+def test_a_list_address_quoted_from_the_query_is_not_a_finding(env):
+    lists, _ = lists_and_prompts()
+    quoted = [e["url"] for e in lists["dimefil"]["entries"] if e.get("url")][:4]
+    body = FOUND + "Nothing was retrieved from " + " or ".join(quoted) + "\n"
+    code, rec = run_country(env, body, STUBS)
+    assert code == 1 and rec["status"] == "no-result"
+
+
+# synthetic addresses of private ranges, written as numbers
+SITE_IP = ipaddress.ip_address(0x0A010203)
+SITE_NET = str(ipaddress.ip_network((0x0A010200, 24)))
+OTHER_IP = ipaddress.ip_address(0xC0A80101)
+SITE = {"private_domains": ["lab.example"], "private_networks": [SITE_NET]}
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "/library/document/6f1c",
+        "library://collection/private-notes",
+        "file:///data/notes.pdf",
+        "",
+        "http://[2001:db8::1]/page",
+        "http://localhost/x",
+        "http://intranet/x",
+        "http://wiki.invalid/x",
+        "http://2130706433/x",
+        f"http://{OTHER_IP}/page",
+        "https://user@a.example.com/x",
+        "https://notes.lab.example/x",
+    ],
+)
+def test_a_source_the_service_lists_must_be_public(env, extra):
+    sources = [*THREE, {"url": extra, "title": "Quarterly notes"}]
+    code, rec = run_country(env, FOUND, sources, tail="", **SITE)
+    assert code == 1
+    assert rec["status"] == rec["research_status"] == "private-source"
+    assert rec["why"].startswith("cited addresses that are not public http(s) addresses: 1")
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "[4] Quarterly notes (source nr: 4)\n   URL: /library/document/6f1c",
+        "[4] Notes (source nr: 4)\n   URL: file:///data/notes.pdf",
+        f"[4] Panel (source nr: 4)\n   URL: http://{OTHER_IP}/",
+        "[4] Notes (source nr: 4)\n   URL: https://d.example.com/x\n   Collection: private-notes",
+    ],
+)
+def test_an_entry_of_the_appended_source_list_must_be_public(env, entry):
+    """The service's own `sources` field leaves out what is not http: only the appended list has it."""
+    code, rec = run_country(env, FOUND, THREE, tail=listed(THREE) + entry + "\n", **SITE)
+    assert code == 1 and rec["status"] == "private-source", rec["why"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "See [the notes](/library/document/6f1c).",
+        "[4] Quarterly notes - /library/document/6f1c/pdf",
+        "Read at https://notes.lab.example/x today.",
+        "Kept on notes.lab.example.",
+        "https://web.archive.example.org/web/2024/https://notes.lab.example/x",
+        f"Seen on http://{SITE_IP}/admin today.",
+        f"The host {SITE_IP} answered.",
+    ],
+)
+def test_something_of_the_site_s_own_anywhere_fails_the_run(env, line):
+    code, rec = run_country(env, FOUND + line + "\n", THREE, **SITE)
+    assert code == 1 and rec["status"] == "private-source", rec["why"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "URL: hxxp://evil[.]com/gate.php",
+        "- **URL**: hxxps://bad[.]example/x",
+        "URL: /wp-admin/admin-ajax.php",
+        "https://www.example.com/library/document/guide-2",
+        "The payload is obj[0](payload) in the sample.",
+        "[x](hxxp://evil[.]com) and [mail](mailto:soc@example.com)",
+        f"The router at http://{OTHER_IP}/cgi-bin is targeted.",
+        "http://evil-update[.]example/gate.php",
+        "http://localhost/v1 and http://abcdefgh.onion/",
+        "https://a.example.com\u3002 |https://a.example.com|",
+        "Not ours: notlab.example and lab.example.org.",
+    ],
+)
+def test_what_a_report_writes_about_is_not_a_private_source(env, line):
+    code, rec = run_country(env, FOUND + line + "\n", THREE, **SITE)
+    assert code == 0, rec["why"]
+
+
+def test_a_network_that_does_not_parse_is_refused_before_any_research(env):
+    with Front(report=report()) as f:
+        make_config(env, f.url, private_networks=["not-a-network"])
+        assert run(env) == 2 and f.queries == []
+
+
+def test_a_private_address_outranks_a_thin_report_and_says_both(env):
+    notes = [{"url": "/library/document/1", "title": "n"}]
+    code, rec = run_country(env, "## Diplomatic\nx\n", notes, tail="")
+    assert code == 1 and rec["status"] == "private-source"
+    assert "also: report shorter than" in rec["why"]
+
+
+def test_public_addresses_and_in_page_links_are_not_private(env):
+    body = FOUND + "See [above](#diplomatic) and <https://d.example.com/y>.\n"
+    code, rec = run_country(env, body, THREE)
+    assert code == 0, rec["why"]
+
+
+def test_a_no_result_run_alerts_like_any_failure(env):
+    with Front(report=report(FOUND, STUBS)) as f:
+        make_config(env, f.url, notify_url=f.url + "/notify")
+        assert run(env, job="country") == 1
+        assert [a["body"] for a in f.alerts] == ["country (real): no-result"]
+
+
+def test_validate_refuses_a_host_floor_out_of_range(env):
+    make_config(env, jobs={"country": {**JOBS["country"], "min_public_hosts": -1}})
+    assert mod.main(["validate", "--config-dir", str(env / "cfg")]) == 2

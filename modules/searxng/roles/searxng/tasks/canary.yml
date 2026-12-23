@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+# The search canary (opt-in: searxng_canary_textfile_dir names the node exporter's textfile directory on
+# this guest): a timer asks a few fixed questions and writes the counts as metrics for the site's check.
+- name: Is the textfile directory there
+  ansible.builtin.stat:
+    path: "{{ searxng_canary_textfile_dir }}"
+  register: searxng_textfile
+
+- name: The textfile directory exists (role node_exporter's)
+  ansible.builtin.assert:
+    that: searxng_textfile.stat.exists and searxng_textfile.stat.isdir
+    fail_msg: "searxng: {{ searxng_canary_textfile_dir }} is not a directory; apply the node exporter role first"
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ searxng_canary_last_run_dir }}"
+    last_run_group: "{{ searxng_canary_last_run_group }}"
+    last_run_writer: "{{ searxng_canary_last_run_writer }}"
+
+- name: Create the canary's directory
+  ansible.builtin.file:
+    path: /usr/local/libexec/homelabnext
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the canary
+  ansible.builtin.copy:
+    src: hnx-search-canary
+    dest: "{{ searxng_canary_program }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the canary's units
+  ansible.builtin.template:
+    src: "canary.{{ item }}.j2"
+    dest: "{{ searxng_unit_dir }}/hnx-{{ searxng_logical_id }}-canary.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  register: searxng_canary_units
+
+- name: Enable the canary's timer
+  ansible.builtin.systemd_service:
+    name: "hnx-{{ searxng_logical_id }}-canary.timer"
+    daemon_reload: "{{ searxng_canary_units is changed }}"
+    enabled: true
+    state: started
+  when:
+    - searxng_start | bool
+    - not ansible_check_mode
+
+# once when the units changed, so that the check has something to read before the first timer run
+- name: Run the canary once
+  ansible.builtin.systemd_service:
+    name: "hnx-{{ searxng_logical_id }}-canary.service"
+    state: started
+    no_block: true
+  when:
+    - searxng_start | bool
+    - not ansible_check_mode
+    - searxng_canary_units is changed

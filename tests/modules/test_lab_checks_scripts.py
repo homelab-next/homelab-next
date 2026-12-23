@@ -462,6 +462,9 @@ def test_notify_posts_the_message_with_the_token_and_a_failed_delivery_exits_non
     assert headers["Authorization"] == "Bearer tk-test-fake" and headers["Priority"] == "4"
     _Handler.routes = {"/lab%20checks": (500, b"")}
     assert notify.main(["--config", str(cfg), "Invariant recovered", "N-01 recovered"]) == 1
+    assert _Handler.log[-1][2]["Priority"] == "2"
+    assert notify.main(["--config", str(cfg), "Invariants still red", "N-01"]) == 1
+    assert _Handler.log[-1][2]["Priority"] == "3"
     assert notify.main(["--config", str(tmp_path / "missing.json"), "t", "b"]) == 2
     assert notify.main(["only-one-arg"]) == 2
 

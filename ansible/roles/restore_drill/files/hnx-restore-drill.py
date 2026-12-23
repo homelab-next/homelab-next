@@ -599,7 +599,7 @@ def apply_result(records, guest, store, result, services, failure, at_text):
     records["guests"][guest["id"]] = row
 
 
-def notify(cfg, secrets, title, message):
+def notify(cfg, secrets, title, message, priority=None):
     cfg_n = cfg.get("notify") or {}
     if not cfg_n.get("url") or not cfg_n.get("topic"):
         return
@@ -607,6 +607,8 @@ def notify(cfg, secrets, title, message):
         cfg_n["url"].rstrip("/") + "/" + cfg_n["topic"], data=message.encode(), method="POST"
     )
     req.add_header("Title", title)
+    if priority:
+        req.add_header("Priority", str(priority))
     token = secrets.get("NOTIFY_TOKEN")
     if token:
         req.add_header("Authorization", "Bearer " + token)
@@ -625,6 +627,7 @@ def settle(cfg, secrets, records, guest, failure):
                 secrets,
                 f"restore drill recovered: {guest['name']}",
                 "The restore drill of this guest verified again.",
+                priority=2,  # good news: shown, without a sound
             )
         else:
             notify(cfg, secrets, f"restore drill FAILED: {guest['name']}", failure[:400])

@@ -27,6 +27,12 @@ A node that declares ``notify: {url, topic, severities, priority, default_mail}`
   deleted from ``_nodes.yml`` renders no script, so nothing rendered later can undo an apply: run
   the old script's ``--remove`` first.
 
+``info_priority`` (optional) adds a second target ``hnx-notify-<node>-quiet`` and matcher
+``hnx-notify-<node>-quiet-route``: the node's ``info`` notifications (a backup that succeeded) go
+to the same topic at that priority (2: shown, without a sound) instead of through the built-in
+mail matcher at whatever priority the mail forwarder uses.  Deleting the key later leaves both on
+the node: run ``--remove`` with the old script, then apply.
+
 ``notifications.cfg`` is shared by every node of a cluster: the names and the ``hostname`` match
 are per node so two nodes never overwrite or answer for each other, but ``default-matcher`` is
 one entry for the whole cluster, so in a cluster give every node a ``notify`` before turning it
@@ -107,6 +113,11 @@ def names(node: str) -> tuple[str, str]:
 DEFAULT_MATCHER = "default-matcher"
 #: where an apply reads the publish credential's value (else the first line of stdin)
 SECRET_ENV = "HNX_NOTIFY_SECRET"
+
+
+def quiet_names(node: str) -> tuple[str, str]:
+    """``(target, matcher)`` of the node's ``info`` notifications (``info_priority``)."""
+    return f"{PREFIX}-{node}-quiet", f"{PREFIX}-{node}-quiet-route"
 
 
 def auth_header(secret: str) -> str:
@@ -203,6 +214,8 @@ def script(node: str, spec: dict) -> str:
     if cred is not None:
         cred = checked(cred, f"node {node}: notify.credential", "shell")
     name, matcher = names(node)
+    quiet = spec.get("info_priority")
+    quiet_name, quiet_matcher = quiet_names(node)
     # every header as a shell variable holding its base64 value, the form pvesh takes
     hdrs = [(h, _HEADER_VARS[h], value) for h, value in headers(spec["priority"], cred)]
     sent = [f'    --header "name={h},value=${var}" \\' for h, var, _ in hdrs]
@@ -229,6 +242,13 @@ def script(node: str, spec: dict) -> str:
         "# whole log, which the server refuses otherwise), X-Title is the body's title",
     ]
     L += [f'{var}="{_b64(value)}"' for h, var, value in hdrs if h != "Authorization"]
+    if quiet is not None:
+        L += [
+            f"# info notifications (a backup that succeeded): a second target at priority {quiet}",
+            f'QUIET_NAME="{quiet_name}"',
+            f'QUIET_MATCHER="{quiet_matcher}"',
+            f'QUIET_PRIORITY="{_b64(str(quiet))}"',
+        ]
     L += [
         f'DEFAULT_MATCHER="{DEFAULT_MATCHER}"',
         f'COMMENT="hnx: {sev} to notify topic {topic}"',
@@ -261,6 +281,7 @@ def script(node: str, spec: dict) -> str:
         "",
         'if [ "$mode" = test ]; then',
         '  pvesh create "/cluster/notifications/targets/$NAME/test"',
+        *(['  pvesh create "/cluster/notifications/targets/$QUIET_NAME/test"'] if quiet else []),
         "  exit 0",
         "fi",
         "",
@@ -271,12 +292,20 @@ def script(node: str, spec: dict) -> str:
         "  # the matcher names the target, so it goes before it",
         '  if exists "$MATCHERS/$MATCHER"; then pvesh delete "$MATCHERS/$MATCHER"; fi',
         '  if exists "$WEBHOOKS/$NAME"; then pvesh delete "$WEBHOOKS/$NAME"; fi',
+        *(
+            [
+                '  if exists "$MATCHERS/$QUIET_MATCHER"; then pvesh delete "$MATCHERS/$QUIET_MATCHER"; fi',
+                '  if exists "$WEBHOOKS/$QUIET_NAME"; then pvesh delete "$WEBHOOKS/$QUIET_NAME"; fi',
+            ]
+            if quiet
+            else []
+        ),
         "  exit 0",
         "fi",
         "",
     ]
     if cred is None:
-        L += [
+        target = [
             "# the target first: the matcher must name a target that exists",
             'if exists "$WEBHOOKS/$NAME"; then',
             '  pvesh set "$WEBHOOKS/$NAME" --method post --url "$TOPIC_URL" --body "$BODY" \\',
@@ -289,6 +318,7 @@ def script(node: str, spec: dict) -> str:
             '    --comment "$COMMENT"',
             "fi",
         ]
+        L += target
     else:
         L += [
             "# the credential's value, before anything changes: the environment, else the first",
@@ -316,6 +346,8 @@ def script(node: str, spec: dict) -> str:
             '  echo "$0: could not encode the publish credential (base64)" >&2',
             "  exit 2",
             "fi",
+        ]
+        target = [
             "# the target first: the matcher must name a target that exists.  The headers and the",
             "# secret are given in full on every apply: a re-run converges them (and rotates the",
             "# token); disable is the one key to drop",
@@ -330,7 +362,32 @@ def script(node: str, spec: dict) -> str:
             *sent,
             '    --secret "name=$SECRET_NAME,value=$hnx_value" --comment "$COMMENT"',
             "fi",
-            "hnx_value=",
+        ]
+        L += target
+    if quiet is not None:
+        L += [
+            "# the quiet target: the same address, body and headers, its own name and priority",
+            'NAME="$QUIET_NAME"',
+            'PRIORITY="$QUIET_PRIORITY"',
+            f'COMMENT="hnx: info to notify topic {topic}, without a sound"',
+            *target,
+        ]
+    if cred is not None:
+        L.append("hnx_value=")
+    if quiet is not None:
+        L += [
+            'if exists "$MATCHERS/$QUIET_MATCHER"; then',
+            '  pvesh set "$MATCHERS/$QUIET_MATCHER" --mode all --match-severity info \\',
+            '    --match-field "exact:hostname=$NODE" --target "$NAME" --comment "$COMMENT" \\',
+            "    --delete disable --delete invert-match --delete match-calendar",
+            "else",
+            '  pvesh create "$MATCHERS" --name "$QUIET_MATCHER" --mode all --match-severity info \\',
+            '    --match-field "exact:hostname=$NODE" --target "$NAME" --comment "$COMMENT"',
+            "fi",
+            'pvesh create "/cluster/notifications/targets/$NAME/test"',
+            "# back to the loud target for what follows",
+            f'NAME="{name}"',
+            f'COMMENT="hnx: {sev} to notify topic {topic}"',
         ]
     L += [
         "# only what this node raises: notifications.cfg is one file for the whole cluster.",
@@ -379,6 +436,8 @@ def readme(notifies: dict[str, dict]) -> str:
         ]
         for node, n in notifies.items():
             sev = ", ".join(f"`{checked(s, 'severity', 'markdown')}`" for s in n["severities"])
+            if "info_priority" in n:
+                sev += f"; `info` at priority {int(n['info_priority'])}"
             mail = "kept" if n["default_mail"] else "turned off"
             cred = n.get("credential")
             cred = f"`secret:{checked(cred, 'notify.credential', 'markdown')}`" if cred else "none"

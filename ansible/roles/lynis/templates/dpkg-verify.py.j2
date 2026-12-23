@@ -248,7 +248,7 @@ def main():
         else:
             title, body = "package integrity: clean again", "Every package-owned file matches its recorded digest."
         try:
-            send(title, body)
+            send(title, body, None if now else min(2, PRIORITY))  # "clean again" without a sound
             alerted = now
         except Exception as exc:  # the alert stays owed
             print(f"alert not sent: {exc}", file=sys.stderr)

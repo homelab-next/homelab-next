@@ -44,7 +44,8 @@ Alert routes (prometheus_alert_routes) are additive, the role-level equivalent o
 receiver: each route picks the firing alerts it matches (alertname in `alertname_in`, OR every
 `label_regex` matching its label from the start), keeps its own state-diffed set in a state file of
 its own, posts a STABLE title (LL-208: counts go in the body) to its own topic at its own priority
-when that set changes ("cleared", at priority 3, once when it empties), and, while the set is not
+when that set changes ("cleared" once when it empties; a post with nothing new is at priority 2,
+without a sound), and, while the set is not
 empty, POSTs its webhook at most every `webhook_every` seconds with a FIXED body naming only the
 route. No alert text ever reaches the webhook: it starts an automated agent, and a label or a
 summary is text anyone who can write a metric chooses.
@@ -162,6 +163,7 @@ SECURITY_ROLES = ("siem", "sensor")
 WATCHDOG = "Watchdog"  # the always-firing rule: its presence proves the rules are loaded and evaluated
 SAFE = re.compile(r"[^A-Za-z0-9.+_:/ %~=,()-]")
 CRITICAL = 4  # the priority of a message that names a critical alert
+QUIET = 2  # shown without a sound: a message that brings only good news
 EVENT_TYPE = "homelabnext.ops.alert.firing"
 # the strict forms of schemas/events/ops.alert.firing.schema.json: no space, no quote, nothing a prompt could ride in
 EVENT_NAME = re.compile(r"[A-Za-z_:][A-Za-z0-9_:]{0,99}")
@@ -831,10 +833,10 @@ def message(firing, alerted, recovered, since=None, waiting=0, planned=0, mute_o
     items += [("gone", f"RESOLVED {alerted[k]}") for k in gone]
     items += [("still", firing[k][1]) for k in sorted(set(firing) & set(alerted))]
     critical = any(firing[k][0] == "critical" for k in new)
-    return title[:200], fit(items, BODY_MAX), (CRITICAL if critical else PRIORITY)
-
-
-CLEARED_PRIORITY = 3  # a route's "cleared" message
+    # nothing new, the mute file fine and nothing critical left: only good news (resolved, cleared, the metrics service back).
+    # A still-firing critical keeps the sound: it may have been a warning when it was posted (severity is not in the key).
+    good = not new and mute_ok and not any(severity == "critical" for severity, _ in firing.values())
+    return title[:200], fit(items, BODY_MAX), (min(QUIET, PRIORITY) if good else CRITICAL if critical else PRIORITY)
 
 
 def route_matcher(route):
@@ -858,10 +860,9 @@ def route_message(route, firing, alerted, waiting=0, planned=0):
     `waiting`: how many of the route's alerts are held back."""
     new = sorted(set(firing) - set(alerted))
     gone = sorted(set(alerted) - set(firing))
-    if firing:
-        title, priority = f"{route['name']} alerts firing on {LAB}", route["priority"]
-    else:
-        title, priority = f"{route['name']} alerts cleared on {LAB}", CLEARED_PRIORITY
+    title = f"{route['name']} alerts {'firing' if firing else 'cleared'} on {LAB}"
+    # only resolved or cleared: good news, never louder than the route itself
+    priority = route["priority"] if new else min(QUIET, route["priority"])
     counts = f"firing now: {len(firing)}, new: {len(new)}, resolved: {len(gone)}"
     counts += f", held back: {waiting}" if waiting else ""
     counts += f", muted as planned work: {planned}" if planned else ""
