@@ -636,6 +636,131 @@ def test_the_daemon_labels_what_it_is_sent_and_hands_every_row_on_even_when_vect
         assert not th.is_alive()
 
 
+def _until(said, seconds=10):
+    deadline = time.monotonic() + seconds
+    while not said() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert said()
+
+
+def _connected(listen):
+    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    client.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 18)  # room for all it is given
+    client.settimeout(10)
+    client.connect(listen)
+    return client
+
+
+def _hand_over(client, numbers):
+    for n in numbers:
+        event = {**alert(MODEL), "full_log": f"line {n} " + "x " * 1500}
+        env = {"route": "vector/siem-alerts", "event": event}
+        client.sendall((json.dumps(env) + "\n").encode())
+
+
+def _receiver(forward):
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(forward)
+    srv.listen(1)
+    srv.settimeout(10)
+    return srv
+
+
+def _lines_that_arrive(srv):
+    conn, _ = srv.accept()
+    conn.settimeout(10)
+    buf = b""
+    while chunk := conn.recv(65536):  # until the sidecar has ended
+        buf += chunk
+    rows = [json.loads(line) for line in buf.decode().splitlines()]
+    return [g["row"]["full_log"].split(" x")[0] for g in rows if g["table"] == "raw_archive"]
+
+
+def test_a_restart_loses_nothing_that_was_handed_over(tmp_path, run_dir, monkeypatch):
+    """Vector counts what it wrote to the socket as delivered.  Measured at a restart 2026-12-23: the
+    sidecar ended with lines unread, and they were nowhere in the lake."""
+    began, send = threading.Event(), sidecar.Sender.send
+    monkeypatch.setattr(sidecar.Sender, "send", lambda *a: (began.set(), send(*a))[1])
+    listen, forward, _, th, stop = _serve(tmp_path, run_dir)
+    th.start()
+    _until(lambda: os.path.exists(listen))
+    client, waiting = _connected(listen), _connected(listen)
+    # nobody takes the rows yet: 70 kB, more than one read of the sidecar takes out of the socket
+    _hand_over(client, range(20))
+    _until(began.is_set)  # the first line is on its way out, the others wait behind it
+    _hand_over(
+        waiting, range(20, 23)
+    )  # connected behind the first one: the sidecar has not seen it
+    stop.set()
+    _until(lambda: not os.path.exists(listen))
+    with pytest.raises(OSError):  # no way in any more, neither new ...
+        _connected(listen)
+
+    def refused():
+        try:
+            client.sendall(b"\n")
+        except OSError:
+            return True
+        return False
+
+    _until(refused, 2)  # ... nor on the connection there is: Vector keeps the rest
+    assert th.is_alive()  # and this while the sidecar still holds the lines
+    assert _lines_that_arrive(_receiver(forward)) == [f"line {n}" for n in range(23)]
+    th.join(timeout=10)
+    assert not th.is_alive()
+    client.close()
+    waiting.close()
+
+
+@pytest.mark.parametrize("there", [False, True], ids=["gone", "reads nothing"])
+def test_a_stop_does_not_wait_for_ever_for_vector(tmp_path, run_dir, monkeypatch, there):
+    monkeypatch.setattr(sidecar, "STOP_GRACE", 0.3)
+    listen, forward, _, th, stop = _serve(tmp_path, run_dir)
+    srv = _receiver(forward) if there else None
+    th.start()
+    _until(lambda: os.path.exists(listen))
+    client = _connected(listen)
+    client.settimeout(0.5)
+    with contextlib.suppress(TimeoutError):  # until nothing goes through any more
+        _hand_over(client, range(2000))
+    stop.set()
+    th.join(timeout=5)
+    assert not th.is_alive()
+    client.close()
+    if srv:
+        srv.close()
+
+
+def test_the_sender_looks_up_often_and_goes_on_where_it_was_told_to_stop(run_dir):
+    slept = []
+    sender = sidecar.Sender(
+        str(run_dir / "out.sock"), sleep=lambda s: (slept.append(s), time.sleep(s))
+    )
+    end = time.monotonic() + 1.5
+    assert not sender.send(b"a line\n", lambda: time.monotonic() > end)
+    assert slept and max(slept) <= sidecar.TICK
+    srv = _receiver(str(run_dir / "out.sock"))
+    data = b"".join(b"%07d\n" % n for n in range(1 << 17))  # 1 MiB, more than the socket holds
+    end = time.monotonic() + 0.5
+    assert not sender.send(data, lambda: time.monotonic() > end)
+    assert 0 < sender.at < len(data)  # stopped in the middle
+    got = []
+
+    def read():
+        conn, _ = srv.accept()
+        while chunk := conn.recv(65536):
+            got.append(chunk)
+        conn.close()
+
+    th = threading.Thread(target=read, daemon=True)
+    th.start()
+    assert sender.finish()
+    sender.sock.close()
+    th.join(timeout=10)
+    assert b"".join(got) == data  # whole, in order, once
+    srv.close()
+
+
 def test_the_status_stays_fresh_while_a_stream_never_pauses(tmp_path, run_dir):
     """A backlog arrives without a pause long enough for the socket timeout: the status is still
     written every interval while the rows flow."""
