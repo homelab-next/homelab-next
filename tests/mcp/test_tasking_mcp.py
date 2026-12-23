@@ -19,8 +19,8 @@ from homelabnext.tasking_mcp import SettingsError, Tasking, load_settings, main,
 
 LOOP = str(ipaddress.IPv4Address(0x7F000001))
 NOW = datetime(2027, 1, 10, 9, 30, 15, tzinfo=UTC)
-ME, READER, OTHER = 4242, 4343, 4444
-USERS = {ME: "mgr-user", READER: "reader", OTHER: "stranger"}
+ME, READER, OTHER, SEAT = 4242, 4343, 4444, 4545
+USERS = {ME: "mgr-user", READER: "reader", OTHER: "stranger", SEAT: "seat-user"}
 
 DOC = {
     "root": "/srv/example-tasking",
@@ -37,6 +37,7 @@ DOC = {
             },
         },
         {"user": "reader", "agent": "reader", "lanes": {"real": {}}},
+        {"user": "seat-user", "agent": "seat", "lanes": {"real": {"holds": True}}},
     ],
     "paths": {"/mcp": "real", "/mcp-shadow": "shadow"},
 }
@@ -79,6 +80,13 @@ type: tasking-queue
 - created_by: example-agent
 - assigned_to: Claude
 - action: Wait for the renewal.
+
+### HOLD-20270106-01
+- status: open
+- created: 2027-01-06T08:00:00Z
+- created_by: seat
+- assigned_to: Claude
+- action: Wait for the guest.
 
 ### BAD heading
 - status: open
@@ -190,6 +198,7 @@ def ops(root, agent="manager"):
         (lambda d: d["callers"][0].update(agent="claude-code"), "claude"),
         (lambda d: d["callers"][1].update(user="mgr-user"), "once"),
         (lambda d: d["callers"][0]["lanes"]["real"].update(propose="yes"), "propose"),
+        (lambda d: d["callers"][0]["lanes"]["real"].update(holds="yes"), "holds"),
         (lambda d: d["callers"][0]["lanes"]["real"].update(statuses=["hold"]), "statuses"),
         (lambda d: d["callers"][0]["lanes"]["real"].update(statuses=[]), "statuses"),
         (lambda d: d["callers"][0]["lanes"]["real"].update(extra=1), "propose?"),
@@ -210,6 +219,7 @@ def test_good_settings_load_with_defaults(tmp_path, root):
     assert s.queue_path == "tasking/queue.md" and s.max_pending == 3
     assert s.callers[0].lanes["real"].statuses == ("done",)
     assert s.callers[1].lanes["real"].propose is False
+    assert [c.lanes["real"].holds for c in s.callers] == [False, False, True]
 
 
 # ---------------------------------------------------------------- who is asking
@@ -241,6 +251,10 @@ def test_tools_are_per_lane(tmp_path, root):
         "queue_propose_sweep",
     }
     assert set(tasking_mcp.tools_for(s.callers[1].lanes["real"])) == reads
+    assert set(tasking_mcp.tools_for(s.callers[2].lanes["real"])) == reads | {
+        "queue_propose_hold",
+        "queue_propose_release",
+    }
 
 
 def test_a_read_only_lane_cannot_call_a_propose_tool(served, root):
@@ -272,13 +286,14 @@ def test_list_active_orders_by_expiry_and_shapes_rows(served):
     assert [i["id"] for i in out["items"]] == [
         "TASK-20270101-01",  # clamped to created+24h: long past
         "HOLD-20270105-01",  # no ltov: created+7d = 2027-01-12
+        "HOLD-20270106-01",
         "RFI-20270109-01",
     ]
-    rfi = out["items"][2]
+    rfi = out["items"][3]
     assert rfi["status"] == "open" and rfi["updates"] == 1 and rfi["hold"] is False
     assert rfi["done_when"].startswith("the sensor answers")
     assert out["items"][1]["hold"] is True
-    assert out["pending_ops"] == 0 and out["count"] == 3
+    assert out["pending_ops"] == 0 and out["count"] == 4
 
 
 def test_validate_reports_problems_and_exempts_holds(served):
@@ -404,6 +419,70 @@ def test_lookalike_hold_status_text_cannot_be_proposed(root, served):
     err, _ = tool(served(), "queue_propose_update",
                   {"id": "RFI-20270109-01", "status": "done (hold released)", "reason": "r"})  # fmt: skip
     assert err and ops(root) == []
+
+
+# ---------------------------------------------------------------- holds
+
+HOLD = {"action": "Do not start EX-7.", "rationale": "guest is off", "done_when": "it is back"}
+
+
+def test_a_hold_and_its_release_are_one_record_each(root, served):
+    before = (root / "snapshot" / "tasking" / "queue.md").read_text()
+    srv = served(uid=SEAT)
+    err, out = tool(srv, "queue_propose_hold", {**HOLD, "related": "a.md"})
+    assert not err and out == {"path": "tasking-ops/seat/20270110T093015Z-001.json",
+                               "applied": False}  # fmt: skip
+    head = {"format": "hnx-tasking-op/1", "agent": "seat", "lane": "real",
+            "written": "20270110T093015Z"}  # fmt: skip
+    rec = json.loads((root / "outbox" / out["path"]).read_text())
+    assert rec == {**head, "op": "hold", **HOLD, "related": "a.md"}
+    err, out = tool(
+        srv, "queue_propose_release", {"id": "HOLD-20270106-01", "reason": "it is back"}
+    )
+    assert not err and out["applied"] is False
+    assert json.loads((root / "outbox" / out["path"]).read_text()) == {
+        **head, "op": "release", "id": "HOLD-20270106-01", "reason": "it is back",
+        "seen_status": "open",
+    }  # fmt: skip
+    assert (root / "snapshot" / "tasking" / "queue.md").read_text() == before
+
+
+@pytest.mark.parametrize(
+    "name, args, needle",
+    [
+        ("queue_propose_hold", {**HOLD, "action": "a\n### HOLD-20270110-09"}, "action"),
+        ("queue_propose_hold", {**HOLD, "done_when": " "}, "done_when"),
+        ("queue_propose_hold", {**HOLD, "rationale": "x" * 1001}, "rationale"),
+        ("queue_propose_hold", {**HOLD, "related": ["a.md"]}, "related"),
+        ("queue_propose_hold", {"action": "a", "rationale": "b"}, "done_when"),
+        ("queue_propose_hold", {**HOLD, "status": "done"}, "arguments"),
+        ("queue_propose_release", {"id": "RFI-20270109-01", "reason": "r"}, "hold's id"),
+        ("queue_propose_release", {"id": "HOLD-20270106-02", "reason": "r"}, "not an active"),
+        ("queue_propose_release", {"id": "HOLD-20270105-01", "reason": "r"}, "its own holds"),
+        ("queue_propose_release", {"id": "HOLD-20270106-01", "reason": "a\nb"}, "reason"),
+        ("queue_propose_release", {"id": "HOLD-20270106-01", "reason": "a\ud800"}, "reason"),
+        ("queue_propose_release", {"id": "HOLD-20270106-01"}, "reason"),
+    ],
+)
+def test_hold_refusals_write_nothing(root, served, name, args, needle):
+    err, text = tool(served(uid=SEAT), name, args)
+    assert err and needle in text
+    assert ops(root, "seat") == []
+
+
+def test_holding_and_proposing_are_separate_rights(root, served):
+    def unknown(uid, name, args):
+        res = rpc(served(uid=uid), "tools/call", {"name": name, "arguments": args})
+        return res.get("error", {}).get("message") == "unknown tool"
+
+    release = {"id": "HOLD-20270106-01", "reason": "r"}
+    for uid in (ME, READER):  # an agent that may propose may not hold
+        assert unknown(uid, "queue_propose_hold", HOLD)
+        assert unknown(uid, "queue_propose_release", release)
+    assert unknown(SEAT, "queue_propose_sweep", {"kind": "closed"})
+    update = {"id": "RFI-20270109-01", "status": "done", "reason": "r"}
+    assert unknown(SEAT, "queue_propose_update", update)
+    assert ops(root) == ops(root, "seat") == ops(root, "reader") == []
 
 
 # ---------------------------------------------------------------- propose_sweep

@@ -200,7 +200,9 @@ _AGENT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _USER = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
 _LANE = re.compile(r"[a-z][a-z0-9_-]{0,15}")
 _URL_PATH = re.compile(r"/[A-Za-z0-9._~/-]*")
-_NO_CTRL = re.compile(r"[\x00-\x1f\x7f]")
+_NO_CTRL = re.compile(
+    r"[\x00-\x1f\x7f\ud800-\udfff]"
+)  # nor half of a surrogate pair: it cannot be stored
 _MAX_PATH = 400
 
 INSTRUCTIONS = (
