@@ -3,6 +3,7 @@
 # interpreter st2.conf names (3.11), then homelab-next installed into it by hash, once per wheel (the
 # marker names the wheel and the lock). The virtualenv is the runner's to write; it is rebuilt from
 # the wheel at any time, so it is not backed up.
+# hashed-lookup-identifiers: 3 (the runtime's build id; compared with no file, tests/modules/test_file_lookup_hash.py)
 - name: Read the marker of the installed runtime
   ansible.builtin.slurp:
     src: "{{ stackstorm_data_root }}/virtualenvs/{{ stackstorm_pack_ref }}/.hnx-installed"

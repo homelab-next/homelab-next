@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# hashed-lookup-identifiers: 2 (the runtime's build id; compared with no file, tests/modules/test_file_lookup_hash.py)
 - name: Validate the inputs
   ansible.builtin.include_tasks: validate.yml
 

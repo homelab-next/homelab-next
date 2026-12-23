@@ -20,7 +20,7 @@
       ansible.builtin.assert:
         that:
           - cti_research_files.results | rejectattr('stat.exists') | list | length == 0
-          - cti_research_files.results[0].stat.checksum == (lookup('ansible.builtin.file', 'hnx_cti_research.py') | hash('sha256'))
+          - cti_research_files.results[0].stat.checksum == (lookup('ansible.builtin.file', 'hnx_cti_research.py', rstrip=false) | hash('sha256'))
         fail_msg: "cti-research: a file is missing or the installed driver differs from the role's (run the install): {{ cti_research_files.results | rejectattr('stat.exists') | map(attribute='item') | list }}"
     - name: Judge each placed lane's jobs (the last run's record, its status and its age)
       ansible.builtin.command:
