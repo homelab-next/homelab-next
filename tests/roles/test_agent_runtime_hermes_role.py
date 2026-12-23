@@ -22,6 +22,7 @@ import json
 import os
 import platform
 import pwd
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -99,6 +100,7 @@ class World:
             {
                 "runtime-abc/notes.txt": b"one\ntwo\n",
                 "runtime-abc/hermes_cli/main.py": b"print('ran')\n",
+                "runtime-abc/samples/old.py": b"print 'another Python'\n",
                 "runtime-abc/tool.sh": (b"#!/bin/sh\n", 0o755),
                 "runtime-abc/link": "notes.txt",
             },
@@ -320,6 +322,87 @@ def test_an_interrupted_build_is_built_again_and_a_changed_release_fails_its_aud
     assert p.returncode == 1 and "other pins" in p.stderr
 
 
+def _body():
+    spec = importlib.util.spec_from_file_location("hnx_body", MODULE / "runtime" / "runner_body.py")
+    body = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(body)
+    return body
+
+
+def _files(root: Path) -> dict[str, int]:
+    return {str(p): p.lstat().st_mtime_ns for p in root.rglob("*")}
+
+
+def test_a_session_reads_the_releases_compiled_files_and_writes_none(world, tmp_path):
+    release = tmp_path / "releases" / "0123456789abcdef"
+    release.parent.mkdir()
+    p = world.helper("install", release, world.bundle())
+    assert p.returncode == 0, p.stderr
+    out = json.loads(p.stdout)
+    # the tree gained nothing, and the file that is not this Python's is named, not fatal
+    assert pt.tree_sha256(release / "tree") == world.patched
+    assert out["compiled"] >= 2 and out["not_compiled"] == ["tree/samples/old.py"]
+
+    # as the runner body starts it, given a `current` link: by the paths the install compiled
+    (tmp_path / "current").symlink_to("releases/0123456789abcdef")
+    current = tmp_path / "current"
+    cached, python, tree = _body().compiled(str(current / "venv/bin/python"), str(current / "tree"))
+    real = release.resolve()
+    assert cached == {"PYTHONPYCACHEPREFIX": str(real / "pycache")}
+    assert (python, tree) == (str(real / "venv/bin/python"), str(real / "tree"))
+    env = {"PYTHONPATH": tree, "PYTHONDONTWRITEBYTECODE": "1", **cached}
+    before = _files(release)
+
+    def session(code: str):
+        return subprocess.run(
+            [python, "-v", "-c", code],
+            env=env,
+            cwd=tree,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    ran = session("import hermes_cli.main, hnxdemo")
+    assert ran.returncode == 0 and "ran" in ran.stdout, ran.stderr
+    for source in ("tree/hermes_cli/main", "hnxdemo/__init__"):
+        loaded = [line for line in ran.stderr.splitlines() if line.startswith("# code object from")]
+        assert any(source.split("/")[-1] in ln and "pycache" in ln for ln in loaded), source
+        assert not any(ln.rstrip("'").endswith(f"{source}.py") for ln in loaded), source
+    assert _files(release) == before
+
+    # checked-hash: an edited source never runs as its old compiled code
+    main = release / "tree" / "hermes_cli" / "main.py"
+    stamp = main.stat()
+    main.write_bytes(b"print('new')\n")
+    os.utime(main, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert "new" in session("import hermes_cli.main").stdout
+    main.write_bytes(b"print('ran')\n")
+
+    # the audit holds the compiled files: one changed, one added, all gone
+    assert world.helper("audit", release).returncode == 0
+    (pyc,) = (release / "pycache").rglob("tree/hermes_cli/main.*.pyc")
+    good = pyc.read_bytes()
+    for spoil in (
+        lambda: pyc.write_bytes(good + b"\0"),
+        lambda: pyc.with_name("planted.pyc").write_bytes(good),
+        lambda: shutil.rmtree(release / "pycache"),
+    ):
+        pyc.write_bytes(good)
+        pyc.with_name("planted.pyc").unlink(missing_ok=True)
+        spoil()
+        p = world.helper("audit", release)
+        assert p.returncode == 1 and "pycache" in p.stderr, p.stdout + p.stderr
+
+
+def test_a_tree_with_no_compiled_directory_is_started_as_it_is_given(tmp_path):
+    assert _body().compiled("venv/bin/python", str(tmp_path / "tree")) == (
+        {},
+        "venv/bin/python",
+        str(tmp_path / "tree"),
+    )
+
+
 def test_the_helper_is_standard_library_only_and_what_the_bundle_tool_names_is_what_the_role_pins():
     spec = importlib.util.spec_from_file_location("hnx_install_helper", HELPER)
     helper = importlib.util.module_from_spec(spec)
@@ -403,6 +486,7 @@ def test_the_role_installs_once_audits_and_rolls_back_without_the_bundle(tmp_pat
     assert first.startswith("releases/") and (release / "installed").is_file()
     assert pt.tree_sha256(release / "tree") == world.patched
     assert f"tree sha256 {world.patched}" in r.stdout
+    assert "1 did not compile: tree/samples/old.py" in r.stdout
     assert str(release / "venv" / "bin" / "python") in r.stdout
     assert not list((prefix / "releases").glob(".*"))  # the bundle's copy is gone
 

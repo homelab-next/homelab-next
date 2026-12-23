@@ -7,7 +7,7 @@
 #   owner: maintainers
 #   trigger: [make:agent-runtime-hermes-conformance, make:agent-runtime-hermes-bundle, ci:ci/agent-runtime-hermes, ci:ci/agent-runtime-hermes-install, ci:ci/agent-runtime-hermes-unit]
 #   inputs: modules/agent-runtime-hermes (the manifest, runtime/pin.yml, runtime/requirements.txt); a work directory; the network for fetch and bundle only
-#   outputs: the work directory (source.tar.gz, venv, tree, stock); the two verdicts; or the bundle file and its sha256
+#   outputs: the work directory (source.tar.gz, venv, tree, stock, pycache); the two verdicts; or the bundle file and its sha256
 #   exit:
 #     "0": the step passed
 #     "1": a digest did not match, a check of the provider did not pass, or upstream as shipped passed a check the module exists for
@@ -26,7 +26,8 @@ Three steps, so a job can drop the network between the first and the rest:
     unpacks the archive to ``DIR/stock`` and holds the tree to the pin's ``tree_sha256``; applies
     the manifest's ``patches`` to a second copy (``homelabnext.modules.patches.build``, which
     holds the archive to ``applies_to`` and the result to ``patched_sha256``) and leaves it at
-    ``DIR/tree``.
+    ``DIR/tree``. The patched tree, the environment and the standard library are compiled into
+    ``DIR/pycache``, as an install does.
 
 ``run --work DIR`` (no network: loopback only)
     runs the ``agent-runner`` suite against the module's runner body under the reference
@@ -51,6 +52,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import io
 import json
 import platform
@@ -68,6 +70,8 @@ sys.path.insert(0, str(REPO))
 MODULE = REPO / "modules" / "agent-runtime-hermes"
 BODY = REPO / "modules/agent-runtime-hermes/runtime/runner_body.py"
 PLUGIN = REPO / "modules/agent-runtime-hermes/runtime/plugin/hnx-usage/__init__.py"
+#: the role's install helper, whose compile step ``build`` shares
+HELPER = MODULE / "roles/agent_runtime_hermes/files/hnx_agent_runtime_install.py"
 
 #: what upstream as shipped must fail: it reports one usage total per run (no call is sized), no
 #: tool call, and sends no ``_meta`` on an MCP call
@@ -289,6 +293,24 @@ def bundle(work: Path, out: Path, index_url: str | None) -> int:
     return 0
 
 
+def _compile(work: Path) -> None:
+    """The patched tree, the environment and the standard library compiled once into
+    ``work/pycache``, as the role's install does, so no session of the suite does it again."""
+    spec = importlib.util.spec_from_file_location("hnx_agent_runtime_install", HELPER)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    real = work.resolve()
+    python = real / "venv" / "bin" / "python"
+    code = "import sysconfig; print(sysconfig.get_path('stdlib'))"
+    stdlib = helper.run([str(python), "-I", "-B", "-c", code], "asking for the library", cwd=real)
+    cache = real / helper.COMPILED
+    if cache.exists():
+        shutil.rmtree(cache)
+    sources = [real / "tree", real / "venv" / "lib", Path(stdlib.strip())]
+    out = helper.compile_python(python, cache, sources, real)
+    print(f"build: compiled {out['compiled']} Python files; {len(out['failed'])} did not")
+
+
 def build(work: Path) -> int:
     from homelabnext.modules import patches as pt
 
@@ -317,6 +339,7 @@ def build(work: Path) -> int:
     root.rename(work / "tree")
     for name in ("unpack-stock", "unpack-tree"):
         shutil.rmtree(work / name, ignore_errors=True)
+    _compile(work)
     print(f"build: stock tree {digest}; patched tree {patched}")
     return 0
 

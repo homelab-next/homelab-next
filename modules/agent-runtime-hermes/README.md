@@ -105,13 +105,30 @@ the control node:
 | the runner body, the plugin, `requirements.txt` | the sha256 of each file as it is on the control node |
 
 A release holds `python/` (the interpreter), `venv/` (the wheels), `tree/` (the patched source,
-whose digest is the manifest's last `patched_sha256`) and `runtime/` (the body and its plugin).
+whose digest is the manifest's last `patched_sha256`), `runtime/` (the body and its plugin) and
+`pycache/` (the compiled files, below).
 Everything in it is root's and nothing is writable by a group or by others. A release without its
 `installed` record is an interrupted build: nothing runs from it and the next run builds it
 again. A release with its record is never written again.
 
+**Compiled once, at install.** A session can write nothing into its release, so without this it
+compiles the runtime's Python files again every time. The helper compiles the tree, the
+environment's libraries and the interpreter's with the release's own interpreter into `pycache/`,
+which mirrors their paths; the runner body names it in `PYTHONPYCACHEPREFIX` for the runtime and
+the interpreters it starts. The tree itself gains no file and keeps its digest. The role reports
+how many files compiled and names the first ones that did not (another Python's samples,
+templates); those do not fail the install. A full disk does.
+
+- The compiled files are **checked-hash** ones: the interpreter reads each source and compiles it
+  afresh if it changed. Timestamps could leave an edited source running its old code, and
+  unchecked-hash files are never compared with their source at all.
+- That check does not show that the compiled code is the source's, so the release's record holds
+  the digest of all of `pycache/`, and the audit reads it back. Unlike the tree's digest, it is
+  not a pin from the control node: it is the one recorded at install, on the guest.
+- It costs disk for every release kept (a few hundred MiB) and a longer install.
+
 The role then audits the release (`--tags validate` does only that, and changes nothing): the
-tree's digest, the installed files, the interpreter's version, the installed distributions against
+tree's digest, the compiled files' digest, the installed files, the interpreter's version, the installed distributions against
 the record, owners and modes. It sets three facts for the deploy that renders the launcher:
 
 | Fact | What it is |
