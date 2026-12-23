@@ -437,6 +437,26 @@ def test_a_source_that_failed_has_its_last_reading_not_its_last_try(rig):
     assert all(x["value"] is None and x["last_read"] == iso(T0) for x in old["readings"])
 
 
+@pytest.mark.parametrize("many", [False, True])
+def test_the_card_of_a_silent_source_never_calls_a_try_a_read(rig, many):
+    """The page and the phone's data agree on when a silent source was last read."""
+    r = rig()
+    for spec in r.lab.specs:
+        r.lab.rec(spec.id, d("a", "ok", "fine", value=1))
+    r.lab.clock.advance(10 * 86400)
+    silent = [s.id for s in r.lab.specs][: 3 if many else 1]
+    for spec in r.lab.specs:  # tried again just now: the silent ones give no answer
+        failed = {"error": "timeout"} if spec.id in silent else {}
+        r.lab.rec(spec.id, *([] if failed else [d("a", "ok", "fine", value=1)]), **failed)
+    r.lab.clock.advance(60)
+    cards = re.findall(r'<div class="hcard [a-z]+">.*?</details></div>', r.lab.root(), re.S)
+    items = [i for x in r.get(HOME)["lanes"] for i in x["items"]]
+    assert [i["kind"] for i in items] == ["source"] and len(cards) == 1
+    assert items[0]["last_read"] == iso(T0) and "10d" in items[0]["when"]
+    assert "last read" not in cards[0]
+    assert f"{items[0]['when']} &middot; last tried 1m" in cards[0]
+
+
 def test_with_the_broker_down_no_count_is_a_zero(rig):
     r = rig()
     r.fill()
