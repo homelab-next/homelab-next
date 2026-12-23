@@ -42,8 +42,8 @@ import argparse
 import hashlib
 import json
 import os
-import random
 import re
+import secrets
 import socket
 import stat
 import struct
@@ -474,7 +474,7 @@ def cmd_archive_apply(args: argparse.Namespace) -> dict[str, Any]:
         and not args.overwrite
     ):
         raise Refused("the config folder already holds zones; pass --overwrite to replace them")
-    stage = os.path.join(config, f".restore-{random.randrange(1 << 32):08x}")
+    stage = os.path.join(config, f".restore-{secrets.randbelow(1 << 32):08x}")
     os.mkdir(stage, 0o700)
     placed = []
     try:
@@ -512,7 +512,7 @@ def build_query(name: str, qtype: str, qid: int | None = None) -> bytes:
     labels = [p for p in name.rstrip(".").split(".") if p]
     if not labels or any(len(p) > 63 for p in labels):
         raise Refused(f"{name!r}: not a DNS name")
-    qid = random.randrange(1 << 16) if qid is None else qid
+    qid = secrets.randbelow(1 << 16) if qid is None else qid
     qname = b"".join(bytes([len(p)]) + p.encode("ascii") for p in labels) + b"\x00"
     return (
         struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0)
@@ -576,7 +576,7 @@ def parse_answer(msg: bytes, qid: int) -> dict[str, Any]:
 
 
 def dns_ask(server: str, port: int, name: str, qtype: str, timeout: float = 5.0) -> dict[str, Any]:
-    qid = random.randrange(1 << 16)
+    qid = secrets.randbelow(1 << 16)
     query = build_query(name, qtype, qid)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.settimeout(timeout)
