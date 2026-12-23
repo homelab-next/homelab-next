@@ -162,7 +162,7 @@ One writer per `(table, source)` is assumed.
 
 ## The defence graph (`defence_graph.py`, `hnx lake defence-graph`)
 
-ADR-0056 decision 3: six tables in the `blue` namespace that answer, for a threat lead or an
+ADR-0056 decision 3: seven tables in the `blue` namespace that answer, for a threat lead or an
 alert, *is the affected thing ours, do we collect telemetry that would show it, does a rule watch
 it*. A deterministic job (no model) builds them from one site inputs file
 (`homelabnext.blue.defence_graph_inputs/v1`, [the fictional example](../../examples/blue/defence-graph-inputs.json))
@@ -175,6 +175,7 @@ and four reads of the lake.
 | `rule_coverage` | shipped detection | `techniques`, `needs_decoder` / `needs_source_kind` (`needs_resolved` false: unresolved, counted as any SIEM agent source), `live_sources`, `fires_30d` (null: the findings do not name this rule) |
 | `coverage_gap` | host asset x technique | `state`: `covered`, `rule_no_source`, `source_no_rule`, `blind`; `missing` (the need no source meets), `stale_sources` |
 | `lead_gap` | threat lead (`matches_our_stack`) x affected asset x technique | the same state for the lead's own techniques; `match_kind` `exact`, `related` (judged by rules of the same parent technique) or `none` |
+| `exercise` | technique x check x test guest | what the last recorded `hnx exercise check` answered (`verdict` caught, missed or seen_other), `checked_at`, claimed `rules`; from the inputs' `exercises` |
 | `build` | completed build | the freshness check; history (never pruned by a build) |
 
 Every row carries `build_id`, `snapshot_date`, `built_at`, `source` and `tlp` (`amber`: posture never
