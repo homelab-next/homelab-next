@@ -198,12 +198,10 @@ CHECKS: dict[str, Check] = {
             (
                 Arg("host", _s(HOST), member="host", required=True),
                 Arg("name", _s(LITERAL), flag="--name"),
-                Arg("logs", _s(WORD), flag="--logs"),
-                Arg("tail", _i(1, 200), flag="--tail"),
-                Arg("grep", _s(LITERAL), flag="--grep"),
+                # no log tail: a log line can hold a password, and nothing on this path redacts it
                 Arg("expect", _arr(_s(WORD), 20), flag="--expect", after_flag=True),
             ),
-            "containers on a host, optionally one log tail",
+            "containers on a host and their state, no log text",
         ),
         Check(
             "host-health",

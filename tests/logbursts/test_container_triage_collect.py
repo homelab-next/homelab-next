@@ -8,8 +8,10 @@ from pathlib import Path
 import pytest
 
 from homelabnext.container_triage_collect import (
+    LOG_BYTES,
     CollectError,
     main,
+    read_log_tail,
     record_verdicts,
     triage_host,
 )
@@ -120,3 +122,15 @@ def test_main_exits_1_when_docker_fails(monkeypatch, capsys):
     monkeypatch.setattr("homelabnext.container_triage_collect.run_command", lambda a, t: (1, b""))
     assert main([]) == 1
     assert "container-triage-collect" in capsys.readouterr().err
+
+
+def test_a_line_the_byte_cut_lands_in_is_left_out_whole():
+    last = "permission denied\n"
+    # the cut falls just before the value: what is left of the line would have no key
+    cut = "password=" + "v" * (LOG_BYTES - len(last) - 1) + "\n"
+    tail = read_log_tail(FakeDocker([], {"x": cut + last}), "x")
+    assert tail == last
+    # a cut that falls on a line's start loses nothing
+    whole = "y" * (LOG_BYTES - len(last) - 1) + "\n"
+    assert read_log_tail(FakeDocker([], {"x": "older\n" + whole + last}), "x") == whole + last
+    assert read_log_tail(FakeDocker([], {"x": last}), "x") == last

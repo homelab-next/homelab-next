@@ -12,7 +12,9 @@ and healthcheck failure. Inspect state separately identifies an OOM kill and an
 unhealthy container. Exit zero with restarts but no signature is only a clean
 exit loop, never an inferred cause. When signatures overlap, the fixed priority
 below selects the strongest diagnosis and ``also_matched`` reports the rest.
-Evidence retains only matching lines and redacts credentials before returning.
+Evidence retains only matching lines and redacts credentials before returning: what the
+screener (:mod:`homelabnext.agent.screen`) calls a secret, plus any bearer word and any long
+hex or base64 run.  Addresses and names stay, because a diagnosis needs them.
 """
 
 from __future__ import annotations
@@ -23,6 +25,8 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+
+from homelabnext.agent.screen import SECRET_TYPES, Screener
 
 _SIGNATURES: tuple[tuple[str, tuple[re.Pattern[str], ...]], ...] = (
     (
@@ -89,11 +93,19 @@ _PRIORITY = (
     + [name for name, _ in _SIGNATURES if name not in _JVM_OOM_CLASSES]
     + ["clean_exit_restart_loop", "unknown"]
 )
-_REDACTIONS = (
-    (re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)(\b(?:password|secret|token)\s*[=:]\s*)[^\s,;]+"), r"\1[REDACTED]"),
-    (re.compile(r"\b(?:[A-Fa-f0-9]{32,}|[A-Za-z0-9+/]{40,}={0,2})\b"), "[REDACTED]"),
+# Stricter than the screener, for log evidence: any bearer word, however short, and any long
+# hex or base64 run.
+_BEARER = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+")
+_BLOB = re.compile(r"\b(?:[A-Fa-f0-9]{32,}|[A-Za-z0-9+/]{40,}={0,2})\b")
+# What follows a secret key is redacted whatever it looks like. The screener passes over values
+# that read as placeholders and ends one at a bracket or a semicolon; in evidence both can be a
+# password. After "=" everything up to a space goes; a quoted value is the screener's.
+_ASSIGNED = re.compile(
+    r"(?i)((?:password|passwd|pwd|secret|token|api[_-]?key)=(?!>)\s*)(?![\"'])[^\s]+"
 )
+_LABELLED = re.compile(r"(?i)(\b(?:password|secret|token)\s*:\s*)[^\s,;\"']+[^\s,;]*")
+# one part of a file path: a lower-case or capitalised word, perhaps numbered, or a number
+_PATH_PART = re.compile(r"[a-z]{1,24}\d{0,4}|[A-Z][a-z]{1,23}\d{0,4}|\d{1,12}|")
 
 
 def _inspect_object(inspect_data: Any) -> Mapping[str, Any]:
@@ -112,10 +124,24 @@ def _safe_text(value: Any, limit: int = 120) -> str | None:
     return value[:limit]
 
 
+def _blob(match: re.Match[str]) -> str:
+    """A long run is redacted, unless it reads as a path (every part between slashes a word)."""
+    parts = match[0].split("/")
+    if len(parts) > 2 and all(_PATH_PART.fullmatch(part) for part in parts):
+        return match[0]
+    return "[REDACTED]"
+
+
 def _redact(line: str) -> str:
-    for pattern, replacement in _REDACTIONS:
-        line = pattern.sub(replacement, line)
-    return line[:300]
+    """The whole line redacted, then cut: a cut first could split a secret from what marks it."""
+    # the agents' screener, credential types only: addresses and names are what a diagnosis needs
+    spans = Screener(types=SECRET_TYPES).find(line)
+    for start, end, _type, _value in reversed(spans):
+        line = f"{line[:start]}[REDACTED]{line[end:]}"
+    line = _ASSIGNED.sub(r"\1[REDACTED]", line)
+    line = _LABELLED.sub(r"\1[REDACTED]", line)
+    line = _BEARER.sub(r"\1[REDACTED]", line)
+    return _BLOB.sub(_blob, line)[:300]
 
 
 def _matches(log_text: str) -> dict[str, list[str]]:
