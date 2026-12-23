@@ -105,6 +105,7 @@ class Host:
             "needrestart_state_dir": str(tmp_path / "state"),
             "needrestart_reboot_required_file": str(self.reboot_file),
             "needrestart_cli": str(tmp_path / "needrestart"),
+            "needrestart_boot_dir": str(tmp_path / "boot"),
             "needrestart_busctl_cli": str(tmp_path / "busctl"),
             "needrestart_shutdown_cli": str(tmp_path / "shutdown"),
             "needrestart_mode": mode,

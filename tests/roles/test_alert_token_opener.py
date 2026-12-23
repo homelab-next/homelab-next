@@ -49,6 +49,7 @@ def _vars(role, url, token_file):
             "busctl_cli": "/bin/false",
             "shutdown_cli": "/bin/false",
             "reboot_metric_dir": "",
+            "boot_dir": "/nonexistent",
         },
         "lynis": {
             "dpkg_cli": "/bin/false",
