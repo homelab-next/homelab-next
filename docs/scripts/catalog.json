@@ -1096,7 +1096,7 @@
     {
       "exit": {
         "0": "the research was judged ok and no alert post failed",
-        "1": "the run ended not ok (empty, engine_error, timeout, engine_unavailable) or an alert post failed; its record and last-run summary are written",
+        "1": "the run ended not ok (empty, engine_error, no-result, private-source, timeout, engine_unavailable) or an alert post failed; its record and last-run summary are written",
         "143": "stopped by SIGTERM (the research is asked to terminate; no record)",
         "2": "refused before any work (bad arguments, a job table or list that does not validate, a run file the dispatcher's reader refused)"
       },
@@ -1108,7 +1108,7 @@
       "outputs": "<lane root>/out/<job>/<run_id>.json (hnx-cti-research/1), <lane root>/state/<job>.last.json, one short alert to the notify service when configured, and log lines",
       "owner": "operator",
       "path": "modules/cti-research/roles/cti_research/files/hnx_cti_research.py",
-      "purpose": "Run one bounded research on the research service for a named subject and source list, judge the report against the floors, tag it by form and write one record and a last-run summary under the lane's root.",
+      "purpose": "Run one bounded research on the research service for a named subject and source list, judge the report and what it cites against the floors, tag it by form and write one record and a last-run summary under the lane's root.",
       "status": "active",
       "trigger": [
         "role:cti_research"

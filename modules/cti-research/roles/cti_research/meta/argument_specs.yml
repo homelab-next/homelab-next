@@ -108,6 +108,18 @@ argument_specs:
         type: int
         description: The default minimum number of cited sources below which a run is empty.
         default: 3
+      cti_research_min_public_hosts:
+        type: int
+        description: The default minimum number of distinct public hosts cited below which a run is no-result.
+        default: 3
+      cti_research_private_domains:
+        type: list
+        description: The site's own domains; one of them anywhere in a report fails the run as private-source.
+        default: []
+      cti_research_private_networks:
+        type: list
+        description: The site's own IPv4 ranges (CIDR); an address in one anywhere in a report fails the run as private-source.
+        default: []
       cti_research_poll_interval_s:
         type: int
         description: Seconds between the driver's status polls of one research.

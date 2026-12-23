@@ -64,6 +64,10 @@ argument_specs:
         description: Engine names to disable, each rendered as an engines entry with disabled true. use_default_settings merges an entry into the default engine of that name by name, so every other engine
           keeps its default; a misspelled name adds a stray engine entry instead of disabling one.
         default: []
+      searxng_engines_enabled:
+        type: list
+        description: Engine names to switch on that the product ships switched off, each rendered as an engines entry with disabled false; none may also be disabled.
+        default: []
       searxng_mem_limit:
         type: str
         description: Container memory limit.
@@ -203,6 +207,10 @@ argument_specs:
         description: Engine names to disable, each rendered as an engines entry with disabled true. use_default_settings merges an entry into the default engine of that name by name, so every other engine
           keeps its default; a misspelled name adds a stray engine entry instead of disabling one.
         default: []
+      searxng_engines_enabled:
+        type: list
+        description: Engine names to switch on that the product ships switched off, each rendered as an engines entry with disabled false; none may also be disabled.
+        default: []
       searxng_health_query:
         type: str
         description: The query the health hook searches for.
@@ -291,6 +299,10 @@ argument_specs:
         type: list
         description: Engine names to disable, each rendered as an engines entry with disabled true. use_default_settings merges an entry into the default engine of that name by name, so every other engine
           keeps its default; a misspelled name adds a stray engine entry instead of disabling one.
+        default: []
+      searxng_engines_enabled:
+        type: list
+        description: Engine names to switch on that the product ships switched off, each rendered as an engines entry with disabled false; none may also be disabled.
         default: []
       searxng_health_query:
         type: str

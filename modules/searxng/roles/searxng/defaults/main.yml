@@ -25,6 +25,9 @@ searxng_request_timeout: 3.0
 # engine names to disable; every other engine keeps its default (use_default_settings: true merges
 # an engines entry into the default engine of that name by name)
 searxng_engines_disabled: []
+# engine names to switch on that the product ships switched off (a metasearch whose default engines
+# all refuse the site's address finds nothing)
+searxng_engines_enabled: []
 searxng_mem_limit: 768m
 searxng_start: true
 searxng_validate_with_docker: true

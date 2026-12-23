@@ -18,10 +18,14 @@ server:
   public_instance: false
 outgoing:
   request_timeout: {{ searxng_request_timeout | float }}
-{% if searxng_engines_disabled | length > 0 %}
+{% if searxng_engines_disabled | length > 0 or searxng_engines_enabled | length > 0 %}
 engines:
 {% for name in searxng_engines_disabled %}
   - name: {{ name | to_json }}
     disabled: true
+{% endfor %}
+{% for name in searxng_engines_enabled %}
+  - name: {{ name | to_json }}
+    disabled: false
 {% endfor %}
 {% endif %}

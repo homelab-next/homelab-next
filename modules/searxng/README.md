@@ -50,6 +50,11 @@ would also add a second container and break the JSON callers; the role does not 
 directory. It is never put in the compose file, the container's environment or any log: the tasks that
 touch it run under `no_log`, and the health hook fails if the file is not 0600.
 
+**Enabling engines.** `searxng_engines_enabled` (default `[]`) switches on engines the product ships
+switched off (`disabled: false`, merged by name the same way). Use it when the default web engines refuse or
+throttle the site's address: the search then answers with what is left, often an encyclopaedia only, and the
+health query still passes.
+
 **Disabling engines.** `searxng_engines_disabled` (default `[]`) is a list of engine names; each is
 rendered as `engines: [{name: <name>, disabled: true}]`. Because the file uses
 `use_default_settings: true` (not the `keep_only` or `remove` forms), an `engines` entry is **merged

@@ -25,7 +25,7 @@ cti_research_username_ref: secret:cti-research/username
 cti_research_passphrase_ref: secret:cti-research/passphrase
 
 # the job table: job id -> {report_type, subject, list, template, since_days, tlp, max_runtime_s,
-# max_age_s, min_report_chars, min_sources, alert_on}. Two EXAMPLES; the site supplies real subjects.
+# max_age_s, min_report_chars, min_sources, min_public_hosts, alert_on}. Two EXAMPLES; the site supplies real subjects.
 cti_research_jobs:
   threat-weekly:
     report_type: brief
@@ -55,6 +55,13 @@ cti_research_prompts: {}
 # the floors' defaults for jobs that do not set their own (LL-655), and the driver's polling
 cti_research_min_report_chars: 1500
 cti_research_min_sources: 3
+# a report that cites fewer distinct public hosts than this, only general encyclopaedias, or whose
+# sections all say "not found" is `no-result`, not `ok`
+cti_research_min_public_hosts: 3
+# the site's own domains and IPv4 ranges: one of them anywhere in a report is `private-source`. Every
+# entry of the source list must be public whatever these say
+cti_research_private_domains: []
+cti_research_private_networks: []
 cti_research_poll_interval_s: 15
 
 # health: a job with no run yet right after an install is unhealthy (as cti-pipeline's freshness

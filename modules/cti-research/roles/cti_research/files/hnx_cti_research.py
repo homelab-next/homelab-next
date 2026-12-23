@@ -3,7 +3,7 @@
 # hnx-script:
 #   id: cti-research
 #   kind: job
-#   purpose: Run one bounded research on the research service for a named subject and source list, judge the report against the floors, tag it by form and write one record and a last-run summary under the lane's root.
+#   purpose: Run one bounded research on the research service for a named subject and source list, judge the report and what it cites against the floors, tag it by form and write one record and a last-run summary under the lane's root.
 #   owner: operator
 #   trigger: [role:cti_research]
 #   inputs: the job table, the source lists and the prompt templates (the config directory), the research service's HTTP API (account from systemd credentials), the dispatcher's run file (through its reader)
@@ -11,7 +11,7 @@
 #   installs_to: /usr/local/libexec/homelabnext/hnx-cti-research
 #   exit:
 #     "0": the research was judged ok and no alert post failed
-#     "1": the run ended not ok (empty, engine_error, timeout, engine_unavailable) or an alert post failed; its record and last-run summary are written
+#     "1": the run ended not ok (empty, engine_error, no-result, private-source, timeout, engine_unavailable) or an alert post failed; its record and last-run summary are written
 #     "2": refused before any work (bad arguments, a job table or list that does not validate, a run file the dispatcher's reader refused)
 #     "143": stopped by SIGTERM (the research is asked to terminate; no record)
 """The driver of module cti-research (modules/cti-research/README.md).
@@ -38,6 +38,7 @@ import argparse
 import contextlib
 import hashlib
 import http.cookiejar
+import ipaddress
 import json
 import os
 import re
@@ -73,10 +74,36 @@ ALERT_ON = ("failure", "always")
 OK, EMPTY, ENGINE_ERROR, TIMEOUT, UNAVAILABLE, FAILED = (
     "ok", "empty", "engine_error", "timeout", "engine_unavailable", "failed",
 )  # fmt: skip
+# judged from what the report cites, never from the model's opinion of its own work
+NO_RESULT, PRIVATE_SOURCE = "no-result", "private-source"
 
 # the floors' defaults; a job may override them (LL-655)
 MIN_REPORT_CHARS = 1500
 MIN_SOURCES = 3
+MIN_PUBLIC_HOSTS = 3
+# general encyclopaedias (with their subdomains): a report that cites nothing else found nothing
+ENCYCLOPAEDIAS = (
+    "britannica.com",
+    "wikidata.org",
+    "wikimedia.org",
+    "wikipedia.org",
+    "wiktionary.org",
+)  # fmt: skip
+# host name endings that never name a public host; a site adds its own (settings private_domains)
+PRIVATE_SUFFIXES = (
+    "arpa",
+    "corp",
+    "home",
+    "internal",
+    "intranet",
+    "invalid",
+    "lan",
+    "local",
+    "localdomain",
+    "localhost",
+    "onion",
+    "test",
+)  # fmt: skip
 MAX_RUNTIME_S = 2700
 POLL_INTERVAL_S = 15.0
 POLL_TRANSIENT_GIVEUP = 5
@@ -111,6 +138,24 @@ CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.IGNORECASE)
 ATTACK_RE = re.compile(r"(?<![A-Za-z0-9.])T\d{4}(?:\.\d{3})?(?![A-Za-z0-9])")
 URL_RE = re.compile(r"https?://[^\s<>\")\]]+")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+# The research service appends its own source list to a report, under this heading: entries
+# "[1, 3] Title (source nr: 1, 3)" with "URL: <address>" on the next line, and "Collection: <name>"
+# for one out of the account's document library
+APPENDED_RE = re.compile(r"^## Sources\b", re.MULTILINE)
+SOURCE_ENTRY_RE = re.compile(r"^\[([\d, ]+)\][^\n]*\n[ \t]*URL:[ \t]*(\S+)", re.MULTILINE)
+COLLECTION_RE = re.compile(r"^[ \t]+Collection:[ \t]*\S.*$", re.MULTILINE)
+# a library entry's address as a relative path (a public site may hold the same words in a path)
+LIBRARY_RE = re.compile(r"(?<![\w.\-/])/library/document/[\w-]*")
+IPV4_RE = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)")
+# a heading or label under which a report lists sources instead of saying something
+SOURCES_HEAD_RE = re.compile(
+    r"^\s*(#{1,6}\s*)?[*_]*\s*(?:\d+\.\s*)?(?:sources|references|bibliography|citations|works cited)"
+    r"(?:\s+(?:cited|consulted|used))?(?:\s*\([^)]*\))?\s*:?\s*[*_]*\s*:?\s*#*\s*$",
+    re.IGNORECASE,
+)
+# a numbered citation: [1], [1, 3], [1-3], and the same in lenticular brackets
+CITATION_RE = re.compile(r"[\[\u3010](\d+(?:\s*[,\u2013-]\s*\d+)*)[\]\u3011]")
+NOT_FOUND = ("not found", "none found", "no information found")
 
 
 class Refused(Exception):
@@ -253,7 +298,7 @@ def check_jobs(jobs_doc, lists: dict[str, dict], prompts: dict[str, str]) -> lis
             errs.append(f"{where}: alert_on must be one of {', '.join(ALERT_ON)}")
         for key, lo, hi in (
             ("since_days", 1, 3650), ("max_runtime_s", 1, 86400), ("max_age_s", 60, 31536000),
-            ("min_report_chars", 1, 1000000), ("min_sources", 0, 1000),
+            ("min_report_chars", 1, 1000000), ("min_sources", 0, 1000), ("min_public_hosts", 0, 1000),
         ):  # fmt: skip
             v = j.get(key)
             if v is not None and (
@@ -425,21 +470,28 @@ class Engine:
             return False
 
 
-def report_parts(report) -> tuple[str, list[dict]]:
-    """The report's text and its cited sources: the service's own list plus the URLs in the text."""
-    if isinstance(report, dict):
-        text = str(report.get("content") or report.get("report") or "")
-        raw = report.get("sources") or []
-    else:
-        text, raw = (report if isinstance(report, str) else ""), []
+def service_sources(report) -> list[dict]:
+    """The service's own source list, one row per address."""
+    raw = report.get("sources") if isinstance(report, dict) else None
     seen: dict[str, dict] = {}
     for s in raw if isinstance(raw, list) else []:
         if isinstance(s, str):
             s = {"url": s}
         if isinstance(s, dict):
             url = str(s.get("url") or s.get("link") or "").strip()
-            if url and url not in seen:
+            # a source with no address is kept: it cannot be shown to be public
+            if url not in seen:
                 seen[url] = {"url": url, "title": str(s.get("title") or s.get("name") or "")[:300]}
+    return list(seen.values())
+
+
+def report_parts(report) -> tuple[str, list[dict]]:
+    """The report's text and its sources: the service's own list plus the URLs in the text."""
+    if isinstance(report, dict):
+        text = str(report.get("content") or report.get("report") or "")
+    else:
+        text = report if isinstance(report, str) else ""
+    seen = {s["url"]: s for s in service_sources(report)}
     for url in URL_RE.findall(text):
         url = url.rstrip(".,;:")
         seen.setdefault(url, {"url": url, "title": ""})
@@ -455,6 +507,133 @@ def judge(text: str, sources: list[dict], min_chars: int, min_sources: int) -> t
         return EMPTY, f"report shorter than {min_chars} characters"
     if len(sources) < min_sources:
         return EMPTY, f"fewer than {min_sources} cited sources"
+    return OK, ""
+
+
+def _is_site_host(host: str, private_domains) -> bool:
+    names = (str(d).strip(".").lower() for d in private_domains)
+    return any(d and (host == d or host.endswith("." + d)) for d in names)
+
+
+def public_host(url: str, private_domains=()) -> str:
+    """The host of an http(s) address on a public host name (lower case, without "www."), else "".
+    By form only, nothing is resolved: a site names its own domains in private_domains."""
+    try:
+        parts = urllib.parse.urlsplit(url.rstrip(".,;:*_`'\""))
+        host = (parts.hostname or "").rstrip(".")
+        _ = parts.port  # raises on a port that is not a number
+    except ValueError:
+        return ""
+    if parts.scheme not in ("http", "https") or parts.username is not None:
+        return ""
+    try:
+        return host if ipaddress.ip_address(host).is_global else ""
+    except ValueError:
+        pass
+    labels = host.split(".")
+    if len(labels) < 2 or not all(re.match(r"^[\w-]+\Z", x) for x in labels):
+        return ""
+    if not re.search(r"[^\W\d_]", labels[-1]) or labels[-1] in PRIVATE_SUFFIXES:
+        return ""
+    if _is_site_host(host, private_domains):
+        return ""
+    return host.removeprefix("www.")
+
+
+def source_entries(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """The source list the service appended: its text and its (numbers, address) entries."""
+    starts = [m.start() for m in APPENDED_RE.finditer(text)]
+    tail = text[starts[-1] :] if starts else ""
+    return tail, SOURCE_ENTRY_RE.findall(tail)
+
+
+def private_addresses(text: str, listed: list[str], private_domains=(), private_networks=()) -> int:
+    """How many things show something that is not public. Every entry of the source list (the
+    service's, and the one it appended to the report) must be a public http(s) address and none may
+    be out of the document library. In the rest of the text only what is surely the site's own
+    counts: its domains, its address ranges, a relative library path. Any other address there is
+    something the report writes about (an indicator, a router, a path), not a source."""
+    tail, entries = source_entries(text)
+    bad = [u for u in [*listed, *(u for _n, u in entries)] if not public_host(u, private_domains)]
+    bad = list(dict.fromkeys(bad))
+    everything = "\n".join([text, *listed])
+    own = list(COLLECTION_RE.findall(tail))
+    own += LIBRARY_RE.findall(text)
+    for d in private_domains:
+        name = re.escape(str(d).strip(".").lower())
+        own += re.findall(rf"(?<![\w-])(?:[\w-]+\.)*{name}(?![\w-]|\.\w)", everything.lower())
+    networks = [ipaddress.ip_network(n, strict=False) for n in private_networks]
+    for found in IPV4_RE.findall(everything):
+        with contextlib.suppress(ValueError):
+            if any(ipaddress.ip_address(found) in n for n in networks):
+                own.append(found)
+    return len(bad) + len({x for x in own if not any(x in u.lower() for u in bad)})
+
+
+def _numbers(citation: str) -> set[int]:
+    out: set[int] = set()
+    for part in citation.split(","):
+        found = [int(n) for n in re.findall(r"\d+", part)]
+        if len(found) == 2 and 0 < found[1] - found[0] <= 100:
+            found = list(range(found[0], found[1] + 1))
+        out.update(found)
+    return out
+
+
+def prose(text: str) -> str:
+    """The report without its source lists: from a sources heading or label up to the next heading
+    of the same or a higher level (any heading, after a label that is not a heading)."""
+    kept, skipped = [], 0
+    for line in text.splitlines():
+        if m := SOURCES_HEAD_RE.match(line):
+            skipped = len((m.group(1) or "").strip()) or 6
+        elif skipped and (h := HEADING_RE.match(line)) and len(h.group(1)) <= skipped:
+            skipped = 0
+        if not skipped:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def cited_urls(text: str) -> set[str]:
+    """The addresses the report's prose cites, not everything the search turned up: the addresses
+    written there, and its numbered citations looked up in the appended source list."""
+    body = prose(text)
+    by_number = {n: url for numbers, url in source_entries(text)[1] for n in _numbers(numbers)}
+    cited = {u.rstrip(".,;:") for u in URL_RE.findall(body)}
+    for citation in CITATION_RE.findall(body):
+        cited.update(by_number.get(n, "") for n in _numbers(citation))
+    return cited - {""}
+
+
+def judge_cited(
+    text: str,
+    template: str,
+    list_doc: dict,
+    min_hosts: int,
+    private_domains=(),
+) -> tuple[str, str]:
+    """What a report that passed the floors really found, read from what its prose cites and from
+    its headings. An address the query itself gave (a list entry's) that the appended source list
+    does not hold is not a finding."""
+    given = {str(e.get("url", "")).rstrip("/") for e in list_doc.get("entries", [])}
+    listed = {url.rstrip("/") for _n, url in source_entries(text)[1]}
+    hosts = {
+        public_host(u, private_domains)
+        for u in cited_urls(text)
+        if u.rstrip("/") in listed or u.rstrip("/") not in given
+    } - {""}
+    if all(any(h == e or h.endswith("." + e) for e in ENCYCLOPAEDIAS) for h in hosts):
+        return NO_RESULT, "no source outside the general encyclopaedias"
+    if len(hosts) < min_hosts:
+        return NO_RESULT, f"fewer than {min_hosts} distinct public hosts cited"
+    wanted = {
+        slug(m.group(2))
+        for ln in template.splitlines()
+        if (m := HEADING_RE.match(ln)) and slug(m.group(2)) != "sources"
+    }
+    bodies = [body for _level, title, body in sections(text) if slug(title) in wanted]
+    if bodies and not any(has_content(b) for b in bodies):
+        return NO_RESULT, "every section of the report is not found"
     return OK, ""
 
 
@@ -480,15 +659,27 @@ def sections(text: str) -> list[tuple[int, str, str]]:
     return out
 
 
-def has_content(body: str) -> bool:
-    flat = re.sub(r"[^a-z0-9 ]+", " ", body.lower())
-    flat = " ".join(flat.split())
-    if not flat:
+def slug(title: str) -> str:
+    """A heading for comparison: lower case, words joined by "-", a leading number dropped."""
+    return re.sub(r"^[0-9-]+", "", re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-"))
+
+
+def _says_something(chunk: str) -> bool:
+    lines = [ln for ln in chunk.splitlines() if re.search(r"[A-Za-z0-9]", ln)]
+    if not lines:
         return False
-    # a section that says "not found" (and little else) holds no finding
-    return not (
-        re.match(r"(not found|none found|no information found)\b", flat) and len(flat) <= 200
-    )
+    # a section that opens "not found ..." declares itself empty, however long the explanation
+    # after it is; "not found ..., but <something>" is a finding
+    opening = re.split(r"[.;:!(\u2013\u2014]", lines[0].lower(), maxsplit=1)[0]
+    opening = " ".join(re.sub(r"[^a-z]+", " ", opening).split())
+    if not re.match(rf"({'|'.join(NOT_FOUND)})\b", opening):
+        return True
+    return bool(re.search(r"\b(but|however|although|except)\b", opening))
+
+
+def has_content(body: str) -> bool:
+    """True when the section, or one of its subsections, holds more than "not found"."""
+    return any(_says_something(c) for c in re.split(r"(?m)^#{1,6}[ \t].*$", body))
 
 
 def dimefil_found(text: str) -> list[str]:
@@ -655,8 +846,10 @@ def do_research(engine: Engine, job: dict, query: str, settings: dict, creds) ->
                 continue
             out["engine_status"] = st
             if st == "completed":
-                text, sources = report_parts(engine.report(rid))
+                payload = engine.report(rid)
+                text, sources = report_parts(payload)
                 out["text"], out["sources"] = text, sources
+                out["listed"] = [s["url"] for s in service_sources(payload)]
                 out["status"], out["why"] = judge(text, sources, min_chars, min_sources)
                 break
             if st in ("failed", "suspended"):
@@ -687,6 +880,15 @@ def cmd_run(args) -> int:
         raise Refused(f"the job table has no job {job_name!r}")
     job = jobs[job_name]
     settings = load_settings(args.config_dir)
+    private_domains = settings.get("private_domains") or []
+    private_networks = settings.get("private_networks") or []
+    try:
+        for n in private_networks:
+            ipaddress.ip_network(n, strict=False)
+    except (ValueError, TypeError) as e:
+        raise Refused(
+            "settings.json: private_networks holds something that is not a network"
+        ) from e
     lane_root = os.path.join(args.data_root, lane)  # the lane writes only here
     dispatched = read_dispatch(args, instance, lane_root)
     run_id = run_id_from(dispatched)
@@ -705,6 +907,24 @@ def cmd_run(args) -> int:
         }  # fmt: skip
     else:
         outcome = do_research(Engine(base), job, query, settings, creds)
+
+    # what the report cites, judged from the record's own fields. An address that is not public
+    # outranks every other status: somebody must read that record before the job runs again
+    private = private_addresses(
+        outcome["text"], outcome.get("listed", []), private_domains, private_networks
+    )
+    if private:
+        also = f" (also: {outcome['why']})" if outcome["why"] else ""
+        outcome["status"] = PRIVATE_SOURCE
+        outcome["why"] = f"cited addresses that are not public http(s) addresses: {private}{also}"
+    elif outcome["status"] == OK:
+        outcome["status"], outcome["why"] = judge_cited(
+            outcome["text"],
+            prompts[job["template"]],
+            lists[job["list"]],
+            int(job.get("min_public_hosts", settings.get("min_public_hosts", MIN_PUBLIC_HOSTS))),
+            private_domains,
+        )
 
     # alerts: on any non-ok status, and on ok when the job asks for them; a failed post never
     # aborts the run, it is counted (LL-676)

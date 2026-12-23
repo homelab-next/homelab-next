@@ -229,6 +229,8 @@ allow:
   - path: "tests/roles/test_serving_roles.py"
     products: [searxng]
     reason: "a refused extra setting of the open_webui role named for the product, proving the reserved-name pattern (the web-search provider module modules/searxng makes the name a linted product; this file was counted debt before it)"
+  - path: "tests/modules/test_searxng_engines.py"
+    reason: "the test of the web-search provider module's own settings template (modules/searxng): it loads that role by its path and names its variables"
   - path: "schemas/platform/**"
     products: [lakekeeper]
     reason: "the registry row schema's examples and negative fixtures name the lake's catalog as the impl of a lake-catalog row (the lakekeeper provider module makes the name a linted product; these files were counted debt before it)"

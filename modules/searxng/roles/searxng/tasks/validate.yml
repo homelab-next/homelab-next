@@ -24,6 +24,11 @@
       - searxng_engines_disabled | reject('string') | list | length == 0
       - searxng_engines_disabled | reject('match', searxng_engine_pattern) | list | length == 0
       - searxng_engines_disabled | unique | list | length == searxng_engines_disabled | length
+      - searxng_engines_enabled is sequence and searxng_engines_enabled is not string
+      - searxng_engines_enabled | reject('string') | list | length == 0
+      - searxng_engines_enabled | reject('match', searxng_engine_pattern) | list | length == 0
+      - searxng_engines_enabled | unique | list | length == searxng_engines_enabled | length
+      - searxng_engines_enabled | intersect(searxng_engines_disabled) | length == 0
       - searxng_health_query is string and searxng_health_query is match(searxng_query_pattern)
       - searxng_health_require_results is boolean
       - searxng_health_timeout | int >= 1 and searxng_health_timeout | int <= 300
