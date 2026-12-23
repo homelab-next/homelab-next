@@ -22,6 +22,7 @@ a failed alert is retried on the next run."""
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -30,6 +31,7 @@ import urllib.request
 
 STATE_DIR = {{ needrestart_state_dir | to_json }}
 NEEDRESTART = {{ needrestart_cli | to_json }}
+BOOT_DIR = {{ needrestart_boot_dir | to_json }}
 MODE = {{ needrestart_mode | to_json }}
 ALERT_KERNEL = {{ 'True' if needrestart_alert_kernel | bool else 'False' }}
 NOTIFY_URL = {{ needrestart_notify_url | to_json }}
@@ -87,6 +89,37 @@ def record(error=None):
         pass
 
 
+def split_release(release):
+    """(version numbers, flavour) of a kernel release such as 6.1.0-25-cloud-amd64: the flavour
+    starts at the first "-" part that starts with a letter.  None when there is no such part."""
+    parts = release.split("-")
+    for i in range(1, len(parts)):
+        if parts[i][:1].isalpha():
+            return [int(n) for n in re.findall(r"\d+", "-".join(parts[:i]))], "-".join(parts[i:])
+    return None
+
+
+def waiting_kernel(running, newest):
+    """needrestart names the newest installed kernel whatever its flavour (a cloud build sorts
+    above the generic build of the same version), and a reboot does not wait for another flavour.
+    Then the answer is the newest installed release of the RUNNING flavour that is newer than the
+    running one, or "" when there is none.  needrestart's own answer (`newest`) stands for the
+    same flavour, and whenever this cannot tell."""
+    cur, exp = split_release(running), split_release(newest)
+    if not cur or not exp or cur[1] == exp[1]:
+        return newest
+    try:
+        names = os.listdir(BOOT_DIR)
+    except OSError:
+        return newest
+    releases = [n[len("vmlinuz-"):] for n in names if n.startswith("vmlinuz-")]
+    if running not in releases:  # not the directory the running kernel came from: no verdict
+        return newest
+    same = [(s[0], r) for r in releases if (s := split_release(r)) and s[1] == cur[1]]
+    version, release = max(same)
+    return release if version > cur[0] else ""
+
+
 def parse(text):
     svcs, k = [], {}
     for line in text.splitlines():
@@ -96,9 +129,15 @@ def parse(text):
             svcs.append(value)
         elif key in ("NEEDRESTART-KSTA", "NEEDRESTART-KCUR", "NEEDRESTART-KEXP"):
             k[key[12:].lower()] = value
-    pending = k.get("ksta") in ("2", "3")
-    kernel = {"status": k.get("ksta", ""), "current": k.get("kcur", ""),
-              "expected": k.get("kexp", ""), "reboot_pending": pending}
+    status, current, expected = k.get("ksta", ""), k.get("kcur", ""), k.get("kexp", "")
+    pending = status in ("2", "3")
+    if pending:
+        waits = waiting_kernel(current, expected)
+        if waits:
+            expected = waits
+        else:
+            status, expected, pending = "1", current, False
+    kernel = {"status": status, "current": current, "expected": expected, "reboot_pending": pending}
     return sorted(set(svcs)), kernel
 
 

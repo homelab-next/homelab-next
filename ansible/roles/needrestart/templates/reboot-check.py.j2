@@ -41,6 +41,7 @@ import urllib.request
 STATE_DIR = {{ needrestart_state_dir | to_json }}
 REBOOT_FILE = {{ needrestart_reboot_required_file | to_json }}
 NEEDRESTART = {{ needrestart_cli | to_json }}
+BOOT_DIR = {{ needrestart_boot_dir | to_json }}
 BUSCTL = {{ needrestart_busctl_cli | to_json }}
 SHUTDOWN = {{ needrestart_shutdown_cli | to_json }}
 MODE = {{ needrestart_mode | to_json }}
@@ -131,6 +132,37 @@ def read_reboot_file():
     return ["the reboot-required file is set"], True
 
 
+def split_release(release):
+    """(version numbers, flavour) of a kernel release such as 6.1.0-25-cloud-amd64: the flavour
+    starts at the first "-" part that starts with a letter.  None when there is no such part."""
+    parts = release.split("-")
+    for i in range(1, len(parts)):
+        if parts[i][:1].isalpha():
+            return [int(n) for n in re.findall(r"\d+", "-".join(parts[:i]))], "-".join(parts[i:])
+    return None
+
+
+def waiting_kernel(running, newest):
+    """needrestart names the newest installed kernel whatever its flavour (a cloud build sorts
+    above the generic build of the same version), and a reboot does not wait for another flavour.
+    Then the answer is the newest installed release of the RUNNING flavour that is newer than the
+    running one, or "" when there is none.  needrestart's own answer (`newest`) stands for the
+    same flavour, and whenever this cannot tell."""
+    cur, exp = split_release(running), split_release(newest)
+    if not cur or not exp or cur[1] == exp[1]:
+        return newest
+    try:
+        names = os.listdir(BOOT_DIR)
+    except OSError:
+        return newest
+    releases = [n[len("vmlinuz-"):] for n in names if n.startswith("vmlinuz-")]
+    if running not in releases:  # not the directory the running kernel came from: no verdict
+        return newest
+    same = [(s[0], r) for r in releases if (s := split_release(r)) and s[1] == cur[1]]
+    version, release = max(same)
+    return release if version > cur[0] else ""
+
+
 def parse_needrestart(text):
     """(reasons, services) from `needrestart -b` batch output."""
     k, svcs = {}, []
@@ -143,7 +175,10 @@ def parse_needrestart(text):
             k[key[12:].lower()] = value
     reasons = []
     if k.get("ksta") in ("2", "3"):
-        reasons.append(f"a newer kernel waits ({clean(k.get('kexp', '?'))}; running {clean(k.get('kcur', '?'))})")
+        kcur, kexp = k.get("kcur", "?"), k.get("kexp", "?")
+        waits = waiting_kernel(kcur, kexp)
+        if waits:
+            reasons.append(f"a newer kernel waits ({clean(waits)}; running {clean(kcur)})")
     if k.get("ucsta") in ("2", "3"):
         reasons.append("a microcode update waits")
     return reasons, sorted(set(svcs))
