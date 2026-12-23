@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The defence graph (ADR-0056 decision 3): what is exposed, what is logged, which rule watches it.
 
-Six tables in the ``blue`` namespace, rebuilt by a deterministic job (no model) from one site
+Seven tables in the ``blue`` namespace, rebuilt by a deterministic job (no model) from one site
 inputs file plus four reads of the lake:
 
 ``exposure``          one row per service on an asset (reach, version and where the version came
@@ -14,6 +14,8 @@ inputs file plus four reads of the lake:
                       ``blind``.
 ``lead_gap``          threat lead (``matches_our_stack``) x affected asset x technique: the same
                       state, the rules, and the telemetry that is missing or stale.
+``exercise``          one row per technique, check and test guest: what the site's last detection check
+                      answered (``hnx exercise check``), with its date.
 ``build``             one row per completed build (the freshness check reads it); kept as history.
 
 Every row carries ``build_id``, ``snapshot_date``, ``built_at``, ``source`` and ``tlp``.  A table
@@ -39,7 +41,7 @@ import hashlib
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -75,6 +77,8 @@ SOURCE_KINDS = ("siem_agent", "network_sensor", "endpoint", "app_log", "lake_tab
 #: census statuses (lower case) that count as "this telemetry is arriving"
 LIVE = ("ok", "learning", "acknowledged")
 _TECHNIQUE = re.compile(r"T\d{4}(?:\.\d{3})?\Z")
+#: what a recorded detection check can have answered (the verdicts that measured something)
+VERDICTS = ("caught", "missed", "seen_other")
 _IDENT = re.compile(r"[a-z][a-z0-9_]*\Z")
 DEFAULT_TLP = "amber"
 
@@ -157,6 +161,21 @@ def check_inputs(doc: Any) -> list[str]:
             bad.append(f"{who}: kind is one of {', '.join(SOURCE_KINDS)}")
         if not (k.get("kind") or k.get("asset_id")):
             bad.append(f"{who}: a rule sets a kind, an asset_id or both")
+    for i, e in enumerate(doc.get("exercises") or []):
+        who = f"exercises[{i}]"
+        if not isinstance(e, Mapping) or not e.get("asset_id") or not e.get("check"):
+            bad.append(f"{who}: asset_id and check are required")
+            continue
+        if not _TECHNIQUE.match(str(e.get("technique"))):
+            bad.append(f"{who}: technique is an ATT&CK technique id (T1234 or T1234.001)")
+        if e.get("verdict") not in VERDICTS:
+            bad.append(f"{who}: verdict is one of {', '.join(VERDICTS)}")
+        try:
+            aware = datetime.fromisoformat(e["checked_at"]).tzinfo is not None
+        except (KeyError, TypeError, ValueError):
+            aware = False
+        if not aware:
+            bad.append(f"{who}: checked_at is a time with a zone")
     return bad
 
 
@@ -684,6 +703,23 @@ def _unique(rules: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     return list(seen.values())
 
 
+def exercise_rows(doc: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The inputs' ``exercises`` (the answers of ``hnx exercise check``) as rows."""
+    return [
+        {
+            "asset_id": str(e["asset_id"]),
+            "technique": str(e["technique"]),
+            "check_name": str(e["check"]),
+            "verdict": str(e["verdict"]),
+            "checked_at": datetime.fromisoformat(e["checked_at"]),
+            "run_id": str(e.get("run_id") or ""),
+            "rules": sorted(str(x) for x in e.get("rules") or []),
+            "source": "exercise",
+        }
+        for e in doc.get("exercises") or []
+    ]
+
+
 # ----------------------------------------------------------------------------- the build
 @dataclass(frozen=True)
 class Graph:
@@ -696,6 +732,7 @@ class Graph:
     lead_gap: list[dict[str, Any]]
     drift: list[str]
     notes: list[str]
+    exercise: list[dict[str, Any]] = field(default_factory=list)
 
     def counts(self) -> dict[str, int]:
         return {t: len(getattr(self, t)) for t in TABLES if t != "build"}
@@ -737,7 +774,7 @@ def build_graph(
         row = next(s for s in telemetry if s["kind"] == "lake_table" and s["location"] == m.table)
         if row["status"] != "ok":
             notes.append(f"event table {m.table}: {row['detail']}")
-    return Graph(exposure, telemetry, rules, gaps, lead_gap, drift, notes)
+    return Graph(exposure, telemetry, rules, gaps, lead_gap, drift, notes, exercise_rows(doc))
 
 
 # ----------------------------------------------------------------------------- the store
@@ -781,6 +818,10 @@ TABLES: dict[str, tuple[tuple[str, str], ...]] = {
         ("technique", _STR), ("match_kind", _STR), ("state", _STR), ("rules", _LIST),
         ("observing_rules", _LIST), ("missing", _LIST), ("stale_sources", _LIST),
         ("source", _STR), ("tlp", _STR),
+    ),
+    "exercise": (
+        ("asset_id", _STR), ("technique", _STR), ("check_name", _STR), ("verdict", _STR),
+        ("checked_at", _TS), ("run_id", _STR), ("rules", _LIST), ("source", _STR), ("tlp", _STR),
     ),
     "build": (
         ("status", _STR), ("rows_exposure", _INT), ("rows_telemetry_source", _INT),
@@ -917,7 +958,8 @@ class Store:
                 self._run(sql)
         record = {
             "status": "ok",
-            **{f"rows_{k}": v for k, v in counts.items()},
+            # `exercise` has no count column: `build` is an existing table and nothing alters it
+            **{f"rows_{k}": v for k, v in counts.items() if k != "exercise"},
             "inputs_sha256": digest,
             "version_drift": graph.drift,
             "notes": graph.notes,

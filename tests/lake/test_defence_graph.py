@@ -364,10 +364,10 @@ class Engine:
         return []
 
 
-def test_ddl_creates_the_namespace_and_six_tables():
+def test_ddl_creates_the_namespace_and_seven_tables():
     ddl = dg.Store(Engine(), write="lake", namespace="blue").ddl()
     assert ddl[0] == 'CREATE SCHEMA IF NOT EXISTS "lake"."blue"'
-    assert len(ddl) == 1 + len(dg.TABLES) == 7
+    assert len(ddl) == 1 + len(dg.TABLES) == 8
     exposure = ddl[1]
     assert exposure.startswith(
         'CREATE TABLE IF NOT EXISTS "lake"."blue"."exposure" ("build_id" varchar'
@@ -422,7 +422,7 @@ def test_write_build_records_the_build_before_dropping_the_older_rows():
     ]
     assert kinds.index("insert-build") > max(i for i, k in enumerate(kinds) if k == "insert")
     assert kinds.index("drop-older") > kinds.index("insert-build")
-    assert kinds.count("drop-older") == 5
+    assert kinds.count("drop-older") == 6
     # the build log is history: its older rows are never dropped
     assert not any("<>" in s and '"build"' in s for s in eng.sql)
     build = next(s for s in eng.sql if s.startswith("INSERT") and '"blue"."build"' in s)
@@ -728,3 +728,37 @@ def test_inventory_rows_take_the_most_reachable_declared_row_and_keep_versioned_
         ("admin", "host_local", True),
         ("browsers/Ex", "internet", True),
     ]
+
+
+CHECKED = {
+    "asset_id": "apps-01",
+    "technique": "T1053.003",
+    "check": "cron-file",
+    "verdict": "caught",
+    "checked_at": "2026-07-30T10:00:00+00:00",
+    "run_id": "20260730t100000-abc123",
+    "rules": ["100001"],
+}
+
+
+def test_the_detection_checks_answers_become_rows_and_their_count_is_not_recorded():
+    rows = dg.exercise_rows({"exercises": [CHECKED]})
+    assert rows[0]["check_name"] == "cron-file" and rows[0]["verdict"] == "caught"
+    assert rows[0]["checked_at"] == datetime(2026, 7, 30, 10, tzinfo=UTC)
+    assert set(rows[0]) == {c for c, _ in dg.TABLES["exercise"]} - {"tlp"}
+    assert dg.exercise_rows({}) == []
+    assert "rows_exercise" not in {c for c, _ in dg.TABLES["build"]}
+
+
+@pytest.mark.parametrize(
+    "change,needle",
+    [
+        ({"verdict": "blind"}, "verdict"),
+        ({"technique": "cron"}, "technique"),
+        ({"checked_at": "2026-07-30T10:00:00"}, "zone"),
+        ({"check": ""}, "check are required"),
+    ],
+)
+def test_a_bad_recorded_answer_is_named(change, needle):
+    bad = dg.check_inputs({**doc(), "exercises": [{**CHECKED, **change}]})
+    assert any(needle in p for p in bad), bad
