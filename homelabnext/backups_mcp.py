@@ -812,6 +812,7 @@ class BackupOutcomes:
                     }
                 )
         outcomes: dict[str, dict[str, int]] = {}
+        readers: dict[str, dict[str, Any]] = {}
         failed: list[dict[str, Any]] = []
         try:
             tasks = self._list(e, "/nodes/localhost/tasks", {"since": int(since), "limit": 1000})
@@ -820,10 +821,21 @@ class BackupOutcomes:
             gaps.append({"what": "tasks", "reason": str(exc)})
         for t in (t for t in tasks if isinstance(t, dict)):
             kind, res = _txt(t.get("worker_type"), 40) or "?", _run_result(t)
-            outcomes.setdefault(kind, {"ok": 0, "warning": 0, "failed": 0, "running": 0})[res] += 1
-            if (
-                res == "failed" and kind != "reader"
-            ):  # a reader that ends in error is a client hangup
+            zero = {"ok": 0, "warning": 0, "failed": 0, "running": 0}
+            if kind == "reader":
+                # per user: a client that reads and hangs up (a restore drill) ends every
+                # reader task in error, and the caller can tell that user from any other
+                user = _txt(t.get("user"), 80) or "?"
+                row = readers.setdefault(user, {"user": user, **zero, "_at": -1})
+                row[res] += 1
+                at = _num(t.get("starttime")) or 0
+                if at > row["_at"]:
+                    row["_at"] = at
+                    row["newest_start"] = _iso(t.get("starttime"))
+                    row["newest_what"] = _txt(t.get("worker_id"), 120)
+                continue
+            outcomes.setdefault(kind, zero)[res] += 1
+            if res == "failed":
                 failed.append(
                     {
                         "type": kind,
@@ -833,10 +845,14 @@ class BackupOutcomes:
                     }
                 )
         failed.sort(key=lambda f: f["start"] or "", reverse=True)
+        by_user = [readers[u] for u in sorted(readers)]
+        for row in by_user:
+            del row["_at"]
         return {
             "name": e.name,
             "datastores": stores,
             "task_outcomes": outcomes,
+            "reader_tasks": by_user[: self.s.max_items],
             "failed_tasks_total": len(failed),
             "failed_tasks": failed[: self.s.max_items],
             "namespaces": read,

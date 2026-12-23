@@ -139,10 +139,27 @@ def pve_routes(**over):
             },
             {
                 "worker_type": "reader",
-                "worker_id": "main",
+                "user": "drill@pbs!drill",
+                "worker_id": "main:vm/100/AAAA",
                 "starttime": NOW_S - H,
                 "endtime": NOW_S,
                 "status": "connection reset",
+            },
+            {
+                "worker_type": "reader",
+                "user": "drill@pbs!drill",
+                "worker_id": "main:vm/101/BBBB",
+                "starttime": NOW_S - 3 * H,
+                "endtime": NOW_S - 2 * H,
+                "status": "connection reset",
+            },
+            {
+                "worker_type": "reader",
+                "user": "node@pbs!node",
+                "worker_id": "main:vm/102/CCCC",
+                "starttime": NOW_S - H,
+                "endtime": NOW_S,
+                "status": "OK",
             },
             {
                 "worker_type": "garbage_collection",
@@ -350,6 +367,11 @@ def test_backup_server_failed_tasks_and_datastore_fill(tmp_path, pbs):
     assert server["failed_tasks_total"] == 1  # the prune; a reader hangup is not a failure
     assert server["failed_tasks"][0]["type"] == "prune"
     assert server["task_outcomes"]["garbage_collection"]["running"] == 1
+    assert "reader" not in server["task_outcomes"]
+    drill, node = server["reader_tasks"]
+    assert (drill["user"], drill["failed"], drill["ok"]) == ("drill@pbs!drill", 2, 0)
+    assert drill["newest_what"] == "main:vm/100/AAAA" and drill["newest_start"]
+    assert (node["user"], node["failed"], node["ok"]) == ("node@pbs!node", 0, 1)
     assert out["overall"] == "attention" and out["summary"]["backup_server_findings"] == 2
     q = next(q for _, p, q, _a in pbs[0].seen if p.endswith("/nodes/localhost/tasks"))
     assert q["since"] == [str(NOW_S - 24 * H)]
