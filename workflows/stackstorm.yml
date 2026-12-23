@@ -59,7 +59,8 @@ rules:
     mode: shadow
     coalesce: {key: $event.data.agent_key, window_s: 3600}
   # N05: a request the broker holds for a person pages that a decision waits, in fixed words; one
-  # page per half hour for all agents together, since every one would read the same
+  # page per half hour for all agents together, since every one would read the same (normally one:
+  # two requests in the same moment may give two)
   # (docs/stackstorm.md "A decision that waits")
   - pack: decision-waits-notify
     id: N05

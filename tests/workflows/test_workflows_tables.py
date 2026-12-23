@@ -197,6 +197,8 @@ def test_the_page_handler_is_pinned_and_takes_every_page_a_pack_sends():
         assert inline_errors(doc["params_schema"], bad), bad
     for quiet in (True, False):
         assert inline_errors(doc["params_schema"], base | {"quiet": quiet}) == []
+    for quiet in (1, 0, "true", "false", None):  # a boolean only
+        assert inline_errors(doc["params_schema"], base | {"quiet": quiet}), quiet
 
 
 def _fake_curl(tmp_path, code) -> dict:

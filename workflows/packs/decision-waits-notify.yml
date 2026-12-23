@@ -8,13 +8,14 @@
 # may publish on the subject is the bus's permission, so a link from an event is not proven to be
 # the broker's.
 # `actions` lists what a person is asked about.  An approval drill (`approval.test`) is not in it,
-# and `notify.page` is not either, so a page can never lead to a page (a `call` that would need
-# approval is refused, not held, so it emits no event in any case).  A site action that waits for
+# and `notify.page` is not either: the step calls it or, when the site's broker manifest holds it,
+# SUBMITS it, and a held page emits this event too.  This list is what stops a page leading to a page.
+# A site action that waits for
 # a person and is not listed here is not paged.
 # The event says a request was filed, not that it still waits: one withdrawn a second later, or
 # one filed again in place of an older one, looks like any other.  A site folds a burst with
-# coalesce {key: $event.source, window_s: 1800}: one page for every agent together, since each
-# would say the same words.  That is a leading edge only: a request filed inside the window is not
+# coalesce {key: $event.source, window_s: 1800}: normally one page for every agent together, since
+# each would say the same words (two requests in the same moment may give two).  That is a leading edge only: a request filed inside the window is not
 # paged later (docs/stackstorm.md "A decision that waits").
 pack: decision-waits-notify
 version: 1

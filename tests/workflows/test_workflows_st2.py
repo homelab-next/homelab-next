@@ -505,12 +505,14 @@ def test_n05_cannot_page_about_its_own_page(tmp_path):
         tmp_path / "state", m, bus=bus, handler_docs=docs, base_dir=ROOT / "workflows"
     )
     params = pack("decision-waits-notify")["steps"][0]["params"]
-    with pytest.raises(Denied) as refused:  # the step calls: a call is refused, nothing is held
+    with pytest.raises(Denied) as refused:  # a call is refused, nothing is held
         broker.call("profile:workflow-agents", "notify.page", params)
     assert refused.value.reason == "approval-required"
     assert broker.pending() == [] and bus._log == []
     broker.submit("profile:workflow-agents", "notify.page", params)
-    assert len(bus._log) == 1  # the control: a held request is what emits the event
+    assert len(bus._log) == 1  # a submitted page is held and emits the event too
+    n05 = pack("decision-waits-notify")
+    assert not triggered(n05, _waits(1, "notify.page"))  # the list stops the loop
 
 
 def _promo(live_from, **more):
