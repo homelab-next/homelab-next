@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import json
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+import jinja2
 import pytest
 import yaml
 
@@ -355,3 +357,33 @@ def test_role_lint_passes_the_role_and_the_lifecycle_playbooks():
     r = subprocess.run([*lint, "--playbook", *books, "--inventory", inv],
                        capture_output=True, text=True)  # fmt: skip
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_telemetry_reader_key_is_off_by_default_and_the_controller_only_reads_it_when_set():
+    role = ROOT / "modules" / "orchestration" / "roles" / "orchestration"
+    defaults = yaml.safe_load((role / "defaults" / "main.yml").read_text("utf-8"))
+    assert defaults["orchestration_gateway_usage_key_ref"] == ""
+    template = (role / "templates" / "controller.yaml.j2").read_text("utf-8")
+    start = template.index("{% if orchestration_gateway_usage_key_ref != '' %}")
+    block = template[start : template.index("{% endif %}", start) + len("{% endif %}")]
+    env = jinja2.Environment(autoescape=jinja2.select_autoescape(default_for_string=False))
+    env.filters["to_json"] = json.dumps
+    render = env.from_string(block).render
+    assert (
+        render(orchestration_gateway_usage_key_ref="", orchestration_config_dir="/etc/x").strip()
+        == ""
+    )
+    on = render(
+        orchestration_gateway_usage_key_ref="secret:gateway/r", orchestration_config_dir="/etc/x"
+    )
+    assert yaml.safe_load(on) == {"gateway_usage_key_file": "/etc/x/gateway-usage-key"}
+    tasks = {
+        t["name"]: t for t in yaml.safe_load((role / "tasks" / "config.yml").read_text("utf-8"))
+    }
+    write = tasks[
+        "Write the gateway's telemetry reader key (the controller's read of usage records)"
+    ]
+    assert write["no_log"] is True and write["diff"] is False
+    assert write["ansible.builtin.copy"]["mode"] == "0640"
+    absent = tasks["No telemetry reader key without its reference"]
+    assert absent["ansible.builtin.file"]["state"] == "absent"

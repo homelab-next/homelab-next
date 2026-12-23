@@ -15,6 +15,7 @@
 #   http helpers are installed beside the adapter; the service uses the shared sender and state store)
 # alert_intake_notify_url (required): the notification endpoint's base URL (http or https)
 # alert_intake_notify_topic (required): the topic a page is published to
+# alert_intake_event_intake_url (optional): the events intake's POST URL; set, a new alert is announced as an event
 alert_intake_config_dir: "/etc/hnx/{{ alert_intake_logical_id }}"
 # the module's data root (docs/modules/data.md): state/ (per-event progress), export/
 alert_intake_data_root: "/var/lib/hnx-modules/{{ alert_intake_logical_id }}"
@@ -52,6 +53,15 @@ alert_intake_cases_settings: {}
 alert_intake_page_min: high
 alert_intake_promote_min: ""
 alert_intake_canary_prefix: "det:canary"
+
+# Alert events (README "An event for a triage agent"), off by default. With alert_intake_event_intake_url set
+# (the events intake's POST URL, path /v1/events; https, or plain http to loopback only) each NEW alert
+# that is not a canary is also announced as one homelabnext.ops.alert.firing event of source
+# svc:alert-intake, after it is recorded and paged. It carries the case store's alert id, a severity and a
+# time, never alert text. The token and the CA (empty: the system roots) are read only when the URL is set.
+alert_intake_event_intake_url: ""
+alert_intake_event_intake_auth_ref: secret:alert-intake/event-intake-token
+alert_intake_event_intake_ca_ref: ""
 
 # restore: the directory a prior export wrote (state.json)
 alert_intake_restore_source: ""

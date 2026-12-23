@@ -142,12 +142,28 @@
       - orchestration_callers | map(attribute='scopes') | flatten | reject('in', orchestration_scopes_allowed) | list | length == 0
       - orchestration_callers | map(attribute='scopes') | map('length') | select('lt', 1) | list | length == 0
       - >-
-        [orchestration_events_ref, orchestration_gateway_key_ref]
+        [orchestration_events_ref, orchestration_gateway_key_ref, orchestration_gateway_usage_key_ref]
         | select('in', orchestration_callers | map(attribute='secret') | list) | list | length == 0
     fail_msg: >-
       orchestration: each caller (the four the module defines and orchestration_extra_callers) has a
       distinct name (a slug), a distinct secret: reference, and one or more of the scopes jobs, read,
       metrics and admin; the events token and the gateway key are not a caller's token
+  tags: [readiness, health, backup, restore, export, upgrade]
+
+- name: The telemetry reader key is a reference of its own, and only an agent runner behind a gateway reads with it
+  ansible.builtin.assert:
+    that:
+      - orchestration_gateway_usage_key_ref is match(orchestration_ref_pattern)
+      - orchestration_gateway_id != ''
+      - orchestration_runner_kind == 'profile'
+      - >-
+        orchestration_gateway_usage_key_ref not in
+        [orchestration_events_ref, orchestration_gateway_key_ref]
+        + (orchestration_agent_profiles | map(attribute='gateway_key', default='') | list)
+    fail_msg: >-
+      orchestration: orchestration_gateway_usage_key_ref is a secret: reference that no other key uses, set only with a gateway and
+      orchestration_runner_kind profile
+  when: orchestration_gateway_usage_key_ref != ''
   tags: [readiness, health, backup, restore, export, upgrade]
 
 - name: Refuse a forwarder or a gateway that is plain http without the opt-in, and an address as a host

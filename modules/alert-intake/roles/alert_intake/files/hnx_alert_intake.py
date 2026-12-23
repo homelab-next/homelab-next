@@ -3,11 +3,11 @@
 # hnx-script:
 #   id: alert-intake
 #   kind: service
-#   purpose: Receive the SIEM's alert events over an authenticated webhook, deduplicate them, record each as an alert in the case-management provider through the cases contract, and page for high severity.
+#   purpose: Receive the SIEM's alert events over an authenticated webhook, deduplicate them, record each as an alert in the case-management provider through the cases contract, page for high severity and, when a site sets an events intake, say that a new alert is there.
 #   owner: operator
 #   trigger: [role:alert_intake]
 #   inputs: alert.created events posted to /v1/alerts (bearer token), the cases adapter named by the environment, the state file
-#   outputs: alerts (and, by the promotion policy, cases) through the cases contract, notifications, the state file, and journal lines
+#   outputs: alerts (and, by the promotion policy, cases) through the cases contract, notifications, one homelabnext.ops.alert.firing event per new alert (only when an events intake is set; ids and a severity, never alert text), the state file, and journal lines
 #   installs_to: /usr/local/libexec/homelabnext/hnx-alert-intake
 #   exit:
 #     "0": stopped on SIGTERM
@@ -31,6 +31,13 @@ One event is one ``homelabnext.alert.created`` document (CloudEvents structured 
 * **Paging is conservative**: a NEW alert (count 1) at or above the paging severity (default
   ``high``) is sent once through the shared notification sender (``homelabnext.notify``).  Canary alerts (a detection id under the
   canary prefix) are recorded, dismissed with the reason ``canary`` and never page.
+* **An event for an agent** (off unless ``ALERT_INTAKE_EVENT_URL`` is set): after a NEW alert that
+  is not a canary is recorded and paged, one ``homelabnext.ops.alert.firing`` event goes to the
+  events intake, so that a workflow rule can start a triage agent.  It names the case store's alert
+  id, a severity and a time, never the title, an entity or other text of the alert: whoever caused
+  the alert chose those.  The webhook is answered first, so in practice there is one attempt: a post
+  that fails is one log line, and the SIEM does not deliver an answered event again.  The agent the
+  next alert starts, or one on a schedule of its own, reads the waiting alerts itself.
 
 The cases adapter is the site's: ``ALERT_INTAKE_CASES_ADAPTER`` is ``package.module:factory`` and
 its settings are the JSON object in ``ALERT_INTAKE_CASES_CONFIG_FILE``; the directory the adapter is
@@ -53,6 +60,8 @@ import ssl
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -60,7 +69,7 @@ from typing import Any
 _LIB = os.environ.get("ALERT_INTAKE_LIB_PATH", "")
 if _LIB:
     sys.path.insert(0, _LIB)
-from homelabnext._http import send_json  # noqa: E402
+from homelabnext._http import check_plaintext, credential_opener, send_json  # noqa: E402
 from homelabnext.notify import Message, default_sender  # noqa: E402
 from homelabnext.state import StateStore  # noqa: E402
 
@@ -77,11 +86,25 @@ CASE_SEVERITY = {
     "high": "high",
     "critical": "critical",
 }
+ALERT_EVENT_TYPE = "homelabnext.ops.alert.firing"
+ALERT_EVENT_SOURCE = "svc:alert-intake"
+ALERT_EVENT_NAME = "SecurityAlert"
+#: the alert's severity in the three the event schema knows
+ALERT_EVENT_SEVERITY = {
+    "info": "info",
+    "low": "info",
+    "medium": "warning",
+    "high": "warning",
+    "critical": "critical",
+}
+ALERT_EVENT_TIMEOUT = 5  # seconds; the webhook is answered before the post
 MAX_BODY = 256 * 1024
 MAX_SEEN = 5000
 _ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _DET = re.compile(r"det:[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 _ALERT_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+#: the schema's form of an alert's instance: the case store's alert id must fit it as it is
+_INSTANCE = re.compile(r"[A-Za-z0-9_.:/-]{1,100}")
 _TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})")
 _ENTITY_KINDS = ("host", "user", "ip", "domain", "hash", "process")
 
@@ -214,6 +237,36 @@ def alert_details(data: dict[str, Any]) -> dict[str, str]:
     return {k: _plain(v) for k, v in out.items() if v}
 
 
+def alert_event(event: dict[str, Any], alert_id: str) -> dict[str, Any] | None:
+    """The ``homelabnext.ops.alert.firing`` document for a new alert, or None when the case store's
+    id is not in the schema's form (nothing is rewritten).  Nothing of the SIEM's event but its
+    severity and time goes in, and its id only hashed: the event starts an agent, and alert text is
+    chosen by whoever caused the alert.  The id is the one
+    ``homelabnext.events.envelope.derive_event_id`` makes of the SIEM event's id (a test holds the
+    two equal), so a retry posts the same id."""
+    alert_id = str(alert_id)
+    if not _INSTANCE.fullmatch(alert_id):
+        return None
+    material = json.dumps(
+        [ALERT_EVENT_TYPE, ALERT_EVENT_SOURCE, "", event["id"]], separators=(",", ":")
+    )
+    when = _utc(event["time"])
+    return {
+        "specversion": "1.0",
+        "id": "evt-" + hashlib.sha256(material.encode()).hexdigest()[:32],
+        "source": ALERT_EVENT_SOURCE,
+        "type": ALERT_EVENT_TYPE,
+        "time": when,
+        "data": {
+            "alert_ref": f"alert:{ALERT_EVENT_NAME}@{alert_id}",
+            "alertname": ALERT_EVENT_NAME,
+            "instance": alert_id,
+            "severity": ALERT_EVENT_SEVERITY[event["data"]["severity"]],
+            "active_at": when,
+        },
+    }
+
+
 def _digest(event: dict[str, Any]) -> str:
     return hashlib.sha256(
         json.dumps(event, sort_keys=True, separators=(",", ":")).encode()
@@ -245,7 +298,8 @@ def _prune(data: dict[str, Any]) -> bool:
 
 
 class Intake:
-    """The event handler: a case store, a pager and the policy, with no network of its own."""
+    """The event handler: a case store, a pager, an optional event poster and the policy, with no
+    network of its own."""
 
     def __init__(
         self,
@@ -257,8 +311,11 @@ class Intake:
         page_min: str = "high",
         promote_min: str = "",
         canary_prefix: str = "det:canary",
+        poster: Any = None,
     ):
         self.store, self.pager, self.state = store, pager, state
+        self.poster = poster
+        self._posting: set[str] = set()  # event ids whose post is under way
         self.allowed_source = allowed_source
         if page_min not in SEVERITY_RANK or (promote_min and promote_min not in SEVERITY_RANK):
             raise ValueError("severity threshold is not one of info, low, medium, high, critical")
@@ -299,6 +356,10 @@ class Intake:
                     rec["dismissed"] = True
             else:
                 self._policy(eid, data, rec)
+            # only an alert made while there is a poster owes an event: switching the events on
+            # later must not announce the alerts already in the state
+            if self.poster and not canary and rec.get("count", 1) == 1:
+                rec.setdefault("event", "owed")
             rec["done"] = True
         except Refused:
             raise
@@ -307,6 +368,47 @@ class Intake:
             self.state.put(eid, rec)
             raise Downstream(f"{type(exc).__name__}: {str(exc)[:160]}") from None
         self.state.put(eid, rec)
+
+    def announce(self, event: dict[str, Any]) -> None:
+        """Post the event a handled alert still owes.  Never raises and holds no lock while it
+        posts, so it can neither fail nor hold up the recording or the page."""
+        if self.poster is None:
+            return
+        eid = event["id"]
+        alert_id, mine = "?", False
+        try:
+            with self._lock:
+                rec = self.state.get(eid)
+                if not rec or rec.get("event") != "owed" or eid in self._posting:
+                    return
+                self._posting.add(eid)
+                mine = True
+            alert_id = rec["alert"]
+            doc = alert_event(event, alert_id)
+            if doc is None:
+                LOG.error("event %s: the alert id is not in the event's form, nothing posted", eid)
+                outcome = "skipped"
+            else:
+                outcome = self.poster(doc)
+            try:
+                with self._lock:
+                    rec = self.state.get(eid)
+                    if rec:
+                        self.state.put(eid, {**rec, "event": outcome})
+            except Exception as exc:  # it stays owed: a redelivery posts the same id and body
+                LOG.error("event %s: outcome %s not saved: %s", eid, outcome, type(exc).__name__)
+        except Exception as exc:
+            # the status or the class only: a message could carry a reply's body or the URL
+            why = (
+                f"HTTP {exc.code}"
+                if isinstance(exc, urllib.error.HTTPError)
+                else type(exc).__name__
+            )
+            LOG.error("event for alert %s of event %s not posted: %s", alert_id, eid, why)
+        finally:
+            if mine:
+                with self._lock:
+                    self._posting.discard(eid)
 
     def _policy(self, eid: str, data: dict[str, Any], rec: dict[str, Any]) -> None:
         """Page, then the details, then the promotion (a case takes what the alert says by then)."""
@@ -375,6 +477,41 @@ def make_pager(base_url: str, topic: str, token: str, ca_file: str | None, plain
     return page
 
 
+def make_poster(url: str, token: str, ca_file: str | None) -> Any:
+    """The post to the events intake: the bearer token, https (or plain http to loopback only), a
+    private CA when named, no redirect and no proxy.  Returns ``sent``, or ``conflict`` for a 409
+    (the intake holds this id with another body: final); any other failure raises.  The URL, the
+    token and the CA file are judged at each post, so a bad one is a log line and never stops the
+    webhook."""
+
+    def post(doc: dict[str, Any]) -> str:
+        if not token or urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+            raise ValueError("the event intake needs a token and an https URL")
+        check_plaintext(url, credentials=True, allow_plaintext=False)
+        opener = credential_opener(ca_file)
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(doc, separators=(",", ":")).encode(),
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/cloudevents+json",
+                "Idempotency-Key": doc["id"],
+            },
+            method="POST",
+        )
+        try:
+            with opener.open(req, timeout=ALERT_EVENT_TIMEOUT) as resp:
+                if resp.status not in (200, 202):
+                    raise urllib.error.HTTPError(url, resp.status, "", resp.headers, None)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 409:
+                raise
+            return "conflict"
+        return "sent"
+
+    return post
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a: Any, **k: Any) -> None:  # a 3xx is the answer, never followed
         return None
@@ -416,6 +553,7 @@ def _handler(intake: Intake, token: str) -> type[http.server.BaseHTTPRequestHand
                 return
             try:
                 self._send(202, intake.handle(body))
+                intake.announce(body)  # after the answer: a slow events intake delays nobody
             except Refused as exc:
                 self._send(exc.status, {"error": str(exc)})
             except Downstream as exc:
@@ -450,12 +588,21 @@ def build() -> tuple[Intake, http.server.ThreadingHTTPServer]:
         os.environ.get("ALERT_INTAKE_NOTIFY_CA_FILE") or None,
         os.environ.get("ALERT_INTAKE_NOTIFY_PLAINTEXT", "") == "true",
     )
+    event_url = os.environ.get("ALERT_INTAKE_EVENT_URL", "")
+    poster = None
+    if event_url:
+        poster = make_poster(
+            event_url,
+            os.environ.get("ALERT_INTAKE_EVENT_TOKEN", ""),
+            os.environ.get("ALERT_INTAKE_EVENT_CA_FILE") or None,
+        )
     intake = Intake(
         store, pager, State(_env("ALERT_INTAKE_STATE_FILE")),
         allowed_source=_env("ALERT_INTAKE_ALLOWED_SOURCE"),
         page_min=os.environ.get("ALERT_INTAKE_PAGE_MIN", "high"),
         promote_min=os.environ.get("ALERT_INTAKE_PROMOTE_MIN", ""),
         canary_prefix=os.environ.get("ALERT_INTAKE_CANARY_PREFIX", "det:canary"),
+        poster=poster,
     )  # fmt: skip
     server = http.server.ThreadingHTTPServer(
         (_env("ALERT_INTAKE_LISTEN_HOST"), int(_env("ALERT_INTAKE_LISTEN_PORT"))),

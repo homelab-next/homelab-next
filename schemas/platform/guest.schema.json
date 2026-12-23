@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/platform/guest/1.11",
+  "$id": "https://schemas.example.internal/homelabnext/platform/guest/1.12",
   "title": "Guest (compute) descriptor",
   "description": "One VM, container or physical host, described in vendor-neutral values. Zones are referenced by id (a site model owns them); capabilities by cap: id. Generators render Terraform, libvirt, cloud-init, an Ansible inventory, registry hosts and backup jobs from a directory of these files.",
   "type": "object",
@@ -95,7 +95,8 @@
               "size_gb": {"type": "integer", "minimum": 1},
               "pool": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$", "description": "Logical storage pool; the hypervisor adapter maps it."},
               "discard": {"type": "boolean", "default": true},
-              "format": {"enum": ["raw", "qcow2"], "default": "raw"}
+              "format": {"enum": ["raw", "qcow2"], "default": "raw"},
+              "backup": {"type": "boolean", "default": true, "description": "(1.12) false leaves this disk out of the hypervisor's backup of the VM (a second disk that holds samples, say). Only for a VM with provisioning terraform, and not its first disk; the Proxmox VE target renders it, the libvirt script has no backup job."}
             }
           }
         }

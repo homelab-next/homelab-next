@@ -317,7 +317,7 @@ the gateway's host name must resolve on the host at the render (`IPAddressAllow=
 from addresses, and an unresolved name fails closed); the unit template, grants file and sealed
 key of a profile that is no longer listed are left on the host (the polkit rule no longer names
 it, so the controller cannot start it; its user goes only with `agent_users_prune`); the gateway's
-telemetry reader key (`gateway_usage_key_file`) is not set, so a session's own usage claims are
+telemetry reader key (`gateway_usage_key_file`) is set only with `orchestration_gateway_usage_key_ref`; without it a session's own usage claims are
 not corroborated against the gateway's records; and the exec runner's sessions (the dispatcher)
 still run as the controller's user, which is in every agent group, which is why the exec
 runner's command must be the dispatcher under this kind.

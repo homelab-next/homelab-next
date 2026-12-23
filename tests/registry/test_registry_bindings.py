@@ -467,6 +467,7 @@ def test_the_declarations_are_listed_each_with_a_why():
         "handoff-watch",
         "freshness-watch",
         "verdict-watch",
+        "alert-intake",
         "records",
     ]
     assert [d.name for d in bd.UNPLACED] == [

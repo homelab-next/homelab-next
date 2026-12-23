@@ -1,0 +1,92 @@
+{
+  "coalesce": {
+    "key": "$event.source",
+    "window_s": 600
+  },
+  "digest": "sha256:91b86d7885d2ba27807a54778719daedcf068bd0eb7781268891c53f766c1fa2",
+  "mode": "shadow",
+  "pack": {
+    "actor": "profile:workflow-agents",
+    "broker_manifest": "workflows/broker.manifest.json",
+    "description": "Queue one security-triage job when the alert intake records a new security alert.",
+    "fixtures": [
+      {
+        "event": {
+          "data": {
+            "active_at": "2026-01-01T00:00:00Z",
+            "alert_ref": "alert:SecurityAlert@42",
+            "alertname": "SecurityAlert",
+            "instance": "42",
+            "severity": "warning"
+          },
+          "id": "evt-security-alert-0001",
+          "source": "svc:alert-intake",
+          "specversion": "1.0",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.ops.alert.firing"
+        },
+        "expect": {
+          "calls": [
+            {
+              "action": "agent.job.submit",
+              "params": {
+                "agent_key": "security-triage",
+                "idempotency_key": "evt-security-alert-0001",
+                "priority": 65
+              },
+              "result": "executed",
+              "target": "svc:orchestrator"
+            }
+          ]
+        },
+        "name": "new-security-alert-queues-a-triage-job"
+      },
+      {
+        "event": {
+          "data": {
+            "active_at": "2026-01-01T00:00:00Z",
+            "alert_ref": "alert:DiskAlmostFull@host-a.example:9100",
+            "alertname": "DiskAlmostFull"
+          },
+          "id": "evt-security-alert-0002",
+          "source": "svc:metrics",
+          "specversion": "1.0",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.ops.alert.firing"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "metrics-alert-not-triggered"
+      }
+    ],
+    "pack": "security-alert-diagnose",
+    "steps": [
+      {
+        "action": "agent.job.submit",
+        "id": "submit",
+        "kind": "action",
+        "params": {
+          "agent_key": "security-triage",
+          "idempotency_key": "$event.id",
+          "priority": 65
+        },
+        "target": "svc:orchestrator"
+      }
+    ],
+    "trigger": {
+      "event": "homelabnext.ops.alert.firing",
+      "where": [
+        {
+          "equals": "svc:alert-intake",
+          "ref": "$event.source"
+        }
+      ]
+    },
+    "version": 1
+  },
+  "risky": {
+    "submit": false
+  }
+}

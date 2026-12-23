@@ -432,9 +432,26 @@ def _check_extra_addresses(
     return out, keys
 
 
+def _disk_backup_problems(g: Guest) -> list[Problem]:
+    """``backup: false`` is refused wherever it would be ignored or would empty the backup: only a
+    VM that Terraform creates renders it (not a container, a host or a hand-made VM), and never on
+    the first disk, the one a restore and the restore drill start from."""
+    off = [i for i, d in enumerate(g.disks) if d.get("backup") is False]
+    if off and (g.kind != "vm" or g.provisioning != "terraform"):
+        return [
+            Problem(
+                g.id, "resources.disks backup: false is only for a vm with provisioning terraform"
+            )
+        ]
+    if 0 in off:
+        return [Problem(g.id, "resources.disks backup: false is not for the first disk")]
+    return []
+
+
 def _check_guest(g: Guest, fleet: Fleet) -> list[Problem]:
     out = _check_network(g, fleet)
     out += _check_native_vlan(g, fleet)
+    out += _disk_backup_problems(g)
     if g.kind == "host" and g.provisioning != "host-only":
         out.append(Problem(g.id, "kind host must have provisioning host-only"))
     if g.kind != "host" and g.provisioning == "host-only":

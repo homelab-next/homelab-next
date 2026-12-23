@@ -245,7 +245,7 @@ def workflow_steps(name: str, b: dict | None = None) -> list[dict]:
 def test_committed_tree_is_the_rendered_one():
     res, _b = render_repo(ROOT)
     assert res.problems == [], [str(p) for p in res.problems]
-    assert st2.drift(res.files, OUT, "workflows/stackstorm") == []
+    assert st2.drift(res.files, OUT, OUT.relative_to(ROOT).as_posix()) == []
     assert cli.main(["st2", "check"]) == 0
 
 
@@ -392,7 +392,7 @@ def test_the_shipped_binding_passes_and_starts_in_shadow():
     assert res.problems == []
     assert {r["mode"] for r in binding()["rules"]} == {"shadow"}
     pins = [json.loads(t) for p, t in res.files.items() if "/pinned/" in p]
-    assert len(pins) == 8 and {p["mode"] for p in pins} == {"shadow"}
+    assert len(pins) == 9 and {p["mode"] for p in pins} == {"shadow"}
     assert binding()["approved_run"]["mode"] == "shadow"
     for rule in rules_of().values():
         assert "mode" not in rule["action"]["parameters"]  # never a parameter
@@ -415,6 +415,27 @@ def test_d01_starts_one_taskless_triage_job_per_window_from_the_metrics_source()
     assert rule["criteria"]["trigger.body.type"]["pattern"] == "homelabnext.ops.alert.firing"
     # it is lower priority than the interactive default (50): a larger number yields
     assert step["params"]["priority"] > 50
+
+
+def test_d03_starts_one_taskless_security_triage_job_per_window_from_the_alert_intake():
+    packs = all_packs()
+    pack = packs["security-alert-diagnose"]
+    (step,) = pack["steps"]
+    assert step["params"] == {
+        "agent_key": "security-triage",
+        "idempotency_key": "$event.id",
+        "priority": 65,
+    }
+    assert pack["trigger"]["where"] == [{"ref": "$event.source", "equals": "svc:alert-intake"}]
+    (d03,) = [r for r in binding()["rules"] if r["pack"] == "security-alert-diagnose"]
+    assert d03["id"] == "D03" and d03["mode"] == "shadow"
+    assert d03["coalesce"] == {"key": "$event.source", "window_s": 600}
+    rule = rules_of()["homelabnext/rules/on_security_alert_diagnose.yaml"]
+    assert rule["criteria"]["trigger.body.type"]["pattern"] == "homelabnext.ops.alert.firing"
+    # D01 and D02 pin the metrics source, so the intake's events never start them
+    for name in ("alert-diagnose", "crash-loop-triage"):
+        where = packs[name]["trigger"]["where"]
+        assert {"ref": "$event.source", "equals": "svc:metrics"} in where
 
 
 def _promo(live_from, **more):
@@ -1236,6 +1257,7 @@ def test_every_called_action_has_its_handler_pinned_in_the_tree(tmp_path):
             "crash-loop-triage",
             "proposal-validate",
             "proposal-validate-vault",
+            "security-alert-diagnose",
         )
     }
 

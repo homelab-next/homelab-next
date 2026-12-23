@@ -41,6 +41,7 @@
       loop:
         - "{{ orchestration_config_dir | default('/etc/hnx/orchestration') }}/api-tokens.yaml"
         - "{{ orchestration_config_dir | default('/etc/hnx/orchestration') }}/events.token"
+        - "{{ orchestration_config_dir | default('/etc/hnx/orchestration') }}/gateway-usage-key"
     # the grants go with the controller: no rule may let a user that no longer runs anything start
     # a module's units (only a rule this role wrote, by its first line); run directories and logs are kept
     - name: Find the polkit rules the role wrote for the module job units

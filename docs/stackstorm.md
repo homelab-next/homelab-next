@@ -1,6 +1,6 @@
 ---
 summary: 'StackStorm decides when workflow packs run: ownership, pack mapping, lookup tables, automations, approved requests, CTI schedules and watches, shadow, secrets.'
-summary_of: outline:sha256:b42c6e16807b28db
+summary_of: outline:sha256:475d4f10a18c2e34
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # StackStorm: when workflow packs run
@@ -179,6 +179,7 @@ binding are the broker's ([ADR-0017](adr/0017-broker-service.md)). StackStorm in
 | X03 | `executor-digest` | `homelabnext.schedule.fired`, schedule `executor-digest`, `0 13 * * *` (UTC) | `agent.job.submit` of one `executor-digest` job at priority 70, no task; the job itself pages (counts per state and lane, stuck items, "none" when idle), the pack only wakes it | a person reading the approved folder |
 | D01 | `alert-diagnose` | `homelabnext.ops.alert.firing` from `svc:metrics`: a metrics alert started firing (the forwarder of `modules/prometheus`, off until a site sets its intake URL) | `agent.job.submit` of one `alert-triage` job at priority 70, the event id as idempotency key, **no task** (the profile's standing task reads the firing alerts itself); one job per ten minutes, however many alerts start | a person reading the alert page and opening an agent session |
 | D02 | `crash-loop-triage` | `homelabnext.ops.alert.firing` from `svc:metrics` for `ContainerCrashLooping` or `ContainerRestartingRepeatedly`, with an instance | `container.triage` (broker tier `read`): the handler reads the crash-looping containers of its host (`docker ps`, `inspect`, `logs --tail`) and returns the deterministic classifier's verdict per container (`homelabnext.container_triage`); one triage per instance per ten minutes. Nothing acts on the verdict: it is evidence for a person and for the watch-keeper agent (PRJ-067) | a person running `docker inspect` and `docker logs` on the host |
+| D03 | `security-alert-diagnose` | `homelabnext.ops.alert.firing` from `svc:alert-intake`: the SIEM's alert webhook recorded a new security alert (`modules/alert-intake`, off until a site sets its intake URL) | `agent.job.submit` of one `security-triage` job at priority 65, the event id as idempotency key, **no task** (the profile's standing task reads the alerts itself); one job per ten minutes, however many alerts arrive | a person reading the page and opening an agent session |
 
 **Acceptance packs (N02, N04).** The orchestration controller's acceptance verifier
 (`docs/orchestration-controller.md`, "Acceptance") publishes `homelabnext.agent.job.accepted` or
@@ -316,6 +317,30 @@ forwarder's default `prometheus_event_source`.
 
 It ships in shadow (`mode: shadow`, rule D01 in `workflows/stackstorm.yml`): it records the request
 it would make and submits nothing, until a reviewed promotion.
+
+## Triage of a new security alert (D03)
+
+D03 (`security-alert-diagnose`) starts a triage agent when the case store gets a new security alert.
+The SIEM's alert webhook (`modules/alert-intake`, "An event for a triage agent") publishes one
+`homelabnext.ops.alert.firing` event of source `svc:alert-intake` for each new alert that is not a
+canary, after it has recorded and paged it; the rule queues one `security-triage` job. Until a site
+sets `alert_intake_event_intake_url` no such event exists and D03 never fires.
+
+It follows D01: the step sends **no task** (a `task_description` would replace the profile's standing
+task), the event names only the case store's alert id (the title and entities are chosen by whoever
+caused the alert), and the rule coalesces on `$event.source` for 600 s, so a burst is one job. The
+standing task of `security-triage` therefore has to find the untriaged alerts itself. An alert that
+arrives after the job has read the case store, but inside the window, waits for the next new alert
+past it. D01 and D02 pin `svc:metrics`, so these events never start them.
+
+**What a site declares**, besides what D01 lists (the durable `st2-ops-alert-firing` is the same one,
+its `bridge.json` sources now both producers):
+
+- **Intake**: `{name: alert-intake, token: secret:<name>, types: [homelabnext.ops.alert.firing],
+  sources: [svc:alert-intake]}`, the same token as the role's `alert_intake_event_intake_auth_ref`.
+- **Agent**: the `security-triage` profile and its standing task.
+
+It ships in shadow (`mode: shadow`, rule D03 in `workflows/stackstorm.yml`).
 
 ## Running an approved request (A03)
 
