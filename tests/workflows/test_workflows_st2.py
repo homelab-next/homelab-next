@@ -392,7 +392,7 @@ def test_the_shipped_binding_passes_and_starts_in_shadow():
     assert res.problems == []
     assert {r["mode"] for r in binding()["rules"]} == {"shadow"}
     pins = [json.loads(t) for p, t in res.files.items() if "/pinned/" in p]
-    assert len(pins) == 9 and {p["mode"] for p in pins} == {"shadow"}
+    assert len(pins) == 10 and {p["mode"] for p in pins} == {"shadow"}
     assert binding()["approved_run"]["mode"] == "shadow"
     for rule in rules_of().values():
         assert "mode" not in rule["action"]["parameters"]  # never a parameter
@@ -436,6 +436,29 @@ def test_d03_starts_one_taskless_security_triage_job_per_window_from_the_alert_i
     for name in ("alert-diagnose", "crash-loop-triage"):
         where = packs[name]["trigger"]["where"]
         assert {"ref": "$event.source", "equals": "svc:metrics"} in where
+
+
+def test_d04_starts_one_taskless_detection_job_after_an_accepted_analyst_run():
+    pack = all_packs()["actor-update-detect"]
+    (step,) = pack["steps"]
+    assert step["action"] == "agent.job.submit"
+    assert step["params"] == {  # no task_description: it would replace the profile's own task
+        "agent_key": "detection-engineering",
+        "idempotency_key": "$event.id",
+        "priority": 80,
+    }
+    where = pack["trigger"]["where"]
+    assert {"ref": "$event.data.agent_key", "equals": "actor-analyst"} in where
+    assert {"ref": "$event.data.shadow", "equals": False} in where
+    # it can never start itself: the agent it starts is not the agent it waits for
+    assert step["params"]["agent_key"] != "actor-analyst"
+    (d04,) = [r for r in binding()["rules"] if r["pack"] == "actor-update-detect"]
+    assert d04["id"] == "D04" and d04["mode"] == "shadow"
+    assert d04["coalesce"] == {"key": "$event.data.agent_key", "window_s": 3600}
+    # N02 and D04 hear the same event through one durable, so both name the same producers
+    n02 = all_packs()["agent-accepted-page"]["trigger"]["where"]
+    source = [c for c in where if c["ref"] == "$event.source"]
+    assert source == [c for c in n02 if c["ref"] == "$event.source"] and source
 
 
 def _promo(live_from, **more):
@@ -1250,6 +1273,7 @@ def test_every_called_action_has_its_handler_pinned_in_the_tree(tmp_path):
     assert {(p.rule, p.detail.split(":")[0]) for p in res.problems} == {
         ("st2-handler", name)
         for name in (
+            "actor-update-detect",
             "agent-accepted-page",
             "agent-job-retry",
             "agent-rejected-escalate",

@@ -51,6 +51,13 @@ rules:
     id: D03
     mode: shadow
     coalesce: {key: $event.source, window_s: 600}
+  # D04: an accepted run of the actor analyst (it advanced threat-actor dossiers) queues one
+  # detection-engineering job, whose standing task picks the dossier updated last; several runs
+  # within an hour are one job (docs/stackstorm.md "From an actor update to a detection")
+  - pack: actor-update-detect
+    id: D04
+    mode: shadow
+    coalesce: {key: $event.data.agent_key, window_s: 3600}
   # N02: an accepted agent run whose verdict is page pages the operator; N04: a rejected run of an
   # enforce-mode contract does (docs/stackstorm.md "Acceptance packs"); a burst of one agent's
   # pages is one page
