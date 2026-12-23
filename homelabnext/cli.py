@@ -465,6 +465,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "last results, for a lab criterion)",
         lambda a: importlib.import_module("homelabnext.drift.cli").main(a),
     ),
+    "range": (
+        "range composer (modules/range-composer): plan (check a range manifest and print one row "
+        "per member; changes nothing)",
+        lambda a: importlib.import_module("homelabnext.range.cli").main(a),
+    ),
     "exercise": (
         "the attack-the-lab loop: check-targets (who would pass the target guard), check (one "
         "harmless technique on a listed test guest), report",

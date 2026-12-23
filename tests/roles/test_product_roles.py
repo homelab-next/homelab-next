@@ -82,7 +82,7 @@ def test_wazuh_agent_accepts_good_inputs(first):
         {"wazuh_agent_version": "4.14"},
         {"wazuh_agent_version": "4.14.9\nPackage: evil"},
         {"wazuh_agent_package_revision": "1 evil"},
-        {"wazuh_agent_repository": "http://mirror.example.internal"},
+        {"wazuh_agent_repository": "ftp://mirror.example.internal"},
         {"wazuh_agent_enrollment_ref": "plain-password-fake"},
         {"wazuh_agent_enrollment_ref": "secret:../escape-token"},
         {"wazuh_agent_name": "a b"},

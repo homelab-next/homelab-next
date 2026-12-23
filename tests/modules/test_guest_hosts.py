@@ -185,6 +185,149 @@ def test_a_guest_two_hosts_name_is_refused(tree, guests):
     ) in got
 
 
+# ----------------------------------------------------------------------------- isolation
+
+
+@pytest.mark.parametrize("policy", [None, "ACCEPT", "DROP", "REJECT"])
+@pytest.mark.parametrize("isolated", [True, False])
+def test_an_isolated_host_whose_guest_lets_all_outbound_through_is_refused(
+    tree, tmp_path, policy, isolated
+):
+    """``isolated`` is only a label in the selection: the guest record says what leaves it. An
+    unset ``policy_out`` is ACCEPT; no role needs to be placed for the host to be judged."""
+    d = _guest_dir(tmp_path)
+    doc = yaml.safe_load((d / "data-1.yml").read_text())
+    if policy:
+        doc["firewall_rules"] = {"policy_out": policy}
+    (d / "spare-1.yml").write_text(yaml.safe_dump({**doc, "id": "guest:spare-1"}))
+    s = site()
+    s["hosts"]["spare"] = {"guest": "guest:spare-1", "isolated": isolated}
+    want = [
+        "hosts.spare: isolated: true, but nothing holds guest:spare-1's outbound traffic: it lets "
+        "all outbound traffic through (firewall_rules.policy_out ACCEPT, the default); set DROP or "
+        "REJECT, with what it needs in outbound_allow"
+    ]
+    refused = isolated and policy in (None, "ACCEPT")
+    assert site_problems(tree, s, gh.read(d)) == (want if refused else [])
+
+
+def _isolated(tree, tmp_path, **over) -> list[str]:
+    """The problems of a selection whose spare host is isolated, on a guest with these keys."""
+    d = _guest_dir(tmp_path)
+    doc = yaml.safe_load((d / "data-1.yml").read_text())
+    doc["network"] |= over.pop("network", {})
+    (d / "spare-1.yml").write_text(yaml.safe_dump({**doc, **over, "id": "guest:spare-1"}))
+    s = site()
+    s["hosts"]["spare"] = {"guest": "guest:spare-1", "isolated": True}
+    got = site_problems(tree, s, gh.read(d))
+    assert all("nothing holds guest:spare-1's outbound traffic" in p for p in got), got
+    return got
+
+
+def test_an_isolated_guest_with_its_firewall_off_must_name_what_filters_it(
+    tree, tmp_path, monkeypatch
+):
+    """Its own ``firewall_rules`` are then not enforced (and ``hnx guests validate`` refuses them),
+    so DROP is no answer and a named, dated layer is one."""
+    monkeypatch.setenv("HNX_TODAY", "2026-10-27")
+    named = {
+        "reason": "Filtered by the router.",
+        "filtered_by": "zone:lab",
+        "review_by": "2027-03-31",
+    }
+    off = {"firewall": "disabled", "firewall_exemption": named}
+    assert _isolated(tree, tmp_path / "a", network=off) == []
+    for number, exemption in enumerate(
+        (
+            {"reason": "Trust me on it."},
+            {**named, "review_by": "2026-10-26"},
+            {**named, "filtered_by": None},
+        )
+    ):
+        exemption = {k: v for k, v in exemption.items() if v}
+        (problem,) = _isolated(
+            tree,
+            tmp_path / f"b{number}",
+            network={"firewall": "disabled", "firewall_exemption": exemption},
+            firewall_rules={"policy_out": "DROP"},
+        )
+        want = "has passed" if "filtered_by" in exemption else "needs filtered_by"
+        assert want in problem
+
+
+@pytest.mark.parametrize(
+    ("internet", "want"),
+    [
+        ("deny", None),
+        ("allow", "does not deny that zone's internet egress (egress.internet: allow)"),
+        (None, "does not deny that zone's internet egress (egress.internet: not stated)"),
+        ("no zone", "filtered_by zone:lab, which is no zone of the site model"),
+    ],
+)
+def test_a_zone_named_as_an_isolated_guests_filter_must_deny_the_internet(
+    tmp_path, monkeypatch, capsys, internet, want
+):
+    """Read from the overlay's network model; without one the check says what it did not judge."""
+    monkeypatch.setenv("HNX_TODAY", "2026-10-27")
+    overlay = tmp_path / "overlay"
+    (overlay / "lab").mkdir(parents=True)
+    guests = _guest_dir(tmp_path)
+    doc = yaml.safe_load((guests / "data-1.yml").read_text())
+    doc["network"] |= {
+        "firewall": "disabled",
+        "firewall_exemption": {
+            "reason": "Filtered by the router.",
+            "filtered_by": "zone:lab",
+            "review_by": "2027-03-31",
+        },
+    }
+    (guests / "spare-1.yml").write_text(yaml.safe_dump({**doc, "id": "guest:spare-1"}))
+    s = site()
+    s["hosts"]["spare"] = {"guest": "guest:spare-1", "isolated": True}
+    selection = tmp_path / "modules.yml"
+    selection.write_text(yaml.safe_dump(s))
+    args = ["--overlay", str(overlay), "--site", str(selection), "--guests", str(guests)]
+
+    def said() -> tuple[list[str], bool]:
+        _, out = _cli(capsys, *args)
+        note = any("not checked that the zone denies the internet" in n for n in out["notes"])
+        return [p for p in out["problems"] if "hosts.spare" in p], note
+
+    assert said() == ([], True)
+    zone = {"id": "other" if internet == "no zone" else "lab", "subnet": "0.0.0.0/8"}
+    if internet in ("allow", "deny"):
+        zone["egress"] = {"internet": internet}
+    (overlay / "lab" / "site.yml").write_text(yaml.safe_dump({"zones": [zone]}))
+    problems, note = said()
+    assert not note and len(problems) == (want is not None), problems
+    assert all(want in p for p in problems)
+
+
+@pytest.mark.parametrize(
+    ("rule", "refused"),
+    [
+        ({"proto": "tcp", "dest": "any"}, True),
+        ({"proto": "tcp", "dest": "any", "ports": "1:65535"}, True),
+        ({"proto": "udp", "dest": "0.0.0.0/0"}, True),
+        ({"proto": "tcp", "dest": "0.0.0.0/7", "ports": "1024:65535"}, True),
+        ({"proto": "tcp", "dest": "0.0.0.0/00"}, True),
+        ({"proto": "icmp", "dest": "any"}, True),
+        ({"proto": "icmp", "dest": "zone:lab"}, False),
+        ({"proto": "udp", "dest": "any", "ports": "123"}, False),
+        ({"proto": "tcp", "dest": "any", "ports": "8000:8010"}, False),
+        ({"proto": "tcp", "dest": "0.0.0.0/8"}, False),
+        ({"proto": "tcp", "dest": "zone:lab"}, False),
+    ],
+)
+def test_an_isolated_guest_may_not_reach_everywhere_on_every_port(tree, tmp_path, rule, refused):
+    rules = {"policy_out": "DROP", "outbound_allow": [{"name": "out", **rule}]}
+    got = _isolated(tree, tmp_path, firewall_rules=rules)
+    assert len(got) == refused
+    assert all(f"firewall_rules.out allows {rule['proto']} to {rule['dest']}" in p for p in got)
+    if rule["proto"] == "icmp":  # it has no port to name
+        assert all(p.endswith(f"to {rule['dest']}; name the destinations") for p in got)
+
+
 # ----------------------------------------------------------------------------- the role vs the guest
 
 

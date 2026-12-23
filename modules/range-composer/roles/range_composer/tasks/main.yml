@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Create the range state directory
+  ansible.builtin.file:
+    path: "{{ range_composer_state_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"

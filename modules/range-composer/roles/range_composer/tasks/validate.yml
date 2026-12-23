@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - range_composer_logical_id is match(range_composer_logical_pattern)
+      - range_composer_state_dir is match(range_composer_path_pattern)
+    fail_msg: >-
+      range_composer: a logical id (lowercase, hyphens) and an absolute canonical state directory
+      two levels deep or more
+  tags: [readiness, health, upgrade]

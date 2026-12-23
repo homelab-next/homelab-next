@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+# Named ranges from golden templates (README.md beside this file). This first version only plans:
+# `hnx range plan` reads files and prints. The role makes the directory later versions keep range
+# state in; there is no service, port or timer. A replacement is a new modules/<name>/ beside this.
+manifest_version: "1.0"
+id: range-composer
+kind: feature
+title: Range composer (plans only)
+description: Checks a named range's manifest (scope class of every address, template registry,
+  collisions) and prints its dry plan. It creates no guest. The role makes the range state directory;
+  no service, port, timer or credential.
+owner: operator
+author: agent:claude
+status: draft
+version: 0.1.0
+origin: {kind: in-tree}
+requires:
+  hosts:
+    - role: runner
+      kind: vm
+      exposure: internal
+      footprint: {cpu: 1, memory_mb: 512, disk_gb: 5}
+      guest:
+        baselines: [base]
+      roles: [role:range_composer]
+      purpose: holds the range state directory
+contributes:
+  roles:
+    - file: roles/range_composer
+  preflight:
+    - {role: role:range_composer, hook: readiness}
+  docs:
+    - file: README.md
+config:
+  range_composer_state_dir:
+    type: string
+    description: absolute path of the range state directory (root, 0750)
+    default: "/var/lib/hnx-ranges"
+    overlay: optional
+lifecycle:
+  install: {playbook: playbooks/install.yml, note: "creates the state directory; starts nothing"}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "validate, then converge"}
+  remove:
+    playbook: playbooks/remove.yml
+    audit: [inventory, playbooks, live-refs, monitoring, contributions]

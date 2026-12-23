@@ -185,7 +185,16 @@ The loader refuses, each problem naming the host and the guest:
 - an unknown guest, or one whose file fails the guest schema (`hnx guests validate` says why);
 - a `retired` guest (a `live` or `planned` one takes a placement);
 - a guest with no `resources`, whose capacity is unknown;
-- one guest named by two hosts (its capacity would count twice).
+- one guest named by two hosts (its capacity would count twice);
+- a host marked `isolated: true` whose guest's outbound traffic nothing holds, with or without a role on
+  it: `firewall_rules.policy_out` is ACCEPT (also the default), or an `outbound_allow` rule opens `any`, or a
+  network wider than /8, without a port limit (no `ports`, or a range of more than 1024; ICMP has none, so it
+  must name its destinations). With the NIC
+  firewall off those rules filter nothing, so `network.firewall_exemption` must instead name what filters it
+  (`filtered_by`) and a `review_by` date that has not passed, as for a
+  [model runtime](../compute-model.md#model-runtimes). A `zone:` named there must deny the internet in the
+  network model (`egress.internet: deny` in `lab/site.yml`); without a network model that is not checked, and
+  a note says so. Whether a `guest:` named there filters is for `hnx guests validate`.
 
 And for each host role placed on a guest it refuses, naming the module, the role, the host and the
 guest:

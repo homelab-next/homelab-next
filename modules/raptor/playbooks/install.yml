@@ -4,7 +4,8 @@
 # from the selection and does not import this file; it is the module's own entry point:
 #   ansible-playbook -i <inventory with --selection> modules/raptor/playbooks/install.yml
 # The first run clones the pinned source and installs the pinned packages and needs the
-# install-time egress (README, "Egress"). It starts no run: runs are the operator's, by hand.
+# install-time egress (README, "Egress"), directly or through raptor_install_proxy. It ends with a scan
+# of a built-in sample and starts no run: runs are the operator's, by hand.
 - name: Install the self-assessment framework
   hosts: mod_raptor_server
   become: true

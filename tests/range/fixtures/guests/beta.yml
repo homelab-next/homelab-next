@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# its VMID is not its address's last octet
+id: guest:beta
+kind: vm
+provisioning: manual
+resources: {cpu: {cores: 1}, memory: {size_mb: 512}, disks: [{name: rootfs, size_gb: 4, pool: fast}]}
+image: {logical: debian-13-cloudinit, kind: template-clone, os_type: linux-6}
+placement: {node: node-a, vmid: 203}
+network: {zone: lab, ip: 192.0.2.204}
+capability: cap:siem
+owners: {primary: example-team}
+lifecycle:
+  requires_root_steps: ["created by hand for this example"]

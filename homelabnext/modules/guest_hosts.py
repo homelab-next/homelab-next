@@ -17,6 +17,8 @@ against the guest under it: the role's ``kind``, its footprint (times its count)
 guest's vCPUs, memory (less the host's headroom) and disk, and the role's ``guest`` requirements
 (the guest's ``capability`` is one of those listed; every listed baseline is among the guest's).
 Each mismatch names the module, the role, the host, the guest and what is missing.
+:func:`isolation_problems` refuses a host marked ``isolated`` whose guest's outbound traffic
+nothing holds.
 
 The selection names no hypervisor node, so a guest's ``placement.node`` is not judged here.
 """
@@ -61,6 +63,8 @@ class GuestHost:
     #: ``{cpu, memory_mb, disk_gb}`` from ``resources``; None when the guest declares none
     capacity: Mapping[str, int] | None
     addresses: tuple[str, ...]
+    #: why nothing holds its outbound traffic (:func:`_open_outbound`); empty when something does
+    open_outbound: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -85,8 +89,62 @@ def _capacity(raw: Mapping[str, Any]) -> dict[str, int] | None:
     }
 
 
-def read(directory: str | Path) -> Guests:
-    """Read a guest directory with the guest loader (``hnx guests``'s own).  Raises
+#: the widest range of ports that still counts as a limit in a rule to everywhere
+MAX_PORT_RANGE = 1024
+
+
+def _everywhere(dest: str) -> bool:
+    """A rule's destination is mostly the internet: ``any``, or a network wider than /8, the widest
+    private one.  A network that cannot be read is taken for one (``hnx guests validate`` names it)."""
+    if dest == "any" or dest.startswith("zone:"):
+        return dest == "any"
+    try:
+        return ipaddress.ip_network(dest, strict=False).prefixlen < 8
+    except ValueError:
+        return True
+
+
+def _open_outbound(g: Any, zones: Any = None) -> list[str]:
+    """Why a guest's record does not hold its outbound traffic: with the NIC firewall off its
+    ``firewall_rules`` filter nothing, so the layer that does must be named (as for a model
+    runtime), and a zone named there must deny the internet; with it on, the policy denies by
+    default and no rule opens everywhere on every port.  Without ``zones`` a zone is not judged."""
+    from homelabnext.compute.validate import filtered_elsewhere_gaps, filtering_zone_gap
+
+    if g.kind in ("vm", "lxc") and not g.nic_firewall:
+        gaps = filtered_elsewhere_gaps(g)
+        by = (g.firewall_exemption or {}).get("filtered_by") or ""
+        if zones is not None and by.startswith("zone:"):
+            if zones.zone(by[5:]) is None:
+                gaps.append(f"filtered_by {by}, which is no zone of the site model")
+            elif (gap := filtering_zone_gap(g, zones)) is not None:
+                gaps.append(gap)
+        return gaps
+    if g.policy_out not in ("DROP", "REJECT"):
+        return [
+            "it lets all outbound traffic through (firewall_rules.policy_out ACCEPT, the "
+            "default); set DROP or REJECT, with what it needs in outbound_allow"
+        ]
+    out: list[str] = []
+    for r in g.outbound_rules:
+        if not _everywhere(r["dest"]):
+            continue
+        allows = f"firewall_rules.{r['name']} allows {r['proto']} to {r['dest']}"
+        if r["proto"] == "icmp":  # it has no ports to limit
+            out.append(f"{allows}; name the destinations")
+            continue
+        low, _, high = r.get("ports", "0:65535").partition(":")
+        if int(high or low) - int(low) >= MAX_PORT_RANGE:
+            out.append(
+                f"{allows} without a port limit; name the destinations, or a port (or a range of "
+                f"at most {MAX_PORT_RANGE})"
+            )
+    return out
+
+
+def read(directory: str | Path, zones: Any = None) -> Guests:
+    """Read a guest directory with the guest loader (``hnx guests``'s own); ``zones`` is the site
+    model's zone lookup, for a guest that names a zone as its filter.  Raises
     :class:`GuestsUnreadable` when the directory or its baseline set cannot be read at all."""
     from homelabnext.compute.baselines import BASELINES_FILE, load_baselines
     from homelabnext.compute.loader import guest_files, load_guests
@@ -134,6 +192,7 @@ def read(directory: str | Path) -> Guests:
             baselines=frozenset(names),
             capacity=_capacity(g.raw),
             addresses=g.addresses,
+            open_outbound=tuple(_open_outbound(g, zones)),
         )
     return Guests(hosts, invalid, bs is not None)
 
@@ -237,6 +296,21 @@ def address_problems(site: Doc) -> list[str]:
                     f"hosts.{name}: address {a}{src} is neither private nor in "
                     "scope.trusted.nets; a lab host's own address is never the internet"
                 )
+    return out
+
+
+def isolation_problems(site: Doc, guests: Guests | None) -> list[str]:
+    """A host marked ``isolated`` whose guest's outbound traffic nothing holds: the mark places
+    isolated roles there, and only the guest's firewall, or the layer its record names instead,
+    keeps what they run in.  Judged with or without a role on it; a stand-in has no record."""
+    if guests is None:
+        return []
+    out: list[str] = []
+    for name, gid in sorted(references(site).items()):
+        g = guests.hosts.get(gid)
+        if g is not None and site["hosts"][name].get("isolated"):
+            where = f"hosts.{name}: isolated: true, but nothing holds {gid}'s outbound traffic"
+            out += [f"{where}: {gap}" for gap in g.open_outbound]
     return out
 
 

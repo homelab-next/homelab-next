@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The self-assessment framework (modules/raptor): RAPTOR from a pinned upstream commit, in a venv, under
-# its own system user. Operator-started only; no timer. Model calls only through the site's gateway.
+# its own system user. Operator-started only; no timer. No scan calls a model.
 # raptor_logical_id (required): the instance's id, e.g. self-assessment
-# raptor_gateway_base_url (required): the site's gateway base URL (the overlay's value; no default here)
 raptor_version: "v3.1.0"
 # the tag's commit (the tag is annotated: this is the commit it points at); the clone is refused if
 # HEAD is anything else, so a moved tag is not installed
@@ -17,6 +16,9 @@ raptor_semgrep_version: "1.189.0"
 raptor_gosec_version: "2.22.5"
 # gosec_<version>_linux_amd64.tar.gz
 raptor_gosec_sha256: "4b2c79d71054d44d4b96408823dbe80c1a5aac154ca0b3bc5e76dce93c96a791"
+# the Go gosec loads code with: empty, the distribution's own; a backports release (trixie-backports), and
+# golang-go comes from there, nothing else does
+raptor_golang_apt_release: ""
 # off: CodeQL's terms allow only some uses (README)
 raptor_codeql_enabled: false
 raptor_codeql_version: "2.19.4"
@@ -32,11 +34,26 @@ raptor_group: hnx-raptor
 raptor_data_root: /var/lib/hnx-modules/raptor
 raptor_config_dir: /etc/hnx-raptor
 raptor_wrapper_path: /usr/local/bin/hnx-raptor
-# the gateway's per-principal key for this instance (ADR-0045), read by name; the only credential here
+# an HTTP proxy for what the install and the upgrade download (git, pip, the tool releases, the rules);
+# empty: none. A scan never gets it
+raptor_install_proxy: ""
+# fetch Semgrep's rules again at this converge (they change without a version); else only where the
+# cache is not as recorded
+raptor_rules_refresh: false
+# besides root, the account that may own the bundle folder and the bundles in it; empty: only root
+raptor_admin_user: ""
+# off: nothing in this release uses the site's model gateway. On: its base URL and this instance's own
+# key (ADR-0045, read by name) go into a file only root reads, and the health hook tries the key
+raptor_gateway_enabled: false
+raptor_gateway_base_url: ""
 raptor_gateway_key_ref: secret:raptor/gateway-key
 raptor_run_timeout_s: 7200
-# the allowlist: repo:<absolute path>, repo:<https git url>, host:<lab-owned name>. Empty: nothing runs
+# the allowlist: repo:<absolute path>, repo:<https git url>, bundle:<name>, host:<lab-owned name>.
+# Empty: nothing runs
 raptor_targets: []
-# the health hook asks the gateway for its model list with this instance's key (read-only; no model is called)
+# code Bandit or gosec cannot read, known and accepted: {target, tool, not_read, why} (README, "Known
+# gaps"). A run that leaves anything else unread is `degraded`
+raptor_known_gaps: []
+# with the gateway on, the health hook asks it for its model list with this instance's key (read-only)
 raptor_probe_gateway: true
 raptor_health_timeout: 10

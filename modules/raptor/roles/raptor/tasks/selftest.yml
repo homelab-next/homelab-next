@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Does it find anything? A built-in sample, scanned as a run scans (the service user, the cached rules,
+# no network), must give its one known finding. It starts no run and leaves nothing in the results.
+- name: The framework finds the known finding in the built-in sample
+  ansible.builtin.command:
+    argv: [sudo, -n, -u, "{{ raptor_user }}", "{{ raptor_wrapper_path }}", selftest]
+  changed_when: false

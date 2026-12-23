@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove the state directory. Refused while it holds anything: a state file is the record of what a
+# range created, and losing it would leave that range with no owner.
+- name: Remove the range composer
+  hosts: mod_range_composer_runner
+  become: true
+  vars:
+    state_dir: "{{ range_composer_state_dir | default('/var/lib/hnx-ranges') }}"
+  tasks:
+    - name: Read the role's fixed patterns
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../roles/range_composer/vars/main.yml"
+
+    - name: Hold the path to the role's pattern
+      ansible.builtin.assert:
+        that: state_dir is match(range_composer_path_pattern)
+        fail_msg: >-
+          range_composer: the state directory must be an absolute canonical path two levels deep
+          or more
+    - name: Read the state directory
+      ansible.builtin.stat:
+        path: "{{ state_dir }}"
+        follow: false
+      register: range_composer_remove_dir
+      check_mode: false
+
+    - name: Remove the state directory, unless it holds anything
+      when: range_composer_remove_dir.stat.exists
+      block:
+        - name: List what the state directory holds
+          ansible.builtin.find:
+            paths: "{{ state_dir }}"
+            file_type: any
+            hidden: true
+          register: range_composer_remove_found
+          check_mode: false
+
+        - name: Refuse while a range state file exists
+          ansible.builtin.assert:
+            that:
+              - range_composer_remove_dir.stat.isdir
+              - range_composer_remove_found.matched == 0
+              - range_composer_remove_found.skipped_paths | default({}) | length == 0
+            fail_msg: >-
+              range_composer: {{ state_dir }} is not an empty directory (range state files, or
+              something else): destroy those ranges first
+
+        # rmdir, not the file module: that one deletes a directory with all it holds
+        - name: Delete the empty state directory
+          ansible.builtin.command:
+            argv: [rmdir, --, "{{ state_dir }}"]
+          changed_when: true

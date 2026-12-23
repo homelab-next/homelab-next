@@ -2,7 +2,7 @@
 """The self-assessment framework feature module, ``modules/raptor`` (its README).
 
 * The manifest: a feature (no product, no credentials), its one secret a ``secret:`` reference of its
-  own namespace, one isolated host role (8 vCPU, 32 GB, 100 GB), the gateway required as a capability,
+  own namespace, one isolated host role (8 vCPU, 32 GB, 100 GB), the gateway preferred and off,
   install-time internet egress declared optional, one dataset exported before a removal, no registry
   row, no public route, no slot.
 * The defaults hold no lab value: no address, no hostname, no gateway URL, the allowlist empty, the
@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shutil
@@ -25,11 +26,14 @@ import urllib.parse
 from pathlib import Path
 
 import jinja2
+import pytest
 import yaml
 from markupsafe import Markup
 
 from homelabnext.modules import cli as mcli
 from homelabnext.modules import loader as ld
+from tests.modules.test_raptor_script import NOT_ONE_FILE
+from tests.roles.rolerun import run_role
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -54,7 +58,8 @@ def test_the_manifest_is_a_feature_on_one_isolated_role_with_bounded_install_egr
     assert m["kind"] == "feature" and m["id"] == "raptor"
     assert not {"product", "licence", "credentials", "provides", "bundle"} & set(m)
     assert m["identifiers"] == [{"kind": "secret-name", "name": "raptor", "on_remove": "keep"}]
-    assert [r["cap"] for r in m["requires"]["capabilities"]] == ["cap:secrets", "cap:inference"]
+    assert [r["cap"] for r in m["requires"]["capabilities"]] == ["cap:secrets"]
+    assert [r["cap"] for r in m["prefers"]["capabilities"]] == ["cap:inference"]
     hosts = m["requires"]["hosts"]
     assert [h["role"] for h in hosts] == ["server"]
     assert hosts[0]["kind"] == "vm" and hosts[0]["exposure"] == "isolated"
@@ -88,16 +93,111 @@ def test_the_config_keys_match_the_role_defaults_and_the_argument_specs():
     assert cfg["gateway_key"]["type"] == "secret"
     assert cfg["gateway_key"]["default"] == DEFAULTS["raptor_gateway_key_ref"]
     assert DEFAULTS["raptor_targets"] == [] and "targets" not in cfg  # a list is a group variable
-    assert "raptor_gateway_base_url" not in DEFAULTS
+    for key in ("raptor_install_proxy", "raptor_gateway_enabled"):
+        assert cfg[key]["default"] == DEFAULTS[key]
+    assert DEFAULTS["raptor_gateway_enabled"] is False and DEFAULTS["raptor_gateway_base_url"] == ""
     main = SPEC["main"]["options"]
     for key, value in DEFAULTS.items():
         assert key in main, key
         assert main[key].get("default") == value, key
     assert main["raptor_logical_id"]["required"] is True
-    assert main["raptor_gateway_base_url"]["required"] is True
+    assert [k for k, o in main.items() if o.get("required")] == ["raptor_logical_id"]
     for hook in ("main", "health", "readiness", "export", "upgrade", "backup", "restore"):
-        assert hook in SPEC
+        assert set(main) <= set(SPEC[hook]["options"]), hook
     assert SPEC["upgrade"]["options"]["raptor_target_commit"]["required"] is True
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_the_role_refuses_a_known_gap_the_wrapper_would_and_names_it(tmp_path):
+    good = {"target": "bundle:project", "tool": "bandit", "not_read": "lib/a b.py", "why": "Old."}
+    known = [
+        good,
+        good | {"tool": "gosec", "not_read": "svc/x_windows.go"},
+        good | {"tool": "gosec", "not_read": "module dependencies"},
+    ]
+    bad = [
+        *(good | {"not_read": path} for path in NOT_ONE_FILE),
+        good | {"target": f"bundle:project@{'a' * 40}"},
+        good | {"target": "host:app.example.org"},
+        good | {"why": " "},
+    ]
+    extra = {
+        "raptor_logical_id": "self-assessment",
+        "raptor_targets": ["bundle:project", "host:app.example.org"],
+        "raptor_known_gaps": known,
+    }
+    r = run_role(tmp_path, str(ROLE), "validate", extra)
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = run_role(tmp_path, str(ROLE), "validate", extra | {"raptor_known_gaps": known + bad})
+    said = " ".join(r.stdout.split())
+    refused = re.findall(r"raptor: known gap (\d+) \(", said)
+    assert r.returncode != 0 and sorted(set(map(int, refused))) == list(range(4, 4 + len(bad))), (
+        said
+    )
+    assert "raptor: known gap 4 (bundle:project, bandit, *.py): " in said
+
+
+def _packages(release: str) -> list[str]:
+    (task,) = _tasks("packages.yml")
+    name = task["ansible.builtin.package"]["name"]
+    return ast.literal_eval(jinja2.Template(name).render(raptor_golang_apt_release=release))
+
+
+def test_go_is_the_distributions_own_unless_the_site_names_a_release_and_nothing_else_moves():
+    own = ["git", "python3", "python3-venv", "python3-packaging", "ca-certificates", "golang-go"]
+    assert DEFAULTS["raptor_golang_apt_release"] == "" and _packages("") == own
+    assert _packages("trixie-backports") == own[:-1]  # named there, git would move with it
+    block = _tasks("sast_gosec.yml")[0]
+    assert block["when"] == "raptor_golang_apt_release | length > 0"
+    install, _, check = block["block"]
+    assert install["ansible.builtin.apt"] == {
+        "name": "golang-go",
+        "state": "latest",  # present would leave an older one
+        "default_release": "{{ raptor_golang_apt_release }}",
+        "install_recommends": False,
+    }
+    for p in (ROLE / "tasks").glob("*.yml"):
+        assert p.name == "sast_gosec.yml" or "default_release" not in p.read_text(), p.name
+    # apt says nothing where that release offers no golang-go: the installed version's own lines count
+    pattern = check["ansible.builtin.assert"]["that"].split("'")[1] + "trixie-backports/"
+    new, old = "2:1.27~1~bpo13+1 100\n", "2:1.24~2 500\n"
+    lists = "        100 mirror://a trixie-backports/main amd64 Packages\n"
+    main = "        500 mirror://a trixie/main amd64 Packages\n"
+    here = "        100 /var/lib/dpkg/status\n"
+    assert re.search(pattern, f" *** {new}{lists}{here}     {old}{main}")
+    assert re.search(pattern, f" *** {new}{here}{lists}")
+    assert not re.search(pattern, f"     {new}{lists} *** {old}{main}{here}")
+    assert not re.search(pattern, f" *** {old}{main}{here}     {new}{lists}")
+    (said,) = [
+        t["ansible.builtin.debug"]["msg"]
+        for t in _flat(_tasks("health.yml"))
+        if t.get("name") == "Say which Go that is"
+    ]
+    assert "raptor_health_go.stdout" in said and "raptor_golang_apt_release" in said
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_only_a_backports_release_is_accepted_for_go(tmp_path):
+    pattern = VARS["raptor_apt_release_pattern"]
+    for good in ("", "trixie-backports", "forky-backports"):
+        assert re.match(pattern, good), good
+    for odd in (
+        "sid",
+        "trixie",
+        "trixie-backports\n",
+        "a=x-backports",
+        "trixie-backports' -y",
+        "*",
+    ):
+        assert not re.match(pattern, odd), odd
+    extra = {
+        "raptor_logical_id": "self-assessment",
+        "raptor_golang_apt_release": "trixie-backports",
+    }
+    r = run_role(tmp_path, str(ROLE), "validate", extra)
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = run_role(tmp_path, str(ROLE), "validate", extra | {"raptor_golang_apt_release": "sid"})
+    assert r.returncode != 0 and "backports one (raptor_golang_apt_release)" in r.stdout, r.stdout
 
 
 def test_the_pin_is_a_tag_with_its_commit_and_the_source_is_the_upstream_repository():
@@ -146,7 +246,10 @@ def _render(name: str, **over) -> str:
         "raptor_results": "/r", "raptor_workspace": "/w", "raptor_home": "/h", "raptor_venv": "/v",
         "raptor_src": "/s", "raptor_run_timeout_s": 60, "raptor_bandit_venv": "/b", "raptor_bin": "/x",
         "raptor_bandit_timeout_s": 60, "raptor_gosec_timeout_s": 60, "raptor_gateway_base_url": "https://gateway.example.org",
-        "raptor_gateway_key_ref": "secret:raptor/gateway-key",
+        "raptor_gateway_key_ref": "secret:raptor/gateway-key", "raptor_selftest_timeout_s": 60,
+        "raptor_bundles": "/bundles", "raptor_admin_user": "", "raptor_rule_cache": "/cache",
+        "raptor_rule_packs": VARS["raptor_rule_packs"], "raptor_rules_record": "/rules.json",
+        "raptor_installing_marker": "/etc/installing", "raptor_known_gaps": [],
     }  # fmt: skip
     ctx.update(over)
     return _env().from_string((ROLE / "templates" / name).read_text()).render(**ctx)
@@ -172,10 +275,16 @@ def test_no_provider_key_is_in_the_rendered_configuration_or_the_role():
     for p in ROLE.rglob("*"):
         if p.is_file() and p.suffix in (".yml", ".j2", ".py"):
             assert not PROVIDER_KEY.search(p.read_text()), p.name
-    # the env file is the service user's, 0600, written without logging
-    config = (ROLE / "tasks" / "config.yml").read_text()
-    assert 'mode: "0600"' in config and "no_log: true" in config
-    assert 'owner: "{{ raptor_user }}"' in config
+    # the env file is root's (the user a scan runs as cannot read it), 0600, written without logging
+    (write,) = _tasks("config.yml")
+    file = write["ansible.builtin.template"]
+    assert (file["owner"], file["mode"], write["no_log"]) == ("root", "0600", True)
+    # and there only where the gateway is on; the key is looked up nowhere else without it
+    for name in ("main.yml", "readiness.yml", "health.yml"):
+        for t in _flat(_tasks(name)):
+            named = re.search(r"credentials\.yml|config\.yml|raptor_gateway_key_ref", str(t))
+            if named and "block" not in t:
+                assert "raptor_gateway_enabled | bool" in str(t["when"]), t["name"]
 
 
 def test_the_wrapper_never_reads_the_env_file_and_the_health_check_polices_it():
@@ -239,6 +348,7 @@ def overlay(tmp: Path, isolated: bool = True, grant: bool = True) -> Path:
         "image: {logical: debian-13-cloudinit, kind: template-clone, os_type: linux-6}\n"
         "cloudinit: {user: ansible, ssh_authorized_keys: [operator]}\n"
         f"network: {{zone: mgmt, ip: {GUEST}}}\n"
+        "firewall_rules: {policy_out: DROP}\n"
         "capability: cap:cti-pipeline\nbackup: {policy: none}\n"
         "owners: {primary: platform-team}\nbaseline: {names: [base]}\n"
     )
@@ -335,11 +445,174 @@ def test_the_tree_stays_roots_except_the_log_directory_upstream_insists_on():
     assert order.index("writable.yml") == order.index("source.yml") + 1  # a clone needs no dest yet
 
 
-def test_the_health_hook_starts_the_framework_as_the_service_user():
-    (task,) = [t for t in _flat(_tasks("health.yml")) if "framework starts" in t.get("name", "")]
+def test_the_install_and_the_health_hook_scan_the_sample_as_the_service_user():
+    (task,) = _tasks("selftest.yml")
     assert task["ansible.builtin.command"]["argv"] == [
-        "sudo", "-n", "-u", "{{ raptor_user }}", "{{ raptor_wrapper_path }}", "probe",
+        "sudo", "-n", "-u", "{{ raptor_user }}", "{{ raptor_wrapper_path }}", "selftest",
     ]  # fmt: skip
+    assert not {"when", "failed_when", "ignore_errors", "environment"} & set(task)
+    order = [t["ansible.builtin.include_tasks"] for t in _tasks("main.yml")]
+    assert order[-3:-1] == ["rules.yml", "selftest.yml"]
+    health = list(_flat(_tasks("health.yml")))
+    assert "selftest.yml" in [t.get("ansible.builtin.include_tasks") for t in health]
+    (check,) = [t for t in health if "check" in str(t.get("ansible.builtin.command"))]
+    assert check["ansible.builtin.command"]["argv"][1:] == ["rules", "check"]
+
+
+def test_the_proxy_reaches_every_download_and_nothing_else():
+    """git, pip, the releases and the rules; never a task that starts the wrapper's scan."""
+    proxied, downloads = set(), set()
+    for p in (ROLE / "tasks").glob("*.yml"):
+        for t in _flat(_tasks(p.name)):
+            where = (p.name, t.get("name"))
+            if "environment" in t:
+                assert t["environment"] == "{{ raptor_install_environment }}"
+                proxied.add(where)
+            argv = (t.get("ansible.builtin.command") or {}).get("argv", [])
+            modules = {"ansible.builtin.git", "ansible.builtin.pip", "ansible.builtin.get_url"}
+            if modules & set(t) or argv[1:] == ["rules", "fetch"] or argv[1:2] == ["ls-remote"]:
+                downloads.add(where)
+    assert proxied == downloads and len(downloads) == 9
+    render = _env().from_string(VARS["raptor_install_environment"]).render
+    assert render(raptor_install_proxy="") == "{}"
+    assert render(raptor_install_proxy="http://proxy.example.org").count("proxy.example") == 2
+    pattern = VARS["raptor_proxy_pattern"]
+    for good in ("", "http://proxy.example.org", "https://proxy.example.org/"):
+        assert re.match(pattern, good), good
+    assert re.match(pattern, f"http://proxy.example.org:{3128}")
+    for bad in ("proxy.example.org", "http://user:word@proxy.example.org", "ftp://a", "http://a b"):
+        assert not re.match(pattern, bad), bad
+    assert "proxy" not in _render("config.json.j2")
+
+
+def test_the_configuration_names_the_bundles_and_every_rule_pack_as_text():
+    cfg = json.loads(_render("config.json.j2"))
+    assert cfg["bundles"] == "/bundles" and cfg["bundle_owners"] == ["root"]
+    admin = json.loads(_render("config.json.j2", raptor_admin_user="operator"))
+    assert admin["bundle_owners"] == ["root", "operator"]
+    packs = cfg["rules"]["packs"]
+    # YAML reads a bare 0xdea as a number
+    assert all(isinstance(x, str) for kv in packs.items() for x in kv) and "0xdea" in packs
+    assert packs["python-flask"] == "flask" and packs["security-audit"] == "security-audit"
+    (folder,) = [i for i in _tasks("dirs.yml")[2]["loop"] if i["path"] == "{{ raptor_bundles }}"]
+    assert folder["mode"] == "2750" and "raptor_admin_user or 'root'" in folder["owner"]
+
+
+def test_the_allowlist_pattern_takes_a_bundle_name_and_no_commit():
+    pattern = VARS["raptor_target_pattern"]
+    for good in ("bundle:demo", "bundle:lab-code.v2", "repo:/srv/x", "host:app.example.org"):
+        assert re.match(pattern, good), good
+    for bad in ("bundle:", "bundle:../demo", "bundle:a..b", "bundle:Demo", "bundle:a/b",
+                "bundle:demo@" + 40 * "a", "bundle:.demo", "bundle:demo\n"):  # fmt: skip
+        assert not re.match(pattern, bad), bad
+
+
+@pytest.mark.requires_tool("ansible-playbook", "git")
+def test_only_a_complete_install_holds_back_an_older_release(tmp_path):
+    """The record of the last complete install decides, not the checkout, which here is the one a
+    broken-off upgrade to v3.2.0 left behind."""
+    src, record = tmp_path / "src", tmp_path / "installed.json"
+    git = ["git", "-C", str(src), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run(["git", "init", "-q", str(src)], check=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "one"], check=True)
+    subprocess.run([*git, "tag", "v3.2.0"], check=True)
+    head = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
+    write, _ = _tasks("installed.yml")
+    content = _env().from_string(write["ansible.builtin.copy"]["content"])
+
+    def converge(version: str, installed: str | None) -> tuple[int, str]:
+        record.unlink(missing_ok=True)
+        if installed:
+            record.write_text(
+                content.render(raptor_version=installed, raptor_source_commit="c" * 40)
+            )
+        extra = {
+            "raptor_src": str(src),
+            "raptor_version": version,
+            "raptor_config_dir": str(tmp_path),
+        }
+        r = run_role(tmp_path, str(ROLE), "release", extra)
+        return r.returncode, r.stdout + r.stderr
+
+    for version, installed in (
+        ("v3.1.0", None),  # installed by 0.2.0, which kept no record: the settings decide
+        ("v3.1.0", "v3.1.0"),  # back from the upgrade that broke off
+        ("v3.2.0", "v3.1.0"),  # or on with it
+        ("v3.10.0", "v3.2.0"),
+    ):
+        rc, out = converge(version, installed)
+        assert rc == 0, out
+    rc, out = converge("v3.1.0", "v3.2.0")
+    assert rc != 0
+    # it names what was checked and installed, never what the checkout happens to be at
+    assert "raptor_version: v3.2.0 and raptor_source_commit: " + "c" * 40 in " ".join(out.split())
+    assert head.stdout.strip() not in out
+    shutil.rmtree(src)  # the way back on purpose; a record without a source holds nothing back
+    rc, out = converge("v3.1.0", "v3.2.0")
+    assert rc == 0 and not record.exists(), out
+
+
+def test_the_install_is_recorded_last_and_an_old_key_goes_first():
+    tasks = _tasks("main.yml")
+    order = [t["ansible.builtin.include_tasks"] for t in tasks]
+    assert order[:2] == ["validate.yml", "gateway_off.yml"]  # before any download can fail
+    assert tasks[1]["when"] == "not raptor_gateway_enabled | bool"
+    (off,) = _tasks("gateway_off.yml")
+    assert off["ansible.builtin.file"] == {"path": "{{ raptor_env_file }}", "state": "absent"}
+    assert order[-1] == "installed.yml" and "when" not in tasks[-1]
+    assert order.index("release.yml") < order.index("source.yml")
+    remove = (MODULE / "playbooks" / "remove.yml").read_text()
+    assert "/installed.json" in remove
+
+
+def test_an_install_is_marked_unfinished_from_its_first_change_to_its_last_step():
+    source = _tasks("source.yml")
+    names = [t["name"] for t in source]
+    (at,) = [n for n, t in enumerate(source) if "installing.yml" in str(t)]
+    assert "when" not in source[at]  # also where only the tools or the rules change
+    # a refusal before it leaves a working install without a mark; every change to the source is after
+    assert names.index("Refuse a tag that does not name the pinned commit") == at - 1
+    assert "ansible.builtin.git" in source[at + 1]
+    order = [t["ansible.builtin.include_tasks"] for t in _tasks("main.yml")]
+    # the wrapper first: one from before the mark would start a run beside it
+    assert order.index("release.yml") < order.index("wrapper.yml") < order.index("source.yml")
+    changes = ("source.yml", "writable.yml", "venv.yml", "{{ item }}", "rules.yml", "selftest.yml")
+    assert min(map(order.index, changes)) == order.index("source.yml")
+    (mark,) = _tasks("installing.yml")
+    *_, unmark = _tasks("installed.yml")
+    marker = "{{ raptor_installing_marker }}"
+    assert mark["ansible.builtin.copy"]["dest"] == marker
+    assert unmark["ansible.builtin.file"] == {"path": marker, "state": "absent"}
+    assert (
+        mark["changed_when"] is unmark["changed_when"] is False
+    )  # a second converge changes nothing
+    assert "/installing" in (MODULE / "playbooks" / "remove.yml").read_text()
+    assert any(
+        t.get("ansible.builtin.stat", {}).get("path") == marker for t in _flat(_tasks("health.yml"))
+    )
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_an_altered_rule_pack_is_named_before_it_is_fetched_again(tmp_path):
+    """A stand-in wrapper with the real one's words (test_raptor_sealed.py holds those)."""
+    wrapper = tmp_path / "hnx-raptor"
+    wrapper.write_text(
+        "#!/bin/sh\n"
+        '[ "$2" = check ] || { echo fetched; exit 0; }\n'
+        'cat "$(dirname "$0")/says" >&2; [ ! -s "$(dirname "$0")/says" ]\n'
+    )
+    wrapper.chmod(0o755)
+    changed, missing = "jwt differs from the content installed", "xss is not in the rule cache"
+    for lines, named in (([changed, missing], True), ([missing], False), ([], False)):
+        (tmp_path / "says").write_text("".join(f"hnx-raptor: {x}\n" for x in lines))
+        r = run_role(tmp_path, str(ROLE), "rules", {"raptor_wrapper_path": str(wrapper)})
+        assert r.returncode == 0, r.stdout + r.stderr
+        # a full disk in an earlier fetch leaves the same difference as somebody's edit
+        said = f"ALTERED since the install, or an earlier fetch broke off: {changed}."
+        assert (said in r.stdout) == named, r.stdout
+        assert len(re.findall(r"^changed:", r.stdout, re.M)) == bool(lines)
+        if named:
+            assert r.stdout.index("ALTERED") < r.stdout.index("changed:")
 
 
 def test_every_tool_download_is_checked_against_a_pinned_sha256():

@@ -169,6 +169,10 @@ allow:
     reason: the example gateway unit's loopback listen address (ADR-0038 decision 3), a bind and never a dial; a unit line cannot carry an inline marker
   - path: "tests/exercise/test_guard.py"
     reason: invented guest records and Caldera agents on documentation addresses (RFC 5737) that the target guard compares by value against the guest records and an exclusion network; parsed and never dialled
+  - path: "tests/range/test_range_plan.py"
+    reason: the range planner is defined on addresses; invented manifests, guest records and claims on documentation addresses (RFC 5737), classified and compared by value and never dialled
+  - path: "tests/range/test_range_cli.py"
+    reason: the range planner is defined on addresses; invented manifests, guest records and claims on documentation addresses (RFC 5737), classified and compared by value and never dialled
   - path: "tests/retro/test_retro_sweep.py"
     reason: the retro sweep's fixtures; documentation-range addresses (RFC 5737) and two well-known public resolver addresses as indicator values the sweep searches for, matched against an in-memory lake and never dialled
   - path: "conformance/versions/*.json"

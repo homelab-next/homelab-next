@@ -3,6 +3,8 @@
   ansible.builtin.package:
     # python3-packaging: the pip module needs it. golang-go: gosec loads Go code through `go list` and
     # finds nothing without it. ca-certificates: the https downloads.
-    name: [git, python3, python3-venv, python3-packaging, ca-certificates, golang-go]
+    # Where the site names a release for Go, sast_gosec.yml installs it: named here, that release would
+    # move git too.
+    name: "{{ ['git', 'python3', 'python3-venv', 'python3-packaging', 'ca-certificates'] + ([] if raptor_golang_apt_release else ['golang-go']) }}"
     state: present
   tags: [readiness]
