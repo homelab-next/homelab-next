@@ -1,6 +1,6 @@
 ---
 summary: 'Detection checks: one harmless technique on one listed test guest, caught or missed by the SIEM, the score and the gaps.'
-summary_of: outline:sha256:9087a23f6a3d38e9
+summary_of: outline:sha256:b7aa3d9326e968ef
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Detection checks
@@ -21,6 +21,31 @@ manager: {ssh: ansible@siem.example.com, alerts_file: /var/ossec/logs/alerts/ale
 # only for dns-listed-name; RESOLVER_IPV4 stands for your own resolver's private address
 listed_dns: {name: listed.test, resolver: RESOLVER_IPV4, sensor: sensor-a}
 ```
+
+## Several listed names
+
+`listed_dns` may instead be a list, one entry per name you want proven. Each entry claims its own
+rules, so `expect` then has no `dns-listed-name` line:
+
+```yaml
+max_level: 11                    # a run whose stated level is higher needs --allow-high-level
+listed_dns:
+  - {id: first, name: listed.test, resolver: RESOLVER_IPV4, sensor: sensor-a, expect: ["100002"],
+     level: 8, single_results: true}
+  - {id: loud, name: listed.example, resolver: RESOLVER_IPV4, sensor: sensor-a, expect: ["100003"],
+     level: 12}
+```
+
+- `id` is a short slug. One run asks for one name: `--check dns-listed-name --entry loud` (the
+  entry may be left out while there is only one). Results, `report` rows and gaps are kept per
+  check, entry and target.
+- `single_results: true`, on one entry at most, keeps that entry's results under the key the single
+  mapping used (no id), so they go on from the old ones. Set it on the entry that holds the old name.
+- `level` is **what you write**: the tool does not read your rules, so keep it in step with them.
+  `max_level` is the file's, or an entry's own, which wins. Where a limit applies, an entry without
+  a `level` is refused (the whole file); with no `max_level`, nothing is limited. The single
+  mapping may carry both keys too.
+- The one-hour wait holds per entry, and between entries that claim a rule in common.
 
 ## The checks
 
@@ -74,6 +99,8 @@ logs in over SSH and uses `sudo`, which the SIEM may alert on.
 ```sh
 hnx exercise check --checks checks.yml --guests guests/ --state ~/validation \
     --check cron-file --target range-a
+hnx exercise check --checks checks.yml --guests guests/ --state ~/validation \
+    --check dns-listed-name --entry loud --allow-high-level --target range-a
 hnx exercise report --state ~/validation
 ```
 

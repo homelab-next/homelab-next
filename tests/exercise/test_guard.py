@@ -262,6 +262,8 @@ def test_cli_parser_has_no_override_option():
     for p in [xcli._parser(), *sub.values()]:
         for action in p._actions:
             for opt in action.option_strings:
+                if p is sub["check"] and opt == "--allow-high-level":
+                    continue  # the rule-level limit of a listed name, never the target guard
                 assert not any(w in opt for w in ("force", "override", "skip", "allow")), opt
 
 
