@@ -2331,12 +2331,23 @@ def _yaml_caddy(text: str, rel: str, ctx: CaddyContext) -> tuple[list[Finding], 
     return findings, found
 
 
-def _plain(node: yaml.Node) -> object:
-    """A composed YAML node as plain data, unknown tags (``!vault``) read as their value."""
+def _plain(node: yaml.Node, repeated: list[str] | None = None, first: bool = False) -> object:
+    """A composed YAML node as plain data, unknown tags (``!vault``) read as their value.  Of a
+    repeated key the last value is kept (``first``: the first one) and the key is added to
+    ``repeated``."""
     if isinstance(node, yaml.MappingNode):
-        return {str(_plain(k)): _plain(v) for k, v in node.value}
+        out: dict = {}
+        for k, v in node.value:
+            key = str(_plain(k))
+            if key in out and key != "<<":
+                if repeated is not None:
+                    repeated.append(key)
+                if first:
+                    continue
+            out[key] = _plain(v, repeated, first)
+        return out
     if isinstance(node, yaml.SequenceNode):
-        return [_plain(v) for v in node.value]
+        return [_plain(v, repeated, first) for v in node.value]
     tag, value = node.tag.rsplit(":", 1)[-1], node.value
     if tag == "bool":
         return str(value).lower() in ("true", "yes", "on")
@@ -2351,28 +2362,50 @@ def _plain(node: yaml.Node) -> object:
 def _json_configs(text: str, rel: str, json_file: bool) -> tuple[list[Finding], int]:
     """Caddy JSON (or the same structure in YAML) judged as Caddy runs it, and a coverage
     finding for a Caddy handler outside a full config (the lint cannot tell where it runs)."""
+    # each document as the values it can be read as: both, when a key is repeated
+    docs: list[tuple[list[object], list[str]]] = []
     if json_file:
         try:
-            docs = [json.loads(text)]
+            docs = [([json.loads(text)], [])]
         except ValueError:
             return [], 0  # the YAML reader already reported what it could not parse
     else:
-        docs = [_plain(d) for d in _compose(text) if d is not None]
+        for node in _compose(text):
+            if node is None:
+                continue
+            repeated: list[str] = []
+            views = [_plain(node, repeated)]
+            if repeated:  # either of the two values may be the one that hides a handler
+                views.append(_plain(node, first=True))
+            docs.append((views, repeated))
     findings: list[Finding] = []
     n = 0
-    for doc in docs:
-        if caddy_shape(doc):
-            n += 1
-            findings += [Finding(rel, 0, rule, detail) for rule, detail in judge_json(doc)]
-        elif (handler := caddy_fragment(doc)) is not None:
+    for views, repeated in docs:
+        before, shaped = len(findings), False
+        for doc in views:
+            if caddy_shape(doc):
+                shaped = True
+                findings += [Finding(rel, 0, rule, detail) for rule, detail in judge_json(doc)]
+            elif (handler := caddy_fragment(doc)) is not None:
+                findings.append(
+                    Finding(
+                        rel,
+                        0,
+                        "coverage",
+                        f"a Caddy {handler} handler outside a full Caddy config (apps.http.servers): "
+                        "the lint cannot tell which requests reach it; keep Caddy JSON whole, or list "
+                        f"it in {DEFAULT_ALLOWLIST} with the reason it is covered",
+                    )
+                )
+        n += shaped
+        if repeated and (shaped or len(findings) > before):
             findings.append(
                 Finding(
                     rel,
                     0,
                     "coverage",
-                    f"a Caddy {handler} handler outside a full Caddy config (apps.http.servers): "
-                    "the lint cannot tell which requests reach it; keep Caddy JSON whole, or list "
-                    f"it in {DEFAULT_ALLOWLIST} with the reason it is covered",
+                    f"the key {repeated[0]!r} stands twice in one mapping of this proxy config: "
+                    "one value is dropped, so what would run cannot be told; keep each key once",
                 )
             )
     return findings, n

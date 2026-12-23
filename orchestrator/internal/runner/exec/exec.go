@@ -125,12 +125,15 @@ func New(cfg Config) (*Runner, error) {
 			}
 		}
 	}
-	for i, a := range cfg.Argv {
-		// A prompt as an argument of its own would be read as an option when it starts with "-":
-		// only after "--" is it the operand it is meant to be. Inside an element ("--prompt={prompt}")
-		// it cannot be read as one.
-		if a == PromptPlaceholder && (i == 0 || cfg.Argv[i-1] != "--") {
-			return nil, errors.New(`exec runner: {prompt} as an argument of its own must follow "--" (or give the prompt on stdin: no {prompt} at all)`)
+	// A prompt as an argument of its own would be read as an option when it starts with "-":
+	// only after "--" is it the operand it is meant to be. Inside an element ("--prompt={prompt}")
+	// it cannot be read as one. Each list is judged by itself: which of the appended lists a
+	// session gets depends on the session, so the "--" stands in the list that holds the prompt.
+	for _, list := range [][]string{cfg.Argv, cfg.UsageArgs, cfg.ToolsetsArgs} {
+		for i, a := range list {
+			if a == PromptPlaceholder && (i == 0 || list[i-1] != "--") {
+				return nil, errors.New(`exec runner: {prompt} as an argument of its own must follow "--" (or give the prompt on stdin: no {prompt} at all)`)
+			}
 		}
 	}
 	for code, c := range cfg.ExitClasses {

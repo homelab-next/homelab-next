@@ -791,3 +791,12 @@ def test_the_tree_has_no_product_named_identifier_beyond_its_reviewed_list():
     assert (
         counts["identifier-names-allow"] == reviewed == ar.measure(ROOT)["identifier-names-allow"]
     )
+
+
+def test_a_repeated_key_is_refused_where_the_lint_reads_settings(tmp_path):
+    path = tmp_path / "module.yml"
+    path.write_text("kind: provider\nkind: feature\n", encoding="utf-8")
+    with pytest.raises(pl.LintError, match="duplicate key"):
+        pl._load_yaml(path)
+    path.write_text("kind: provider\n", encoding="utf-8")
+    assert pl._load_yaml(path) == {"kind": "provider"}

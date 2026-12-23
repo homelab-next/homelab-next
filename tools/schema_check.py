@@ -80,6 +80,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from homelabnext._yaml import UniqueKeyStrDateLoader  # noqa: E402
 from homelabnext.gitbase import ZERO_SHA, ci_base  # noqa: E402, F401 (the --ci-base rule)
 from homelabnext.ids.lint import scan_document  # noqa: E402
 from homelabnext.schema_registry import registry_of  # noqa: E402
@@ -100,22 +101,13 @@ class Problem:
 
 
 # ---------------------------------------------------------------- loading
-class _StrLoader(yaml.SafeLoader):
-    """SafeLoader that keeps timestamps as strings (JSON has no timestamp type)."""
-
-
-_StrLoader.yaml_implicit_resolvers = {
-    k: [(tag, rx) for tag, rx in v if tag != "tag:yaml.org,2002:timestamp"]
-    for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()
-}
-
-
 @functools.lru_cache(maxsize=4096)
 def _parse_yaml(text: str) -> Any:
     """The parsed document of ``text``, memoised on the exact text: a check of a copied tree (the
     schema tests copy ``schemas/`` once per case) re-reads hundreds of byte-identical files, and
-    the pure-Python parser is most of a repository check's time.  A parse error is not cached."""
-    return yaml.load(text, Loader=_StrLoader)
+    the pure-Python parser is most of a repository check's time.  A parse error is not cached.
+    A repeated mapping key is an error; timestamps stay strings (JSON has no timestamp type)."""
+    return yaml.load(text, Loader=UniqueKeyStrDateLoader)
 
 
 def _load_yaml(text: str) -> Any:

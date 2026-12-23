@@ -2356,3 +2356,17 @@ def test_a_semantic_exemption_is_stale_only_where_the_semantic_check_is_required
     assert lint.apply_allowlist([], [entry], set(), stale_semantic=False) == []
     used = lint.Finding("modules/x/templates/Caddyfile.j2", 0, "semantic", "a template")
     assert lint.apply_allowlist([used], [entry], set(), stale_semantic=True) == []
+
+
+@pytest.mark.parametrize("handler_first", [True, False])
+def test_a_repeated_key_that_hides_a_handler_is_a_finding(handler_first):
+    values = ["[{handler: reverse_proxy, upstreams: []}]", "[]"]
+    if not handler_first:
+        values.reverse()
+    text = "".join(f"routes: {v}\n" for v in values)
+    findings, _ = lint._json_configs(text, "edge/proxy.yml", False)
+    assert any("stands twice" in f.detail for f in findings), findings
+
+
+def test_a_repeated_key_outside_a_proxy_config_is_not_this_lints_business():
+    assert lint._json_configs("a: 1\na: 2\n", "x.yml", False) == ([], 0)

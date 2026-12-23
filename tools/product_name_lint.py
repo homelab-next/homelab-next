@@ -88,6 +88,7 @@ import argparse
 import ast
 import contextlib
 import fnmatch
+import functools
 import json
 import os
 import re
@@ -248,16 +249,24 @@ def _body(text: str) -> str:
     return rf"[{re.escape(_SEP)}]?".join(parts)
 
 
-def _load_yaml(path: Path) -> Any:
+def _load_yaml(path: Path, strict: bool = True) -> Any:
+    """``path`` parsed; ``strict`` is off only for a base commit, which is read as it was."""
     try:
         if path.stat().st_size > MAX_BYTES:
             raise LintError(f"{path}: over {MAX_BYTES} bytes")
-        return yaml.load(path.read_text(encoding="utf-8"), Loader=_LOADER)
+        loader = _loader() if strict else getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        return yaml.load(path.read_text(encoding="utf-8"), Loader=loader)
     except (OSError, ValueError, yaml.YAMLError, RecursionError) as exc:
         raise LintError(f"{path}: cannot be read ({exc})") from None
 
 
-_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+@functools.cache
+def _loader() -> type:
+    """libyaml's loader when it is there, refusing a repeated key: the first value would be
+    dropped unread."""
+    from homelabnext._yaml import unique_keys
+
+    return unique_keys(getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 
 
 def _spelling(where: str, text: Any) -> str:
@@ -576,7 +585,7 @@ def _file_texts(path: Path, rel: str, vocab: Vocabulary | None = None) -> list[s
         try:
             if suffix == ".json":
                 return _data_texts(json.loads(text))
-            return _data_texts(list(yaml.load_all(text, Loader=_LOADER)))
+            return _data_texts(list(yaml.load_all(text, Loader=_loader())))
         except (ValueError, yaml.YAMLError, RecursionError):
             pass  # unparseable: its lines below
     lines = text.splitlines()
@@ -772,7 +781,8 @@ def vocabulary_at(root: Path, rev: str, roles: bool = True) -> Vocabulary:
             (base / rel).write_bytes(blob.stdout)
         if not (base / VOCABULARY).is_file():
             return Vocabulary(by_key={}, pattern=None, skeletons=(), own={})
-        return vocabulary(base, None, base / ROLES if roles else None)
+        doc = _load_yaml(base / VOCABULARY, strict=False)
+        return vocabulary(base, None, base / ROLES if roles else None, doc)
 
 
 def renames(root: Path, rev: str) -> dict[str, str]:
