@@ -421,10 +421,11 @@ type Config struct {
 	// directory. Unset: no block. A missing file leaves one prompt's block out and logs a notice.
 	KeyringDir string `yaml:"keyring_dir"`
 	// ReferenceFactsFile holds short facts, each tagged with the systems it is about (package
-	// lessons, LoadFacts): a prompt carries the few that share a system with the job's profile
-	// (profile_systems_file, required with it) and best match its task, as quoted data. Relative to
-	// the config's directory. Unset: none. Read for each prompt; a missing or invalid file leaves
-	// one prompt's block out, and the run's record says so.
+	// lessons, LoadFacts): a prompt carries a few that share a system with the job's profile
+	// (profile_systems_file, required with it), one for each of its systems first, then the best
+	// matches to its task, as quoted data. Relative to the config's directory. Unset: none. Read for
+	// each prompt; a missing or invalid file leaves one prompt's block out, and the run's record
+	// says so.
 	ReferenceFactsFile string `yaml:"reference_facts_file"`
 	// ReferenceFactsAgents limits the facts to these agent keys' runs. Unset: every profile that
 	// has systems.

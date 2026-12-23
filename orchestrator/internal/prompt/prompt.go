@@ -59,9 +59,10 @@ type Input struct {
 	// with their verify lines; the others keep title and summary. 0 = none.
 	FullRunbooks int
 	// ReferenceFactsFile is the reference facts file (lessons.LoadFacts), read for each prompt: the
-	// facts that share a system with Systems and best match the task follow the register block, at
-	// most MaxFacts of them in at most MaxFactChars characters. "" = no [reference-facts] block. A
-	// missing or invalid file leaves the block out and says so in Meta.FactsNotice.
+	// facts that share a system with Systems, one for each system first and then the best matches to
+	// the task, follow the register block, at most MaxFacts of them in at most MaxFactChars
+	// characters. "" = no [reference-facts] block. A missing or invalid file leaves the block out and
+	// says so in Meta.FactsNotice.
 	ReferenceFactsFile     string
 	MaxFacts, MaxFactChars int
 	// Logf receives the notices (a key-ring or facts file left out, full runbooks dropped to

@@ -22,7 +22,7 @@ func referenceFacts(in Input) (block string, ids []string, notice string) {
 	if err != nil {
 		return "", nil, noFacts(in, err.Error())
 	}
-	block, ids = lessons.RenderFacts(lessons.MatchFacts(all, in.Task, in.Systems), in.MaxFacts, in.MaxFactChars)
+	block, ids = lessons.RenderFacts(lessons.MatchFacts(all, in.Task, in.Systems), in.Systems, in.MaxFacts, in.MaxFactChars)
 	return block, ids, ""
 }
 

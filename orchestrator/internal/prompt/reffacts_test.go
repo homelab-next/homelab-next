@@ -51,6 +51,33 @@ func TestBuild_ReferenceFactsBlock(t *testing.T) {
 	}
 }
 
+// A profile's system without a fact comes before another fact about a system that has one, also when
+// the task speaks of one system only. With too few places the profile's order decides; the record
+// names what was carried, and there is no notice: facts were given.
+func TestBuild_ReferenceFactsOnePerSystem(t *testing.T) {
+	for name, c := range map[string]struct {
+		max  int
+		want []string
+	}{
+		"room for every system": {2, []string{"tls-expired", "lake-only"}},
+		"room for one":          {1, []string{"tls-expired"}},
+		"room for all":          {12, []string{"tls-expired", "lake-only", "tls-renewal", "tls-chain"}},
+	} {
+		in := factsInput(t, refFactsBody+"- {id: tls-expired, audience: agents, systems: [tls], text: An expired certificate stops the edge proxy.}\n")
+		in.Systems, in.MaxFacts = []string{"tls", "lake"}, c.max
+		out, meta, err := Build(context.Background(), in)
+		if err != nil || meta.FactsNotice != "" {
+			t.Fatalf("%s: %+v %v", name, meta, err)
+		}
+		if !reflect.DeepEqual(meta.FactIDs, c.want) {
+			t.Errorf("%s: carried %v, want %v", name, meta.FactIDs, c.want)
+		}
+		if n := strings.Count(out, "\n- tls-") + strings.Count(out, "\n- lake-"); n != len(meta.FactIDs) {
+			t.Errorf("%s: %d fact lines for %v", name, n, meta.FactIDs)
+		}
+	}
+}
+
 // No facts file, or a profile with no systems: the prompt is byte for byte what it was.
 func TestBuild_NoReferenceFactsChangesNothing(t *testing.T) {
 	in := factsInput(t, refFactsBody)

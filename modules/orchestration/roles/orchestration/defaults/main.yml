@@ -216,7 +216,7 @@ orchestration_runbooks_full: 2
 # optional: the sidecar mapping an agent key to its canonical systems, so records sharing a system are chosen
 orchestration_profile_systems_file: ""
 # optional: a file of short facts, each tagged with the systems it is about, already on the host (docs/orchestration-controller.md
-# "Reference facts"); a run gets the few that share a system with its profile and best match its task, as quoted data. Needs
+# "Reference facts"); a run gets one for each system of its profile first, then those that best match its task, as quoted data. Needs
 # orchestration_profile_systems_file. Read for each prompt: a new file needs no restart, and a missing or broken one leaves a run without
 # facts and a notice in its record. Never under /home, /root or /tmp. Empty: no prompt carries facts and nothing changes.
 orchestration_reference_facts_file: ""
