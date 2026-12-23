@@ -23,6 +23,8 @@ not a defence against the agent's own account.
   characters.
 * A path outside the grants and a path that does not exist get the same answer
   (`no such file in this caller's scope: PATH`), which names only the requested path.
+  `show_file_at_commit` answers differently for a granted path that is not at the served head
+  (below); a path outside the grants still gets this answer whether or not it exists.
 * Git's tree decides what a path is. A symlink (mode 120000) and a submodule (160000) are refused,
   and a symlinked directory on the way makes the path not exist; only a regular file is read.
 * Reads are git plumbing (`ls-tree`, `cat-file`, `rev-parse`, `merge-base`) on the commit the
@@ -41,7 +43,13 @@ and one over 8 MiB is too large.
 | `md_section(path, heading)` | the section under an ATX heading, to the next heading of the same or a higher level; matched case-insensitively; a leading `##` fixes the level; headings inside code fences do not count; several matches give `candidates` (line, level, heading) and no text; a cut section gives `next_offset` |
 | `md_find(path, pattern, max_hits?)` | fixed-string, case-insensitive search (not a regex): `hits` with 1-based `line`, `text` and the lines before and after (160 characters each), `total_hits`, `truncated` |
 | `commit_exists(sha)` | `{exists, sha}` for 7 to 40 hex digits; true only when the commit is in the history of the configured ref |
-| `show_file_at_commit(sha, path)` | the file as it was at that commit, same grants and paging as `read_repo_file`; the commit must be an ancestor of the ref |
+| `show_file_at_commit(sha, path)` | the file as it was at that commit, same grants and paging as `read_repo_file`; the commit must be an ancestor of the ref, and the path has to exist at the served head (below) |
+
+A path has to exist at the served head. `show_file_at_commit` refuses a path that is not a regular
+file at the commit `ref` points to now, so a file that was deleted, or moved out of a caller's
+grants, is not reachable by commit id. The answer is the same whether that commit held the file or
+not. The rule goes by path only: while a file is at a path, every earlier content of that path is
+served, so emptying or replacing a file in place does not withdraw its history.
 
 Line numbers in `md_find` and `md_section` are 1-based; `offset` is a count of lines to skip, so
 `offset = line - 1` continues from a hit.
