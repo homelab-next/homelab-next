@@ -10,7 +10,7 @@ intelligence work, as a record file. Ids, paths, units and variables all say `ct
 | Owns | the job table, the source lists (CTI, DIMEFIL), the prompt templates, the driver, the run records, the floors that judge a report |
 | Does not own | the research itself (the research service: search, read, summarise, cite, model calls), the schedule and admission (orchestration), the feeds and the public site (`cti-pipeline`) |
 | Slots | requires `secrets`, `research` (provisional), `orchestration`; prefers `notify` (without it a status is logged, not sent) |
-| Host role | `worker`: kind `vm`, baseline `base`, 1 vCPU, 1 GB, 10 GB |
+| Host role | `worker`: kind `vm`, baseline `base`, 0.5 vCPU, 1 GB, 2 GB |
 | Role | `cti_research` (role interface v1); the driver is `hnx_cti_research.py` (stdlib, Python 3.11+) |
 | Egress | the research service only, by registry id. No internet: the service fetches the pages |
 | Schedule | none. The module ships **no timer**; orchestration starts `hnx-<id>@<job>-<lane>.service` (lanes `real`, `shadow`) |
