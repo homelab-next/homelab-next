@@ -694,13 +694,16 @@ def dimefil_found(text: str) -> list[str]:
 
 
 def make_tags(text: str, job: dict, list_doc: dict) -> dict:
+    """The identifiers are those the prose names: a source list holds hundreds of titles and addresses
+    the report never uses, and the address of a cited page is not a statement either."""
+    said = URL_RE.sub(" ", prose(text))
     return {
         "subject": job["subject"],
         "report_type": job["report_type"],
         "tlp": job.get("tlp", "amber"),
         "dimefil": dimefil_found(text) if list_doc.get("scheme") == "dimefil" else [],
-        "cve": sorted({m.upper() for m in CVE_RE.findall(text)}),
-        "attack": sorted(set(ATTACK_RE.findall(text))),
+        "cve": sorted({m.upper() for m in CVE_RE.findall(said)}),
+        "attack": sorted(set(ATTACK_RE.findall(said))),
     }
 
 
