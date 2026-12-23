@@ -247,6 +247,8 @@ def _first(tmp_path):
         "base_vars": chrony_vars(tmp_path),
         "overrides": [
             {"chrony_server_ids": []},
+            {"chrony_server_ids": [], "chrony_host_clock": False},
+            {"chrony_dev_dir": "/dev\nallow all"},
             {"chrony_server_ids": ["Time"]},
             {"chrony_pools": ["pool.example.internal\nallow all"]},
             {"chrony_max_offset": 0},
@@ -354,6 +356,344 @@ def _first(tmp_path):
 def test_chrony_health_reads_the_tracking_line(first):
     results, _ = first
     assert [not f for f, _ in results] == [ok for _, ok in CHRONY_TRACKING], results
+
+
+# ---------------------------------------------------------------- chrony: the host's clock
+# A fake modprobe: <tmp>/loaded means the module is in the kernel, <tmp>/no-module that there is
+# none, <tmp>/no-device that loading fails (no hypervisor clock). `-n` is a dry run; only a real
+# load is logged.
+MODPROBE = r"""
+import os, sys
+args = sys.argv[1:]
+has = lambda n: os.path.exists(os.path.join(BASE, n))
+if has("no-module"):
+    sys.exit("modprobe: FATAL: Module ptp_kvm not found in directory /lib/modules/x")
+if "-n" in args:
+    if "--first-time" in args and has("loaded"):
+        sys.exit("modprobe: ERROR: could not insert 'ptp_kvm': Module already in kernel")
+    sys.exit(0)
+open(LOG, "a").write("modprobe " + " ".join(args) + "\n")
+if has("no-device"):
+    sys.exit("modprobe: ERROR: could not insert 'ptp_kvm': No such device")
+open(os.path.join(BASE, "loaded"), "w").close()
+"""
+KVM = "KVM virtual PTP"
+NIC = "ena-ptp-05"
+
+
+def host_clock(tmp_path, clocks=(("ptp0", KVM),), link="ptp0", **kw):
+    """chrony_vars with the option on, no time server, and a fake /sys/class/ptp and /dev: the
+    PTP clocks by number, and udev's ptp_kvm link (None: no link)."""
+    sysfs, dev = tmp_path / "sys-ptp", tmp_path / "dev"
+    sysfs.mkdir(exist_ok=True)
+    dev.mkdir(exist_ok=True)
+    for name, clock in clocks:
+        (sysfs / name).mkdir()
+        (sysfs / name / "clock_name").write_text(clock + "\n")
+        (dev / name).touch()
+    if link:
+        (dev / "ptp_kvm").symlink_to(link)
+    body = MODPROBE.replace("LOG", repr(str(tmp_path / "calls.log"))).replace(
+        "BASE", repr(str(tmp_path))
+    )
+    return chrony_vars(
+        tmp_path,
+        **{
+            "chrony_host_clock": True,
+            "chrony_server_ids": [],
+            "chrony_modprobe_cli": fake(tmp_path / "modprobe", body),
+            "chrony_udevadm_cli": logging_fake(tmp_path, "udevadm"),
+            "chrony_ptp_class_dir": str(sysfs),
+            "chrony_dev_dir": str(dev),
+            "chrony_modules_load_dir": str(tmp_path / "modules-load.d"),
+            "chrony_unit_dir": str(tmp_path / "system"),
+            **kw,
+        },
+    )
+
+
+def boot_files(tmp_path):
+    return (
+        tmp_path / "modules-load.d" / "homelabnext-chrony.conf",
+        tmp_path / "system" / "chrony.service.d" / "homelabnext-host-clock.conf",
+    )
+
+
+def nothing_written(tmp_path):
+    assert not (tmp_path / "chrony.conf").exists()
+    assert not (tmp_path / "state").exists()
+    assert not any(f.exists() for f in boot_files(tmp_path))
+
+
+CONF_TAIL = """keyfile /etc/chrony/chrony.keys
+driftfile /var/lib/chrony/chrony.drift
+ntsdumpdir /var/lib/chrony
+logdir /var/log/chrony
+maxupdateskew 100.0
+rtcsync
+makestep 1.0 3
+leapsectz right/UTC
+"""
+CONF_HEAD = (
+    "# Managed by homelabnext (role chrony, control time-sync); local changes are overwritten.\n"
+)
+
+
+def refclock(tmp_path):
+    return f"refclock PHC {tmp_path}/dev/ptp_kvm refid KVM poll 2 dpoll -2 stratum 3\n"
+
+
+def _first(tmp_path):
+    v = chrony_vars(tmp_path, chrony_pools=["pool.example.internal"])
+    return {"role": "chrony", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_first)
+def test_chrony_without_the_host_clock_renders_the_file_as_before(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "chrony.conf").read_text() == (
+        CONF_HEAD
+        + "server time-01.example.internal iburst\npool pool.example.internal iburst\n"
+        + CONF_TAIL
+    )
+    assert calls(tmp_path) == ["chronyd -p -f <staged>", "systemctl restart chrony"]
+
+
+def _first(tmp_path):
+    v = host_clock(tmp_path)
+    return {"role": "chrony", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_first)
+def test_chrony_reads_the_host_clock_without_any_time_server(first):
+    r, tmp_path = first
+    v = first.setup["v"]
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "chrony.conf").read_text() == CONF_HEAD + refclock(tmp_path) + CONF_TAIL
+    load, dropin = boot_files(tmp_path)
+    assert load.read_text().splitlines()[-1] == "ptp_kvm"
+    assert dropin.read_text().splitlines()[-3:] == [
+        "[Unit]",
+        "Wants=dev-ptp_kvm.device",
+        "After=dev-ptp_kvm.device systemd-modules-load.service",
+    ]
+    # loaded and settled first, then systemd reads the drop-in before the restart
+    assert calls(tmp_path) == [
+        "modprobe ptp_kvm",
+        "udevadm settle",
+        "chronyd -p -f <staged>",
+        "systemctl daemon-reload",
+        "systemctl restart chrony",
+    ]
+    again = run_role(tmp_path, "chrony", "config", v)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert "changed=0" in again.stdout and len(calls(tmp_path)) == 5
+    # switched off again: the role's file and the source line go, the module stays loaded
+    off = run_role(
+        tmp_path,
+        "chrony",
+        "config",
+        {**v, "chrony_host_clock": False, "chrony_server_ids": ["time"]},
+    )
+    assert off.returncode == 0, off.stdout + off.stderr
+    assert not load.exists() and not dropin.exists()
+    assert (tmp_path / "chrony.conf").read_text() == (
+        CONF_HEAD + "server time-01.example.internal iburst\n" + CONF_TAIL
+    )
+    assert calls(tmp_path)[5:] == [
+        "chronyd -p -f <staged>",
+        "systemctl daemon-reload",
+        "systemctl restart chrony",
+    ]
+    assert (tmp_path / "loaded").exists()
+
+
+def _first(tmp_path):
+    # a network card's clock has number 0, the host's is number 1; a server beside it
+    v = host_clock(
+        tmp_path, clocks=(("ptp0", NIC), ("ptp1", KVM)), link="ptp1", chrony_server_ids=["time"]
+    )
+    return {"role": "chrony", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_first)
+def test_chrony_host_clock_beside_a_server_and_under_another_number(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "chrony.conf").read_text() == (
+        CONF_HEAD + "server time-01.example.internal iburst\n" + refclock(tmp_path) + CONF_TAIL
+    )
+
+
+HOST_CLOCK_REFUSALS = {
+    "only a network card's clock": (
+        {"clocks": (("ptp0", NIC),), "link": None},
+        [],
+        "no PTP clock is named 'KVM virtual PTP' (found: ptp0=ena-ptp-05)",
+    ),
+    "no module": ({}, ["no-module"], "the kernel module ptp_kvm is not available"),
+    "no hypervisor clock": (
+        {"clocks": (), "link": None},
+        ["no-device"],
+        "the kernel module ptp_kvm cannot be loaded",
+    ),
+    "no udev link": ({"link": None}, [], "does not point to the host's clock ptp0"),
+    "link to the card": (
+        {"clocks": (("ptp0", NIC), ("ptp1", KVM)), "link": "ptp0"},
+        [],
+        "does not point to the host's clock ptp1",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(HOST_CLOCK_REFUSALS))
+def test_chrony_refuses_a_guest_without_the_host_clock_before_writing(tmp_path, case):
+    kw, flags, sentence = HOST_CLOCK_REFUSALS[case]
+    v = host_clock(tmp_path, **kw)
+    for f in flags:
+        (tmp_path / f).touch()
+    r = run_role(tmp_path, "chrony", "config", v)
+    assert r.returncode != 0, r.stdout + r.stderr
+    assert sentence in r.stdout, r.stdout
+    nothing_written(tmp_path)
+
+
+@pytest.mark.parametrize("case", ["only a network card's clock", "no module", "no udev link"])
+def test_chrony_check_mode_refuses_a_guest_without_the_host_clock(tmp_path, case):
+    kw, flags, sentence = HOST_CLOCK_REFUSALS[case]
+    v = host_clock(tmp_path, **kw)
+    for f in [*flags, *([] if "no-module" in flags else ["loaded"])]:
+        (tmp_path / f).touch()
+    r = run_role(tmp_path, "chrony", "config", v, check=True)
+    assert r.returncode != 0 and sentence in r.stdout, r.stdout + r.stderr
+    nothing_written(tmp_path)
+
+
+def test_chrony_check_mode_before_the_module_is_loaded_changes_nothing(tmp_path):
+    """--check cannot see a clock that only the load creates: it reports and stops there."""
+    v = host_clock(tmp_path, clocks=(), link=None)
+    r = run_role(tmp_path, "chrony", "config", v, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "only an apply can check the clock" in r.stdout
+    assert re.search(r"TASK \[chrony : Load ptp_kvm at every boot\][^\n]*\nchanged:", r.stdout)
+    assert calls(tmp_path) == [] and not (tmp_path / "loaded").exists()
+    nothing_written(tmp_path)
+
+
+def test_chrony_looks_at_the_host_clock_before_it_installs_the_package():
+    tasks = yaml.safe_load((ROOT / "ansible/roles/chrony/tasks/main.yml").read_text())
+    text = [yaml.safe_dump(t) for t in tasks]
+    clock = next(i for i, t in enumerate(text) if "host_clock.yml" in t)
+    assert clock < next(i for i, t in enumerate(text) if "ansible.builtin.apt:" in t)
+
+
+def test_chrony_host_clock_switched_off_with_no_server_is_refused_and_keeps_its_files(tmp_path):
+    v = host_clock(tmp_path)
+    assert run_role(tmp_path, "chrony", "config", v).returncode == 0
+    conf, done = (tmp_path / "chrony.conf").read_text(), len(calls(tmp_path))
+    r = run_role(tmp_path, "chrony", "config", {**v, "chrony_host_clock": False})
+    assert r.returncode != 0 and "at least one source" in r.stdout, r.stdout + r.stderr
+    assert all(f.exists() for f in boot_files(tmp_path))
+    assert (tmp_path / "chrony.conf").read_text() == conf and len(calls(tmp_path)) == done
+
+
+# a systemctl that fails only the subcommand named in <tmp>/systemctl.fails
+SYSTEMCTL = r"""
+import os, sys
+open(LOG, "a").write("systemctl " + " ".join(sys.argv[1:]) + "\n")
+sys.exit(1 if os.path.exists(FAIL) and open(FAIL).read() == sys.argv[1] else 0)
+"""
+
+
+@pytest.mark.parametrize("verb", ["daemon-reload", "restart"])
+def test_chrony_host_clock_makes_up_for_a_failed_reload_or_restart(tmp_path, verb):
+    fails = tmp_path / "systemctl.fails"
+    body = SYSTEMCTL.replace("LOG", repr(str(tmp_path / "calls.log"))).replace(
+        "FAIL", repr(str(fails))
+    )
+    v = host_clock(tmp_path, chrony_systemctl_cli=fake(tmp_path / "systemctl-by-verb", body))
+    fails.write_text(verb)
+    r = run_role(tmp_path, "chrony", "config", v)
+    assert r.returncode != 0, r.stdout + r.stderr
+    fails.unlink()
+    done = len(calls(tmp_path))
+    again = run_role(tmp_path, "chrony", "config", v)
+    assert again.returncode == 0, again.stdout + again.stderr
+    owed = ["systemctl daemon-reload"] if verb == "daemon-reload" else []
+    assert calls(tmp_path)[done:] == [*owed, "systemctl restart chrony"]
+    assert not list((tmp_path / "state").glob("*-pending"))
+
+
+def tracking(refid, name, offset="0.000001", leap="Normal"):
+    return f"{refid},{name},4,1792500000.1,{offset},0.0,0.0,1.0,0.0,0.1,0.0,0.0,4.0,{leap}"
+
+
+IN_USE = "#,*,KVM,3,2,377,3,0.000001,0.000001,0.000010"
+GONE = "#,?,KVM,3,2,0,37,0.000001,0.000001,0.000010"
+# a chronyc that answers by subcommand (`-c tracking`, `-c sources`)
+CHRONYC = r"""
+import sys
+sys.stdout.write({"tracking": TRACKING, "sources": SOURCES}[sys.argv[-1]])
+"""
+
+
+def chronyc(path, line, sources=IN_USE):
+    body = CHRONYC.replace("TRACKING", repr(line + "\n")).replace(
+        "SOURCES", repr(sources + "\n" if sources else "")
+    )
+    return fake(path, body)
+
+
+HOST_HEALTH = [
+    # (tracking line, a server beside the host clock, passes, what a refusal says[, sources])
+    (tracking("4B564D00", "KVM"), False, True, ""),
+    (tracking("4B564D00", "KVM"), False, False, "is no longer read", GONE),
+    (tracking("4B564D00", "KVM"), False, False, "is no longer read", ""),
+    (tracking("C0000201", "time-01"), False, False, "not the host's clock"),
+    (tracking("4B564D00", "KVM", offset="28.0"), False, False, "offset is over"),
+    (tracking("00000000", "", leap="Not synchronised"), False, False, "not synchronised"),
+    (tracking("C0000201", "time-01"), True, True, ""),
+]
+
+
+def _first(tmp_path):
+    v = host_clock(tmp_path)
+    (tmp_path / "loaded").touch()
+    cases = [
+        {
+            "chrony_cli": chronyc(tmp_path / f"chronyc-{i}", line, *sources),
+            "chrony_server_ids": ["time"] if beside else [],
+        }
+        for i, (line, beside, _, _, *sources) in enumerate(HOST_HEALTH)
+    ]
+    return {
+        "runner": run_cases,
+        "role": "chrony",
+        "tasks_from": "health",
+        "base_vars": v,
+        "overrides": cases,
+    }
+
+
+@first_run(_first)
+def test_chrony_health_wants_the_host_clock_when_it_is_the_only_source(first):
+    results, _ = first
+    assert [not f for f, _ in results] == [c[2] for c in HOST_HEALTH], results
+    for (failed, msg), case in zip(results, HOST_HEALTH, strict=True):
+        assert not failed or case[3] in msg, results
+
+
+@pytest.mark.parametrize("case", ["not loaded", "no clock"])
+def test_chrony_health_fails_without_the_module_or_the_clock(tmp_path, case):
+    v = host_clock(tmp_path, clocks=(("ptp0", NIC),), link=None)
+    if case == "no clock":
+        (tmp_path / "loaded").touch()
+    v["chrony_cli"] = chronyc(tmp_path / "chronyc", tracking("4B564D00", "KVM"))
+    r = run_role(tmp_path, "chrony", "health", v)
+    sentence = "is not loaded" if case == "not loaded" else "no PTP clock is named"
+    assert r.returncode != 0 and sentence in r.stdout, r.stdout + r.stderr
+    assert calls(tmp_path) == []  # a health check never loads the module
 
 
 # ---------------------------------------------------------------- unattended_upgrades

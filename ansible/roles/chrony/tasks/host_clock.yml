@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: Apache-2.0
+# The host's clock (chrony_host_clock): fail here, before anything is written, unless this guest
+# can read it. The clock is found by its name, never by its number (a network card can bring a PTP
+# clock of its own as ptp0), and chrony.conf names udev's ptp_kvm link to it. With
+# chrony_host_clock_load the module is loaded first; without it (health) nothing is changed.
+- name: Ask whether the module ptp_kvm exists (a dry run)
+  ansible.builtin.command:
+    argv: ["{{ chrony_modprobe_cli }}", -n, ptp_kvm]
+  register: chrony_ptp_module
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Fail without the module
+  ansible.builtin.assert:
+    that: chrony_ptp_module.rc == 0
+    fail_msg: "chrony: host clock: the kernel module ptp_kvm is not available on this guest ({{ chrony_ptp_module.stderr | trim }})"
+
+# rc 0: it would be loaded now, so it is not loaded yet
+- name: Ask whether it is loaded (a dry run)
+  ansible.builtin.command:
+    argv: ["{{ chrony_modprobe_cli }}", -n, --first-time, ptp_kvm]
+  register: chrony_ptp_unloaded
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Fail a check that finds it not loaded
+  ansible.builtin.assert:
+    that: chrony_ptp_unloaded.rc != 0
+    fail_msg: "chrony: host clock: the kernel module ptp_kvm is not loaded"
+  when: not chrony_host_clock_load
+
+- name: Load ptp_kvm now
+  ansible.builtin.command:
+    argv: ["{{ chrony_modprobe_cli }}", ptp_kvm]
+  register: chrony_ptp_load
+  changed_when: true
+  failed_when: false
+  when: chrony_host_clock_load and chrony_ptp_unloaded.rc == 0
+
+- name: Fail when it does not load
+  ansible.builtin.assert:
+    that: chrony_ptp_load.rc | default(0) == 0
+    fail_msg: "chrony: host clock: the kernel module ptp_kvm cannot be loaded ({{ chrony_ptp_load.stderr | default('') | trim }}); is this a KVM guest?"
+
+- name: Wait for udev to name the new device
+  ansible.builtin.command:
+    argv: ["{{ chrony_udevadm_cli }}", settle]
+  changed_when: false
+  when: chrony_ptp_load is not skipped
+
+- name: Say what --check cannot see
+  ansible.builtin.debug:
+    msg: ptp_kvm is not loaded, so --check finds no clock; only an apply can check the clock
+  when: ansible_check_mode and chrony_ptp_unloaded.rc == 0
+
+- name: Find the host's clock by its name and check udev's link to it
+  when: not (ansible_check_mode and chrony_ptp_unloaded.rc == 0)
+  block:
+    - name: List the PTP clocks by name
+      ansible.builtin.command:
+        argv:
+          - /bin/sh
+          - -c
+          - 'for d in "$1"/ptp*; do if [ -r "$d/clock_name" ]; then echo "${d##*/}=$(cat "$d/clock_name")"; fi; done'
+          - ptp-clocks
+          - "{{ chrony_ptp_class_dir }}"
+      register: chrony_ptp_clocks
+      changed_when: false
+      check_mode: false
+
+    - name: Fail unless one is the host's
+      ansible.builtin.assert:
+        that: chrony_ptp_clocks.stdout_lines | select('match', '^ptp[0-9]+=KVM virtual PTP$') | list | length > 0
+        fail_msg: >-
+          chrony: host clock: no PTP clock is named 'KVM virtual PTP'
+          (found: {{ chrony_ptp_clocks.stdout_lines | join(', ') or 'none' }})
+
+    - name: Resolve udev's ptp_kvm link
+      ansible.builtin.command:
+        argv: [readlink, -e, "{{ chrony_dev_dir }}/ptp_kvm"]
+      register: chrony_ptp_link
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Fail unless the link names the host's clock
+      vars:
+        chrony_ptp_name: >-
+          {{ (chrony_ptp_clocks.stdout_lines | select('match', '^ptp[0-9]+=KVM virtual PTP$') | first).split('=')[0] }}
+      ansible.builtin.assert:
+        that: chrony_ptp_link.stdout | basename == chrony_ptp_name
+        fail_msg: >-
+          chrony: host clock: {{ chrony_dev_dir }}/ptp_kvm does not point to the host's clock
+          {{ chrony_ptp_name }} (udev makes that link)

@@ -15,7 +15,16 @@ import yaml
 
 from homelabnext import cli as hnx
 from homelabnext.compute import ComputeError, load_fleet, open_site, render, site_flows
-from homelabnext.compute.baselines import coverage, coverage_text, resolve
+from homelabnext.compute.baselines import (
+    BaselineSet,
+    Resolution,
+    coverage,
+    coverage_text,
+    default_roles_dir,
+    resolve,
+    role_vars,
+    settings_problems,
+)
 
 HERE = Path(__file__).resolve().parent
 FLEET = HERE / "fleet"
@@ -240,6 +249,19 @@ def test_the_report_lists_the_settings_that_differ_from_the_role_defaults(tmp_pa
 
 
 # ---------------------------------------------------------------- the example lab
+def test_the_host_clock_setting_reaches_the_chrony_role(monkeypatch):
+    monkeypatch.delenv("HNX_ROLES_DIR")  # the repository's own roles
+    with_ = {"server_ids": [], "host_clock": True}
+    bs = BaselineSet(
+        {"time-sync": {"layer": "host", "role": "chrony"}},
+        {"sealed": {"controls": [{"id": "time-sync", "with": with_}]}},
+        roles_dir=default_roles_dir(),
+    )
+    assert settings_problems(bs) == []
+    r = Resolution("guest:x", controls=("time-sync",), settings=bs.settings(["sealed"])[0])
+    assert role_vars(bs, r) == {"chrony_server_ids": [], "chrony_host_clock": True}
+
+
 def test_the_example_lab_binds_every_needed_control_and_sets_its_inputs(capsys, monkeypatch):
     monkeypatch.delenv("HNX_ROLES_DIR")  # the repository's own roles
     args = ["guests", "baselines", str(EXAMPLE), "--site", str(EXAMPLE_SITE), "--require-bound"]
