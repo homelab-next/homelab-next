@@ -1,0 +1,85 @@
+---
+summary: "Intel to hunts: the hypothesis card of a threat lead (`hnx hunt propose`), the read-only hunt of one card (`hnx hunt run`) and its verdicts."
+summary_of: outline:sha256:ab7ca6964c72bde3
+---
+# Intel to hunts
+
+One threat lead becomes one **hypothesis card**; a person reads it; the card is hunted, read-only.
+This first part is the card and the hunt. It files nothing, stores nothing and schedules nothing.
+
+```
+hnx hunt propose --leads-file examples/hunt/leads.json --attack-snapshot examples/hunt/attack-ids.yml --json
+hnx hunt run --hypothesis card.json --config examples/hunt/config.yml --print
+```
+
+## The card
+
+`propose` reads rows of `cti.threat_lead` from a file. No model is asked.
+
+- A card is made only for a lead that matches the stack and names at least one technique the
+  ATT&CK snapshot knows. A lead without a card is counted with the reason. The snapshot in
+  `examples/hunt/` is a short example: give your engine's own.
+- The id comes from the lead's id, so one report never makes a second card.
+- Confidence is the lead's word, and only ever lowered: fewer than three sources is `low`.
+- What to search for comes from the blue planner's `observables`; the lead's free text is cleaned
+  and shown only as quoted lines.
+- `not_hunted` lists what the lead named and no read covers: everything the planner leaves out, an
+  md5 or sha1 (no table holds one), an unknown technique id, a cut text, and any backticked span or
+  address-, path- or number-like word in the lead's texts that is not searched for. `dropped` is the
+  entries the planner and the technique check left out, with their reasons.
+- `coverage` and `already_checked` are taken from the lead document when it carries them,
+  otherwise every technique is `unknown`.
+- `plan` is what a hunt reads: technique ids (and their parents), and one read per observable, table
+  and way to match. It has a digest. `run` rebuilds the plan from the card and refuses a card whose
+  plan differs, so a card cannot name a table or a column of its own.
+
+## The hunt
+
+The hunt reads as `analyzer:hunt` and signs in as that account. The config carries its entry in the
+own copy of the site's `tlp_readers` entry, and the ceiling has to be `red`: a lower one hides rows that the hunt cannot
+count, so "not found" would say nothing about them, and `run` refuses (exit 2). The result is marked
+`red`.
+
+Every statement is one `SELECT` that passes the lake reader's `select_only`, with bound values and a
+time range of whole UTC days on the partition column. The reader's account and the engine's deadline
+are the real limits. It reads: what each table and each searched column holds in the window, the
+findings tagged with the technique, its parent or (for a technique without a dot) its
+sub-techniques, per host and rule, and one count per observable read.
+
+**A clean negative is given only when every thing the lead named was searched in a column that can
+show it, over the whole window; any doubt makes it weak, with the reason in words.**
+
+"Over the whole window" means, for each table read and each column searched in it: a value within the
+first hour, one in the last hour, and one on every day before today.
+
+What a clean negative still cannot tell, so do not read it as more:
+
+- A gap shorter than a day in the middle, or a column filled in only some rows, is not seen.
+- A table is judged over all hosts together: one host that sends nothing is not seen. That is what
+  `coverage` is for, and `coverage` is believed as the lead document states it.
+- Behaviour told in plain words ("adds a scheduled task", a tool named without a dot or digit) is
+  searched only through the technique tags.
+- A domain is looked for in DNS queries and HTTP destinations, not in DNS answers or command lines.
+- An address stored in the IPv4-mapped form (`::ffff:` and the address) is not matched.
+- The engine's own access rules decide which rows the account gets. If they are stricter than the
+  declaration in the config (rules not yet rendered from it, or edited), rows are hidden silently;
+  make the rules from the same `tlp_readers`.
+- A row stamped ahead of the clock hides that its source stopped.
+- `exposure_fix` is advice and is not read for things to search.
+
+| Verdict | When |
+|---|---|
+| `positive-finding` | a hit on a concrete indicator of the lead (domain, address, hash, command line, file name, URL path). It means "look at this", never "compromised". |
+| `inconclusive` | no indicator hit, and: the technique was seen in a finding (nothing ties it to this lead), or a CVE id was found (exposure, not activity), or a statement failed, or did not fit the statement budget |
+| `negative-weak-visibility` | no hit, but a table or searched column did not cover the window, the card has no observable read, a technique is not `covered`, or something is `not_hunted`. The reasons name which. |
+| `negative-good-visibility` | no hit, whole tables, every technique `covered` |
+
+When a technique is seen, one more statement counts the tagged findings in the window and in the same
+length of time before it (`not measurable` where the data does not reach back); no verdict comes from
+the numbers. Weak reasons stay listed beside it.
+
+`rejected-hypothesis` is a person's verdict; a run never gives it. A grouped answer with more rows
+than `max_rows` counts as a failed statement, never as a short list.
+
+Not here yet: filing the card for approval, storing results, a scheduled job, the look-back sweep
+of indicators (`hnx retro`).

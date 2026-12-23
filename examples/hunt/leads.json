@@ -1,0 +1,18 @@
+{
+  "about": "invented threat leads for docs/hunt.md; the addresses and names are documentation ones",
+  "leads": [
+    {
+      "lead_id": "c0ffee00c0ffee00",
+      "topic": "an invented loader that fetches a second stage",
+      "matches_our_stack": true,
+      "confidence": "high",
+      "attack_techniques": [
+        {"technique_id": "T1059.001", "behavior": "PowerShell fetches and runs a script", "observable": "Command-line flag `--seed-stage-two-url` set to an HTTP URL"},
+        {"technique_id": "T1078.004", "behavior": "A second file is brought in", "observable": "Downloads from updates.bad-seed[.]example"}
+      ],
+      "detection_logic": ["Alert on connections to updates.bad-seed[.]example"],
+      "source_urls": ["https://reports.example.org/a", "https://cert.example.net/b", "https://blog.example.com/c"],
+      "source_count": 3
+    }
+  ]
+}
