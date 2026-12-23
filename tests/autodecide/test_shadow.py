@@ -152,8 +152,8 @@ def test_rows_are_written_once_and_the_vault_is_untouched(vault, tmp_path, stub)
     assert "new=0 already=2" in shadow(vault, rows, stub)
     assert tree(vault) == before
     assert len(read(rows)) == len(stub.requests) == 2
-    assert stat.S_IMODE(rows.stat().st_mode) == 0o640
-    assert stat.S_IMODE((tmp_path / "rows.jsonl.lock").stat().st_mode) == 0o640
+    assert stat.S_IMODE(rows.stat().st_mode) == 0o600
+    assert stat.S_IMODE((tmp_path / "rows.jsonl.lock").stat().st_mode) == 0o600
     det = {r["file"]: r for r in read(rows)}[DET]
     assert (det["class"], det["label"], det["stamp"]) == ("detection", "VALIDATED", "match")
     assert det["today"]["code"] == "hard-never"

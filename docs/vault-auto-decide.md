@@ -118,7 +118,7 @@ hnx vault auto-decide shadow --vault DIR --policy FILE --rows FILE
 hnx vault auto-decide report --vault DIR --rows FILE [--ledger FILE] [--since ISO] [--json]
 ```
 
-**It decides nothing.** `shadow` reads the vault and appends to its rows file (mode 0640, under a
+**It decides nothing.** `shadow` reads the vault and appends to its rows file (mode 0600, under a
 lock file, never inside the vault). It makes no broker call. A policy with `mode: off` judges
 nothing; `mode: enforce` is refused. Each proposal in `proposed/` that has a labelled verdict is
 judged twice: **today** (the rules above) and **meaning** (`text="record"`). What differs in

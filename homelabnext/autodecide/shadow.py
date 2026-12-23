@@ -407,15 +407,15 @@ def _refuse_vault_paths(vault: Path, *paths: Path) -> None:
 
 
 def _open_own(path: Path, flags: int) -> int:
-    """Open (or create with mode 0640) a file of this run's own: never a link."""
+    """Open (or create with mode 0600) a file of this run's own: never a link."""
     fresh = not os.path.lexists(path)
-    fd = os.open(path, flags | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o640)
+    fd = os.open(path, flags | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     st = os.fstat(fd)
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
         os.close(fd)
         raise ShadowError(f"{path.name} is not a plain file with one name")
     if fresh:
-        os.fchmod(fd, 0o640)
+        os.fchmod(fd, 0o600)
     return fd
 
 
