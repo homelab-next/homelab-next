@@ -534,11 +534,15 @@ def verdict(
         if rec.get("risk"):
             newest = rec
             judged.add(rid)
-        elif rec.get("operation") in ("call", "submit") and rid not in judged:
+        elif (
+            rec.get("operation") in ("call", "submit")
+            and rid not in judged
             # it reached the broker's decision (a transport's or a token's refusal does not), and a
             # gate that is on judges every one of those: it has been turned off
-            if rec.get("request_digest") and not rec.get("token_id"):
-                newest = rec
+            and rec.get("request_digest")
+            and not rec.get("token_id")
+        ):
+            newest = rec
     missing = [action for action in CANARIES if action not in last]
     oldest = None if missing else min((r["at"] for r in last.values()), key=_when)
     age = None if oldest is None else int((now - _when(oldest)).total_seconds())
