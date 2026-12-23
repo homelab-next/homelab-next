@@ -124,7 +124,9 @@ function look() {
     posted: [...posted], session: session_,
     opens: [...d.querySelectorAll("#view details.exact")].map((n) => [words(n.querySelector("summary")), n.open]),
     exacts: Object.fromEntries([...d.querySelectorAll("#view details.exact")].map((n) => [words(n.querySelector("summary")), words(n)])),
-    endLast: [...d.querySelectorAll("#view details.exact")].every((n) => n.compareDocumentPosition(d.querySelector(".end")) & 4),
+    // on the request's own view every exact text stands before the end of the text; the edit view has no such end
+    endLast: [...d.querySelectorAll("#view details.exact")].every((n) => (d.getElementById("edit") && !d.querySelector("#view .end")
+      ? true : n.compareDocumentPosition(d.querySelector("#view .end")) & 4)),
     marks: [...d.querySelectorAll("#app .hid")].map(words),
     also: [...d.querySelectorAll("#view .xp")].map((n) => n.textContent),
     badges: [...d.querySelectorAll("#view .tags .tag")].map((n) => [n.className.replace(/^tag ?/, ""), words(n)]),
@@ -199,6 +201,10 @@ const DO = {
   // a box that holds something without having said so
   poke: async ([id, value]) => { win.document.getElementById(id).value = value; await settle(); },
   pageshow: async () => { win.dispatchEvent(Object.assign(new win.Event("pageshow"), { persisted: true })); await settle(); },
+  // the screen made to say something else than what the app drew
+  scrawl: async ([selector, text]) => { win.document.querySelector(selector).textContent = text; await settle(); },
+  // the tab's store takes no more
+  full: () => { win.Storage.prototype.setItem = () => { throw new Error("quota"); }; },
   endAt: (px) => { endAt = px; },
   look: () => seen.push(look()),
   answers: (more) => { answers = { ...answers, ...more }; },

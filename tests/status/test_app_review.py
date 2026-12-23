@@ -22,6 +22,7 @@ from test_app_decide import (
     WITH_CHANGES,
     changed,
     drawn_as,
+    form_of,
     held_down,
     rated,
     with_reply,
@@ -349,3 +350,294 @@ def test_nothing_typed_is_sent_when_nobody_can_be_named(lab, home, said):
         ["tick", 2000], url=AT_REQUEST,
     )  # fmt: skip
     assert posted(seen) == [] and said in str(seen["bar"]) + str(seen["h1"]) + seen["view"]
+
+
+# ---------------------------------------------------------------- while it goes out
+SENDING = "Sending this text"
+SCRIPT = "#!/bin/sh\nrm -r /srv/backup\n"
+TYPED = {
+    "deny": ("note", "not tonight", [*SAID_DENY], [["click", DENY]]),
+    "edit": ("edit", MINE, [["click", "=Edit"]], held_down(WITH_CHANGES)),
+}
+
+
+def sent_text(seen):
+    return [p.get("note", p.get("modified_text")) for p in posted(seen)]
+
+
+@in_jsdom
+@pytest.mark.parametrize("mode", TYPED)
+def test_while_a_text_goes_out_no_box_is_open_and_no_button(lab, mode):
+    box, text, start, press = TYPED[mode]
+    before = rated(lab)
+    going, gone = drive(
+        before, *start, ["type", [box, text]], ["answers", late(before)], *press, "look",
+        ["tick", 2000], "look", url=AT_REQUEST,
+    )  # fmt: skip
+    assert going["fields"] == {} and going["buttons"] == [] and posted(going) == []
+    assert SENDING in going["view"] and text in going["view"]
+    assert sent_text(gone) == [text]
+
+
+@in_jsdom
+@pytest.mark.parametrize("mode", TYPED)
+def test_what_goes_out_is_what_stands_there_and_after_nothing_was_sent_one_press_sends_once(
+    lab, mode
+):
+    box, text, start, press = TYPED[mode]
+    before = rated(lab)
+    not_sent, sent = drive(
+        before, *start, ["type", [box, text]], ["answers", late(before)], *press,
+        ["scrawl", ["pre.sending", "something else"]], ["tick", 2000], "look",
+        ["answers", before], ["tick", 5000], *press, ["tick", 2000], "look", url=AT_REQUEST,
+    )  # fmt: skip
+    assert posted(not_sent) == [] and "Nothing was sent" in not_sent["bar"]
+    assert not_sent["fields"] == {box: text}
+    assert sent_text(sent) == [text]
+
+
+#: the statuses with which the hub's own home document can come without a person's name
+NAMELESS = {"500": 500, "404": 404, "no user": 200}
+
+
+def nameless(answers, which):
+    """``home.json`` as the hub words it when it has nobody to name."""
+    return {HOME: {**as_user(answers, None)[HOME], "status": NAMELESS[which]}}
+
+
+@in_jsdom
+@pytest.mark.parametrize("which", NAMELESS)
+def test_a_home_that_names_nobody_lets_nothing_typed_out(lab, which):
+    before = rated(lab)
+    seen = one(
+        before, *SAID_DENY, ["type", ["note", "mine"]], ["answers", nameless(before, which)], ["click", DENY],
+        url=AT_REQUEST,
+    )  # fmt: skip
+    assert posted(seen) == [] and "did not say who is signed in" in seen["bar"]
+    assert seen["fields"] == {"note": "mine"}
+
+
+@in_jsdom
+def test_a_text_typed_before_anybody_was_named_is_not_sent_by_that_press(lab):
+    before = rated(lab)
+    silent = {**before, HOME: {"fail": True}}
+    first, second = drive(
+        silent, *SAID_DENY, ["type", ["note", "mine"]], ["answers", before], ["click", DENY], "look",
+        ["tick", 600], ["click", DENY], "look", url=AT_REQUEST,
+    )  # fmt: skip
+    assert posted(first) == [] and "had not said who you are" in first["bar"]
+    assert sent_text(second) == ["mine"]
+
+
+@in_jsdom
+def test_an_answer_asked_before_the_person_looked_away_names_nobody(lab):
+    before = rated(lab)
+    seen = one(
+        before, *SAID_DENY, ["type", ["note", "mine"]], ["answers", late(before)], ["click", DENY],
+        "hide", "show", ["tick", 2000], url=AT_REQUEST,
+    )  # fmt: skip
+    assert posted(seen) == [] and "did not say who is signed in" in str(seen["bar"])
+
+
+# ---------------------------------------------------------------- a person can always say no
+@in_jsdom
+def test_a_denial_without_a_reason_needs_no_name(lab):
+    before = rated(lab)
+    offered, done = drive(
+        before, ["answers", nameless(before, "500")], "hide", "show", ["click", "=Deny"], "look",
+        ["click", "Deny without a reason"], ["tick", 600], ["click", "Deny without a reason"], "look",
+        url=AT_REQUEST,
+    )  # fmt: skip
+    assert "Deny without a reason" in offered["buttons"] and offered["fields"] == {}
+    assert "The box for a reason opens once the lab has said it." in offered["bar"]
+    assert posted(done) == [form_of(before, "deny")]
+
+
+# ---------------------------------------------------------------- what is lost is said
+@in_jsdom
+def test_a_reason_dropped_because_nobody_had_been_named_is_said_to_be_dropped(lab):
+    before = rated(lab)
+    silent = {**before, HOME: {"fail": True}}
+    seen = one(
+        silent, *SAID_DENY, ["type", ["note", "mine"]], ["tick", 2000], "hide", ["answers", before],
+        "show", ["tick", 2000],
+        url=AT_REQUEST,
+    )  # fmt: skip
+    assert "was not kept" in str(seen["bar"]) + seen["view"]
+
+
+@in_jsdom
+@pytest.mark.parametrize("named", [True, False])
+def test_signed_out_it_says_kept_only_of_what_was_kept(lab, named):
+    before = rated(lab)
+    start = before if named else {**before, HOME: {"fail": True}}
+    seen = one(
+        start, *SAID_DENY, ["type", ["note", "mine"]], ["answers", GONE], ["tick", 32000],
+        url=AT_REQUEST,
+    )  # fmt: skip
+    assert seen["h1"] == ["Your sign-in has ended"]
+    assert ("What you typed is kept." in seen["view"]) is named
+    assert ("will be gone" in seen["view"]) is not named
+    assert bool(seen["session"]) is named
+
+
+@in_jsdom
+def test_a_reason_not_sent_after_the_person_left_is_said_where_they_are(lab):
+    before = rated(lab)
+    slow = {HOME: {"status": 500, "text": "x", "late": 2000}}
+    seen = one(
+        before, ["click", "Rotate keys"], *SAID_DENY, ["type", ["note", "mine"]], ["answers", slow],
+        ["click", DENY], "back", ["tick", 2000], url="/app/requests",
+    )  # fmt: skip
+    assert seen["h1"] == ["Approvals"] and posted(seen) == []
+    assert "Nothing was sent" in seen["view"]
+    assert [AT_REQUEST, "Open the request"] in seen["links"]
+
+
+# ---------------------------------------------------------------- everything that goes out is there
+def with_script(lab, risk, shown=SCRIPT):
+    answers = rated(lab, risk)
+    r = answers[REQUEST]["doc"]["request"]
+    others = [{"name": "script", "text": SCRIPT, "text_html": mdsafe.literal(shown)}]
+    return edit(answers, REQUEST, request={**r, "others": others})
+
+
+@in_jsdom
+def test_the_edit_view_has_every_further_text(lab):
+    seen = one(with_script(lab, "low"), ["click", "=Edit"], url=AT_REQUEST)
+    assert "rm -r /srv/backup" in seen["outside"] and "parameter script" in seen["view"]
+    assert ["Exact text: script", False] in seen["opens"]
+
+
+@in_jsdom
+@pytest.mark.parametrize(
+    "risk,shown", [("high", SCRIPT), ("low", "#!/bin/sh\n")], ids=["high risk", "not drawn whole"]
+)
+def test_the_further_texts_are_read_before_an_approval_with_changes(lab, risk, shown):
+    answers = with_script(lab, risk, shown)
+    seen = one(
+        answers, ["click", "=Edit"], ["type", ["edit", MINE]], *held_down(WITH_CHANGES),
+        url=AT_REQUEST, exactAt=LONG_TEXT, endAt=LONG_TEXT + 1,
+    )  # fmt: skip
+    assert posted(seen) == [] and seen["hold"]["off"] is True
+    assert "rm -r /srv/backup" in seen["outside"]
+
+
+# ---------------------------------------------------------------- what the app says of it
+TITLE = "Rotate keys"
+NOTHING = TITLE + ": Nothing was sent"
+
+
+def refused_at_send(before, *more, **kw):
+    """A reason whose send met a home.json that names nobody, from the list and the request."""
+    return [before, ["click", TITLE], *SAID_DENY, ["type", ["note", "mine"]],
+            ["answers", nameless(before, "500")], ["click", DENY], *more]  # fmt: skip
+
+
+@in_jsdom
+def test_with_no_name_to_be_had_a_bare_denial_stands_beside_and_leaves_the_reason_out(lab):
+    before = rated(lab)
+    offered, done = drive(
+        *refused_at_send(before), ["click", "Deny without a reason"], "look", ["tick", 600],
+        ["click", "Deny without a reason"], "look", url="/app/requests",
+    )  # fmt: skip
+    assert offered["buttons"][-3:] == ["Go back", DENY, "Deny without a reason"]
+    assert posted(offered) == []  # it came where a press was: not at once
+    assert "The reason you typed is not sent with it." in offered["bar"]
+    assert NOTHING in offered["bar"] and offered["fields"] == {"note": "mine"}
+    assert posted(done) == [form_of(before, "deny")]
+
+
+@in_jsdom
+def test_the_bare_denial_of_a_waiting_box_says_the_reason_stays_and_waits_again_as_the_other(lab):
+    before = rated(lab)
+    bare, full = drive(
+        before, *SAID_DENY, ["type", ["note", "mine"]], ["answers", nameless(before, "500")], "hide",
+        "show", ["tick", 600], "look", ["answers", before], "hide", "show", ["click", DENY], "look",
+        url=AT_REQUEST,
+    )  # fmt: skip
+    assert "The reason you typed is not sent with it." in bare["bar"]
+    assert full["fields"] == {"note": "mine"} and posted(full) == []
+
+
+@in_jsdom
+def test_who_is_signed_in_is_said_at_the_boxes(lab):
+    before = rated(lab)
+    name = before[HOME]["doc"]["user"]
+    deny, edited = drive(
+        before, ["click", "=Deny"], "look", ["click", "Go back"], ["click", "=Edit"], "look",
+        url=AT_REQUEST,
+    )  # fmt: skip
+    assert f"You are signed in as {name}" in deny["bar"]
+    assert f"You are signed in as {name}" in edited["bar"]
+
+
+@in_jsdom
+def test_a_text_on_its_way_is_not_shown_while_it_is_in_doubt_who_is_there(lab):
+    before = rated(lab)
+    seen = one(
+        before, *SAID_DENY, ["type", ["note", "mine alone"]], ["answers", late(before)],
+        ["click", DENY], "hide", "show", url=AT_REQUEST,
+    )  # fmt: skip
+    assert "mine alone" not in seen["outside"] and SENDING not in seen["view"]
+
+
+@in_jsdom
+def test_a_request_that_cannot_be_approved_says_in_its_bar_what_was_not_kept(lab):
+    before = rated(lab)
+    r = before[REQUEST]["doc"]["request"]
+    locked = edit(before, REQUEST, request={**r, "not_shown": ["params"], "not_shown_why": "no"})
+    silent = {**locked, HOME: {"fail": True}}
+    seen = one(
+        silent, *SAID_DENY, ["type", ["note", "mine"]], ["tick", 2000], "hide", ["answers", locked],
+        "show", ["tick", 2000], url=AT_REQUEST,
+    )  # fmt: skip
+    assert "It cannot be approved here" in seen["bar"]
+    assert TITLE + ": What you had typed was not kept" in seen["bar"]
+
+
+@in_jsdom
+def test_each_request_has_its_own_notice_with_its_title(lab):
+    before = rated(lab)
+    lab.broker.rows.append({**lab.broker.rows[0], "request_id": "req-second"})
+    rows = told(lab)[REQUESTS]["doc"]["requests"]
+    second = {**rows[1], "title": "Another thing"}
+    both = edit(before, REQUESTS, requests=[rows[0], second], waiting=2)
+    other = "/app/request.json?request=req-second"
+    r = before[REQUEST]["doc"]["request"]
+    both[other] = {"status": 200, "doc": {**before[REQUEST]["doc"],
+                                          "request": {**r, "id": "req-second", "title": "Another thing"}}}  # fmt: skip
+    one_refused = [*SAID_DENY, ["type", ["note", "mine"]], ["answers", nameless(both, "500")],
+                   ["click", DENY], ["answers", {HOME: both[HOME]}]]  # fmt: skip
+    listed, second_view = drive(
+        both, ["click", TITLE], *one_refused, "back", ["click", "Another thing"], *one_refused,
+        "back", "look", ["click", "Another thing"], "look", url="/app/requests",
+    )  # fmt: skip
+    assert NOTHING in listed["view"] and "Another thing: Nothing was sent" in listed["view"]
+    assert "Another thing: Nothing was sent" in second_view["bar"]
+    assert (
+        NOTHING in second_view["view"] and [AT_REQUEST, "Open the request"] in second_view["links"]
+    )
+
+
+@in_jsdom
+@pytest.mark.parametrize(
+    "stayed,there", [(2000, True), (3000, False)], ids=["left at once", "read"]
+)
+def test_a_notice_goes_once_it_was_on_a_view_long_enough_and_the_view_is_left(lab, stayed, there):
+    before = rated(lab)
+    seen = one(
+        *refused_at_send(before), "back", ["tick", stayed], ["click", "More"], ["click", "Approvals"],
+        url="/app/requests",
+    )  # fmt: skip
+    assert (NOTHING in seen["view"]) is there
+
+
+@in_jsdom
+def test_a_store_that_takes_nothing_is_not_said_to_have_kept(lab):
+    before = rated(lab)
+    seen = one(
+        before, "full", *SAID_DENY, ["type", ["note", "mine"]], ["answers", GONE], ["tick", 32000],
+        url=AT_REQUEST,
+    )  # fmt: skip
+    assert "will be gone" in seen["view"] and "What you typed is kept." not in seen["view"]

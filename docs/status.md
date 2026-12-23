@@ -1740,10 +1740,21 @@ The app is only stricter.
 - **Hidden characters** are drawn as the card draws them, as marks with their code; what is edited
   and posted keeps them.
 - **Deny** asks for a reason (optional, 500 characters), then a second button, which takes no press
-  for the first 0.6 s: two quick taps file nothing. **Edit** puts the proposal text in a box, with
-  the card's notes and every other parameter below it, and is approved with the same hold.
-- **What is sent is what the box shows.** Where the two differ, nothing is sent and the screen says
-  so.
+  for the first 0.6 s: two quick taps file nothing. While no box for a reason can be opened (below),
+  *Deny without a reason* stands there instead: a denial needs no name. **Edit** puts the proposal
+  text in a box, with the card's notes, every other parameter and every further text below it, and
+  is approved with the same hold; what has to be read first is read on the request's own view.
+- **What is sent is what stands there.** A box that does not show what would be sent sends nothing.
+  While a reason or a changed text goes out there is no box and no button: the text stands there
+  read-only, unless it is in doubt who is there, and while the person is on that request it is
+  compared once more just before it is posted.
+- **Nothing was sent.** A line with the request's title says so: on that request's view, and on
+  every other view with a link to it; a signed-out or refused screen stands alone.  It goes when it
+  was on a view for 3 s and the person leaves that view, or when the person presses Deny, Edit, Go
+  back or sends again there.  The box holds the text again, unless somebody else is signed in.
+- **Under whose name.** At the box for a reason and at the edit box the screen says who is signed
+  in.  Where `home.json` names nobody, a reason already in the box stays unsent and *Deny without a
+  reason* is offered beside the button; it says so.
 - **A fresh copy.** A text that can be decided is read again once it is a minute old and on return
   to the app (so an open request is a line in the access log each minute). A changed text is shown
   with what changed, and says that nothing was approved or denied.  In those lines blanks stand, and
@@ -1759,10 +1770,13 @@ The app is only stricter.
   signed-out, not-allowed and out-of-reach screens.
 - **Signed out.** A typed reason or edited text is kept in `sessionStorage` under the request's id
   and digest, with the name of the person, until that person is back.  Anybody else's is dropped.
-  It goes with a decision or another digest, from the tab's store too.
+  It goes with a decision or another digest, from the tab's store too.  What was typed before
+  `home.json` had named anybody cannot be kept, and the screen says that it will be gone, or was
+  dropped.
 - **Who is here now.** After the app was out of sight or signed out, and while the tab's store holds
   a draft, no box opens until `home.json` has named the person.  A reason or a changed text is sent
-  only after it has named the same person once more; otherwise nothing is sent.
+  only if the person was named at the press and `home.json` names the same one again; an answer
+  without a name, or one asked for before the app was out of sight, sends nothing.
 - **A viewer** who may not decide gets no button and no token, and is told why.
 
 The tests run the script in jsdom (`tests/status/test_app_script.py`, the decisions in
