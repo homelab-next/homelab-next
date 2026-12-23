@@ -7,6 +7,8 @@ import dataclasses
 import ipaddress
 import json
 import shlex
+import socket
+import struct
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -20,7 +22,7 @@ HOST = "range-a"
 ADDR = "192.0.2.10"  # no-raw-endpoint: allow RFC 5737 address in a test
 
 
-def site(tmp_path, targets=True, expect=None, tags="[staging]", status="live"):
+def site(tmp_path, targets=True, expect=None, tags="[staging]", status="live", dns=None):
     guests = tmp_path / "guests"
     guests.mkdir(exist_ok=True)
     (guests / f"{HOST}.yml").write_text(
@@ -49,6 +51,8 @@ capability: cap:test
         "expect": expect or {"cron-file": ["100001"], "dns-reserved": []},
         "manager": {"ssh": "ansible@siem.example.com", "alerts_file": "/var/log/alerts.json"},
     }
+    if dns:
+        doc["listed_dns"] = dns
     path = tmp_path / "checks.yml"
     path.write_text(json.dumps(doc), encoding="utf-8")
     return checks.load_checks(path), guard.load_inventory(guests)
@@ -195,7 +199,7 @@ def test_a_failed_action_is_not_a_miss_and_is_still_cleaned(tmp_path):
     got = run(tmp_path, lab)
     assert got["verdict"] == "not_run"
     assert got["cleanup"].startswith("NOT VERIFIED")
-    assert any("rm -f" in c for _, c, _ in lab.commands)
+    assert any("rm -f" in t for _, c, t in lab.commands if c == checks.CLEANUP)
 
 
 def test_nothing_runs_when_the_alerts_cannot_be_read(tmp_path):
@@ -242,3 +246,192 @@ def test_cli_refuses_with_an_empty_list(tmp_path, capsys):
     )  # fmt: skip
     assert code == 2
     assert "not on the target list" in capsys.readouterr().err
+
+
+RESOLVER = ADDR  # any private address will do
+DNS = {"name": "listed.test", "resolver": RESOLVER, "sensor": "sensor-a"}
+FILE_CHECKS = sorted(n for n, c in checks.CHECKS.items() if c.path)
+
+
+def this_host():
+    return subprocess.run(["hostname", "-s"], capture_output=True, text=True).stdout.strip()
+
+
+def moved(text, root):
+    """The real shell text, with every folder it writes in moved under ``root``."""
+    for d in ("/etc/cron.d", "/etc/systemd/system", "/etc/profile.d", "/etc/default", "/home"):
+        (root / d[1:]).mkdir(parents=True, exist_ok=True)
+        text = text.replace(f"{d}/", f"{root}{d}/")
+    return text
+
+
+def files(root):
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+
+
+@pytest.mark.parametrize("signal", ["INT", "TERM", "HUP"])
+@pytest.mark.parametrize("name", FILE_CHECKS)
+def test_a_check_interrupted_in_the_middle_leaves_nothing(tmp_path, name, signal):
+    text = moved(checks.script(name, "hnx-validation-x", this_host()), tmp_path)
+    before = files(tmp_path)
+    seen = tmp_path.parent / f"{tmp_path.name}.seen"
+    assert "sleep 5\n" in text
+    text = text.replace("sleep 5\n", f"find {tmp_path} -type f > {seen}\nkill -{signal} $$\n")
+    got = subprocess.run(["sh", "-s"], input=text, capture_output=True, text=True)
+    assert got.returncode != 0
+    assert "hnx-validation-x" in seen.read_text()  # the file was there when it was stopped
+    assert files(tmp_path) == before
+
+
+@pytest.mark.parametrize("name", FILE_CHECKS)
+def test_the_runners_own_removal_clears_what_a_killed_script_left(tmp_path, name):
+    text = moved(checks.script(name, "hnx-validation-x", this_host()), tmp_path)
+    before = files(tmp_path)
+    text = text.replace("sleep 5\n", "kill -KILL $$\n")  # no trap can run
+    subprocess.run(["sh", "-s"], input=text, text=True)
+    assert files(tmp_path) != before
+    clean = moved(checks.cleanup_script(name, "hnx-validation-x"), tmp_path)
+    assert subprocess.run(["sh", "-eu", "-s"], input=clean, text=True).returncode == 0
+    assert files(tmp_path) == before
+    # nothing left to remove is also clean
+    assert subprocess.run(["sh", "-eu", "-s"], input=clean, text=True).returncode == 0
+
+
+@pytest.mark.parametrize("name", sorted(checks.CHECKS))
+def test_a_runner_stopped_during_the_action_still_removes(tmp_path, name):
+    lab = Lab(tmp_path)
+    remote = lab.remote
+
+    def stopped(dest, command, text):
+        got = remote(dest, command, text)
+        if command == "sudo -n sh -s":
+            raise KeyboardInterrupt
+        return got
+
+    lab.remote = stopped
+    with pytest.raises(KeyboardInterrupt):
+        run(tmp_path, lab, name=name, expect={name: []}, dns=DNS)
+    _, last, sent = lab.commands[-1]
+    if checks.CHECKS[name].path:
+        assert last == checks.CLEANUP
+        assert sent.startswith("rm -f -- ")
+    else:  # it makes nothing, so there is nothing to send
+        assert last == "sudo -n sh -s"
+
+
+@pytest.mark.parametrize("name", sorted(checks.CHECKS))
+def test_no_command_line_on_the_target_holds_the_marker(tmp_path, name):
+    """``sudo`` logs command lines; an alert on that log would pass for the SIEM's answer."""
+    lab = Lab(tmp_path)
+    got = run(tmp_path, lab, name=name, expect={name: []}, dns=DNS)
+    sent = [c for d, c, _ in lab.commands if d == f"ansible@{ADDR}"]
+    assert sent
+    assert not [c for c in sent if got["marker"] in c or checks.ssh_source(got["marker"]) in c]
+
+
+def stub(tmp_path, name, body):
+    d = tmp_path / "bin"
+    d.mkdir(exist_ok=True)
+    (d / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    (d / name).chmod(0o755)
+    return {"PATH": f"{d}:/usr/bin:/bin"}
+
+
+def sign_in(tmp_path, ssh, user_exists=False):
+    stub(tmp_path, "getent", "exit 0" if user_exists else "exit 2")
+    env = stub(tmp_path, "ssh", f'echo "$@" >> {tmp_path}/argv\n{ssh}')
+    text = checks.script("ssh-refused", "hnx-validation-x", this_host())
+    return subprocess.run(["sh", "-s"], input=text, text=True, env=env).returncode
+
+
+def test_the_sign_in_is_one_try_with_no_secret_from_its_own_loopback_address(tmp_path):
+    assert sign_in(tmp_path, "echo 'x: Permission denied (publickey).' >&2; exit 255") == 0
+    (argv,) = (tmp_path / "argv").read_text().splitlines()
+    address = checks.ssh_source("hnx-validation-x")
+    assert address.startswith("127.")
+    assert address != checks.ssh_source("hnx-validation-y")
+    assert f"-b {address} " in argv
+    assert "PreferredAuthentications=none" in argv
+    assert argv.endswith("-4 claude@localhost true")
+    assert checks.token("ssh-refused", "hnx-validation-x") == f"from {address} port "
+
+
+@pytest.mark.parametrize(
+    ("ssh", "user_exists", "code"),
+    [
+        ("echo 'connect: Connection refused' >&2; exit 255", False, 66),
+        ("exit 0", False, 66),  # it got in
+        ("echo 'Permission denied' >&2; exit 255", True, 65),
+    ],
+)
+def test_a_sign_in_that_was_not_refused_is_not_a_run(tmp_path, ssh, user_exists, code):
+    assert sign_in(tmp_path, ssh, user_exists) == code
+    assert (tmp_path / "argv").exists() is not user_exists
+
+
+def test_the_lookup_has_recursion_desired_off():
+    """The real program from the script, sent to a resolver of the test's own."""
+    dns = checks.ListedDns("listed.test", "localhost", "sensor-a")  # loopback: only the test may
+    text = checks.script("dns-listed-name", "hnx-validation-x", this_host(), dns)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
+        server.bind(("localhost", 0))
+        server.settimeout(20)
+        assert text.count(", 53\n") == 1
+        text = text.replace(", 53\n", f", {server.getsockname()[1]}\n")
+        with subprocess.Popen(
+            ["sh", "-s"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        ) as p:
+            p.stdin.write(text)
+            p.stdin.close()
+            query, peer = server.recvfrom(512)
+            flags = struct.unpack(">H", query[2:4])[0]
+            server.sendto(query[:2] + struct.pack(">5H", 0x8005, 1, 0, 0, 0) + query[12:], peer)
+            out = p.stdout.read()
+    assert flags == 0  # a standard query, and bit 0x0100 (recursion desired) is off
+    assert struct.unpack(">4H", query[4:12]) == (1, 0, 0, 0)
+    assert query[12:] == b"\x10hnx-validation-x\x06listed\x04test\x00\x00\x01\x00\x01"
+    assert out.strip() == "rcode=5 answers=0"
+
+
+def test_the_listed_name_counts_the_sensors_alerts(tmp_path):
+    lab = Lab(tmp_path, alerts=[("900", 2, True, "sensor-a")])
+    got = run(tmp_path, lab, name="dns-listed-name", expect={"dns-listed-name": ["900"]}, dns=DNS)
+    assert (got["verdict"], got["observer"], got["target"]) == ("caught", "sensor-a", HOST)
+    (action,) = [t for _, c, t in lab.commands if c == "sudo -n sh -s"]
+    assert f"{got['marker']}.listed.test" in action
+    assert RESOLVER in action
+
+
+def test_the_listed_name_is_not_asked_twice_in_an_hour(tmp_path):
+    lab = Lab(tmp_path, alerts=[("900", 2, True, "sensor-a")])
+    args = {"name": "dns-listed-name", "expect": {"dns-listed-name": ["900"]}, "dns": DNS}
+    run(tmp_path, lab, **args)
+    lab.commands.clear()
+    with pytest.raises(checks.CheckError, match="would read missed"):
+        run(tmp_path, lab, **args)
+    assert lab.commands == []
+    lab.clock += timedelta(hours=1)
+    assert run(tmp_path, lab, **args)["verdict"] == "caught"
+
+
+def test_the_listed_name_needs_its_settings(tmp_path):
+    lab = Lab(tmp_path)
+    with pytest.raises(checks.CheckError, match="no listed_dns"):
+        run(tmp_path, lab, name="dns-listed-name", expect={"dns-listed-name": []})
+    assert lab.commands == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"resolver": socket.gethostbyname("localhost")},  # a stub there asks on, with recursion
+        # not a private address: the test's own one with every bit turned
+        {"resolver": str(ipaddress.IPv4Address(int(ipaddress.IPv4Address(ADDR)) ^ 0xFFFFFFFF))},
+        {"resolver": "resolver.test"},
+        {"name": "listed.test; id"},
+        {"sensor": "Sensor A"},
+    ],
+)
+def test_a_question_that_could_leave_is_refused(tmp_path, change):
+    with pytest.raises(checks.CheckError, match="listed_dns"):
+        site(tmp_path, dns={**DNS, **change})
