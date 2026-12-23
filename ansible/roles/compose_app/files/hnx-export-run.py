@@ -46,7 +46,13 @@ service), for a product whose repositories are a live database no snapshot comma
 
 ``newest: true`` on a tree job says ``path`` holds one folder per snapshot the product itself writes (named so
 that they sort by age): only the last one is archived, taken after ``pre_exec``, and the older ones and
-whatever lies beside them are left out."""
+whatever lies beside them are left out.
+
+``pre_exec.finish: {file, wait_s}`` (only with ``newest``) is for a command that can give up on its own work while
+the server carries on with it: the snapshot folder is the one that was not there before the command ran.  Whatever
+the command's exit code, the job waits, at most ``wait_s`` seconds, until ``file`` in that folder is there with no
+``<file>-journal`` beside it, then checks it as SQLite (a table, pages x page size = file size) and archives that
+folder.  A failed command that left a sound copy is a success and is said so in the journal."""
 
 import argparse
 import contextlib
@@ -67,12 +73,16 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import urllib.parse
 
 SCHEMA = "homelabnext.compose-app.export/1"
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 ENGINES = ("postgres", "mysql")
 TABLE = re.compile(r"^[A-Za-z0-9_$]{1,64}\Z")
 FILE_KINDS = ("sqlite", "tree")
+FINISH_WAIT_MAX = 5400  # the unit's TimeoutStartSec is 2 h: the command and the tar need the rest
+FINISH_POLL_S = 5
 # Stage in a directory only root can reach: export_dir is bind-mounted into (and often owned by) the
 # database/app container, so anything root builds inside it can be swapped for a symlink (CWE-59/367).
 STAGE_BASE = os.environ.get("HNX_EXPORT_STAGE_ROOT") or "/var/lib/homelabnext/export-stage"
@@ -239,6 +249,20 @@ def load_manifest(path):
                     raise Refused(
                         f"manifest lacks 'compose_file' for tree job {name!r} with pre_exec"
                     )
+            finish = (job.get("pre_exec") or {}).get("finish")
+            if finish is not None and (
+                not isinstance(finish, dict)
+                or set(finish) != {"file", "wait_s"}
+                or not isinstance(finish["file"], str)
+                or not NAME.match(finish["file"])
+                or type(finish["wait_s"]) is not int
+                or not 1 <= finish["wait_s"] <= FINISH_WAIT_MAX
+                or job.get("newest") is not True
+            ):
+                raise Refused(
+                    f"job {name!r}: pre_exec.finish is {{file: plain name, wait_s: 1 to {FINISH_WAIT_MAX}}}, "
+                    "with newest"
+                )
             if job.get("stop_service") not in (None, False, True):
                 raise Refused(f"job {name!r}: stop_service is a bool")
             if job.get("newest") not in (None, False, True):
@@ -366,7 +390,95 @@ def compose_project(doc, action):
         )
 
 
-def tree_job(job, out, doc, info):
+def snapshot_folders(root):
+    """The folders (never links) a snapshot directory holds; none when it is not there yet."""
+    try:
+        with os.scandir(root) as entries:
+            return {e.path for e in entries if e.is_dir(follow_symlinks=False)}
+    except FileNotFoundError:
+        return set()
+
+
+def check_snapshot(path):
+    """Prove a finished SQLite copy without changing it: it holds a table and is as long as its header says."""
+    regular_source(path)
+    # quoted: the folder's name is the server's choice, and ?, # or % in it must not change which file is read
+    con = sqlite3.connect(f"file:{urllib.parse.quote(path)}?mode=ro&immutable=1", uri=True)
+    try:
+        tables = con.execute("select count(*) from sqlite_master where type = 'table'").fetchone()[
+            0
+        ]
+        pages = con.execute("PRAGMA page_count").fetchone()[0]
+        page_size = con.execute("PRAGMA page_size").fetchone()[0]
+    finally:
+        con.close()
+    size = os.path.getsize(path)
+    if tables == 0 or pages * page_size != size:
+        raise RuntimeError(
+            f"{tables} tables, {pages} pages of {page_size} bytes in a file of {size}"
+        )
+
+
+def wait_for_snapshot(folder, finish, clock, sleep):
+    """Wait until the server has finished the copy in ``folder`` and check it; the seconds waited."""
+    path = os.path.join(folder, finish["file"])
+    journal = path + "-journal"
+    start = clock()
+    while True:
+        if not os.path.isdir(folder):
+            raise RuntimeError(f"{folder} was removed before the copy finished")
+        # data first, then the journal: a file with data and no journal is complete; an empty one is not yet begun
+        if os.path.isfile(path) and os.path.getsize(path) > 0 and not os.path.lexists(journal):
+            break
+        left = finish["wait_s"] - (clock() - start)
+        if left <= 0:
+            what = "its journal is still there" if os.path.lexists(journal) else "no data in it"
+            raise RuntimeError(f"{path}: not finished after {finish['wait_s']} s ({what})")
+        sleep(min(FINISH_POLL_S, left))
+    waited = int(clock() - start)
+    try:
+        check_snapshot(path)
+    except (RuntimeError, OSError, sqlite3.Error) as exc:
+        raise RuntimeError(f"{path}: the copy is not sound: {exc}") from None
+    return waited
+
+
+def run_snapshot(doc, job, root, clock, sleep):
+    """Run a tree job's pre_exec. With ``finish``, return the folder it made, once the copy in it is sound."""
+    pre = job["pre_exec"]
+    finish = pre.get("finish")
+    before = snapshot_folders(root) if finish else set()
+    failed = None
+    try:
+        compose(doc, pre["service"], pre["argv"], subprocess.DEVNULL)
+    except RuntimeError as exc:
+        if not finish:
+            raise
+        failed = exc
+    if not finish:
+        return None
+    new = sorted(snapshot_folders(root) - before)
+    if len(new) != 1:
+        if failed and not new:
+            raise failed
+        said = f"{failed}; " if failed else ""
+        raise RuntimeError(f"{said}{len(new)} new folders in {root} after the command, not one")
+    try:
+        waited = wait_for_snapshot(new[0], finish, clock, sleep)
+    except RuntimeError as exc:
+        if failed:
+            raise RuntimeError(f"{failed}; then {exc}") from None
+        raise
+    if failed:
+        print(
+            f"hnx-export-run: {job['service']}: the snapshot command failed ({failed}), but the copy in "
+            f"{new[0]} finished and is sound after {waited} s of waiting: archived",
+            file=sys.stderr,
+        )
+    return new[0]
+
+
+def tree_job(job, out, doc, info, clock, sleep):
     root, exclude = job["path"].rstrip("/"), job.get("exclude", [])
     pre_exec, stop_service = job.get("pre_exec"), bool(job.get("stop_service"))
 
@@ -384,11 +496,12 @@ def tree_job(job, out, doc, info):
     with contextlib.suppress(FileNotFoundError):
         os.unlink(tmp)
 
-    def _tar_it():
+    def _tar_it(made):
         if not os.path.isdir(root):  # after pre_exec: a product's first snapshot makes the folder
             raise RuntimeError(f"{job['service']}: {root} is not a directory")
-        src = root
-        if job.get("newest"):  # looked up now: pre_exec has just written the one wanted
+        src = made or root
+        # without finish the folder is looked up now: pre_exec has just written the one wanted
+        if job.get("newest") and not made:
             with os.scandir(root) as entries:
                 folders = sorted(e.path for e in entries if e.is_dir(follow_symlinks=False))
             if not folders:
@@ -402,16 +515,12 @@ def tree_job(job, out, doc, info):
         # the service MUST be brought back whatever happens, so the tar sits in try/finally
         compose_project(doc, ["stop"])
         try:
-            if pre_exec:
-                compose(doc, pre_exec["service"], pre_exec["argv"], subprocess.DEVNULL)
-            _tar_it()
+            _tar_it(run_snapshot(doc, job, root, clock, sleep) if pre_exec else None)
         finally:
             compose_project(doc, ["up", "-d"])
     else:
-        if pre_exec:
-            # the pre_exec runs with the service UP so it is a snapshot the product writes itself
-            compose(doc, pre_exec["service"], pre_exec["argv"], subprocess.DEVNULL)
-        _tar_it()
+        # the pre_exec runs with the service UP so it is a snapshot the product writes itself
+        _tar_it(run_snapshot(doc, job, root, clock, sleep) if pre_exec else None)
 
     with tarfile.open(tmp, "r:gz") as tar:
         members = sum(1 for m in tar if m.isfile())
@@ -423,7 +532,7 @@ def tree_job(job, out, doc, info):
     return [name]
 
 
-def run_job(doc, job, stage, info):
+def run_job(doc, job, stage, info, clock, sleep):
     """Dump one job into the stage; info collects {file: owner, group, mode} where the source has them."""
     service, engine = job["service"], job["engine"]
     out = os.path.join(stage, service)
@@ -432,7 +541,7 @@ def run_job(doc, job, stage, info):
     if engine == "sqlite":
         return sqlite_job(job, out, info)
     if engine == "tree":
-        return tree_job(job, out, doc, info)
+        return tree_job(job, out, doc, info, clock, sleep)
     if engine == "postgres":
         listing = compose_text(
             doc,
@@ -634,7 +743,7 @@ def write_listing(export_fd, doc, results):
     atomic_write(export_fd, "manifest.json", json.dumps(meta, indent=2, sort_keys=True) + "\n")
 
 
-def main(argv=None):
+def main(argv=None, clock=time.monotonic, sleep=time.sleep):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--manifest", required=True)
     args = ap.parse_args(argv)
@@ -662,7 +771,7 @@ def main(argv=None):
         for job in doc["jobs"]:
             try:
                 info = {}
-                files = run_job(doc, job, stage, info)
+                files = run_job(doc, job, stage, info, clock, sleep)
                 dumps = describe(doc, job, stage, files, info)
             except (RuntimeError, OSError, sqlite3.Error, tarfile.TarError) as exc:
                 failed.append(job["service"])

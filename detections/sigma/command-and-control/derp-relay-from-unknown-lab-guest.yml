@@ -2,7 +2,11 @@
 title: A host that is not a known lab guest queries Tailscale DERP relay names
 det: det:derp-relay-from-unknown-lab-guest
 description: >
-  A host that is not a known lab guest queries Tailscale DERP relay names.
+  A host that is not a known lab guest queries Tailscale DERP relay names. BLIND: it cannot see a
+  client of the overlay network. A client gets its relays' addresses from the control server and
+  connects without looking a relay name up, and labels.hnx_known is not set on the events the SIEM
+  evaluates, so the rule can never fire on a real client. Its ATT&CK tag is not coverage of that case; use the
+  lake job `hnx lake relay-watch` (docs/relay-watch.md). Kept for a DNS query by name only.
 status: experimental
 logsource: {category: dns}
 detection:

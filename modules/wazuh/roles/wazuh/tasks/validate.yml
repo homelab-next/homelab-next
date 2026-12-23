@@ -74,6 +74,11 @@
       - wazuh_detection_ids | dict2items | map(attribute='value') | reject('match', wazuh_det_pattern) | list | length == 0
       - wazuh_alert_forward_url == '' or wazuh_alert_forward_url is match(wazuh_url_pattern)
       - wazuh_alert_forward_level | int >= 1 and wazuh_alert_forward_level | int <= 15
+      - wazuh_alert_forward_rule_ids is sequence and wazuh_alert_forward_rule_ids is not string
+      - wazuh_alert_forward_rule_ids | map('string') | reject('match', '^[1-9][0-9]{0,5}\Z') | list | length == 0
+      - wazuh_alert_forward_rule_ids | map('string') | unique | length == wazuh_alert_forward_rule_ids | length
+      - wazuh_alert_forward_rule_ids | length <= 32
+      - wazuh_alert_forward_rule_ids | length == 0 or wazuh_alert_forward_url != ''
       - wazuh_alert_forward_ca_file == '' or wazuh_alert_forward_ca_file is match(wazuh_path_pattern)
       - wazuh_alert_source is match(wazuh_source_pattern)
       - wazuh_alert_tlp in ['clear', 'green', 'amber', 'amber+strict', 'red']
@@ -87,5 +92,5 @@
       digits, space and - / _ . ( ), 128 characters at most), at most 16 distinct Windows watched folders
       (like C:\Example\Folder: no bare drive, wildcard, %, comma, quote, .., / or trailing \, 200
       characters at most), an absolute native-rules directory (or empty), distinct absolute Sigma roots (a list, maybe empty), the hnx command as a non-empty list, detection ids as {"<rule number>": "det:<slug>"}, an http(s) forwarder URL (or empty),
-      a level of 1 to 15, an empty or absolute alert CA file path, an svc: source, a TLP label and a retention of 1 to 3650 days
+      a level of 1 to 15, at most 32 distinct rule numbers to forward below it (no range, no wildcard; only with a forwarder URL), an empty or absolute alert CA file path, an svc: source, a TLP label and a retention of 1 to 3650 days
   tags: [health, backup, restore, export, upgrade]

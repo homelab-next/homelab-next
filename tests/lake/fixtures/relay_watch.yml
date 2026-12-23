@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Invented addresses (documentation ranges only) for tests/lake/test_relay_watch.py.
+relay: 198.51.100.7
+relay_other: 198.51.100.8
+relay6: 2001:db8:5::7
+relay6_long: 2001:0db8:0005:0000:0000:0000:0000:0007
+unlisted: 192.0.2.50
+listed: 192.0.2.10
+resolver: 192.0.2.53
+quiet: 192.0.2.60
+background: 192.0.2.200
+inside_other: 192.0.2.1
+numbered: "192.0.2.6{}"
+outside: 203.0.113.9
+call_server: 203.0.113.77
+web_server: 203.0.113.1
+loopback: 127.0.0.1
+lake: http://192.0.2.5:9000/mcp
+inside: [192.0.2.0/24, "2001:db8:1::/48"]
+segment: 192.0.2.0/24
+segment_prefix: "203.0.113."
+segment_other: 203.0.113.0/24
+zoned: "2001:db8:5::9%x') --"

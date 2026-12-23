@@ -505,6 +505,11 @@ SLOW = {
     "quote-lines": "'\n" * 30000,
     "marks": "> " * 30000,
     "mark-lines": "> \n" * 20000,
+    "sign-on-marks": "[org.keycloak.events] " * 9000,
+    "sign-on-lines": "[org.keycloak.events] x\n" * 9000,
+    "sign-on-names": "[org.keycloak.events] " + 'username="' * 14000,
+    "sign-on-keys": "[org.keycloak.events] " + "a_name" * 9000,
+    "sign-on-value": '[org.keycloak.events] username="' + "\\" * 100001,
 }
 
 

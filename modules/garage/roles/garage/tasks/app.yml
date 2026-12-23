@@ -24,7 +24,9 @@
           kind: tree
           path: "{{ garage_data_root }}/meta/snapshots"
           newest: true
-          pre_exec: {service: garage, argv: [/garage, meta, snapshot]}
+          # the command gives up after 300 s (Garage's limit for an internal request) while the server goes on:
+          # the job waits for the copy itself. Never run the command again to retry it.
+          pre_exec: {service: garage, argv: [/garage, meta, snapshot], finish: {file: db.sqlite, wait_s: 3600}}
       compose_app_spec:
         services:
           garage:

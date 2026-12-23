@@ -199,8 +199,11 @@ argument_specs:
           `meta snapshot`), or stop_service: true to stop the compose project before the tar and
           start it again after (for a product whose repositories are a live database no snapshot
           command captures). Either needs the compose spec. newest: true on a tree says path holds one
-          folder per snapshot (named so they sort by age) and only the last one is archived. A glob that
-          matches nothing is a failed run.
+          folder per snapshot (named so they sort by age) and only the last one is archived. A newest
+          tree's pre_exec may add finish: {file, wait_s} (wait_s 1 to 5400) for a command that can give
+          up while the server still writes the copy: the folder the command made is waited for until
+          file is there with no file-journal beside it, checked as SQLite and archived, whatever the
+          command's exit code. A glob that matches nothing is a failed run.
         default: []
       compose_app_export_calendar:
         type: str

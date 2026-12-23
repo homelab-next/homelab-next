@@ -358,6 +358,10 @@ _CRAFTED = (
     "pw=",  # each match's value runs to the end of the line: rescanned once, not per match
     "--pw=",
     "a=pw=",
+    '--pass "',
+    "--token='a ",
+    "?key=",
+    "a://:",
 )
 
 
@@ -515,3 +519,30 @@ def test_a_real_label_is_still_claimed():
     assert screen_text("x [REDACTED:ip:12] y [REDACTED:national-id:3]") == (
         "x [REDACTED:ip:12] y [REDACTED:national-id:3]"
     )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "redis://:FakeValue0123@cache.test:6379",
+        "GET https://api.test/v1?key=FakeValue0123&page=2",
+        "GET https://api.test/v1?page=2&sig=FakeValue0123",
+        "GET https://api.test/v1?signature=FakeValue0123",
+        'run --password "two FakeValue0123 words" now',
+        "run --token='FakeValue0123' now",
+    ],
+)
+def test_an_empty_url_user_a_query_key_and_a_quoted_flag_value_are_redacted(text):
+    out = screen_text(text)
+    assert "FakeValue0123" not in out and "[REDACTED:secret:1]" in out, out
+
+
+def test_a_query_parameter_that_only_ends_in_key_stays():
+    text = "https://api.test/v1?sortkey=name&monkey=banana"
+    assert screen_text(text) == text
+
+
+@pytest.mark.parametrize("value", ["${API_KEY}", "{key}", "<your-key>", "none"])
+def test_a_query_key_placeholder_stays(value):
+    text = f"https://api.test/v1?key={value}"
+    assert screen_text(text) == text

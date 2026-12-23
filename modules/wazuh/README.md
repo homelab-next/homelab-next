@@ -138,6 +138,13 @@ With `wazuh_alert_forward_url` set, the manager's integration `custom-hnx-alert`
 or above `wazuh_alert_forward_level` (default 12) to that URL as **one CloudEvents event, type
 `homelabnext.alert.created` 1.2** (ADR-0009; `schemas/events/alert.created.schema.json`):
 
+**Recorded without a page.** `wazuh_alert_forward_rule_ids` (default empty) posts the named rules too,
+although they are below that level: exact rule numbers, no range, no wildcard. Give such a rule a level
+of 8 to 11. The intake then records it as `medium` and, at its default `alert_intake_page_min: high`,
+sends no message. A rule somebody wants to hear about goes to level 12, not onto this list; whoever adds
+a rule here says who reads the record. A listed rule at or above the forward level is sent twice and
+recorded once.
+
 ```
 POST <wazuh_alert_forward_url>
 Content-Type: application/cloudevents+json
