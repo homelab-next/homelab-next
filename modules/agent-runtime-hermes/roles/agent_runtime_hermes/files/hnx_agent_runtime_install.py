@@ -7,7 +7,7 @@
 #   owner: platform
 #   trigger: [role:agent_runtime_hermes]
 #   inputs: the pins (a JSON file the role renders from the module's pin and manifest), the bundle (install only), the patch library (homelabnext/modules/patches.py, copied beside this file), the release directory
-#   outputs: the release directory and its `installed` record (install); one JSON line saying what is there (both)
+#   outputs: the release directory, its compiled files and its `installed` record (install); one JSON line saying what is there (both)
 #   exit:
 #     "0": the release is installed and holds to the pins
 #     "1": a part did not match its pin, the bundle holds something it may not, or the release is not what its record says
@@ -30,12 +30,21 @@ the module on the control node:
 * ``module/``: the runner body, its plugin, the requirements file and the patch files, each by
   sha256.
 
+The release's Python files (the tree, the environment's and the interpreter's libraries) are
+compiled once, at install, into ``pycache/``, which mirrors their absolute paths
+(``PYTHONPYCACHEPREFIX``, which the runner body sets): the tree stays byte for byte the pinned one, and a session, which can
+write nothing there, no longer compiles it again. The compiled files are checked-hash ones: the
+interpreter reads each source and compiles it afresh if it changed, so none runs in the place of
+an edited source. That check does not tell whether the compiled code is the source's, so the
+record holds the digest of all of ``pycache/`` and ``audit`` reads it back (a digest recorded
+here at install, not a pin from the control node, as the tree's is).
+
 A release is built at its final path, because a virtual environment names its interpreter by
 absolute path, and its ``installed`` record is written last: a release directory without the
 record is an interrupted build, which nothing runs from and the next install clears and builds
 again. A release with its record is never written to again; ``audit`` reads it back against the
-pins (the tree's digest, the installed files, the interpreter, the installed distributions, and
-that nothing in it is another owner's or writable by a group or by others).
+pins (the tree's digest, the compiled files' digest, the installed files, the interpreter, the
+installed distributions, and that nothing in it is another owner's or writable by a group or by others).
 """
 
 from __future__ import annotations
@@ -54,6 +63,28 @@ from pathlib import Path
 from typing import Any
 
 RECORD = "installed"
+#: the release's directory of compiled files; the runner body looks for it beside the tree
+COMPILED = "pycache"
+#: every ``.py`` file under the directories named as arguments, compiled where
+#: ``sys.pycache_prefix`` says. A file that is not this Python's (a template, a Python 2 sample)
+#: is counted and named; anything else (a full disk) ends the run.
+COMPILE = """
+import json, os, py_compile, sys
+
+done, failed = 0, []
+mode = py_compile.PycInvalidationMode.CHECKED_HASH
+for top in sys.argv[1:]:
+    for here, dirs, names in os.walk(top):
+        for name in names:
+            path = os.path.join(here, name)
+            if name.endswith(".py") and os.path.isfile(path):
+                try:
+                    py_compile.compile(path, doraise=True, invalidation_mode=mode)
+                    done += 1
+                except py_compile.PyCompileError:
+                    failed.append(path)
+print(json.dumps({"compiled": done, "failed": sorted(failed)}))
+"""
 #: what a bundle may hold, and nothing else: regular files with these names
 MEMBERS = re.compile(
     r"^(?:manifest\.json|python\.tar\.gz|source\.tar\.gz"
@@ -183,6 +214,13 @@ def distributions(python: Path, cwd: Path) -> list[str]:
     return json.loads(run([str(python), "-I", "-c", code], "listing what is installed", cwd=cwd))
 
 
+def compile_python(python: Path, cache: Path, sources: list[Path], cwd: Path) -> dict[str, Any]:
+    """Compile ``sources`` with ``python`` into ``cache``: how many files, and which did not."""
+    argv = [str(python), "-I", "-B", "-X", f"pycache_prefix={cache}", "-c", COMPILE]
+    out = run([*argv, *map(str, sources)], "compiling the release's Python files", cwd=cwd)
+    return json.loads(out.splitlines()[-1])
+
+
 def seal(root: Path) -> None:
     """Nothing under a release is writable by a group or by others; as root, all of it is
     root's (an archive's or a wheel's owner and mode bits never decide that)."""
@@ -299,8 +337,9 @@ def install(pins: dict[str, Any], bundle: Path, lib: Path, release: Path) -> dic
         "installing the wheels by hash",
         cwd=stage,
     )
-    # the interpreter's own library, compiled once here: a run cannot write beside it, and would
-    # otherwise compile it again at every start (a file that does not compile is a test fixture)
+    # the interpreter's own library, compiled in place too: what runs without the release's
+    # compiled directory (the audit, an interpreter started with -I) finds it there (a file that
+    # does not compile is a test fixture)
     subprocess.run(
         [py, "-I", "-m", "compileall", "-q", "-j", "1", str(python / "lib")],
         env=ENV,
@@ -317,9 +356,26 @@ def install(pins: dict[str, Any], bundle: Path, lib: Path, release: Path) -> dic
     if not (runtime / "runner_body.py").is_file():
         raise Refused("the module's runner body was not installed")
     dists = distributions(venv / "bin" / "python", stage)
+    # by their resolved paths: those are the ones the runtime imports from (the runner body)
+    real = release.resolve()
+    built = compile_python(
+        real / "venv" / "bin" / "python",
+        real / COMPILED,
+        [real / "tree", real / "venv" / "lib", real / "python" / "lib"],
+        stage,
+    )
     shutil.rmtree(stage)
     seal(release)
+    try:
+        compiled_sha256 = pt.tree_sha256(release / COMPILED)
+    except pt.PatchError as exc:
+        raise Refused(str(exc)) from None
     record = {
+        "compiled": {
+            "sha256": compiled_sha256,
+            "files": built["compiled"],
+            "failed": [os.path.relpath(f, real) for f in built["failed"]],
+        },
         "pins": pins,
         "python_version": got,
         "tree_sha256": digest,
@@ -348,6 +404,13 @@ def audit(pins: dict[str, Any], lib: Path, release: Path) -> dict[str, Any]:
     for rel, want in sorted(pins["files"].items()):
         if rel.startswith("runtime/"):
             hold(release / rel, want, f"the installed {rel}")
+    compiled = record.get("compiled") or {}
+    try:
+        cached = pt.tree_sha256(release / COMPILED)
+    except pt.PatchError as exc:
+        raise Refused(str(exc)) from None
+    if cached != compiled.get("sha256"):
+        raise Refused(f"{release}/{COMPILED} is not the compiled files its record was made for")
     version = interpreter_version(release / "python" / "bin" / "python3", release)
     if version != pins["interpreter"]["version"]:
         raise Refused(
@@ -376,6 +439,8 @@ def audit(pins: dict[str, Any], lib: Path, release: Path) -> dict[str, Any]:
         "tree": str(release / "tree"),
         "tree_sha256": digest,
         "distributions": len(dists),
+        "compiled": compiled["files"],
+        "not_compiled": compiled["failed"],
         "body": body_argv(pins, release),
     }
 

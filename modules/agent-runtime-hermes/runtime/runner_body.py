@@ -453,6 +453,23 @@ def diagnostics(
     return "\n".join(lines)
 
 
+def compiled(python: str, tree: str) -> tuple[dict[str, str], str, str]:
+    """What to add to the runtime's environment, and the interpreter and the tree to start it
+    with. An install compiles a release's Python files into ``pycache/`` beside its tree, by
+    their resolved paths, so the runtime must be started by those (never through a ``current``
+    link). Without that directory nothing changes."""
+    cache = os.path.join(os.path.dirname(os.path.realpath(tree)), "pycache")
+    if not os.path.isdir(cache):
+        return {}, python, tree
+    # the environment's directory is resolved, never bin/python itself: that link is what makes
+    # the interpreter find the environment
+    venv = os.path.realpath(os.path.dirname(os.path.dirname(python)))
+    python = os.path.join(venv, "bin", os.path.basename(python))
+    # the environment variable, not -X: the runtime starts further interpreters of its own, which
+    # import the tree too
+    return {"PYTHONPYCACHEPREFIX": cache}, python, os.path.realpath(tree)
+
+
 def main(argv: list[str]) -> int:
     def opt(name: str) -> str | None:
         return argv[argv.index(name) + 1] if name in argv else None
@@ -464,6 +481,7 @@ def main(argv: list[str]) -> int:
     )
     if not python or not tree:
         return refuse("needs --python and --tree (the deploy's, never the spec's)")
+    cached, python, tree = compiled(python, tree)
     context = opt("--context-length") or str(CONTEXT_LENGTH)
     if not context.isdigit() or int(context) < 1:
         return refuse("--context-length is not a positive integer")
@@ -543,6 +561,7 @@ def main(argv: list[str]) -> int:
             "HNX_MODEL_ROLE": spec["target"]["model_role"],
             "HNX_TOOL_MAP": tool_map,
         }
+        env.update(cached)
         if token:
             env["HNX_RUN_TOKEN"] = token
         sender = start_activity(argv, plugin_dir, spec, run_dir)
