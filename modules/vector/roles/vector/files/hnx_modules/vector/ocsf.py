@@ -52,7 +52,7 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
 
-from .mask import redact_command_line, safe_mask
+from .mask import redact_command_line, safe_mask, sign_on_fields
 
 OCSF_VERSION = "1.3.0"
 PRODUCT = "hnx-vector"
@@ -709,6 +709,40 @@ def _scanner_findings(
     return out
 
 
+#: the sign-ins: a person's, a client's own.  Token exchanges, renewals and sign-outs make no row.
+_SIGN_ON_TYPES = {"LOGIN": 1, "CLIENT_LOGIN": 1, "LOGIN_ERROR": 2, "CLIENT_LOGIN_ERROR": 2}
+_SIGN_ON_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
+
+
+def _sign_on(
+    fields: Mapping[str, str], event: Mapping[str, Any], seed: str, now: datetime, log_source: Any
+) -> dict[str, Any] | None:
+    """The authentication row of a sign-in at the identity provider.  It names the account by its id,
+    or ``unknown`` when the provider knew none, never by name: that is a person's, or whatever was
+    typed (:mod:`.mask` takes it out of the line).  The client, realm, id and error are in ``message``."""
+    status = _SIGN_ON_TYPES.get(fields.get("type", ""))
+    if status is None:
+        return None
+
+    def name(key: str) -> str | None:
+        value = fields.get(key, "")
+        return value if _SIGN_ON_NAME.match(value) else None
+
+    account = name("userId")
+    said = [("client", name("clientId")), ("realm", name("realmName")), ("account", account)]
+    said.append(("error", name("error")))
+    row = _row(
+        "authentication", event, seed, now, 1, status, status,
+        " ".join([fields["type"], *(f"{k}={v}" for k, v in said if v)]), log_source, "idp",
+    )  # fmt: skip
+    row.update(
+        user_name=account or "unknown",
+        src_endpoint=_endpoint(fields.get("ipAddress")),
+        auth_protocol="sso",
+    )
+    return _drop_none(row)
+
+
 def siem(
     event: Mapping[str, Any], seed: str, now: datetime, ids: Mapping[str, str]
 ) -> list[tuple[str, dict[str, Any]]]:
@@ -755,7 +789,12 @@ def siem(
         out.append(("detection_finding", _drop_none(row)))
 
     gset = set(groups)
-    if gset & {
+    sign_on = sign_on_fields(event.get("full_log"))
+    if sign_on is not None:
+        made = _sign_on(sign_on, event, seed, now, log_source)
+        if made:
+            out.append(("authentication", made))
+    elif gset & {
         "authentication_success",
         "authentication_failed",
         "authentication_failures",

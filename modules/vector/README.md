@@ -140,7 +140,7 @@ finding. A line that is not JSON keeps its raw row on either route.
 | Table | class_uid | Fed by |
 |---|---|---|
 | `detection_finding` | 2004 | manager alerts; sensor alerts |
-| `authentication` | 3002 | manager archives (sshd, pam and the authentication groups); a NAS connection-log login (`Users: .., Source IP: .., Action: Login OK/Fail`) forwarded by syslog |
+| `authentication` | 3002 | manager archives (sshd, pam and the authentication groups); a NAS connection-log login (`Users: .., Source IP: .., Action: Login OK/Fail`) forwarded by syslog; a sign-in at the identity provider (below) |
 | `vulnerability_finding` | 2002 | the manager's vulnerability detector |
 | `compliance_finding` | 2003 | the manager's configuration assessment |
 | `file_activity` | 1001 | file integrity events; Sysmon events 11 and 15 (created) and 23 (deleted): the file, its SHA256 when the event has one, the acting program and user (no size) |
@@ -149,6 +149,19 @@ finding. A line that is not JSON keeps its raw row on either route.
 | `dns_activity` | 4003 | Zeek `dns.log` records: through the SIEM (the sensor's agent ships the log; the record is the event's `full_log`, whichever decoder the manager chose) or the sensor stream. One record is one row: its time is Zeek's `ts` and its uid a digest of the record alone, so the archive and alert copies of a record are the same row. Query, type, `rcode_id` (NXDOMAIN is 3), answers (64 at most, each cut to 253 characters), client (`src_endpoint`), resolver (`dst_endpoint`), Zeek's `uid` (`connection_uid`); `activity_id` 6 with a response, 1 without |
 | `http_activity` | 4002 | Zeek `http.log` records, through the SIEM or the sensor stream; sensor HTTP records; the edge's access log (Caddy JSON via the host's SIEM agent: client, site, method, URI, status, bytes) |
 | `raw_archive` | none | every event, labelled, whole (`route`, `location`, `decoder_name`, `agent_*`, `rule_id`, `full_log`, `raw`) |
+
+**Sign-ins at the identity provider** (modules/keycloak, "Sign-in events"; the line comes through the
+SIEM from the guest's journal): one row per sign-in, a person's (`LOGIN`) or a client's own
+(`CLIENT_LOGIN`), and per failed one. `auth_protocol` is `sso`, `src_endpoint.ip` the address the
+provider saw; the type, client, realm, account id and error are in `message`
+(`LOGIN client=app realm=lab account=<id>`). `user_name` is the account's **id**, after a success too, or
+`unknown` when the provider knew no such account. Token exchanges, renewals, sign-outs and
+administrators' changes make no row and stay in `raw_archive`.
+
+What was typed as a name reaches no row, `raw_archive` included: it is sometimes a password. The value
+of `username`, `email` and every detail whose name ends in `_email` or `_name` reads `[REDACTED]`,
+also where an alert repeats earlier lines (`previous_output`, `previous_log`). `realmName` and `clientId` stay. The manager's own archive has the line as it came;
+who an id is, the provider's administration says.
 
 The first five (authentication, detection_finding, dns_activity, network_activity,
 vulnerability_finding) are written in exactly the columns of the pinned lake schemas
@@ -190,7 +203,7 @@ Every row is made from the event after masking; a recognised secret reads `[REDA
   Row ids are made from the event as it came, so a replay adds no second row.
 - **Failure:** if masking fails, the event is kept without its command text, the sidecar counts
   `mask_failed` for the route and logs the error's type. A broken (unparsed) line that holds a
-  command is kept without it.
+  command or an identity provider's event is kept without it.
 - **Not masked:** a secret typed as a bare word; `-p SECRET` as two arguments except where listed;
   an attached `-p` of a client not listed, or of a listed one run through `ssh`, `xargs` or another
   wrapper not listed; terminal keystroke records; and text in other logs (shell history, cron,

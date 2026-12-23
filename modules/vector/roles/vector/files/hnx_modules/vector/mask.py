@@ -2,7 +2,7 @@
 # hnx-script:
 #   id: vector-mask
 #   kind: tool
-#   purpose: Mask secrets in the command lines an event carries, before any row is made from it.
+#   purpose: Mask secrets in an event's command lines and names typed at a sign-in, before any row.
 #   owner: platform
 #   trigger: [role:vector]
 #   inputs: one event, or one command line
@@ -21,6 +21,10 @@ Only what can be recognised is masked: the value of an option, variable, JSON fi
 name says it is a secret, a URL's password, the secret arguments of named programs (``_program``),
 JSON web tokens and AWS key ids.  An attached ``-pVALUE`` is a password only for a known client.
 A secret typed as a bare word is not recognised.
+
+The names in an identity provider's event line are masked too, whatever they are: a person who types
+the password into the name field puts it there (``_typed_names``).  ``sign_on_fields(line)`` reads
+such a line for the ``authentication`` row: the provider's format is known in this one file.
 
 Every search here takes time in proportion to the text: find an anchor, then look at a bounded
 piece, or consume what was looked at.  A log line is the sender's to write.
@@ -706,7 +710,49 @@ _WIN_KEY = (
 _JSON_FIELD = re.compile(r'("(' + _WIN_KEY + r')"\s*:\s*")((?:\\.|[^"\\])*)')
 _MARKERS = re.compile(
     r"\"execve\"|(?i:command ?line|scriptblocktext)|\"diff\"|\baudit\(\d|COMMAND=|proctitle="
+    r"|\[org\.keycloak\.events\]"
 )
+#: the logger's name in a line of the identity provider's event log (modules/keycloak)
+_SIGN_ON_MARK = "[org.keycloak.events]"
+#: one ``name="value"`` behind it, up to the closing quote or the end of a line that was cut; the
+#: provider puts a backslash before a quote or backslash of a value and never writes a line break
+_SIGN_ON_FIELD = re.compile(r'([A-Za-z0-9_.-]{1,64})="((?:[^"\\]|\\.)*)')
+
+
+#: the whole line as the journal's reader hands it on.  Matched from its first character: the same
+#: words inside another program's line (a URL, a user agent) are no sign-in.
+_SIGN_ON_LINE = re.compile(
+    r"[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \S+ keycloak-keycloak(?:\[\d+\])?: "
+    r"\S+ \S+ +[A-Z]+ +\[org\.keycloak\.events\] \([^)]*\) (?=type=)"
+)
+_SIGN_ON_PART = re.compile(r'([^\s"=,]+)="((?:[^"\\]|\\.)*)"(?:, |\Z)')
+
+
+def sign_on_fields(line: Any) -> dict[str, str] | None:
+    """The fields of an identity provider's event line, or None for any other line.  The first of a
+    name counts: the provider writes the type, the ids and the address before anything a caller typed."""
+    head = _SIGN_ON_LINE.match(line) if isinstance(line, str) else None
+    if not head:
+        return None
+    out: dict[str, str] = {}
+    at = head.end()
+    while part := _SIGN_ON_PART.match(line, at):
+        value = "" if part[2] == "null" else re.sub(r"\\(.)", r"\1", part[2])  # null: none
+        out.setdefault(part[1], value)
+        at = part.end()
+    return out
+
+
+def _typed_name(field: re.Match[str]) -> str:
+    name = field[1]
+    typed = name in ("username", "email") or name.endswith(("_email", "_name"))
+    return f'{name}="{REDACTED}' if typed else field[0]
+
+
+def _typed_names(line: str) -> str:
+    """A line of the event log without the names of people in it.  ``realmName`` and ``clientId`` stay."""
+    head, mark, fields = line.partition(_SIGN_ON_MARK)
+    return head + mark + _SIGN_ON_FIELD.sub(_typed_name, fields)
 
 
 def _message(text: str, labelled_only: bool = False) -> str:
@@ -747,8 +793,11 @@ def _json_field(m: re.Match[str]) -> str:
 
 
 def mask_text(text: str, seen: dict[str, str] | None = None) -> str:
-    """A log text with the command lines it holds masked; any other text is returned as it is."""
+    """A log text with the command lines and typed names it holds masked; any other text is returned
+    as it is."""
     seen = {} if seen is None else seen
+    if _SIGN_ON_MARK in text:  # line by line: a previous_output repeats whole events
+        text = "\n".join(_typed_names(line) for line in text.split("\n"))
     if text.startswith("{") and '"win"' in text:
         return _JSON_FIELD.sub(_json_field, text)
     if "audit(" in text:
@@ -841,15 +890,15 @@ def _walk(value: Any, path: tuple[str, ...], seen: dict[str, str]) -> Any:
 
 
 def mask_event(event: Mapping[str, Any]) -> dict[str, Any]:
-    """A copy of the event with its command lines masked (see the module doc)."""
+    """A copy of the event with its command lines and typed names masked (see the module doc)."""
     decoder = event.get("decoder")
     if (
         isinstance(decoder, Mapping)
         and decoder.get("name") == "unparsed"
         and _MARKERS.search(str(event.get("full_log") or ""))
     ):
-        # a broken line that carries a command cannot be taken apart, so it cannot be masked
-        raise ValueError("a line that does not parse holds a command")
+        # a broken line that carries one cannot be taken apart, so it cannot be masked
+        raise ValueError("a line that does not parse holds a command or a sign-in")
     seen: dict[str, str] = {}
     out = _walk(event, (), seen)
     syscheck = event.get("syscheck")
