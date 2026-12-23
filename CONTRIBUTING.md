@@ -357,7 +357,7 @@ constraints`' `--exclude-newer`), so a bad release has time to be pulled first.
   that moves an image (or a Dockerfile's base) to a new minor or major release re-reads that
   release's licence and updates `tools/licences.yml` if it changed; say so in the pull request.
 - **One version, several places**: `tools/tests/test_pin_consistency.py` fails when copies
-  disagree (ruff in pre-commit and both constraints files, the lab NATS image and CI's
+  disagree (ruff in any file that pins it, the lab NATS image and CI's
   nats-server, an image pinned twice, CI's caddy and the example registries, an action at two
   SHAs, a version a document names). A dependabot pull request that moves one copy fails it;
   finish it in the same pull request.

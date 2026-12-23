@@ -801,7 +801,7 @@
         "1": "it could not be made or does not pass"
       },
       "id": "ci-venv",
-      "inputs": "the checkout; uv; the network for a first install",
+      "inputs": "the checkout; constraints/ci-tools.in (the ruff version); python3; uv; the network for a first install",
       "kind": "tool",
       "language": "shell",
       "outputs": "<checkout>/.venv-ci and its python path on stdout",
