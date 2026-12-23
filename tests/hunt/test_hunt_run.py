@@ -37,7 +37,13 @@ class Engine:
             for n in ("http_activity", "file_activity", "process_activity")
         ]
         self.fake = FakeLake(
-            [s["detection_finding"], s["dns_activity"], s["network_activity"], *extra]
+            [
+                s["detection_finding"],
+                s["dns_activity"],
+                s["network_activity"],
+                s["vulnerability_finding"],
+                *extra,
+            ]
         )
         self.statements: list[tuple[str, dict]] = []
         self.fail_on = None
@@ -96,6 +102,7 @@ FILLED = {
     },
     "file_activity": {"file_name": "ok.txt", "file_path": "/ok.txt", "file_hash_sha256": "0" * 64},
     "process_activity": {"process_cmd_line": "ok.exe"},
+    "vulnerability_finding": {"cve_uid": "CVE-2000-0001"},
 }
 #: one row early on every day of the window, and one a minute ago
 AGES = [NOW - (NOW.replace(hour=0, minute=10) - timedelta(days=d)) for d in range(30)]
@@ -126,7 +133,7 @@ def test_no_hit_with_full_tables_and_covered_techniques_is_a_good_negative():
 
 
 @pytest.mark.parametrize("tag", ["T1059.001", "T1059", "T1078"])
-def test_a_finding_of_the_technique_or_its_parent_is_positive_and_grouped_per_host(tag):
+def test_a_finding_of_the_technique_or_its_parent_is_seen_and_grouped_per_host(tag):
     lake = full_lake()
     for _ in range(2):
         lake.put(
@@ -136,7 +143,7 @@ def test_a_finding_of_the_technique_or_its_parent_is_positive_and_grouped_per_ho
         "detection_finding", host_name="host-b", detection_id="r1", attack_techniques=["T1486"]
     )
     got = hunt(lake)
-    assert got["verdict"] == "positive-finding"
+    assert got["verdict"] == "inconclusive"
     [f] = got["technique_findings"]
     assert (f["host"], f["rule"], f["count"]) == ("host-a", "r1", 2)
 
@@ -207,7 +214,7 @@ def test_a_failing_statement_is_inconclusive_and_never_a_zero(fails):
 
 def test_a_hit_stands_even_when_another_statement_failed():
     lake = full_lake()
-    lake.put("detection_finding", attack_techniques=["T1078.004"])
+    lake.put("process_activity", process_cmd_line="x --seed_stage-two")
     lake.fail_on = "dns_activity"
     got = hunt(lake)
     assert got["verdict"] == "positive-finding" and any("cancelled" in r for r in got["reasons"])
@@ -225,9 +232,7 @@ def test_a_grouped_answer_past_the_row_limit_is_not_read_as_a_short_one():
     for i in range(3):
         lake.put("detection_finding", host_name=f"host-{i}", attack_techniques=["T1078.004"])
     got = hunt(lake, max_rows=2)
-    assert got["verdict"] == "positive-finding" and any(
-        "more than 2 rows" in r for r in got["reasons"]
-    )
+    assert got["verdict"] == "inconclusive" and any("more than 2 rows" in r for r in got["reasons"])
     assert len(got["technique_findings"]) == 2
 
 
@@ -484,7 +489,7 @@ def test_a_card_with_no_observable_read_says_so():
 def test_a_technique_without_a_dot_finds_its_sub_techniques():
     lake = full_lake()
     lake.put("detection_finding", attack_techniques=["T1059.003"])
-    assert hunt(lake, card(techniques=["T1059"]))["verdict"] == "positive-finding"
+    assert hunt(lake, card(techniques=["T1059"]))["technique_findings"]
     # a card for one sub-technique does not take its siblings
     assert hunt(lake)["verdict"] == "negative-good-visibility"
 
@@ -541,3 +546,74 @@ def test_the_largest_plan_fits_the_default_budget():
     ]
     c["plan"] = model.build_plan(c["techniques"], obs, 30)
     assert not any("budget" in r for r in hunt(full_lake(), c)["reasons"])
+
+
+def tagged(lake, age=timedelta(hours=1), n=1):
+    for _ in range(n):
+        lake.put("detection_finding", age=age, attack_techniques=["T1078.004"])
+
+
+def seen(got):
+    [line] = [r for r in got["reasons"] if r.startswith("technique seen")]
+    return line
+
+
+def test_a_technique_tag_alone_is_not_a_positive_and_keeps_the_weak_reasons():
+    lake = full_lake()
+    tagged(lake)
+    got = hunt(lake, card(state="blind"))
+    assert got["verdict"] == "inconclusive"
+    assert "nothing ties it to this lead" in seen(got)
+    assert "T1078.004: coverage blind" in got["reasons"]
+
+
+def test_a_technique_tag_with_an_indicator_is_a_positive():
+    lake = full_lake()
+    tagged(lake)
+    lake.put("dns_activity", query_hostname=HOST)
+    got = hunt(lake)
+    assert got["verdict"] == "positive-finding" and seen(got)
+
+
+def test_a_cve_id_alone_is_exposure_and_not_a_positive():
+    lake = full_lake()
+    fill(lake, "vulnerability_finding", cve_uid="CVE-2026-0001")
+    got = hunt(lake, card([{"kind": "cve", "value": "CVE-2026-0001"}]))
+    assert got["verdict"] == "inconclusive"
+    assert any("CVE" in r and "exposure" in r for r in got["reasons"])
+
+
+def test_the_count_is_given_for_the_window_and_the_same_length_of_time_before():
+    lake = full_lake()
+    since = datetime(2026, 7, 2, tzinfo=UTC)
+    before = since - (NOW - since)  # as long as the window has run
+    # a tagged row on each date of the time before, one just before the window, four more, two now
+    for d in range((since - before).days + 1):
+        at = before + timedelta(days=d, minutes=30)
+        if at < since:
+            tagged(lake, age=NOW - at)
+    tagged(lake, age=NOW - (since - timedelta(minutes=30)))
+    tagged(lake, age=timedelta(days=40), n=4)
+    tagged(lake, n=2)
+    lake.put("detection_finding", age=timedelta(days=40), attack_techniques=["T1486"])
+    got = hunt(lake)
+    counts = got["technique_counts"]
+    assert counts["before_since"] == "2026-06-02T12:00:00Z"
+    assert len([sql for sql, _ in lake.statements if "n_before" in sql]) == 1
+    assert (counts["window"], counts["before"]) == (2, 35)
+    assert "2 finding(s) in the window, 35 in the same length of time before" in seen(got)
+
+
+def test_a_time_before_that_the_data_does_not_reach_is_said_not_counted():
+    lake = full_lake()
+    tagged(lake)
+    got = hunt(lake)
+    assert got["technique_counts"]["before"] is None
+    assert "before: not measurable" in seen(got)
+
+
+def test_no_technique_seen_means_no_count_statement():
+    lake = full_lake()
+    got = hunt(lake)
+    assert got["verdict"] == "negative-good-visibility" and got["technique_counts"] is None
+    assert not any("n_before" in sql for sql, _ in lake.statements)

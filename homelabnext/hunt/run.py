@@ -170,15 +170,61 @@ def run_card(
                 }
             )  # fmt: skip
 
+    counts = None
+    if findings:
+        earlier = since - (now - since)  # as long as the window has run so far
+        got = read(
+            "technique counts",
+            lambda: plan.technique_counts_sql(
+                p["technique_ids"],
+                with_subs=[t for t in card["techniques"] if "." not in t],
+                before=earlier,
+                **where,
+            ),
+        )
+        row = got[0] if got else {}
+        reached = bool(row) and not _short(
+            row.get("oldest"),
+            row.get("newest"),
+            int(row.get("days") or 0),
+            since=earlier,
+            now=since,
+            past=(since.date() - earlier.date()).days,
+        )
+        counts = {
+            "window": int(row["n_window"]) if row else None,
+            "before": int(row["n_before"]) if reached else None,
+            "before_since": _iso(earlier),
+        }
+
     weak = short
     if not p["observable_reads"]:
         weak.append("only technique tags searched: the card has no observable to read")
     weak += [f"not hunted: {line}" for line in card["not_hunted"]]
     weak += [f"{t}: coverage {s}" for t, s in card["coverage"].items() if s != "covered"]
 
-    if findings or hits:
+    # a technique tag says the technique was seen, a CVE id that the software is here: neither
+    # ties anything that happened to this lead
+    indicators = [h for h in hits if h["kind"] != "cve"]
+    seen: list[str] = []
+    if counts:
+        inside = "not measurable" if counts["window"] is None else f"{counts['window']} finding(s)"
+        before = (
+            "before: not measurable (the data does not reach back)"
+            if counts["before"] is None
+            else f"{counts['before']} in the same length of time before"
+        )
+        seen.append(f"technique seen: {inside} in the window, {before}")
+    if any(h["kind"] == "cve" for h in hits):
+        seen.append("a CVE id of the lead was found: exposure, not a sign of activity")
+
+    if indicators:
         verdict, reasons = "positive-finding", ["a hit means look at this, never compromised"]
-        reasons += failed + weak
+        reasons += seen + failed + weak
+    elif findings or hits:
+        verdict = "inconclusive"
+        seen[0] += "; nothing ties it to this lead"
+        reasons = seen + failed + weak
     elif failed:
         verdict, reasons = "inconclusive", failed + weak
     elif weak:
@@ -193,6 +239,7 @@ def run_card(
         "window": {"since": _iso(since), "until": _iso(until)},
         "statements": spent,
         "technique_findings": findings,
+        "technique_counts": counts,
         "observable_hits": hits,
         "tables": tables,
         "tlp": "red",

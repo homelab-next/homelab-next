@@ -107,6 +107,53 @@ def window_sql(
     )
 
 
+def _tagged(
+    dialect: str, technique_ids: Sequence[str], with_subs: Sequence[str]
+) -> tuple[str, dict[str, str]]:
+    """True of a finding tagged with one of the ids or with a sub-technique of one of
+    ``with_subs``, and the values it binds."""
+    tags = field_expr(dialect, ["attack_techniques"])
+    terms = [_member(dialect, tags, f"t{i}") for i in range(len(technique_ids))]
+    for i in range(len(with_subs)):
+        if dialect == JSON_TEXT:
+            terms.append(f"EXISTS (SELECT 1 FROM json_each({tags}) WHERE value LIKE :s{i})")
+        else:
+            terms.append(f"any_match({tags}, x -> x LIKE :s{i})")
+    bound = {f"t{i}": v for i, v in enumerate(technique_ids)}
+    bound.update({f"s{i}": f"{v}.%" for i, v in enumerate(with_subs)})
+    return " OR ".join(terms), bound
+
+
+def technique_counts_sql(
+    technique_ids: Sequence[str],
+    *,
+    dialect: str,
+    catalog: str,
+    namespace: str,
+    before: datetime,
+    since: datetime,
+    until: datetime,
+    with_subs: Sequence[str] = (),
+) -> Statement:
+    """How many tagged findings the window holds (``n_window``) and the time from ``before`` to the
+    window (``n_before``), for all the techniques together; and whether any findings carry tags
+    through that earlier time (``oldest``, ``newest``, ``days``)."""
+    t = field_expr(dialect, ["time"])
+    any_of, bound = _tagged(dialect, technique_ids, with_subs)
+    has = _has_value(dialect, "attack_techniques")
+    earlier = f"{t} < :since AND {has}"
+    return _statement(
+        f"SELECT count(CASE WHEN {t} >= :since AND ({any_of}) THEN 1 END) AS n_window, "
+        f"count(CASE WHEN {t} < :since AND ({any_of}) THEN 1 END) AS n_before, "
+        f"min(CASE WHEN {earlier} THEN {t} END) AS oldest, "
+        f"max(CASE WHEN {earlier} THEN {t} END) AS newest, "
+        f"count(DISTINCT CASE WHEN {earlier} THEN {day_expr(dialect, t)} END) AS days "
+        f"FROM {_from(catalog, namespace, FINDINGS_TABLE)} "
+        f"WHERE {t} >= :before AND {t} < :until",
+        {"before": before, "since": since, "until": until, **bound},
+    )
+
+
 def technique_sql(
     technique_ids: Sequence[str],
     *,
@@ -122,26 +169,14 @@ def technique_sql(
     and rule; one row more than the limit, so that a cut answer is seen."""
     t = field_expr(dialect, ["time"])
     host, rule = field_expr(dialect, ["host_name"]), field_expr(dialect, ["detection_id"])
-    tags = field_expr(dialect, ["attack_techniques"])
-    terms = [_member(dialect, tags, f"t{i}") for i in range(len(technique_ids))]
-    for i in range(len(with_subs)):
-        if dialect == JSON_TEXT:
-            terms.append(f"EXISTS (SELECT 1 FROM json_each({tags}) WHERE value LIKE :s{i})")
-        else:
-            terms.append(f"any_match({tags}, x -> x LIKE :s{i})")
-    any_of = " OR ".join(terms)
+    any_of, bound = _tagged(dialect, technique_ids, with_subs)
     return _statement(
         f"SELECT coalesce({host}, '') AS host, coalesce({rule}, '') AS rule, count(*) AS n, "
         f"min({t}) AS first_seen, max({t}) AS last_seen "
         f"FROM {_from(catalog, namespace, FINDINGS_TABLE)} "
         f"WHERE {t} >= :since AND {t} < :until AND ({any_of}) "
         f"GROUP BY coalesce({host}, ''), coalesce({rule}, '') LIMIT {int(max_rows) + 1}",
-        {
-            "since": since,
-            "until": until,
-            **{f"t{i}": v for i, v in enumerate(technique_ids)},
-            **{f"s{i}": f"{v}.%" for i, v in enumerate(with_subs)},
-        },
+        {"since": since, "until": until, **bound},
     )
 
 

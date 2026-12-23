@@ -61,10 +61,14 @@ What a clean negative still cannot tell, so do not read it as more:
 
 | Verdict | When |
 |---|---|
-| `positive-finding` | any hit. It means "look at this", never "compromised". |
-| `inconclusive` | no hit, and a statement failed, or did not fit the statement budget |
+| `positive-finding` | a hit on a concrete indicator of the lead (domain, address, hash, command line, file name, URL path). It means "look at this", never "compromised". |
+| `inconclusive` | no indicator hit, and: the technique was seen in a finding (nothing ties it to this lead), or a CVE id was found (exposure, not activity), or a statement failed, or did not fit the statement budget |
 | `negative-weak-visibility` | no hit, but a table or searched column did not cover the window, the card has no observable read, a technique is not `covered`, or something is `not_hunted`. The reasons name which. |
 | `negative-good-visibility` | no hit, whole tables, every technique `covered` |
+
+When a technique is seen, one more statement counts the tagged findings in the window and in the same
+length of time before it (`not measurable` where the data does not reach back); no verdict comes from
+the numbers. Weak reasons stay listed beside it.
 
 `rejected-hypothesis` is a person's verdict; a run never gives it. A grouped answer with more rows
 than `max_rows` counts as a failed statement, never as a short list.
