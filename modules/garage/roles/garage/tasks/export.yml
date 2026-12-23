@@ -37,8 +37,8 @@
         - name: Snapshot the metadata database and wait for the copy (the product's own consistent copy)
           ansible.builtin.script:
             cmd: >-
-              {{ role_path }}/../../../../ansible/roles/compose_app/files/hnx-export-run.py
-              --manifest {{ garage_snapshot_manifest.path }} --snapshot-only
+              {{ (role_path ~ '/../../../../ansible/roles/compose_app/files/hnx-export-run.py') | quote }}
+              --manifest {{ garage_snapshot_manifest.path | quote }} --snapshot-only
             executable: /usr/bin/python3
           changed_when: true
       always:
