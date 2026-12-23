@@ -18,6 +18,7 @@ import re
 import subprocess
 from pathlib import Path
 
+import jinja2
 import pytest
 import yaml
 from rolerun import fake, first_run, run_cases, run_role
@@ -1083,8 +1084,11 @@ def _enrolling_agent(tmp_path: Path, keys: str | None = "", old_file: str | None
     return etc, v
 
 
-def _enrol(tmp_path, v, check=False):
-    r = run_role(tmp_path, SIEM_ROLE, "enrollment_password", v, env=ENROLMENT_ENV, check=check)
+def _enrol(tmp_path, v, check=False, verbose=False):
+    r = run_role(
+        tmp_path, SIEM_ROLE, "enrollment_password", v,
+        env=ENROLMENT_ENV, check=check, verbose=verbose,
+    )  # fmt: skip
     assert r.returncode == 0, r.stdout + r.stderr
     assert "new-enrolment-pass" not in r.stdout + r.stderr  # never printed
     return r.stdout
@@ -1122,6 +1126,48 @@ def test_enrolment_check_mode_writes_nothing_and_needs_no_agent(tmp_path):
     assert (etc / "authd.pass").read_text() == "old\n"
     v["siem_agent_etc_dir"] = str(tmp_path / "not-installed")
     assert "changed=0" in _enrol(tmp_path, v, check=True)
+
+
+def _restart_noted(out: str) -> bool:
+    found = re.findall(r'"siem_agent_enrolment_restart": (true|false)', out)
+    assert len(found) == 1, out
+    return found[0] == "true"
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize("keys", ["", None])
+@pytest.mark.parametrize("old_file", ["old\n", None])
+def test_a_new_password_restarts_an_agent_without_a_key_once(tmp_path, keys, old_file):
+    _, v = _enrolling_agent(tmp_path, keys=keys, old_file=old_file)
+    assert _restart_noted(_enrol(tmp_path, v, verbose=True))
+    second = _enrol(tmp_path, v, verbose=True)
+    assert "changed=0" in second and not _restart_noted(second)
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_a_new_password_does_not_restart_an_enrolled_agent(tmp_path):
+    _, v = _enrolling_agent(tmp_path, keys="001 host any key\n", old_file="old\n")
+    out = _enrol(tmp_path, v, verbose=True)
+    assert "changed=1" in out and not _restart_noted(out)
+
+
+@pytest.mark.static
+@pytest.mark.parametrize(
+    "facts, state",
+    [
+        ({}, "started"),
+        ({"siem_agent_enrolment_restart": False, "siem_agent_watch_changed": False}, "started"),
+        ({"siem_agent_enrolment_restart": True}, "restarted"),
+        ({"siem_agent_watch_changed": True, "siem_agent_enrolment_restart": False}, "restarted"),
+    ],
+)
+def test_the_start_task_restarts_for_a_new_password_or_watch_change(facts, state):
+    tasks = yaml.safe_load((ANSIBLE / "roles" / SIEM_ROLE / "tasks" / "main.yml").read_text())
+    (start,) = [t for t in tasks if "state" in t.get("ansible.builtin.systemd_service", {})]
+    env = jinja2.Environment(autoescape=True)  # a state name: nothing to escape
+    env.filters["bool"] = bool
+    template = env.from_string(start["ansible.builtin.systemd_service"]["state"])
+    assert template.render(**facts) == state
 
 
 @pytest.mark.static
