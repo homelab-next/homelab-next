@@ -17,7 +17,17 @@
 			copy_headers X-Auth-Request-User X-Auth-Request-Groups X-Auth-Request-Email X-Auth-Request-Preferred-Username
 			@hnx_sign_in status 401
 			handle_response @hnx_sign_in {
-				redir * /oauth2/sign_in?rd={scheme}://{host}{http.request.uri_escaped}
+				@hnx_not_a_page {
+					header_regexp Sec-Fetch-Mode .
+					not header_regexp Sec-Fetch-Mode (?i)^navigate$
+				}
+				handle @hnx_not_a_page {
+					header Cache-Control no-store
+					respond "signed out: load the page again to sign in" 401
+				}
+				handle {
+					redir * /oauth2/sign_in?rd={scheme}://{host}{http.request.uri_escaped}
+				}
 			}
 		}
 		# the session cookie is the auth proxy's alone: no upstream sees it (after the check)

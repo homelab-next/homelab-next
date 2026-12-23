@@ -1,0 +1,4 @@
+---
+group: Changed
+---
+Generator `caddy`: when the session has ended, the generated `hnx_forward_auth` snippet answers a request that is not a page load (`Sec-Fetch-Mode` present and not `navigate`: a script's `fetch`, an image, a WebSocket) with `401`, one line of text and `Cache-Control: no-store` instead of the redirect to the sign-in page. A browser reports that redirect, to another host, to a script as a network error, so a page could not tell "signed out" from "no answer". A page load, and a request without the header (curl, an app, the health probes), is redirected as before; the `403`, the strips and `/oauth2/*` are unchanged. The edge's access log shows these requests as `401` where it showed `302`: a rule that counts them (scan or failed-sign-in detections) needs to know. An app behind the edge whose own script reads a `401` as the end of its own login may sign its user out. Proved on the pinned release by `tests/modules/test_edge_module.py`.

@@ -1213,8 +1213,9 @@ snippet proxies the auth proxy's `/oauth2/*` paths under the hub's own host, ask
 `/oauth2/auth` check about every other request with `allowed_groups` set to the groups of the
 hub's `roles` (its argument on the import; the auth proxy answers `403` to a signed-in user in
 none of them, so only viewers and approvers reach the hub at all) and sends a signed-out browser
-to `/oauth2/sign_in`. To let other signed-in people see the hub's non-private pages, give their
-group a role of its own on the hub's row (say `reader`); the hub ignores roles it does not read.
+to `/oauth2/sign_in` (a script's request, which could not follow that, gets a `401`). To let other
+signed-in people see the hub's non-private pages, give their group a role of its own on the hub's
+row (say `reader`); the hub ignores roles it does not read.
 
 **Provisioning the people.** The realm requires a password and a passkey (WebAuthn, with user
 verification) on every browser sign-in, refuses every direct grant, offers no one-time code, and

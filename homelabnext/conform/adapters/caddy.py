@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The ``edge`` contract on Caddy (pinned: 2.11.7), configured as the edge module configures it.
+"""The ``edge`` contract on Caddy (pinned: 2.11.9), configured as the edge module configures it.
 
 ``make(**config)`` returns a :class:`CaddyEdge`: a Caddy process of its own, on loopback, whose
 configuration is rebuilt from the contract's routes with **the production pieces**: the edge
@@ -31,7 +31,9 @@ not):
   contract's ``fn(headers)`` is called with the headers Caddy forwards to it (lower-cased); a
   user name is a 200 with the identity headers, ``None`` a 401.
 * The snippet turns the auth proxy's 401 into a redirect to the sign-in page
-  (``/oauth2/sign_in``): that redirect is the contract's ``401``.
+  (``/oauth2/sign_in``) for a page load and for a request that does not say what it is (no
+  ``Sec-Fetch-Mode``, as the contract's), and into a 401 of its own for a script's request: both
+  are the contract's ``401``.
 * An upstream handler that raises makes its loopback server drop the connection without an
   answer, which Caddy reports as 502 (a real dead upstream, not a canned status).
 
