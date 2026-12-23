@@ -69,6 +69,26 @@ dfir_iris_reader_group: hnx-readers
 dfir_iris_reader_group_description: Read-only access to alerts and cases (managed by the dfir-iris role)
 dfir_iris_reader_permissions: 4
 dfir_iris_reader_access_level: 2
+# What a reader's customers lack, and the one statement that sets it: a row per customer at the level above,
+# with its alerts. Both answer with ONE number, the rows that differ (0 = nothing to do).
+dfir_iris_reader_customers_check_sql: |
+  SELECT count(*) FROM "user" u CROSS JOIN client c
+  WHERE u."user" = '{{ dfir_iris_reader.name }}' AND (
+    NOT EXISTS (SELECT 1 FROM user_client uc WHERE uc.user_id = u.id AND uc.client_id = c.client_id)
+    OR EXISTS (SELECT 1 FROM user_client uc WHERE uc.user_id = u.id AND uc.client_id = c.client_id
+               AND (uc.access_level <> {{ dfir_iris_reader_access_level }} OR NOT uc.allow_alerts)));
+dfir_iris_reader_customers_sql: |
+  WITH reader AS (SELECT id FROM "user" WHERE "user" = '{{ dfir_iris_reader.name }}'),
+  corrected AS (
+    UPDATE user_client uc SET access_level = {{ dfir_iris_reader_access_level }}, allow_alerts = true FROM reader
+    WHERE uc.user_id = reader.id AND (uc.access_level <> {{ dfir_iris_reader_access_level }} OR NOT uc.allow_alerts)
+    RETURNING 1),
+  added AS (
+    INSERT INTO user_client (user_id, client_id, access_level, allow_alerts)
+    SELECT reader.id, c.client_id, {{ dfir_iris_reader_access_level }}, true FROM reader CROSS JOIN client c
+    WHERE NOT EXISTS (SELECT 1 FROM user_client uc WHERE uc.user_id = reader.id AND uc.client_id = c.client_id)
+    RETURNING 1)
+  SELECT (SELECT count(*) FROM corrected) + (SELECT count(*) FROM added);
 dfir_iris_bs: "\\"
 # the product's bundled enrichment module: how it is registered, and where the platform's CA is mounted
 dfir_iris_intel_module_name: iris_misp_module

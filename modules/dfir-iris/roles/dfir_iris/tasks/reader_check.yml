@@ -4,6 +4,10 @@
 # an empty object: the product checks the alerts-write permission BEFORE it reads the body, so an
 # account without it gets 403, and one that has it would get 400 (the empty alert is rejected) and
 # still create nothing. Only a 403 passes. The key reaches curl on its standard input.
+# And it sees what is there: an account without its customers gets an empty alert list with status 200. So
+# every customer must be assigned to it (a SELECT; it holds with no alert in the product too), and the
+# number of alerts it is told is compared with the administrator's. The administrator is asked first: an
+# alert that arrives between the two calls only makes the reader's number larger.
 - name: Ask the API for its version with the reader's key
   ansible.builtin.include_tasks: probe.yml
   vars:
@@ -17,6 +21,56 @@
     fail_msg: >-
       case-management: the key of the reader {{ dfir_iris_reader.name }} ({{ dfir_iris_reader.key_ref }})
       answered status {{ dfir_iris_probe_code }} (curl exit {{ dfir_iris_probe_curl_rc }}); run main to set it
+
+- name: Count the customers the reader lacks or holds at another level
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ dfir_iris_dir }}/docker-compose.yml", exec, -T, db,
+           psql, -U, "{{ dfir_iris_db_user }}", -d, "{{ dfir_iris_db_name }}", --no-psqlrc,
+           --tuples-only, --no-align, -v, ON_ERROR_STOP=1, --file, '-']
+    stdin: "{{ dfir_iris_reader_customers_check_sql }}"
+  register: dfir_iris_reader_customers_lacking
+  changed_when: false
+  check_mode: false
+
+- name: The reader has every customer, read-only
+  ansible.builtin.assert:
+    that: dfir_iris_reader_customers_lacking.stdout | trim == '0'
+    fail_msg: >-
+      case-management: the reader {{ dfir_iris_reader.name }} lacks {{ dfir_iris_reader_customers_lacking.stdout | trim }}
+      customer(s) or holds them at another level than read-only; it would be told that their alerts do not
+      exist, so run main to assign them
+
+- name: Ask how many alerts there are with the administrator's key
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: /alerts/filter?per_page=1
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+
+- name: Keep the administrator's number (-1 when it did not answer)
+  ansible.builtin.set_fact:
+    dfir_iris_reader_alerts_all: "{{ (dfir_iris_probe_body | from_json).data.total | int if dfir_iris_probe_code == '200' else -1 }}"
+
+- name: Ask how many alerts there are with the reader's key
+  ansible.builtin.include_tasks: probe.yml
+  vars:
+    dfir_iris_probe_path: /alerts/filter?per_page=1
+    dfir_iris_probe_keyed: true
+    dfir_iris_probe_quiet: true
+    dfir_iris_probe_key_ref: "{{ dfir_iris_reader.key_ref }}"
+
+- name: Keep the reader's number (-1 when it did not answer)
+  ansible.builtin.set_fact:
+    dfir_iris_reader_alerts_seen: "{{ (dfir_iris_probe_body | from_json).data.total | int if dfir_iris_probe_code == '200' else -1 }}"
+
+- name: The reader sees every alert
+  ansible.builtin.assert:
+    that:
+      - dfir_iris_reader_alerts_all | int >= 0
+      - dfir_iris_reader_alerts_seen | int >= dfir_iris_reader_alerts_all | int
+    fail_msg: >-
+      case-management: the reader {{ dfir_iris_reader.name }} is told of {{ dfir_iris_reader_alerts_seen }} alerts, the
+      administrator of {{ dfir_iris_reader_alerts_all }} (-1 is no answer)
 
 - name: Try a write with the reader's key
   ansible.builtin.include_tasks: probe.yml

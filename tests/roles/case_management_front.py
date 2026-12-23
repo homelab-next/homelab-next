@@ -39,6 +39,8 @@ class Front:
         self.reader_keys = dict(reader_keys or {})
         self.reader_writes = reader_writes
         self.case_access: list[tuple[int, dict]] = []
+        # how many alerts the alert list reports to the administrator, and to a reader (None = as many)
+        self.alerts, self.reader_alerts = 4, None
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -63,6 +65,9 @@ class Front:
                         return self._send(
                             200, {"status": "success", "data": {"iris_current": outer.version}}
                         )
+                    if self.path.startswith("/alerts/filter?"):
+                        seen = outer.alerts if outer.reader_alerts is None else outer.reader_alerts
+                        return self._send(*outer._ok({"total": seen, "alerts": []}))
                     return self._send(403, {"status": "error", "message": "Permission denied"})
                 if not (keyed or outer.open_api):
                     return self._send(401, {"status": "error"})
@@ -124,6 +129,8 @@ class Front:
 
     def admin_get(self, path: str):
         """The product's read calls the readers' reconcile makes; None for any other path."""
+        if path.startswith("/alerts/filter?"):
+            return self._ok({"total": self.alerts, "alerts": []})
         if path == "/manage/groups/list":
             return self._ok([{"group_id": i, **g} for i, g in self.groups.items()])
         if path.startswith("/manage/users/lookup/login/"):
