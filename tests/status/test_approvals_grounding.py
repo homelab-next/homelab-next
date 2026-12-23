@@ -255,3 +255,47 @@ def test_the_score_follows_a_poll_and_a_filter(served, board):  # noqa: F811
     assert '<p class="muted" id="grounding">' in page
     # both ways the script swaps the board also swap the score
     assert script.count('"#grounding"') == 2
+
+
+FRONT = (
+    '---\ntype: finding\nagent: "proposal-validator"\ntitle: "2026-12-01-j7-lead-rotate.md"\n'
+    f'proposal_sha256: "{"cd" * 32}"\nmodifies_access: "no"\n---\n\n'
+)
+
+
+def test_the_front_matter_of_the_verdict_note_is_not_a_claim():
+    html = grounding_note(FRONT + "Checked CVE-2026-0001.", PROPOSAL)
+    assert "gr-ok" in html and "grounding 1 of 1" in html
+
+
+@pytest.mark.parametrize(
+    "review",
+    [
+        "---\nChecked CVE-2026-9999.\n---\nCVE-2026-0001 holds.",
+        "CVE-2026-0001 holds.\n\n---\nnote: CVE-2026-9999\n---\n",
+        "---\nnote: CVE-2026-9999",
+    ],
+)
+def test_only_a_leading_front_matter_block_is_left_out(review):
+    html = grounding_note(review, PROPOSAL)
+    assert "gr-bad" in html and "cve-2026-9999" in html.lower()
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        'new_items:\n  - "also CVE-2026-9999"\n',
+        'superseded_by:\n  - "2026-12-01-other.md"\n  - "event: CVE-2026-9999 was fixed"\n',
+        'duplicate_of:\n  - "2026-12-01-other.md"\nnote: CVE-2026-9999 is open\n',
+        "- CVE-2026-9999 claimed\n",
+    ],
+)
+def test_what_the_validator_wrote_in_the_front_matter_is_still_a_claim(lines):
+    block = FRONT.replace("\n---\n\n", "\n" + lines + "---\n\n")
+    html = grounding_note(block + "CVE-2026-0001 holds.", PROPOSAL)
+    assert "gr-bad" in html and "cve-2026-9999" in html.lower() and "grounding 1 of 2" in html
+
+
+def test_an_unclosed_block_of_indented_lines_returns_at_once():
+    text = "---\nnew_items:\n" + "  - x\n" * 400 + "# CVE-2026-9999"
+    assert "cve-2026-9999" in grounding_note(text, PROPOSAL).lower()
