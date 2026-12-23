@@ -72,4 +72,5 @@
     owner: "{{ orchestration_owner }}"
     group: "{{ orchestration_owner_group }}"
     mode: "0600"
-  when: not ansible_check_mode
+  # a key the dry run would only now create is not there to hold; one that is there is looked at
+  when: not ansible_check_mode or orchestration_sealed_stat.stat.exists

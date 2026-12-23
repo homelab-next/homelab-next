@@ -100,17 +100,21 @@
   loop: "{{ orchestration_job_instances }}"
   loop_control:
     label: "{{ item.set }}/{{ item.instance }}.log"
+  register: orchestration_job_log_files
 
+# Under --check a new job's file was only reported above, not made, and `state: file` fails on an
+# absent path; a file that is there is still held, so the dry run shows a wrong owner or mode.
 - name: Hold each job unit's log file to its owner and mode
   ansible.builtin.file:
-    path: "{{ orchestration_job_logs_dir }}/{{ item.set }}/{{ item.instance }}.log"
+    path: "{{ orchestration_job_logs_dir }}/{{ item.item.set }}/{{ item.item.instance }}.log"
     state: file
     owner: "{{ orchestration_owner }}"
     group: "{{ orchestration_group }}"
     mode: "0640"
-  loop: "{{ orchestration_job_instances }}"
+  loop: "{{ orchestration_job_log_files.results }}"
   loop_control:
-    label: "{{ item.set }}/{{ item.instance }}.log"
+    label: "{{ item.item.set }}/{{ item.item.instance }}.log"
+  when: not (ansible_check_mode and item is changed)
 
 - name: Look for the polkit rules directory
   ansible.builtin.stat:

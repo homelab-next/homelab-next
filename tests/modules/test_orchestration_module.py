@@ -22,7 +22,10 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import grp
 import json
+import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -387,3 +390,77 @@ def test_the_telemetry_reader_key_is_off_by_default_and_the_controller_only_read
     assert write["ansible.builtin.copy"]["mode"] == "0640"
     absent = tasks["No telemetry reader key without its reference"]
     assert absent["ansible.builtin.file"]["state"] == "absent"
+
+
+def _dry_run(tmp_path: Path, tasks: list, variables: dict, check: bool) -> str:
+    play = [{"hosts": "localhost", "connection": "local", "gather_facts": False,
+             "vars": variables, "tasks": tasks}]  # fmt: skip
+    (tmp_path / "play.yml").write_text(yaml.safe_dump(play, sort_keys=False))
+    r = subprocess.run(
+        ["ansible-playbook", "-i", "localhost,", str(tmp_path / "play.yml"), "--diff"]
+        + (["--check"] if check else []),
+        capture_output=True, text=True, cwd=tmp_path,
+        env=dict(os.environ, ANSIBLE_HOME=str(tmp_path / ".ansible"), ANSIBLE_NOCOLOR="1",
+                 ANSIBLE_LOCALHOST_WARNING="False"),
+    )  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr
+    return r.stdout
+
+
+def _role_tasks(file: str, *names: str) -> list:
+    tasks = ld.load_yaml(ROOT / "modules/orchestration/roles/orchestration/tasks" / file)
+    found = [t for t in tasks if t["name"] in names]
+    assert [t["name"] for t in found] == list(names)
+    return found
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_a_dry_run_goes_on_for_a_new_job_log_and_still_shows_a_wrong_mode(tmp_path):
+    (tmp_path / "logs" / "set-a").mkdir(parents=True)
+    old = tmp_path / "logs" / "set-a" / "old.log"
+    old.write_text("kept\n")
+    old.chmod(0o600)
+    variables = {
+        "orchestration_job_logs_dir": str(tmp_path / "logs"),
+        "orchestration_owner": pwd.getpwuid(os.getuid()).pw_name,
+        "orchestration_group": grp.getgrgid(os.getgid()).gr_name,
+        "orchestration_job_instances": [
+            {"set": "set-a", "instance": "old"},
+            {"set": "set-a", "instance": "new"},
+        ],
+    }
+    tasks = _role_tasks(
+        "dispatch.yml",
+        "Create each job unit's log file",
+        "Hold each job unit's log file to its owner and mode",
+    )
+    out = _dry_run(tmp_path, tasks, variables, check=True)
+    hold = out.split("TASK [Hold each job unit")[1]
+    assert "changed: [localhost] => (item=set-a/old.log)" in hold, out  # the drift is shown
+    assert "skipping: [localhost] => (item=set-a/new.log)" in hold, out
+    assert old.stat().st_mode & 0o777 == 0o600 and not (old.parent / "new.log").exists()
+    _dry_run(tmp_path, tasks, variables, check=False)
+    assert old.stat().st_mode & 0o777 == 0o640 and old.read_text() == "kept\n"
+    assert (old.parent / "new.log").stat().st_mode & 0o777 == 0o640
+    assert "changed=0" in _dry_run(tmp_path, tasks, variables, check=False)
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize("exists", [True, False])
+def test_a_dry_run_holds_a_sealed_key_only_where_there_is_one(tmp_path, exists):
+    key = tmp_path / "hnx-agent-a.gateway-key"
+    if exists:
+        key.write_text("sealed")
+        key.chmod(0o644)
+    variables = {
+        "orchestration_agent_credstore": str(tmp_path),
+        "orchestration_agent_profile": {"key": "a"},
+        "orchestration_seal_label": "gateway-key",
+        "orchestration_owner": pwd.getpwuid(os.getuid()).pw_name,
+        "orchestration_owner_group": grp.getgrgid(os.getgid()).gr_name,
+    }
+    tasks = _role_tasks(
+        "seal.yml", "Look for the profile's sealed key", "Hold the sealed key to its owner and mode"
+    )
+    out = _dry_run(tmp_path, tasks, variables, check=True)
+    assert ("changed=1" if exists else "skipped=1") in out, out
