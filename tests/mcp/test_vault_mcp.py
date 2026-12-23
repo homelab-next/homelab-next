@@ -1990,6 +1990,19 @@ _ROW = {
     "not_measured_reason": 'no recovery point: a "quoted" # reason',
 }
 _BASE = {"title": "t", "status": "s", "body": "b"}
+# rows that leave keys out, with the text written for them; accept/rows_left_out_test.go judges
+# the same text with the controller's own contract rules
+_LEFT_OUT = yaml.safe_load(
+    Path(__file__)
+    .parents[2]
+    .joinpath("orchestrator/internal/accept/testdata/vectors/rows-left-out.yml")
+    .read_text("utf-8")
+)["cases"]
+
+
+def nulled(row):
+    """The row as it is written: null for each key that may be left out."""
+    return {**dict.fromkeys(("measured_at", "last_ok", "age_h", "not_measured_reason")), **row}
 
 
 @pytest.mark.parametrize("key", ["items", "guests"])
@@ -2001,7 +2014,7 @@ def test_write_finding_items_round_trip(vault, served, key):
     err, out = tool(srv, "write_finding", args)
     assert not err
     meta, body = front(vault, out["path"])
-    assert meta[key] == [_ROW, {"name": "n2", "age_h": 3, "state": True, "verdict": "ok"}]
+    assert meta[key] == [_ROW, nulled({"name": "n2", "age_h": 3, "state": True, "verdict": "ok"})]
     assert meta["title"] == "t" and meta["escalate"] is False and body == "\nb\n"
     assert ("items" in meta) == (key == "items")
     # the Go verifier reads a list of maps under the key, with values left as parsed
@@ -2066,7 +2079,43 @@ def test_write_finding_items_text_stays_data(vault, served):
     nasty = 'a"\\ : # & * ! | > - [x] {y} \u00e9 \U0001f600 true null 1e3'
     out = tool(served(), "write_finding", {**_BASE, "items": [{"name": nasty, "state": "yes"}]})[1]
     row = front(vault, out["path"])[0]["items"][0]
-    assert row == {"name": nasty, "state": "yes"}
+    assert row == nulled({"name": nasty, "state": "yes"})
+
+
+@pytest.mark.parametrize("case", _LEFT_OUT, ids=lambda c: c["name"])
+def test_a_key_left_out_is_written_as_null_and_the_answer_names_it(vault, served, case):
+    out = tool(served(), "write_finding", {**_BASE, "items": [case["sent"]]})[1]
+    text = (vault / "outbox" / out["path"]).read_text()
+    assert text.partition("\nitems:\n")[2].partition("---\n")[0] == case["written"]
+    named = re.findall(r"(\w+) \(1 of 1 rows\)", out.get("note", ""))
+    assert named == case["left_out"]
+    assert "\n" not in out.get("note", "")
+    # never filled in: a contract that asks for them must go on rejecting the row
+    row = front(vault, out["path"])[0]["items"][0]
+    assert {"name", "state", "verdict"} & set(row) == {"name", "state", "verdict"} & set(
+        case["sent"]
+    )
+
+
+def test_the_size_limit_counts_only_what_the_caller_sent():
+    row = {"name": "n" * 240, "state": "s" * 30, "verdict": "ok"}
+    text = notevault_mcp._items_yaml({"items": [row] * 200})
+    assert len(text) > notevault_mcp.ITEMS_BYTES_MAX  # with the nulls written for the caller
+    with pytest.raises(ToolError, match="at most 64000 bytes"):  # the same nulls, but sent
+        notevault_mcp._items_yaml({"items": [nulled(row)] * 200})
+
+
+def test_the_note_counts_the_rows_and_is_absent_when_nothing_was_left_out(vault, served):
+    srv = served()
+    out = tool(srv, "write_finding", {**_BASE, "items": [_ROW, {**_ROW, "name": "n2"}]})[1]
+    assert set(out) == {"path"}  # an explicit null is no key left out
+    assert set(tool(srv, "write_finding", _BASE)[1]) == {"path"}
+    assert set(tool(srv, "write_finding", {**_BASE, "items": []})[1]) == {"path"}
+    less = {k: v for k, v in _ROW.items() if k != "age_h"}
+    out = tool(srv, "write_finding", {**_BASE, "items_key": "guests", "items": [_ROW, less]})[1]
+    assert out["note"] == (
+        "written, with null for keys left out: age_h (1 of 2 rows); do not send it again"
+    )
 
 
 def test_write_finding_items_schema_is_advertised(vault, served):
@@ -2087,10 +2136,12 @@ def test_write_finding_items_use_the_shape_the_acceptance_verifier_reads(vault, 
     out = tool(served(), "write_finding", {**_BASE, "items_key": "guests", "items": rows})[1]
     text = (vault / "outbox" / out["path"]).read_text()
     assert text.startswith("---\n") and "\n---\n" in text
-    assert '\nguests:\n  - name: "g \\U0001f600"\n    last_ok: null\n' in text
+    assert (
+        '\nguests:\n  - name: "g \\U0001f600"\n    measured_at: null\n    last_ok: null\n' in text
+    )
     assert "ud83d" not in text
     meta, _ = front(vault, out["path"])
-    assert meta["guests"] == rows
+    assert meta["guests"] == [nulled(r) for r in rows]
     assert tool(served(), "write_finding", {**_BASE, "items": [{"name": "\ud800"}]})[0]
 
 

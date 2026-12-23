@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: Apache-2.0
+# Rows that leave keys out: what the model sends, what the vault server's write_finding writes, and what an acceptance
+# contract says to that. Two tests read this file: tests/mcp/test_vault_mcp.py (the server writes exactly `written`)
+# and rows_left_out_test.go (this contract gives `code` and `rule` for it; both empty: accepted).
+contract: |
+  agent_key: demo-rows
+  mode: enforce
+  checks:
+    - id: rows
+      kind: front_matter
+      list: items
+      min_items: 1
+      item_fields: [name, measured_at, last_ok, age_h, state, verdict, not_measured_reason]
+      verdict_one_of: [ok, never, not_measured]
+      row_rules:
+        - {id: ok-has-time, when: {field: verdict, in: [ok]}, require: {field: measured_at, not_null: true}}
+        - {id: ok-has-last-ok, when: {field: verdict, in: [ok]}, require: {field: last_ok, not_null: true}}
+        - {id: never-has-no-last-ok, when: {field: verdict, in: [never]}, require: {field: last_ok, "null": true}}
+        - {id: age-with-last-ok, iff_null: [age_h, last_ok]}
+        - {id: not-measured-says-why, when: {field: verdict, in: [not_measured]}, require: {field: not_measured_reason, not_null: true}}
+cases:
+  - name: a measured row has no reason
+    sent: {name: a, measured_at: "2026-01-02T07:15:00Z", last_ok: "2026-01-02T04:15:00Z", age_h: 3, state: up, verdict: ok}
+    written: |2
+        - name: "a"
+          measured_at: "2026-01-02T07:15:00Z"
+          last_ok: "2026-01-02T04:15:00Z"
+          age_h: 3
+          state: "up"
+          verdict: ok
+          not_measured_reason: null
+    left_out: [not_measured_reason]
+  - name: nothing was ever good, so there is no last_ok and no age
+    sent: {name: a, measured_at: "2026-01-02T07:15:00Z", state: no copy, verdict: never}
+    written: |2
+        - name: "a"
+          measured_at: "2026-01-02T07:15:00Z"
+          last_ok: null
+          age_h: null
+          state: "no copy"
+          verdict: never
+          not_measured_reason: null
+    left_out: [last_ok, age_h, not_measured_reason]
+  - name: not measured, with the reason
+    sent: {name: a, state: no answer, verdict: not_measured, not_measured_reason: the tool failed}
+    written: |2
+        - name: "a"
+          measured_at: null
+          last_ok: null
+          age_h: null
+          state: "no answer"
+          verdict: not_measured
+          not_measured_reason: "the tool failed"
+    left_out: [measured_at, last_ok, age_h]
+  - name: not measured, without a reason
+    sent: {name: a, measured_at: "2026-01-02T07:15:00Z", state: no answer, verdict: not_measured}
+    written: |2
+        - name: "a"
+          measured_at: "2026-01-02T07:15:00Z"
+          last_ok: null
+          age_h: null
+          state: "no answer"
+          verdict: not_measured
+          not_measured_reason: null
+    left_out: [last_ok, age_h, not_measured_reason]
+    code: row-rule
+    rule: not-measured-says-why
+  - name: ok, without the time it was measured
+    sent: {name: a, last_ok: "2026-01-02T04:15:00Z", age_h: 3, state: up, verdict: ok, not_measured_reason: none}
+    written: |2
+        - name: "a"
+          measured_at: null
+          last_ok: "2026-01-02T04:15:00Z"
+          age_h: 3
+          state: "up"
+          verdict: ok
+          not_measured_reason: "none"
+    left_out: [measured_at]
+    code: row-rule
+    rule: ok-has-time
+  - name: ok, without a last good time
+    sent: {name: a, measured_at: "2026-01-02T07:15:00Z", state: up, verdict: ok, not_measured_reason: none}
+    written: |2
+        - name: "a"
+          measured_at: "2026-01-02T07:15:00Z"
+          last_ok: null
+          age_h: null
+          state: "up"
+          verdict: ok
+          not_measured_reason: "none"
+    left_out: [last_ok, age_h]
+    code: row-rule
+    rule: ok-has-last-ok
+  - name: a last good time without its age
+    sent: {name: a, measured_at: "2026-01-02T07:15:00Z", last_ok: "2026-01-02T04:15:00Z", state: up, verdict: ok, not_measured_reason: none}
+    written: |2
+        - name: "a"
+          measured_at: "2026-01-02T07:15:00Z"
+          last_ok: "2026-01-02T04:15:00Z"
+          age_h: null
+          state: "up"
+          verdict: ok
+          not_measured_reason: "none"
+    left_out: [age_h]
+    code: row-rule
+    rule: age-with-last-ok
+  - name: no state
+    sent: {name: a, measured_at: "2026-01-02T07:15:00Z", last_ok: "2026-01-02T04:15:00Z", age_h: 3, verdict: ok, not_measured_reason: none}
+    written: |2
+        - name: "a"
+          measured_at: "2026-01-02T07:15:00Z"
+          last_ok: "2026-01-02T04:15:00Z"
+          age_h: 3
+          verdict: ok
+          not_measured_reason: "none"
+    left_out: []
+    code: missing-field
+  - name: no verdict
+    sent: {name: a, state: up}
+    written: |2
+        - name: "a"
+          measured_at: null
+          last_ok: null
+          age_h: null
+          state: "up"
+          not_measured_reason: null
+    left_out: [measured_at, last_ok, age_h, not_measured_reason]
+    code: missing-field
+  - name: no name
+    sent: {state: up, verdict: ok}
+    written: |2
+        - measured_at: null
+          last_ok: null
+          age_h: null
+          state: "up"
+          verdict: ok
+          not_measured_reason: null
+    left_out: [measured_at, last_ok, age_h, not_measured_reason]
+    code: missing-field

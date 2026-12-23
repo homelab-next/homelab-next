@@ -19,8 +19,9 @@ and lane (a write tool is not even listed to a lane that may not use it):
   type, severity, status, creation time, age and the label of its adjudication verdict (``""``
   when none). It reads only ``proposed/`` and ``agents/findings/adjudication/``, whatever the
   lane's ``readable`` entries (:meth:`Vault.list_proposals_waiting`).
-* ``write_finding(title, status, body, severity?, escalate?)``: a new note under the lane's
-  ``findings_prefix``.
+* ``write_finding(title, status, body, severity?, escalate?, items?, items_key?)``: a new note
+  under the lane's ``findings_prefix``; ``items`` are per-item rows for its front matter
+  (docs/mcp.md).
 * ``write_verdict(proposal, verdict, body, severity?, floor answers?)``: only for a lane with ``verdicts: true``
   (which also has no ``write_finding``); files the verdict on one proposal under the name of the
   proposal itself, ``<findings_prefix><proposal>``, with a ``verdict:`` front-matter line, the
@@ -656,6 +657,9 @@ _ITEM_FIELDS = (
     "verdict",
     "not_measured_reason",
 )
+# Written as null in a row that leaves them out: some agent runtimes hand their model the schema's
+# [type, null] as the plain type, so the model cannot send the null, only leave the key out.
+_ITEM_NULLED = ("measured_at", "last_ok", "age_h", "not_measured_reason")
 _ITEM_TEXT_MAX = 240
 _ITEM_VERDICT = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 _ITEM_UTC = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|\+00:00)")
@@ -717,18 +721,30 @@ def _items_yaml(args: Mapping[str, Any]) -> str:
     if not items:
         return f"{key}: []\n"
     out = [f"{key}:\n"]
+    filled = 0  # bytes the caller did not send: the size limit does not count them
     for i, row in enumerate(items):
         if not isinstance(row, dict) or not row:
             raise ToolError(f"items[{i}] is an object with some of: {', '.join(_ITEM_FIELDS)}")
         bad = [k for k in row if k not in _ITEM_FIELDS]
         if bad:
             raise ToolError(f"items[{i}] has an unknown key; allowed: {', '.join(_ITEM_FIELDS)}")
-        for n, k in enumerate(f for f in _ITEM_FIELDS if f in row):
-            out.append(f"{'  - ' if n == 0 else '    '}{k}: {_item_value(k, i, row[k])}\n")
+        full = {**dict.fromkeys(_ITEM_NULLED), **row}
+        for n, k in enumerate(f for f in _ITEM_FIELDS if f in full):
+            out.append(f"{'  - ' if n == 0 else '    '}{k}: {_item_value(k, i, full[k])}\n")
+            filled += 0 if k in row else len(out[-1])
     text = "".join(out)
-    if len(text.encode()) > ITEMS_BYTES_MAX:
+    if len(text.encode()) - filled > ITEMS_BYTES_MAX:
         raise ToolError(f"items render to at most {ITEMS_BYTES_MAX} bytes")
     return text
+
+
+def _nulled_note(items: Any) -> dict[str, str]:
+    """The answer's line on the keys that rows left out, or nothing. The rows are valid by now."""
+    left = {k: sum(k not in row for row in items or ()) for k in _ITEM_NULLED}
+    keys = ", ".join(f"{k} ({n} of {len(items)} rows)" for k, n in left.items() if n)
+    if not keys:
+        return {}
+    return {"note": f"written, with null for keys left out: {keys}; do not send it again"}
 
 
 def _body(value: Any) -> str:
@@ -1203,7 +1219,8 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
                 f"object has only these keys: {', '.join(_ITEM_FIELDS)}; values are strings "
                 f"(one line, at most {_ITEM_TEXT_MAX} characters), numbers, booleans or null; "
                 "measured_at and last_ok are ISO-8601 UTC (…Z) or null; verdict is a "
-                "lowercase slug."
+                f"lowercase slug. A row that has no value for {', '.join(_ITEM_NULLED)} leaves "
+                "the key out: null is written there, and the answer's note says so."
             ),
             "annotations": write,
             "inputSchema": {
@@ -2052,7 +2069,7 @@ class Vault(CallerAuth):
         ) + _items_yaml(args)
         stem = f"{now:%Y-%m-%d-%H%M}-{scope.agent}"
         rel = self._create(scope, prefix, stem, ".md", f"---\n{fm}---\n\n{body}\n")
-        return {"path": rel}
+        return {"path": rel, **_nulled_note(args.get("items"))}
 
     def write_verdict(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
         """File the verdict on one proposal as ``<findings_prefix><proposal name>``.
