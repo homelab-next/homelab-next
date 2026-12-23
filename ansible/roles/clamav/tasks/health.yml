@@ -15,6 +15,12 @@
           - clamav_last.stat.exists
           - (now().timestamp() - clamav_last.stat.mtime) < clamav_max_age_hours | int * 3600
         fail_msg: "clamav: no ClamAV malware scan in the last {{ clamav_max_age_hours }}h ({{ clamav_state_dir }}/last-run is missing or older)"
+    - name: Say where the signatures come from
+      ansible.builtin.debug:
+        msg: >-
+          clamav: the signatures come from outside this guest (clamav_freshclam_enabled: false, freshclam is off on
+          purpose). Their age is judged as everywhere: under {{ clamav_max_signature_age_days }} days.
+      when: not clamav_freshclam_enabled | bool
     - name: Look at the daily signatures
       ansible.builtin.find:
         paths: "{{ clamav_database_dir }}"
@@ -29,6 +35,7 @@
         fail_msg: >-
           clamav: the last scan exited {{ clamav_last_rc.content | b64decode | trim }} (1 found, 2 error;
           see {{ clamav_state_dir }}/clamscan.log), or the daily signatures are missing or older than
-          {{ clamav_max_signature_age_days }} days
+          {{ clamav_max_signature_age_days }} days{{ '' if clamav_freshclam_enabled | bool else
+          ' (they come from outside this guest: look at the feed that brings them, not at freshclam)' }}
 
   tags: [health]
