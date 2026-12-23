@@ -1530,7 +1530,8 @@ the hub's with `form-action 'self'`, `script-src` its one script's hash and `con
 (no `unsafe-inline`), and it is served with `Referrer-Policy:
 same-origin` (the rest of the hub sends `no-referrer`, under which a browser posts the form with
 `Origin: null`, which is refused). "Already" means the decision still stands: a request whose
-approval expired shows its form again, and one whose approval was consumed (it ran) is no longer
+approval expired shows its form again, under a line that says who approved it and that nothing used
+the approval in time (otherwise it looks like a request nobody has seen), and one whose approval was consumed (it ran) is no longer
 awaiting approval (`409`).
 
 **The broker side.** The `status_hub` role ([deploying with Ansible](broker.md#deploying-with-ansible))

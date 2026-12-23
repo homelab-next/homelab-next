@@ -581,9 +581,46 @@ def test_an_expired_approval_shows_the_form_again_and_re_approves(served, broker
     base, site = served()
     _, _, body = request(base, "/approvals", headers=APPROVER)
     assert "<form" in body.decode() and "not yet run" not in body.decode()
+    # and it says so: without this line an approved request comes back looking as if nobody had clicked
+    said = "Approved by <b>sso:operator</b> 2h ago, but nothing used that approval before it ended."
+    assert body.decode().count(said) == 1
     status, h, _ = _post(base, _form(site))
     assert status == SEE_OTHER and "already" not in _loc(h)
     assert broker.calls == [("approve", RID, "sso", "operator", None)]  # filed again
+
+
+def test_an_unused_approval_is_named_without_its_record_and_to_a_reader(served, broker):
+    # no audit row: who approved it is not known
+    broker.rows[0].update(approved=False, approval_state="expired")
+    base, _ = served()
+    _, _, body = request(base, "/approvals", headers=APPROVER)
+    assert "Approved, but nothing used that approval before it ended." in body.decode()
+    _, _, body = request(base, "/approvals", headers=AUTHORIZED)  # may read, not decide
+    assert "nothing used that approval" in body.decode() and "<form" not in body.decode()
+
+
+def test_many_unused_approvals_do_not_hide_who_approved_the_one_that_waits(served, broker):
+    row, who = broker.rows[0], {"outcome": "ok", "caller": "sso:operator"}
+    ids = [f"req-old{i}" for i in range(25)] + ["req-waits"]  # the oldest come first
+    broker.rows = [{**row, "request_id": i, "approval_state": "expired"} for i in ids]
+    broker.rows[-1]["approval_state"] = "valid"
+    broker.audit_rows = [
+        {"at": iso(T0 - 7200), "operation": "approve", "action": "x", "request_id": i, **who}
+        for i in reversed(ids)
+    ] + [
+        {"at": iso(T0 - 60), "operation": "deny", "action": "x", "request_id": "req-z", **who}
+    ] * 50
+    base, _ = served()
+    _, _, body = request(base, "/approvals", headers=APPROVER)
+    assert "Approved by <b>sso:operator</b> 2h ago - waiting for the bridge" in body.decode()
+
+
+@pytest.mark.parametrize("state", ["none", "consumed", "invalid", None])
+def test_only_an_approval_that_ran_out_is_called_unused(served, broker, state):
+    broker.rows[0].update(approved=False, approval_state=state)
+    base, _ = served()
+    _, _, body = request(base, "/approvals", headers=APPROVER)
+    assert "<form" in body.decode() and "nothing used that approval" not in body.decode()
 
 
 @pytest.mark.parametrize("state", ["valid", None])  # None: a broker without approval_state

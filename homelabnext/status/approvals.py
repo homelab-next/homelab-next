@@ -60,7 +60,8 @@ the page (``?flash=...`` says what happened), not a result page to click away fr
 hub's, except that ``form-action`` is ``'self'`` so the forms can post back to the hub, and its
 ``Referrer-Policy`` is ``same-origin`` (the hub's ``no-referrer`` would make a browser send
 ``Origin: null`` with the form, which the same-origin check refuses).  A request shows its form
-again when its approval expired (``approval_state``, else ``approved``: :func:`approval_valid`).
+again when its approval expired (``approval_state``, else ``approved``: :func:`approval_valid`),
+under a line that says who approved it and that nothing used the approval in time.
 A request that cannot be decided (already approved and waiting to be applied, or the viewer is
 not an approver) shows a plain-words state line instead of buttons, never a disabled row of them.
 
@@ -783,6 +784,11 @@ def approval_valid(row: Mapping[str, Any]) -> bool:
     return bool(row.get("approved"))
 
 
+def approval_lapsed(row: Mapping[str, Any]) -> bool:
+    """True when a pending row was approved and nothing used the approval before it ended."""
+    return row.get("approval_state") == "expired"
+
+
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
@@ -1119,10 +1125,17 @@ class ApprovalsSite:
         return ""
 
     def _decided_by(self, rows, recent) -> dict[str, Mapping[str, Any]]:
-        """Who approved each request that waits only to be applied (a valid approval), when and with
-        what changes: the latest ``approve`` audit record of it, from the recent decisions already
-        read, else one bounded lookup (at most :data:`RECENT` of them).  Display only."""
-        want = [r["request_id"] for r in rows if approval_valid(r) and is_id(r.get("request_id"))]
+        """Who approved each request that waits only to be applied (a valid approval) or whose
+        approval ended unused, when and with what changes: the latest ``approve`` audit record of
+        it, from the recent decisions already read, else one bounded lookup (at most
+        :data:`RECENT` of them).  Display only."""
+        # the waiting ones first: requests nobody decides again must not use up the lookups
+        want = [
+            r["request_id"]
+            for test in (approval_valid, approval_lapsed)
+            for r in rows
+            if test(r) and is_id(r.get("request_id"))
+        ]
         found: dict[str, Mapping[str, Any]] = {}
         for rec in recent:  # newest first
             rid = rec.get("request_id")
@@ -1141,7 +1154,8 @@ class ApprovalsSite:
     def _state_line(kind: str, rec: Mapping[str, Any] | None, now: float, cls: str = "") -> str:
         """The plain-words state of a card that has no buttons: who decided, how long ago, and what
         happens next.  ``kind``: ``approved`` (waiting to be applied), ``applied``, ``denied``,
-        ``readonly`` (the viewer may not decide) or ``waiting``.  All text is escaped."""
+        ``lapsed`` (approved, but the approval ended unused; the one line that stands above the
+        buttons), ``readonly`` (the viewer may not decide) or ``waiting``.  All text is escaped."""
         rec = rec or {}
         who = _e(rec.get("caller") or "") if rec.get("caller") else ""
         at = str(rec.get("at") or "")
@@ -1153,6 +1167,8 @@ class ApprovalsSite:
             "approved": f"Approved{edit}{by}{when} - waiting for the bridge to apply it.",
             "applied": f"Approved{edit}{by}{when}. Applied: nothing more to do.",
             "denied": f"Denied{by}{when}. It will not be applied.",
+            "lapsed": f"Approved{edit}{by}{when}, but nothing used that approval before it ended. "
+            "It needs a new decision.",
             "readonly": "Waiting for an approver. You can read this request but not decide it.",
             "waiting": "Waiting for an approver.",
         }[kind]
@@ -1416,6 +1432,8 @@ class ApprovalsSite:
             f'<div class="meta">{meta}</div></summary>'
             f"{content}<dl>{facts}</dl></details>",
         ]
+        if approval_lapsed(r):
+            out.append(self._state_line("lapsed", (decided or {}).get(rid), now))
         if needs:
             token = self.token(rid, digest, user)
             hidden = "".join(
