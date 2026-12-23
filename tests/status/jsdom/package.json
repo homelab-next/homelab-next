@@ -1,0 +1,9 @@
+{
+  "name": "hub-page-script-tests",
+  "description": "jsdom, for the tests that run the hub pages' own scripts (tests/status, HNX_JSDOM_DIR). Installed with npm ci from package-lock.json: exact versions; the integrity lines are left out, because the leak scan reads them as secrets.",
+  "private": true,
+  "license": "Apache-2.0",
+  "dependencies": {
+    "jsdom": "29.1.1"
+  }
+}
