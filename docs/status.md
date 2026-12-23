@@ -1533,16 +1533,33 @@ request's own proposal text param), a repeated or malformed one; `403` a CSRF to
 HMAC (under the `csrf_key` above, else a key drawn when the hub starts) of its issue time, the
 request id, the digest shown and this approver, or older than 30 minutes; `409` the broker's current digest for the request is
 not the one in the form (**the person approves exactly what they saw**) or the request no longer
-awaits approval; `403` a broker refusal (with its reason); `502` the broker is unreachable; done:
+awaits approval; `403` a broker refusal (with its reason); `502` the broker is unreachable (before
+anything was sent: "refused, nothing was sent") or the outcome is unknown (below); done:
 `200` JSON (`ok`, `outcome`, `message`, `state_html`, `recent_html`) to a request that asks for
 `Accept: application/json` (the page's script), else `303` to `/approvals?flash=WORD.REQUEST_ID`.
 Re-submitting a decision the same person already made is "already" (`outcome: already-approved |
 already-denied`) and files nothing. Every attempt, refused or not, is a line in the access log (`view: approve | deny |
-decide | modify`, `request`, `outcome`, `reason`), shown on `/private/access-log`. The page's CSP is
+decide | modify`, `request`, `outcome`: `ok | unchanged | refused | unknown`, `reason`), shown on `/private/access-log`. The page's CSP is
 the hub's with `form-action 'self'`, `script-src` its one script's hash and `connect-src 'self'`
 (no `unsafe-inline`), and it is served with `Referrer-Policy:
 same-origin` (the rest of the hub sends `no-referrer`, under which a browser posts the form with
-`Origin: null`, which is refused). "Already" means the decision still stands: a request whose
+`Origin: null`, which is refused).
+
+**Unknown outcomes.** The page says "nothing was sent" or "refused" only when that is known. When
+`approve` or `deny` itself fails without a refusal of the broker's (`transport-error`,
+`internal-error`, or no reason of the broker's own), the decision may have been filed: `502`, `{"ok": false, "outcome":
+"unknown", ...}` or the same words as text, and `unknown` in the access log. The script says the same
+when no answer comes back, or one that is not the hub's (an error page or JSON from a proxy, which it
+never prints); without the script it says to open `/approvals`, not to reload. With auto-refresh on, a
+later poll of a card marked that way says it no longer waits for a decision, or that it is still
+waiting. A press on a request already approved with other text (*Approve with changes* after
+*Approve*, or the reverse) is `409`, says what is on file and changes nothing. A `401` from in front of
+the hub reads "You are signed out, so nothing was sent." The same decision given again files nothing while the first still stands,
+is refused once the request has run, and
+files a new approval if the first ran out unused; a *Deny* after an approval that has not run yet denies the
+request. An approved request shows no buttons, so *Deny* after an approval works only from a card that
+is still open (the one that pressed). Known limit: of two approvals filed in the same second, the
+broker may order either one last, and the page then names that one. "Already" means the decision still stands: a request whose
 approval expired shows its form again, under a line that says who approved it and that nothing used
 the approval in time (otherwise it looks like a request nobody has seen), and one whose approval was consumed (it ran) is no longer
 awaiting approval (`409`).

@@ -49,6 +49,17 @@ decided" and files nothing; a request no longer awaiting approval is ``409``; a 
 ``403`` with its reason; an unreachable broker ``502``.  Every attempt, refused or not, is one line
 in the hub's access log (``view: approve | deny | decide``, ``request``, ``outcome``, ``reason``).
 
+**"Nothing was sent" and "refused" are said only when known.**  A failure before the broker is asked
+to act answers "refused, nothing was sent".  A failure of ``approve``/``deny`` that is not a refusal
+the broker states (:func:`_outcome_unknown`) may have left the decision filed: ``502``, ``outcome:
+unknown`` (in the JSON and the access log) and :data:`UNKNOWN` (:data:`UNKNOWN_FORM` without the
+script).  The script says the same for a lost answer or one that is not the hub's (JSON naming this
+request, or a one-line refusal), marks the card, and after a later poll says :data:`DECIDED` or
+:data:`STILL`.  A press on a request whose approval on file carries other text than the press
+(``modified_digest`` of its audit record) is ``409`` and says what is on file.  A board asked for
+before the latest answer to a decision is dropped.  A ``401`` that is not the hub's reads
+:data:`SIGNED_OUT`.
+
 Rendering is escaped text only.  The page carries one small inline script (its hash is in the page's
 CSP, with ``connect-src 'self'``), and **everything works with it off**: a card opens and closes
 with its native ``<details>``; Approve, Deny and "Approve with changes" are plain forms; the filter
@@ -94,6 +105,7 @@ approval to the request digest as filed **and** to that sha256 (``docs/broker.md
 from __future__ import annotations
 
 import base64
+import contextlib
 import functools
 import hashlib
 import hmac
@@ -103,11 +115,13 @@ import re
 import sys
 import threading
 import time
+import traceback
 import urllib.parse
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
+from conformance.protocols.broker import BrokerError, Denied, InvalidArguments
 from homelabnext import grounding
 from homelabnext._http import content_length
 from homelabnext.broker import (
@@ -151,6 +165,7 @@ _FLASH = {
     "approved-changes": "approved with changes",
     "denied": "denied",
     "already-approved": "was already approved",
+    "already-approved-changes": "was already approved with changes",
     "already-denied": "was already denied",
 }
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -158,6 +173,37 @@ _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 SUBJECT_RE = re.compile(r"[a-z][a-z0-9._-]{0,63}")  # fullmatch: "$" would take a "\n"
 _TOKEN_RE = re.compile(r"^[0-9]{1,12}\.[0-9a-f]{64}$")
 _DECISIONS = {"approve": "approved", "deny": "denied", "modify": "approved with changes"}
+#: the outcome of a decision is not known: the hub's own answer, and the script's words when none came
+UNKNOWN = (
+    "No answer came back, so it is not known whether your decision arrived. "
+    "Reload this page: it shows what is recorded."
+)
+#: the script's words, after a lost answer, for a request the poll finds decided, or still waiting
+DECIDED = (
+    "This request no longer waits for a decision (decided or withdrawn). Your decision may be the "
+    "one that counted: see the recent decisions below."
+)
+STILL = "This request is still waiting. You can give your decision again."
+#: the script's words after a refusal of a later press, on a card whose earlier answer was lost
+EARLIER = "Your earlier decision is still not known: reload this page."
+#: the script's words when the decision was made and the card could not be updated
+UNSHOWN = (
+    "Your decision was recorded, but this page could not show it. Reload this page: it shows what "
+    "is recorded."
+)
+#: :data:`UNKNOWN` for a form posted without the script: a reload there would send it again
+UNKNOWN_FORM = (
+    "No answer came back, so it is not known whether your decision arrived. "
+    "Open /approvals: it shows what is recorded."
+)
+#: the script's words for a ``401`` that is not the hub's: whatever stands in front refused the press
+SIGNED_OUT = "You are signed out, so nothing was sent. Reload this page to sign in."
+#: how the refusal of a press that differs from the approval on file starts
+ON_FILE = "this request is already approved "
+#: broker reasons under which the decision may have been filed all the same: only the answer was
+#: lost, or the broker failed part way through.  So is a failure with no reason of its own: none, or
+#: the class name the broker puts there (``BrokerError``)
+_UNKNOWN_REASONS = frozenset({"transport-error", "internal-error", "broker-error"})
 #: the page's one script: every interaction is an enhancement of a link or a form that works without
 #: it.  It reads attributes and sets ``textContent``; the HTML it inserts is what this module
 #: rendered (escaped) in answer to the page's own POST or GET.
@@ -167,6 +213,39 @@ _JS = r"""
   var doc = document;
   function q(s, r) { return (r || doc).querySelector(s); }
   function qa(s, r) { return Array.prototype.slice.call((r || doc).querySelectorAll(s)); }
+  var UNKNOWN = __UNKNOWN__;
+  var DECIDED = __DECIDED__;
+  var STILL = __STILL__;
+  var EARLIER = __EARLIER__;
+  var UNSHOWN = __UNSHOWN__;
+  var ON_FILE = "refused: " + __ON_FILE__;
+  var SIGNED_OUT = __SIGNED_OUT__;
+  // answers to decisions (and answers lost), counted: a board asked for before one is out of date
+  var answers = 0;
+  // "nothing was sent" and "refused" are said only when known: a card whose answer was lost is marked
+  function lost(card) {
+    card.setAttribute("data-lost", "1");
+    say(card, UNKNOWN, true);
+  }
+  // a refusal speaks of this press only: an earlier lost one stays unknown.  Not said after ON_FILE,
+  // whose Deny button a reload would take away
+  function refused(card, text) {
+    if (card.hasAttribute("data-lost") && text.indexOf(ON_FILE) !== 0) {
+      text = text.trim();
+      text += (text.slice(-1) === "." ? " " : ". ") + EARLIER;
+    }
+    say(card, text, true);
+  }
+  // decided, and the card could not be updated: no buttons, and no other words about it
+  function unshown(card, message) {
+    card.setAttribute("data-gone", "1");
+    qa("button", card).forEach(function (b) { b.disabled = true; });
+    say(card, (message ? message + " " : "") + UNSHOWN, false);
+  }
+  function said(card) {
+    var m = q(".fb", card);
+    return m ? m.textContent : "";
+  }
   function say(card, text, bad) {
     var m = q(".fb", card);
     if (!m) { m = doc.createElement("p"); card.appendChild(m); }
@@ -183,7 +262,7 @@ _JS = r"""
     c.textContent = shown === total ? String(total) : shown + " of " + total;
   }
   function settle(card, j) {
-    qa("form, .editbox, .state", card).forEach(function (n) { n.remove(); });
+    qa("form, .editbox, .state, .fb", card).forEach(function (n) { n.remove(); });
     var ap = q(".ap", card);
     if (ap && j.state_html) { ap.insertAdjacentHTML("beforeend", j.state_html); }
     var d = q("details", card);
@@ -216,6 +295,9 @@ _JS = r"""
     var btns = qa("button", card);
     btns.forEach(function (b) { b.disabled = true; });
     function undo() { btns.forEach(function (b) { b.disabled = false; }); }
+    card.setAttribute("data-sending", "1");
+    var sent = body.get("request_id");
+    var made = null;  // the hub's words, once it has said the decision was made
     fetch(f.action, {
       method: "POST",
       credentials: "same-origin",
@@ -224,13 +306,36 @@ _JS = r"""
     }).then(function (r) {
       return r.text().then(function (t) { return {ok: r.ok, status: r.status, text: t}; });
     }).then(function (x) {
+      card.removeAttribute("data-sending");
+      answers += 1;
       var j = null;
       try { j = JSON.parse(x.text); } catch (e) { j = null; }
-      if (x.ok && j && j.ok) { settle(card, j); return; }
-      say(card, (j && j.message) || x.text || ("refused (" + x.status + ")"), true);
+      // the hub's own words only: its JSON about this request, or its one-line plain-text refusal
+      // of a request it did not act on.  Anything else (an error page or JSON from something in
+      // between, a sign-in page) says nothing about the decision and is never printed.
+      var ours = j && j.request_id === sent ? j : null;
+      if (x.ok && ours && ours.ok === true && typeof ours.state_html === "string") {
+        made = typeof ours.message === "string" ? ours.message : "";
+        card.removeAttribute("data-lost");
+        settle(card, ours);
+        return;
+      }
+      var refusal = null;
+      if (ours && ours.ok === false && ours.outcome === "refused" && typeof ours.message === "string") {
+        refusal = ours.message;
+      } else if (x.status >= 400 && x.status < 500 && /^(refused|forbidden): [^\n]*\n?$/.test(x.text)) {
+        refusal = x.text;
+      } else if (x.status === 401 && !ours) {
+        refusal = SIGNED_OUT;
+      }
+      if (refusal === null) { lost(card); } else { refused(card, refusal); }
       undo();
-    }, function () {
-      say(card, "The hub did not answer; nothing was changed.", true);
+    }).catch(function (e) {
+      console.error(e);
+      card.removeAttribute("data-sending");
+      answers += 1;
+      if (made !== null) { unshown(card, made); return; }
+      lost(card);
       undo();
     });
   });
@@ -246,6 +351,9 @@ _JS = r"""
     ev.preventDefault();
     var to = u.pathname + u.search;
     if (plain || !window.fetch || !window.DOMParser || !history.replaceState) { location.replace(to); return; }
+    // a swapped board would take the answer to a decision on its way with it
+    if (q(".pane[data-sending]")) { return; }
+    var asked = answers;
     fetch(to, {credentials: "same-origin", headers: {"Accept": "text/html"}}).then(function (r) {
       if (!r.ok) { throw new Error("status"); }
       return r.text();
@@ -253,6 +361,7 @@ _JS = r"""
       var n = new DOMParser().parseFromString(t, "text/html").querySelector(".aps");
       var o = q(".aps");
       if (!n || !o) { throw new Error("shape"); }
+      if (q(".pane[data-sending]") || answers !== asked) { return; }
       o.replaceWith(doc.importNode(n, true));
       fresh(new DOMParser().parseFromString(t, "text/html"), "#grounding");
       history.replaceState(null, "", to);
@@ -265,6 +374,7 @@ _JS = r"""
   // card is replaced, new ones appear, decided ones leave, and the scroll position is held.
   function engaged(card) {
     var a = doc.activeElement;
+    if (card.hasAttribute("data-sending") || card.hasAttribute("data-lost")) { return true; }
     if (a && a !== doc.body && card.contains(a)) { return true; }
     if (q(".editbox[open]", card) || (q(".fb.bad", card) && !card.hasAttribute("data-gone"))) { return true; }
     return qa("input[type=text], textarea", card).some(function (n) { return n.value !== n.defaultValue; });
@@ -281,15 +391,38 @@ _JS = r"""
     qa("button", card).forEach(function (b) { b.disabled = true; });
     say(card, text, true);
   }
+  // the request this card is about has left the list, or takes no decision any more
+  function closed(card, text) {
+    if (card.hasAttribute("data-sending")) { return; }  // its own answer is still on the way
+    gone(card, card.hasAttribute("data-lost") ? DECIDED : text);
+  }
   function sync(oc, nc) {
     var om = q(".meta", oc), nm = q(".meta", nc);
     if (om && nm && om.innerHTML !== nm.innerHTML) { om.replaceWith(doc.importNode(nm, true)); }
     var nt = q("input[name=token]", nc);
     if (nt) {
       qa("input[name=token]", oc).forEach(function (i) { i.value = nt.value; });
-    } else if (q("input[name=token]", oc)) {
-      gone(oc, "This request was decided elsewhere while you were working on it. What you typed is kept here; nothing was sent.");
+      // the approval on file ran out unused, or the lost decision is not there: it can be given
+      var again = said(oc).indexOf(ON_FILE) === 0 ? q(".st-lapsed", nc) : oc.hasAttribute("data-lost") && said(oc) === UNKNOWN;
+      if (again) { say(oc, STILL, true); }
+    } else if (q("input[name=token]", oc) && nc.getAttribute("data-needs") !== "1" && said(oc).indexOf(ON_FILE) !== 0) {
+      // (still needing a decision but without a form: this viewer may no longer decide.  A card
+      // told what approval is on file keeps those words and its Deny button)
+      closed(oc, "This request was decided elsewhere while you were working on it. What you typed is kept here; nothing was sent.");
     }
+  }
+  // what was typed into a card, and what was open, carried to the card that replaces it
+  function keepTyped(oc, nc) {
+    ["form.act", "form.edit"].forEach(function (f) {
+      qa(f + " input[type=text], " + f + " textarea", oc).forEach(function (n) {
+        var t = q(f + " [name=" + n.name + "]", nc);
+        if (t && n.value !== n.defaultValue) { t.value = n.value; }
+      });
+    });
+    ["details", "details.editbox", "details.review"].forEach(function (s) {
+      var od = q(s, oc), nd = q(s, nc);
+      if (od && nd) { nd.open = od.open; }
+    });
   }
   // a part outside the board follows the server too: the grounding score counts the cards shown
   function fresh(nd, id) {
@@ -325,6 +458,12 @@ _JS = r"""
       if (!oc) {
         cur = doc.importNode(nc, true);
         place(cur);
+      } else if (oc.hasAttribute("data-gone") && q("input[name=token]", nc)) {
+        // it takes a decision again (an approval that ran out unused): the live card, not dead buttons
+        cur = doc.importNode(nc, true);
+        keepTyped(oc, cur);
+        oc.replaceWith(cur);
+        place(cur);
       } else if (engaged(oc) || (reading(oc) && oc.getAttribute("data-needs") === nc.getAttribute("data-needs"))) {
         sync(oc, nc);
         cur = oc;
@@ -342,7 +481,7 @@ _JS = r"""
     qa(".pane", o).forEach(function (oc) {
       if (seen[oc.id]) { return; }
       if (engaged(oc)) {
-        gone(oc, "This request is no longer awaiting a decision (decided, withdrawn or re-filed elsewhere). What you typed is kept here; nothing was sent.");
+        closed(oc, "This request is no longer awaiting a decision (decided, withdrawn or re-filed elsewhere). What you typed is kept here; nothing was sent.");
       } else {
         oc.remove();
       }
@@ -363,12 +502,13 @@ _JS = r"""
   function poll() {
     if (polling || doc.hidden || !window.fetch || !window.DOMParser) { return; }
     var at = location.pathname + location.search;
+    var asked = answers;
     polling = true;
     fetch(at, {credentials: "same-origin", headers: {"Accept": "text/html"}}).then(function (r) {
       if (!r.ok) { throw new Error("status"); }
       return r.text();
     }).then(function (t) {
-      if (location.pathname + location.search !== at) { return; }
+      if (location.pathname + location.search !== at || answers !== asked) { return; }
       merge(new DOMParser().parseFromString(t, "text/html"));
     }).catch(function () {}).then(function () { polling = false; });
   }
@@ -384,6 +524,16 @@ _JS = r"""
   setTimeout(tick, (period() > 0 ? period() : 5) * 1000);
 })();
 """
+for _name, _words in (
+    ("UNKNOWN", UNKNOWN),
+    ("DECIDED", DECIDED),
+    ("STILL", STILL),
+    ("EARLIER", EARLIER),
+    ("UNSHOWN", UNSHOWN),
+    ("ON_FILE", ON_FILE),
+    ("SIGNED_OUT", SIGNED_OUT),
+):
+    _JS = _JS.replace(f"__{_name}__", json.dumps(_words))
 
 
 def script_hash() -> str:
@@ -806,6 +956,32 @@ def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
 
 def _reason(exc: Exception) -> str:
     return str(getattr(exc, "reason", "") or type(exc).__name__)
+
+
+def _outcome_unknown(exc: Exception) -> bool:
+    """Whether a failure of ``approve``/``deny`` leaves it unknown if the decision was filed.  A
+    refusal the broker states (:class:`Denied`, invalid arguments, or a reason of its own such as
+    ``not-awaiting-approval``) is not."""
+    if isinstance(exc, (Denied, InvalidArguments)):
+        return False
+    reason = getattr(exc, "reason", "")
+    return not reason or reason != reason.lower() or reason in _UNKNOWN_REASONS
+
+
+def _report(exc: Exception) -> None:
+    """A failed decision, on stderr; never at the cost of the answer.  A message is printed only for
+    ``transport-error``, whose text is the client's own; the broker's refusals by their reason; and
+    anything else is a bug in the hub or under it: its type and stack.  So nothing the approver sent
+    (note, edited text, token) can be quoted."""
+    with contextlib.suppress(OSError, ValueError):
+        head = f"hnx status serve: decide: {type(exc).__name__}"
+        if not isinstance(exc, BrokerError):
+            print(head, file=sys.stderr)
+            traceback.print_tb(exc.__traceback__, file=sys.stderr)
+            return
+        reason = _reason(exc)
+        detail = " ".join(str(exc).split())[:300] if reason == "transport-error" else reason
+        print(f"{head}: {detail}", file=sys.stderr)
 
 
 def approval_valid(row: Mapping[str, Any]) -> bool:
@@ -1671,6 +1847,7 @@ class ApprovalsSite:
         bop = "deny" if op == "deny" else "approve"  # the broker's operation (and audit name)
         who = f"{self.settings.issuer}:{subject}"
         now = self.clock()
+        sent = False  # whether the broker has been asked to act
         try:
             pending = {r.get("request_id"): r for r in self.client.pending()}
             row = pending.get(rid)
@@ -1679,16 +1856,44 @@ class ApprovalsSite:
                 # a valid approval keeps it pending; an approval that ran (the request is gone)
                 # or expired (the request is pending without one) is not "already approved"
                 standing = bop == "deny" if row is None else True
+                filed = []
+                if row is not None:  # approved already: with the text this press carries?
+                    filed = self.client.audit(
+                        request_id=rid, operation="approve", outcome="ok", tail=1
+                    )
+                    pressed = modified_text_digest(text) if text is not None else None
+                    if filed and filed[-1].get("modified_digest") != pressed:
+                        how = (
+                            "without your changes"
+                            if not filed[-1].get("modified_digest")
+                            else "with changes"
+                            if pressed is None
+                            else "with other changes than yours"
+                        )
+                        # the Deny button is on the card that pressed; without script there
+                        # is no such card
+                        deny = (
+                            " Denying it with the Deny button on this card stops it only if it "
+                            "has not run yet."
+                            if "application/json" in (headers.get("Accept") or "")
+                            else ""
+                        )
+                        return refuse(
+                            409, op, f"{ON_FILE}{how}; nothing was changed by this press.{deny}"
+                        )
                 if standing and self._already(rid, bop, subject):
                     self.access_log.append(user, op, outcome="unchanged", reason="already", **log)
+                    # the approval on file says who gave it and with what, not this press
+                    rec = filed[-1] if filed else {"caller": who}
+                    changed = bool(rec.get("modified_digest"))
+                    said = _DECISIONS["modify" if changed else bop]
+                    word = "already-approved" if bop == "approve" else "already-denied"
                     return self._answer(
                         headers,
                         rid,
-                        "already-approved" if bop == "approve" else "already-denied",
-                        f"Request {rid} was already {_DECISIONS[bop]}.",
-                        self._state_line(
-                            "approved" if bop == "approve" else "denied", {"caller": who}, now
-                        ),
+                        word + ("-changes" if changed else ""),
+                        f"Request {rid} was already {said}.",
+                        self._state_line("approved" if bop == "approve" else "denied", rec, now),
                     )
                 return refuse(409, op, "not awaiting approval")
             if row.get("digest") != digest:
@@ -1699,6 +1904,7 @@ class ApprovalsSite:
                     return refuse(400, op, "modified_param is not this request's proposal text")
                 if text == primary[1].replace("\r\n", "\n"):
                     return refuse(400, op, "no changes to the text: use Approve")
+                sent = True
                 self.client.approve(
                     rid,
                     self.settings.issuer,
@@ -1709,12 +1915,26 @@ class ApprovalsSite:
                     modified_digest=modified_text_digest(text),
                 )
             elif op == "approve":
+                sent = True
                 self.client.approve(rid, self.settings.issuer, subject, note=note)
             else:
+                sent = True
                 self.client.deny(rid, self.settings.issuer, subject, note=note)
         except Exception as exc:
+            _report(exc)
             reason = _reason(exc)
             code = 502 if reason == "transport-error" else 403
+            if not sent:  # nothing reached the broker's decision: this one is known
+                self.access_log.append(
+                    user, op, outcome="refused", reason=f"broker: {reason}", **log
+                )
+                message = f"refused, nothing was sent: broker: {reason}"
+                return self._failed(headers, rid, code, "refused", message)
+            if _outcome_unknown(exc):
+                self.access_log.append(
+                    user, op, outcome="unknown", reason=f"broker: {reason}", **log
+                )
+                return self._failed(headers, rid, 502, "unknown", UNKNOWN)
             return refuse(code, op, f"broker: {reason}")
         self.access_log.append(user, op, outcome="ok", **log)
         stamp = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1734,6 +1954,16 @@ class ApprovalsSite:
         who = f"{self.settings.issuer}:{subject}"
         rows = self.client.audit(request_id=rid, operation=op, outcome="ok", tail=50)
         return any(r.get("caller") == who for r in rows)
+
+    @staticmethod
+    def _failed(headers: Any, rid: str, code: int, outcome: str, message: str) -> Response:
+        """A decision that got no answer from the broker to act on: JSON for the page's script
+        (``outcome``: ``refused`` when nothing was sent, ``unknown`` when it may have been filed),
+        else the same words as text."""
+        if "application/json" in (headers.get("Accept") or ""):
+            doc = {"ok": False, "outcome": outcome, "request_id": rid, "message": message}
+            return code, "application/json", json.dumps(doc).encode("utf-8"), {}
+        return _text(code, UNKNOWN_FORM if outcome == "unknown" else message)
 
     @staticmethod
     def _answer(
