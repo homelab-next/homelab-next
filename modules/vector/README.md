@@ -68,6 +68,11 @@ live only in the private overlay.
      events, the raw syslog relayed to the manager and Vector's own buffers are not cleaned.
    - Command lines are masked (see "Secrets in command lines"), then the event is archived
      (`raw_archive`) and remapped to its OCSF classes.
+   - A stop or restart of the sidecar takes nothing more and finishes what Vector has handed over, for
+     5 seconds at most (Vector counts what it wrote to the socket as delivered). What Vector still holds
+     in its own write buffer (8 kB) at that moment is lost: measured with Vector 0.46.1, one event per
+     restart at 200 events a second, 16 at 3,000. Vector logs it as `Events dropped`, not with the full
+     number. If Vector itself is gone or takes nothing, what the sidecar holds is lost after the 5 seconds.
 4. **Stage** (Vector). Each row goes to `s3://<bucket>/<prefix><table>/dt=YYYY-MM-DD/hour=HH/<id>.ndjson.gz`
    (gzipped newline-delimited JSON), batched at 32 MiB or 60 s, through a disk buffer that blocks its
    source when full and never drops. The lake writer commits each table to the lake.

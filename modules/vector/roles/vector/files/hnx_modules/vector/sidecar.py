@@ -77,6 +77,8 @@ OBSERVE = ("peer", "agent", "recorded")
 KINDS = tuple(ocsf.MAPPERS)
 KNOWN_TABLES = {ocsf.RAW_TABLE, *ocsf.CLASSES}
 MAX_LINE = 1 << 20  # a line over 1 MiB is archived truncated, never buffered whole
+STOP_GRACE = 5.0  # seconds to finish what was handed over before a stop (the engine kills after 10)
+TICK = 0.2  # no wait of the sender is longer before it looks whether it is to give up
 
 
 class ConfigError(ValueError):
@@ -445,29 +447,81 @@ def _publish(path: Path, text: str) -> None:
 class Sender:
     """The connection to Vector's receiving socket: a line is sent whole or retried until it is
     (at-least-once; the lake's content key makes a replayed line a no-op).  While it cannot
-    connect, the sidecar reads no more input, so the pressure lands in Vector's disk buffer."""
+    connect, or Vector does not read, the sidecar reads no more input, so the pressure lands in
+    Vector's disk buffer."""
 
     def __init__(self, path: str, sleep: Callable[[float], None] = time.sleep):
         self.path, self.sleep, self.sock = path, sleep, None
+        self.data, self.at = memoryview(b""), 0  # what is being sent, and how much of it is out
 
     def send(self, data: bytes, stop: Callable[[], bool] = lambda: False) -> bool:
-        delay = 0.2
-        while not stop():
+        self.data, self.at = memoryview(data), 0
+        return self.finish(stop)
+
+    def finish(self, stop: Callable[[], bool] = lambda: False) -> bool:
+        """Send what is left of the data `send` was given.  False when ``stop`` said so first: the
+        rest is kept, and the next call goes on where this one ended, so no line is cut."""
+        delay = TICK
+        while self.at < len(self.data):
+            if stop():
+                return False
             try:
                 if self.sock is None:
-                    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                    s.connect(self.path)
-                    self.sock = s
-                self.sock.sendall(data)
-                return True
+                    self._connect()
+                self.at += self.sock.send(self.data[self.at :])
+            except TimeoutError:
+                continue  # Vector does not read just now
             except OSError:
                 if self.sock is not None:
-                    with contextlib.suppress(OSError):
-                        self.sock.close()
-                self.sock = None
-                self.sleep(delay)
-                delay = min(delay * 2, 5.0)
-        return False
+                    self.sock.close()
+                self.sock, self.at = None, 0  # a new connection gets the whole of it
+                until = time.monotonic() + delay
+                while not stop() and (left := until - time.monotonic()) > 0:
+                    self.sleep(min(left, TICK))
+                delay = min(delay * 2, 1.0)  # so a stop's few seconds hold several tries
+        self.data, self.at = memoryview(b""), 0
+        return True
+
+    def _connect(self) -> None:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.connect(self.path)
+        except OSError:
+            s.close()
+            raise
+        s.settimeout(TICK)
+        self.sock = s
+
+
+def _drain(
+    srv: socket.socket,
+    listen: str,
+    held: list[tuple[socket.socket, bytes]],
+    handle: Callable[[bytes, Callable[[], bool]], bytes],
+) -> None:
+    """The end of a run.  Vector counts what it wrote to the socket as delivered, so from then on it
+    is here and nowhere else: no more is taken (Vector keeps what it cannot write), and what was
+    taken is handled and sent on, for ``STOP_GRACE`` seconds at most."""
+    until = time.monotonic() + STOP_GRACE
+
+    def late() -> bool:
+        return time.monotonic() > until
+
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(listen)  # first: Vector connects again as soon as it is cut off
+    srv.setblocking(False)
+    with contextlib.suppress(BlockingIOError):
+        while True:  # who is connected and was not looked at yet
+            held.append((srv.accept()[0], b""))
+    srv.close()
+    for conn, _ in held:
+        with contextlib.suppress(OSError):
+            conn.shutdown(socket.SHUT_RD)  # the other side can write no more; what it wrote stays
+    for conn, buf in held:
+        buf = handle(buf, late)
+        with conn, contextlib.suppress(OSError):
+            while not late() and (chunk := conn.recv(65536)):
+                buf = handle(buf + chunk, late)
 
 
 def serve(
@@ -497,6 +551,25 @@ def serve(
     srv.listen(4)
     srv.settimeout(1.0)
     sender = Sender(forward)
+
+    def handle(buf: bytes, given_up: Callable[[], bool]) -> bytes:
+        """The whole lines of ``buf``, handled and sent on; what is left of it comes back."""
+        while sender.finish(given_up) and b"\n" in buf and not given_up():
+            raw, buf = buf.split(b"\n", 1)
+            out = handle_line(
+                raw.decode("utf-8", "replace"),
+                tables.cfg,
+                tables.runtimes,
+                tables.sources,
+                datetime.now(UTC),
+                counters,
+                marked,
+            )
+            if out:
+                sender.send(("\n".join(out) + "\n").encode(), given_up)
+        return buf
+
+    held: list[tuple[socket.socket, bytes]] = []  # at a stop: the connection, and what was read
     last = 0.0
     while not stop.is_set():
         now = time.monotonic()
@@ -510,41 +583,31 @@ def serve(
             continue
         conn.settimeout(1.0)
         buf = b""
-        with conn:
-            while not stop.is_set():
-                try:
-                    chunk = conn.recv(65536)
-                except TimeoutError:
-                    if time.monotonic() - last >= interval:
-                        tables.refresh()
-                        write_status(status, tables, counters, {"listening": True})
-                        last = time.monotonic()
-                    continue
-                if not chunk:
-                    break
-                # a stream that never pauses (a backlog being read) never reaches the timeout
-                # branch: the status is written here too, or it reads stale while rows flow
+        while not stop.is_set():
+            try:
+                chunk = conn.recv(65536)
+            except TimeoutError:
                 if time.monotonic() - last >= interval:
                     tables.refresh()
                     write_status(status, tables, counters, {"listening": True})
                     last = time.monotonic()
-                buf += chunk
-                while b"\n" in buf:
-                    raw, buf = buf.split(b"\n", 1)
-                    out = handle_line(
-                        raw.decode("utf-8", "replace"),
-                        tables.cfg,
-                        tables.runtimes,
-                        tables.sources,
-                        datetime.now(UTC),
-                        counters,
-                        marked,
-                    )
-                    if out and not sender.send(("\n".join(out) + "\n").encode(), stop.is_set):
-                        break
-                if len(buf) > 2 * MAX_LINE:  # no newline in 2 MiB: not our protocol
-                    counters.bump("-", "refused")
-                    buf = b""
+                continue
+            if not chunk:
+                conn.close()
+                break
+            # a stream that never pauses (a backlog being read) never reaches the timeout
+            # branch: the status is written here too, or it reads stale while rows flow
+            if time.monotonic() - last >= interval:
+                tables.refresh()
+                write_status(status, tables, counters, {"listening": True})
+                last = time.monotonic()
+            buf = handle(buf + chunk, stop.is_set)
+            if len(buf) > 2 * MAX_LINE and not stop.is_set():
+                counters.bump("-", "refused")  # no newline in 2 MiB: not our protocol
+                buf = b""
+        else:
+            held.append((conn, buf))
+    _drain(srv, listen, held, handle)
     write_status(status, tables, counters, {"listening": False})
     return 0
 
