@@ -49,13 +49,18 @@ SUITE = Suite(
     "typed signals, the run's key and trace on every call, servers from the grants file",
     "conformance.protocols.agent_runner:AgentRunner",
     tier="extended",
-    version="1.0.1",
+    version="1.0.2",
 )
 
 HERE = Path(__file__).resolve().parent.parent / "fakes"
 PROBE = HERE / "agent_runner_probe.py"
 STDIO = HERE / "runner_mcp_stdio.py"
-WAIT_S = 60.0
+#: a session's ceiling unless a check sets its own. A session that is expected to end cleanly is
+#: judged by its answer, not by the machine's speed: a real runtime takes tens of seconds to start
+#: and run one turn on a small runner. A check of the ceiling or of the stall sets short limits, and a short wait where time matters.
+CEILING_S = 180.0
+#: how long a check waits for a session: past the ceiling, so the launcher ends it and names why
+WAIT_S = CEILING_S + 30.0
 ROLE = "main-reasoner"
 
 
@@ -147,7 +152,7 @@ class World:
                 "cloud": False,
             },
             "limits": {
-                "timeout_s": 60,
+                "timeout_s": CEILING_S,
                 "stall_timeout_s": 0,
                 "max_turns": 10,
                 "liveness": "progress",
@@ -277,7 +282,7 @@ def _cancel(r, w):
     h = r.start(w.run(servers=["notes"], script=[{"hang": 30}]), w.gateway)
     w.handles.append((r, h))
     try:
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + CEILING_S  # the runtime starts the server
         while not _pid_written(pidfile) and time.monotonic() < deadline:
             time.sleep(0.05)
         assert _pid_written(pidfile), "the session's stdio server never started its descendant"
@@ -371,7 +376,8 @@ def _stall_corroborated(r, w):
         f"call records the gateway never answered counted as progress: {out.cls} ({out.detail})"
     )
     w.gateway.lag_s = 300.0  # the records cannot be judged for the whole run
-    _, out = _session(r, w, w.run(limits=lim), body=_probe("spin"))
+    # a short wait too: a launcher whose ceiling comes late is cancelled, and that is not the class
+    _, out = _session(r, w, w.run(limits=lim), body=_probe("spin"), timeout=30)
     assert out.cls == "TimeoutCeiling", (
         "a session burning CPU while the gateway's records could not be judged ended "
         f"{out.cls} ({out.detail}), not at its ceiling"
