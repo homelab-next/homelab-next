@@ -2,14 +2,26 @@
 - name: Validate the inputs
   ansible.builtin.include_tasks: validate.yml
 
+- name: Remove an older gateway key first, where the gateway is off
+  ansible.builtin.include_tasks: gateway_off.yml
+  when: not raptor_gateway_enabled | bool
+
 - name: Refuse a gateway key that is not in its form before anything is installed
   ansible.builtin.include_tasks: credentials.yml
+  when: raptor_gateway_enabled | bool
 
 - name: Install the system packages
   ansible.builtin.include_tasks: packages.yml
 
 - name: Create the service user and the directories
   ansible.builtin.include_tasks: dirs.yml
+
+- name: Refuse to put an older release back
+  ansible.builtin.include_tasks: release.yml
+
+# before the source: an older wrapper does not know the mark of an unfinished install (installing.yml)
+- name: Write the allowlist and install the wrapper
+  ansible.builtin.include_tasks: wrapper.yml
 
 - name: Clone the pinned source
   ansible.builtin.include_tasks: source.yml
@@ -30,6 +42,13 @@
 
 - name: Write the gateway env file
   ansible.builtin.include_tasks: config.yml
+  when: raptor_gateway_enabled | bool
 
-- name: Write the allowlist and install the wrapper
-  ansible.builtin.include_tasks: wrapper.yml
+- name: Fetch the rules a scan uses, where the cache is not as recorded
+  ansible.builtin.include_tasks: rules.yml
+
+- name: Scan the built-in sample
+  ansible.builtin.include_tasks: selftest.yml
+
+- name: Record the installed release (last, after everything else worked)
+  ansible.builtin.include_tasks: installed.yml

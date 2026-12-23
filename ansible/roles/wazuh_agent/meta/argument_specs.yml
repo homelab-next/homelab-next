@@ -17,7 +17,12 @@ argument_specs:
         default: "1"
       wazuh_agent_repository:
         type: str
-        description: Vendor package repository root (https); a lab mirror may stand in for it.
+        description: >-
+          Vendor package repository root, https:// or http://; a lab mirror may stand in for it. Over
+          http somebody on the way can see which packages are asked for and can hold back updates (the
+          vendor's Release file sets no Valid-Until, so apt does not notice an old list), but cannot
+          change them. The signing key is fetched with get_url, which reads the run's http_proxy and
+          not apt's proxy file, so a guest with a relay only in apt's configuration fails at that fetch.
         default: https://packages.wazuh.com
       wazuh_agent_key_fingerprints:
         type: list

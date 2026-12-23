@@ -276,11 +276,35 @@ def _guests(
     if where is None:
         return None
     try:
-        guests = gh.read(where)
+        guests = gh.read(where, _zones(args, lab, site, notes))
     except gh.GuestsUnreadable as exc:
         raise ld.LoaderError(f"guest records {where}: {exc}") from None
     notes.append(f"{len(guests.hosts)} guest record(s) read from {where}")
     return guests
+
+
+def _zones(args: argparse.Namespace, lab: Path | None, site: Any, notes: list[str]) -> Any:
+    """The zones of the network model (``--network``, else the overlay's ``lab/site.yml``), read as
+    ``hnx guests`` reads them and only when a host is ``isolated``: its guest may name a zone as
+    what filters it.  None, and a note, when there is no network model."""
+    from homelabnext.compute.model import ComputeError
+    from homelabnext.compute.zones import open_site
+
+    hosts = [h for h in site["hosts"].values() if isinstance(h, dict) and "guest" in h]
+    if not any(h.get("isolated") for h in hosts):
+        return None
+    path = getattr(args, "network", None) or _existing(lab and lab / "site.yml")
+    if path is None:
+        notes.append(
+            "no network model (--overlay with lab/site.yml): where an isolated host's guest names "
+            "a zone as its filter (filtered_by), it was not checked that the zone denies the "
+            "internet"
+        )
+        return None
+    try:
+        return open_site(path)[0]
+    except (ComputeError, KeyError, TypeError, AttributeError) as exc:
+        raise ld.LoaderError(f"network model {path}: its zones cannot be read: {exc}") from None
 
 
 def _judged_on() -> dt.date:

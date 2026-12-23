@@ -34,6 +34,31 @@
   changed_when: false
   when: not raptor_pinned and raptor_local.stdout | length > 0
 
+- name: Ask the remote which commit the release tag names
+  ansible.builtin.command:
+    argv: [git, ls-remote, "{{ raptor_source_repository }}", "refs/tags/{{ raptor_version }}", "refs/tags/{{ raptor_version }}^{}"]
+  environment: "{{ raptor_install_environment }}"
+  register: raptor_remote_tag
+  changed_when: false
+  check_mode: false
+  when: not raptor_pinned
+
+# before anything is fetched: the checkout that is there stays as it is
+- name: Refuse a tag that does not name the pinned commit
+  ansible.builtin.assert:
+    that: raptor_tag_commit == raptor_source_commit
+    fail_msg: >-
+      raptor: release {{ raptor_version }} is at {{ raptor_tag_commit or 'no commit (there is no such tag)' }},
+      not the pinned {{ raptor_source_commit }}: the tag moved or the pin is wrong; the source was not touched
+  vars:
+    # an annotated tag has a second line, the commit it points at
+    raptor_tag_commit: "{{ (raptor_remote_tag.stdout_lines | last | default('')).split() | first | default('') }}"
+  when: not raptor_pinned
+
+# after the refusals, which leave a working install as it is; before the first change to what a scan uses
+- name: Mark the install as unfinished
+  ansible.builtin.include_tasks: installing.yml
+
 - name: Clone the source at the pinned release tag (force resets drift in tracked files)
   ansible.builtin.git:
     repo: "{{ raptor_source_repository }}"
@@ -41,6 +66,7 @@
     version: "{{ raptor_version }}"
     depth: "{{ omit if raptor_local.stdout else 1 }}"
     force: true
+  environment: "{{ raptor_install_environment }}"
   register: raptor_clone
   when: not raptor_pinned
 
@@ -67,9 +93,9 @@
   changed_when: false
   check_mode: false
 
-- name: Refuse a tag that no longer points at the pinned commit
+- name: Refuse a checkout that is not the pinned commit
   ansible.builtin.assert:
     that: raptor_head.stdout | trim == raptor_source_commit
     fail_msg: >-
-      raptor: release {{ raptor_version }} is at {{ raptor_head.stdout | trim }}, not the pinned
-      {{ raptor_source_commit }}: the tag moved or the pin is wrong; nothing was installed from it
+      raptor: {{ raptor_src }} is at {{ raptor_head.stdout | trim }}, not the pinned {{ raptor_source_commit }}:
+      the tag moved while it was fetched. Remove {{ raptor_src }}: a run would use what is in it

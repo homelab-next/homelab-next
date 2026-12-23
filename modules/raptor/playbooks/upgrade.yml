@@ -4,6 +4,8 @@
 # the tag and reinstalls the packages (the install-time egress is needed again).
 #   ansible-playbook -i <inventory> modules/raptor/playbooks/upgrade.yml \
 #     -e raptor_target_version=<vX.Y.Z> -e raptor_target_commit=<40 hex>
+# Then set raptor_version and raptor_source_commit in the site's settings to the same: a converge that
+# still names the older release is refused.
 - name: Upgrade the self-assessment framework
   hosts: mod_raptor_server
   become: true
@@ -22,3 +24,8 @@
       vars:
         raptor_version: "{{ raptor_target_version }}"
         raptor_source_commit: "{{ raptor_target_commit }}"
+    - name: Say what keeps it
+      ansible.builtin.debug:
+        msg: >-
+          Set raptor_version: {{ raptor_target_version }} and raptor_source_commit: {{ raptor_target_commit }}
+          in the site's settings; until then the next converge is refused.

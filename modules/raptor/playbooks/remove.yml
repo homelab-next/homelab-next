@@ -19,5 +19,8 @@
         - "{{ raptor_env_file | default('/etc/hnx-raptor/gateway.env') }}"
         - "{{ raptor_wrapper_path | default('/usr/local/bin/hnx-raptor') }}"
         - "{{ raptor_config_file | default('/etc/hnx-raptor/config.json') }}"
+        # nothing is installed any more: the next install starts from its settings
+        - "{{ raptor_config_dir | default('/etc/hnx-raptor') }}/installed.json"
+        - "{{ raptor_config_dir | default('/etc/hnx-raptor') }}/installing"
         # a token `snyk auth` left behind (the data root itself is kept)
         - "{{ raptor_data_root | default('/var/lib/hnx-modules/raptor') }}/home/.config/configstore/snyk.json"

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Read the state directory's state
+      ansible.builtin.stat:
+        path: "{{ range_composer_state_dir }}"
+      register: range_composer_health_dir
+    - name: The state directory is root's and closed to others
+      when: not ansible_check_mode
+      ansible.builtin.assert:
+        that:
+          - range_composer_health_dir.stat.exists
+          - range_composer_health_dir.stat.isdir
+          - range_composer_health_dir.stat.pw_name == 'root'
+          - range_composer_health_dir.stat.mode == '0750'
+  tags: [health]

@@ -15,4 +15,5 @@
     owner: root
     group: root
     mode: "0755"
+  environment: "{{ raptor_install_environment }}"
   when: raptor_snyk_enabled | bool

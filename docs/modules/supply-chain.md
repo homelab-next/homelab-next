@@ -12,7 +12,8 @@ summary_of: outline:sha256:343b5e52689202cd
 
 `exposure: isolated` (the sandbox's detonation guest, the detonation engine) lands only on a host the
 site marks `isolated: true`, and such a host carries only isolated roles: no route to the lab, no
-egress. External roles land only on `kind: external` hosts and vice versa. The compute model of
+egress. Where the host is a guest, its record must say so too: one that lets everything
+out is refused ([selection](selection.md#hosts-that-are-guests)). External roles land only on `kind: external` hosts and vice versa. The compute model of
 external hosts (IaC, image bake, access, the one-way path) is deferred to the collector pilot.
 
 ## Supply chain

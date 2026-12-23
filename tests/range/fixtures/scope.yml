@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Documentation addresses only.
+classes:
+  target:
+    cidrs: ["192.0.2.128/25"]
+  trusted:
+    cidrs: ["198.51.100.0/27"]
+  excluded:
+    cidrs: ["192.0.2.0/24", "192.0.2.230/32"]

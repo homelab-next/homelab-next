@@ -1874,6 +1874,7 @@ def check(
     site, unresolved = gh.resolve(site, guests)
     problems += [Problem("site", p) for p in unresolved]
     problems += [Problem("site", p) for p in gh.address_problems(site)]
+    problems += [Problem("site", p) for p in gh.isolation_problems(site, guests)]
     problems += [
         Problem("site", p)
         for p in mr.site_problems(

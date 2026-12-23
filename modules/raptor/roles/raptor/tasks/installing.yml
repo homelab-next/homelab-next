@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# From here until installed.yml takes it away, what a scan uses may be old and new parts mixed: the
+# wrapper refuses to start a run, and one that was going ends `degraded`. An install that breaks off
+# leaves it there. Not counted as a change: a converge that alters nothing writes and removes it too.
+- name: Mark the install as unfinished
+  ansible.builtin.copy:
+    dest: "{{ raptor_installing_marker }}"
+    content: "{{ raptor_version }} at {{ raptor_source_commit }}\n"
+    mode: "0644"
+  changed_when: false

@@ -7,13 +7,46 @@ raptor_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
 raptor_ref_pattern: '^secret:[a-z0-9][a-z0-9/_.-]*\Z'
 raptor_account_pattern: '^[a-z][a-z0-9_-]{0,31}\Z'
 raptor_url_pattern: '^https?://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._-]+)*\Z'
-raptor_target_pattern: '^(repo:(/[A-Za-z0-9_.@+-]+)+|repo:https://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9_.@+~-]+)+|host:[a-z0-9]([a-z0-9.-]*[a-z0-9])?)\Z'
+raptor_target_pattern: '^(repo:(/[A-Za-z0-9_.@+-]+)+|repo:https://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9_.@+~-]+)+|bundle:[a-z0-9]+([._-][a-z0-9]+)*|host:[a-z0-9]([a-z0-9.-]*[a-z0-9])?)\Z'
+# only backports: they are built on the release that runs, another release would bring its libraries along
+raptor_apt_release_pattern: '^([a-z]{3,20}-backports)?\Z'
+# what a known gap names: one file by its path in the repository (no wildcard, no folder, not absolute, no "..")
+raptor_gap_file_pattern: '^(?:(?!\.{1,2}/)[^/*?\[\]\\\x00-\x1f\x7f]+/)*[^/*?\[\]\\\x00-\x1f\x7f]+\.'
+raptor_gap_file_endings: {bandit: 'py\Z', gosec: 'go\Z'}
+raptor_proxy_pattern: '^(https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?)?\Z'
 raptor_src: "{{ raptor_data_root }}/src"
 raptor_venv: "{{ raptor_data_root }}/venv"
 raptor_home: "{{ raptor_data_root }}/home"
 raptor_workspace: "{{ raptor_data_root }}/workspace"
 raptor_results: "{{ raptor_data_root }}/results"
 raptor_export_dir: "{{ raptor_data_root }}/export"
+raptor_bundles: "{{ raptor_data_root }}/bundles"
+# the environment of every task that downloads, and of no other
+raptor_install_environment: "{{ {'http_proxy': raptor_install_proxy, 'https_proxy': raptor_install_proxy} if raptor_install_proxy else {} }}"
+# Semgrep's registry packs a scan of this release can ask for: the name it asks by, and the registry's
+# own name. python-django and python-flask are upstream's names for packs the registry calls django and
+# flask; under upstream's names they do not exist, and a repository with templates/ would always end
+# degraded. Upstream's cache-packs.py fetches them; the registry has no versions, so their content is
+# recorded at install (rules.json) and every scan compares it.
+raptor_rule_packs:
+  security-audit: security-audit
+  owasp-top-ten: owasp-top-ten
+  secrets: secrets
+  command-injection: command-injection
+  jwt: jwt
+  default: default
+  xss: xss
+  "0xdea": "0xdea"
+  trailofbits: trailofbits
+  python-django: django
+  python-flask: flask
+raptor_rule_cache: "{{ raptor_src }}/engine/semgrep/rules/registry-cache"
+raptor_rules_record: "{{ raptor_config_dir }}/rules.json"
+raptor_installed_record: "{{ raptor_config_dir }}/installed.json"
+# there from an install's first change to its last step; the wrapper starts no run beside it
+raptor_installing_marker: "{{ raptor_config_dir }}/installing"
+# the sample scan of the install and the health hook
+raptor_selftest_timeout_s: 900
 raptor_env_file: "{{ raptor_config_dir }}/gateway.env"
 raptor_config_file: "{{ raptor_config_dir }}/config.json"
 # the tools beside upstream's: bin/ (gosec, snyk), codeql/ (the bundle), Bandit's own venv. The

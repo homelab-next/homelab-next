@@ -14,7 +14,7 @@ packages the tool: which targets are assessed, and when, is the operator's, and 
 widen that on its own (see "Targets: the allowlist"). It fits ADR-0056 (defensive agents adapt the
 lab's defences by self-audit and self-validation) as the code-review and self-assessment workbench,
 and ADR-0030 (agents act only through the broker): nothing here gives an agent a channel, a run is
-started by a person, and the gateway key is its own principal's (ADR-0045).
+started by a person, and a gateway key, where one is installed, is its own principal's (ADR-0045).
 
 **Scope:** self-audit, self-assessment and code review of lab-owned code and lab-owned hosts. Use
 against anything the lab does not own requires explicit permission, and the allowlist is how that is
@@ -28,8 +28,8 @@ is secure; the same holds here.
 | Licence | MIT (upstream `LICENSE`); each tool keeps its own terms: Semgrep LGPL-2.1, Bandit, gosec and Snyk CLI Apache-2.0, CodeQL the [GitHub CodeQL Terms](https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md), not open source (below); upstream's `THIRD_PARTY_NOTICES.md` also applies |
 | Host role | `server`: kind `vm`, **exposure `isolated`**, baseline `base`, footprint 8 vCPU, 32 GB, 100 GB |
 | Role | `raptor` (role interface v1), a plain role (no container) |
-| Requires | `cap:secrets` (the gateway key, by name) and `cap:inference` (the gateway) |
-| Egress | install and upgrade only, optional; at run time the gateway and the allowlisted targets (see Egress) |
+| Requires | `cap:secrets`; prefers `cap:inference` (the gateway, a switch that is off by default) |
+| Egress | install and upgrade only, optional, a proxy will do; a repository scan has no network at all (see Egress) |
 
 ## Placement: an isolated guest, and only one
 
@@ -37,31 +37,63 @@ The module's host role declares `exposure: isolated`, so the loader **refuses th
 the host it lands on is marked `isolated: true` by the site. The module picks no VLAN, address or VM
 id: those are the overlay's. A guest that is not isolated never gets this role.
 
-The generated network policy gives an `isolated` role an empty chain (it accepts nothing and drops
-everything), so **the guest's own reach to the gateway and to the allowlisted targets is the site's
-rules for the isolated network**, written by address, exactly as for the other isolated feature
-module. The module declares what it needs (below); it does not open it.
+The generated network policy gives an `isolated` role an empty chain, but that chain holds only what
+runs in the module's slice, and a run is started by hand, outside it. **What the guest itself can reach
+is the site's rules for it**: its guest record must drop outbound traffic (`firewall_rules.policy_out`)
+and list what it needs; the loader refuses an isolated host whose guest nothing holds
+([selection](../../docs/modules/selection.md#hosts-that-are-guests)). The module
+declares what that is (below); it does not open it.
 
 ## What the role does
 
 - **User and directories.** A dedicated system user (`hnx-raptor`, no login, no password, never root)
   whose home (`<data root>/home`, 0700) and workspace (`<data root>/workspace`, 0700) are confined to
   the data root (`/var/lib/hnx-modules/raptor`), and which writes only those and the results
-  directory. The code (`src/`, `venv/`) and the configuration (`/etc/hnx-raptor`) are root's, so a
+  directory (the bundle folder, `<data root>/bundles`, it can only read). The code (`src/`, `venv/`) and the configuration (`/etc/hnx-raptor`) are root's, so a
   run cannot change what runs the next one.
   The one exception is `src/out`, the service user's: upstream creates it (its logs) on every start and
   stops if it cannot. It also wants `src/codeql_dbs` and `src/engine/schemas` to exist; those stay root's.
 - **Source.** `git clone` of `https://github.com/gadievron/raptor.git` at the tag `raptor_version`
-  into `<data root>/src` (first clone depth 1, `force`). The checked-out `HEAD` must equal `raptor_source_commit`:
-  a tag that moved is refused before anything is installed. A checkout already at that commit is left
+  into `<data root>/src` (first clone depth 1, `force`). The remote's tag must name `raptor_source_commit`
+  before anything is fetched, and the checked-out `HEAD` must equal it after: a tag that moved is refused
+  and the checkout that was there stays. A checkout already at that commit is left
   without contacting the remote (a local edit to a tracked file is still reset).
 - **Environment.** A virtualenv at `<data root>/venv` built with upstream's own documented
   prerequisites for the standalone CLI: Python 3.13 or newer (checked), the release's pinned
   `requirements.txt`, and Semgrep at `raptor_semgrep_version` (upstream: "Semgrep is needed for
   default source scans"). **Claude Code is not installed**, see "Models".
 - **Configuration.** `/etc/hnx-raptor/config.json` (root:group 0640, no secret: the allowlist and the
-  paths) and `/etc/hnx-raptor/gateway.env` (the service user's, **0600**, written in a `no_log` task).
+  paths), `rules.json` beside it (below) and, only with the gateway switched on, `gateway.env`.
 - **The wrapper** `/usr/local/bin/hnx-raptor` (`files/hnx_raptor.py`, standard library only).
+- **The rules, then a sample scan** (the next two sections).
+
+## The rules: fetched at the install, never by a scan
+
+Upstream can ask Semgrep's registry for eleven rule packs. The role fetches them once, as root, with
+upstream's own `cache-packs.py`, into upstream's cache, and writes `/etc/hnx-raptor/rules.json`: per
+pack the sha256 of its content and its number of rules, and when it was fetched.
+
+- **They cannot be pinned.** The registry has no versions and upstream's tool has no option for one, so
+  the record says what was installed; it cannot promise the same content for the next install. (Two packs
+  that upstream asks for as `python-django` and `python-flask` exist in the registry only as `django` and
+  `flask`; the role stores those under upstream's names.)
+- A fetch in which one pack is missing or empty changes nothing and fails the install; so does one while a
+  run is going (they share a lock).
+- A converge fetches only where the cache is not as recorded. `raptor_rules_refresh: true` for one
+  converge fetches the current rules; findings can then differ with the same code and the same release.
+- **A pack that differs from its record is not like a missing one.** Only root should be able to write
+  there, so somebody may have altered what the scans since then relied on (a fetch that broke off half way,
+  on a full disk for example, leaves the same difference). `hnx-raptor rules check` names
+  it, and the converge prints the name before it fetches the pack again.
+- Every scan compares the cache with the record before and after (see "Results").
+
+## The sample scan
+
+`hnx-raptor selftest` scans a tiny sample that comes with the wrapper as a run would: as the service
+user, with the cached rules and no network. It succeeds only if the scan is complete and gives the
+sample's one known finding. The install and the upgrade end with it and the health hook repeats it, so a
+framework that starts and finds nothing is red. It took 20 seconds where it was measured, starts no run and leaves
+nothing in the results.
 
 ## Tools installed
 
@@ -80,23 +112,63 @@ as the service user and requires the pinned version.
 release of RAPTOR calls neither, and calls CodeQL only with `--codeql`, which the wrapper does not
 pass; CodeQL and Snyk are never started). Each has its own limit of 30 minutes, writes SARIF beside
 the combined report (`bandit.sarif`, converted from Bandit's JSON, and `gosec.sarif`) and has an entry
-under `tools` in `summary.json`: `state` (`ran`, `not run`, `crashed`, `timed out`), `reason`, and
+under `tools` in `summary.json`: `state` (`ran`, `not run`, `read nothing`, `crashed`, `timed out`), `reason`, and
 for a run `findings` by severity. `bandit.sarif` holds MEDIUM and HIGH only; the number of LOW
-findings is in the summary. Findings never fail a run, and neither does a tool that broke: read
-`tools`. Both ignore `nosec` comments, as upstream's Semgrep pass ignores `nosem`.
+findings is in the summary. Findings never fail a run. A tool that crashed, timed out or left code unread
+that is no [known gap](#known-gaps) makes it `degraded`; one for which the repository has no code (`not run`)
+does not. Both ignore `nosec` comments, as upstream's Semgrep pass ignores `nosem`.
 
 Neither tool takes its settings from the assessed code (its `.bandit` files are not read). Where a
-tool read fewer files than the checkout holds (cgo files, files a build tag leaves out, an unreadable
-directory), `reason` says how many; there are no `findings` for a tool that read nothing.
+tool read fewer files than the checkout holds (a file that does not parse, cgo files, files a build tag
+leaves out, files with type errors, an unreadable directory), `reason` says how many and `unread` names them.
+Where it read **none** of the files that are there for it, its state is `read nothing`, and there are no
+`findings`: no finding would look clean.
 
 gosec reads each `go.mod` of the checkout with the guest's own Go toolchain and downloads nothing
 (`GOTOOLCHAIN=local`, `GOPROXY=off`). A module that needs a newer Go than the guest's (Debian's), or
-dependencies that are not vendored, is **not analysed**: `reason` names it and why, and `ran` with a
-`reason` means only part of the Go code was read.
+dependencies that are not vendored, is **not analysed**: `reason` names it and why. Go files under no
+`go.mod` are not read either.
+
+`raptor_golang_apt_release: trixie-backports` takes `golang-go` (and only that, with the Go packages it depends on)
+from that release of the guest's apt sources, also over an older one, and each converge then takes the newest there.
+Emptying the setting again does not downgrade Go. The health hook prints the version gosec works with, and a module
+that Go is too old for is named with both versions.
 
 A person can also run the tools by hand, for example
 `sudo -H -u hnx-raptor /var/lib/hnx-modules/raptor/bin/gosec ./...`. **A hand run is not held to the
 allowlist**: whoever runs it chooses the target.
+
+### Known gaps
+
+Some code stays unread however often it is scanned. `raptor_known_gaps` (empty by default) names such code, so
+that `degraded` keeps meaning "something is wrong that nobody knew of". An invented example:
+
+```yaml
+raptor_known_gaps:
+  - target: bundle:project            # an entry of raptor_targets, a bundle without the commit
+    tool: bandit                      # or gosec
+    not_read: legacy/import_old.py    # ONE file, by its path inside the repository
+    why: Python 2, kept for reference and never run.
+  - target: bundle:project
+    tool: gosec
+    not_read: module dependencies     # these words, for gosec only
+    why: The bundle holds no Go dependencies and the scan has no network.
+```
+
+- If everything a tool left unread is listed for that target and tool, the run is `succeeded` and `detail`
+  says `2 known gaps: ...` with the entries. One unread file that is not listed makes it `degraded`, and
+  `detail` names it. There is no share and no threshold.
+- An entry whose file is read again, or is not in the scanned commit, is named as no longer needed. That
+  does not change the outcome.
+- A crash, a time limit, missing rules, unreadable metrics or an unreadable report is never covered.
+- No wildcard, folder, absolute path or `..`: the role and the wrapper refuse such an entry and name it.
+
+**`module dependencies` covers one thing only**: a Go module does not load because packages of modules that its
+`go.mod` requires are not there. A Go that is too old for the module (`raptor_golang_apt_release` helps), a package missing from the module itself or
+from `go.mod`, a replacement folder that is gone, or a `vendor` folder that does not fit is another reason, and
+stays unlisted. So does a `go.mod` for Go 1.16 or older with missing dependencies: there Go stops before it says
+which package is missing. While a module does not load, nothing else that is wrong in it can be seen. The way out
+is to bring the dependencies along (vendored in the repository); bringing them beside the bundle is not built.
 
 ### CodeQL and Snyk are off by default
 
@@ -111,16 +183,18 @@ allowlist**: whoever runs it chooses the target.
   a network rule to Snyk, which this module does not declare. Removing the module deletes the token
   file; revoke the token at Snyk as well. Switching Snyk off removes the binary, not a token.
 
-## Models: only through the site's gateway
+## Models: none, and only through the site's gateway
 
-The module installs **no provider credential**. `/etc/hnx-raptor/gateway.env` holds exactly two
-variables: the gateway's base URL (`raptor_gateway_base_url`, the overlay's, no default is shipped) and
-**this instance's own gateway key**, read by name from the secret store (`raptor_gateway_key_ref`,
-default `secret:raptor/gateway-key`; the role refuses a reference outside the `raptor/` namespace, and
-the key is a per-principal key in the gateway's own spec, ADR-0045, never the gateway's admin key).
-The file is the service user's, mode 0600, written in a `no_log` task; the health hook refuses it if it
-names anything else, and uses the key once, to ask the gateway for its model list (`GET /v1/models`:
-read-only, no model is called), which proves the key is accepted and scoped.
+The module installs **no provider credential**, and by default no gateway key either: no scan of this
+release calls a model, so nothing would use it. With `raptor_gateway_enabled: true` the role writes
+`/etc/hnx-raptor/gateway.env` with exactly two variables: the gateway's base URL
+(`raptor_gateway_base_url`) and **this instance's own gateway key**, read by name from the secret store
+(`raptor_gateway_key_ref`, default `secret:raptor/gateway-key`; the role refuses a reference outside the
+`raptor/` namespace, and the key is a per-principal key in the gateway's own spec, ADR-0045, never the
+gateway's admin key). The file is root's, mode 0600, written in a `no_log` task: the user a scan runs as
+cannot read it. The health hook refuses it if it names anything else, and uses the key once, to ask the
+gateway for its model list (`GET /v1/models`: read-only, no model is called). Switched off again, the
+file is removed. **With the gateway off the guest needs no network rule to it.**
 
 ### Can RAPTOR and Claude Code be pointed at the lab gateway? No, not at this pin
 
@@ -154,6 +228,13 @@ which calls no model. The wrapper passes no credential to a run at all. When the
 Anthropic caller route (or upstream accepts a custom OpenAI-compatible endpoint with a key), a model mode
 is a small, reviewed addition: the env file and its health check are already in place for it.
 
+### Web search (SearXNG): this release cannot use one
+
+RAPTOR v3.1.0 has no search client: SearXNG is named nowhere in its source, and the only web search in it
+is Claude Code's own `WebSearch` tool, for the agents of `packages/cve_env` (`cve_env/config.py`), which
+need a model and which neither `scan` nor `web` starts. A setting for the lab's search service would have
+no effect, so there is none and the manifest does not ask for `svc:web-search`.
+
 ## Targets: the allowlist
 
 `raptor_targets` is a list in the instance's group variables, **empty by default, which means nothing
@@ -163,31 +244,77 @@ is runnable**. Each entry is one of:
 |---|---|---|
 | `repo:/srv/example/code` | an absolute path on the guest | `raptor.py scan --repo <path>` |
 | `repo:https://git.example.org/team/project.git` | an https git URL, no credentials | shallow-cloned into the workspace for the run, scanned, removed |
+| `bundle:project` | the git bundle `<data root>/bundles/project.bundle` | the commit named at the start is checked out into the workspace for the run, scanned, removed |
 | `host:app.example.org` | a lab-owned DNS name (no address, no port) | `raptor.py web --url https://app.example.org` |
 
 The wrapper canonicalises what it is given (host names lower-cased, no `..`, no trailing slash, no
-space, no credentials in a URL) and runs a target only if it **equals** an entry. Anything else is
+space, no credentials in a URL) and runs a target only if it **equals** an entry (a bundle is run as
+`bundle:<name>@<commit>`; its entry has no commit). Anything else is
 refused with exit 2 before any file is written or process started. The role's validation applies the
 same grammar to the list, so a malformed entry fails the deploy rather than being skipped.
 
 ```text
 hnx-raptor list                       # the allowlist (no output: nothing is runnable)
 sudo -u hnx-raptor hnx-raptor probe  # can the framework start? runs nothing
+sudo -u hnx-raptor hnx-raptor selftest  # scan the built-in sample
+hnx-raptor rules check                # are the cached rules the ones installed?
 hnx-raptor check <target-spec>        # exit 0 if listed, 2 if not; runs nothing
 sudo -u hnx-raptor hnx-raptor run <target-spec>
-hnx-raptor runs                       # one summary line per past run
+hnx-raptor runs                       # one summary line per past run, and any that never ended
 ```
 
 Runs are **operator-started only**: there is no timer, unit or cron entry, and a test holds that. A run
-as any user but the service user is refused (exit 3). The child gets a minimal environment (no inherited
-variables, no credential), runs in the workspace, and is stopped at `raptor_run_timeout_s` and recorded `timed-out`.
-RAPTOR's own sandbox (Linux namespaces, Landlock, seccomp) is upstream's and unchanged.
+as any user but the service user is refused (exit 3), and so is a second run while one is going, or any run while an install is unfinished (exit 2).
+The child gets a minimal environment (no inherited variables, no proxy, no credential), runs in the
+workspace, and is stopped at `raptor_run_timeout_s` and recorded `timed-out`.
+
+### A repository from a git bundle
+
+For code the guest cannot or should not fetch itself (a private repository, a guest without internet):
+
+```text
+git bundle create project.bundle HEAD    # where the repository is; then copy the file to the guest, and there:
+sudo install -o root -g hnx-raptor -m 0640 project.bundle /var/lib/hnx-modules/raptor/bundles/
+sudo -u hnx-raptor hnx-raptor run bundle:project@<40-hex commit>
+```
+
+The folder and the file must belong to root or to `raptor_admin_user` (empty by default; it then owns the
+folder, but reaches it without `sudo` only as a member of the group `hnx-raptor`, because the data root is
+closed to everybody else), be no link, and not be writable for the service user, so an earlier scan cannot
+have replaced what the next one reads. The bundle must be complete (`git bundle verify`) and hold the commit. Each check
+has its own message and exit 2, and git's own messages are not repeated, because they quote the
+repository. A link in the repository is checked out as a small text file, so no scan follows it to another
+file of the guest (in a `repo:/path` target links are real). So a linked `.go` file or `vendor` folder is not
+read either: its Go module does not load, and the result says so.
+
+**What stays on the guest.** The checkout is removed after the run; the report is not. Like every report it
+holds snippets of the code it found something in, and so do its exports. For a private repository keep both
+on the guest and pass on only counts, rule ids and file names (`detail` and `reason` in the summary can quote
+a tool's error message, and that a word of the code). The bundle stays until you delete it.
+
+**No `host:` targets on a guest that holds a private repository.** A `host:` run has the guest's network and
+runs as the user who can read the bundles and every earlier report.
+
+### No network in a scan
+
+Every repository scan, with Bandit and gosec, runs in a network namespace that has no interface, not even
+a working loopback: no connection can succeed, whatever the guest's firewall allows, and a rule that is
+not cached cannot be fetched. Only git's clone of a `repo:https://` target and a `host:` assessment (its
+work is a connection) have the guest's network. Every scan also has a process namespace that ends with
+the wrapper, so a killed run leaves no process. Both need the kernel's unprivileged user namespaces
+(on by default in Debian); where they are refused the run is refused too (exit 2) and says so.
+
+**Not closed:** the guest's Unix sockets. A scan can still reach the local resolver's (so a name lookup can
+leave the guest) and the system bus.
+
+RAPTOR's own sandbox (Linux namespaces, Landlock, seccomp) is upstream's and unchanged; without the
+package `uidmap`, which the role does not install, it uses its Landlock level.
 
 ## Results and the summary record
 
 Each run writes `<data root>/results/<run id>/`: `report/` (upstream's output tree for the run, set
 through `RAPTOR_OUT_DIR`), `run.log` and **`summary.json`**, and appends the same record to
-`results/index.jsonl`:
+`results/index.jsonl` when it ends:
 
 ```json
 {"schema": "hnx-raptor-run/1", "run_id": "20261212T101500Z-ab12cd34", "target": "repo:/srv/example/code",
@@ -199,10 +326,22 @@ through `RAPTOR_OUT_DIR`), `run.log` and **`summary.json`**, and appends the sam
            "gosec": {"state": "not run", "reason": "no go.mod in the repository"}}}
 ```
 
-`mode` is `scan` (a repository) or `web` (a host); `outcome` is `succeeded`, `failed`, `timed-out` or `incomplete`, and the wrapper exits 0, 1, 1 and 1 accordingly.
-A repository run is `incomplete` when upstream's scan ended well but a rule pack failed or was dropped (upstream still exits 0
-then), or when `scan_metrics.json` does not say: `semgrep_failed_packs` and `dropped_registry_packs` (count and names) are in the
-summary. Count Semgrep findings as `tools.semgrep` in the summary does, from `combined.sarif`: upstream's `scan_metrics.json`
+`mode` is `scan` (a repository) or `web` (a host). `outcome`:
+
+| `outcome` | Exit | Meaning |
+|---|---|---|
+| `succeeded` | 0 | every rule pack ran with the content installed, and what Bandit or gosec left unread, if anything, is on the list of [known gaps](#known-gaps); `detail` then names the entries |
+| `degraded` | 1 | upstream ended well, but a rule pack failed, was dropped, is not in the cache or differs from `rules.json` (before or after the scan); no file was scanned; `scan_metrics.json` or `combined.sarif` is missing, partial or without a Semgrep run; Bandit or gosec crashed, timed out or left code unread that is no known gap; or an install ran during the scan, one that changed nothing included. `detail` names the tool and the reason |
+| `failed`, `timed-out` | 1 | upstream, the clone or the checkout failed; the time limit was reached |
+| `refused` | 2 | the bundle is damaged or does not hold the commit |
+| `interrupted` | 128 + the signal | the run was stopped. If it was killed outright, the next run writes this |
+| `unfinished` | | the record written at the start: the run is going, or was killed and no run came after it |
+
+Up to 0.2.0 `degraded` was called `incomplete`, and a Bandit or gosec that broke or left code unread did not
+change the outcome.
+`semgrep_failed_packs` and `dropped_registry_packs` (count and names) are in the summary. **Do not read
+upstream's `total_files_scanned` as the number of files scanned**: it is the count of the first pack that
+read any (1 in a scan of a repository with 9369 files); only its zero means something. Count Semgrep findings as `tools.semgrep` in the summary does, from `combined.sarif`: upstream's `scan_metrics.json`
 adds up every pack's rows before deduplication and reads no level from the rule, so its totals are higher and its `error` count lower. Reports
 are for human review.
 
@@ -210,39 +349,50 @@ are for human review.
 
 | Secret (default name) | Holds |
 |---|---|
-| `raptor/gateway-key` | this instance's own gateway key (16 or more printable characters), a caller key in the gateway's spec scoped to the roles the site allows it |
+| `raptor/gateway-key` (only with `raptor_gateway_enabled`) | this instance's own gateway key (16 or more printable characters), a caller key in the gateway's spec scoped to the roles the site allows it |
 
 Rotating it is changing the secret and converging: the env file is rewritten.
 
 ## Egress
 
 Install and upgrade need the internet: the pinned clone from github.com, `pip`, the gosec (and, where
-on, CodeQL) releases on github.com and, where on, the Snyk binary on static.snyk.io. That is declared
-as one **optional** entry (`to: [internet]`); a site that lists `internet` under
-`grants.egress.raptor.server` opts in, and removes the grant after the install.
+on, CodeQL) releases on github.com, the rules from semgrep.dev and, where on, the Snyk binary on
+static.snyk.io. That is declared as one **optional** entry (`to: [internet]`); a site that lists
+`internet` under `grants.egress.raptor.server` opts in, and removes the grant after the install.
 
-At run time the role reaches **only** the gateway (declared by requiring `cap:inference`) and the
-allowlisted targets: an allowlisted `repo:` URL's git host, an allowlisted `host:` name. A manifest
-cannot name a site's hosts, so those rules (and the gateway's, because the generated policy leaves an
-isolated role nothing) are the site's own, by address, on the isolated network, and should list the
-same targets as `raptor_targets`.
+**Or through a proxy:** `raptor_install_proxy: http://proxy.example.org` (with its port where it has one; empty by
+default, no credentials in it) goes to git, pip, the tool downloads and the rule fetch, and to nothing else. It must
+let the guest reach `github.com` and where it redirects downloads (`*.githubusercontent.com`),
+`pypi.org`, `files.pythonhosted.org` and `semgrep.dev`. Debian's packages use the guest's own apt settings.
+
+At run time a scan of a path or a bundle needs **nothing**. An allowlisted `repo:https://` target needs
+its git host, a `host:` target that host, and the gateway, where it is switched on, only the health
+hook. A manifest cannot name a site's hosts, so those rules are the site's own, by address, and should
+list the same targets as `raptor_targets`.
 
 ## Hooks
 
 | Hook | What it checks or does |
 |---|---|
-| `main` | validates, checks the key's form, creates the user and directories, installs the packages, clones the pinned source, builds the environment, writes the env file and the configuration, installs the wrapper |
-| `readiness` | the inputs are valid and the gateway key resolves in its form (preflight) |
-| `health` | the checkout is the pinned commit, the environment imports upstream's runtime and Semgrep is at the pin, the env file is 0600 and the service user's and holds only the gateway variables, the framework starts as the service user with a run's environment (`hnx-raptor probe`), the wrapper lists exactly the configured allowlist, the gateway accepts this instance's key for its model list (read-only; `raptor_probe_gateway: false` skips it) |
+| `main` | validates, removes an old gateway key where the gateway is off, creates the user and directories, installs the packages, refuses to put an older release back, installs the wrapper and its configuration, marks the install unfinished, clones the pinned source, builds the environment, fetches the rules where the cache is not as recorded, scans the sample, and last records the installed release and takes the mark away |
+| `readiness` | the inputs are valid and, with the gateway on, its key resolves in its form (preflight) |
+| `health` | the last install was finished, the checkout is the pinned commit, the environment imports upstream's runtime and Semgrep is at the pin, the cached rules are as recorded, **the sample scan finds its finding** (no network needed), each tool is at its pin, the wrapper lists exactly the configured allowlist, and there is no env file, or, with the gateway on, one that is root's, 0600 and holds only the gateway variables, and the gateway accepts this instance's key for its model list (read-only; `raptor_probe_gateway: false` skips it) |
 | `backup` | writes a fresh export, then a manifest naming the results and export directories (not the configuration directory, which holds the key) |
 | `restore` | `-e raptor_restore_source=<snapshot>`: checks the snapshot, then adds its files to the results; an existing run is never overwritten |
 | `upgrade` | validates a newer release and its 40-hex commit and records it as pending; the playbook exports, then converges (re-clone, commit check, reinstall) |
-| `export` | writes the open-format exit copy (below) |
+| `export` | writes the open-format exit copy (below); before the first run there is nothing to export and none is written |
 
 Run an upgrade with `-e raptor_target_version=<vX.Y.Z> -e raptor_target_commit=<40 hex>`
-(`git rev-parse <tag>^{commit}`); it needs the install-time egress again. **Remove** exports the
+(`git rev-parse <tag>^{commit}`); it needs the install-time egress again. **Then set `raptor_version` and
+`raptor_source_commit` in the settings to the same release**: a converge whose settings still name an
+older one is refused, where it used to put the old release back without a word. It goes by
+`/etc/hnx-raptor/installed.json`, which only the last step of a complete install writes, so after an upgrade
+that broke off you can run it again or converge on the old settings. Until one of them has gone through,
+`/etc/hnx-raptor/installing` is there and no run starts, because the source and the tools may be of two
+releases. To go back from a complete one, remove
+`<data root>/src` first. **Remove** exports the
 results first, then deletes the env file (the key), the wrapper and the configuration; the data root
-(with the export) and the service user are kept for the operator to archive.
+(with the export, and any bundles) and the service user are kept for the operator to archive or delete.
 
 ## Data
 
@@ -256,14 +406,16 @@ the allowlist are never in a snapshot.
 ## Operator-owed, in the overlay
 
 1. **The guest and its placement**: an isolated guest (8 vCPU, 32 GB, 100 GB), marked `isolated: true`
-   in the selection's host, with the module's `server` role on it.
-2. **The gateway key** `raptor/gateway-key` in the secret store, and a matching caller key in the
-   gateway's spec (a per-principal key, ADR-0045), scoped to the roles the site wants this instance to
-   call. `raptor_gateway_base_url` in the group variables for `mod_raptor_server`, with
-   `raptor_logical_id`.
-3. **The allowlist** `raptor_targets`, deliberately, and the isolated network's rules allowing exactly
-   those targets and the gateway.
-4. **The grant** `grants.egress.raptor.server: [internet]`, only for the install or upgrade change.
+   in the selection's host, with the module's `server` role on it, whose guest record drops outbound
+   traffic.
+2. **`raptor_logical_id`** in the group variables for `mod_raptor_server`.
+3. **The allowlist** `raptor_targets`, deliberately, the bundles it names, and the guest's rules allowing
+   exactly its addresses and hosts.
+4. **The way out for the install or upgrade**: the grant `grants.egress.raptor.server: [internet]` for
+   that change only, or `raptor_install_proxy`.
+5. Only for the gateway: `raptor_gateway_enabled`, `raptor_gateway_base_url`, the key
+   `raptor/gateway-key` in the secret store and a matching caller key in the gateway's spec (a
+   per-principal key, ADR-0045).
 
 ## Known limits
 
@@ -272,7 +424,10 @@ the allowlist are never in a snapshot.
   an Anthropic caller route or upstream accepts a custom OpenAI-compatible endpoint with a key.
 - Upstream says of itself that it is "not polished software" and mostly AI-generated; its
   `requirements.txt` pins versions but not hashes, so the environment is as reproducible as the
-  pinned versions are, not byte for byte; the pin is the source commit.
+  pinned versions are, not byte for byte; the pin is the source commit. The rules are recorded, not pinned.
+- A run has a time limit and one runs at a time, but no memory limit of its own and no place in the
+  module's slice: it is a plain process of the service user.
+- Upstream keeps files it could not parse in its own report; the summary does not count them.
 - Standard-library wrapper, no TLS or SSO: access is a shell on the isolated guest.
 - `host:` targets run upstream's `web` mode against a lab-owned application; point it only at systems
   the lab operates and at times the owner has agreed.

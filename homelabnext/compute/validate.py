@@ -14,6 +14,7 @@ from .model import (
     Guest,
     Problem,
     ZoneInfo,
+    ZoneLookup,
     allowed_groups,
     group_for_capability,
 )
@@ -726,6 +727,40 @@ def _filtered_by_problems(g: Guest, fleet: Fleet) -> list[Problem]:
     return out
 
 
+def filtered_elsewhere_gaps(g: Guest) -> list[str]:
+    """What a guest whose NIC firewall is off lacks to count as filtered elsewhere (a libvirt host, a
+    zone's router): a recorded, dated decision that names the layer, never a free-text reason alone.
+    Whether the layer named exists and filters is :func:`_filtered_by_problems`'s."""
+    ex = g.firewall_exemption or {}
+    out: list[str] = []
+    if not ex.get("filtered_by") or not ex.get("review_by"):
+        out.append(
+            "its NIC firewall is off, so network.firewall_exemption needs "
+            "filtered_by (the guest or zone that filters it) and review_by"
+        )
+    review = _review_date(ex.get("review_by"))
+    if review is not None and review < today():
+        out.append(
+            f"network.firewall_exemption.review_by {review} has passed; review "
+            "where it is filtered and set a new date"
+        )
+    return out
+
+
+def filtering_zone_gap(g: Guest, zones: ZoneLookup) -> str | None:
+    """Why the zone a guest names as its filter does not hold its outbound traffic: the only
+    filtering the site model states for a zone is its router's ``egress.internet``.  A zone that
+    is not in the model is not judged here (:func:`_filtered_by_problems`)."""
+    by = (g.firewall_exemption or {}).get("filtered_by") or ""
+    z = zones.zone(by[5:]) if by.startswith("zone:") else None
+    if z is None or z.internet == "deny":
+        return None
+    return (
+        f"filtered_by {by}, but the site model does not deny that zone's internet egress "
+        f"(egress.internet: {z.internet or 'not stated'})"
+    )
+
+
 def _model_runtime_problems(g: Guest, fleet: Fleet) -> list[Problem]:
     """A model runtime's outbound traffic is default-deny: ``policy_out`` DROP or REJECT (the
     guest firewall then also logs what it drops), and, with a baseline set that defines the
@@ -738,37 +773,9 @@ def _model_runtime_problems(g: Guest, fleet: Fleet) -> list[Problem]:
     why = f"{runtime} runs models or model-written code"
     out: list[Problem] = []
     if g.kind in ("vm", "lxc") and not g.nic_firewall:
-        # filtered elsewhere (a libvirt host, a zone's router) is a recorded, dated decision that
-        # names the layer, never a free-text reason alone
-        ex = g.firewall_exemption or {}
-        by, review = ex.get("filtered_by"), _review_date(ex.get("review_by"))
-        if not by or not ex.get("review_by"):
-            out.append(
-                Problem(
-                    g.id,
-                    f"{why}: its NIC firewall is off, so network.firewall_exemption needs "
-                    "filtered_by (the guest or zone that filters it) and review_by",
-                )
-            )
-        if review is not None and review < today():
-            out.append(
-                Problem(
-                    g.id,
-                    f"{why}: network.firewall_exemption.review_by {review} has passed; review "
-                    "where it is filtered and set a new date",
-                )
-            )
-        if by and by.startswith("zone:"):
-            # the only filtering the site model states for a zone is its router's egress.internet
-            z = fleet.zones.zone(by[5:])
-            if z is not None and z.internet != "deny":
-                out.append(
-                    Problem(
-                        g.id,
-                        f"{why}: filtered_by {by}, but the site model does not deny that zone's "
-                        f"internet egress (egress.internet: {z.internet or 'not stated'})",
-                    )
-                )
+        out += [Problem(g.id, f"{why}: {gap}") for gap in filtered_elsewhere_gaps(g)]
+        if (gap := filtering_zone_gap(g, fleet.zones)) is not None:
+            out.append(Problem(g.id, f"{why}: {gap}"))
     elif g.kind in ("vm", "lxc"):
         if not _default_deny(g):
             out.append(

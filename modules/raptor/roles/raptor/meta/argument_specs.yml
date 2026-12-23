@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 argument_specs:
   main:
-    short_description: Install the pinned RAPTOR self-assessment framework under its own user, with the allowlist,
-      the gateway env file and the operator wrapper.
+    short_description: Install the pinned RAPTOR self-assessment framework and its rules under its own user, with the
+      allowlist and the operator wrapper, and scan a built-in sample.
     options:
       raptor_logical_id: &id001
         type: str
@@ -10,9 +10,8 @@ argument_specs:
         required: true
       raptor_gateway_base_url: &id002
         type: str
-        description: The site's gateway base URL (http or https, no credentials). The only model endpoint; no default
-          is shipped.
-        required: true
+        description: The site's gateway base URL (http or https, no credentials); needed only with raptor_gateway_enabled.
+        default: ''
       raptor_version: &id003
         type: str
         description: The pinned upstream release tag (vX.Y.Z) installed.
@@ -75,20 +74,36 @@ argument_specs:
         default: hnx-raptor
       raptor_data_root: &id010
         type: path
-        description: 'The module''s data root: src/, venv/, home/, workspace/, results/ and export/.'
+        description: 'The module''s data root: src/, venv/, home/, workspace/, results/, bundles/ and export/.'
         default: /var/lib/hnx-modules/raptor
       raptor_config_dir: &id011
         type: path
-        description: Holds config.json (the allowlist) and gateway.env (0600).
+        description: Holds config.json (the allowlist), rules.json (the rules' checksums) and, with the gateway on, gateway.env (0600).
         default: /etc/hnx-raptor
       raptor_wrapper_path: &id012
         type: path
         description: Where the hnx-raptor wrapper is installed.
         default: /usr/local/bin/hnx-raptor
+      raptor_install_proxy: &install_proxy
+        type: str
+        description: "An HTTP proxy for the install's and upgrade's downloads (git, pip, tool releases, rules); empty: none. Never given to a scan."
+        default: ''
+      raptor_rules_refresh: &rules_refresh
+        type: bool
+        description: Fetch Semgrep's rules again at this converge; else only where the cache is not as recorded.
+        default: false
+      raptor_admin_user: &admin_user
+        type: str
+        description: Besides root, the account that may own the bundle folder and its bundles; empty is only root.
+        default: ''
+      raptor_gateway_enabled: &gateway_enabled
+        type: bool
+        description: Install the gateway's base URL and this instance's key (nothing in this release uses them).
+        default: false
       raptor_gateway_key_ref: &id013
         type: str
-        description: 'secret:<name> of this instance''s own gateway key (in the raptor/ namespace) (ADR-0045), read by name; the only
-          credential installed.'
+        description: 'secret:<name> of this instance''s own gateway key (in the raptor/ namespace) (ADR-0045), read by name
+          only with raptor_gateway_enabled; the only credential the role can install.'
         default: secret:raptor/gateway-key
       raptor_run_timeout_s: &id014
         type: int
@@ -96,21 +111,51 @@ argument_specs:
         default: 7200
       raptor_targets: &id015
         type: list
-        description: 'The allowlist: repo:<absolute path>, repo:<https git url> or host:<lab-owned name>. Empty:
-          nothing is runnable.'
+        description: 'The allowlist: repo:<absolute path>, repo:<https git url>, bundle:<name> or host:<lab-owned
+          name>. Empty: nothing is runnable.'
         elements: str
         default: []
+      raptor_golang_apt_release: &id022
+        type: str
+        description: 'The apt release golang-go comes from, a <name>-backports one in the guest''s apt sources; nothing
+          else is taken from it. Empty: the distribution''s own Go.'
+        default: ''
+      raptor_known_gaps: &id018
+        type: list
+        elements: dict
+        description: 'Code Bandit or gosec cannot read, known and accepted: a run that leaves nothing else unread
+          is succeeded and names these; anything else unread makes it degraded.'
+        default: []
+        options:
+          target:
+            type: str
+            description: The repo or bundle entry of raptor_targets it is about (a bundle without the commit).
+            required: true
+          tool:
+            type: str
+            description: The tool that leaves it unread.
+            choices: [bandit, gosec]
+            required: true
+          not_read:
+            type: str
+            description: 'One file by its path inside the repository (no wildcard, no folder), or, for gosec, the
+              words "module dependencies": a Go module does not load because its dependencies are not there.'
+            required: true
+          why:
+            type: str
+            description: Why it is accepted, one sentence.
+            required: true
       raptor_probe_gateway: &id016
         type: bool
-        description: The health hook asks the gateway for its model list with this instance's key (read-only; no
-          model is called).
+        description: With the gateway on, the health hook asks it for its model list with this instance's key (read-only;
+          no model is called).
         default: true
       raptor_health_timeout: &id017
         type: int
         description: Seconds the health probe waits.
         default: 10
   readiness:
-    short_description: Check the inputs and that the gateway key resolves in its form.
+    short_description: Check the inputs and, with the gateway on, that its key resolves in its form.
     options:
       raptor_logical_id: *id001
       raptor_gateway_base_url: *id002
@@ -132,13 +177,20 @@ argument_specs:
       raptor_data_root: *id010
       raptor_config_dir: *id011
       raptor_wrapper_path: *id012
+      raptor_install_proxy: *install_proxy
+      raptor_rules_refresh: *rules_refresh
+      raptor_admin_user: *admin_user
+      raptor_gateway_enabled: *gateway_enabled
       raptor_gateway_key_ref: *id013
       raptor_run_timeout_s: *id014
       raptor_targets: *id015
+      raptor_golang_apt_release: *id022
+      raptor_known_gaps: *id018
       raptor_probe_gateway: *id016
       raptor_health_timeout: *id017
   health:
-    short_description: Check the pin, the environment, the env file, the allowlist the wrapper reports and the gateway.
+    short_description: Check the pin, the environment, the rules, a scan of the built-in sample, the tools, the allowlist the
+      wrapper reports and, where it is on, the gateway.
     options:
       raptor_logical_id: *id001
       raptor_gateway_base_url: *id002
@@ -160,9 +212,15 @@ argument_specs:
       raptor_data_root: *id010
       raptor_config_dir: *id011
       raptor_wrapper_path: *id012
+      raptor_install_proxy: *install_proxy
+      raptor_rules_refresh: *rules_refresh
+      raptor_admin_user: *admin_user
+      raptor_gateway_enabled: *gateway_enabled
       raptor_gateway_key_ref: *id013
       raptor_run_timeout_s: *id014
       raptor_targets: *id015
+      raptor_golang_apt_release: *id022
+      raptor_known_gaps: *id018
       raptor_probe_gateway: *id016
       raptor_health_timeout: *id017
   export:
@@ -188,9 +246,15 @@ argument_specs:
       raptor_data_root: *id010
       raptor_config_dir: *id011
       raptor_wrapper_path: *id012
+      raptor_install_proxy: *install_proxy
+      raptor_rules_refresh: *rules_refresh
+      raptor_admin_user: *admin_user
+      raptor_gateway_enabled: *gateway_enabled
       raptor_gateway_key_ref: *id013
       raptor_run_timeout_s: *id014
       raptor_targets: *id015
+      raptor_golang_apt_release: *id022
+      raptor_known_gaps: *id018
       raptor_probe_gateway: *id016
       raptor_health_timeout: *id017
   upgrade:
@@ -216,9 +280,15 @@ argument_specs:
       raptor_data_root: *id010
       raptor_config_dir: *id011
       raptor_wrapper_path: *id012
+      raptor_install_proxy: *install_proxy
+      raptor_rules_refresh: *rules_refresh
+      raptor_admin_user: *admin_user
+      raptor_gateway_enabled: *gateway_enabled
       raptor_gateway_key_ref: *id013
       raptor_run_timeout_s: *id014
       raptor_targets: *id015
+      raptor_golang_apt_release: *id022
+      raptor_known_gaps: *id018
       raptor_probe_gateway: *id016
       raptor_health_timeout: *id017
       raptor_target_version:
@@ -238,9 +308,8 @@ argument_specs:
         required: true
       raptor_gateway_base_url:
         type: str
-        description: The site's gateway base URL (http or https, no credentials). The only model endpoint; no default
-          is shipped.
-        required: true
+        description: The site's gateway base URL (http or https, no credentials); needed only with raptor_gateway_enabled.
+        default: ''
       raptor_version:
         type: str
         description: The pinned upstream release tag (vX.Y.Z) installed.
@@ -303,20 +372,36 @@ argument_specs:
         default: hnx-raptor
       raptor_data_root:
         type: path
-        description: 'The module''s data root: src/, venv/, home/, workspace/, results/ and export/.'
+        description: 'The module''s data root: src/, venv/, home/, workspace/, results/, bundles/ and export/.'
         default: /var/lib/hnx-modules/raptor
       raptor_config_dir:
         type: path
-        description: Holds config.json (the allowlist) and gateway.env (0600).
+        description: Holds config.json (the allowlist), rules.json (the rules' checksums) and, with the gateway on, gateway.env (0600).
         default: /etc/hnx-raptor
       raptor_wrapper_path:
         type: path
         description: Where the hnx-raptor wrapper is installed.
         default: /usr/local/bin/hnx-raptor
+      raptor_install_proxy:
+        type: str
+        description: "An HTTP proxy for the install's and upgrade's downloads (git, pip, tool releases, rules); empty: none. Never given to a scan."
+        default: ''
+      raptor_rules_refresh:
+        type: bool
+        description: Fetch Semgrep's rules again at this converge; else only where the cache is not as recorded.
+        default: false
+      raptor_admin_user:
+        type: str
+        description: Besides root, the account that may own the bundle folder and its bundles; empty is only root.
+        default: ''
+      raptor_gateway_enabled:
+        type: bool
+        description: Install the gateway's base URL and this instance's key (nothing in this release uses them).
+        default: false
       raptor_gateway_key_ref:
         type: str
-        description: 'secret:<name> of this instance''s own gateway key (in the raptor/ namespace) (ADR-0045), read by name; the only
-          credential installed.'
+        description: 'secret:<name> of this instance''s own gateway key (in the raptor/ namespace) (ADR-0045), read by name
+          only with raptor_gateway_enabled; the only credential the role can install.'
         default: secret:raptor/gateway-key
       raptor_run_timeout_s:
         type: int
@@ -324,14 +409,44 @@ argument_specs:
         default: 7200
       raptor_targets:
         type: list
-        description: 'The allowlist: repo:<absolute path>, repo:<https git url> or host:<lab-owned name>. Empty:
-          nothing is runnable.'
+        description: 'The allowlist: repo:<absolute path>, repo:<https git url>, bundle:<name> or host:<lab-owned
+          name>. Empty: nothing is runnable.'
         elements: str
         default: []
+      raptor_golang_apt_release:
+        type: str
+        description: 'The apt release golang-go comes from, a <name>-backports one in the guest''s apt sources; nothing
+          else is taken from it. Empty: the distribution''s own Go.'
+        default: ''
+      raptor_known_gaps:
+        type: list
+        elements: dict
+        description: 'Code Bandit or gosec cannot read, known and accepted: a run that leaves nothing else unread
+          is succeeded and names these; anything else unread makes it degraded.'
+        default: []
+        options:
+          target:
+            type: str
+            description: The repo or bundle entry of raptor_targets it is about (a bundle without the commit).
+            required: true
+          tool:
+            type: str
+            description: The tool that leaves it unread.
+            choices: [bandit, gosec]
+            required: true
+          not_read:
+            type: str
+            description: 'One file by its path inside the repository (no wildcard, no folder), or, for gosec, the
+              words "module dependencies": a Go module does not load because its dependencies are not there.'
+            required: true
+          why:
+            type: str
+            description: Why it is accepted, one sentence.
+            required: true
       raptor_probe_gateway:
         type: bool
-        description: The health hook asks the gateway for its model list with this instance's key (read-only; no
-          model is called).
+        description: With the gateway on, the health hook asks it for its model list with this instance's key (read-only;
+          no model is called).
         default: true
       raptor_health_timeout:
         type: int
@@ -346,9 +461,8 @@ argument_specs:
         required: true
       raptor_gateway_base_url:
         type: str
-        description: The site's gateway base URL (http or https, no credentials). The only model endpoint; no default
-          is shipped.
-        required: true
+        description: The site's gateway base URL (http or https, no credentials); needed only with raptor_gateway_enabled.
+        default: ''
       raptor_version:
         type: str
         description: The pinned upstream release tag (vX.Y.Z) installed.
@@ -411,20 +525,36 @@ argument_specs:
         default: hnx-raptor
       raptor_data_root:
         type: path
-        description: 'The module''s data root: src/, venv/, home/, workspace/, results/ and export/.'
+        description: 'The module''s data root: src/, venv/, home/, workspace/, results/, bundles/ and export/.'
         default: /var/lib/hnx-modules/raptor
       raptor_config_dir:
         type: path
-        description: Holds config.json (the allowlist) and gateway.env (0600).
+        description: Holds config.json (the allowlist), rules.json (the rules' checksums) and, with the gateway on, gateway.env (0600).
         default: /etc/hnx-raptor
       raptor_wrapper_path:
         type: path
         description: Where the hnx-raptor wrapper is installed.
         default: /usr/local/bin/hnx-raptor
+      raptor_install_proxy:
+        type: str
+        description: "An HTTP proxy for the install's and upgrade's downloads (git, pip, tool releases, rules); empty: none. Never given to a scan."
+        default: ''
+      raptor_rules_refresh:
+        type: bool
+        description: Fetch Semgrep's rules again at this converge; else only where the cache is not as recorded.
+        default: false
+      raptor_admin_user:
+        type: str
+        description: Besides root, the account that may own the bundle folder and its bundles; empty is only root.
+        default: ''
+      raptor_gateway_enabled:
+        type: bool
+        description: Install the gateway's base URL and this instance's key (nothing in this release uses them).
+        default: false
       raptor_gateway_key_ref:
         type: str
-        description: 'secret:<name> of this instance''s own gateway key (in the raptor/ namespace) (ADR-0045), read by name; the only
-          credential installed.'
+        description: 'secret:<name> of this instance''s own gateway key (in the raptor/ namespace) (ADR-0045), read by name
+          only with raptor_gateway_enabled; the only credential the role can install.'
         default: secret:raptor/gateway-key
       raptor_run_timeout_s:
         type: int
@@ -432,14 +562,44 @@ argument_specs:
         default: 7200
       raptor_targets:
         type: list
-        description: 'The allowlist: repo:<absolute path>, repo:<https git url> or host:<lab-owned name>. Empty:
-          nothing is runnable.'
+        description: 'The allowlist: repo:<absolute path>, repo:<https git url>, bundle:<name> or host:<lab-owned
+          name>. Empty: nothing is runnable.'
         elements: str
         default: []
+      raptor_golang_apt_release:
+        type: str
+        description: 'The apt release golang-go comes from, a <name>-backports one in the guest''s apt sources; nothing
+          else is taken from it. Empty: the distribution''s own Go.'
+        default: ''
+      raptor_known_gaps:
+        type: list
+        elements: dict
+        description: 'Code Bandit or gosec cannot read, known and accepted: a run that leaves nothing else unread
+          is succeeded and names these; anything else unread makes it degraded.'
+        default: []
+        options:
+          target:
+            type: str
+            description: The repo or bundle entry of raptor_targets it is about (a bundle without the commit).
+            required: true
+          tool:
+            type: str
+            description: The tool that leaves it unread.
+            choices: [bandit, gosec]
+            required: true
+          not_read:
+            type: str
+            description: 'One file by its path inside the repository (no wildcard, no folder), or, for gosec, the
+              words "module dependencies": a Go module does not load because its dependencies are not there.'
+            required: true
+          why:
+            type: str
+            description: Why it is accepted, one sentence.
+            required: true
       raptor_probe_gateway:
         type: bool
-        description: The health hook asks the gateway for its model list with this instance's key (read-only; no
-          model is called).
+        description: With the gateway on, the health hook asks it for its model list with this instance's key (read-only;
+          no model is called).
         default: true
       raptor_health_timeout:
         type: int

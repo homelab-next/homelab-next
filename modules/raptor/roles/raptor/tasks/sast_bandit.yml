@@ -16,3 +16,4 @@
     virtualenv_command: python3 -m venv
     extra_args: "--require-hashes --only-binary=:all:"
     umask: "0022"
+  environment: "{{ raptor_install_environment }}"

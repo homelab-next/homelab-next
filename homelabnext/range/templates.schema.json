@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Range template registry (hnx-range-templates/v1)",
+  "description": "Which golden template exists, on which node, under which VMID. A template is usable on a node only when listed for it and present.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "templates"],
+  "properties": {
+    "schema": {"const": "hnx-range-templates/v1"},
+    "never_use": {
+      "type": "array",
+      "items": {"type": "integer", "minimum": 1},
+      "description": "VMIDs no range may clone from or take as its own (a guest kept on purpose)."
+    },
+    "templates": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["nodes"],
+        "properties": {
+          "size_gb": {"type": "number", "exclusiveMinimum": 0},
+          "nodes": {
+            "type": "object",
+            "propertyNames": {"pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"},
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["vmid", "present"],
+              "properties": {
+                "vmid": {"type": "integer", "minimum": 100},
+                "present": {"type": "boolean"}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# Semgrep's rules, fetched here and never by a scan (it has no network). A cache whose content is as
+# recorded is left alone; one missing or empty pack leaves the old cache in place and fails the install.
+- name: Compare the cached rules with their record
+  ansible.builtin.command:
+    argv: ["{{ raptor_wrapper_path }}", rules, check]
+  register: raptor_rules_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# An altered rule file is not a missing one: only root should be able to write there, and every scan
+# since relied on it. The fetch below replaces it, so its name is said first. A fetch that broke off
+# half way (a full disk) leaves the same difference.
+- name: Name every rule pack that is not as recorded
+  ansible.builtin.debug:
+    msg: >-
+      ALTERED since the install, or an earlier fetch broke off: {{ raptor_altered | join('; ') }}. Unless a
+      fetch did break off, find out who changed it before the runs since then are relied on; it is now
+      fetched again
+  vars:
+    raptor_altered: "{{ raptor_rules_check.stderr_lines | default([]) | select('search', 'differs from') | map('replace', 'hnx-raptor: ', '') | list }}"
+  when: raptor_altered | length > 0
+
+- name: Fetch the rules and record their content
+  ansible.builtin.command:
+    argv: ["{{ raptor_wrapper_path }}", rules, fetch]
+  environment: "{{ raptor_install_environment }}"
+  changed_when: true
+  when: raptor_rules_refresh | bool or raptor_rules_check.rc != 0

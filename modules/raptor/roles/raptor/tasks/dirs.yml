@@ -29,6 +29,8 @@
     - {path: "{{ raptor_workspace }}", owner: "{{ raptor_user }}", mode: "0700"}
     - {path: "{{ raptor_results }}", owner: "{{ raptor_user }}", mode: "0750"}
     - {path: "{{ raptor_export_dir }}", owner: root, mode: "0750"}
+    # git bundles to scan: an administrator writes them, the service user only reads (the group is kept)
+    - {path: "{{ raptor_bundles }}", owner: "{{ raptor_admin_user or 'root' }}", mode: "2750"}
     - {path: "{{ raptor_config_dir }}", owner: root, mode: "0750"}
     # the tools beside upstream's: root's, the service user reads and executes
     - {path: "{{ raptor_bin }}", owner: root, mode: "0755"}

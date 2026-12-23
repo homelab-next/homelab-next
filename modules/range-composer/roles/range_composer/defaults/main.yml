@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# The range composer's state directory (modules/range-composer). No service, no lab value here.
+# range_composer_logical_id (required): the instance's id
+range_composer_state_dir: /var/lib/hnx-ranges

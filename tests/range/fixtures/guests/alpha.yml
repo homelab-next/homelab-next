@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+id: guest:alpha
+kind: vm
+provisioning: manual
+resources: {cpu: {cores: 1}, memory: {size_mb: 512}, disks: [{name: rootfs, size_gb: 4, pool: fast}]}
+image: {logical: debian-13-cloudinit, kind: template-clone, os_type: linux-6}
+placement: {node: node-a, vmid: 201}
+network: 
+  zone: lab
+  ip: 192.0.2.201
+  extra_addresses:
+    - {address: 192.0.2.202, why: "second interface of the example guest"}
+capability: cap:siem
+owners: {primary: example-team}
+lifecycle:
+  requires_root_steps: ["created by hand for this example"]

@@ -30,6 +30,8 @@ WHEEL_ALLOW = re.compile(
     r"|homelabnext/status/static/[\w-]+\.png"  # the installed web app's icons
     # the ATT&CK technique to tactic table the risk scorer reads (tools/build_attack_tactics.py)
     r"|homelabnext/risk/attack_tactics\.json"
+    # what a range manifest and the list of templates must look like (homelabnext/range/plan.py)
+    r"|homelabnext/range/(?:manifest|templates)\.schema\.json"
     # the credential shapes the prompt masker reads (PRJ-083, homelabnext/credential_patterns.json)
     r"|homelabnext/credential_patterns\.json"
     r"|homelabnext/_data/(?:schemas|profiles|examples)/(?!.*/\.)[\w/.-]+\.(?:json|ya?ml|md|txt|j2)"

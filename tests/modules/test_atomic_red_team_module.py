@@ -514,6 +514,7 @@ def overlay(tmp: Path, isolated: bool = True, grant: bool = True) -> Path:
         "image: {logical: debian-13-cloudinit, kind: template-clone, os_type: linux-6}\n"
         "cloudinit: {user: ansible, ssh_authorized_keys: [operator]}\n"
         f"network: {{zone: mgmt, ip: {GUEST}}}\n"
+        "firewall_rules: {policy_out: DROP}\n"
         "capability: cap:cti-pipeline\nbackup: {policy: none}\n"
         "owners: {primary: platform-team}\nbaseline: {names: [base]}\n"
     )

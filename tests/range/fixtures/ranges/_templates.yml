@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Invented registry: node names and VMIDs belong to no lab.
+schema: hnx-range-templates/v1
+never_use: [177, 7900]
+templates:
+  debian-13-cloudinit:
+    nodes:
+      node-a: {vmid: 7100, present: true}
+      node-b: {vmid: 7100, present: false}
+  ubuntu-2404-cloudinit:
+    nodes:
+      node-a: {vmid: 7200, present: true}
+  windows11-golden:
+    nodes:
+      node-a: {vmid: 7300, present: true}
+  windows-server-golden:
+    nodes: {}
