@@ -1509,7 +1509,28 @@ never a disabled row of buttons. A request is approved or denied as filed, with 
 `<textarea>` of the proposal body, never the bridge's header block, and a note) whose form posts
 `decision=modify` with `modified_text` and `modified_param`; the hub sends the text and its sha256
 to the broker, which binds the approval to the request digest **and** that sha256
-([broker](broker.md#approval-with-changes)). Each card's header shows
+([broker](broker.md#approval-with-changes)).
+
+**The broker's score.** With the [risk gate](broker.md#risk-gate) on, shadow or enforce, a card
+shows below the request's own text what the broker judged when the request was filed: "Broker's
+score 7 of 12 when filed: waits for you" and the reasons in words (folded when more than two). The
+words follow the record's verdict: in shadow "would wait for you. The gate was only watching then", for a
+caller the policy does not apply to "The gate does not apply to this caller", and once approved no
+outcome. The hub reads it from the audit record of the filing through the relay's `audit`
+operation; the request cannot write it. A judged program request is coloured, filtered and sorted
+by the broker's tier (`auto` low, `auto_notify` medium, `needs_approval` high, `operator_only`
+critical), its tag says "high, by the broker", and what it calls itself is one small line. Every
+card on such a board has a tag saying where its colour comes from. For a `vault.gate` proposal the broker judged
+only the filing, not what it proposes: the line says so, gives no reasons, and the rating stays the
+filer's own word, as its tag says. A score that cannot be read leaves a program request
+`unrated`. Once any waiting request is judged, the others say they were not; with none judged the
+board looks as without the gate. A program request, judged or unread, has no *Edit before
+approving* (it gets the params as filed) and says why. Records are read once per request while the
+hub runs; one load asks at most 21 times, starts no read after 3 s, and none for 45 s after one
+failed. A record not found is asked for again: 5 s later while the request is young, else 5 minutes. A request whose own read fails waits 5 minutes so the others are reached, and after a failed
+read of the newest filings the next load asks one at a time, newest first.
+
+Each card's header shows
 the proposal-validator's verdict as a coloured badge; spaces and underscores are read as hyphens
 and case is ignored, and a missing or unrecognised word is a dashed grey `unvalidated` (advisory
 only, never green):
@@ -1719,7 +1740,7 @@ state, word and count comes from the function the page draws from.
 |---|---|
 | `/app/home.json` | the home page: sections, the three lanes, lines, running work, pins with their trend, how many requests wait, who asks, and which wide pages of the website this hub has |
 | `/app/reading.json?source=&item=` | the page of one reading: its facts, what to do, the runbook and the way on |
-| `/app/requests.json` | the requests on the Approvals page, without their text and without a token; `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too |
+| `/app/requests.json` | the requests on the Approvals page, without their text and without a token; `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too; each request with `broker`, the card's [score line](#the-approvals-page-broker-stage-2b) and reasons, `score` null with the sentence in `said` when there is none, and `risk` as the board rates it |
 | `/app/request.json?request=` | one waiting request in full, with its form token for `POST /approvals/decide` when this person may decide |
 | `/app/brief.json` | the newest daily brief, as stored and in its page's words |
 | `/app/site.json` | what this hub's app is called, what to do when it cannot be reached, `features` (the parts of the app this hub has) and `api`, the version of all these answers |
