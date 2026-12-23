@@ -26,6 +26,19 @@ Environment=HNX_RUNTIME_RELEASE={{ broker_runtime_release }}
 {% if broker_approvals_url %}
 Environment=HNX_BROKER_APPROVALS_URL={{ broker_approvals_url }}
 {% endif %}
+{% if broker_notify_topic %}
+# notices and approval pages (docs/broker.md "Notifications from serve"); the topic is in the file
+Environment=HNX_BROKER_NOTIFY_TOPIC_FILE={{ broker_config_dir }}/notify-topic
+Environment=HNX_ENDPOINT_NOTIFY={{ broker_notify_url }}
+Environment=HNX_BROKER_NOTIFY_CEILING={{ broker_notify_label }}
+{% if broker_notify_token_ref %}
+# a reference: the value is in the environment file, read at send time
+Environment=HNX_BROKER_NOTIFY_TOKEN={{ broker_notify_token_ref }}
+{% endif %}
+{% if broker_notify_pairs_dir %}
+Environment=HNX_NOTIFY_PAIRS_DIR={{ broker_notify_pairs_dir }}
+{% endif %}
+{% endif %}
 {% if broker_risk_mode != 'off' %}
 # the risk gate (ADR-0054): the policy and the emergency switch's file are read on every request
 Environment=HNX_BROKER_RISK_MODE={{ broker_risk_mode }}
@@ -46,7 +59,7 @@ NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
 ProtectSystem=strict
-ReadWritePaths={{ broker_state_root }} {{ broker_data_root }} {{ broker_socket_dir }}
+ReadWritePaths={{ broker_state_root }} {{ broker_data_root }} {{ broker_socket_dir }}{{ (' ' ~ broker_notify_pairs_dir ~ '/broker') if broker_notify_topic and broker_notify_pairs_dir else '' }}
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
@@ -66,7 +79,12 @@ ProtectHostname=yes
 # other users' processes are invisible, and /proc holds processes only (a run claim then records no
 # boot id; homelabnext.broker.state tells a live claimant by its pid's start time alone)
 ProtectProc=invisible
+{% if broker_notify_topic and broker_notify_pairs_dir %}
+# no ProcSubset=pid: the notify pairs record needs the host's boot id from /proc/sys, or the census
+# drops it
+{% else %}
 ProcSubset=pid
+{% endif %}
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes

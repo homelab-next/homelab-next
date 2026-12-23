@@ -199,6 +199,7 @@ def test_the_brokers_secrets_file_leaves_out_what_a_handler_holds(tmp_path):
         "broker_handler_plan": _plan(),
         "broker_secret_refs": {"DEMO_API_TOKEN": "secret:broker/demo", "OTHER": "secret:broker/o"},
         "broker_orchestrator_jobs_url": "",
+        "broker_notify_topic": "",
     }))  # fmt: skip
     r = subprocess.run(
         ["ansible-playbook", "-i", "localhost,", "-e", f"@{tmp_path / 'vars.json'}",

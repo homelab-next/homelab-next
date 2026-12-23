@@ -127,12 +127,44 @@
       {% if broker_orchestrator_jobs_url and 'ORCHESTRATOR_JOBS_URL' not in handlers_own %}
       HNX_BROKER_SECRET_ORCHESTRATOR_JOBS_URL='{{ broker_orchestrator_jobs_url }}'
       {% endif %}
+      {% if broker_notify_topic and broker_notify_token_ref %}
+      HNX_SECRET_{{ broker_notify_token_ref | regex_replace('^secret:', '') | regex_replace('[^A-Za-z0-9]', '_') | upper }}='{{ lookup('hnx_secret', broker_notify_token_ref) }}'
+      {% endif %}
     owner: root
     group: "{{ broker_group }}"
     mode: "0640"
   register: broker_handler_env
   no_log: true
   diff: false
+
+# ---- the notifier (docs/broker.md "Notifications from serve"): the topic in a file only the broker
+# reads, never in the unit or the command line
+- name: Write the notifier's topic
+  ansible.builtin.copy:
+    dest: "{{ broker_config_dir }}/notify-topic"
+    content: "{{ broker_notify_value }}\n"
+    owner: "{{ broker_user }}"
+    group: "{{ broker_group }}"
+    mode: "0400"
+  register: broker_notify_file
+  no_log: true
+  diff: false
+  when: broker_notify_topic != ''
+
+# the census reads DIR; serve writes DIR/broker and refuses either when others may write it
+- name: Create the notify pairs directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "0755"
+  loop:
+    - {path: "{{ broker_notify_pairs_dir }}", owner: root, group: root}
+    - {path: "{{ broker_notify_pairs_dir }}/broker", owner: "{{ broker_user }}", group: "{{ broker_group }}"}
+  loop_control:
+    label: "{{ item.path }}"
+  when: broker_notify_topic != '' and broker_notify_pairs_dir != ''
 
 # ---- each exec handler's own user, files and socket, before the broker restarts onto them
 - name: Create the handlers' own users
@@ -205,7 +237,8 @@
     daemon_reload: "{{ broker_unit is changed or broker_relay_unit is changed }}"
     state: >-
       {{ 'restarted' if (broker_unit is changed or broker_manifest_file is changed
-         or broker_handler_files is changed or broker_handler_env is changed) else 'started' }}
+         or broker_handler_files is changed or broker_handler_env is changed
+         or broker_notify_file is changed) else 'started' }}
   when: broker_start | bool
 
 # Pruned only now: until the restart above, the running broker still serves the PREVIOUS
@@ -215,6 +248,14 @@
 
 - name: Remove the handler units no longer declared
   ansible.builtin.include_tasks: prune_handler_units.yml
+
+# Only now, like the prunes above: until the restart, the loaded unit may still name the file, and
+# serve does not start without it
+- name: Remove the notifier's topic when notifications are off
+  ansible.builtin.file:
+    path: "{{ broker_config_dir }}/notify-topic"
+    state: absent
+  when: broker_notify_topic == ''
 
 - name: Enable and start the relay, restarting it when its unit, target or credential changed
   ansible.builtin.systemd_service:

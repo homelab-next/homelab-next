@@ -38,6 +38,33 @@ The policy is checked with the manifest (`hnx broker validate --risk-policy`) an
 root-owned; the broker re-reads it, and looks for the emergency file, on every request. What each
 mode does: [Risk gate](../../../docs/broker.md#risk-gate).
 
+## Notices and approval pages (ntfy)
+
+Off unless `broker_notify_topic` is set; unset, the unit and its environment files are as before.
+
+> **Warning: this changes what happens, not only who is told.** With a notifier, actions of the
+> risk gate's tier `auto_notify` **run** in `enforce` and a notice follows. Without one they are
+> held. Approval pages start to go out as well (they link to `broker_approvals_url` when set).
+
+```yaml
+broker_network: true                               # the broker has no network without it
+broker_notify_topic: secret:broker/ntfy-topic      # or the topic itself
+broker_notify_token_ref: secret:broker/ntfy-token  # required when the registry's notify row has auth
+broker_notify_ceiling: red                         # or the row's tlp_ceiling
+# empty: the row's url. Here: the row's public name, through the edge
+broker_notify_endpoint: "https://{{ lookup('hnx_registry', 'notify', field='public_hostname') }}:443"
+# broker_notify_pairs_dir: /var/lib/homelabnext/notify-pairs
+```
+
+The port is required in the endpoint; there is no path and no IPv6 literal. A token is never sent over plaintext
+`http` to another host, so a registry row that is `http` needs an `https` endpoint here. The
+broker labels none of its pages, so a ceiling below `red` turns each into a "withheld" notice.
+To switch it off, empty `broker_notify_topic` and run the role: the topic file and the token are
+removed and `auto_notify` actions are held again. If the run stops in between, run it again
+before the broker is restarted. Nothing sends a test message.
+With `broker_notify_pairs_dir` the unit drops `ProcSubset=pid`: the census discards a record
+without the host's boot id. Details: [Notifications](../../../docs/broker.md#deploying-with-ansible).
+
 ## When a handler fails to run
 
 | The caller's reason | Look at |

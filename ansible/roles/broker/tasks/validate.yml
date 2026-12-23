@@ -52,6 +52,108 @@
       need broker_risk_policy; broker_risk_emergency_file is a plain absolute path under /etc,
       /var/lib or /run (the unit has a private /tmp), or empty
 
+# The notifier: what serve would refuse at start is refused here, before anything is written.
+- name: Validate the notifier's settings
+  ansible.builtin.assert:
+    that:
+      - broker_notify_topic is string and broker_notify_topic is match('^([A-Za-z0-9_-]{0,64}|secret:[a-z0-9][a-z0-9/_.-]*)\Z')
+      - broker_notify_token_ref == '' or broker_notify_token_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
+      - broker_notify_ceiling in ['', 'clear', 'green', 'amber', 'amber+strict', 'red']
+      - broker_notify_id is match('^[a-z0-9][a-z0-9-]*\Z')
+      - broker_notify_pairs_dir == '' or broker_notify_pairs_dir is match('^/var/lib(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+\Z')
+    fail_msg: >-
+      broker: broker_notify_topic is 1 to 64 letters, digits, '_' or '-' (or secret:<name>), the
+      token a secret:<name> reference, the ceiling a TLP label, and the pairs directory an absolute path under /var/lib
+
+# serve writes DIR/broker and the census reads DIR: neither may be one of the broker's own
+- name: Refuse a notify pairs directory that reaches the broker's own files
+  ansible.builtin.assert:
+    that:
+      # not inside one of them, and none of them inside it
+      - (broker_notify_pairs_dir ~ '/') is not match('(' ~ broker_own | map('regex_escape') | join('|') ~ ')/')
+      - broker_own | select('match', broker_notify_pairs_dir | regex_escape ~ '(/|\Z)') | list | length == 0
+    fail_msg: "broker: broker_notify_pairs_dir overlaps the broker's own directories."
+  vars:
+    broker_own: >-
+      {{ [broker_state_root, broker_data_root, broker_config_dir, broker_relay_state_dir,
+          broker_backup_dir, broker_export_dir, broker_remote_home] }}
+  when: broker_notify_pairs_dir != ''
+
+- name: Validate the notifier
+  when: broker_notify_topic != ''
+  block:
+    - name: Refuse a notifier without a network
+      ansible.builtin.assert:
+        that: broker_network | bool
+        fail_msg: "broker: broker_notify_topic is set but broker_network is false, so no notice could leave the broker."
+
+    - name: Refuse a notifier without an endpoint
+      ansible.builtin.assert:
+        that:
+          - broker_notify_row == {} or broker_notify_row.capability | default('') == 'notify'
+          - broker_notify_endpoint != '' or broker_notify_row != {}
+        fail_msg: "broker: broker_notify_id must name the registry's notify row, or broker_notify_endpoint the server."
+
+    - name: Refuse a notifier without a TLP ceiling, or with one that disagrees with the registry
+      ansible.builtin.assert:
+        that:
+          - broker_notify_label in ['clear', 'green', 'amber', 'amber+strict', 'red']
+          - broker_notify_row.tlp_ceiling | default(broker_notify_label, true) == broker_notify_label
+        fail_msg: >-
+          broker: a topic needs broker_notify_ceiling or the registry notify row's tlp_ceiling, and
+          the two must agree when both are given.
+
+    # what serve is given, from the setting or the row. It takes host:port and no path, and does
+    # not keep an IPv6 literal's brackets, so none is accepted
+    - name: Refuse an endpoint serve cannot use
+      ansible.builtin.assert:
+        that: >-
+          broker_notify_url is match('^https?://[A-Za-z0-9.-]+:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])/?\Z')
+        fail_msg: >-
+          broker: the notify endpoint must be http(s)://host:port (a port from 1 to 65535, no path,
+          no credentials, no IPv6 literal).
+
+    - name: Refuse a topic without the token its server needs
+      ansible.builtin.assert:
+        that: broker_notify_token_ref != '' or broker_notify_row.auth | default('none') == 'none'
+        fail_msg: >-
+          broker: the registry's {{ broker_notify_id }} row declares auth, so a topic needs
+          broker_notify_token_ref.
+
+    - name: Refuse a token over plaintext
+      ansible.builtin.assert:
+        that: >-
+          broker_notify_token_ref == ''
+          or broker_notify_url is match('^https://')
+          or (broker_notify_url is match('^http://[0-9.]+:')
+              and broker_notify_url | regex_replace('^http://([0-9.]+):.*$', '\\1') | hnx_is_loopback)
+        fail_msg: >-
+          broker: the notify endpoint is plaintext http to another host and the token would cross
+          it: set broker_notify_endpoint to an https URL.
+
+    # booleans only: neither the topic nor the token leaves this task
+    - name: Resolve the notifier's secrets
+      ansible.builtin.set_fact:
+        broker_notify_checked:
+          topic: >-
+            {{ broker_notify_topic is not match('^secret:')
+               or lookup('hnx_secret', broker_notify_topic, errors='ignore') | default('', true)
+                  is match('^[A-Za-z0-9_-]{1,64}\Z') }}
+          token: >-
+            {{ broker_notify_token_ref == ''
+               or lookup('hnx_secret', broker_notify_token_ref, errors='ignore') | default('', true)
+                  is match('^[A-Za-z0-9._~+/=-]+\Z') }}
+      no_log: true
+
+    - name: Refuse a topic or token that does not resolve to a usable value
+      ansible.builtin.assert:
+        that:
+          - broker_notify_checked.topic | bool
+          - broker_notify_checked.token | bool
+        fail_msg: >-
+          broker: the notifier's topic or token reference does not resolve, or its value is not
+          usable (a topic is 1 to 64 letters, digits, '_' or '-'; a token letters, digits and . _ ~ + / = -).
+
 - name: Validate the remote peers
   ansible.builtin.assert:
     that:
@@ -243,7 +345,8 @@
     {{ broker_handler_units | map(attribute='read_write_paths') | flatten
        | product([broker_state_root, broker_data_root, broker_config_dir, broker_socket_dir,
                   broker_handler_socket_dir, broker_handler_units_dir, broker_relay_config_dir,
-                  broker_relay_state_dir, broker_backup_dir, broker_export_dir, broker_remote_home]) }}
+                  broker_relay_state_dir, broker_backup_dir, broker_export_dir, broker_remote_home]
+                 + ([broker_notify_pairs_dir] if broker_notify_pairs_dir else [])) }}
 
 - name: Read the manifest and its handler documents (on the controller)
   ansible.builtin.set_fact:

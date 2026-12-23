@@ -4,5 +4,14 @@ broker_state_dir: "{{ broker_state_root }}/state"
 broker_socket: "{{ broker_socket_dir }}/broker.sock"
 # Who owns the configuration the role installs (root: the broker only reads it).
 broker_config_owner: root
+# The notifier (read only when broker_notify_topic is set): the registry's notify row ({} without
+# one), and what serve is given, from the setting or from that row.
+broker_notify_row: >-
+  {{ (lookup('ansible.builtin.file', hnx_registry_file) | from_yaml).services.get(broker_notify_id, {})
+     if hnx_registry_file is defined else {} }}
+broker_notify_url: "{{ broker_notify_endpoint or lookup('hnx_registry', broker_notify_id, field='url') }}"
+broker_notify_label: "{{ broker_notify_ceiling or broker_notify_row.tlp_ceiling | default('', true) }}"
+broker_notify_value: >-
+  {{ lookup('hnx_secret', broker_notify_topic) if broker_notify_topic is match('^secret:') else broker_notify_topic }}
 # The remote peers' user names (the generic peer task skips them: remote_peers.yml makes them).
 broker_remote_users: "{{ broker_remote_peers | map(attribute='user', default='') | list }}"

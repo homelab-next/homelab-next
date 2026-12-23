@@ -62,4 +62,25 @@
         that: (broker_health_relay.content | b64decode | from_json).state in ['ok', 'warn']
         fail_msg: "broker: the outbox relay reports {{ broker_health_relay.content | b64decode | from_json }}"
       when: broker_relay | bool
+    # read from the host, not from the settings; no test message is sent
+    - name: Look at the notifier's topic file
+      ansible.builtin.stat:
+        path: "{{ broker_config_dir }}/notify-topic"
+        get_checksum: false
+      register: broker_health_notify
+    - name: Fail when a notifier is set but its topic file is not the broker's alone
+      ansible.builtin.assert:
+        that:
+          - broker_health_notify.stat.exists
+          - broker_health_notify.stat.pw_name == broker_user
+          - broker_health_notify.stat.mode == '0400'
+        fail_msg: "broker: broker_notify_topic is set, but {{ broker_config_dir }}/notify-topic is missing or not {{ broker_user }} 0400"
+      when: broker_notify_topic != ''
+    - name: Say whether a notifier is configured
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'broker: a notifier is configured: in enforce auto_notify actions run and a notice follows, and approval pages go out.
+          Nothing was sent to test it; a failed send is audited notify-failed.'
+          if broker_health_notify.stat.exists else
+          'broker: no notifier is configured: in enforce every auto_notify action is held as needs_approval.' }}
   tags: [health]
