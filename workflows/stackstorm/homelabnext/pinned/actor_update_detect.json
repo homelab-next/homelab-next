@@ -1,0 +1,191 @@
+{
+  "coalesce": {
+    "key": "$event.data.agent_key",
+    "window_s": 3600
+  },
+  "digest": "sha256:ddd3a9621903fdae6701d375a6b5ca3e3e658c3f6c75ab2cc98f1e67dca7f7ed",
+  "mode": "shadow",
+  "pack": {
+    "actor": "profile:workflow-agents",
+    "broker_manifest": "workflows/broker.manifest.json",
+    "description": "Queue one detection-engineering job after an accepted actor-analyst run.",
+    "fixtures": [
+      {
+        "event": {
+          "data": {
+            "agent_key": "actor-analyst",
+            "checks_failed": [],
+            "mode": "shadow",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0001",
+            "shadow": false,
+            "verdict": "none"
+          },
+          "id": "evt-actor-update-0001",
+          "source": "svc:orchestrator",
+          "specversion": "1.0",
+          "subject": "run-0001",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.accepted"
+        },
+        "expect": {
+          "calls": [
+            {
+              "action": "agent.job.submit",
+              "params": {
+                "agent_key": "detection-engineering",
+                "idempotency_key": "evt-actor-update-0001",
+                "priority": 80
+              },
+              "result": "executed",
+              "target": "svc:orchestrator"
+            }
+          ]
+        },
+        "name": "accepted-analyst-run-queues-a-detection-job"
+      },
+      {
+        "event": {
+          "data": {
+            "agent_key": "actor-analyst",
+            "checks_failed": [],
+            "mode": "shadow",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0002",
+            "shadow": true,
+            "verdict": "none"
+          },
+          "id": "evt-actor-update-0002",
+          "source": "svc:orchestrator",
+          "specversion": "1.0",
+          "subject": "run-0002",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.accepted"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "shadow-lane-run-wrote-no-dossier"
+      },
+      {
+        "event": {
+          "data": {
+            "agent_key": "detection-engineering",
+            "checks_failed": [],
+            "mode": "shadow",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0003",
+            "shadow": false,
+            "verdict": "no-page"
+          },
+          "id": "evt-actor-update-0003",
+          "source": "svc:orchestrator",
+          "specversion": "1.0",
+          "subject": "run-0003",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.accepted"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "the-detection-agents-own-run-starts-nothing"
+      },
+      {
+        "event": {
+          "data": {
+            "agent_key": "actor-analyst",
+            "checks_failed": [
+              "one-finding"
+            ],
+            "mode": "enforce",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0004",
+            "shadow": false,
+            "verdict": "none"
+          },
+          "id": "evt-actor-update-0004",
+          "source": "svc:orchestrator",
+          "specversion": "1.0",
+          "subject": "run-0004",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.rejected"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "rejected-analyst-run-starts-nothing"
+      },
+      {
+        "event": {
+          "data": {
+            "agent_key": "actor-analyst",
+            "checks_failed": [],
+            "mode": "shadow",
+            "profile_revision": "rev-1",
+            "resubmits": 0,
+            "run_id": "run-0005",
+            "shadow": false,
+            "verdict": "none"
+          },
+          "id": "evt-actor-update-0005",
+          "source": "svc:status-hub",
+          "specversion": "1.0",
+          "subject": "run-0005",
+          "time": "2026-01-01T00:00:00Z",
+          "type": "homelabnext.agent.job.accepted"
+        },
+        "expect": {
+          "calls": [],
+          "triggered": false
+        },
+        "name": "another-producer-ignored"
+      }
+    ],
+    "pack": "actor-update-detect",
+    "steps": [
+      {
+        "action": "agent.job.submit",
+        "id": "submit",
+        "kind": "action",
+        "params": {
+          "agent_key": "detection-engineering",
+          "idempotency_key": "$event.id",
+          "priority": 80
+        },
+        "target": "svc:orchestrator"
+      }
+    ],
+    "trigger": {
+      "event": "homelabnext.agent.job.accepted",
+      "where": [
+        {
+          "in": [
+            "svc:orchestrator",
+            "svc:llm-orchestrator",
+            "svc:agent-jobs"
+          ],
+          "ref": "$event.source"
+        },
+        {
+          "equals": false,
+          "ref": "$event.data.shadow"
+        },
+        {
+          "equals": "actor-analyst",
+          "ref": "$event.data.agent_key"
+        }
+      ]
+    },
+    "version": 1
+  },
+  "risky": {
+    "submit": false
+  }
+}

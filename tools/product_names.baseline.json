@@ -1803,7 +1803,7 @@
    "stackstorm": 27
   },
   "tests/workflows/test_workflows_st2.py": {
-   "stackstorm": 198
+   "stackstorm": 197
   },
   "tools/caddy_lint.py": {
    "caddy": 165
@@ -1855,6 +1855,9 @@
    "stackstorm": 4
   },
   "workflows/stackstorm/homelabnext/pack.yaml": {
+   "stackstorm": 1
+  },
+  "workflows/stackstorm/homelabnext/rules/on_actor_update_detect.yaml": {
    "stackstorm": 1
   },
   "workflows/stackstorm/homelabnext/rules/on_agent_accepted_page.yaml": {

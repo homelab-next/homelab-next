@@ -1,6 +1,6 @@
 ---
 summary: 'StackStorm decides when workflow packs run: ownership, pack mapping, lookup tables, automations, approved requests, CTI schedules and watches, shadow, secrets.'
-summary_of: outline:sha256:475d4f10a18c2e34
+summary_of: outline:sha256:ead530c833e0a82a
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # StackStorm: when workflow packs run
@@ -180,6 +180,7 @@ binding are the broker's ([ADR-0017](adr/0017-broker-service.md)). StackStorm in
 | D01 | `alert-diagnose` | `homelabnext.ops.alert.firing` from `svc:metrics`: a metrics alert started firing (the forwarder of `modules/prometheus`, off until a site sets its intake URL) | `agent.job.submit` of one `alert-triage` job at priority 70, the event id as idempotency key, **no task** (the profile's standing task reads the firing alerts itself); one job per ten minutes, however many alerts start | a person reading the alert page and opening an agent session |
 | D02 | `crash-loop-triage` | `homelabnext.ops.alert.firing` from `svc:metrics` for `ContainerCrashLooping` or `ContainerRestartingRepeatedly`, with an instance | `container.triage` (broker tier `read`): the handler reads the crash-looping containers of its host (`docker ps`, `inspect`, `logs --tail`) and returns the deterministic classifier's verdict per container (`homelabnext.container_triage`; its evidence lines have credentials redacted by the agents' screener, addresses and names kept); one triage per instance per ten minutes. Nothing acts on the verdict: it is evidence for a person and for the watch-keeper agent (PRJ-067) | a person running `docker inspect` and `docker logs` on the host |
 | D03 | `security-alert-diagnose` | `homelabnext.ops.alert.firing` from `svc:alert-intake`: the SIEM's alert webhook recorded a new security alert (`modules/alert-intake`, off until a site sets its intake URL) | `agent.job.submit` of one `security-triage` job at priority 65, the event id as idempotency key, **no task** (the profile's standing task reads the alerts itself); one job per ten minutes, however many alerts arrive | a person reading the page and opening an agent session |
+| D04 | `actor-update-detect` | `homelabnext.agent.job.accepted` from the controller (the same sources as N02) with `agent_key` = `actor-analyst`, real lane only (`shadow` false): the analyst had its turn at the threat-actor dossiers | `agent.job.submit` of one `detection-engineering` job at priority 80, the event id as idempotency key, **no task** (the event names the run, not the dossier; the profile's standing task picks the dossier updated last); one job per hour, however many runs | the detection agent finding the update by chance on its own schedule |
 
 **Acceptance packs (N02, N04).** The orchestration controller's acceptance verifier
 (`docs/orchestration-controller.md`, "Acceptance") publishes `homelabnext.agent.job.accepted` or
@@ -341,6 +342,30 @@ its `bridge.json` sources now both producers):
 - **Agent**: the `security-triage` profile and its standing task.
 
 It ships in shadow (`mode: shadow`, rule D03 in `workflows/stackstorm.yml`).
+
+## From an actor update to a detection (D04)
+
+D04 (`actor-update-detect`) starts the detection agent after an accepted run of the actor analyst,
+whose product is the updates it adds to threat-actor dossiers. A dossier update changes nothing by
+itself; a detection written from it does. Accepted means that the run met its contract, not that a
+dossier changed: a run that found nothing new starts the job as well. The rule fires on `homelabnext.agent.job.accepted` with `agent_key` =
+`actor-analyst` in the real lane (a shadow-lane run writes no dossier) and queues one
+`detection-engineering` job.
+
+It follows D01: the step sends **no task**. The event is closed and names the run, never the dossier,
+and a `task_description` would replace the profile's standing task. **The standing task of
+`detection-engineering` therefore has to look for the dossier that was updated last.** A profile that
+takes its dossiers in an order of its own makes D04 one more ordinary run and nothing else. The rule
+coalesces on the agent key for 3600 s; a run inside the window starts no second job. One job takes
+one dossier: when the analyst updates several, the others wait for a later run of the detection
+agent, and some are never taken when updates come faster than detections are written. The detection agent's own accepted run has another
+`agent_key`, so D04 cannot start itself.
+
+**What a site declares**: the `actor-analyst` and `detection-engineering` profiles, an acceptance
+contract for `actor-analyst` (a run without one publishes no accepted event), and the durable
+`st2-agent-job-accepted`, the same one as N02's.
+
+It ships in shadow (`mode: shadow`, rule D04 in `workflows/stackstorm.yml`).
 
 ## Running an approved request (A03)
 

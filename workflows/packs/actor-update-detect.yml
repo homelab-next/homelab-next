@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: Apache-2.0
+# D04: an accepted run of the actor analyst starts the agent that writes detections.  The analyst's
+# product is the update it adds to a threat-actor dossier, and that changes nothing until a detection
+# is written from it.  Accepted means that the run met its contract, not that a dossier changed: a
+# run that found nothing new starts the job as well.  The pack never runs an agent: it asks the broker to put one job on
+# the orchestration controller's queue.  The event is homelabnext.agent.job.accepted; it is closed
+# and names the run, never the dossier.  The step therefore sends NO task_description, as D01 does
+# (alert-diagnose.yml): a job's task_description replaces the profile's default task.  The standing
+# task of detection-engineering has to choose the dossier that was updated last by itself; without
+# that the job is only one more ordinary run (docs/stackstorm.md, "From an actor update to a
+# detection").  Only a real-lane run counts: a shadow-lane run writes no dossier.  The verdict is not
+# asked: the analyst gives none.  detection-engineering's own accepted run is another agent_key, so
+# the pack cannot start itself.  The event id is the idempotency key, so a redelivered event cannot
+# queue a second job; the site's rule coalesces on the agent, so several runs within an hour are one
+# job.  Priority 80 yields to alert triage (65, 70) and to interactive work (the controller's default
+# is 50, a lower number starts first): a detection can wait for a card, an alert cannot.
+pack: actor-update-detect
+version: 1
+description: Queue one detection-engineering job after an accepted actor-analyst run.
+trigger:
+  event: homelabnext.agent.job.accepted
+  where:
+    # the producers of the acceptance events, the same list as agent-accepted-page
+    - {ref: $event.source, in: ["svc:orchestrator", "svc:llm-orchestrator", "svc:agent-jobs"]}
+    - {ref: $event.data.shadow, equals: false}
+    - {ref: $event.data.agent_key, equals: actor-analyst}
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: submit
+    kind: action
+    action: agent.job.submit
+    target: svc:orchestrator
+    params:
+      agent_key: detection-engineering
+      idempotency_key: $event.id
+      priority: 80
+fixtures:
+  - name: accepted-analyst-run-queues-a-detection-job
+    event:
+      specversion: "1.0"
+      id: evt-actor-update-0001
+      source: svc:orchestrator
+      type: homelabnext.agent.job.accepted
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0001
+      data: {run_id: run-0001, agent_key: actor-analyst, profile_revision: rev-1, shadow: false, mode: shadow, checks_failed: [], verdict: none, resubmits: 0}
+    expect:
+      calls:
+        - action: agent.job.submit
+          target: svc:orchestrator
+          params: {agent_key: detection-engineering, idempotency_key: evt-actor-update-0001, priority: 80}
+          result: executed
+  - name: shadow-lane-run-wrote-no-dossier
+    event:
+      specversion: "1.0"
+      id: evt-actor-update-0002
+      source: svc:orchestrator
+      type: homelabnext.agent.job.accepted
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0002
+      data: {run_id: run-0002, agent_key: actor-analyst, profile_revision: rev-1, shadow: true, mode: shadow, checks_failed: [], verdict: none, resubmits: 0}
+    expect:
+      triggered: false
+      calls: []
+  - name: the-detection-agents-own-run-starts-nothing
+    event:
+      specversion: "1.0"
+      id: evt-actor-update-0003
+      source: svc:orchestrator
+      type: homelabnext.agent.job.accepted
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0003
+      data: {run_id: run-0003, agent_key: detection-engineering, profile_revision: rev-1, shadow: false, mode: shadow, checks_failed: [], verdict: no-page, resubmits: 0}
+    expect:
+      triggered: false
+      calls: []
+  - name: rejected-analyst-run-starts-nothing
+    event:
+      specversion: "1.0"
+      id: evt-actor-update-0004
+      source: svc:orchestrator
+      type: homelabnext.agent.job.rejected
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0004
+      data: {run_id: run-0004, agent_key: actor-analyst, profile_revision: rev-1, shadow: false, mode: enforce, checks_failed: [one-finding], verdict: none, resubmits: 0}
+    expect:
+      triggered: false
+      calls: []
+  - name: another-producer-ignored
+    event:
+      specversion: "1.0"
+      id: evt-actor-update-0005
+      source: svc:status-hub
+      type: homelabnext.agent.job.accepted
+      time: "2026-01-01T00:00:00Z"
+      subject: run-0005
+      data: {run_id: run-0005, agent_key: actor-analyst, profile_revision: rev-1, shadow: false, mode: shadow, checks_failed: [], verdict: none, resubmits: 0}
+    expect:
+      triggered: false
+      calls: []
