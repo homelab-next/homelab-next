@@ -509,7 +509,7 @@ def test_a_tool_that_could_read_none_of_the_code_it_is_for_makes_the_run_degrade
     (tools.repo / "python2.py").unlink()
     for name in ("svc", "old"):
         (tools.repo / name / "needs-newer-go").write_text("")
-    degraded("gosec", "svc not loaded: go: go.mod requires go >= 9.9")
+    degraded("gosec", "svc not loaded: it needs Go 9.9 and this guest has Go 1.0")
     go = (venv / "go").rename(venv / "go.away")
     if not shutil.which("go", path="/usr/bin:/bin"):
         degraded("gosec", "no Go toolchain on this guest")
@@ -677,8 +677,10 @@ def test_module_dependencies_cover_only_modules_whose_dependencies_are_not_there
     (tools.repo / "old" / "needs-newer-go").write_text("")
     record = tools(capsys, expect=1)
     assert record["tools"]["gosec"]["state"] == "read nothing"
+    # (here a Go that is too old: both versions are named, and the setting that helps)
     assert record["detail"].startswith(
-        "gosec read nothing: module old, which does not load: go: go.mod requires go >= 9.9"
+        "gosec read nothing: module old, which does not load: it needs Go 9.9 and this guest has "
+        "Go 1.0 (the role's raptor_golang_apt_release installs a newer one)"
     )
 
 

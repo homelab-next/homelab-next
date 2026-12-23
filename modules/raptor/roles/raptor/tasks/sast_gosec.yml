@@ -1,5 +1,31 @@
 # SPDX-License-Identifier: Apache-2.0
-# gosec from its release tarball, checked against the pinned sha256 before anything is unpacked.
+# gosec from its release tarball, checked against the pinned sha256 before anything is unpacked, and
+# the Go it loads code with where that is not the distribution's own (packages.yml).
+- name: Take Go from the release the site names
+  when: raptor_golang_apt_release | length > 0
+  block:
+    # latest: `present` leaves an older golang-go as it is. Only golang-go and what it depends on: its
+    # recommended C compiler has no use here (CGO_ENABLED=0)
+    - name: Install or raise golang-go from that release, and nothing else
+      ansible.builtin.apt:
+        name: golang-go
+        state: latest
+        default_release: "{{ raptor_golang_apt_release }}"
+        install_recommends: false
+    # a release that is not in the sources fails above; one that offers no golang-go changes nothing there
+    - name: Read where the installed golang-go comes from
+      ansible.builtin.command:
+        argv: [apt-cache, policy, golang-go]
+      register: raptor_golang_policy
+      changed_when: false
+    - name: Refuse a Go that is not from that release
+      ansible.builtin.assert:
+        that: raptor_golang_policy.stdout is search('\*\*\* \S+ \d+\n(\s+-?\d+ .*\n)*?\s+-?\d+ .* ' ~ raptor_golang_apt_release ~ '/')
+        fail_msg: >-
+          raptor: the installed golang-go is not the one of {{ raptor_golang_apt_release }}
+          (raptor_golang_apt_release): does that release offer one, and are the guest's package lists current?
+      when: not ansible_check_mode
+
 - name: Read the installed gosec version
   ansible.builtin.command:
     argv: [sudo, -n, -u, "{{ raptor_user }}", "{{ raptor_bin }}/gosec", --version]

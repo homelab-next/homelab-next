@@ -70,6 +70,8 @@ RUN_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\Z")
 #: one file inside the repository, as a known gap names it: no wildcard, no folder, not absolute, no ".."
 GAP_FILE_RE = re.compile(r"^(?:(?!\.{1,2}/)[^/*?\[\]\\]+/)*[^/*?\[\]\\]+(?P<kind>\.py|\.go)\Z")
 GAP_KINDS = {"bandit": ".py", "gosec": ".go"}
+#: go's own words, with GOTOOLCHAIN=local, for a module it is too old for
+GO_TOO_OLD_RE = re.compile(r"requires go >= ([\w.]+) \(running go ([\w.]+)")
 DEPENDENCIES = "module dependencies"  # the other thing a known gap can name, for gosec
 CHUNK = 1 << 20
 CLONE_TIMEOUT_S = 600
@@ -659,6 +661,13 @@ def run_gosec(sast: dict, repo: str, env: dict, work: str, out: str, unread: Unr
                         [go, "mod", "edit", "-json"], env, module, deadline - time.monotonic()
                     )
                     needs = not code and only_dependencies(failed, json.loads(said))
+                too_old = GO_TOO_OLD_RE.search(why)
+                if too_old:
+                    needs = False
+                    why = (
+                        f"it needs Go {too_old[1]} and this guest has Go {too_old[2]} "
+                        "(the role's raptor_golang_apt_release installs a newer one)"
+                    )
                 notes.append(f"{name} not loaded: {why}")
                 if needs:
                     unread.dependencies.append(f"{name}: {why}")

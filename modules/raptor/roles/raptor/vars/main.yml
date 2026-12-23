@@ -8,6 +8,8 @@ raptor_ref_pattern: '^secret:[a-z0-9][a-z0-9/_.-]*\Z'
 raptor_account_pattern: '^[a-z][a-z0-9_-]{0,31}\Z'
 raptor_url_pattern: '^https?://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._-]+)*\Z'
 raptor_target_pattern: '^(repo:(/[A-Za-z0-9_.@+-]+)+|repo:https://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9_.@+~-]+)+|bundle:[a-z0-9]+([._-][a-z0-9]+)*|host:[a-z0-9]([a-z0-9.-]*[a-z0-9])?)\Z'
+# only backports: they are built on the release that runs, another release would bring its libraries along
+raptor_apt_release_pattern: '^([a-z]{3,20}-backports)?\Z'
 # what a known gap names: one file by its path in the repository (no wildcard, no folder, not absolute, no "..")
 raptor_gap_file_pattern: '^(?:(?!\.{1,2}/)[^/*?\[\]\\\x00-\x1f\x7f]+/)*[^/*?\[\]\\\x00-\x1f\x7f]+\.'
 raptor_gap_file_endings: {bandit: 'py\Z', gosec: 'go\Z'}

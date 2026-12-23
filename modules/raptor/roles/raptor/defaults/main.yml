@@ -16,6 +16,9 @@ raptor_semgrep_version: "1.189.0"
 raptor_gosec_version: "2.22.5"
 # gosec_<version>_linux_amd64.tar.gz
 raptor_gosec_sha256: "4b2c79d71054d44d4b96408823dbe80c1a5aac154ca0b3bc5e76dce93c96a791"
+# the Go gosec loads code with: empty, the distribution's own; a backports release (trixie-backports), and
+# golang-go comes from there, nothing else does
+raptor_golang_apt_release: ""
 # off: CodeQL's terms allow only some uses (README)
 raptor_codeql_enabled: false
 raptor_codeql_version: "2.19.4"

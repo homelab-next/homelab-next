@@ -53,7 +53,13 @@
     - name: Go is there for gosec to load code with
       ansible.builtin.command:
         argv: [go, version]
+      register: raptor_health_go
       changed_when: false
+    - name: Say which Go that is
+      ansible.builtin.debug:
+        msg: >-
+          gosec works with {{ raptor_health_go.stdout }}. A module that needs a newer one is not read, and the
+          run is degraded (raptor_golang_apt_release)
     - name: CodeQL is at the pin
       ansible.builtin.command:
         argv: [sudo, -n, -u, "{{ raptor_user }}", "{{ raptor_codeql_dir }}/codeql/codeql", version, --format=terse]

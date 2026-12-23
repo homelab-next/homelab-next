@@ -115,6 +115,11 @@ argument_specs:
           name>. Empty: nothing is runnable.'
         elements: str
         default: []
+      raptor_golang_apt_release: &id022
+        type: str
+        description: 'The apt release golang-go comes from, a <name>-backports one in the guest''s apt sources; nothing
+          else is taken from it. Empty: the distribution''s own Go.'
+        default: ''
       raptor_known_gaps: &id018
         type: list
         elements: dict
@@ -179,6 +184,7 @@ argument_specs:
       raptor_gateway_key_ref: *id013
       raptor_run_timeout_s: *id014
       raptor_targets: *id015
+      raptor_golang_apt_release: *id022
       raptor_known_gaps: *id018
       raptor_probe_gateway: *id016
       raptor_health_timeout: *id017
@@ -213,6 +219,7 @@ argument_specs:
       raptor_gateway_key_ref: *id013
       raptor_run_timeout_s: *id014
       raptor_targets: *id015
+      raptor_golang_apt_release: *id022
       raptor_known_gaps: *id018
       raptor_probe_gateway: *id016
       raptor_health_timeout: *id017
@@ -246,6 +253,7 @@ argument_specs:
       raptor_gateway_key_ref: *id013
       raptor_run_timeout_s: *id014
       raptor_targets: *id015
+      raptor_golang_apt_release: *id022
       raptor_known_gaps: *id018
       raptor_probe_gateway: *id016
       raptor_health_timeout: *id017
@@ -279,6 +287,7 @@ argument_specs:
       raptor_gateway_key_ref: *id013
       raptor_run_timeout_s: *id014
       raptor_targets: *id015
+      raptor_golang_apt_release: *id022
       raptor_known_gaps: *id018
       raptor_probe_gateway: *id016
       raptor_health_timeout: *id017
@@ -404,6 +413,11 @@ argument_specs:
           name>. Empty: nothing is runnable.'
         elements: str
         default: []
+      raptor_golang_apt_release:
+        type: str
+        description: 'The apt release golang-go comes from, a <name>-backports one in the guest''s apt sources; nothing
+          else is taken from it. Empty: the distribution''s own Go.'
+        default: ''
       raptor_known_gaps:
         type: list
         elements: dict
@@ -552,6 +566,11 @@ argument_specs:
           name>. Empty: nothing is runnable.'
         elements: str
         default: []
+      raptor_golang_apt_release:
+        type: str
+        description: 'The apt release golang-go comes from, a <name>-backports one in the guest''s apt sources; nothing
+          else is taken from it. Empty: the distribution''s own Go.'
+        default: ''
       raptor_known_gaps:
         type: list
         elements: dict

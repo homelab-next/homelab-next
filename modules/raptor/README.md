@@ -129,6 +129,11 @@ gosec reads each `go.mod` of the checkout with the guest's own Go toolchain and 
 dependencies that are not vendored, is **not analysed**: `reason` names it and why. Go files under no
 `go.mod` are not read either.
 
+`raptor_golang_apt_release: trixie-backports` takes `golang-go` (and only that, with the Go packages it depends on)
+from that release of the guest's apt sources, also over an older one, and each converge then takes the newest there.
+Emptying the setting again does not downgrade Go. The health hook prints the version gosec works with, and a module
+that Go is too old for is named with both versions.
+
 A person can also run the tools by hand, for example
 `sudo -H -u hnx-raptor /var/lib/hnx-modules/raptor/bin/gosec ./...`. **A hand run is not held to the
 allowlist**: whoever runs it chooses the target.
@@ -159,7 +164,7 @@ raptor_known_gaps:
 - No wildcard, folder, absolute path or `..`: the role and the wrapper refuse such an entry and name it.
 
 **`module dependencies` covers one thing only**: a Go module does not load because packages of modules that its
-`go.mod` requires are not there. A Go that is too old for the module, a package missing from the module itself or
+`go.mod` requires are not there. A Go that is too old for the module (`raptor_golang_apt_release` helps), a package missing from the module itself or
 from `go.mod`, a replacement folder that is gone, or a `vendor` folder that does not fit is another reason, and
 stays unlisted. So does a `go.mod` for Go 1.16 or older with missing dependencies: there Go stops before it says
 which package is missing. While a module does not load, nothing else that is wrong in it can be seen. The way out

@@ -13,6 +13,7 @@
       - raptor_codeql_version is match(raptor_pypi_version_pattern)
       - raptor_snyk_version is match(raptor_pypi_version_pattern)
       - "[raptor_gosec_sha256, raptor_codeql_sha256, raptor_snyk_sha256] | reject('match', raptor_sha256_pattern) | list | length == 0"
+      - raptor_golang_apt_release is match(raptor_apt_release_pattern)
       - raptor_codeql_enabled is boolean
       - raptor_snyk_enabled is boolean
       - raptor_user is match(raptor_account_pattern)
@@ -38,7 +39,8 @@
       - raptor_probe_gateway is boolean
     fail_msg: >-
       raptor: a release tag vX.Y.Z with its 40-hex commit, an https clone address ending .git, Python
-      3.N, pinned x.y.z package versions, a non-root service user (and an administrator who is not that
+      3.N, pinned x.y.z package versions, for Go no apt release or a
+      <name>-backports one (raptor_golang_apt_release), a non-root service user (and an administrator who is not that
       user), absolute canonical directories, an install proxy that is empty or an http or https address
       without credentials, with the gateway on its base URL (http or https, no credentials), a
       secret:<name> reference in the raptor/ namespace for its key, a run timeout, and an allowlist of

@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shutil
@@ -134,6 +135,69 @@ def test_the_role_refuses_a_known_gap_the_wrapper_would_and_names_it(tmp_path):
         said
     )
     assert "raptor: known gap 4 (bundle:project, bandit, *.py): " in said
+
+
+def _packages(release: str) -> list[str]:
+    (task,) = _tasks("packages.yml")
+    name = task["ansible.builtin.package"]["name"]
+    return ast.literal_eval(jinja2.Template(name).render(raptor_golang_apt_release=release))
+
+
+def test_go_is_the_distributions_own_unless_the_site_names_a_release_and_nothing_else_moves():
+    own = ["git", "python3", "python3-venv", "python3-packaging", "ca-certificates", "golang-go"]
+    assert DEFAULTS["raptor_golang_apt_release"] == "" and _packages("") == own
+    assert _packages("trixie-backports") == own[:-1]  # named there, git would move with it
+    block = _tasks("sast_gosec.yml")[0]
+    assert block["when"] == "raptor_golang_apt_release | length > 0"
+    install, _, check = block["block"]
+    assert install["ansible.builtin.apt"] == {
+        "name": "golang-go",
+        "state": "latest",  # present would leave an older one
+        "default_release": "{{ raptor_golang_apt_release }}",
+        "install_recommends": False,
+    }
+    for p in (ROLE / "tasks").glob("*.yml"):
+        assert p.name == "sast_gosec.yml" or "default_release" not in p.read_text(), p.name
+    # apt says nothing where that release offers no golang-go: the installed version's own lines count
+    pattern = check["ansible.builtin.assert"]["that"].split("'")[1] + "trixie-backports/"
+    new, old = "2:1.27~1~bpo13+1 100\n", "2:1.24~2 500\n"
+    lists = "        100 mirror://a trixie-backports/main amd64 Packages\n"
+    main = "        500 mirror://a trixie/main amd64 Packages\n"
+    here = "        100 /var/lib/dpkg/status\n"
+    assert re.search(pattern, f" *** {new}{lists}{here}     {old}{main}")
+    assert re.search(pattern, f" *** {new}{here}{lists}")
+    assert not re.search(pattern, f"     {new}{lists} *** {old}{main}{here}")
+    assert not re.search(pattern, f" *** {old}{main}{here}     {new}{lists}")
+    (said,) = [
+        t["ansible.builtin.debug"]["msg"]
+        for t in _flat(_tasks("health.yml"))
+        if t.get("name") == "Say which Go that is"
+    ]
+    assert "raptor_health_go.stdout" in said and "raptor_golang_apt_release" in said
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_only_a_backports_release_is_accepted_for_go(tmp_path):
+    pattern = VARS["raptor_apt_release_pattern"]
+    for good in ("", "trixie-backports", "forky-backports"):
+        assert re.match(pattern, good), good
+    for odd in (
+        "sid",
+        "trixie",
+        "trixie-backports\n",
+        "a=x-backports",
+        "trixie-backports' -y",
+        "*",
+    ):
+        assert not re.match(pattern, odd), odd
+    extra = {
+        "raptor_logical_id": "self-assessment",
+        "raptor_golang_apt_release": "trixie-backports",
+    }
+    r = run_role(tmp_path, str(ROLE), "validate", extra)
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = run_role(tmp_path, str(ROLE), "validate", extra | {"raptor_golang_apt_release": "sid"})
+    assert r.returncode != 0 and "backports one (raptor_golang_apt_release)" in r.stdout, r.stdout
 
 
 def test_the_pin_is_a_tag_with_its_commit_and_the_source_is_the_upstream_repository():
