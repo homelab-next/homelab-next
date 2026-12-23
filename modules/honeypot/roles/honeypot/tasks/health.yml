@@ -14,7 +14,7 @@
       ansible.builtin.stat:
         path: "{{ item }}"
       register: honeypot_files
-      loop: "{{ [honeypot_receiver_script, honeypot_lake_script, honeypot_report_script, honeypot_env_file, honeypot_lake_login_env_file, honeypot_runtime_python] }}"
+      loop: "{{ [honeypot_receiver_script, honeypot_lake_script, honeypot_report_script, honeypot_env_file, honeypot_lake_login_file, honeypot_runtime_python] }}"
     - name: They are all there
       ansible.builtin.assert:
         that: honeypot_files.results | rejectattr('stat.exists') | list | length == 0

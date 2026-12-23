@@ -16,6 +16,9 @@ honeypot_state_dir: "{{ honeypot_data_root }}/state"
 honeypot_reports_dir: "{{ honeypot_data_root }}/reports"
 honeypot_export_dir: "{{ honeypot_data_root }}/export"
 honeypot_auth_dir: "{{ honeypot_config_dir }}/credentials"
+# the jobs' units load it as the systemd credential lake-login
+honeypot_lake_login_file: "{{ honeypot_auth_dir }}/lake-login"
+# what an earlier release wrote; the install removes it
 honeypot_lake_login_env_file: "{{ honeypot_auth_dir }}/lake-login.env"
 honeypot_gateway_key_file: "{{ honeypot_auth_dir }}/gateway-key"
 honeypot_ca_file: "{{ honeypot_config_dir }}/lake-ca.pem"

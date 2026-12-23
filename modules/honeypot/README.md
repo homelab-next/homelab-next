@@ -35,9 +35,11 @@ Scripts are the role's `files/`, installed at fixed paths (the script catalog re
 `ExecStart` through them): `/usr/local/libexec/homelabnext/hnx-honeypot-receiver` (standard library
 only, `/usr/bin/python3`), `hnx-honeypot-lake` and `hnx-honeypot-report` (shebang
 `/opt/hnx/current/bin/python`, see "Host precondition"). Their configuration is
-`/etc/hnx/<id>/honeypot.env` (no secret in it). The lake login reaches the two jobs in a root-only
-`EnvironmentFile` (`HNX_SECRET_HONEYPOT_LAKE_LOGIN`, the name the platform's lake client reads) and
-the gateway key as a systemd credential.
+`/etc/hnx/<id>/honeypot.env` (no secret in it). The lake login and the gateway key reach the jobs as
+systemd credentials (`LoadCredential=`, from root-only files), not in the environment; a job whose
+file is missing fails. Each unit has its own process view (`PrivatePIDs=`), which needs systemd 257
+or later: the role refuses an older one. The receiver's unit also sees neither the jobs' state nor
+their reports.
 
 **Host precondition (no module provides it): the homelab-next runtime release.** The lake writer
 and the report do not carry a query-protocol client of their own: they import the platform's lake
@@ -85,7 +87,7 @@ by the health hook, and the offset always moves past it. A run in which every li
 
 | Reference (default) | Used by | Form |
 |---|---|---|
-| `secret:honeypot/lake-password` (`honeypot_lake_login_ref`) | writer, report, health | 8 to 512 characters from `A-Za-z0-9._~+/=:@%^-` (it is written into a systemd environment file, which reads quotes, backslashes and spaces specially); the query-service account `honeypot_lake_user` needs INSERT on the events table, SELECT on it, and SELECT on `honeypot_cti_table` when set |
+| `secret:honeypot/lake-password` (`honeypot_lake_login_ref`) | writer, report, health | 8 to 512 characters from `A-Za-z0-9._~+/=:@%^-` (the role's hooks and the units' credential file hold it as is: no quotes, backslashes or spaces); the query-service account `honeypot_lake_user` needs INSERT on the events table, SELECT on it, and SELECT on `honeypot_cti_table` when set |
 | `secret:honeypot/gateway-key` (`honeypot_gateway_key_ref`) | report | only when `honeypot_gateway_id` is set |
 | `honeypot_lake_ca_ref` (default empty) | all | the lab CA in PEM; empty uses the system roots. **TLS is always verified**; there is no switch to turn it off, and a login is never sent over clear text |
 
@@ -135,6 +137,20 @@ says so in words (never a stack trace) and the data below it is complete. The un
   in the lake's access rules.
 * The report's serving (a static route or a published directory over `reports/`) is the overlay's
   choice; the module only writes the files.
+
+## Installing over a running receiver
+
+An install that changes a script, the environment or a unit restarts the receiver, which stops at
+once and listens again in well under a second. The receiver
+sends no acknowledgement: a line in flight at the restart can be lost, and what the sender cannot
+deliver meanwhile is kept only as long as its shipper holds and retries it (check its buffer
+settings). The health checks judge ages in hours, so a restart alone does not show there.
+
+1. Install while neither job is running and clear of their timers and of the daily rotation, which
+   starts the lake writer.
+2. Then start the lake job once by hand (`systemctl start hnx-<id>-lake.service`): it proves the
+   login before the next timer does. The report job can be started the same way; it asks the model
+   tier for a brief.
 
 ## Health
 

@@ -12,7 +12,7 @@ Type=oneshot
 User={{ honeypot_user }}
 Group={{ honeypot_group }}
 EnvironmentFile={{ honeypot_env_file }}
-EnvironmentFile={{ honeypot_lake_login_env_file }}
+LoadCredential=lake-login:{{ honeypot_lake_login_file }}
 {% if honeypot_gateway_id != '' %}
 LoadCredential=gateway-key:{{ honeypot_gateway_key_file }}
 {% endif %}
@@ -40,6 +40,7 @@ ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 ProtectProc=invisible
+PrivatePIDs=yes
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes

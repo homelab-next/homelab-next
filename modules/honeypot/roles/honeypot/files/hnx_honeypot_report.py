@@ -6,7 +6,7 @@
 #   purpose: Render the daily honeypot intel report from the lake's honeypot events (enriched attacker IPs, high-value commands and samples, an LLM analyst brief) as one self-contained HTML file.
 #   owner: platform
 #   trigger: [timer:honeypot/report, role:honeypot]
-#   inputs: environment HNX_HP_*, HNX_ENDPOINT_LAKE_QUERY and the lake login in HNX_SECRET_HONEYPOT_LAKE_LOGIN (honeypot.env and the credentials env file), the gateway key in $CREDENTIALS_DIRECTORY; runs under the hnx runtime release python
+#   inputs: environment HNX_HP_* and HNX_ENDPOINT_LAKE_QUERY (honeypot.env); the lake login and the gateway key in $CREDENTIALS_DIRECTORY (the login also from HNX_SECRET_HONEYPOT_LAKE_LOGIN); runs under the hnx runtime release python
 #   outputs: <reports dir>/honeypot-report.html and a dated copy; one summary line on stdout
 #   installs_to: /usr/local/libexec/homelabnext/hnx-honeypot-report
 #   exit:
@@ -25,6 +25,7 @@ import ipaddress
 import json
 import os
 import re
+import signal
 import socket
 import sys
 import urllib.parse
@@ -1579,6 +1580,8 @@ def main():
 
 
 if __name__ == "__main__":
+    # first process of the unit's own view (PrivatePIDs=): without a handler a stop is ignored
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
         main()
     except Exception as exc:  # the lake could not be queried, or the page not written

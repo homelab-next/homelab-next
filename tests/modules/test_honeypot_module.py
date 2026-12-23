@@ -179,6 +179,52 @@ def test_an_overlay_placing_it_on_a_guest_checks_clean_and_renders_its_checks(tm
     assert hooks == ["readiness", "health"]
 
 
+def _service(name: str) -> list[str]:
+    return (ROLE / "templates" / f"{name}.service.j2").read_text().splitlines()
+
+
+@pytest.mark.parametrize("unit", ["receiver", "lake", "report"])
+def test_each_unit_has_its_own_process_view(unit):
+    assert "PrivatePIDs=yes" in _service(unit)
+
+
+@pytest.mark.parametrize("unit", ["lake", "report"])
+def test_the_jobs_get_the_lake_login_as_a_credential(unit):
+    lines = _service(unit)
+    assert "LoadCredential=lake-login:{{ honeypot_lake_login_file }}" in lines
+    assert [x for x in lines if x.startswith("EnvironmentFile=")] == [
+        "EnvironmentFile={{ honeypot_env_file }}"
+    ], "no secret in a unit's environment"
+
+
+def test_the_receiver_sees_neither_the_jobs_state_nor_their_reports():
+    assert "InaccessiblePaths=-{{ honeypot_state_dir }} -{{ honeypot_reports_dir }}" in _service(
+        "receiver"
+    )
+
+
+def _cannot_start(text: str) -> bool:
+    """systemd 257 does not start a unit with ``User=``, ``PrivatePIDs=yes``, a runtime or cache
+    directory and more than one command: the second one fails to set up its mounts."""
+    lines = text.splitlines()
+    return (
+        "PrivatePIDs=yes" in lines
+        and any(x.startswith(("RuntimeDirectory=", "CacheDirectory=")) for x in lines)
+        and sum(x.startswith("Exec") for x in lines) > 1
+    )
+
+
+@pytest.mark.parametrize("unit", ["receiver", "lake", "report"])
+def test_no_unit_has_the_shape_that_does_not_start(unit):
+    assert not _cannot_start("\n".join(_service(unit)))
+
+
+@pytest.mark.parametrize("directory", ["RuntimeDirectory=x", "CacheDirectory=x"])
+def test_that_shape_is_recognised(directory):
+    assert _cannot_start("\n".join([*_service("lake"), directory]))
+    assert not _cannot_start("\n".join([*_service("receiver"), directory]))  # one command
+
+
 # ----------------------------------------------------------------------------- lint
 
 

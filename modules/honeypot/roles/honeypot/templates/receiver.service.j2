@@ -1,7 +1,8 @@
 {# SPDX-License-Identifier: Apache-2.0 -#}
 # {{ honeypot_marker }}, instance {{ honeypot_logical_id }}); local changes are overwritten.
 # The one-way receiver: it accepts the honeypot's pushed events and appends them to the spool. It
-# answers nothing and opens no connection of its own, so the unit may not either.
+# answers nothing and opens no connection of its own, so the unit may not either. It has its own
+# process view (systemd 257 or later) and sees neither the jobs' state nor their reports.
 [Unit]
 Description=honeypot {{ honeypot_logical_id }} one-way event receiver
 After=network-online.target
@@ -31,6 +32,7 @@ ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 ProtectProc=invisible
+PrivatePIDs=yes
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
@@ -41,6 +43,7 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6
 ReadWritePaths={{ honeypot_spool_dir }}
+InaccessiblePaths=-{{ honeypot_state_dir }} -{{ honeypot_reports_dir }}
 MemoryMax=512M
 
 [Install]
