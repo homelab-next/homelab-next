@@ -8,9 +8,11 @@
   ``mod_caddy_edge`` with both roles and both preflights; without the grant, with a row that
   differs, or with a guest whose capability is not ``cap:edge`` it is refused.
 * The ``edge`` suite through the module's target against a real Caddy (``$HNX_CADDY`` or
-  ``caddy``; CI's ``schemas`` job installs the pinned release and requires it, HNX_EDGE_SERVER_REQUIRED=1): every MUST passes,
+  ``caddy``; CI's ``precheck`` job installs the pinned release and requires it, HNX_EDGE_SERVER_REQUIRED=1): every MUST passes,
   ``forwarded-for-appended`` (SHOULD) is the documented finding, and the same configuration
   without the identity strip fails ``spoofed-identity-header-stripped``.
+* The generated forward-auth snippet on the same binary: signed out, a page load is sent to sign
+  in and a script gets a 401 it can read; signed in, ``Sec-Fetch-Mode`` changes nothing.
 * The role's Caddyfile with the generator's sites for the two-lab fixture is what Caddy adapts:
   one HTTPS server whose only certificate is the loaded one, no certificate automation, every
   site's first handlers deleting every spelling of the identity headers, the catch-all last.
@@ -32,15 +34,19 @@ import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import parse_qs, quote_plus, urlsplit
 
 import jinja2
 import pytest
 import yaml
 
+from conformance.protocols.edge import Request, Response
 from conformance.suites import edge as edge_suite
 from homelabnext.conform.core import run_checks
 from homelabnext.conform.target import load_target, make_factory
+from homelabnext.edge_identity import AUTH_PROXY_COOKIE, IDENTITY_HEADERS
 from homelabnext.generators import generate
+from homelabnext.generators.builtin import SIGNED_OUT_BODY
 from homelabnext.modules import cli as mcli
 from homelabnext.modules import loader as ld
 from homelabnext.registry import load as load_registry
@@ -62,7 +68,7 @@ REQUIRED = sorted(
 
 def caddy_binary() -> str:
     """The real Caddy (``$HNX_CADDY``, else ``caddy`` on PATH), or a skip; a failure under
-    HNX_REQUIRE_TOOLS=caddy or HNX_EDGE_SERVER_REQUIRED=1 (CI's schemas job, which installs the
+    HNX_REQUIRE_TOOLS=caddy or HNX_EDGE_SERVER_REQUIRED=1 (CI's precheck job, which installs the
     pinned release: a skip there would hide the edge's conformance run)."""
     path = os.environ.get("HNX_CADDY")
     if path:
@@ -280,6 +286,157 @@ def test_without_a_strip_the_spoof_check_fails(monkeypatch, dropped):
     results = run_checks(edge_suite.SUITE, _factory())
     failed = {r.check for r in results if r.status != "pass"}
     assert "spoofed-identity-header-stripped" in failed, results
+
+
+# ------------------------------------------------- signed out: a page load, or a script's request
+APP = "app.example.test"
+URI = "/reports/view?id=7&tab=a+b&next=/x?y=1"
+MODE = "Sec-Fetch-Mode"
+SIGN_IN = f"/oauth2/sign_in?rd=http://{APP}{quote_plus(URI)}"
+#: what a browser sends for a request that is not a page load
+SCRIPT_MODES = ("cors", "same-origin", "no-cors", "websocket")
+
+
+class _Front:
+    """The generated ``hnx_forward_auth`` on the real binary (the conformance adapter's Caddy),
+    before one app, with a stand-in that answers the check as the auth proxy does: 401 with no
+    session, 403 for a signed-in user in none of the site's groups, else 202 with the identity
+    headers."""
+
+    def __init__(self):
+        from homelabnext.conform.adapters import caddy as adapter
+
+        self.reached: list[Request] = []  # what the app received
+        self.asked: list[str] = []  # the paths the auth proxy was asked
+        self.edge = adapter.CaddyEdge(caddy_binary())
+        self.edge.add_upstream("app", self._app)
+        self.edge.add_route(APP, "app", auth=True)
+
+        def auth_proxy(h):
+            self.asked.append(h.path)
+            url = urlsplit(h.path)
+            if url.path != "/oauth2/auth":
+                return adapter._reply(h, Response(200, "the auth proxy's own page"))
+            user, _, group = h.headers.get("Cookie", "").partition("=")[2].partition(":")
+            if not user:
+                return adapter._reply(h, Response(401, "Unauthorized"))
+            if group not in parse_qs(url.query)["allowed_groups"][0].split(","):
+                return adapter._reply(h, Response(403, "Forbidden"))
+            return adapter._reply(
+                h, Response(202, "", dict.fromkeys(IDENTITY_HEADERS.headers, user))
+            )
+
+        self.edge._auth_server.respond = auth_proxy
+        self.edge._load()
+        self.group = adapter._GROUPS
+
+    def _app(self, request: Request) -> Response:
+        self.reached.append(request)
+        return Response(200, "the app")
+
+    def session(self, user: str, group: str) -> tuple[str, str]:
+        return "Cookie", f"{AUTH_PROXY_COOKIE}={user}:{group}"
+
+    def ask(self, *headers: tuple[str, str], method: str = "GET", uri: str = URI):
+        """One request with exactly these headers, repeated and empty ones included."""
+        self.reached.clear()
+        self.asked.clear()
+        conn = http.client.HTTPConnection(LOOPBACK, self.edge._port, timeout=10)
+        try:
+            conn.putrequest(method, uri, skip_host=True, skip_accept_encoding=True)
+            for k, v in (("Host", APP), *headers):
+                conn.putheader(k, v)
+            conn.endheaders()
+            r = conn.getresponse()
+            return r.status, {k.lower(): v for k, v in r.getheaders()}, r.read().decode()
+        finally:
+            conn.close()
+
+
+@pytest.fixture(scope="module")
+def front():
+    f = _Front()
+    yield f
+    f.edge.close()
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        pytest.param([], id="no-header"),  # curl, an app, an old browser, the health probe
+        pytest.param(["navigate"], id="page-load"),
+        pytest.param(["Navigate"], id="other-case"),
+        pytest.param(["NAVIGATE"], id="upper-case"),
+        pytest.param([""], id="empty"),  # says nothing: treated as no header
+        pytest.param(["navigate", "cors"], id="navigate-first-of-two"),
+        pytest.param(["cors", "navigate"], id="navigate-second-of-two"),
+    ],
+)
+def test_signed_out_a_page_load_is_sent_to_sign_in_with_its_whole_address(front, sent):
+    """Where the header leaves it open, the redirect of before: a script then sees the error it
+    saw before, while a person who got the 401 would be stranded on a line of text."""
+    status, headers, _ = front.ask(*((MODE, v) for v in sent))
+    assert (status, headers["location"]) == (302, SIGN_IN)
+    assert parse_qs(urlsplit(headers["location"]).query)["rd"] == [f"http://{APP}{URI}"]
+    assert front.reached == []
+
+
+@pytest.mark.parametrize("method", ["GET", "POST", "HEAD", "OPTIONS"])
+@pytest.mark.parametrize(
+    "sent",
+    [
+        *(pytest.param([m], id=m) for m in SCRIPT_MODES),
+        pytest.param(["CORS"], id="upper-case"),
+        pytest.param(["cors", "no-cors"], id="two-and-neither-a-page"),
+        pytest.param(["navigate-x"], id="longer-than-navigate"),
+        pytest.param(["x-navigate"], id="ends-in-navigate"),
+    ],
+)
+def test_signed_out_a_script_gets_a_401_it_can_read_and_no_redirect(front, sent, method):
+    """A redirect to the sign-in page's host is a network error to ``fetch``: the script could not
+    tell "signed out" from "no answer".  No ``WWW-Authenticate``: a browser would open its own
+    password box on it."""
+    status, headers, body = front.ask(*((MODE, v) for v in sent), method=method)
+    assert status == 401
+    assert "location" not in headers and "www-authenticate" not in headers
+    assert headers["cache-control"] == "no-store"
+    assert headers["content-type"] == "text/plain; charset=utf-8"
+    assert body == ("" if method == "HEAD" else SIGNED_OUT_BODY)
+    assert front.reached == []
+
+
+@pytest.mark.parametrize("mode", [None, "navigate", "", *SCRIPT_MODES])
+def test_signed_in_the_fetch_mode_changes_nothing(front, mode):
+    """The header only chooses between two refusals: a member is let in and a person outside the
+    site's groups gets the auth proxy's 403, whatever it says."""
+    sent = [] if mode is None else [(MODE, mode)]
+    status, headers, body = front.ask(front.session("alice", front.group), *sent)
+    assert (status, body) == (200, "the app") and "location" not in headers
+    (got,) = front.reached
+    assert got.headers.get("cookie", "") == ""  # the session stays the auth proxy's
+    status, headers, _ = front.ask(front.session("mallory", "elsewhere"), *sent)
+    assert status == 403 and "location" not in headers
+    assert front.reached == []
+
+
+@pytest.mark.parametrize("mode", ["navigate", *SCRIPT_MODES])
+def test_a_forged_identity_gets_no_further_with_a_fetch_mode(front, mode):
+    from homelabnext.conform.adapters import caddy as adapter
+
+    forged = [(name, "root") for name in adapter._forged_names()]
+    status, _, _ = front.ask((MODE, mode), *forged)
+    assert status == (302 if mode == "navigate" else 401) and front.reached == []
+    status, _, _ = front.ask((MODE, mode), *forged, front.session("alice", front.group))
+    (got,) = front.reached
+    # every identity header the app received, in any spelling, holds the auth proxy's user alone
+    assert status == 200 and got.headers["x-auth-user"] == "alice"
+
+
+@pytest.mark.parametrize("mode", ["navigate", "cors"])
+def test_the_auth_proxys_own_paths_are_not_checked(front, mode):
+    status, _, body = front.ask((MODE, mode), uri="/oauth2/sign_in?rd=x")
+    assert (status, body) == (200, "the auth proxy's own page")
+    assert front.asked == ["/oauth2/sign_in?rd=x"]
 
 
 # ----------------------------------------------------------------------------- the Caddyfile

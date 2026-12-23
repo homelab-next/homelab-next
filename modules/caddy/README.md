@@ -142,7 +142,16 @@ and the e-mail claim, so no address is needed), a host-only `__Host-` cookie (Se
 SameSite=Lax, `caddy_auth_proxy_cookie_expire`: 4h by default, at most 12h), no access token or Authorization header passed
 on, no provider button, no debug page, sign-in return targets only on the edge's names. The
 site's allowed groups come from the generated snippet (`/oauth2/auth?allowed_groups=...`): a
-signed-in user outside them gets **403**, never a sign-in loop. The generated snippet deletes
+signed-in user outside them gets **403**, never a sign-in loop. Signed out, a page load is
+redirected to the sign-in page, and so is a request without `Sec-Fetch-Mode` (curl, an app, the
+health probes); a request that says it is not a page load (`Sec-Fetch-Mode: cors`, `same-origin`,
+`no-cors`, `websocket`: a script's `fetch`, an image, a WebSocket) gets **401** with one line of
+text and `Cache-Control: no-store`, because a browser tells a script of a redirect to another host
+only as a network error. The access log shows those as 401. A runtime whose `fetch` sends the header
+(Node 20 does) gets the 401 too. **Before you put an app behind the snippet:** its script may read a
+401 as the end of its own login and sign its user out; and a service worker of its must pass a page
+load on as `fetch(event.request)`, unchanged: a rebuilt request says `cors` or `same-origin`, and the
+person is left on the line of text instead of the sign-in page. The generated snippet deletes
 the session cookie (`__Host-hnx_auth`, `homelabnext.edge_identity.AUTH_PROXY_COOKIE`) from the
 request once `forward_auth` has read it, so no upstream ever receives a session it could replay
 against another site. The client is the realm
@@ -287,8 +296,9 @@ production pieces: the generator's `hnx_forward_auth` snippet and both strips, a
 catch-all; only the routing table is the suite's. It translates at the boundary (the module
 docstring says how): the contract's `x-auth-user` is forged as every identity header in every
 spelling, and read back from what the upstream receives as `X-Auth-Request-Preferred-Username`; the
-sign-in redirect is the contract's 401. CI runs it in the `schemas` job against the pinned release
-(`tests/modules/test_edge_module.py`, `HNX_REQUIRE_TOOLS=caddy`). Against the lab's pin:
+sign-in redirect is the contract's 401, as is the 401 a script's request gets. CI runs it in the
+`precheck` job against the pinned release
+(`tests/modules/test_edge_module.py`, `HNX_EDGE_SERVER_REQUIRED=1`). Against the lab's pin:
 
 ```sh
 docker create --name caddy-bin <caddy_image> && docker cp caddy-bin:/usr/bin/caddy ./caddy && docker rm caddy-bin

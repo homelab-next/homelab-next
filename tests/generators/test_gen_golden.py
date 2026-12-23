@@ -714,13 +714,35 @@ def test_only_a_signed_out_answer_goes_to_sign_in():
     snippet = text[text.index("(hnx_forward_auth) {") :].split("\n}\n", 1)[0]
     lines = [ln.strip() for ln in snippet.splitlines()]
     matchers = [ln for ln in lines if ln.startswith("@")]
-    assert matchers == ["@hnx_sign_in status 401"]
+    assert matchers == ["@hnx_sign_in status 401", "@hnx_not_a_page {"]
     assert [ln for ln in lines if ln.startswith("handle_response")] == [
         "handle_response @hnx_sign_in {"
     ]
     [redir] = [ln for ln in lines if ln.startswith("redir ")]
     assert redir.endswith("rd={scheme}://{host}{http.request.uri_escaped}")
     assert "{uri}" not in redir
+
+
+def test_the_sign_in_redirect_and_the_401_are_two_handle_blocks():
+    """Caddy sorts ``redir`` before ``respond``, whatever the order written, so side by side the
+    redirect would answer every request; two ``handle`` blocks exclude each other.  What they
+    answer on the real binary is tests/modules/test_edge_module.py's to prove."""
+    text = _sites()
+    snippet = text[text.index("(hnx_forward_auth) {") :].split("\n}\n", 1)[0]
+    body = snippet.split("handle_response @hnx_sign_in {\n", 1)[1].split("\n\t\t\t}\n", 1)[0]
+    assert [ln.strip() for ln in body.splitlines()] == [
+        "@hnx_not_a_page {",
+        "header_regexp Sec-Fetch-Mode .",
+        "not header_regexp Sec-Fetch-Mode (?i)^navigate$",
+        "}",
+        "handle @hnx_not_a_page {",
+        "header Cache-Control no-store",
+        'respond "signed out: load the page again to sign in" 401',
+        "}",
+        "handle {",
+        "redir * /oauth2/sign_in?rd={scheme}://{host}{http.request.uri_escaped}",
+        "}",
+    ]
 
 
 def test_a_return_target_with_an_ampersand_in_its_query_survives():

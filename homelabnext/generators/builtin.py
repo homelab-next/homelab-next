@@ -182,18 +182,22 @@ def hosts_file(reg: Registry) -> dict[str, str]:
 
 
 # 3 ---------------------------------------------------------------- Caddy
+#: what a signed-out request that is not a page load is told, with its 401
+SIGNED_OUT_BODY = "signed out: load the page again to sign in"
+
+
 def _forward_auth_snippet(endpoint: str, identity: IdentityHeaders | None = None) -> str:
     """The ``hnx_forward_auth`` snippet (ADR-0034): the auth proxy's own paths, then the check.
 
     ``handle /oauth2/*`` proxies the auth proxy's sign-in, callback and sign-out under the site's
     own host (Caddy sorts ``handle`` before ``route``).  Every other request goes through
     ``forward_auth`` to the auth proxy's check: a 2xx copies the identity headers of
-    :data:`~homelabnext.edge_identity.IDENTITY_HEADERS` onto the request, a 401 redirects to the
-    sign-in page.  Before ``forward_auth`` runs, every identity header a *client* sent is deleted
-    (``request_header -*auth-request*`` and ``-*auth_request*``: Caddy matches a ``*x*`` delete
-    case-insensitively anywhere in the name, so every separator and case spelling goes): Caddy
-    2.9.0 to 2.11.1 keep a client-sent header that the auth proxy's answer omits, so without the
-    strip a client could name its own user or groups to the service.  The delete and
+    :data:`~homelabnext.edge_identity.IDENTITY_HEADERS` onto the request, a 401 is answered as
+    **Signed out** below says.  Before ``forward_auth`` runs, every identity header a *client*
+    sent is deleted (``request_header -*auth-request*`` and ``-*auth_request*``: Caddy matches a
+    ``*x*`` delete case-insensitively anywhere in the name, so every separator and case spelling
+    goes): Caddy 2.9.0 to 2.11.1 keep a client-sent header that the auth proxy's answer omits, so
+    without the strip a client could name its own user or groups to the service.  The delete and
     ``forward_auth`` sit in one ``route``, which runs its directives in the order written
     (``forward_auth`` otherwise sorts before ``request_header``, and the strip would delete the
     auth proxy's own headers instead).
@@ -204,8 +208,20 @@ def _forward_auth_snippet(endpoint: str, identity: IdentityHeaders | None = None
     for a signed-in user in one of them and **403** for any other signed-in user, so being in
     the realm is not enough to reach an app.  Only a 401 (not signed in) goes to the sign-in
     page; a 403 is passed to the browser as it is, never redirected (signing in again would
-    answer 403 again, a loop).  The return target ``rd`` is the request URI query-escaped
-    (``{http.request.uri_escaped}``), so a query with ``&`` comes back whole."""
+    answer 403 again, a loop).
+
+    **Signed out.**  A page load is redirected to the sign-in page; its return target ``rd`` is
+    the request URI query-escaped (``{http.request.uri_escaped}``), so a query with ``&`` comes
+    back whole.  A request whose ``Sec-Fetch-Mode`` says it is something else (a script's
+    ``fetch``, an image, a WebSocket) gets a **401** with :data:`SIGNED_OUT_BODY`, not stored: a
+    script is told of a redirect to another host only as a network error, so it could not tell
+    "signed out" from "no answer".  Without the header (curl, an app, an old browser), with an
+    empty one, or with ``navigate`` in any case among several, the request is redirected: a
+    person who got the 401 by mistake would be stranded on a line of text.  The header is the
+    client's own word, and the edge reads it only here, after the auth proxy has refused: it
+    chooses between two refusals, so a forged one opens nothing.  The two answers are two
+    ``handle`` blocks, which exclude each other; side by side, Caddy sorts ``redir`` before
+    ``respond`` and would redirect every request."""
     identity = identity or IDENTITY_HEADERS
     strip = identity.strip_lines("\t\t")
     return (
@@ -225,7 +241,17 @@ def _forward_auth_snippet(endpoint: str, identity: IdentityHeaders | None = None
         f"\t\t\tcopy_headers {' '.join(identity.headers)}\n"
         "\t\t\t@hnx_sign_in status 401\n"
         "\t\t\thandle_response @hnx_sign_in {\n"
-        f"\t\t\t\tredir * {AUTH_PROXY_SIGN_IN}?rd={{scheme}}://{{host}}{{http.request.uri_escaped}}\n"
+        "\t\t\t\t@hnx_not_a_page {\n"
+        "\t\t\t\t\theader_regexp Sec-Fetch-Mode .\n"
+        "\t\t\t\t\tnot header_regexp Sec-Fetch-Mode (?i)^navigate$\n"
+        "\t\t\t\t}\n"
+        "\t\t\t\thandle @hnx_not_a_page {\n"
+        "\t\t\t\t\theader Cache-Control no-store\n"
+        f'\t\t\t\t\trespond "{SIGNED_OUT_BODY}" 401\n'
+        "\t\t\t\t}\n"
+        "\t\t\t\thandle {\n"
+        f"\t\t\t\t\tredir * {AUTH_PROXY_SIGN_IN}?rd={{scheme}}://{{host}}{{http.request.uri_escaped}}\n"
+        "\t\t\t\t}\n"
         "\t\t\t}\n"
         "\t\t}\n"
         "\t\t# the session cookie is the auth proxy's alone: no upstream sees it (after the check)\n"
