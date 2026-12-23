@@ -15,6 +15,10 @@ argument_specs:
         type: path
         description: "The hnx command (role hnx_runtime's <prefix>/bin/hnx); the collector's unit names the default path literally, so the script catalog can follow it."
         default: /opt/hnx/bin/hnx
+      status_hub_systemctl_cli:
+        type: str
+        description: "The systemctl command (asked for systemd's version: the units need 257 or later)."
+        default: systemctl
       status_hub_runtime_release: &release
         type: str
         description: "The homelab-next release the unit runs (hnx_runtime_release): a change restarts it; empty: not tracked."
@@ -218,7 +222,7 @@ argument_specs:
       status_hub_secret_refs: &secrets
         type: list
         elements: str
-        description: "secret:<name> references the hub reads at run time (the front door's, the form-token key), delivered as HNX_SECRET_<NAME>."
+        description: "secret:<name> references the units read at run time (the front door's, the form-token key, the collector's source logins, the push ingest's sender tokens), delivered as HNX_SECRET_<NAME>, to each unit those it reads."
         default: []
       status_hub_retention_days: &ret
         type: int

@@ -6,6 +6,7 @@
 # opens to the edge alone. The hub trusts as proxies only status_hub_trusted_proxies (by default
 # the registry's edge-proxy hosts), and off loopback it serves TLS with client certificates.
 status_hub_hnx_bin: /opt/hnx/bin/hnx
+status_hub_systemctl_cli: systemctl
 status_hub_runtime_release: ""
 status_hub_user: hnx-hub
 status_hub_group: hnx-hub
@@ -44,9 +45,10 @@ status_hub_plain_http: false
 status_hub_health_client_cert_ref: ""
 status_hub_health_client_key_ref: ""
 status_hub_health_client_name: ""
-# Secrets the hub reads at run time ([secret:<name>]), delivered as HNX_SECRET_<NAME> through a
-# 0640 environment file: the front door's (the registry row's front_door.secret) and the
-# Approvals page's form-token key.
+# Secrets the units read at run time ([secret:<name>]), delivered as HNX_SECRET_<NAME> through
+# root-only environment files, one for each unit with what that unit reads (vars/main.yml): the front
+# door's (the registry row's front_door.secret), the Approvals page's form-token key, the collector's
+# source logins and the push ingest's sender tokens.
 status_hub_secret_refs: []
 # The push ingest (docs/status.md "Push ingest"): a second listener, `hnx status ingest`, on which agents
 # that are not on the hub's host report their sessions. Off while status_hub_ingest_senders is empty.

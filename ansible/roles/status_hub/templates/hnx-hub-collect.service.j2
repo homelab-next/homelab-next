@@ -26,7 +26,8 @@ Environment=SSL_CERT_FILE={{ status_hub_collector_ca_file }}
 {% elif status_hub_ca_bundle | bool %}
 Environment=SSL_CERT_FILE={{ status_hub_ca_bundle_path }}
 {% endif %}
-EnvironmentFile=-{{ status_hub_config_dir }}/secrets.env
+# the logins of its sources and no other secret
+EnvironmentFile=-{{ status_hub_config_dir }}/collect.env
 TimeoutStartSec={{ status_hub_collect_timeout_s | int }}
 UMask=0077
 
@@ -45,6 +46,8 @@ ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 ProtectProc=invisible
+# its own process view (systemd 257 or later; the role refuses an older one)
+PrivatePIDs=yes
 ProcSubset=pid
 RestrictNamespaces=yes
 RestrictRealtime=yes

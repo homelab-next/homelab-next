@@ -14,7 +14,8 @@ Group={{ status_hub_group }}
 WorkingDirectory={{ status_hub_state_dir }}
 ExecStart={{ status_hub_hnx_bin }} status ingest --agents {{ status_hub_config_dir }}/agents.yml --registry {{ status_hub_config_dir }}/services.yml --bind {{ status_hub_ingest_bind_address }} --port {{ status_hub_ingest_port | int }}{{ ' --allow-remote' if status_hub_ingest_bind_address not in status_hub_loopback else '' }}{% for h in status_hub_ingest_allowed_hosts %} --allowed-host {{ h }}{% endfor %}{% if status_hub_ingest_plain_http | bool %} --plain-http{% elif status_hub_tls | bool %} --tls-cert {{ status_hub_tls_dir }}/server.crt --tls-key {{ status_hub_tls_dir }}/server.key --client-ca {{ status_hub_tls_dir }}/client-ca.crt{% for n in status_hub_pinned_names %} --client-name {{ n }}{% endfor %}{% endif %}
 
-EnvironmentFile=-{{ status_hub_config_dir }}/secrets.env
+# its senders' tokens and no other secret
+EnvironmentFile=-{{ status_hub_config_dir }}/ingest.env
 Restart=on-failure
 RestartSec=5
 UMask=0077
@@ -24,6 +25,8 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 ProtectSystem=strict
 ReadWritePaths={{ status_hub_state_dir }}
+InaccessiblePaths=-{{ status_hub_issued_dir }}{% if status_hub_ingest_plain_http | bool or not status_hub_tls | bool %} -{{ status_hub_tls_dir }}{% endif %}
+
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
@@ -34,6 +37,8 @@ ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 ProtectProc=invisible
+# its own process view (systemd 257 or later; the role refuses an older one)
+PrivatePIDs=yes
 ProcSubset=pid
 RestrictNamespaces=yes
 RestrictRealtime=yes

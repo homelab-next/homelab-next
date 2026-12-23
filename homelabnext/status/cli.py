@@ -81,6 +81,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from homelabnext._mcp_serve import sigterm_ends_at_once
 from homelabnext.notify.ceiling import ceiling_arg
 from homelabnext.registry.model import RegistryError, load
 
@@ -95,6 +96,13 @@ DEFAULT_STATE = "build/status/state.json"
 PREVIEW_TIERS = ("public", "private")
 
 
+#: warnings about a part the command does not use: its unit is not given that part's secrets
+_NOT_ITS_PART = {
+    "collect": ("private tier disabled", "approvals", "ingest sender"),
+    "ingest": ("private tier disabled", "approvals"),
+}
+
+
 def _agents(args, reg, clock):
     """The agents config and its store, or (None, None) without ``--agents``."""
     if not getattr(args, "agents", None):
@@ -103,7 +111,8 @@ def _agents(args, reg, clock):
 
     cfg = load_config(args.agents, reg, secret_lookup(secrets_dir=args.secrets_dir))
     for w in cfg.warnings:
-        print(f"hnx status: {w}", file=sys.stderr)
+        if not w.startswith(_NOT_ITS_PART.get(args.cmd, ())):
+            print(f"hnx status: {w}", file=sys.stderr)
     return cfg, cfg.open_store(clock)
 
 
@@ -692,7 +701,8 @@ def _serve(srv, store) -> None:
     if store is not None:
         store.retention_timer(stop)
     try:
-        srv.serve_forever()
+        with sigterm_ends_at_once():
+            srv.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:

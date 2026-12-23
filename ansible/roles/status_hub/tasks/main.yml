@@ -2,6 +2,9 @@
 - name: Validate the inputs
   ansible.builtin.include_tasks: validate.yml
 
+- name: The service manager is new enough for the units
+  ansible.builtin.include_tasks: systemd.yml
+
 - name: Create the hub's group
   ansible.builtin.group:
     name: "{{ status_hub_group }}"
@@ -136,19 +139,22 @@
   changed_when: false
   check_mode: false  # read-only: it runs in --check too
 
-- name: Write the secrets the hub reads at run time (HNX_SECRET_<NAME>, root and the hub only)
+- name: Write the secrets each unit reads at run time (HNX_SECRET_<NAME>; root only, systemd reads the files)
   ansible.builtin.copy:
-    dest: "{{ status_hub_config_dir }}/secrets.env"
+    dest: "{{ status_hub_config_dir }}/{{ item.file }}"
     content: |
       # Managed by homelabnext (role status_hub): resolved from their references.
-      {% for ref in status_hub_secret_refs | sort %}
+      {% for ref in item.refs | sort %}
       {% set value = lookup('hnx_secret', ref) %}
       {% if value is search("['\\\\\n\r]") %}{{ 0 / 0 }}{% endif %}
       HNX_SECRET_{{ ref | regex_replace('^secret:', '') | regex_replace('[^A-Za-z0-9]', '_') | upper }}='{{ value }}'
       {% endfor %}
     owner: root
-    group: "{{ status_hub_group }}"
-    mode: "0640"
+    group: root
+    mode: "0600"
+  loop: "{{ status_hub_env_files }}"
+  loop_control:
+    label: "{{ item.file }}"
   register: status_hub_env
   no_log: true
   diff: false

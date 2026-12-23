@@ -537,6 +537,34 @@ def test_the_ingest_cli_refuses_a_per_client_cap_below_one(value, capsys):
     assert rc == 2 and "--max-per-client" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("cmd", "says"),
+    [
+        ("serve", ["private tier disabled", "approvals page disabled", "ingest sender"]),
+        ("ingest", ["ingest sender"]),
+        ("collect", []),
+    ],
+)
+def test_a_command_reports_a_missing_secret_of_its_own_part_only(
+    cmd, says, tmp_path, monkeypatch, capsys
+):
+    """Its unit is given those secrets alone: the rest is not missing."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from homelabnext.registry.model import load
+    from homelabnext.status.cli import _agents
+
+    root = Path(__file__).resolve().parents[2]
+    monkeypatch.chdir(tmp_path)  # the example's store is a relative path
+    config = str(root / "examples/status/agents.yml")
+    args = SimpleNamespace(cmd=cmd, agents=config, secrets_dir=str(tmp_path))
+    _agents(args, load(root / "examples/services.yml"), lambda: 0.0)
+    said = capsys.readouterr().err.splitlines()
+    parts = ["private tier disabled", "approvals page disabled", "ingest sender"]
+    assert [p for p in parts if any(p in line for line in said)] == says
+
+
 def test_the_default_bounds():
     from homelabnext.status.agents.ingest import DEFAULT_INGEST_CONNECTIONS, DEFAULT_TIMEOUT_S
 

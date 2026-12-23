@@ -9,13 +9,17 @@ here.
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
+import os
 import pwd
+import signal
 import ssl
 import stat
 import sys
+import threading
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -28,6 +32,7 @@ __all__ = [
     "peer_uid",
     "read_token_file",
     "serve_until_stopped",
+    "sigterm_ends_at_once",
     "socket_owner_user",
     "tls_opener",
     "user_name",
@@ -70,12 +75,31 @@ def tls_opener(ca_file: str | None, server_name: str | None) -> urllib.request.O
     )
 
 
+@contextlib.contextmanager
+def sigterm_ends_at_once() -> Iterator[None]:
+    """While it holds, a SIGTERM ends the process at once, with success. A unit with its own
+    process view (``PrivatePIDs=``) runs its program as the first process there, and the kernel
+    drops a signal such a process has no handler for. ``os._exit``: the interpreter's own shutdown
+    can be slow enough, with a client connected, for the service manager to kill it first and
+    record a failed stop. A server that must flush something at its end does not use this.
+    Outside the main thread, where Python sets no handler, it changes nothing."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    before = signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
 def serve_until_stopped(server: ThreadingHTTPServer, label: str, path: str) -> int:
     """Answer on ``server`` until interrupted; ``label`` names the command in the one log line."""
     host, port = server.server_address[:2]
     print(f"{label}: serving {path} on {host}:{port}", file=sys.stderr)
     try:
-        server.serve_forever()
+        with sigterm_ends_at_once():
+            server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:

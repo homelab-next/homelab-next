@@ -719,7 +719,10 @@ def test_status_hub_push_ingest_is_its_own_unit_with_summary_only_senders(tmp_pa
     assert argv[argv.index("--port") + 1] == "8098" and "--plain-http" in argv
     assert argv[argv.index("--allowed-host") + 1] == "status-ingest.lab.example"
     assert unit["User"] == ["hnx-hub"] and unit["NoNewPrivileges"] == ["yes"]
-    assert unit["EnvironmentFile"] == ["-/etc/hnx-hub/secrets.env"]
+    assert unit["EnvironmentFile"] == ["-/etc/hnx-hub/ingest.env"]
+    assert unit["PrivatePIDs"] == ["yes"]
+    # over plain HTTP it needs no certificate; the collector's token files are never its own
+    assert unit["InaccessiblePaths"] == ["-/etc/hnx-hub/issued -/etc/hnx-hub/tls"]
     agents = yaml.safe_load(files["agents.yml"])
     assert agents["ingest"] == {
         "rate_per_min": 120,
@@ -734,8 +737,10 @@ def test_status_hub_push_ingest_is_its_own_unit_with_summary_only_senders(tmp_pa
     tls = _render(tmp_path / "tls", "status_hub", {**INGEST, **{
         k: v for k, v in HUB_TLS.items() if k not in HUB or k.startswith("status_hub_tls")
         or k.startswith("status_hub_client")}, "status_hub_ingest_plain_http": False})  # fmt: skip
-    targv = _directives(tls["hnx-hub-ingest.service"])["ExecStart"][0].split()
+    tunit = _directives(tls["hnx-hub-ingest.service"])
+    targv = tunit["ExecStart"][0].split()
     assert "--client-ca" in targv and "--plain-http" not in targv
+    assert tunit["InaccessiblePaths"] == ["-/etc/hnx-hub/issued"]
     # the explicit plain-HTTP opt-in wins over the hub's certificates (a runner cannot present one)
     both = _render(tmp_path / "both", "status_hub", {**HUB_TLS, **{
         k: v for k, v in INGEST.items() if k.startswith("status_hub_ingest")
@@ -744,6 +749,59 @@ def test_status_hub_push_ingest_is_its_own_unit_with_summary_only_senders(tmp_pa
     assert "--plain-http" in bargv and "--tls-cert" not in bargv
     none = yaml.safe_load(_render(tmp_path / "none", "status_hub", HUB)["agents.yml"])
     assert "ingest" not in none
+
+
+def test_status_hub_gives_each_unit_the_secrets_it_reads_and_no_others(tmp_path):
+    """The role's own task: the pages have all, the collector its sources' logins, the push ingest
+    its senders' tokens."""
+    main = yaml.safe_load((ROLES / "status_hub/tasks/main.yml").read_text())
+    task = next(t for t in main if t["name"].startswith("Write the secrets each unit reads"))
+    copy = task["ansible.builtin.copy"]
+    assert (copy["owner"], copy["group"], copy["mode"]) == ("root", "root", "0600")
+    refs = [*INGEST["status_hub_secret_refs"], "secret:metrics/reader"]
+    names = [f"HNX_SECRET_{r[7:].upper().replace('/', '_').replace('-', '_')}" for r in refs]
+    vars_ = {
+        **yaml.safe_load((ROLES / "status_hub/defaults/main.yml").read_text()),
+        **yaml.safe_load((ROLES / "status_hub/vars/main.yml").read_text()),
+        **INGEST,
+        "status_hub_secret_refs": refs,
+        "status_hub_config_dir": str(tmp_path),
+        "ansible_python_interpreter": sys.executable,
+        "hnx_registry_file": str(REGISTRY),
+    }
+    play = [{"hosts": "localhost", "connection": "local", "gather_facts": False, "tasks": [{
+        "ansible.builtin.copy": {"dest": copy["dest"], "content": copy["content"]},
+        "loop": task["loop"]}]}]  # fmt: skip
+    (tmp_path / "play.yml").write_text(yaml.safe_dump(play))
+    (tmp_path / "vars.json").write_text(json.dumps(vars_))
+    r = subprocess.run(
+        ["ansible-playbook", "-i", "localhost,", "-e", f"@{tmp_path / 'vars.json'}", str(tmp_path / "play.yml")],
+        capture_output=True, text=True, cwd=tmp_path,
+        env=dict(os.environ, ANSIBLE_CONFIG=str(ANSIBLE / "ansible.cfg"), ANSIBLE_NOCOLOR="1",
+                 ANSIBLE_HOME=str(tmp_path / ".ansible"), **dict.fromkeys(names, "synthetic")),
+    )  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr
+    held = {
+        f: {line.split("=")[0] for line in (tmp_path / f).read_text().splitlines()[1:]}
+        for f in ("secrets.env", "collect.env", "ingest.env")
+    }
+    assert held == {
+        "secrets.env": set(names),
+        "collect.env": {"HNX_SECRET_METRICS_READER"},
+        "ingest.env": {"HNX_SECRET_STATUS_AGENT_RUNS_TOKEN"},
+    }
+
+
+@pytest.mark.parametrize(("version", "ok"), [(257, True), (256, False)])
+def test_status_hub_refuses_a_systemd_that_would_ignore_the_process_view(tmp_path, version, ok):
+    """Through ``main``, before anything is read or written."""
+    systemctl = fake(tmp_path / "systemctl", f'print("systemd {version} ({version}.1)")\n')
+    r = run_role(tmp_path, "status_hub", "systemd" if ok else "main",
+                 {**HUB, "status_hub_systemctl_cli": systemctl,
+                  "status_hub_config_dir": str(tmp_path / "etc")})  # fmt: skip
+    assert (r.returncode == 0) is ok, r.stdout + r.stderr
+    assert ok or "systemd 257 or later" in r.stdout, r.stdout + r.stderr
+    assert not (tmp_path / "etc").exists()
 
 
 def test_status_hub_push_ingest_refuses_bad_inputs(tmp_path):
@@ -1894,6 +1952,7 @@ def _hub_hooks(tmp_path, hook, *, probe_cert, fails=False):
             "status_hub_tls_server_name"}},
         "status_hub_hnx_bin": hnx, "status_hub_config_dir": str(tmp_path / "etc"),
         "status_hub_approvals_socket": "",
+        "status_hub_systemctl_cli": fake(tmp_path / "systemctl", 'print("systemd 257 (257.1)")\n'),
     }  # fmt: skip
     env = {}
     if probe_cert:
@@ -1972,6 +2031,8 @@ HUB_COLLECT = {
 def test_status_hub_collector_renders_a_calendar_timer_and_a_hardened_oneshot(tmp_path):
     files = _render(tmp_path, "status_hub", HUB_COLLECT)
     svc = _directives(files["hnx-hub-collect.service"])
+    assert svc["EnvironmentFile"] == ["-/etc/hnx-hub/collect.env"]
+    assert svc["PrivatePIDs"] == ["yes"]
     argv = svc["ExecStart"][0].split()
     assert argv[1:3] == ["status", "collect"]
     state = argv[argv.index("--state") + 1]
