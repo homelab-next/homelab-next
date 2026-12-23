@@ -162,7 +162,7 @@ class Item:
     title: str
     sentence: str
     since: str
-    observed_at: str
+    observed_at: str  # a silent source: its last try, and ``since`` is its last read
     what: str
     folded: int = 0  # a silent source stands for this many readings
     href: str = ""  # where a folded card points (the sources list, its readings), else none
@@ -1271,7 +1271,8 @@ class HudSite:
 
     def _card(self, i: Item, now: float, ctx: Ctx) -> str:
         w = self.card_words(i, ctx)
-        read = f" &middot; last read {esc(W.ago(now, i.observed_at))} ago" if i.observed_at else ""
+        seen = "last tried" if i.kind == "source" else "last read"
+        read = f" &middot; {seen} {esc(W.ago(now, i.observed_at))} ago" if i.observed_at else ""
         about = f"{esc(i.what)} &middot; " if i.what else ""
         who = f'<div class="meta">Who: {esc(w.who)}</div>' if w.who else ""
         do = f"<p><b>What to do:</b> {esc(w.do)}</p>" if w.do else ""
