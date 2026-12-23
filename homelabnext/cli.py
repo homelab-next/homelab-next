@@ -333,6 +333,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "settings) | show (one stored brief as text); plain code, no model, sends nothing",
         lambda a: importlib.import_module("homelabnext.brief.cli").main(a),
     ),
+    "agent-watch": (
+        "the broker's refused requests as findings (docs/agent-watch.md): run (judge the days not judged yet) | "
+        "check (the settings) | show (one day as text); plain code, tells and does nothing else",
+        lambda a: importlib.import_module("homelabnext.agent_watch.cli").main(a),
+    ),
     "risk": (
         "the risk scorer (docs/risk.md): run (read the lake, prove which hosts can be seen, score, remember) | "
         "backfill (history, a snapshot for every hour with a full window) | top (blind hosts first, then hosts by "

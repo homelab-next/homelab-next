@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# The command itself checks the settings (`hnx agent-watch check`) before they replace the live file,
+# so a bad setting stops the deploy and the old file stays.
+- name: The settings
+  ansible.builtin.template:
+    src: watch.yml.j2
+    dest: "{{ agent_watch_config_file }}"
+    owner: "{{ agent_watch_root_owner }}"
+    group: "{{ agent_watch_group }}"
+    mode: "0640"
+    validate: "{{ agent_watch_hnx_bin }} agent-watch check --config %s"

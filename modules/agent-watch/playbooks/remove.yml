@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: stop and disable the timer, delete the units and the settings. The day documents and the
+# findings file are kept, and nothing of the broker is touched.
+- name: Remove the agent watch
+  hosts: mod_agent_watch_watcher
+  become: true
+  tasks:
+    - name: Stop and disable the timer (a no-op when there never was one)
+      ansible.builtin.systemd_service:
+        name: hnx-agent-watch.timer
+        state: stopped
+        enabled: false
+      failed_when: false
+    - name: Remove the units and the settings
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/hnx-agent-watch.timer
+        - /etc/systemd/system/hnx-agent-watch.service
+        - /etc/hnx-modules/agent-watch/watch.yml
+    - name: Reload systemd
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      changed_when: true

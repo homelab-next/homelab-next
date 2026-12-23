@@ -5,3 +5,5 @@
   ansible.builtin.command:
     argv: ["{{ clamav_systemctl_cli }}", "restart", "clamav-freshclam"]
   changed_when: true
+  # a restart would start a daemon the guest has switched off
+  when: clamav_freshclam_enabled | bool

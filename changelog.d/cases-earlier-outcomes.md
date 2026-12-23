@@ -1,0 +1,4 @@
+---
+group: Added
+---
+`hnx cases mcp`: a ninth read-only tool, `iris_earlier_outcomes(rule?, host?, program?, limit?)`, tells an agent how closed alerts with the same rule, host or program ended: the number of matches per outcome, split by what was the same, and up to 25 of them with the outcome, who decided as far as the alert says it (the intake, an agent that signed its note, or unknown), and the note cut to 300 characters. The comparison is exact and uses the fields alert-intake writes on an alert. The answer also says what it did not see (closed alerts beyond the newest 1000, alerts without an outcome or without the asked field), and a page that cannot be read is an error, never "nothing found". The owner and history of an alert are not requested; a note is free text and is returned as written. Documented in `docs/mcp.md`.

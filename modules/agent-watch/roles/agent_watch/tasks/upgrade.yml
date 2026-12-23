@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# The job is code in the runtime release, so this hook proves the installed release answers it.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Ask the release for the command
+      ansible.builtin.command:
+        argv: ["{{ agent_watch_hnx_bin }}", agent-watch, --help]
+      register: agent_watch_help
+      changed_when: false
+      check_mode: false
+      failed_when: false
+    - name: It answers
+      ansible.builtin.assert:
+        that: agent_watch_help.rc == 0
+        fail_msg: >-
+          agent-watch: `{{ agent_watch_hnx_bin }} agent-watch --help` failed (exit {{ agent_watch_help.rc }}): the
+          installed runtime release does not carry the command; install a newer release first
+  tags: [upgrade, readiness]

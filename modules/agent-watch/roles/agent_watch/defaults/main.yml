@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# The agent watch (modules/agent-watch, docs/agent-watch.md). Two settings are required:
+# agent_watch_logical_id, and agent_watch_exclude_accounts: the accounts of people this job never
+# writes about, not even as a count ([] when there is nobody).
+# refusals that a test or a health check makes on purpose: [{name, caller, action, why}]. They are
+# counted under their name and never become a finding.
+agent_watch_expected: []
+# how many days back a day that was not judged yet is judged (the first run looks this far back)
+agent_watch_lookback_days: 30
+# the broker's own user: nobody else may read its audit records (role broker, broker_user)
+agent_watch_user: hnx-broker
+agent_watch_group: hnx-broker
+# where the broker keeps its state and its manifest: the job sees the audit folder and that one file
+agent_watch_broker_state_root: /var/lib/hnx-broker
+agent_watch_manifest: /etc/hnx-broker/manifest.yml
+# what else the broker's user can reach and the job must not see: the sockets of the broker and of its
+# handlers, the agents' data, the relay's settings and state, the backups (role broker's defaults)
+agent_watch_hidden_paths:
+  - /run/hnx-broker
+  - /run/hnx-broker-handlers
+  - /srv/agents
+  - /etc/hnx-broker-relay
+  - /var/lib/hnx-broker-relay
+  - /var/backups/hnx-broker
+# the folder of findings.json (JSON lines); have the SIEM agent read that file
+agent_watch_findings_dir: /var/log/hnx-agent-watch
+agent_watch_hnx_bin: /opt/hnx/bin/hnx
+# on the calendar, never an interval; some minutes after the UTC day has ended
+agent_watch_oncalendar: "*-*-* 00:20:00 UTC"
+agent_watch_unit_dir: /etc/systemd/system
+agent_watch_systemctl_cli: systemctl
+# the unit reports its runs to the shared last-run record (role last_run)
+agent_watch_last_run_dir: /var/lib/homelabnext/last-run
+agent_watch_last_run_group: root
+agent_watch_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+# how the health hook runs the command AS the broker's user (a role test sets an empty list)
+agent_watch_as_service_user: [runuser, -u, "{{ agent_watch_user }}", --]
+# unused: nothing is restored
+agent_watch_restore_source: ""

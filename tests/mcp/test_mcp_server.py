@@ -342,8 +342,15 @@ def test_context_for_returns_scoped_hits_with_content_and_digests(cat):
     assert out["hits"][0]["id"] == "cap:context"
     for h in out["hits"]:
         assert h["id"].startswith(("cap:", "doc:docs/"))
-        assert h["digest"] == hashlib.sha256(h["content"].encode()).hexdigest()
-        assert h["snippet"] in h["content"]
+        # a document longer than MAX_HIT_CONTENT_CHARS comes cut; its digest stays the whole file's
+        whole = (
+            (cat.root / h["path"]).read_text("utf-8")
+            if h.get("content_truncated")
+            else h["content"]
+        )
+        assert h["digest"] == hashlib.sha256(whole.encode()).hexdigest()
+        assert whole.startswith(h["content"])
+        assert h["snippet"] in whole
     docs = _call(cat, "context_for", task_text="context", allowed=["doc:docs/"], kinds=["doc"])
     assert docs["hits"] and all(h["kind"] == "doc" for h in docs["hits"])
 
