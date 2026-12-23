@@ -376,3 +376,6 @@ moved:
   - from: tests/workflows/test_workflows_st2.py
     to: workflows/stackstorm/homelabnext/rules/on_security_alert_diagnose.yaml
     reason: "the rendered rule of the security-alert-diagnose pack (D03) names the engine's webhook trigger type, as every rendered rule does; the same change took one mention out of the tests that name the engine"
+  - from: tests/workflows/test_workflows_st2.py
+    to: workflows/stackstorm/homelabnext/rules/on_actor_update_detect.yaml
+    reason: "the rendered rule of the actor-update-detect pack (D04) names the engine's webhook trigger type, as every rendered rule does; the same change took one mention out of the tests that name the engine"

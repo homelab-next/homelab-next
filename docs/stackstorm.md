@@ -1,6 +1,6 @@
 ---
 summary: 'StackStorm decides when workflow packs run: ownership, pack mapping, lookup tables, automations, approved requests, CTI schedules and watches, shadow, secrets.'
-summary_of: outline:sha256:475d4f10a18c2e34
+summary_of: outline:sha256:ead530c833e0a82a
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # StackStorm: when workflow packs run

@@ -42,7 +42,7 @@ from homelabnext.workflows.st2_runtime import encode
 from homelabnext.workflows.tables import TableError, read_table
 
 BINDING = ROOT / "workflows" / "stackstorm.yml"
-OUT = ROOT / "workflows" / "stackstorm"
+OUT = BINDING.with_suffix("")  # the rendered tree stands beside its binding
 T0 = datetime(2026, 1, 15, 10, 0, tzinfo=UTC)
 
 
