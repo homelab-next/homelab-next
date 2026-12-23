@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -30,6 +31,7 @@ from homelabnext._cliargs import iso_when, load_doc
 from homelabnext.detections.attack import SnapshotError, load_snapshot
 from homelabnext.lake.blue_planner import PlannerError
 from homelabnext.lake.errors import LakeError
+from homelabnext.retro.model import RetroError
 
 from . import build, model
 from .run import DEFAULT_MAX_ROWS, DEFAULT_MAX_STATEMENTS, run_card
@@ -37,6 +39,8 @@ from .run import DEFAULT_MAX_ROWS, DEFAULT_MAX_STATEMENTS, run_card
 __all__ = ["main"]
 
 MAX_ROWS = 100_000
+MAX_DEADLINE_S = 3600
+_NAME = re.compile(r"[a-z][a-z0-9_]*\Z")
 
 _HUNT_KEYS = frozenset(
     {"namespace", "deadline_s", "max_statements", "max_rows", "ignore_domains", "ignore_networks"}
@@ -66,6 +70,15 @@ def _config(path: str, *, lake: bool) -> tuple[dict[str, Any], dict[str, Any]]:
             raise _Usage(f"hunt.{key} is a list of texts")
     if set(hunt) - _HUNT_KEYS:
         raise _Usage(f"hunt: unknown key(s) {', '.join(sorted(map(str, set(hunt) - _HUNT_KEYS)))}")
+    if not all(isinstance(v, str) for v in live.values()):
+        raise _Usage("every lake setting is a text")
+    for key, value in (
+        ("lake.catalog", live.get("catalog")),
+        ("lake.read_catalog", live.get("read_catalog")),
+        ("hunt.namespace", hunt.get("namespace")),
+    ):
+        if value is not None and not (isinstance(value, str) and _NAME.match(value)):
+            raise _Usage(f"{key} is one plain name")
     for need in ("domain", "warehouse", "catalog", "user", "credential_file") if lake else ():
         if not live.get(need):
             raise _Usage(f"settings: lake.{need} is required")
@@ -133,7 +146,12 @@ def _run(
     max_rows = _positive(hunt, "max_rows", DEFAULT_MAX_ROWS)
     if max_rows > MAX_ROWS:  # past this the engine's own cap would cut an answer without a word
         raise _Usage(f"hunt.max_rows is at most {MAX_ROWS}")
-    lake = open_lake(live, float(_positive(hunt, "deadline_s", 120)))
+    deadline = _positive(hunt, "deadline_s", 120)
+    if deadline > MAX_DEADLINE_S:
+        raise _Usage(f"hunt.deadline_s is at most {MAX_DEADLINE_S}")
+    if ns.now and not 1970 <= ns.now.year <= 9000:
+        raise _Usage("--now is out of range")
+    lake = open_lake(live, float(deadline))
     return run_card(
         card,
         lake,
@@ -157,11 +175,18 @@ def main(
     except LakeError as exc:
         print(f"hnx hunt: could not measure: {exc}", file=sys.stderr)
         return 100
+    except RecursionError:
+        print("hnx hunt: an input file is nested too deeply", file=sys.stderr)
+        return 2
+    except OverflowError:
+        print("hnx hunt: a number or a date is out of range", file=sys.stderr)
+        return 2
     except (
         _Usage,
         model.CardError,
         SnapshotError,
         PlannerError,
+        RetroError,
         OSError,
         ValueError,
         yaml.YAMLError,

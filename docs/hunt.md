@@ -23,8 +23,10 @@ hnx hunt run --hypothesis card.json --config examples/hunt/config.yml --print
 - Confidence is the lead's word, and only ever lowered: fewer than three sources is `low`.
 - What to search for comes from the blue planner's `observables`; the lead's free text is cleaned
   and shown only as quoted lines.
-- `not_hunted` lists what the lead named and no read covers: an md5 or sha1 (no table holds one),
-  an unknown technique id, anything past a limit. `dropped` is every entry left out, with its reason.
+- `not_hunted` lists what the lead named and no read covers: everything the planner leaves out, an
+  md5 or sha1 (no table holds one), an unknown technique id, a cut text, and any backticked span or
+  address-, path- or number-like word in the lead's texts that is not searched for. `dropped` is the
+  entries the planner and the technique check left out, with their reasons.
 - `coverage` and `already_checked` are taken from the lead document when it carries them,
   otherwise every technique is `unknown`.
 - `plan` is what a hunt reads: technique ids (and their parents), and one read per observable, table
@@ -35,16 +37,32 @@ hnx hunt run --hypothesis card.json --config examples/hunt/config.yml --print
 
 Every statement is one `SELECT` that passes the lake reader's `select_only`, with bound values and a
 time range of whole UTC days on the partition column. The reader's account and the engine's deadline
-are the real limits. It reads: what each table holds in the window, the findings tagged with the
-technique or its parent (per host and rule), and one count per observable read.
-A table is judged by its oldest and newest row and by whether the columns read hold anything at
-all. **A gap in the middle of the window is not seen.**
+are the real limits. It reads: what each table and each searched column holds in the window, the
+findings tagged with the technique, its parent or (for a technique without a dot) its
+sub-techniques, per host and rule, and one count per observable read.
+
+**A clean negative is given only when every thing the lead named was searched in a column that can
+show it, over the whole window; any doubt makes it weak, with the reason in words.**
+
+"Over the whole window" means, for each table read and each column searched in it: a value within the
+first hour, one in the last hour, and one on every day before today.
+
+What a clean negative still cannot tell, so do not read it as more:
+
+- A gap shorter than a day in the middle, or a column filled in only some rows, is not seen.
+- A table is judged over all hosts together: one host that sends nothing is not seen. That is what
+  `coverage` is for, and `coverage` is believed as the lead document states it.
+- Behaviour told in plain words ("adds a scheduled task", a tool named without a dot or digit) is
+  searched only through the technique tags.
+- A domain is looked for in DNS queries and HTTP destinations, not in DNS answers or command lines.
+- A row stamped ahead of the clock hides that its source stopped.
+- `exposure_fix` is advice and is not read for things to search.
 
 | Verdict | When |
 |---|---|
 | `positive-finding` | any hit. It means "look at this", never "compromised". |
 | `inconclusive` | no hit, and a statement failed, or did not fit the statement budget |
-| `negative-weak-visibility` | no hit, but a table was empty, held less than the window or had nothing new for a day, had a column with no value, a technique is not `covered`, or something is `not_hunted`. The reasons name which. |
+| `negative-weak-visibility` | no hit, but a table or searched column did not cover the window, the card has no observable read, a technique is not `covered`, or something is `not_hunted`. The reasons name which. |
 | `negative-good-visibility` | no hit, whole tables, every technique `covered` |
 
 `rejected-hypothesis` is a person's verdict; a run never gives it. A grouped answer with more rows

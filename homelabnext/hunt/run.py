@@ -27,8 +27,8 @@ VERDICTS = (
 #: the largest plan: 7 windows, 1 technique read, 20 observables in 3 tables each
 DEFAULT_MAX_STATEMENTS = 80
 DEFAULT_MAX_ROWS = 500
-#: a table whose newest row is older than this has stopped: its zero says nothing about today
-STALE_AFTER = timedelta(hours=24)
+#: how late data may begin in the window, and how old its newest row may be
+EDGE = timedelta(hours=1)
 
 
 def _time(value: Any) -> datetime | None:
@@ -42,6 +42,21 @@ def _time(value: Any) -> datetime | None:
 def _iso(value: Any) -> str | None:
     t = _time(value)
     return None if t is None else t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _short(
+    oldest: Any, newest: Any, days: int, *, since: datetime, now: datetime, past: int
+) -> str:
+    """Why these rows do not cover the window, or ``""``."""
+    if oldest is None:
+        return "no row in the window"
+    if _time(oldest) >= since + EDGE:
+        return f"holds less than the window (oldest {_iso(oldest)})"
+    if _time(newest) < now - EDGE:
+        return f"nothing new since {_iso(newest)}"
+    if days < past:
+        return f"nothing on {past - days} of the {past} days before today"
+    return ""
 
 
 def run_card(
@@ -63,6 +78,8 @@ def run_card(
         "dialect": dialect_of(lake), "catalog": catalog, "namespace": namespace,
         "since": since, "until": until,
     }  # fmt: skip
+    today = until - timedelta(days=1)
+    past = (today - since).days
     spent = 0
     failed: list[str] = []
 
@@ -80,12 +97,13 @@ def run_card(
             return None
 
     tables: dict[str, dict[str, Any]] = {}
+    short: list[str] = []
     columns: dict[str, dict[str, None]] = {plan.FINDINGS_TABLE: {"attack_techniques": None}}
     for r in p["observable_reads"]:
         columns.setdefault(r["table"], {}).update(dict.fromkeys(r["columns"]))
     for table, cols in columns.items():
         what = f"window of {table}"
-        rows = read(what, lambda t=table, c=list(cols): plan.window_sql(t, c, **where))
+        rows = read(what, lambda t=table, c=list(cols): plan.window_sql(t, c, today=today, **where))
         if rows is None:
             continue
         if not rows or rows[0].get("n") is None:
@@ -96,13 +114,31 @@ def run_card(
             "rows": int(row["n"]),
             "oldest": _iso(row.get("oldest")),
             "newest": _iso(row.get("newest")),
-            "filled": {c: int(row.get(f"c{i}") or 0) for i, c in enumerate(cols)},
         }
+        why = _short(
+            row.get("oldest"), row.get("newest"), int(row.get("days") or 0),
+            since=since, now=now, past=past,
+        )  # fmt: skip
+        if why:
+            short.append(f"{table}: {why}")
+            continue
+        for i, col in enumerate(cols):
+            why = _short(
+                row.get(f"o{i}"), row.get(f"w{i}"), int(row.get(f"d{i}") or 0),
+                since=since, now=now, past=past,
+            )  # fmt: skip
+            if why:
+                short.append(f"{table}.{col} (values): {why}")
 
     findings: list[dict[str, Any]] = []
     rows = read(
         "technique findings",
-        lambda: plan.technique_sql(p["technique_ids"], max_rows=max_rows, **where),
+        lambda: plan.technique_sql(
+            p["technique_ids"],
+            with_subs=[t for t in card["techniques"] if "." not in t],
+            max_rows=max_rows,
+            **where,
+        ),
     )
     if rows is not None and len(rows) > max_rows:
         failed.append(f"technique findings: more than {max_rows} rows, not read as a short list")
@@ -134,22 +170,9 @@ def run_card(
                 }
             )  # fmt: skip
 
-    weak: list[str] = []
-    for name, w in tables.items():
-        if not w["rows"]:
-            weak.append(f"{name}: no row in the window")
-        elif _time(w["oldest"]) >= since + timedelta(days=1):
-            weak.append(f"{name}: holds less than the window (oldest {w['oldest']})")
-        elif _time(w["newest"]) < now - STALE_AFTER:
-            weak.append(f"{name}: nothing new since {w['newest']}")
-    needed = [(plan.FINDINGS_TABLE, ["attack_techniques"])]
-    needed += [(r["table"], r["columns"]) for r in p["observable_reads"]]
-    for name, cols in needed:
-        w = tables.get(name)
-        if w and w["rows"] and not any(w["filled"][c] for c in cols):
-            line = f"{name}: no row has a value in {' or '.join(cols)}"
-            if line not in weak:
-                weak.append(line)
+    weak = short
+    if not p["observable_reads"]:
+        weak.append("only technique tags searched: the card has no observable to read")
     weak += [f"not hunted: {line}" for line in card["not_hunted"]]
     weak += [f"{t}: coverage {s}" for t, s in card["coverage"].items() if s != "covered"]
 

@@ -25,15 +25,104 @@ _URL = re.compile(r"https?://[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]{4,300}\Z")
 _LEVELS = ("low", "medium", "high")
 _MAX_TEXTS = 12
 _LISTS = ("attack_techniques", "detection_logic", "telemetry_needed", "source_urls", "cves")
-#: how the planner words the one thing it leaves out that a hunt would have searched for
-_PAST_LIMIT = "past the per-case limit, not hunted"
+#: lead fields that name nothing to search for (``cves`` and the sources are read on their own)
+_NOT_TEXT = frozenset(
+    {"lead_id", "category", "cves", "matches_our_stack", "exposure_fix", "source_urls",
+     "source_count", "confidence", "coverage", "already_checked", "generated_at", "status"}
+)  # fmt: skip
+#: the lead's own fields; another field's name is read as a text of the lead too
+_LEAD_KEYS = frozenset(
+    {"topic", "summary", "attack_techniques", "detection_logic", "telemetry_needed"}
+)
+_ENTRY_KEYS = frozenset({"behavior", "observable"})
+#: the planner reads this much of one text
+_PLANNER_CUT = 4000
+_SPAN = re.compile(r"`([^`]*)`")
+#: what makes a word look like a thing: a digit, an address or path mark, or a leading dash
+_THING = re.compile(
+    r"[0-9\\/_@=%$|\[\]]|\w[.:]\w|::|^\.[a-z]\w|^[-\u2010-\u2015\u2212]{1,2}\w|\(\.\)|\(dot\)|\{\.\}|\u3002",
+    re.IGNORECASE,
+)
+_NOT_THINGS = frozenset({"e.g", "i.e", "etc"})
+_IGNORABLE = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8"
+    "\U000e0000-\U000e0fff]"
+)
+_MAX_LINES = 60
+
+
+def _visible(text: str) -> str:
+    """``text`` without characters that show as nothing."""
+    return "".join(
+        c
+        for c in text
+        if unicodedata.category(c) not in ("Cf", "Co", "Cs") and not _IGNORABLE.match(c)
+    )
 
 
 def _quoted(value: Any) -> str:
-    """One quoted line that renders as text: no invisible characters, markup, image or link."""
-    text = "".join(c for c in bp.clean(value, 300) if unicodedata.category(c) != "Cf")
-    text = text.replace("`", "'").replace("<", "&lt;").replace(">", "&gt;")
-    return "> " + text.replace("![", "! [").replace("](", "] (")
+    """One quoted line that renders as text: no invisible characters, entity, markup or link."""
+    text = _visible(bp.clean(value, 300)).replace("&", "&amp;").replace("`", "'")
+    for mark, entity in (("<", "&lt;"), (">", "&gt;"), ("[", "&#91;"), ("]", "&#93;")):
+        text = text.replace(mark, entity)
+    return "> " + text
+
+
+def _strings(value: Any) -> list[str]:
+    """Every text, number and unexpected key inside ``value``, however deep, without recursion."""
+    out: list[str] = []
+    stack = [value]
+    while stack:
+        v = stack.pop()
+        if isinstance(v, str):
+            out.append(v)
+        elif isinstance(v, int | float) and not isinstance(v, bool):
+            out.append(str(v))
+        elif isinstance(v, Mapping):
+            for k, x in v.items():
+                stack.append(x)
+                if k not in _ENTRY_KEYS:
+                    stack.append(str(k))
+        elif isinstance(v, list | tuple):
+            stack += v
+    return out[::-1]
+
+
+def _plain_token(token: str) -> str:
+    low = token.lower().replace("[.]", ".").replace("hxxp", "http")
+    low = re.sub(r"^https?://", "", low).removeprefix("www.")
+    return low.rstrip("./")
+
+
+def _unread(lead: Mapping[str, Any], searched: set[str]) -> list[str]:
+    """A line for each thing the lead's texts name that no read searches for: a backticked span, or
+    a word that looks like an address, a path, a name with a dot, a switch or a number; and a line
+    for a text the planner cut."""
+    lines: dict[str, None] = {}
+    for key, value in lead.items():
+        if key in _NOT_TEXT:
+            continue
+        if key == "attack_techniques":
+            value = [
+                {k: x for k, x in t.items() if k != "technique_id"} if isinstance(t, Mapping) else t
+                for t in value or []
+            ]
+        texts = _strings(value)
+        if key not in _LEAD_KEYS:
+            texts = [str(key), *texts] if texts else []
+        for text in texts:
+            if len(text) > _PLANNER_CUT:
+                lines[f"{key}: text past {_PLANNER_CUT} characters was not read"] = None
+            text = _visible(unicodedata.normalize("NFKC", text))
+            named = [t.strip() for t in _SPAN.findall(text)]
+            for word in _SPAN.sub(" ", text).split():
+                word = word.strip(",;:!?()\"'{}<>*").rstrip(".")
+                if len(word) > 1 and _THING.search(word) and word.lower() not in _NOT_THINGS:
+                    named.append(word)
+            for name in named:
+                if name and _plain_token(name) not in searched:
+                    lines[f"{bp.clean(name, 80)}: named, not searched for"] = None
+    return list(lines)
 
 
 def _texts(lead: Mapping[str, Any]) -> list[str]:
@@ -61,8 +150,7 @@ def _techniques(
         else:
             line = f"technique {bp.plain(raw, 20) or '(none)'}: not a known ATT&CK id"
             dropped[line] = None
-            if tid:
-                unsearched[line] = None
+            unsearched[line] = None
     for tid in list(kept)[model.MAX_TECHNIQUES :]:
         unsearched[f"technique {tid}: past the {model.MAX_TECHNIQUES} a card holds"] = None
     return list(kept)[: model.MAX_TECHNIQUES], list(dropped), list(unsearched)
@@ -104,7 +192,12 @@ def build_card(
         lead, ignore_domains=ignore_domains, ignore_networks=ignore_networks
     )
     observables = []
-    not_hunted += [line for line in skipped if line.endswith(_PAST_LIMIT)]
+    not_hunted += skipped  # whatever the planner left out, the lead named it
+    for c in lead.get("cves") or []:
+        if str(c).upper() not in {o.value for o in found}:
+            line = f"{bp.clean(c, 80)}: not searched for as a CVE id"
+            if line not in not_hunted and not any(x.startswith(bp.clean(c, 80)) for x in skipped):
+                not_hunted.append(line)
     for o in found:
         if o.kind not in bp.DEFAULT_HUNTS:
             not_hunted.append(f"{bp.clean(o.value, 80)}: no table holds a {o.kind}")
@@ -112,6 +205,12 @@ def build_card(
             not_hunted.append(f"{bp.clean(o.value, 80)}: too long to search for")
         else:
             observables.append({"kind": o.kind, "value": o.value})
+    searched = {_plain_token(o["value"]) for o in observables}
+    searched |= {t.lower() for t in techniques}
+    not_hunted += _unread(lead, searched)
+    if len(not_hunted) > _MAX_LINES:
+        more = len(not_hunted) - _MAX_LINES
+        not_hunted = [*not_hunted[:_MAX_LINES], f"and {more} more"]
     urls = [u for u in (str(u).strip() for u in lead.get("source_urls") or []) if _URL.match(u)]
     urls = list(dict.fromkeys(urls))
     told = lead.get("coverage") if isinstance(lead.get("coverage"), Mapping) else {}

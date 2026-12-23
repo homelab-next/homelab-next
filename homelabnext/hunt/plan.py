@@ -9,13 +9,14 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from homelabnext.lake.dialect import JSON_TEXT, field_expr
+from homelabnext.lake.dialect import JSON_TEXT, day_expr, field_expr
 from homelabnext.lake.readonly import select_only
 from homelabnext.lake.sqlparams import quote_table
 
 __all__ = ["FINDINGS_TABLE", "Statement", "observable_sql", "technique_sql", "window_sql"]
 
 FINDINGS_TABLE = "detection_finding"
+LIST_COLUMNS = frozenset({"answers", "attack_techniques"})
 
 
 @dataclass(frozen=True)
@@ -41,11 +42,12 @@ def _predicate(dialect: str, column: str, how: str, value: str) -> tuple[str, di
         return f"lower({col}) = :v", {"v": low}
     if how == "contains":
         return f"lower({col}) LIKE :p ESCAPE '\\'", {"p": f"%{like}%"}
-    if how == "suffix":
-        return f"(lower({col}) = :v OR lower({col}) LIKE :p ESCAPE '\\')", {
-            "v": low,
-            "p": f"%.{like}",
-        }
+    if how == "suffix":  # a name may be stored with its root dot
+        return (
+            f"(lower({col}) = :v OR lower({col}) = :vd OR lower({col}) LIKE :p ESCAPE '\\' "
+            f"OR lower({col}) LIKE :pd ESCAPE '\\')",
+            {"v": low, "vd": f"{low}.", "p": f"%.{like}", "pd": f"%.{like}."},
+        )
     if how == "member":
         return _member(dialect, col, "v"), {"v": value}
     raise ValueError(f"not a way to match: {how!r}")
@@ -59,6 +61,16 @@ def _from(catalog: str, namespace: str, table: str) -> str:
     return quote_table(f"{catalog}.{namespace}.{table}")
 
 
+def _has_value(dialect: str, column: str) -> str:
+    """True of a row whose ``column`` holds something: not null, not empty, not a list of nothing."""
+    col = field_expr(dialect, column.split("."))
+    if column not in LIST_COLUMNS:
+        return f"{col} IS NOT NULL AND trim({col}) <> ''"
+    if dialect == JSON_TEXT:
+        return f"EXISTS (SELECT 1 FROM json_each({col}) WHERE value <> '')"
+    return f"cardinality(filter({col}, x -> x <> '')) > 0"  # a null element is not a value
+
+
 def window_sql(
     table: str,
     columns: Sequence[str],
@@ -68,17 +80,30 @@ def window_sql(
     namespace: str,
     since: datetime,
     until: datetime,
+    today: datetime,
 ) -> Statement:
-    """What the table really holds in the window, and in how many rows each column has a value
-    (``c0``, ``c1`` ... in the order of ``columns``)."""
+    """What the table holds in the window, as a whole (``n``, ``oldest``, ``newest``, ``days``) and
+    for each column the rows where it has a value (``o0``, ``w0``, ``d0`` for the first of
+    ``columns``: oldest, newest, days).  ``days`` counts the days before ``today`` only."""
     t = field_expr(dialect, ["time"])
-    filled = "".join(
-        f", count({field_expr(dialect, c.split('.'))}) AS c{i}" for i, c in enumerate(columns)
-    )
+    day = day_expr(dialect, t)
+    out = [
+        "count(*) AS n",
+        f"min({t}) AS oldest",
+        f"max({t}) AS newest",
+        f"count(DISTINCT CASE WHEN {t} < :today THEN {day} END) AS days",
+    ]
+    for i, column in enumerate(columns):
+        has = _has_value(dialect, column)
+        out += [
+            f"min(CASE WHEN {has} THEN {t} END) AS o{i}",
+            f"max(CASE WHEN {has} THEN {t} END) AS w{i}",
+            f"count(DISTINCT CASE WHEN {t} < :today AND {has} THEN {day} END) AS d{i}",
+        ]
     return _statement(
-        f"SELECT count(*) AS n, min({t}) AS oldest, max({t}) AS newest{filled} "
+        f"SELECT {', '.join(out)} "
         f"FROM {_from(catalog, namespace, table)} WHERE {t} >= :since AND {t} < :until",
-        {"since": since, "until": until},
+        {"since": since, "until": until, "today": today},
     )
 
 
@@ -91,20 +116,32 @@ def technique_sql(
     since: datetime,
     until: datetime,
     max_rows: int,
+    with_subs: Sequence[str] = (),
 ) -> Statement:
-    """Findings tagged with any of the ids, per host and rule; one row more than the limit, so that
-    a cut answer is seen."""
+    """Findings tagged with any of the ids, or with a sub-technique of one of ``with_subs``, per host
+    and rule; one row more than the limit, so that a cut answer is seen."""
     t = field_expr(dialect, ["time"])
     host, rule = field_expr(dialect, ["host_name"]), field_expr(dialect, ["detection_id"])
     tags = field_expr(dialect, ["attack_techniques"])
-    any_of = " OR ".join(_member(dialect, tags, f"t{i}") for i in range(len(technique_ids)))
+    terms = [_member(dialect, tags, f"t{i}") for i in range(len(technique_ids))]
+    for i in range(len(with_subs)):
+        if dialect == JSON_TEXT:
+            terms.append(f"EXISTS (SELECT 1 FROM json_each({tags}) WHERE value LIKE :s{i})")
+        else:
+            terms.append(f"any_match({tags}, x -> x LIKE :s{i})")
+    any_of = " OR ".join(terms)
     return _statement(
         f"SELECT coalesce({host}, '') AS host, coalesce({rule}, '') AS rule, count(*) AS n, "
         f"min({t}) AS first_seen, max({t}) AS last_seen "
         f"FROM {_from(catalog, namespace, FINDINGS_TABLE)} "
         f"WHERE {t} >= :since AND {t} < :until AND ({any_of}) "
         f"GROUP BY coalesce({host}, ''), coalesce({rule}, '') LIMIT {int(max_rows) + 1}",
-        {"since": since, "until": until, **{f"t{i}": v for i, v in enumerate(technique_ids)}},
+        {
+            "since": since,
+            "until": until,
+            **{f"t{i}": v for i, v in enumerate(technique_ids)},
+            **{f"s{i}": f"{v}.%" for i, v in enumerate(with_subs)},
+        },
     )
 
 

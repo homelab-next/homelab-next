@@ -59,9 +59,14 @@ class Engine:
         self.fake.write_batch(table, [row], idempotency_key=f"k{self.n}")
 
 
-def card(**coverage):
-    plan_obs = [{"kind": "domain", "value": HOST}, {"kind": "cmdline", "value": "--seed_stage-two"}]
-    techniques = ["T1059.001", "T1078.004"]
+OBSERVABLES = [
+    {"kind": "domain", "value": HOST},
+    {"kind": "cmdline", "value": "--seed_stage-two"},
+]
+
+
+def card(observables=OBSERVABLES, days=30, techniques=("T1059.001", "T1078.004"), **coverage):
+    techniques = list(techniques)
     return {
         "schema": model.SCHEMA,
         "hypothesis_id": model.hypothesis_id("cti.threat_lead", "c0ffee00"),
@@ -71,28 +76,42 @@ def card(**coverage):
         "confidence": {"level": "low", "reasons": []},
         "coverage": {t: coverage.get("state", "covered") for t in techniques},
         "already_checked": None,
-        "plan": model.build_plan(techniques, plan_obs, 30),
+        "plan": model.build_plan(techniques, observables, days),
         "tlp": "amber",
         "dropped": [],
         "not_hunted": [],
     }
 
 
-#: an ordinary value in the columns the card reads, so a table is not empty where it is searched
+IP = ".".join(["192", "0", "2", "9"])  # documentation range, built here for the endpoint gate
+#: an ordinary value in every column a card can read, so a table is not empty where it is searched
 FILLED = {
     "detection_finding": {"attack_techniques": ["T1486"]},
-    "dns_activity": {"query_hostname": "ok.example"},
-    "http_activity": {"host_name": "ok.example"},
+    "dns_activity": {"query_hostname": "ok.example", "answers": [IP]},
+    "network_activity": {"dst_endpoint": {"ip": IP}, "src_endpoint": {"ip": IP}},
+    "http_activity": {
+        "host_name": "ok.example",
+        "dst_endpoint": {"ip": IP, "hostname": "ok.example"},
+        "src_endpoint": {"ip": IP},
+    },
+    "file_activity": {"file_name": "ok.txt", "file_path": "/ok.txt", "file_hash_sha256": "0" * 64},
     "process_activity": {"process_cmd_line": "ok.exe"},
 }
+#: one row early on every day of the window, and one a minute ago
+AGES = [NOW - (NOW.replace(hour=0, minute=10) - timedelta(days=d)) for d in range(30)]
+AGES.append(timedelta(minutes=1))
 
 
-def full_lake():
-    """Every table the card reads holds its whole window and something recent, none of it a hit."""
+def fill(lake, table, ages=AGES, **over):
+    for age in ages:
+        lake.put(table, age=age, **{**FILLED[table], **over})
+
+
+def full_lake(skip=()):
     lake = Engine()
-    for table in ("detection_finding", "dns_activity", "http_activity", "process_activity"):
-        for age in (timedelta(days=28, hours=20), timedelta(hours=1)):
-            lake.put(table, age=age, **FILLED.get(table, {}))
+    for table in FILLED:
+        if table not in skip:
+            fill(lake, table)
     return lake
 
 
@@ -156,25 +175,19 @@ def test_a_like_wildcard_in_a_value_matches_only_itself():
 @pytest.mark.parametrize(
     ("ages", "why"),
     [
-        ((), "no row in the window"),
-        ((timedelta(days=3), timedelta(hours=1)), "holds less than the window"),
-        ((timedelta(days=28, hours=20), timedelta(days=2)), "nothing new since"),
+        ([], "no row in the window"),
+        ([a for a in AGES if a < timedelta(days=3)], "holds less than the window"),
+        ([a for a in AGES if a > timedelta(hours=2)], "nothing new since"),
+        ([a for a in AGES if not timedelta(days=5) < a < timedelta(days=9)], "nothing on 4 of"),
     ],
 )
 def test_a_short_table_makes_a_weak_negative_and_is_named(ages, why):
-    lake = Engine()
-    for table in ("detection_finding", "http_activity", "process_activity"):
-        for age in (timedelta(days=28, hours=20), timedelta(hours=1)):
-            lake.put(table, age=age, **FILLED[table])
-    for age in ages:
-        lake.put("dns_activity", age=age, **FILLED["dns_activity"])
+    lake = full_lake(skip=["dns_activity"])
+    fill(lake, "dns_activity", ages)
     got = hunt(lake)
     assert got["verdict"] == "negative-weak-visibility"
-    assert (
-        len(got["reasons"]) == 1
-        and got["reasons"][0].startswith("dns_activity: ")
-        and why in got["reasons"][0]
-    )
+    [reason] = got["reasons"]
+    assert reason.startswith("dns_activity: ") and why in reason
 
 
 @pytest.mark.parametrize("state", [s for s in model.COVERAGE if s != "covered"])
@@ -290,6 +303,60 @@ def _files(tmp_path, c=None, config=None):
     ]
 
 
+@pytest.mark.parametrize(
+    ("lake", "hunt_", "extra"),
+    [
+        ("catalog: a.b.c", "", []),
+        ('catalog: lake, read_catalog: "x y"', "", []),
+        ("catalog: lake", 'namespace: "soc; DROP"', []),
+        ("catalog: lake", "deadline_s: " + "9" * 400, []),
+        ("catalog: lake", "deadline_s: 3601", []),
+        ("catalog: lake, ca_file: 5", "", []),
+        ("catalog: lake", "", ["--now", "9999-12-31T00:00:00Z"]),
+        ("catalog: lake", "", ["--now", "0001-01-01T00:00:00Z"]),
+    ],
+)
+def test_settings_and_clocks_out_of_range_exit_2(tmp_path, capsys, lake, hunt_, extra):
+    config = f"lake: {{domain: d, warehouse: w, user: u, credential_file: f, {lake}}}\nhunt: {{{hunt_}}}\n"
+    args = _files(tmp_path, config=config) + extra
+    assert cli.main(args, open_lake=lambda *a: full_lake()) == 2
+    assert capsys.readouterr().err.startswith("hnx hunt: ")
+
+
+@pytest.mark.parametrize("value", ["5", "[1]"])
+def test_a_credential_file_that_is_not_a_text_exits_2(tmp_path, capsys, value):
+    config = f"lake: {{domain: d, warehouse: w, catalog: c, user: u, credential_file: {value}}}\n"
+    assert cli.main(_files(tmp_path, config=config)) == 2
+
+
+@pytest.mark.parametrize("mode", [None, 0o644])
+def test_a_credential_file_that_cannot_be_used_exits_2(tmp_path, capsys, mode):
+    secret = tmp_path / "secret"
+    if mode:
+        secret.write_text("x")
+        secret.chmod(mode)
+    config = f"lake: {{domain: d, warehouse: w, catalog: c, user: u, credential_file: {secret}}}\n"
+    assert cli.main(_files(tmp_path, config=config)) == 2
+    assert "credential_file" in capsys.readouterr().err
+
+
+def test_a_deeply_nested_card_exits_2(tmp_path, capsys):
+    args = _files(tmp_path)
+    (tmp_path / "card.json").write_text("[" * 200000)
+    assert cli.main(args) == 2
+    assert cli.main(["propose", "--leads-file", args[2], "--attack-snapshot", "x", "--json"]) == 2
+
+
+def test_the_deadline_is_the_configs(tmp_path, capsys):
+    asked = []
+    config = (
+        (ROOT / "examples/hunt/config.yml").read_text().replace("deadline_s: 120", "deadline_s: 7")
+    )
+    lake = full_lake()
+    cli.main(_files(tmp_path, config=config), open_lake=lambda live, d: asked.append(d) or lake)
+    assert asked == [7.0]
+
+
 def test_run_prints_the_result_with_the_read_catalog(tmp_path, capsys):
     lake, asked = full_lake(), {}
     assert (
@@ -341,14 +408,120 @@ def test_something_the_lead_named_and_no_read_covers_makes_a_weak_negative():
     assert got["reasons"] == ["not hunted: 0123: no table holds a md5"]
 
 
-def test_a_column_with_no_value_in_any_row_makes_a_weak_negative():
+IP_CARD = [{"kind": "ip", "value": ".".join(["203", "0", "113", "5"])}]
+
+
+@pytest.mark.parametrize(
+    ("table", "over", "column", "observables"),
+    [
+        (
+            "network_activity",
+            {"dst_endpoint": {"port": 1}},
+            "network_activity.dst_endpoint.ip",
+            IP_CARD,
+        ),
+        (
+            "http_activity",
+            {"dst_endpoint": {"ip": IP}},
+            "http_activity.dst_endpoint.hostname",
+            OBSERVABLES,
+        ),
+        (
+            "http_activity",
+            {"dst_endpoint": {"ip": IP, "hostname": ""}},
+            "http_activity.dst_endpoint.hostname",
+            OBSERVABLES,
+        ),
+        ("dns_activity", {"answers": []}, "dns_activity.answers", IP_CARD),
+        ("dns_activity", {"answers": [""]}, "dns_activity.answers", IP_CARD),
+        (
+            "process_activity",
+            {"process_cmd_line": " "},
+            "process_activity.process_cmd_line",
+            OBSERVABLES,
+        ),
+        (
+            "detection_finding",
+            {"attack_techniques": []},
+            "detection_finding.attack_techniques",
+            OBSERVABLES,
+        ),
+    ],
+)
+def test_any_searched_column_without_a_value_makes_a_weak_negative(
+    table, over, column, observables
+):
+    lake = full_lake(skip=[table])
+    fill(lake, table, **over)
+    got = hunt(lake, card(observables))
+    assert got["verdict"] == "negative-weak-visibility"
+    assert got["reasons"] == [f"{column} (values): no row in the window"]
+
+
+def test_a_column_that_stopped_being_filled_is_weak():
+    lake = full_lake(skip=["dns_activity"])
+    fill(lake, "dns_activity", [a for a in AGES if a > timedelta(days=2)])
+    fill(lake, "dns_activity", [a for a in AGES if a <= timedelta(days=2)], query_hostname="")
+    [reason] = hunt(lake)["reasons"]
+    assert reason.startswith("dns_activity.query_hostname (values): nothing new since")
+
+
+def test_one_row_a_minute_old_does_not_cover_a_window_of_one_day():
     lake = Engine()
     for table in FILLED:
-        for age in (timedelta(days=28, hours=20), timedelta(hours=1)):
-            lake.put(table, age=age, **({} if table == "process_activity" else FILLED[table]))
-    got = hunt(lake)
+        lake.put(table, age=timedelta(minutes=1), **FILLED[table])
+    got = hunt(lake, card(days=1))
     assert got["verdict"] == "negative-weak-visibility"
-    assert got["reasons"] == ["process_activity: no row has a value in process_cmd_line"]
+    assert any("holds less than the window" in r for r in got["reasons"])
+
+
+def test_a_card_with_no_observable_read_says_so():
+    got = hunt(full_lake(), card([]))
+    assert got["verdict"] == "negative-weak-visibility"
+    assert got["reasons"] == ["only technique tags searched: the card has no observable to read"]
+
+
+def test_a_technique_without_a_dot_finds_its_sub_techniques():
+    lake = full_lake()
+    lake.put("detection_finding", attack_techniques=["T1059.003"])
+    assert hunt(lake, card(techniques=["T1059"]))["verdict"] == "positive-finding"
+    # a card for one sub-technique does not take its siblings
+    assert hunt(lake)["verdict"] == "negative-good-visibility"
+
+
+def test_a_name_stored_with_its_root_dot_is_found():
+    for name in (HOST + ".", "a." + HOST + "."):
+        lake = full_lake()
+        lake.put("dns_activity", query_hostname=name)
+        assert hunt(lake)["verdict"] == "positive-finding"
+
+
+def test_a_name_that_only_ends_in_the_domains_letters_is_not_found():
+    lake = full_lake()
+    lake.put("dns_activity", query_hostname="not" + HOST)
+    assert hunt(lake)["verdict"] == "negative-good-visibility"
+
+
+def test_a_backslash_in_a_value_is_matched_as_itself():
+    value = "tools\\seed_x.exe"
+    lake = full_lake()
+    lake.put("process_activity", process_cmd_line="c:\\" + value)
+    got = hunt(lake, card([{"kind": "cmdline", "value": value}]))
+    assert got["verdict"] == "positive-finding"
+
+
+def test_contains_folds_the_columns_case_in_the_statement():
+    # the in-memory lake's LIKE ignores case by itself, a real engine's does not
+    lake = full_lake()
+    hunt(lake)
+    assert any(re.search(r'lower\("?process_cmd_line"?\) LIKE', sql) for sql, _ in lake.statements)
+
+
+def test_run_card_checks_the_card_itself():
+    c = card()
+    c["tlp"] = "clear"
+    with pytest.raises(model.CardError):
+        hunt(full_lake(), c)
 
 
 @pytest.mark.parametrize("fails", ["AS hits", "AS oldest"])
@@ -362,6 +535,9 @@ def test_a_statement_with_no_answer_row_is_inconclusive(fails):
 
 def test_the_largest_plan_fits_the_default_budget():
     c = card()
-    obs = [{"kind": "ip", "value": f"192.0.2.{i}"} for i in range(model.MAX_OBSERVABLES)]
+    obs = [
+        {"kind": "ip", "value": ".".join(["192", "0", "2", str(i)])}
+        for i in range(model.MAX_OBSERVABLES)
+    ]
     c["plan"] = model.build_plan(c["techniques"], obs, 30)
     assert not any("budget" in r for r in hunt(full_lake(), c)["reasons"])

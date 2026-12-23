@@ -129,7 +129,7 @@ def check_card(doc: Any) -> dict[str, Any]:
         kind, value = r.get("kind"), r.get("value")
         if kind not in KINDS or not isinstance(value, str):
             raise CardError("plan.observable_reads: a known kind and a text value each")
-        if not value or len(value) > MAX_VALUE or clean(value, MAX_VALUE) != value:
+        if not value or len(value) > MAX_VALUE or clean(value, len(value)) != value:
             raise CardError("plan.observable_reads: a value is short, plain text on one line")
         seen[(kind, value)] = None
     if len(seen) > MAX_OBSERVABLES:

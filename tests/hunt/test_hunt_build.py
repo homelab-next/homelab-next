@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import copy
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from homelabnext.detections.attack import load_snapshot
-from homelabnext.hunt import build, cli, model
+from homelabnext.hunt import build, cli, model, plan
 
 ROOT = Path(__file__).resolve().parents[2]
 SNAPSHOT = ROOT / "examples" / "hunt" / "attack-ids.yml"
@@ -113,6 +114,11 @@ def test_coverage_and_the_planners_case_are_taken_from_the_lead_when_it_carries_
     assert c["already_checked"] == {"verdict": "covered", "hits": 0}
 
 
+def _replan(doc, days=30, value="h.example"):
+    """A plan that is whole and consistent, so only the rule under test can refuse it."""
+    doc["plan"] = model.build_plan(doc["techniques"], [{"kind": "domain", "value": value}], days)
+
+
 def _digested(doc):
     doc["plan"]["digest"] = model.plan_digest(doc["plan"])
     return doc
@@ -136,12 +142,12 @@ def _digested(doc):
         lambda c: c.update(coverage={}),
         lambda c: c["coverage"].update({"T1078.004": "fine"}),
         lambda c: c.update(plan=None),
-        lambda c: c["plan"].update(look_back_days=0),
-        lambda c: c["plan"].update(look_back_days=model.MAX_DAYS + 1),
+        lambda c: _replan(c, days=0),
+        lambda c: _replan(c, days=model.MAX_DAYS + 1),
         lambda c: c["plan"].update(observable_reads="all"),
         lambda c: c["plan"]["observable_reads"][0].update(kind="table"),
-        lambda c: c["plan"]["observable_reads"][0].update(value="a\nb"),
-        lambda c: c["plan"]["observable_reads"][0].update(value="x" * 500),
+        lambda c: _replan(c, value="a\nb"),
+        lambda c: _replan(c, value="x" * (model.MAX_VALUE + 1)),
         # a table, column or way to match of the card's own, digest recomputed
         lambda c: _digested(c)["plan"]["observable_reads"][0].update(table="authentication"),
         lambda c: c["plan"]["observable_reads"][0].update(columns=["uid"]) or _digested(c),
@@ -249,3 +255,140 @@ def test_a_broken_snapshot_is_exit_2(tmp_path, capsys):
         cli.main(["propose", "--leads-file", str(LEADS), "--attack-snapshot", str(f), "--json"])
         == 2
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "named"),
+    [
+        ("calls evil-repo.github.com", "evil-repo.github.com"),
+        ("see reports.example.org", "reports.example.org"),
+        ("Check for connections to evil-stage.org", "evil-stage.org"),
+        ("talks to " + ".".join(["10", "9", "8", "7"]), ".".join(["10", "9", "8", "7"])),
+        ("talks to 2001:db8::7", "2001:db8::7"),
+        ("talks to evil-far(.)org", "evil-far(.)org"),
+        ("talks to evil-far(dot)org", "evil-far(dot)org"),
+        ("talks to 2001:db8::beef", "2001:db8::beef"),
+        ("drops `" + "a" * 170 + ".ps1`", "aaaa"),
+        ("drops `x.ps1`", "x.ps1"),
+        ("runs `powershell -enc AAAA`", "powershell -enc AAAA"),
+        ("mails bad" + "@evil-mail.example", "evil-mail.example"),
+        ("writes HKLM\\Software\\Run", "HKLM"),
+        ("word " * 900 + "evil-late.org", "past 4000 characters"),
+    ],
+)
+def test_a_named_thing_that_is_not_searched_is_listed(text, named):
+    c = card(detection_logic=[text])
+    assert any(named in line for line in c["not_hunted"]), c["not_hunted"]
+
+
+def test_a_thing_named_in_a_field_nobody_reads_is_listed():
+    c = card(iocs=["evil-other.org"], summary="uses dropper.exe")
+    text = " ".join(c["not_hunted"])
+    assert "evil-other.org" in text and "dropper.exe" in text
+
+
+def test_a_cve_that_is_no_cve_id_is_listed():
+    assert any("CVE-26" in x for x in card(cves=["CVE-26-1"])["not_hunted"])
+
+
+def test_a_lead_with_nothing_concrete_has_no_observable_read():
+    c = card(
+        attack_techniques=[{"technique_id": "T1059.001"}],
+        detection_logic=["watch closely"],
+        topic="a thing",
+    )
+    assert c["plan"]["observable_reads"] == []
+
+
+def test_a_technique_with_no_id_is_listed():
+    t = lead()["attack_techniques"]
+    c = card(attack_techniques=[*t, {"behavior": "adds a task"}])
+    assert any("(none)" in x for x in c["not_hunted"])
+
+
+def test_past_the_techniques_a_card_holds_is_listed():
+    ids = [f"T{1000 + i}" for i in range(model.MAX_TECHNIQUES + 1)]
+    known = KNOWN.__class__(**{**KNOWN.__dict__, "technique_ids": frozenset(ids)})
+    got, _ = build.build_card(lead(attack_techniques=[{"technique_id": i} for i in ids]), known)
+    assert any("past the" in x for x in got["not_hunted"])
+
+
+def test_an_observable_too_long_to_search_for_is_listed():
+    switch = "--seed-" + "a" * model.MAX_VALUE
+    c = card(detection_logic=[f"the flag {switch}"])
+    assert any("too long" in x for x in c["not_hunted"])
+
+
+def test_ignored_domains_reach_the_planner(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    f = tmp_path / "c.yml"
+    f.write_text("hunt: {ignore_domains: [bad-seed.example]}\n")
+    args = [
+        "propose",
+        "--leads-file",
+        str(LEADS),
+        "--attack-snapshot",
+        str(SNAPSHOT),
+        "--config",
+        str(f),
+        "--json",
+    ]
+    assert cli.main(args) == 0
+    [c] = json.loads(capsys.readouterr().out)["cards"]
+    assert not [r for r in c["plan"]["observable_reads"] if r["kind"] == "domain"]
+    assert any("infrastructure" in x for x in c["not_hunted"])
+
+
+@pytest.mark.parametrize(
+    "nasty",
+    ["&#x202E;x", "[x]: https://a.invalid/p", "a\u3164b\u034fc\ufe0fd", "![i](u)"],
+)
+def test_entities_references_and_blank_characters_do_not_survive_quoting(nasty):
+    c = card(detection_logic=[nasty + " END"])
+    [line] = [t for t in c["what_to_look_for"] if "END" in t]
+    assert "[" not in line and "]" not in line and "&#x" not in line
+    assert not any(ch in line for ch in "\u3164\u034f\ufe0f")
+
+
+@pytest.mark.parametrize(
+    ("text", "named"),
+    [
+        ("appends a key to .htaccess", ".htaccess"),
+        ("renames files to .akira.", ".akira"),
+        ("beacons to *.onion.", ".onion"),
+        ("starts powershell \u2013enc payload", "enc"),
+        ("talks to evil\uff0ecom", "evil.com"),
+        ("talks to evil\uff61com", "evil"),
+        ("runs curl|sh", "curl|sh"),
+    ],
+)
+def test_dotted_dashed_and_wide_forms_are_listed(text, named):
+    c = card(detection_logic=[text])
+    assert any(named in line for line in c["not_hunted"]), c["not_hunted"]
+
+
+@pytest.mark.parametrize(
+    ("over", "named"),
+    [
+        ({"detection_logic": [{"port": 4444}]}, "4444"),
+        ({"affected": {".env": True}}, ".env"),
+        ({"refs": [{"technique_id": "evil.example"}]}, "evil.example"),
+    ],
+)
+def test_numbers_and_keys_inside_a_lead_are_read(over, named):
+    assert any(named in line for line in card(**over)["not_hunted"])
+
+
+def test_a_list_column_of_nulls_is_not_a_value_in_the_engines_dialect():
+    at = datetime(2026, 1, 1, tzinfo=UTC)
+    sql = plan.window_sql(
+        "dns_activity",
+        ["answers"],
+        dialect="struct",
+        catalog="c",
+        namespace="soc",
+        since=at,
+        until=at,
+        today=at,
+    ).sql
+    assert "filter(" in sql and "array_remove" not in sql
