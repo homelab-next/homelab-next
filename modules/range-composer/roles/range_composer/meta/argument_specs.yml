@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Make the range state directory.
+    options:
+      range_composer_logical_id: &logical_id
+        type: str
+        description: "The instance's id."
+        required: true
+      range_composer_state_dir: &state_dir
+        type: path
+        description: "Absolute path of the range state directory (two levels or more)."
+        default: /var/lib/hnx-ranges
+  readiness:
+    short_description: "Check the inputs before anything is made."
+    options:
+      range_composer_logical_id: *logical_id
+      range_composer_state_dir: *state_dir
+  health:
+    short_description: "Fail unless the state directory is root's and closed to others."
+    options:
+      range_composer_logical_id: *logical_id
+      range_composer_state_dir: *state_dir
+  backup:
+    short_description: "Nothing to back up yet: this version writes no state file."
+    options:
+      range_composer_logical_id: *logical_id
+      range_composer_state_dir: *state_dir
+  restore:
+    short_description: "Nothing to restore yet: main makes the directory again."
+    options:
+      range_composer_logical_id: *logical_id
+      range_composer_state_dir: *state_dir
+  upgrade:
+    short_description: "Validate the inputs, then main."
+    options:
+      range_composer_logical_id: *logical_id
+      range_composer_state_dir: *state_dir
+  export:
+    short_description: "Nothing to export yet: this version writes no state file."
+    options:
+      range_composer_logical_id: *logical_id
+      range_composer_state_dir: *state_dir

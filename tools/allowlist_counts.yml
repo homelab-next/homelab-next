@@ -8,7 +8,7 @@
 # widened, a path swapped) changes this file too; `make allowlist-counts` records it.
 counts:
   product-names-allow: 142
-  no-raw-endpoints-allow: 89
+  no-raw-endpoints-allow: 91
   scripts-allow: 39
   caddy-lint-allow: 4
   credential-headers-allow: 1
@@ -20,12 +20,12 @@ counts:
   tls-verify-allow: 0
   workstation-refs-allow: 2
   yaml-loader-allow: 52
-  scrub-allow-markers: 95
+  scrub-allow-markers: 96
   no-raw-endpoint-markers: 425
   rl009-floating-markers: 7
 digests:
   product-names-allow: sha256:dd5a99f016c9d913aaa3b6ff2947535faf774421806220f020750457b21d10b1
-  no-raw-endpoints-allow: sha256:f2ecffb166f8df4ae48824761a5f7242d38c1039b4d995f97af3e1b748a5e027
+  no-raw-endpoints-allow: sha256:0f32e902a500aef7b37c7e2c48895287722378fa64680300a3d7157607d3c6e2
   scripts-allow: sha256:0824d48a9c174d2002098b981bf389812dd9c1a5fd0b2b1866484fc2fe773953
   caddy-lint-allow: sha256:b14357e3e396abaf43255c870a43e23f4acedbdb85692c67777de507fe0740c8
   credential-headers-allow: sha256:741f0c84795e4d682d16a229a223a75fc3080304ad8d56716be9730c2524c230

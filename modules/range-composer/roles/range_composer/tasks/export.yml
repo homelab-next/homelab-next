@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Nothing to do for export yet (this version writes no state file)
+  ansible.builtin.debug:
+    msg: >-
+      range_composer: this version writes no state file, so there is nothing to export yet; a
+      version that writes range state must handle it here
+  tags: [export]

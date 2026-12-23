@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+schema: hnx-range/v1
+name: linux-emulation
+owner: example-owner
+purpose: three Linux hosts for harmless detection checks
+ttl: 14
+scope_class: target
+teardown_policy: explicit
+members:
+  - role: server-linux
+    template: debian-13-cloudinit
+    count: 3
+    placement: node-a
+    network: {block: low, addresses: [192.0.2.231, 192.0.2.232, 192.0.2.233]}

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+schema: hnx-range/v1
+name: ad-small
+owner: example-owner
+purpose: one domain controller, two workstations, one DMZ host
+ttl: persistent
+scope_class: target
+teardown_policy: explicit
+members:
+  - {role: dc, template: windows-server-golden, count: 1, placement: node-a, network: {block: high, addresses: [192.0.2.241]}}
+  - {role: workstation-win, template: windows11-golden, count: 2, placement: node-a, network: {block: high, addresses: [192.0.2.242, 192.0.2.243]}}
+  - {role: dmz, template: ubuntu-2404-cloudinit, count: 1, placement: node-a, network: {block: high, addresses: [192.0.2.244]}}

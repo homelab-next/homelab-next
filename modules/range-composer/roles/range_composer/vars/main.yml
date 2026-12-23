@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fixed, not settings: role vars outrank inventory, so a deployment cannot loosen them.
+range_composer_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z'
+range_composer_logical_pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z'

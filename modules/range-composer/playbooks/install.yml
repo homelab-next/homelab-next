@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Make the range state directory on the guest the site placed the module's `runner` role on. Starts
+# nothing. The module's own entry point:
+#   ansible-playbook -i <inventory with --selection> modules/range-composer/playbooks/install.yml
+- name: Install the range composer
+  hosts: mod_range_composer_runner
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: range_composer
+        tasks_from: readiness
+      tags: [mod_range_composer]
+  roles:
+    - role: range_composer
+      tags: [mod_range_composer]

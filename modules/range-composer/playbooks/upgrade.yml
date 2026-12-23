@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Upgrade the range composer
+  hosts: mod_range_composer_runner
+  become: true
+  tasks:
+    - name: Validate
+      ansible.builtin.include_role:
+        name: range_composer
+        tasks_from: upgrade
+    - name: Converge
+      ansible.builtin.include_role:
+        name: range_composer

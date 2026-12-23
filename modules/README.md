@@ -72,6 +72,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [prowler](prowler/README.md) | weekly read-only cloud-posture audit |
 | [atomic-red-team](atomic-red-team/README.md) | scheduled self-audit with a reviewed set of scenario tests |
 | [artex-cc](artex-cc/README.md) | assessment-engine MCP surface: scope_show and scope_classify (first ship) |
+| [range-composer](range-composer/README.md) | named emulation ranges from golden templates: dry plans only |
 | [vulnerability-scanner](vulnerability-scanner/README.md) | exposure management (Greenbone) |
 
 ## Models and agents

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Range manifest (hnx-range/v1)",
+  "description": "One named range, in <name>.yml. Addresses are written out, not allocated. A member's VMID is its address's last octet and its hostname <name>-<vmid>.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "name", "owner", "purpose", "ttl", "scope_class", "teardown_policy", "members"],
+  "properties": {
+    "schema": {"const": "hnx-range/v1"},
+    "name": {
+      "type": "string",
+      "maxLength": 20,
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+      "description": "Equals the file name; member hostnames derive from it."
+    },
+    "owner": {"type": "string", "minLength": 1, "maxLength": 80},
+    "purpose": {"type": "string", "minLength": 1, "maxLength": 200},
+    "ttl": {
+      "anyOf": [{"type": "integer", "minimum": 1}, {"const": "persistent"}],
+      "description": "Days, or persistent. A suggestion for review: nothing acts on it."
+    },
+    "scope_class": {"const": "target"},
+    "teardown_policy": {
+      "enum": ["explicit", "auto"],
+      "description": "auto is kept for a later version and refused by plan."
+    },
+    "members": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "template", "count", "placement", "network"],
+        "properties": {
+          "role": {"enum": ["server-linux", "web", "dmz", "workstation-linux", "workstation-win", "dc"]},
+          "template": {"type": "string", "minLength": 1, "maxLength": 64},
+          "count": {"type": "integer", "minimum": 1, "maximum": 8},
+          "placement": {"type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"},
+          "network": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["block", "addresses"],
+            "properties": {
+              "block": {"enum": ["low", "high"], "description": "Required, and NEVER CHECKED: a label of the site's address convention that no address is compared with."},
+              "addresses": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "string"}}
+            }
+          }
+        }
+      }
+    }
+  }
+}
