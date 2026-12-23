@@ -27,6 +27,12 @@ Exit: 0 every criterion passes (a warning included), 1 one failed, 2 usage or se
 100 could not measure (an undelivered page and an unexpected error included: 1 only ever means
 findings, so the daily unit counts it as a successful run).
 
+``hnx lake relay-watch --config FILE [--dry-run] [--now T]``
+
+reports, at most once per source address and day, a device that is not on the site's list and uses
+an overlay network's relays (:mod:`homelabnext.lake.relay_watch`).  Exit 0 measured, 2 bad
+settings, 100 could not measure.
+
 ``hnx lake mcp --config FILE [--check] [--http]``
 
 serves the read-only lake MCP server over stdio (:mod:`homelabnext.lake.mcp_tools`, catalog id
@@ -329,6 +335,10 @@ def _parser() -> argparse.ArgumentParser:
     pl.add_argument(
         "--now", type=iso_when, help="the clock (ISO 8601 with offset); default the real time"
     )
+    rw = sub.add_parser("relay-watch", help="unknown devices that use an overlay network's relays")
+    rw.add_argument("--config", required=True, help="the settings file (YAML or JSON)")
+    rw.add_argument("--dry-run", action="store_true", help="read and judge; write no finding")
+    rw.add_argument("--now", type=datetime.fromisoformat, help="pin the clock (tests)")
     mc = sub.add_parser(
         "mcp", help="the read-only lake MCP server (stdio; --http: streamable HTTP)"
     )
@@ -461,6 +471,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _source_census(ns)
         if ns.cmd == "mcp":
             return _mcp(ns)
+        if ns.cmd == "relay-watch":
+            from .relay_watch import command as relay_watch
+
+            return relay_watch(ns)
         if ns.cmd == "defence-graph":
             from .defence_cli import run as defence_graph
 

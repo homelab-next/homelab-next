@@ -3,7 +3,7 @@
 
 The catalogue (:data:`CHECKS`) is closed: the commands are here, not in a settings file, and each
 one removes what it made.  The site's checks file says only *where* (``targets``, empty by
-default) and *which engine rules* it claims for each check (``expect``; an empty list claims none,
+default; for the listed-name lookup also which name, resolver and sensor) and *which engine rules* it claims for each check (``expect``; an empty list claims none,
 so the check must come out ``missed``: the negative control).
 
 This is not the chain guard of :mod:`.guard`: a chain runs abilities that a file names, so it
@@ -12,7 +12,8 @@ needs an isolated range guest; a check can only be one of the entries below.  It
 address, without a test tag, or with any protected tag.
 
 Every run is marked: the file name or DNS name it uses is ``hnx-validation-<run id>``, so the
-alert shows that it is a test.  Nothing is suppressed; the rules see the same event.  Scoring is
+alert shows that it is a test.  The refused sign-in cannot carry a name, so it is marked by a
+loopback source address made from the run id (:func:`token`).  Nothing is suppressed; the rules see the same event.  Scoring is
 :func:`~.score.score` over the alerts read from the SIEM manager's alert file.
 """
 
@@ -62,6 +63,11 @@ _SSH = re.compile(r"[a-z_][a-z0-9_-]*@[A-Za-z0-9][A-Za-z0-9.-]*\Z")
 _PATH = re.compile(r"/[A-Za-z0-9_./-]+\Z")
 #: a read that never gets past the window's end is given up this long after it
 _GIVE_UP = timedelta(minutes=15)
+#: the account name the refused sign-in asks for: one that attack tooling tries, and that must not exist
+SSH_USER = "claude"
+#: a rule with an hourly alert threshold would read a second run as a miss
+QUIET = {"dns-listed-name": timedelta(hours=1)}
+_DOMAIN = re.compile(r"(?=.{4,190}\Z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
 #: the job's clock against the manager's: the marker is unique, so an earlier start admits nothing else
 _SKEW = timedelta(seconds=60)
 
@@ -75,6 +81,7 @@ class Check:
     technique: str
     tactic: str
     path: str  # the file it creates and removes ("" for none); ``{m}`` is the marker
+    dirs: tuple[str, ...] = ()  # the folders it makes for that file and removes, outermost first
 
 
 CHECKS: dict[str, Check] = {
@@ -82,21 +89,117 @@ CHECKS: dict[str, Check] = {
     "systemd-unit": Check("T1543.002", "persistence", "/etc/systemd/system/{m}.service"),
     "profile-script": Check("T1546.004", "persistence", "/etc/profile.d/{m}.sh"),
     "dns-reserved": Check("T1071.004", "command-and-control", ""),
+    "user-shell-start": Check("T1546.004", "persistence", "/home/{m}/.profile", ("/home/{m}",)),
+    "authorized-key": Check(
+        "T1098.004",
+        "persistence",
+        "/home/{m}/.ssh/authorized_keys",
+        ("/home/{m}", "/home/{m}/.ssh"),
+    ),
+    "service-env-file": Check("T1574.006", "persistence", "/etc/default/{m}"),
+    "ssh-refused": Check("T1110.001", "credential-access", ""),
+    "dns-listed-name": Check("T1071.004", "command-and-control", ""),
 }
 
 
-def script(name: str, marker: str, host: str) -> str:
-    """The shell text run on the target as root.  It first checks that it is on ``host``.  A file
-    it makes holds one comment line, is never enabled or reloaded, and is removed on any exit."""
-    head = f'set -eu\n[ "$(hostname -s)" = {shlex.quote(host)} ] || exit 64\n'
-    path = CHECKS[name].path.format(m=marker)
-    if not path:  # .invalid is reserved (RFC 2606): the lookup can only fail
-        return head + f"getent hosts {marker}.invalid >/dev/null 2>&1 || true\n"
-    q = shlex.quote(path)
-    return head + (
-        f"set -C\nprintf '# hnx detection check {marker}: removes itself\\n' > {q}\n"
-        f"trap 'rm -f -- {q}' EXIT\ntrap 'exit 1' INT TERM HUP\nsleep 5\n"
+@dataclass(frozen=True)
+class ListedDns:
+    name: str  # a name one of the site's DNS rules lists
+    resolver: str  # the site's own resolver, by private IPv4 address
+    sensor: str  # the SIEM agent that sees the question, so whose alerts count
+
+
+def ssh_source(marker: str) -> str:
+    """The loopback address the refused sign-in comes from: it is what tells one run from another."""
+    h = hashlib.sha256(marker.encode()).digest()
+    return f"127.{1 + h[0] % 254}.{h[1]}.{1 + h[2] % 254}"
+
+
+def token(name: str, marker: str) -> str:
+    """The text an alert must hold to be this run's."""
+    return f"from {ssh_source(marker)} port " if name == "ssh-refused" else marker
+
+
+#: one question, flags zero: "recursion desired" is off, so the resolver answers from what it holds
+_LOOKUP = r"""python3 - <<'PY'
+import os, socket, struct
+name, server, port = {name!r}, {server!r}, 53
+labels = b"".join(bytes([len(p)]) + p.encode() for p in name.split("."))
+query = os.urandom(2) + struct.pack(">5H", 0, 1, 0, 0, 0) + labels + b"\0" + struct.pack(">2H", 1, 1)
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+    s.settimeout(5)
+    s.connect((server, port))
+    s.send(query)
+    reply = s.recv(512)
+print(f"rcode={{reply[3] & 15}} answers={{int.from_bytes(reply[6:8], 'big')}}")
+PY
+"""
+
+
+def _ssh_refused(marker: str) -> str:
+    """One sign-in with no key and no password, from the target to itself.  It fails unless sshd
+    said no, so an sshd that was never reached is not read as a miss."""
+    options = (
+        "BatchMode=yes",
+        "PreferredAuthentications=none",
+        "StrictHostKeyChecking=no",
+        "UserKnownHostsFile=/dev/null",
+        "GlobalKnownHostsFile=/dev/null",
+        "ConnectTimeout=10",
     )
+    flags = " ".join(f"-o {o}" for o in options)
+    return (
+        f"! getent passwd {SSH_USER} >/dev/null || exit 65\n"
+        f"out=$(timeout 30 ssh -F /dev/null -b {ssh_source(marker)} {flags} "
+        f"-4 {SSH_USER}@localhost true 2>&1) || true\n"
+        "case $out in *'Permission denied'*) ;; *) exit 66 ;; esac\n"
+    )
+
+
+def _paths(name: str, marker: str) -> tuple[str, list[str]]:
+    """The quoted file and, deepest first, the quoted folders of a check that makes a file."""
+    check = CHECKS[name]
+    dirs = [shlex.quote(d.format(m=marker)) for d in reversed(check.dirs)]
+    return shlex.quote(check.path.format(m=marker)), dirs
+
+
+def script(name: str, marker: str, host: str, dns: ListedDns | None = None) -> str:
+    """The shell text run on the target as root.  It first checks that it is on ``host``.  A file
+    it makes holds one comment line, is never enabled, loaded or run, and is removed on any exit,
+    with the folders made for it."""
+    head = f'set -eu\n[ "$(hostname -s)" = {shlex.quote(host)} ] || exit 64\n'
+    if name == "ssh-refused":
+        return head + _ssh_refused(marker)
+    if name == "dns-listed-name":
+        if dns is None:
+            raise CheckError("the checks file has no listed_dns")
+        return head + _LOOKUP.format(name=f"{marker}.{dns.name}", server=dns.resolver)
+    if not CHECKS[name].path:  # .invalid is reserved (RFC 2606): the lookup can only fail
+        return head + f"getent hosts {marker}.invalid >/dev/null 2>&1 || true\n"
+    q, dirs = _paths(name, marker)
+    undo = f"rm -f -- {q}"
+    make = ""
+    if dirs:
+        undo += f"; rmdir -- {' '.join(dirs)} 2>/dev/null || true"
+        make = f"mkdir -- {' '.join(reversed(dirs))}\n"
+    return head + (
+        f"set -C\ntrap {shlex.quote(undo)} EXIT\ntrap 'exit 1' INT TERM HUP\n{make}"
+        f"printf '# hnx detection check {marker}: removes itself\\n' > {q}\nsleep 5\n"
+    )
+
+
+#: how the runner's own removal is started.  The paths go in on standard input, never on a command
+#: line: ``sudo`` logs its command line, and an alert on that log would hold the marker and be read
+#: as the SIEM having seen the technique
+CLEANUP = "sudo -n sh -eu -s"
+
+
+def cleanup_script(name: str, marker: str) -> str:
+    """The runner's own removal, after the script, and the look that nothing is left."""
+    q, dirs = _paths(name, marker)
+    if not dirs:
+        return f"rm -f -- {q}\ntest ! -e {q}\n"
+    return f"rm -f -- {q}\nrmdir -- {' '.join(dirs)} 2>/dev/null || true\ntest ! -e {dirs[-1]}\n"
 
 
 #: run on the manager: the alerts of one agent appended to the alert file since ``offset``; only
@@ -139,16 +242,25 @@ class ChecksFile:
     expect: dict[str, tuple[str, ...]]  # check -> engine rule ids
     manager: str  # user@host of the SIEM manager
     alerts_file: str
+    listed_dns: ListedDns | None = None
 
 
 def load_checks(path: str | Path) -> ChecksFile:
     try:
         doc = yaml.load(Path(path).read_text(encoding="utf-8"), Loader=UniqueKeyStrDateLoader)
-        if set(doc) != {"schema", "targets", "expect", "manager"} or doc["schema"] != SCHEMA:
-            raise CheckError(f"checks file: keys are schema ({SCHEMA}), targets, expect, manager")
+        required = {"schema", "targets", "expect", "manager"}
+        if set(doc) - {"listed_dns"} != required or doc["schema"] != SCHEMA:
+            raise CheckError(
+                f"checks file: keys are schema ({SCHEMA}), targets, expect, manager "
+                "and optionally listed_dns"
+            )
         targets = {str(t["name"]): str(t["address"]) for t in doc["targets"]}
         expect = {str(k): tuple(str(r) for r in v) for k, v in doc["expect"].items()}
         ssh, alerts = str(doc["manager"]["ssh"]), str(doc["manager"]["alerts_file"])
+        dns = None
+        if "listed_dns" in doc:
+            d = doc["listed_dns"]
+            dns = ListedDns(str(d["name"]), str(d["resolver"]), str(d["sensor"]))
     except (OSError, UnicodeDecodeError, yaml.YAMLError, TypeError, KeyError, AttributeError) as e:
         raise CheckError(f"checks file unreadable: {type(e).__name__}: {e}") from None
     if len(targets) != len(doc["targets"]) or not all(_NAME.match(n) for n in targets):
@@ -158,7 +270,24 @@ def load_checks(path: str | Path) -> ChecksFile:
         raise CheckError(f"checks file: expect maps a known check to rule ids; unknown: {unknown}")
     if not _SSH.match(ssh) or not _PATH.match(alerts):
         raise CheckError("checks file: manager.ssh is user@host and alerts_file an absolute path")
-    return ChecksFile(targets, expect, ssh, alerts)
+    if dns is not None:
+        _assert_dns(dns)
+    return ChecksFile(targets, expect, ssh, alerts, dns)
+
+
+def _assert_dns(dns: ListedDns) -> None:
+    """The question must stay inside: a private resolver, not the guest's own loopback stub (which
+    would ask on with recursion, unseen by the sensor)."""
+    try:
+        a = ipaddress.IPv4Address(dns.resolver)
+    except ValueError:
+        a = None
+    if a is None or not a.is_private or a.is_loopback or a.is_unspecified or a.is_link_local:
+        raise CheckError("checks file: listed_dns.resolver is a private IPv4 address, not loopback")
+    if not _DOMAIN.match(dns.name) or not _NAME.match(dns.sensor):
+        raise CheckError(
+            "checks file: listed_dns.name is a lower-case domain, sensor an agent name"
+        )
 
 
 def assert_listed(name: str, checks: ChecksFile, inventory: guard.Inventory) -> str:
@@ -226,6 +355,16 @@ def run_check(
     if window <= timedelta(0):
         raise CheckError("the window is longer than nothing")
     address = assert_listed(target, checks, inventory)
+    dns = checks.listed_dns if name == "dns-listed-name" else None
+    if name == "dns-listed-name" and dns is None:
+        raise CheckError("the checks file has no listed_dns: nothing to look up")
+    last = Path(state) / f"last-{name}-{target}"
+    quiet = QUIET.get(name)
+    if quiet and last.exists():
+        before = datetime.fromisoformat(last.read_text(encoding="utf-8").strip())
+        if now() - before < quiet:
+            raise CheckError(f"{name} ran on {target} under {quiet} ago: it would read missed")
+    watched = dns.sensor if dns else target  # whose alerts count
     remote = remote or ssh_remote()
     check, expect = CHECKS[name], set(checks.expect[name])
     run_id = f"{now():%Y%m%dt%H%M%S}-{secrets.token_hex(3)}"
@@ -233,7 +372,8 @@ def run_check(
     where = {"inode": 0, "offset": -1}
 
     def read() -> dict[str, Any] | None:
-        args = [checks.alerts_file, str(where["inode"]), str(where["offset"]), target, marker]
+        inode, offset = str(where["inode"]), str(where["offset"])
+        args = [checks.alerts_file, inode, offset, watched, token(name, marker)]
         code, out = remote(
             checks.manager, shlex.join(["sudo", "-n", "python3", "-", *args]), READER
         )
@@ -249,7 +389,7 @@ def run_check(
         raise CheckError("cannot read the manager's alert file: nothing was run")
 
     dest = f"ansible@{address}"
-    text = script(name, marker, target)
+    text = script(name, marker, target, dns)
     path = check.path.format(m=marker)
     runs = Path(state) / "runs"
     runs.mkdir(parents=True, exist_ok=True)
@@ -265,13 +405,14 @@ def run_check(
         return rec
 
     record("stopped", "not_run", started)  # on disk before anything happens on the target
-    code, cleanup = 255, "none"
+    if name in QUIET:
+        atomic_write_text(last, started.isoformat() + "\n")
+    code, out, cleanup = 255, "", "none"
     try:
-        code, _ = remote(dest, "sudo -n sh -s", text)
+        code, out = remote(dest, "sudo -n sh -s", text)
     finally:
         if path:  # again, whatever happened, and then look: the script's own trap is not trusted
-            q = shlex.quote(path)
-            gone, _ = remote(dest, f"sudo -n rm -f -- {q} && sudo -n test ! -e {q}", "")
+            gone, _ = remote(dest, CLEANUP, cleanup_script(name, marker))
             cleanup = "clean" if gone == 0 else "NOT VERIFIED: look for " + path
     finished = now()
     rec = record(*(("finished", "success") if code == 0 else ("failed", "not_run")), finished)
@@ -336,7 +477,10 @@ def run_check(
         "seconds_to_alert": seconds,
         "cleanup": cleanup,
         "marker": marker,
+        "observer": watched,
     }
+    if dns:  # what the resolver said: "refused, no answer" is how it shows it did not ask on
+        result["answer"] = out.strip()[:100]
     atomic_write_text(runs / f"{run_id}.result.json", json.dumps(result, indent=2) + "\n")
     return result
 

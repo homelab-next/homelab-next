@@ -120,5 +120,14 @@
     <level>{{ wazuh_alert_forward_level | int }}</level>
     <alert_format>json</alert_format>
   </integration>
+{% if wazuh_alert_forward_rule_ids | length > 0 %}
+  <!-- Named rules below that level (README, "Recorded without a page") -->
+  <integration>
+    <name>custom-hnx-alert</name>
+    <hook_url>{{ wazuh_alert_forward_url }}</hook_url>
+    <rule_id>{{ wazuh_alert_forward_rule_ids | map('int') | join(',') }}</rule_id>
+    <alert_format>json</alert_format>
+  </integration>
+{% endif %}
 {% endif %}
 </ossec_config>

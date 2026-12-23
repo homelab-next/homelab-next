@@ -161,7 +161,10 @@ def build(alert: dict, cfg: dict) -> dict:
         "id": derive_id(source, alert_id),
         "source": source,
         "type": TYPE,
-        "time": datetime.now(_UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        # the alert's own time, not the send's: an alert that two integration blocks match is sent twice,
+        # and the intake answers a second identical body as a duplicate (a different one is refused).
+        # Only with a usable timestamp in the alert: without one the second is refused (409)
+        "time": data["observed_at"],
         "severity": sev,
         "datacontenttype": "application/json",
         "dataschema": SCHEMA,

@@ -226,6 +226,11 @@ argument_specs:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_rule_ids:
+        type: list
+        elements: str
+        description: Exact rule numbers posted although below the level; recorded, not paged. A rule somebody wants to hear about goes to the level instead.
+        default: []
       wazuh_alert_forward_ca_file:
         type: str
         description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
@@ -490,6 +495,11 @@ argument_specs:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_rule_ids:
+        type: list
+        elements: str
+        description: Exact rule numbers posted although below the level; recorded, not paged. A rule somebody wants to hear about goes to the level instead.
+        default: []
       wazuh_alert_forward_ca_file:
         type: str
         description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
@@ -754,6 +764,11 @@ argument_specs:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_rule_ids:
+        type: list
+        elements: str
+        description: Exact rule numbers posted although below the level; recorded, not paged. A rule somebody wants to hear about goes to the level instead.
+        default: []
       wazuh_alert_forward_ca_file:
         type: str
         description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
@@ -1017,6 +1032,11 @@ argument_specs:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_rule_ids:
+        type: list
+        elements: str
+        description: Exact rule numbers posted although below the level; recorded, not paged. A rule somebody wants to hear about goes to the level instead.
+        default: []
       wazuh_alert_forward_ca_file:
         type: str
         description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
@@ -1280,6 +1300,11 @@ argument_specs:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_rule_ids:
+        type: list
+        elements: str
+        description: Exact rule numbers posted although below the level; recorded, not paged. A rule somebody wants to hear about goes to the level instead.
+        default: []
       wazuh_alert_forward_ca_file:
         type: str
         description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
@@ -1543,6 +1568,11 @@ argument_specs:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_rule_ids:
+        type: list
+        elements: str
+        description: Exact rule numbers posted although below the level; recorded, not paged. A rule somebody wants to hear about goes to the level instead.
+        default: []
       wazuh_alert_forward_ca_file:
         type: str
         description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
@@ -1810,6 +1840,11 @@ argument_specs:
         type: int
         description: The lowest rule level the integration posts (1 to 15).
         default: 12
+      wazuh_alert_forward_rule_ids:
+        type: list
+        elements: str
+        description: Exact rule numbers posted although below the level; recorded, not paged. A rule somebody wants to hear about goes to the level instead.
+        default: []
       wazuh_alert_forward_ca_file:
         type: str
         description: 'CA bundle (a path inside the manager container) the integration verifies the intake against;
