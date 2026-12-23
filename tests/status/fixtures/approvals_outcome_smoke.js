@@ -2,11 +2,15 @@
 // Drives the Approvals page's one script in jsdom against a live hub, losing or replacing the answers
 // to its decisions (argv: base URL, JSON headers, scenario, JSON argument).  The background poll's
 // 30 s is 100 ms here.  Prints one JSON object; the pytest wrapper asserts it.
-const { JSDOM } = require("jsdom");
-const base = process.argv[2];
-const headers = JSON.parse(process.argv[3]);
-const scenario = process.argv[4];
-const arg = JSON.parse(process.argv[5] || "null");
+// With --serve (tests/status/app_driver.py) every line of stdin is one scenario, {base, headers,
+// scenario, arg}, and every line of stdout its answer, {out, stdout, stderr}: what run() makes has
+// its window, timers, storage, fetch and console inside it, so no scenario sees another's.  One that
+// cannot be run answers {broke} and ends the process.  A scenario that waits for a line of its test
+// in the middle needs a process of its own.
+"use strict";
+const { Console } = require("console");
+const { Writable } = require("stream");
+const { JSDOM, VirtualConsole } = require("jsdom");
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // resolves when the page first shows what is asked for; fails loudly if it never does
 function shows(window, what, name) {
@@ -20,11 +24,11 @@ function shows(window, what, name) {
   });
 }
 
-const post = (url, o) =>
-  fetch(url, { ...o, headers: { ...headers, ...(o.headers || {}), Origin: base } });
-
-async function main() {
-  const res = await fetch(base + "/approvals?refresh=30", { headers });
+// io: the scenario's fetch and console, and pause(word), which says a word and waits for a line
+async function run({ base, headers, scenario, arg }, io) {
+  const post = (url, o) =>
+    io.fetch(url, { ...o, headers: { ...headers, ...(o.headers || {}), Origin: base } });
+  const res = await io.fetch(base + "/approvals?refresh=30", { headers });
   // what the next decision meets; and a gate that holds back the next poll's answer
   const net = { post: (url, o) => post(url, o), gate: null };
   // polls(): a board asked for from now on has been merged (the next one is only asked for after)
@@ -47,6 +51,7 @@ async function main() {
     url: base + "/approvals?refresh=30",
     runScripts: "dangerously",
     pretendToBeVisual: true,
+    virtualConsole: new VirtualConsole().sendTo(io.console),
     beforeParse(window) {
       const st = window.setTimeout.bind(window);
       window.setTimeout = (f, ms, ...a) => st(f, Math.min(ms || 0, 100), ...a);
@@ -176,8 +181,7 @@ async function main() {
     await lose("approve", lostAfter);
     await says("This request no longer");
     out.dead = { said: look().said, buttons: look().buttons };
-    console.log("DEAD");
-    await new Promise((r) => process.stdin.once("data", r));
+    await io.pause("DEAD");
     const live = "form.act button:not([disabled])";
     await shows(dom.window, () => card().querySelector(live), "the live card");
     out.back = {
@@ -221,8 +225,7 @@ async function main() {
     net.gate = null;
     open();
     const step = async (word) => {
-      console.log(word);
-      await new Promise((r) => process.stdin.once("data", r));
+      await io.pause(word);
       await polls();
     };
     await step("REFUSED");
@@ -257,6 +260,21 @@ async function main() {
     first.querySelector("form.act input[name=note]").value = "half a thought";
     await polls();
     out.after = look();
+  } else if (scenario === "fault") {  // for the driver's own tests; arg: what goes wrong
+    const w = dom.window;
+    if (arg === "throws") { throw new Error("a fault that throws"); }
+    if (arg === "hangs") { await new Promise(() => {}); }
+    if (arg === "lingers") { setTimeout(() => {}, 30000); }  // a timer of node
+    if (arg === "rejects") { w.eval("Promise.reject(new Error('a fault nobody catches'))"); await wait(10); }
+    if (arg === "leaves") {  // says what it found, then leaves something of every kind
+      out.found = w.localStorage.length + w.sessionStorage.length;
+      w.localStorage.setItem("left", "1");
+      w.sessionStorage.setItem("left", "1");
+      headers["X-Auth-Request-Groups"] = "nobody";
+      w.eval("console.error('left by ' + 'the page'); setTimeout(() => { throw new Error('uncaught in a timer'); }, 1)");
+      await wait(300);
+      w.eval("setTimeout(() => console.error('a timer of the page ran on'), 100)");
+    }
   } else if (scenario === "on-file") {
     let open;
     net.gate = new Promise((r) => { open = r; });  // no poll is merged until the answer is here
@@ -275,8 +293,75 @@ async function main() {
       deny: !first.querySelector("button.deny").disabled,
     };
   }
+  return { out, window: dom.window };
+}
+
+async function once() {
+  const [base, headers, scenario, arg] = process.argv.slice(2);
+  const pause = async (word) => {
+    console.log(word);
+    await new Promise((r) => process.stdin.once("data", r));
+  };
+  const given = { base, headers: JSON.parse(headers), scenario, arg: JSON.parse(arg || "null") };
+  const { out, window } = await run(given, { fetch, console, pause });
   console.log(JSON.stringify(out));
-  dom.window.close();
+  window.close();
   process.exit(0);
 }
-main().catch((e) => { console.error(e); process.exit(1); });
+
+// A scenario's own fetch.  Once it is over, no answer reaches its page and nothing more is sent, as
+// when a process of its own had exited; rest() waits for the requests that are still under way.
+function ownFetch() {
+  const never = new Promise(() => {});
+  const underWay = [];
+  let over = false;
+  return {
+    fetch: (url, o) => {
+      if (over) return never;
+      // with its body already here, so that reading it needs nothing from the hub later (a new
+      // Response rather than a clone: node 20 can cancel the body of a clone's source)
+      const got = fetch(url, o).then(async (r) => new Response(r.body && await r.arrayBuffer(), r));
+      underWay.push(got);
+      return got.then((r) => (over ? never : r), (e) => (over ? never : Promise.reject(e)));
+    },
+    rest: async () => { over = true; await Promise.allSettled(underWay); },
+  };
+}
+
+function ownConsole() {
+  const said = { stdout: "", stderr: "" };
+  const into = (name) => new Writable({ write(part, _, done) { said[name] += part; done(); } });
+  return { said, console: new Console({ stdout: into("stdout"), stderr: into("stderr") }) };
+}
+
+const settle = async () => { for (let n = 0; n < 40; n += 1) await new Promise((done) => setImmediate(done)); };
+
+async function serve() {
+  let own = ownConsole();
+  const die = (err) => {
+    const why = String((err && err.stack) || err) + "\n" + own.said.stderr.slice(-4000);
+    process.stdout.write(JSON.stringify({ broke: why }) + "\n", () => process.exit(1));
+  };
+  process.on("uncaughtException", die);
+  process.on("unhandledRejection", die);
+  const pause = async (word) => { throw new Error("needs a process of its own, to say " + word); };
+  const timersOfNode = () => process.getActiveResourcesInfo().filter((kind) => kind === "Timeout").length;
+  for await (const line of require("readline").createInterface({ input: process.stdin, crlfDelay: Infinity })) {
+    try {
+      own = ownConsole();
+      const net = ownFetch();
+      const { out, window } = await run(JSON.parse(line), { fetch: net.fetch, console: own.console, pause });
+      await net.rest();
+      window.close();
+      await settle(); // what comes late comes now, and is this scenario's
+      if (timersOfNode()) throw new Error("the scenario left a timer of node running");
+      process.stdout.write(JSON.stringify({ out, ...own.said }) + "\n");
+    } catch (err) {
+      die(err);
+      return;
+    }
+  }
+}
+
+if (process.argv[2] === "--serve") serve();
+else once().catch((e) => { console.error(e); process.exit(1); });

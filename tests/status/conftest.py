@@ -42,6 +42,8 @@ def make_hub(tmp_path, clock):
 
 @pytest.fixture(scope="session", autouse=True)
 def _the_app_driver_ends_with_the_session():
-    """The phone app's tests share one node process per worker (app_driver.py)."""
+    """The phone app's tests share one node process per worker, and so do those of the Approvals
+    page's script (app_driver.py)."""
     yield
     app_driver.SHARED.close()
+    app_driver.OUTCOME.close()

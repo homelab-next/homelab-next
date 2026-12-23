@@ -2,7 +2,9 @@
 """Runs the scenarios of the phone app's tests in ``fixtures/app_drive.js``.  One node process per
 pytest worker loads jsdom once and takes one scenario per line; every scenario has its own window
 and state there.  A scenario that breaks, hangs or leaves a timer fails alone: its process is ended
-and the next one starts a new one.  :func:`alone` is the same driver in a process of its own."""
+and the next one starts a new one.  :func:`alone` is the same driver in a process of its own.
+The Approvals page's script has a driver of the same kind (``fixtures/approvals_outcome_smoke.js``),
+whose scenarios talk to a live hub: :data:`OUTCOME`."""
 
 from __future__ import annotations
 
@@ -18,6 +20,7 @@ from pathlib import Path
 from test_approvals_inplace import _jsdom_dir
 
 DRIVER = Path(__file__).with_name("fixtures") / "app_drive.js"
+OUTCOME_DRIVER = DRIVER.with_name("approvals_outcome_smoke.js")
 LIMIT_S = 60.0  # for one scenario, the start of node and jsdom included
 
 
@@ -33,13 +36,14 @@ def alone(given: dict) -> str:
 
 
 class Driver:
-    def __init__(self) -> None:
+    def __init__(self, script: Path = DRIVER) -> None:
+        self.script = script
         self.proc: subprocess.Popen[bytes] | None = None
         self.said = None  # what node wrote to stderr
 
     def _start(self) -> subprocess.Popen[bytes]:
         self.said = tempfile.TemporaryFile()  # noqa: SIM115 - closed with the process
-        self.proc = subprocess.Popen(["node", str(DRIVER), "--serve"], env=_env(),
+        self.proc = subprocess.Popen(["node", str(self.script), "--serve"], env=_env(),
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=self.said)  # fmt: skip
         return self.proc
@@ -99,7 +103,8 @@ class Driver:
             code = proc.wait(timeout=10)
         finally:
             self._end()
-        assert code == 0, f"the app driver ended with {code}"
+        assert code == 0, f"{self.script.name} ended with {code}"
 
 
 SHARED = Driver()
+OUTCOME = Driver(OUTCOME_DRIVER)

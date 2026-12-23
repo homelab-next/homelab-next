@@ -20,6 +20,7 @@ import time
 import types
 import urllib.parse
 
+import app_driver
 import pytest
 import yaml
 from agent_helpers import AUTHORIZED, front_door, request
@@ -436,15 +437,14 @@ needs_jsdom = pytest.mark.skipif(
 
 
 def _drive(base, scenario, arg=None, errors=False):
-    run = subprocess.run(
-        ["node", str(ROOT / "tests/status/fixtures/approvals_outcome_smoke.js"), base,
-         json.dumps(APPROVER), scenario, json.dumps(arg)],
-        env={**os.environ, "NODE_PATH": _jsdom_dir()}, capture_output=True, text=True, timeout=60,
-    )  # fmt: skip
-    assert run.returncode == 0, run.stderr
-    out = json.loads(run.stdout)
+    """One scenario in a window of its own, in the node process this worker's tests share."""
+    given = {"base": base, "headers": APPROVER, "scenario": scenario, "arg": arg}
+    said = json.loads(app_driver.OUTCOME.ask(given))
+    sys.stderr.write(said["stderr"])  # for the report of the test whose scenario said it
+    assert not said["stdout"], said["stdout"]  # the page prints nothing
+    out = said["out"]
     if errors:
-        out["stderr"] = run.stderr
+        out["stderr"] = said["stderr"]
     return out
 
 
