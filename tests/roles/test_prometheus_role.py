@@ -2376,11 +2376,40 @@ def test_the_network_sensor_rules_alert_on_drop_ratio_reassembly_failures_and_a_
     ]
     drops = by["NetworkSensorKernelDropsHigh"]["expr"]
     assert "increase(hnx_network_sensor_capture_kernel_drops[15m])" in drops and "0.05 *" in drops
-    assert (
-        "hnx_network_sensor_tcp_insert_data_normal_fail"
-        in by["NetworkSensorStreamInsertFailures"]["expr"]
-    )
     assert "hnx_network_sensor_up == 0" in by["NetworkSensorMetricsBlind"]["expr"]
+
+
+SENSOR_INSERT_TESTS = """\
+rule_files: [/etc/prometheus/rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: a storm of failed inserts fires after 30 minutes; a few a day, an idle or a restarted sensor never do
+    interval: 5m
+    input_series:
+      - {series: 'hnx_network_sensor_capture_kernel_packets{instance="storm"}', values: '0+100000x30'}
+      - {series: 'hnx_network_sensor_tcp_insert_data_normal_fail{instance="storm"}', values: '0+2000x30'}
+      - {series: 'hnx_network_sensor_capture_kernel_packets{instance="few"}', values: '0+100000x30'}
+      - {series: 'hnx_network_sensor_tcp_insert_data_normal_fail{instance="few"}', values: '0+500x30'}
+      - {series: 'hnx_network_sensor_capture_kernel_packets{instance="idle"}', values: '0+100x30'}
+      - {series: 'hnx_network_sensor_tcp_insert_data_normal_fail{instance="idle"}', values: '0+90x30'}
+      - {series: 'hnx_network_sensor_capture_kernel_packets{instance="burst"}', values: '0+100000x30'}
+      - {series: 'hnx_network_sensor_tcp_insert_data_normal_fail{instance="burst"}', values: '0x8 20000x22'}
+    alert_rule_test:
+      - {eval_time: 30m, alertname: NetworkSensorStreamInsertFailures, exp_alerts: []}
+      - eval_time: 60m
+        alertname: NetworkSensorStreamInsertFailures
+        exp_alerts: &storm
+          - exp_labels: {severity: warning, instance: storm}
+            exp_annotations: {summary: "storm the sensor's stream reassembler could not insert TCP segments for 30 minutes, more than 1% of the captured packets (tcp.insert_data_normal_fail): the reassembly memcap is hit or a flow's sequence state was lost, so stream rules fire on every packet"}
+      - {eval_time: 120m, alertname: NetworkSensorStreamInsertFailures, exp_alerts: *storm}
+"""
+
+
+def test_failed_inserts_of_the_network_sensor_alert_as_a_share_of_its_packets(tmp_path):
+    require_tool("docker")
+    assert render(tmp_path).returncode == 0
+    r = _rules_test(tmp_path, SENSOR_INSERT_TESTS)
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_the_lake_writer_rules_alert_on_a_stalled_backlog_a_broken_pointer_and_a_blind_check(
