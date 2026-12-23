@@ -55,6 +55,7 @@ What a clean negative still cannot tell, so do not read it as more:
 - Behaviour told in plain words ("adds a scheduled task", a tool named without a dot or digit) is
   searched only through the technique tags.
 - A domain is looked for in DNS queries and HTTP destinations, not in DNS answers or command lines.
+- An address stored in the IPv4-mapped form (`::ffff:` and the address) is not matched.
 - A row stamped ahead of the clock hides that its source stopped.
 - `exposure_fix` is advice and is not read for things to search.
 
