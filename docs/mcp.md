@@ -282,7 +282,10 @@ agents from each other, not an account from itself.
   is a one-line string of at most 240 characters, a number, a boolean or null; `measured_at` and
   `last_ok` are ISO-8601 UTC (`...Z`) or null; `verdict` is a lowercase slug. Any other key, a nested
   value, a control character or more than 64000 rendered bytes is refused; strings are written
-  double-quoted, so a row cannot add a field.
+  double-quoted, so a row cannot add a field. A row that leaves out `measured_at`, `last_ok`, `age_h`
+  or `not_measured_reason` gets null there (not counted in the 64000), and the answer's `note` says
+  which keys and in how many rows; `name`, `state` and `verdict` are never filled in. An acceptance
+  contract reads such a null as "no value", so a rule that asks for one still rejects the row.
 * `write_verdict(proposal, verdict, body, severity?, duplicate_of?, superseded_by?, new_items?)`: only for a lane with `verdicts: true` (which
   then has no `write_finding`); files `<findings_prefix><proposal>` with a `verdict:` line, and
   replaces the lane's own earlier verdict on that proposal, stamps `proposal_sha256` and `written_at`, refuses a DUPLICATE without an existing `duplicate_of`, and is bound to the text that was read (the whole proposal is read with `read_vault_file` first); see [mcp-vault](mcp-vault.md).
