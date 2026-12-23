@@ -1,0 +1,883 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# hnx-script:
+#   id: prometheus-incident-notify
+#   kind: job
+#   purpose: Tell a machine's failure as one changing notification (dropped out, still down, back) however many alert rules it fires, and keep a log of every such incident.
+#   owner: platform
+#   trigger: [timer:prometheus/incidents, role:prometheus]
+#   inputs: the metrics service's /api/v1/alerts and, for a host with an incident, its recovered_when expressions; its own state file and incident log; the mute file (read only); the publish token file; --test (one channel-test message to each route's topic); --check (evaluate every recovered_when expression, post nothing)
+#   outputs: at most three messages of one incident to its route's topic, with one sequence id; the state file, which the alert forwarder reads to leave these alerts to this sender; one line per ended incident in incidents.jsonl
+#   installs_to: /usr/local/libexec/homelabnext/prometheus-incident-notify
+#   exit:
+#     "0": checked, and everything due was sent
+#     "1": the metrics service could not be asked, so nothing was decided (a message already due was still sent) (or, with --test or --check, a topic did not deliver or an expression proves nothing)
+#     "2": a message, the state or the log could not be written and stays owed; or the mute file, a route's pattern or an expression is broken
+"""Managed by homelabnext (role prometheus); local changes are overwritten.  README "Incident routes".
+
+One machine that loses a part fires several alert rules, some for minutes, some for half an hour, and
+restarting it stops its measurements.  This sender folds the alerts a route matches into ONE incident
+per host and posts it as one notification that changes (all its messages carry one sequence id):
+
+  dropped   silent, at the first sight of an alert; it rings at once for a host that nothing restarts
+  still     rings once, when the host is not back `ring_after` seconds after the first sight
+  back      once, when it is PROVEN back
+
+"Back" is never "the alert stopped": every `recovered_when` expression of the host must give a fresh
+sample and only samples above 0, in two runs in a row, and no alert of the incident may still fire
+(but for the `lingers` ones, whose rule outlives the repair).  A host that says nothing is down.
+
+Every doubt rings: a state that cannot be read, a clock that stepped back, a host no entry knows.  When
+the metrics service does not answer nothing is decided, but a message that is due still goes out: the
+clock is the state file.  The alert forwarder (prometheus-alert-notify) keeps the alerts named in this
+state's `taken` off the alert topic, only while `ok_at` is recent; so a run that could not send, or
+could not write its state, must not renew `ok_at`, and an incident whose last due message was not delivered
+takes nothing.  An alert that is new, or fires again, long after its incident began is a new failure: it
+starts a new incident, whether or not the host was ever proven back.
+
+The functions from `describe` to `route_matcher` are the forwarder's own (a test holds them equal); two
+copies, so that a fault in one sender cannot stop the other."""
+
+import calendar
+import fcntl
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+STATE_DIR = {{ prometheus_state_dir | to_json }}
+API = {{ ('http://' ~ prometheus_bind ~ ':' ~ (prometheus_port | int | string)) | to_json }}
+NOTIFY_URL = {{ prometheus_notify_url | to_json }}
+TOKEN_FILE = {{ prometheus_notify_auth_file | to_json }}
+LAB = {{ prometheus_logical_id | to_json }}
+TIMEZONE = {{ prometheus_incident_timezone | to_json }}
+# incidents from before the log: (host, start)
+HISTORY = [
+{% for h in prometheus_incident_history %}
+    ({{ h.host | to_json }}, {{ h.start | to_json }}),
+{% endfor %}
+]
+ROUTES = [
+{% for r in prometheus_incident_routes %}
+    {
+        "name": {{ r.name | to_json }},
+        "alertname_in": {{ (r.match.alertname_in | default([])) | to_json }},
+        "label_regex": {{ (r.match.label_regex | default({})) | to_json }},
+        "topic": {{ r.topic | to_json }},
+        "mode": {{ ('off' if r.mode | default('quiet_then_ring') in ['off', false] else r.mode | default('quiet_then_ring')) | to_json }},
+        "ring_after": {{ r.ring_after_seconds | default(900) | int }},
+        "lingers": {{ (r.lingers | default([])) | to_json }},
+        # what the title calls it: the first subject one of whose alerts is in the incident (no list: always)
+        "subjects": [
+{% for s in r.subjects | default([{'name': 'Graphics card'}]) %}
+            ({{ s.name | to_json }}, {{ (s.alertname_in | default([])) | to_json }}),
+{% endfor %}
+        ],
+        "hosts": [
+{% for h in r.hosts %}
+            {
+                "name": {{ h.name | to_json }},
+                "instance_regex": {{ (h.instance_regex | default('')) | to_json }},
+                "service_regex": {{ (h.service_regex | default('')) | to_json }},
+                "label_regex": {{ (h.label_regex | default({})) | to_json }},
+                "self_repair": {{ 'True' if h.self_repair else 'False' }},
+                "note": {{ (h.note | default('')) | to_json }},
+                "recovered_when": {{ h.recovered_when | to_json }},
+            },
+{% endfor %}
+        ],
+    },
+{% endfor %}
+]
+STATE = os.path.join(STATE_DIR, "incident-state.json")
+LOG = os.path.join(STATE_DIR, "incidents.jsonl")
+MUTES = os.path.join(STATE_DIR, "mutes.json")  # the forwarder's mute file: read here, never written
+RING, NORMAL, SILENT = 5, 3, 2  # the notify service's priorities; 2 is shown without a sound
+PROOFS = 2  # runs in a row that must prove a host back
+SETTLE = 300  # seconds after the first sight before a proof counts: the samples from before the failure must be gone
+FRESH = 180  # seconds: the oldest sample a proof may rest on (the query's lookback)
+JOIN = 1800  # seconds after the first sight in which a further alert of the host is part of the same failure
+AGAIN = 1800  # seconds an alert was gone after which its return is news
+LINGER = 3600  # seconds an alert of `lingers` may outlive its incident before it counts as a new one
+COUNT_DAYS = 7
+KEEP_DAYS = 400  # of the log
+EARLY = 10  # seconds a run may come before its minute is full
+CLOCK_SLACK = 120  # seconds a time may lie ahead of now before the clock is taken to have stepped
+MUTE_MAX = 3600  # seconds
+MUTE_SLACK = 5
+MUTE_KEYS = {"target", "reason", "who", "since", "until"}
+MUTE_FILE_MAX = 65536  # bytes
+MUTE_TARGET = re.compile(r"(?=.*[A-Za-z0-9])[A-Za-z0-9\[][A-Za-z0-9_.:/\[\]-]{0,199}")
+SERVICE_PREFIX = "service:"
+MUTE_SERVICE = re.compile(r"(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
+WATCHDOG = "Watchdog"  # the always-firing rule: its presence proves the rules are loaded and evaluated
+SAFE = re.compile(r"[^A-Za-z0-9.+_:/ %~=,()-]")
+EVENT_NAME = re.compile(r"[A-Za-z_:][A-Za-z0-9_:]{0,99}")  # the only alert names a message shows
+EVENT_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})")
+HOST_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,62}")
+NAMES_MAX = 20  # alert names in one message
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow no redirect: the 3xx is the HTTPError.  urllib's stock handler resends a POST
+    answered 301/302/303 as a GET with no body, to any origin, and copies the Authorization
+    header along with it."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+OPENER = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
+_SECRETS = []  # the token, once read: scrubbed from any error text that is printed
+
+
+class Unreachable(Exception):
+    """The metrics service gave no answer: nothing is known, so nothing is decided."""
+
+
+def describe(exc, where="the notify endpoint"):
+    """The failure in one line and never the token: an HTTP status is named, anything else is its
+    class and message, bounded and scrubbed."""
+    if isinstance(exc, urllib.error.HTTPError):
+        text = f"HTTP {exc.code} from {where}"
+    else:
+        text = f"{type(exc).__name__}: {exc}"
+    for secret in _SECRETS:
+        text = text.replace(secret, "[token]")
+    return " ".join(text.split())[:200]
+
+
+def clean(text, limit=160):
+    """Printable text only, bounded: a label read off a scrape goes into a header."""
+    return SAFE.sub("", str(text))[:limit]
+
+
+def write_private(path, doc):
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=2, sort_keys=True)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def read_token(path):
+    """The bearer token in `path`, checked and remembered for scrubbing; never quoted in an error."""
+    with open(path, encoding="utf-8") as fh:
+        token = fh.read().strip()
+    if not token:
+        raise ValueError(f"the token file {path} is empty")
+    if not (token.isascii() and token.isprintable()):
+        # never quoted: http.client's own refusal would print the whole header value
+        raise ValueError(f"the token in {path} is not printable ASCII")
+    _SECRETS.append(token)
+    return token
+
+
+def start_of(active_at):
+    """activeAt as seconds since the epoch, or None when it is not a timestamp."""
+    if not EVENT_TIME.fullmatch(active_at):
+        return None
+    zone = re.search(r"(Z|[+-]\d{2}:\d{2})$", active_at).group(1)
+    try:
+        local = calendar.timegm(time.strptime(active_at[:19], "%Y-%m-%dT%H:%M:%S"))
+    except ValueError:
+        return None
+    if zone != "Z":
+        local -= (1 if zone[0] == "+" else -1) * (int(zone[1:3]) * 3600 + int(zone[4:]) * 60)
+    return local if local >= 0 else None
+
+
+def mute_time(text):
+    if not isinstance(text, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", text):
+        raise ValueError("a time is not YYYY-MM-DDTHH:MM:SSZ")
+    return calendar.timegm(time.strptime(text, "%Y-%m-%dT%H:%M:%SZ"))
+
+
+def mute_target(target):
+    if not isinstance(target, str) or not MUTE_TARGET.fullmatch(target):
+        return False
+    return not target.startswith(SERVICE_PREFIX) or bool(MUTE_SERVICE.fullmatch(target[len(SERVICE_PREFIX):]))
+
+
+def mute_line(text, limit):
+    if not isinstance(text, str) or not text.strip() or len(text) > limit or not text.isprintable():
+        raise ValueError(f"a reason or a name is empty, over {limit} characters or not printable")
+    return text
+
+
+def check_mute(entry, now):
+    """The entry's end as epoch seconds; ValueError on anything that is not a valid mute."""
+    if not isinstance(entry, dict) or set(entry) != MUTE_KEYS:
+        raise ValueError(f"an entry does not have exactly the keys {', '.join(sorted(MUTE_KEYS))}")
+    if not mute_target(entry["target"]):
+        raise ValueError("a target is not one host, instance or service:<name> (empty, \"*\" and patterns are refused)")
+    mute_line(entry["reason"], 200)
+    mute_line(entry["who"], 64)
+    since, until = mute_time(entry["since"]), mute_time(entry["until"])
+    if since > now + MUTE_SLACK:
+        raise ValueError("an entry starts in the future")
+    if not 0 < until - since <= MUTE_MAX:
+        raise ValueError(f"an entry ends over {MUTE_MAX // 60} minutes after it starts, or not after it")
+    return until
+
+
+def read_mutes(now):
+    """The entries still running.  No file is no mute; a file that is not wholly valid raises, so one
+    bad entry never leaves the others in force unseen."""
+    try:
+        if not os.path.isfile(MUTES):
+            os.lstat(MUTES)  # absent: FileNotFoundError
+            raise ValueError("it is not a regular file")
+        with open(MUTES, "rb") as fh:
+            raw = fh.read(MUTE_FILE_MAX + 1)
+    except FileNotFoundError:
+        return []
+    if len(raw) > MUTE_FILE_MAX:
+        raise ValueError("it is too large")
+    doc = json.loads(raw.decode("utf-8"))
+    if not isinstance(doc, dict) or set(doc) != {"mutes"} or not isinstance(doc["mutes"], list):
+        raise ValueError('it is not {"mutes": [...]}')
+    return [entry for entry in doc["mutes"] if check_mute(entry, now) > now]
+
+
+def mute_names(labels):
+    """What a mute's target may name: the host label, the instance, the instance without its port, and
+    service:<the service label>."""
+    instance = labels.get("instance", "")
+    names = {labels.get("host", ""), instance, re.sub(r":[0-9]{1,5}\Z", "", instance)}
+    names = {name for name in names if name and not name.startswith(SERVICE_PREFIX)}
+    service = labels.get("service", "")
+    return names | ({SERVICE_PREFIX + service} if service else set())
+
+
+def route_matcher(route):
+    """A predicate over an alert's labels: its alertname is in `alertname_in`, OR every
+    `label_regex` matches its label from the start (a label the alert lacks is the empty string).
+    `label_regex` alone therefore matches any alertname.  Raises re.error on a bad pattern."""
+    names = set(route["alertname_in"])
+    patterns = [(label, re.compile(rx)) for label, rx in sorted(route["label_regex"].items())]
+
+    def matches(labels):
+        if labels.get("alertname", "") in names:
+            return True
+        return bool(patterns) and all(rx.match(labels.get(label, "")) for label, rx in patterns)
+
+    return matches
+
+
+def ask(path, **params):
+    """The `data` of one answer of the metrics service.  ValueError when it refused the question (a bad
+    expression), Unreachable when it did not answer."""
+    url = API + path + ("?" + urllib.parse.urlencode(params) if params else "")
+    try:
+        with OPENER.open(urllib.request.Request(url, headers={"Accept": "application/json"}), timeout=10) as resp:
+            doc = json.load(resp)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (400, 422):
+            raise ValueError(f"HTTP {exc.code}: the expression is refused") from None
+        raise Unreachable(describe(exc, "the metrics service")) from None
+    except Exception as exc:
+        raise Unreachable(describe(exc, "the metrics service")) from None
+    if not isinstance(doc, dict) or doc.get("status") != "success" or not isinstance(doc.get("data"), dict):
+        raise Unreachable("it answered something other than success")
+    return doc["data"]
+
+
+def firing_alerts():
+    """({key: labels}, {key: start}, watchdog firing).  The key is the forwarder's, letter for letter:
+    it is how `taken` names an alert to it."""
+    found, starts, watchdog = {}, {}, False
+    try:
+        for alert in ask("/api/v1/alerts")["alerts"]:
+            if alert.get("state") != "firing":
+                continue
+            labels = {str(k): str(v) for k, v in alert.get("labels", {}).items()}
+            if labels.get("alertname") == WATCHDOG:
+                watchdog = True
+                continue
+            key = "|".join([clean(labels.get("alertname", "?"), 64)] + [f"{k}={clean(v, 64)}" for k, v in sorted(labels.items()) if k not in ("alertname", "severity")])
+            found[key], starts[key] = labels, start_of(str(alert.get("activeAt", "")))
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise Unreachable(describe(exc, "the metrics service")) from None
+    return found, starts, watchdog
+
+
+def samples(expression):
+    """The values one expression gives now, from samples of the last FRESH seconds only: a restarted
+    metrics service would otherwise answer with what it stored before the failure."""
+    data = ask("/api/v1/query", query=expression, lookback_delta=f"{FRESH}s", timeout="8s")
+    try:
+        if data["resultType"] == "scalar":
+            return [float(data["result"][1])]
+        if data["resultType"] != "vector":
+            raise ValueError(f"a {clean(data['resultType'], 20)} is no proof (an instant vector is)")
+        return [float(series["value"][1]) for series in data["result"]]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise Unreachable(describe(exc, "the metrics service")) from None
+
+
+def proven(host, problems):
+    """True when every expression gives at least one sample and only finite samples above 0."""
+    for expression in host["recovered_when"]:
+        try:
+            values = samples(expression)
+        except ValueError as exc:
+            problems.append(f"{host['name']}: recovered_when {clean(expression, 100)}: {exc}")
+            return False
+        if not shows(values):
+            return False
+    return True
+
+
+def shows(values):
+    return bool(values) and all(0 < value < float("inf") for value in values)
+
+
+def host_matcher(host):
+    """A predicate over an alert's labels: the whole instance, the whole service, or every label of
+    `label_regex` (each regex over the whole value) is this host's.  Raises re.error."""
+    one = [(label, re.compile(host[f"{label}_regex"])) for label in ("instance", "service") if host[f"{label}_regex"]]
+    every = [(label, re.compile(rx)) for label, rx in sorted(host["label_regex"].items())]
+
+    def matches(labels):
+        if any(rx.fullmatch(labels.get(label, "")) for label, rx in one):
+            return True
+        return bool(every) and all(rx.fullmatch(labels.get(label, "")) for label, rx in every)
+
+    return matches
+
+
+def place(route, matchers, labels):
+    """(incident key, the name to show) of the host an alert belongs to.  An alert that fits no entry
+    gets an incident of its own origin, so that two unknown machines never share one."""
+    for host, matches in zip(route["hosts"], matchers, strict=True):
+        if matches(labels):
+            return f"{route['name']}|{host['name']}", host["name"]
+    named = labels.get("host", "")
+    origin = named or labels.get("instance", "") or labels.get("service", "")
+    shown = f"unknown host {named}" if HOST_NAME.fullmatch(named) else "unknown host"
+    return f"{route['name']}|?{clean(origin, 100)}", shown
+
+
+# ── the state ──
+
+
+def empty_state(lost=False):
+    """`open`: the incidents by route and host; `owed`: ended ones with a message or a log line to go;
+    `settled`: alerts that outlive their incident; `taken` and `ok_at`: for the forwarder; `judged`: when
+    the metrics service last answered; `lost`: a record was there and could not be read, and the hosts are
+    not judged yet."""
+    return {"open": {}, "owed": [], "settled": {}, "taken": [], "ok_at": 0, "judged": 0, "lost": lost}
+
+
+def checked(doc):
+    """The state, or an exception when anything in it is not what this script writes."""
+
+    def need(value, *kinds):
+        if not isinstance(value, kinds) or (isinstance(value, bool) and bool not in kinds):
+            raise ValueError("a value has the wrong type")
+        if isinstance(value, (int, float)) and not 0 <= value < 1e11:
+            raise ValueError("a number is out of range")
+        return value
+
+    for incident in [*need(doc["open"], dict).values(), *(o["incident"] for o in need(doc["owed"], list))]:
+        for field in ("route", "host", "sequence"):
+            need(incident[field], str)
+        for field in ("first", "since", "good", "count"):
+            need(incident[field], int, float)
+        for field in ("tried", "heard", "told", "rang", "still", "lost"):
+            need(incident[field], bool)
+        need(incident["quiet"], int, float, type(None))
+        for alert in need(incident["alerts"], dict).values():
+            need(alert["name"], str)
+            need(alert["seen"], int, float)
+            for name in need(alert["names"], list):
+                need(name, str)
+    for owed in doc["owed"]:
+        need(owed["end"], int, float)
+        for field in ("proven", "post", "log"):
+            need(owed[field], bool)
+    for settled in need(doc["settled"], dict).values():
+        need(settled["incident"], str)
+        need(settled["until"], int, float)
+        need(settled["bad"], int)
+    for field in ("ok_at", "judged"):
+        need(doc[field], int, float)
+    need(doc["lost"], bool)
+    return {key: doc[key] for key in empty_state()}
+
+
+def load_state():
+    """No file is an empty state.  A file that cannot be used is put aside and the empty state says so."""
+    try:
+        with open(STATE, encoding="utf-8") as fh:
+            return checked(json.load(fh))
+    except FileNotFoundError:
+        return empty_state()
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        print(f"the incident record {STATE} cannot be used ({type(exc).__name__}: {clean(exc)}); kept as {STATE}.broken, every host is judged anew and rings", file=sys.stderr)
+    try:
+        os.replace(STATE, STATE + ".broken")
+    except OSError:
+        pass
+    return empty_state(lost=True)
+
+
+def save(state):
+    """Write the state.  `taken`, what the forwarder leaves to this sender: the alerts of an incident whose
+    last due message got through, and those that outlive theirs."""
+    heard = (i["alerts"] for i in state["open"].values() if i["heard"])
+    state["taken"] = sorted(set(state["settled"]).union(*heard))
+    write_private(STATE, state)
+
+
+# ── the log ──
+
+
+def utc(epoch):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
+def read_log():
+    """[(line, host, start)] of the log; a line that is not an incident has no host."""
+    out = []
+    try:
+        with open(LOG, encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except FileNotFoundError:
+        return out
+    for line in lines:
+        try:
+            doc = json.loads(line)
+            out.append((line, str(doc["host"]), mute_time(doc["start"])))
+        except (ValueError, TypeError, KeyError):
+            out.append((line, None, 0))
+    return out
+
+
+def count_of(host, now, owed):
+    """The how-many-th incident of `host` in COUNT_DAYS one that begins now is, or 0 when that cannot be
+    read.  `owed`: the ended ones, some not in the log yet.  An entry of HISTORY that the log (or this
+    incident) also holds counts once."""
+    try:
+        logged = [start for _line, name, start in read_log() if name == host]
+        logged += [o["incident"]["since"] for o in owed if o["log"] and o["incident"]["host"] == host]
+        known = [mute_time(start) for name, start in HISTORY if name == host]
+    except (OSError, ValueError) as exc:
+        print(f"the earlier incidents cannot be read: {type(exc).__name__}", file=sys.stderr)
+        return 0
+    starts = logged + [start for start in known if all(abs(start - other) >= 600 for other in [*logged, now])]
+    return 1 + sum(now - COUNT_DAYS * 86400 <= start < now for start in starts)
+
+
+def write_log(owed):
+    """Append one ended incident; lines older than KEEP_DAYS go (one that cannot be read stays)."""
+    incident = owed["incident"]
+    line = json.dumps({"host": incident["host"], "route": incident["route"], "start": utc(incident["since"]), "end": utc(owed["end"]),
+                       "alerts": alert_names(incident), "rang": incident["rang"], "proven": owed["proven"]}, sort_keys=True)
+    lines = read_log()
+    oldest = owed["end"] - KEEP_DAYS * 86400
+    keep = [old for old, name, start in lines if name is None or start >= oldest]
+    tmp = LOG + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write("".join(old + "\n" for old in [*keep, line]))
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, LOG)
+
+
+# ── the decisions ──
+
+
+def judge(state, routes, muted, now):
+    """Open, join, prove and end the incidents from one answer of the metrics service.  Unreachable when
+    it stops answering on the way: what was opened by then stays."""
+    firing, starts, watchdog = firing_alerts()
+    problems = []
+    blind = now - state["judged"] if state["judged"] else 0
+    if blind > SETTLE:  # nobody looked: that time shows neither that an alert was gone nor that it was not
+        for incident in state["open"].values():
+            incident["quiet"] = None if incident["quiet"] is None else incident["quiet"] + blind
+            for alert in incident["alerts"].values():
+                alert["seen"] += blind
+    state["judged"] = now
+    live, homes = {}, {}  # {incident key: {alert key}}, {incident key: (route name, shown name)}
+    for key, labels in firing.items():
+        for route, matches, matchers in routes.values():
+            if matches(labels):
+                where, shown = place(route, matchers, labels)
+                live.setdefault(where, set()).add(key)
+                homes[where] = (route["name"], shown)
+
+    def entry(where):
+        name, _, host = where.partition("|")
+        return next((h for h in routes[name][0]["hosts"] if h["name"] == host), None)
+
+    def name_of(key):
+        return clean(firing[key].get("alertname", "?"), 64)
+
+    def quiet(key):
+        return bool(mute_names(firing[key]) & muted)
+
+    def join(incident, key):
+        incident["alerts"][key] = {"name": name_of(key), "names": sorted(mute_names(firing[key])), "seen": now}
+
+    # an alert that outlived its incident is no new failure, as long as the host is still proven fine
+    settled = state["settled"]
+    for key in list(settled):
+        if key not in firing and watchdog:
+            del settled[key]
+        elif not 0 <= settled[key]["until"] - now <= LINGER:
+            del settled[key]
+            starts[key] = None  # a new failure, whose start is not that alert's
+    for where in sorted({s["incident"] for key, s in settled.items() if key in firing and s["incident"].partition("|")[0] in routes}):
+        host = entry(where)
+        fine = host is not None and proven(host, problems)
+        for key in [k for k, s in settled.items() if s["incident"] == where]:
+            settled[key]["bad"] = 0 if fine else settled[key]["bad"] + 1
+            if settled[key]["bad"] >= PROOFS:
+                del settled[key]
+                starts[key] = None
+
+    for where, keys in sorted(live.items()):
+        incident = state["open"].get(where)
+        fresh = sorted(k for k in keys if k not in settled and not quiet(k))
+        if incident:
+            known, late = incident["alerts"], now - incident["first"] >= JOIN
+            news = [k for k in fresh if (now - known[k]["seen"] >= AGAIN if k in known else late)]
+            if news:  # a new failure, although nothing proved the host back after the last one
+                end(state, where, incident, now if incident["quiet"] is None else incident["quiet"], False, post=False)
+                incident, fresh = None, news
+        if incident is None:
+            if not fresh:
+                continue
+            route, shown = homes[where]
+            since = min([now, *(starts[k] for k in fresh if starts.get(k))])
+            incident = state["open"][where] = new_incident(state, route, shown, where, since, now)
+            for key in sorted(k for k in keys if not quiet(k)):
+                settled.pop(key, None)
+        for key in keys:
+            if key in incident["alerts"]:
+                incident["alerts"][key]["seen"] = now
+            elif not quiet(key) and now - incident["first"] < JOIN:
+                join(incident, key)
+
+    if state["lost"]:  # what was open is not known: a host nothing proves fine is taken to be down
+        for name, (route, _matches, _matchers) in routes.items():
+            for host in route["hosts"]:
+                where = f"{name}|{host['name']}"
+                if where not in state["open"] and not proven(host, problems):
+                    state["open"][where] = new_incident(state, name, host["name"], where, now, now)
+        state["lost"] = False
+
+    for where, incident in sorted(state["open"].items()):
+        if incident["route"] not in routes:
+            continue
+        keys, host = live.get(where, set()), entry(where)
+        if keys:
+            incident["quiet"] = None
+        elif watchdog and incident["quiet"] is None:
+            incident["quiet"] = now
+        lingers = routes[incident["route"]][0]["lingers"] if host else []
+        if now - incident["first"] < SETTLE or any(name_of(k) not in lingers for k in keys):
+            incident["good"] = 0
+            continue
+        incident["good"] = incident["good"] + 1 if (proven(host, problems) if host else watchdog) else 0
+        if incident["good"] >= PROOFS:
+            for key in keys:
+                settled[key] = {"incident": where, "until": now + LINGER, "bad": 0}
+            # one that was planned work from first to last was never spoken of
+            end(state, where, incident, now, host is not None, post=incident["tried"])
+    return problems
+
+
+def new_incident(state, route, shown, where, since, now):
+    for owed in state["owed"]:  # a "back" that did not get through is not true any more
+        if (owed["incident"]["route"], owed["incident"]["host"]) == (route, shown):
+            owed["post"] = False
+    digest = hashlib.sha256(f"{where}|{now}".encode()).hexdigest()[:24]
+    return {"route": route, "host": shown, "sequence": f"incident-{digest}", "first": now, "since": since, "count": count_of(shown, now, state["owed"]),
+            "alerts": {}, "good": 0, "quiet": None, "tried": False, "heard": False, "told": False, "rang": False, "still": False, "lost": state["lost"]}
+
+
+def end(state, where, incident, at, is_proven, post):
+    del state["open"][where]
+    state["owed"].append({"incident": incident, "end": at, "proven": is_proven, "post": post, "log": True})
+
+
+def due(route, host, incident, now):
+    """(phase, priority) of the message an open incident owes now, or None."""
+    late = now - incident["first"] >= route["ring_after"] - EARLY
+    if incident["told"] and (not late or incident["rang"] or incident["still"]):
+        return None
+    if late and incident["good"]:
+        return None  # this run proved the host once: the next one says "back", or rings
+    alone = host is None or not host["self_repair"] or incident["lost"]
+    ring = route["mode"] == "at_once" or (route["mode"] == "quiet_then_ring" and (late or alone))
+    return "still" if late or not incident["alerts"] else "dropped", RING if ring else SILENT
+
+
+def planned(incident, muted):
+    """True while the whole incident is planned work: every alert of it is muted (or, for one that knows
+    no alert, its host is)."""
+    alerts = incident["alerts"].values()
+    return all(muted & set(alert["names"]) for alert in alerts) if alerts else incident["host"] in muted
+
+
+# ── the messages ──
+
+
+def zone():
+    try:
+        return ZoneInfo(TIMEZONE)
+    except Exception:  # no such zone on this machine: the time is still right, and says so
+        print(f"the timezone {TIMEZONE} is not known here; times are in UTC", file=sys.stderr)
+        return timezone.utc
+
+
+def clock(epoch):
+    """The owner's local time; with the date when the day's name would not say which day."""
+    form = "%a %H:%M %Z" if abs(time.time() - epoch) < 6 * 86400 else "%Y-%m-%d %H:%M %Z"
+    return datetime.fromtimestamp(epoch, zone()).strftime(form)
+
+
+def span(seconds):
+    minutes = max(1, round(seconds / 60))
+    if minutes < 120:
+        return f"{minutes} min"
+    return f"{minutes // 60} h {minutes % 60} min" if minutes < 2880 else f"{minutes // 1440} days"
+
+
+def nth(count):
+    words = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth", "Tenth"]
+    if count <= len(words):
+        return words[count - 1]
+    return f"{count}{'th' if 11 <= count % 100 <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(count % 10, 'th')}"
+
+
+def alert_names(incident):
+    return sorted({alert["name"] for alert in incident["alerts"].values() if EVENT_NAME.fullmatch(alert["name"])})
+
+
+def message(phase, route, host, incident, now, asked=True):
+    """(title, body).  Nothing of an alert but its name is shown, and a name only in the strict form."""
+    names = alert_names(incident)
+    subject = next((name for name, only in route["subjects"] if not only or not names or set(only) & set(names)), route["subjects"][-1][0])
+    title = f"{subject} on {incident['host']}: " + {"dropped": "dropped out", "still": "still down", "back": "back", "quiet": "no longer reported"}[phase]
+    since, lasted = clock(incident["since"]), span(now - incident["since"])
+    lines = [{
+        "dropped": f"Since {since}.",
+        "still": f"Down since {since} ({lasted}).",
+        "back": f"Back since {clock(now)}. It was down for {lasted}, from {since}.",
+        "quiet": f"No alert since {clock(now)}, the first was at {since}. Nothing here measures whether it works again.",
+    }[phase]]
+    if phase in ("dropped", "still"):
+        if host is None:
+            lines.append("No entry names this machine, so nothing is known about its repair.")
+        else:
+            lines.append("The machine restarts itself." if host["self_repair"] else "Nothing restarts it by itself.")
+            lines += [host["note"]] if host["note"] else []
+    if incident["count"]:
+        lines.append(f"{nth(int(incident['count']))} time in {COUNT_DAYS} days.")
+    if incident["lost"] and phase != "back":
+        lines.append("The record of incidents could not be read: it may have begun earlier, and this may be a repeat.")
+    if not asked:
+        lines.append("The metrics service does not answer: this is the last known state.")
+    if names:
+        more = f" and {len(names) - NAMES_MAX} more" if len(names) > NAMES_MAX else ""
+        lines.append("Alerts: " + ", ".join(names[:NAMES_MAX]) + more)
+    return title[:200], "\n".join(lines)
+
+
+def post(route, title, body, priority, sequence=None):
+    """Deliver one message.  `sequence`: a phone that knows it changes the notification it already has."""
+    token = read_token(TOKEN_FILE)
+    headers = {"Title": title, "Priority": str(priority), "Tags": f"homelabnext,{route['name']}",
+               "Content-Type": "text/plain; charset=utf-8", "Authorization": "Bearer " + token,
+               **({"X-Sequence-ID": sequence} if sequence else {})}
+    req = urllib.request.Request(f"{NOTIFY_URL}/{route['topic']}", data=body.encode("utf-8"), headers=headers, method="POST")
+    with OPENER.open(req, timeout=10) as resp:
+        resp.read()
+        if not 200 <= resp.status < 300:
+            raise ValueError(f"the notify endpoint answered HTTP {resp.status}")
+
+
+def tell(state, routes, asked, muted, now):
+    """Post what is due and write the log: (every message delivered, every log line written).  Each delivery
+    is written down at once, so a run that dies does not ring again for what it has told."""
+    sent = logged = True
+
+    def deliver(phase, incident, host, at, priority):
+        route = routes[incident["route"]][0]
+        try:
+            title, body = message(phase, route, host, incident, at, asked)
+            post(route, title, body, priority, incident["sequence"])
+            return True
+        except Exception as exc:  # owed: tried again on the next run
+            print(f"incident {incident['host']}: {phase} not sent: {describe(exc)}", file=sys.stderr)
+            return False
+
+    def entry(incident):
+        return next((h for h in routes[incident["route"]][0]["hosts"] if h["name"] == incident["host"]), None)
+
+    for owed in list(state["owed"]):
+        incident = owed["incident"]
+        if owed["log"]:
+            try:
+                write_log(owed)
+                owed["log"] = False
+            except OSError as exc:
+                print(f"incident {incident['host']}: log not written: {type(exc).__name__}", file=sys.stderr)
+                logged = False
+        if owed["post"] and incident["route"] in routes:
+            priority = SILENT if routes[incident["route"]][0]["mode"] == "quiet" else NORMAL
+            owed["post"] = not deliver("back" if owed["proven"] else "quiet", incident, entry(incident), owed["end"], priority)
+            sent = sent and not owed["post"]
+        if not owed["log"] and not owed["post"]:
+            state["owed"].remove(owed)
+        save(state)
+    for _where, incident in sorted(state["open"].items()):
+        if incident["route"] not in routes or planned(incident, muted):
+            continue
+        host = entry(incident)
+        owing = due(routes[incident["route"]][0], host, incident, now)
+        if not owing:
+            continue
+        incident["tried"] = True
+        incident["heard"] = deliver(owing[0], incident, host, now, owing[1])
+        if incident["heard"]:
+            incident["told"] = True
+            incident["rang"] = incident["rang"] or owing[1] == RING
+            incident["still"] = incident["still"] or owing[0] == "still"
+        else:
+            sent = False
+        save(state)
+    return sent, logged
+
+
+# ── the runs ──
+
+
+def usable_routes():
+    """({name: (route, matcher, host matchers)} of the routes that are on, all usable).  A route with a
+    pattern that does not compile is left out, and the run is not a good one."""
+    routes, fine = {}, True
+    for route in ROUTES:
+        if route["mode"] == "off":
+            continue
+        try:
+            routes[route["name"]] = (route, route_matcher(route), [host_matcher(h) for h in route["hosts"]])
+        except re.error as exc:
+            print(f"incident route {route['name']}: a regex does not compile ({exc}); its alerts go to the alert topic", file=sys.stderr)
+            fine = False
+    return routes, fine
+
+
+def run():
+    now = time.time()
+    rc = 0
+    routes, fine = usable_routes()
+    state = load_state()
+    enabled = {route["name"] for route in ROUTES if route["mode"] != "off"}
+    state["open"] = {where: i for where, i in state["open"].items() if i["route"] in enabled}
+    for owed in state["owed"]:
+        owed["post"] = owed["post"] and owed["incident"]["route"] in enabled
+    for incident in state["open"].values():
+        if incident["first"] > now + CLOCK_SLACK:  # the clock stepped back: nobody waits for it to catch up
+            print(f"incident {incident['host']}: its start is in the future; taken as due now", file=sys.stderr)
+            incident["first"] = now - max(SETTLE, routes[incident["route"]][0]["ring_after"] if incident["route"] in routes else SETTLE)
+            incident["since"] = min(incident["since"], incident["first"])
+        incident["quiet"] = None if incident["quiet"] is None else min(incident["quiet"], now)
+        for alert in incident["alerts"].values():
+            alert["seen"] = min(alert["seen"], now)
+    try:
+        muted = {entry["target"] for entry in read_mutes(now)}
+    except Exception as exc:
+        print(f"mute file {MUTES} is broken, NOTHING is muted ({type(exc).__name__}: {clean(exc)})", file=sys.stderr)
+        muted, rc = set(), 2
+    try:
+        problems = judge(state, routes, muted, now)
+        for problem in problems:
+            print(f"incident {problem}", file=sys.stderr)
+        rc = 2 if problems else rc
+        asked = True
+    except Unreachable as exc:
+        print(f"the metrics service could not be asked: {exc}", file=sys.stderr)
+        asked, rc = False, rc or 1
+        for incident in state["open"].values():
+            incident["good"] = 0
+    try:
+        # before anything is posted: with a state that cannot be written every run would ring again.  The forwarder
+        # sees the old `ok_at` (or no state at all) and posts these alerts itself
+        save(state)
+        sent, logged = tell(state, routes, asked, muted, now)
+        if asked and sent and fine:
+            state["ok_at"] = now
+        save(state)
+    except OSError as exc:
+        print(f"the incident record cannot be written ({type(exc).__name__}): nothing more is posted from here", file=sys.stderr)
+        return 2
+    return rc if sent and logged and fine else 2
+
+
+def run_test():
+    """`--test`: one low-priority message to each topic of the routes that are on, by the path a real one
+    takes.  No incident, no sequence id."""
+    text = f"incident channel test from {LAB}"
+    failed = []
+    for topic, route in sorted({r["topic"]: r for r in ROUTES if r["mode"] != "off"}.items()):
+        try:
+            post(route, text, text, 1)
+        except Exception as exc:
+            failed.append(f"{topic}: {describe(exc)}")
+    if failed:
+        print("incident channel test failed: " + "; ".join(failed), file=sys.stderr)
+        return 1
+    print(f"incident channel test ok: {text}")
+    return 0
+
+
+def run_check():
+    """`--check`: what each recovered_when expression gives right now.  Posts and writes nothing."""
+    bad = 0
+    for route in ROUTES:
+        for host in route["hosts"]:
+            for expression in host["recovered_when"]:
+                try:
+                    values = samples(expression)
+                    answer = "ok" if shows(values) else f"NOT PROVEN ({values if values else 'no fresh sample'})"
+                except (ValueError, Unreachable) as exc:
+                    answer = f"ERROR ({exc})"
+                bad += answer != "ok"
+                print(f"{route['name']} {host['name']}: {answer}: {expression}")
+    return 1 if bad else 0
+
+
+def main():
+    if "--test" in sys.argv[1:]:
+        return run_test()
+    if "--check" in sys.argv[1:]:
+        return run_check()
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    with open(STATE + ".lock", "a", encoding="utf-8") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print("another run holds the incident record", file=sys.stderr)
+            return 2
+        return run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

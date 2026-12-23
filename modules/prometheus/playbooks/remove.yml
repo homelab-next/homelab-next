@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Remove: stop the alert forwarder's timer and its units, stop and remove the container, and delete
+# Remove: stop the alert forwarder's timer, the incident sender's and their units, stop and remove the container, and delete
 # the publish token and the scrape credentials. The data root (the window, the rendered configuration)
 # and the rest of the compose project are kept for the operator to archive or delete; the
 # decommission audit (module.yml lifecycle.remove.audit) checks nothing still names the service.
@@ -10,6 +10,12 @@
     - name: Stop and disable the alert forwarder's timer
       ansible.builtin.systemd_service:
         name: hnx-prometheus-alerts.timer
+        state: stopped
+        enabled: false
+      failed_when: false
+    - name: Stop and disable the incident sender's timer
+      ansible.builtin.systemd_service:
+        name: hnx-prometheus-incidents.timer
         state: stopped
         enabled: false
       failed_when: false
@@ -25,8 +31,11 @@
       loop:
         - /etc/systemd/system/hnx-prometheus-alerts.timer
         - /etc/systemd/system/hnx-prometheus-alerts.service
+        - /etc/systemd/system/hnx-prometheus-incidents.timer
+        - /etc/systemd/system/hnx-prometheus-incidents.service
         - /etc/systemd/system/hnx-compose-prometheus.service
         - /usr/local/libexec/homelabnext/prometheus-alert-notify
+        - /usr/local/libexec/homelabnext/prometheus-incident-notify
         - /etc/homelabnext/prometheus-notify.auth
     - name: Reload systemd (the forwarder's units are gone)
       ansible.builtin.command:

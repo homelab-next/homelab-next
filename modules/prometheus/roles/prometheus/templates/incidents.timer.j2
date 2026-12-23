@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role prometheus); local changes are overwritten.
+[Unit]
+Description=homelabnext incident sender, every minute
+
+[Timer]
+OnCalendar={{ prometheus_incident_schedule }}
+AccuracySec=5s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

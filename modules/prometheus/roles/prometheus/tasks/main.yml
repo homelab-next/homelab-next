@@ -91,3 +91,7 @@
 
 - name: Install the alert forwarder and its timer
   ansible.builtin.include_tasks: alerts.yml
+
+# after the forwarder: until this sender has had a good run, the forwarder posts everything itself
+- name: Install the incident sender and its timer, or remove them
+  ansible.builtin.include_tasks: incidents.yml

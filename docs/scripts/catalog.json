@@ -3148,7 +3148,7 @@
         "2": "the alert, a route's alert or webhook call, the heartbeat or an alert event could not be sent; it stays owed to the next run; or the mute file is broken and nothing is muted"
       },
       "id": "prometheus-alert-notify",
-      "inputs": "the metrics service's /api/v1/alerts on this host; the previous state files (and, with prometheus_alert_hold, how long each held alert has fired); each alert route's webhook token file; the event intake's token file (only when prometheus_event_intake_url is set); the mute file (planned work); --mute, --unmute and --mutes (write and list the mute file); --test (post one channel-test message to the alert topic and to each route's topic; no event); --self-test-storm (render a 60-alert storm, post nothing)",
+      "inputs": "the metrics service's /api/v1/alerts on this host; the previous state files (and, with prometheus_alert_hold, how long each held alert has fired); each alert route's webhook token file; the event intake's token file (only when prometheus_event_intake_url is set); the mute file (planned work); the incident sender's state (only with prometheus_incident_routes); --mute, --unmute and --mutes (write and list the mute file); --test (post one channel-test message to the alert topic and to each route's topic; no event); --self-test-storm (render a 60-alert storm, post nothing)",
       "installs_to": "/usr/local/libexec/homelabnext/prometheus-alert-notify",
       "kind": "job",
       "language": "python",
@@ -3159,6 +3159,27 @@
       "status": "active",
       "trigger": [
         "timer:prometheus/alerts",
+        "role:prometheus"
+      ]
+    },
+    {
+      "exit": {
+        "0": "checked, and everything due was sent",
+        "1": "the metrics service could not be asked, so nothing was decided (a message already due was still sent) (or, with --test or --check, a topic did not deliver or an expression proves nothing)",
+        "2": "a message, the state or the log could not be written and stays owed; or the mute file, a route's pattern or an expression is broken"
+      },
+      "id": "prometheus-incident-notify",
+      "inputs": "the metrics service's /api/v1/alerts and, for a host with an incident, its recovered_when expressions; its own state file and incident log; the mute file (read only); the publish token file; --test (one channel-test message to each route's topic); --check (evaluate every recovered_when expression, post nothing)",
+      "installs_to": "/usr/local/libexec/homelabnext/prometheus-incident-notify",
+      "kind": "job",
+      "language": "python",
+      "outputs": "at most three messages of one incident to its route's topic, with one sequence id; the state file, which the alert forwarder reads to leave these alerts to this sender; one line per ended incident in incidents.jsonl",
+      "owner": "platform",
+      "path": "modules/prometheus/roles/prometheus/templates/incident-notify.py.j2",
+      "purpose": "Tell a machine's failure as one changing notification (dropped out, still down, back) however many alert rules it fires, and keep a log of every such incident.",
+      "status": "active",
+      "trigger": [
+        "timer:prometheus/incidents",
         "role:prometheus"
       ]
     },

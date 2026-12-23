@@ -24,6 +24,7 @@ import pwd
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -3141,6 +3142,205 @@ def test_a_site_that_expects_the_ingest_is_also_paged_when_it_says_nothing(tmp_p
     assert "or absent(hnx_intel_ingest_last_finished_timestamp_seconds)" in expr(
         prometheus_alert_intel_ingest_expected=True
     )
+
+
+# ----------------------------------------------------------------------------- incident routes
+
+
+def _incident_host(**over):
+    host = {
+        "name": "gpu-a",
+        "instance_regex": "gpu-a:9100",
+        "service_regex": "model-a",
+        "self_repair": True,
+        "recovered_when": ['hw_gpu_count{host="gpu-a"} == bool 2'],
+    }
+    host.update(over)
+    return {k: v for k, v in host.items() if v is not None}
+
+
+def _incident(**over):
+    """The README's incident route, with ``over`` applied (None deletes a key)."""
+    route = {
+        "name": "cards",
+        "topic": "gpu-critical",
+        "match": {"alertname_in": ["GpuLost"], "label_regex": {"service": "model-"}},
+        "hosts": [_incident_host()],
+    }
+    route.update(over)
+    return {k: v for k, v in route.items() if v is not None}
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {},
+        {"mode": "at_once"},
+        {"mode": "off"},
+        {"mode": False},  # what YAML makes of a bare off
+        {"ring_after_seconds": 600, "lingers": ["GpuDriverError"], "general_topic_too": True},
+        {"subjects": [{"name": "Graphics card", "alertname_in": ["GpuLost"]}, {"name": "Server"}]},
+        {"hosts": [_incident_host(note="It runs the classifier; nothing else does its work.")]},
+        {
+            "hosts": [
+                _incident_host(instance_regex=None, service_regex=None, label_regex={"node": "a"})
+            ]
+        },
+    ],
+    ids=lambda o: json.dumps(o)[:60],
+)
+def test_a_well_formed_incident_route_is_accepted(tmp_path, over):
+    extra = pvars(
+        tmp_path,
+        prometheus_incident_routes=[_incident(**over)],
+        prometheus_incident_timezone="Europe/Berlin",
+        prometheus_incident_history=[{"host": "gpu-a", "start": "2026-01-31T12:00:00Z"}],
+    )
+    r = run_steps(tmp_path, RENDER, extra, SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"prometheus_incident_routes": "cards"},
+        {"prometheus_incident_routes": [_incident(), _incident()]},
+        {"prometheus_incident_timezone": "Berlin time"},
+        {"prometheus_incident_history": [{"host": "gpu-a", "start": "yesterday"}]},
+        {
+            "prometheus_incident_history": [
+                {"host": "gpu-a", "start": "2026-01-31T12:00:00Z", "x": 1}
+            ]
+        },
+        *(
+            {"prometheus_incident_routes": [_incident(**over)]}
+            for over in (
+                {"name": "GPU Route"},
+                {"topic": None},
+                {"topic": "hnx-heartbeat-metrics"},  # the heartbeat topic
+                {"match": {}},
+                {"match": {"alertname_in": "GpuLost"}},
+                {"mode": "loud"},
+                {"ring_after_seconds": 59},
+                {"ring_after_seconds": "soon"},
+                {"lingers": ["Gpu Lost"]},
+                {"subjects": []},
+                {"subjects": [{"name": 'Card "x"'}]},
+                {"general_topic_too": "yes"},
+                {"unknown_key": 1},
+                {"hosts": []},
+                {"hosts": None},
+                {"hosts": [_incident_host(), _incident_host()]},
+                {"hosts": [_incident_host(self_repair=None)]},
+                {"hosts": [_incident_host(self_repair="yes")]},
+                {"hosts": [_incident_host(recovered_when=[])]},  # a host nothing can prove back
+                {"hosts": [_incident_host(recovered_when="up")]},
+                {"hosts": [_incident_host(instance_regex=None, service_regex=None)]},
+                {"hosts": [_incident_host(note="a\nb")]},
+                {"hosts": [_incident_host(unknown_key=1)]},
+            )
+        ),
+    ],
+    ids=lambda b: json.dumps(b)[:110],
+)
+def test_a_malformed_incident_setting_is_refused(tmp_path, bad):
+    r = run_steps(tmp_path, ["validate"], pvars(tmp_path, **bad), SECRETS)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "incident route" in out or "prometheus_incident_" in out, out
+
+
+def _incidents(tmp_path, routes, **over):
+    """The incidents step applied for real, with systemctl's calls in ``systemctl.log``."""
+    import grp
+
+    from rolerun import fake
+
+    (tmp_path / "units").mkdir(exist_ok=True)
+    (tmp_path / "bin").mkdir(exist_ok=True)
+    (tmp_path / "state").mkdir(exist_ok=True)
+    called = tmp_path / "systemctl.log"
+    extra = pvars(
+        tmp_path,
+        prometheus_unit_dir=str(tmp_path / "units"),
+        prometheus_state_dir=str(tmp_path / "state"),
+        prometheus_notify_auth_file=str(tmp_path / "token"),
+        prometheus_notify_url="https://notify.example.invalid",  # alerts.yml resolves it first
+        prometheus_notify_test_on_change=False,
+        prometheus_incident_script=str(tmp_path / "bin" / "prometheus-incident-notify"),
+        prometheus_last_run_dir=str(tmp_path / "last-run"),
+        prometheus_last_run_group=grp.getgrgid(os.getgid()).gr_name,
+        prometheus_systemctl_cli=fake(
+            tmp_path / "systemctl",
+            f"import sys; open({str(called)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')",
+        ),
+        prometheus_incident_routes=routes,
+    )
+    extra.update(over)
+    r = run_role(tmp_path, ROLE, "incidents", extra, env=SECRETS)
+    return r, called.read_text().splitlines() if called.exists() else []
+
+
+def test_without_an_incident_route_nothing_is_installed(tmp_path):
+    r, called = _incidents(tmp_path, [])
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert called == [] and not list((tmp_path / "units").iterdir())
+    assert not list((tmp_path / "bin").iterdir())
+
+
+def test_the_incident_sender_is_installed_and_goes_again_with_its_last_route(tmp_path):
+    route = _incident(general_topic_too=True, hosts=[_incident_host(note="A sentence.")])
+    r, called = _incidents(tmp_path, [route, _incident(name="quiet-one", mode="off")])
+    assert r.returncode == 0, r.stdout + r.stderr
+    script = tmp_path / "bin" / "prometheus-incident-notify"
+    assert oct(script.stat().st_mode & 0o777) == "0o700"
+    text = script.read_text()
+    compile(text, "prometheus-incident-notify", "exec")  # the rendered routes are valid Python
+    assert '"self_repair": True' in text and '"mode": "off"' in text
+    assert "daemon-reload" in called and "enable --now hnx-prometheus-incidents.timer" in called
+    service = (tmp_path / "units" / "hnx-prometheus-incidents.service").read_text()
+    # one sender never waits for the other
+    assert "hnx-prometheus-alerts" not in service and "After=" not in service
+    assert "ExecStart=/usr/local/libexec/homelabnext/prometheus-incident-notify\n" in service
+
+    for name in ("incident-state.json", "incident-wait.json", "incidents.jsonl"):
+        (tmp_path / "state" / name).write_text("{}\n")
+    r, called = _incidents(tmp_path, [])
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "disable --now hnx-prometheus-incidents.timer" in called
+    assert not script.exists() and not list((tmp_path / "units").iterdir())
+    assert [p.name for p in (tmp_path / "state").iterdir()] == [
+        "incidents.jsonl"
+    ]  # the record stays
+
+
+@pytest.mark.parametrize(
+    "age, good", [(60, True), (3600, False), (None, False)], ids=["recent", "old", "never"]
+)
+def test_the_health_hook_wants_a_recent_good_run_of_the_incident_sender(tmp_path, age, good):
+    (tmp_path / "state").mkdir()
+    if age is not None:
+        state = {"ok_at": time.time() - age}
+        (tmp_path / "state" / "incident-state.json").write_text(json.dumps(state))
+    extra = pvars(tmp_path, prometheus_forwarder_read_retries=-5, prometheus_forwarder_read_delay=0)
+    r = run_role(tmp_path, ROLE, "incidents_health", extra, env=SECRETS)
+    out = r.stdout + r.stderr
+    assert (r.returncode == 0) is good, out
+    assert good or "no good run in 10 minutes" in out
+
+
+def test_an_incident_topic_that_cannot_be_reached_fails_before_the_timer_starts(tmp_path):
+    (tmp_path / "token").write_text("tk_fakefakefakefakefakefakefake0\n")
+    r, called = _incidents(
+        tmp_path,
+        [_incident()],
+        prometheus_notify_test_on_change=True,
+        prometheus_notify_url="https://notify.example.invalid",  # a name that never resolves
+    )
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "did not deliver its test message" in out, out
+    assert called == [] and not list((tmp_path / "units").iterdir())
+    assert "tk_fake" not in out
 
 
 # ----------------------------------------------------------------------------- held alerts

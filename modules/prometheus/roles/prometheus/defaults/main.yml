@@ -103,6 +103,18 @@ prometheus_alert_hold_textfile_dir: ""
 # matching alert is never posted to prometheus_notify_topic. `agent` (optional) is a regex that must
 # match the whole `agent` label. Security alerts and the Watchdog are posted whatever is listed.
 prometheus_alert_seat_only: []
+# Incident routes (README "Incident routes"), none by default: one machine that loses a part fires several
+# rules, and a sender of its own (prometheus-incident-notify, every minute) tells it as ONE notification that
+# changes: dropped out, still down, back. Each route is {name: <slug>, topic: <ntfy topic>, match: <as in an alert route>,
+# mode: quiet_then_ring (default) | at_once | quiet | off, ring_after_seconds: <default 900>, lingers: [<alert
+# names whose rule fires on after a repair>], subjects: [{name, alertname_in}], general_topic_too: <default
+# false: the alerts it takes are not posted to prometheus_notify_topic as well>, hosts: [{name, instance_regex,
+# service_regex, label_regex, self_repair, recovered_when: [<PromQL>, ...], note}]}.
+prometheus_incident_routes: []
+# The timezone (a name such as Europe/Berlin) of the times in an incident's messages.
+prometheus_incident_timezone: UTC
+# Incidents from before the log ({host, start: "2026-01-31T12:00:00Z"}), for "third time in 7 days".
+prometheus_incident_history: []
 # Alert events (README "Alert events"), off by default. With prometheus_event_intake_url set (the
 # events intake's POST URL, path /v1/events) the forwarder publishes one homelabnext.ops.alert.firing
 # event per firing episode of an alert, so that a StackStorm rule (pack alert-diagnose) can start a
