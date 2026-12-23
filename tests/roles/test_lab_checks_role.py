@@ -278,3 +278,52 @@ def test_only_the_run_on_install_tasks_start_the_checks_service():
     assert re.findall(r".*lab_checks_unit\b.*", config) == [
         '    - {src: lab-checks.service.j2, dest: "{{ lab_checks_unit }}"}'
     ]
+
+
+def test_the_metrics_are_off_by_default_and_on_give_the_unit_that_one_file(tmp_path):
+    v = _env(tmp_path)
+    r = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    unit = tmp_path / "units" / "hnx-checks.service"
+    assert "--metrics-out" not in unit.read_text() and ".prom" not in unit.read_text()
+    shared = tmp_path / "textfile"
+    shared.mkdir()
+    shared.chmod(0o1775)  # not what the role would make: it must stay
+    v[P + "textfile_dir"] = str(shared)
+    r = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    prom = shared / "hnx_lab_checks.prom"
+    assert prom.read_text() == "" and prom.stat().st_mode & 0o777 == 0o644
+    assert shared.stat().st_mode & 0o7777 == 0o1775
+    text = unit.read_text()
+    (start,) = [ln for ln in text.splitlines() if ln.startswith("ExecStart=")]
+    assert start.endswith(f" --metrics-out {prom}")
+    assert [ln for ln in text.splitlines() if ln.startswith("ReadWritePaths=")] == [
+        f"ReadWritePaths={tmp_path}/data/results {tmp_path}/data/state",
+        f"ReadWritePaths=-{prom}",
+    ]
+    again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+
+
+def test_the_metrics_directory_is_made_when_missing(tmp_path):
+    v = {**_env(tmp_path), P + "textfile_dir": str(tmp_path / "textfile")}
+    r = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "textfile" / "hnx_lab_checks.prom").exists()
+
+
+def test_the_metrics_need_a_runtime_that_knows_the_option(tmp_path):
+    v = {**_env(tmp_path), P + "textfile_dir": str(tmp_path / "textfile")}
+    v[P + "hnx_bin"] = fake(tmp_path / "bin" / "hnx-old", "print('usage: hnx invariants run')\n")
+    r = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert r.returncode != 0 and "does not know --metrics-out" in r.stdout + r.stderr
+    assert not (tmp_path / "units" / "hnx-checks.service").exists()
+
+
+def test_a_bad_textfile_directory_is_refused(tmp_path):
+    bad = [{P + "textfile_dir": "relative/dir"}, {P + "textfile_dir": "/var"}]
+    results = run_cases(tmp_path, ROLE, "main", _env(tmp_path), bad, env=SECRETS)
+    assert len(results) == 2
+    for failed, message in results:
+        assert failed and "lab-checks: an input is invalid" in message

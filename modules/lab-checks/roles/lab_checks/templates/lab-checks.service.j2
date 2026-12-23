@@ -10,7 +10,7 @@ Wants=network-online.target
 Type=oneshot
 # the timer's runs are reported to the shared last-run record (the writer runs privileged: +)
 ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ lab_checks_last_run_dir }} --group {{ lab_checks_last_run_group }} --job timer:lab_checks/lab-checks --unit %n --calendar "{{ lab_checks_oncalendar }}" --delay 0
-ExecStart=/opt/hnx/bin/hnx invariants run {{ lab_checks_register_file }} --root {{ lab_checks_data_root }} --out {{ lab_checks_results_file }} --state {{ lab_checks_state_file }} --notify-cmd "{{ lab_checks_notify_script }} --config {{ lab_checks_notify_config }}" --notify-ceiling {{ lab_checks_notify_ceiling }} --valid-for {{ lab_checks_valid_for }}{% if lab_checks_standing_after_h | float > 0 %} --standing-after-h {{ lab_checks_standing_after_h }}{% endif %}
+ExecStart=/opt/hnx/bin/hnx invariants run {{ lab_checks_register_file }} --root {{ lab_checks_data_root }} --out {{ lab_checks_results_file }} --state {{ lab_checks_state_file }} --notify-cmd "{{ lab_checks_notify_script }} --config {{ lab_checks_notify_config }}" --notify-ceiling {{ lab_checks_notify_ceiling }} --valid-for {{ lab_checks_valid_for }}{% if lab_checks_standing_after_h | float > 0 %} --standing-after-h {{ lab_checks_standing_after_h }}{% endif %}{% if lab_checks_textfile_dir | length > 0 %} --metrics-out {{ lab_checks_metrics_file }}{% endif %}
 
 # the runner exits 1 when a criterion is red and 100 when one could not be measured: the page is the signal, and the
 # unit itself did its job (a failed unit would also hide a real fault of the runner behind a standing red)
@@ -52,4 +52,8 @@ CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 ReadWritePaths={{ lab_checks_results_dir }} {{ lab_checks_state_dir }}
+{% if lab_checks_textfile_dir | length > 0 %}
+# this one file of the exporter's directory, made for the run by the role
+ReadWritePaths=-{{ lab_checks_metrics_file }}
+{% endif %}
 MemoryMax=1G

@@ -12,6 +12,7 @@ ceiling: ``run`` takes no registry, so a registry notify row is not consulted.
 """
 
 import argparse
+import datetime as dt
 import json
 import os
 import pathlib
@@ -27,7 +28,7 @@ from ..notify.core import Message
 from ..registers.schema import RegisterError, validate_invariants
 from . import Context, default_registry, load_directory, load_entry_points, overall_exit
 from . import modules as modsel
-from .runner import STANDING_TITLE, page_changes, run_criteria
+from .runner import STANDING_TITLE, metrics_text, page_changes, run_criteria, write_metrics
 
 
 class _CommandSender:
@@ -79,6 +80,23 @@ def _write_atomic(path: pathlib.Path, text: str) -> None:
     finally:
         if tmp.exists():
             tmp.unlink()
+
+
+def _metrics(path: str, doc: dict, partial: bool, now: dt.datetime | None = None) -> None:
+    """``--metrics-out``.  Whatever goes wrong is one line on stderr (the unit's journal): the
+    metrics never decide the run."""
+    if partial:
+        print(
+            f"[invariants] no metrics written to {path}: this run did not execute the whole register",
+            file=sys.stderr,
+        )
+        return
+    try:
+        stamp = doc.get("generated_at")  # absent without --valid-for: the run ends now
+        ended = dt.datetime.fromisoformat(stamp) if stamp else now or dt.datetime.now(dt.UTC)
+        write_metrics(path, metrics_text(doc, ended))
+    except Exception as ex:
+        print(f"[invariants] metrics not written to {path}: {ex}", file=sys.stderr)
 
 
 def _assemble(ns) -> int:
@@ -163,6 +181,12 @@ def main(argv=None) -> int:
         "results then say until when they count, and a reader takes later ones as not measured",
     )
     r.add_argument("--fast", action="store_true")
+    r.add_argument(
+        "--metrics-out",
+        metavar="FILE",
+        help="also write the results as a metrics textfile; not with --only, --fast, --skip or "
+        "--module, which run part of the register",
+    )
     r.add_argument("--plugins-dir")
     r.add_argument("--state", help="state file for state-diffed paging")
     r.add_argument("--notify-cmd", help="command receiving TITLE and BODY as argv[1], argv[2]")
@@ -298,6 +322,9 @@ def main(argv=None) -> int:
         doc.update(modsel.validity(ns.valid_for))
     out.parent.mkdir(parents=True, exist_ok=True)
     _write_atomic(out, json.dumps(doc, indent=2, sort_keys=True) + "\n")
+    if ns.metrics_out:
+        partial = only is not None or ns.fast or bool(skip) or bool(ns.module)
+        _metrics(ns.metrics_out, doc, partial)
     for i, x in sorted(doc["results"].items()):
         print(f"{x['status']:5s} {i}  {x['evidence'][:100]!r}")
     if ns.state and not ns.no_notify:

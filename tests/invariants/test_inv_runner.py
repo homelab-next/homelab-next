@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 import datetime as dt
 import json
+import os
+import re
 
 import pytest
 
@@ -19,7 +21,14 @@ from homelabnext.invariants import (
     standing_body,
 )
 from homelabnext.invariants.__main__ import main as inv_main
-from homelabnext.invariants.runner import EVIDENCE_MAX, PAGE_MAX_BYTES, clip_evidence, page_body
+from homelabnext.invariants.runner import (
+    EVIDENCE_MAX,
+    PAGE_MAX_BYTES,
+    clip_evidence,
+    metrics_text,
+    page_body,
+    write_metrics,
+)
 
 T0 = dt.datetime(2026, 1, 1, 12, 0, tzinfo=dt.UTC)
 
@@ -677,3 +686,168 @@ def test_a_whole_register_run_says_until_when_it_counts_only_with_valid_for(tmp_
     ):
         with pytest.raises(SystemExit):
             inv_main([*args, *bad])
+
+
+# --- the run's metrics (--metrics-out) ---------------------------------------
+# no Prometheus client is in the test extras: the text is parsed strictly here
+_SAMPLE = re.compile(r'(hnx_lab_check\w+?)(?:\{check="([^"\\]+)"\})? (\d+)\Z')
+
+
+def samples(path):
+    """``{(metric, check or None): value}``; every line must be HELP, TYPE or one sample of a
+    family declared above it, and no series may appear twice."""
+    text = path.read_text()
+    assert text.endswith("\n")
+    typed, out = set(), {}
+    for line in text.splitlines():
+        if line.startswith("# HELP "):
+            continue
+        if line.startswith("# TYPE "):
+            _, _, name, kind = line.split(" ")
+            assert kind == "gauge" and name not in typed
+            typed.add(name)
+            continue
+        name, check, value = _SAMPLE.match(line).groups()
+        assert name in typed and (name, check) not in out
+        out[name, check] = int(value)
+    return out
+
+
+def _metrics_register(tmp_path, commands, extra=()):
+    reg = tmp_path / "invariants.yml"
+    rows = [crit(i, cmd) for i, cmd in commands.items()] + list(extra)
+    reg.write_text(json.dumps({"pillars": [{"letter": "F", "title": "Test"}], "criteria": rows}))
+    return reg
+
+
+def _metrics_run(tmp_path, reg, *more):
+    prom = tmp_path / "checks.prom"
+    out = tmp_path / "results.json"
+    rc = inv_main(
+        [
+            "run",
+            str(reg),
+            "--root",
+            str(tmp_path),
+            "--out",
+            str(out),
+            "--no-notify",
+            "--metrics-out",
+            str(prom),
+            *more,
+        ]
+    )
+    return rc, prom, out
+
+
+def test_metrics_pass_fail_could_not_measure_and_no_result(tmp_path):
+    manual = {
+        "id": "F-04",
+        "statement": "s" * 12,
+        "evidence": "manual",
+        "observable": "a person reads the log",
+        "expected": "a person looked",
+        "remediation": "look at it again",
+    }
+    reg = _metrics_register(
+        tmp_path, {"F-01": "exit 0", "F-02": "exit 1", "F-03": "exit 100"}, [manual]
+    )
+    rc, prom, out = _metrics_run(tmp_path, reg, "--valid-for", "hourly")
+    assert rc == 1
+    ended = dt.datetime.fromisoformat(json.loads(out.read_text())["generated_at"])
+    assert samples(prom) == {
+        ("hnx_lab_check_pass", "F-01"): 1,
+        ("hnx_lab_check_pass", "F-02"): 0,
+        ("hnx_lab_check_measured", "F-01"): 1,
+        ("hnx_lab_check_measured", "F-02"): 1,
+        ("hnx_lab_check_measured", "F-03"): 0,
+        ("hnx_lab_checks_run_timestamp_seconds", None): int(ended.timestamp()),
+    }
+    assert "ssss" not in prom.read_text()  # the id is the only thing said of a criterion
+    assert prom.read_text().splitlines()[-1].startswith("hnx_lab_checks_run_timestamp_seconds ")
+
+
+def test_metrics_the_timestamp_is_the_end_of_the_run_not_checked_at(tmp_path):
+    doc = {"results": {"F-01": {"status": "pass", "checked_at": "2000-01-01T00:00:00+00:00"}}}
+    assert metrics_text(doc, T0).splitlines()[-1].endswith(f" {int(T0.timestamp())}")
+
+
+def test_metrics_the_run_takes_the_documents_generated_at(tmp_path, monkeypatch):
+    # a run takes under a second, so only a fixed time tells generated_at from a second clock
+    stamped = {"generated_at": T0.isoformat(), "valid_until": T0.isoformat()}
+    monkeypatch.setattr("homelabnext.invariants.modules.validity", lambda cadence: stamped)
+    reg = _metrics_register(tmp_path, {"F-01": "exit 0"})
+    _, prom, _ = _metrics_run(tmp_path, reg, "--valid-for", "hourly")
+    assert samples(prom)["hnx_lab_checks_run_timestamp_seconds", None] == int(T0.timestamp())
+
+
+def test_metrics_a_skipped_result_is_not_measured():
+    text = metrics_text({"results": {"F-01": {"status": "skip"}}}, T0)
+    assert 'hnx_lab_check_measured{check="F-01"} 0' in text
+    assert "hnx_lab_check_pass{check=" not in text
+
+
+def test_metrics_a_removed_criterion_leaves_the_file(tmp_path):
+    reg = _metrics_register(tmp_path, {"F-01": "exit 0", "F-02": "exit 0"})
+    _, prom, _ = _metrics_run(tmp_path, reg)
+    assert ("hnx_lab_check_pass", "F-02") in samples(prom)
+    _metrics_register(tmp_path, {"F-01": "exit 0"})
+    rc, prom, _ = _metrics_run(tmp_path, reg)
+    assert rc == 0 and {c for _, c in samples(prom)} == {"F-01", None}
+
+
+@pytest.mark.parametrize(
+    "partial", [["--only", "F-01"], ["--fast"], ["--skip", "F-02"]], ids=["only", "fast", "skip"]
+)
+def test_metrics_a_partial_run_writes_no_file_and_keeps_the_old_one(tmp_path, capsys, partial):
+    reg = _metrics_register(tmp_path, {"F-01": "exit 0", "F-02": "exit 0"})
+    rc, prom, _ = _metrics_run(tmp_path, reg, *partial)
+    assert rc == 0 and not prom.exists()
+    assert "did not execute the whole register" in capsys.readouterr().err
+    prom.write_text("old\n")
+    _metrics_run(tmp_path, reg, *partial)
+    assert prom.read_text() == "old\n"
+
+
+def test_metrics_a_module_run_writes_no_file(tmp_path):
+    reg = _metrics_register(tmp_path, {}, [crit("demo/one", "exit 0", cadence="*-*-* *:00:00 UTC")])
+    rc, prom, _ = _metrics_run(tmp_path, reg, "--module", "demo", "--cadence", "hourly")
+    assert rc == 0 and not prom.exists()
+
+
+@pytest.mark.parametrize("target", ["missing-dir", "symlink", "pipe"])
+def test_metrics_an_unwritable_target_changes_neither_exit_code_nor_results(
+    tmp_path, capsys, target
+):
+    reg = _metrics_register(tmp_path, {"F-01": "exit 1"})
+    prom = tmp_path / "checks.prom"
+    other = tmp_path / "other"
+    other.write_text("keep\n")
+    if target == "missing-dir":
+        prom = tmp_path / "none" / "checks.prom"
+    elif target == "symlink":
+        prom.symlink_to(other)
+    else:
+        os.mkfifo(prom)
+    out = tmp_path / "results.json"
+    rc = inv_main(["run", str(reg), "--out", str(out), "--no-notify", "--metrics-out", str(prom)])
+    assert rc == 1 and other.read_text() == "keep\n"
+    assert json.loads(out.read_text())["results"]["F-01"]["status"] == "fail"
+    said = capsys.readouterr()
+    assert [
+        ln for ln in said.err.splitlines() if "metrics not written" in ln
+    ] == said.err.splitlines()
+    assert len(said.err.splitlines()) == 1 and "F-01" in said.out
+
+
+def test_metrics_the_file_is_0644_under_the_units_umask_and_rewritten_whole(tmp_path):
+    prom = tmp_path / "checks.prom"
+    old = os.umask(0o077)
+    try:
+        write_metrics(prom, "a long first text\n" * 20)
+        assert prom.stat().st_mode & 0o777 == 0o644
+        inode = prom.stat().st_ino
+        write_metrics(prom, "short\n")
+    finally:
+        os.umask(old)
+    assert prom.read_text() == "short\n" and prom.stat().st_ino == inode  # in place

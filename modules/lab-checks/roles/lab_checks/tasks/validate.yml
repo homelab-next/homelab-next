@@ -15,6 +15,7 @@
       - lab_checks_valid_for is match('^(hourly|daily|weekly|monthly|every-[0-9]{1,4}[mh])\Z')
       - lab_checks_max_runtime_s | int >= 60
       - lab_checks_results_max_age_s | int >= 60
+      - lab_checks_textfile_dir == '' or lab_checks_textfile_dir is match('^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z')
       - lab_checks_results_group == '' or lab_checks_results_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
       - lab_checks_results_group not in ['root', lab_checks_owner_group]
       - >-
