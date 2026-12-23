@@ -81,6 +81,13 @@ server keeps the last two), then writes a gzip tar of **that newest snapshot onl
 The live database is not read by the job. The data blocks (immutable files), the node's key and the cluster layout are not in the
 scheduled copy: they travel in the guest's image backup. The previous copy is kept once (`.prev`). The service is not stopped.
 
+The command waits 300 s for its answer (Garage's default limit for an internal request, v2.5.0 `src/rpc/rpc_helper.rs`) and then
+reports `Error: 1 nodes returned an error`, while the server carries on: a copy of a large database takes longer than that. So the job does not go by the exit code: it takes the snapshot folder that is new, waits (at
+most an hour) until `db.sqlite` is there with no `db.sqlite-journal` beside it, checks that it holds tables and is as long as its
+header says, and archives that folder. A command that failed but left such a copy is a success, noted in the journal with the
+seconds waited. A copy cut off by a restart of the server keeps its journal and is refused, and the previous archive stays. Do not
+run `meta snapshot` again to retry: the server refuses a second one while the first runs.
+
 The snapshot is SQLite's `VACUUM INTO`, run by the server: it reads in a transaction of its own, and in WAL mode writers carry on
 beside it, but it reads and writes the whole database (disk load, and the write-ahead log grows while it runs). To restore the
 metadata from this copy, stop the server and put the archive's `db.sqlite` in place of `meta/db.sqlite` (with no `-wal` or `-shm`

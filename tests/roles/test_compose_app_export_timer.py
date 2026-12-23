@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import pwd
+import sqlite3
 import stat
 import sys
 from pathlib import Path
@@ -507,6 +508,269 @@ def test_a_malformed_pre_exec_or_stop_service_is_refused(env):
         job = {"service": "x", "engine": "tree", "path": str(src), **bad}
         mf, _ = manifest(env, [job])
         assert mod.main(["--manifest", str(mf)]) == 2
+
+
+# ------------------------------------------------- pre_exec.finish: a copy the server goes on writing
+class Clock:
+    """The clock and sleep the job is given: sleeping only moves the time and runs what falls due."""
+
+    def __init__(self, at=None):
+        self.t, self.at = 0.0, dict(at or {})
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, seconds):
+        assert seconds > 0
+        self.t += seconds
+        for due in sorted(d for d in self.at if d <= self.t):
+            self.at.pop(due)()
+
+
+class Server:
+    """A snapshot directory with an older copy and its archive, and the command that adds a new one."""
+
+    # sorts before the old folders: the server's clock was set back
+    NEW = "2025-01-01T00:00:00Z"
+
+    def __init__(self, tmp_path, monkeypatch, wait_s=600):
+        self.mod = load()
+        self.root = tmp_path / "state" / "snapshots"
+        for name in ("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"):
+            (self.root / name).mkdir(parents=True)
+            make_db(self.root / name / "db.sqlite", rows=1)
+        self.db = self.root / self.NEW / "db.sqlite"
+        self.journal = self.db.parent / "db.sqlite-journal"
+        self.command_fails, self.writes = False, lambda: None
+        monkeypatch.setattr(self.mod, "compose", self.compose)
+        job = {
+            "service": "meta",
+            "engine": "tree",
+            "path": str(self.root),
+            "newest": True,
+            "pre_exec": {
+                "service": "s",
+                "argv": ["x"],
+                "finish": {"file": "db.sqlite", "wait_s": wait_s},
+            },
+        }
+        self.manifest, export = manifest(tmp_path, [job])
+        self.archive = export / "meta" / "meta.tar.gz"
+        self.archive.parent.mkdir(parents=True)
+        self.archive.write_bytes(b"previous archive")
+
+    def compose(self, doc, service, argv, stdout):
+        self.writes()
+        if self.command_fails:
+            raise RuntimeError("s: exit 1: Error: 1 nodes returned an error")
+
+    def copy(self, rows=3, journal=False):
+        def write():
+            self.db.parent.mkdir()
+            make_db(self.db, rows=rows)
+            if journal:
+                self.journal.write_bytes(b"j")
+
+        self.writes = write
+
+    def run(self, clock):
+        return self.mod.main(["--manifest", str(self.manifest)], clock=clock, sleep=clock.sleep)
+
+    def archived_rows(self, tmp_path):
+        import tarfile
+
+        with tarfile.open(self.archive) as tar:
+            assert sorted(m.name for m in tar if m.isfile()) == ["tree/db.sqlite"]
+            (tmp_path / "got.sqlite").write_bytes(tar.extractfile("tree/db.sqlite").read())
+        con = sqlite3.connect(tmp_path / "got.sqlite")
+        try:
+            return con.execute("select count(*) from t").fetchone()[0]
+        finally:
+            con.close()
+
+
+def test_a_failed_command_that_leaves_a_sound_copy_is_waited_for_and_said(env, monkeypatch, capsys):
+    srv = Server(env, monkeypatch)
+    srv.copy(rows=7, journal=True)
+    srv.command_fails = True
+    clock = Clock({42: srv.journal.unlink})
+    assert srv.run(clock) == 0
+    assert srv.archived_rows(env) == 7  # the new folder, though its name sorts first
+    assert clock.t == 45
+    said = capsys.readouterr().err
+    assert "1 nodes returned an error" in said and "after 45 s of waiting: archived" in said
+
+
+def test_a_folder_name_with_uri_characters_is_checked_as_the_file_it_is(env, monkeypatch):
+    srv = Server(env, monkeypatch)
+    srv.db = srv.root / "a?b#c%41" / "db.sqlite"
+    srv.copy(rows=4)
+    assert srv.run(Clock()) == 0
+    assert srv.archived_rows(env) == 4
+
+
+def test_a_command_that_succeeds_archives_at_once_and_says_nothing(env, monkeypatch, capsys):
+    srv = Server(env, monkeypatch)
+    srv.copy(rows=5)
+    clock = Clock()
+    assert srv.run(clock) == 0
+    assert srv.archived_rows(env) == 5 and clock.t == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_an_empty_file_with_no_journal_yet_is_not_taken_for_the_copy(env, monkeypatch):
+    srv = Server(env, monkeypatch)
+
+    def begin():
+        srv.db.parent.mkdir()
+        srv.db.write_bytes(b"")
+
+    srv.writes, srv.command_fails = begin, True
+    clock = Clock({12: lambda: make_db(srv.db, rows=2)})
+    assert srv.run(clock) == 0
+    assert srv.archived_rows(env) == 2 and clock.t == 15
+
+
+@pytest.mark.parametrize("command_fails", [True, False])
+def test_no_new_folder_fails_and_keeps_the_previous_archive(
+    env, monkeypatch, capsys, command_fails
+):
+    srv = Server(env, monkeypatch)
+    srv.command_fails = command_fails
+    clock = Clock()
+    assert srv.run(clock) == 1
+    assert srv.archive.read_bytes() == b"previous archive" and clock.t == 0
+    want = "1 nodes returned an error" if command_fails else "0 new folders"
+    assert want in capsys.readouterr().err
+
+
+def test_two_new_folders_are_not_guessed_between(env, monkeypatch, capsys):
+    srv = Server(env, monkeypatch)
+
+    def two():
+        for name in ("a", "b"):
+            (srv.root / name).mkdir()
+            make_db(srv.root / name / "db.sqlite")
+
+    srv.writes = two
+    assert srv.run(Clock()) == 1
+    assert srv.archive.read_bytes() == b"previous archive"
+    assert "2 new folders" in capsys.readouterr().err
+
+
+def test_a_journal_that_never_goes_fails_after_wait_s(env, monkeypatch, capsys):
+    srv = Server(env, monkeypatch, wait_s=62)
+    srv.copy(journal=True)
+    srv.command_fails = True
+    clock = Clock()
+    assert srv.run(clock) == 1
+    assert clock.t == 62 and srv.archive.read_bytes() == b"previous archive"
+    said = capsys.readouterr().err
+    assert "not finished after 62 s (its journal is still there)" in said
+    assert "1 nodes returned an error" in said
+
+
+def test_a_folder_the_server_takes_away_ends_the_wait(env, monkeypatch, capsys):
+    srv = Server(env, monkeypatch)
+    srv.copy(journal=True)
+    srv.command_fails = True
+
+    def remove():
+        srv.db.unlink()
+        srv.journal.unlink()
+        srv.db.parent.rmdir()
+
+    clock = Clock({7: remove})
+    assert srv.run(clock) == 1
+    assert clock.t == 10 and "was removed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("fault", ["short", "long", "no table", "not sqlite"])
+def test_a_copy_that_is_not_sound_fails_and_keeps_the_previous_archive(
+    env, monkeypatch, capsys, fault
+):
+    srv = Server(env, monkeypatch)
+
+    def write():
+        srv.db.parent.mkdir()
+        if fault == "no table":
+            con = sqlite3.connect(srv.db)
+            con.execute("pragma user_version = 1")
+            con.close()
+        elif fault == "not sqlite":
+            srv.db.write_bytes(b"x" * 8192)
+        else:
+            make_db(srv.db, rows=2000)
+            data = srv.db.read_bytes()
+            srv.db.write_bytes(data[:-100] if fault == "short" else data + b"x" * 100)
+
+    srv.writes = write
+    assert srv.run(Clock()) == 1
+    assert srv.archive.read_bytes() == b"previous archive"
+    assert "the copy is not sound" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "finish,newest",
+    [
+        ({"file": "db.sqlite"}, True),
+        ({"file": "../db", "wait_s": 5}, True),
+        ({"file": 123, "wait_s": 5}, True),
+        ({"file": "db.sqlite", "wait_s": 0}, True),
+        ({"file": "db.sqlite", "wait_s": 5401}, True),
+        ({"file": "db.sqlite", "wait_s": "60"}, True),
+        ({"file": "db.sqlite", "wait_s": True}, True),
+        ({"file": "db.sqlite", "wait_s": 60, "x": 1}, True),
+        ("db.sqlite", True),
+        ({"file": "db.sqlite", "wait_s": 60}, False),
+    ],
+)
+def test_a_malformed_finish_is_refused_by_the_script_and_by_the_role(env, finish, newest):
+    mod = load()
+    job = {"pre_exec": {"service": "y", "argv": ["/x"], "finish": finish}, "newest": newest}
+    mf, _ = manifest(env, [{"service": "x", "engine": "tree", "path": "/a/b/c", **job}])
+    assert mod.main(["--manifest", str(mf)]) == 2
+    entry = {"name": "x", "kind": "tree", "path": "/a/b/c", **job}
+    r = run_role(
+        env, "compose_app", "export_timer", role_vars(env, compose_app_export_files=[entry])
+    )
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "compose_app_export_files: each entry" in out, out
+
+
+def test_finish_reaches_the_manifest_and_a_pre_exec_without_it_is_rendered_as_before(tmp_path):
+    plain = {"service": "app", "argv": ["/bin/snapshot"]}
+    for case, pre in (
+        ("without", plain),
+        ("with", {**plain, "finish": {"file": "db.sqlite", "wait_s": 3600}}),
+    ):
+        work = tmp_path / case
+        work.mkdir()
+        entry = {
+            "name": "state",
+            "kind": "tree",
+            "path": "/srv/app/state",
+            "newest": True,
+            "pre_exec": pre,
+        }
+        r = run_role(
+            work,
+            "compose_app",
+            "export_timer",
+            role_vars(work, spec={"services": {}}, compose_app_export_files=[entry]),
+        )
+        assert r.returncode == 0, r.stdout + r.stderr
+        mf = json.loads((work / "opt" / "export-manifest.json").read_text())
+        assert mf["jobs"] == [
+            {
+                "service": "state",
+                "engine": "tree",
+                "path": "/srv/app/state",
+                "exclude": [],
+                "pre_exec": pre,
+                "newest": True,
+            }
+        ]
 
 
 # ------------------------------------------------------------------ the role's timer task
