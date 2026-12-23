@@ -435,3 +435,181 @@ def test_the_listed_name_needs_its_settings(tmp_path):
 def test_a_question_that_could_leave_is_refused(tmp_path, change):
     with pytest.raises(checks.CheckError, match="listed_dns"):
         site(tmp_path, dns={**DNS, **change})
+
+
+def entry(ident, name, rule, **more):
+    return {**DNS, "id": ident, "name": name, "expect": [rule], **more}
+
+
+TWO = [entry("first", "listed.test", "900"), entry("second", "other.test", "901")]
+NO_CLAIM = {"cron-file": ["100001"]}  # a list's entries hold the claims
+
+
+def listed(tmp_path, lab, dns=TWO, **kw):
+    conf, inv = site(tmp_path, dns=dns, expect=kw.pop("expect", NO_CLAIM))
+    return checks.run_check(
+        "dns-listed-name", HOST, conf, inv, tmp_path / "state", started_by="tester",
+        window=timedelta(minutes=10), remote=lab.remote, now=lab.now, sleep=lab.sleep, **kw,
+    )  # fmt: skip
+
+
+def test_one_entry_of_several_is_asked_and_scored_by_its_own_claim(tmp_path):
+    lab = Lab(tmp_path, alerts=[("901", 2, True, "sensor-a")])
+    got = listed(tmp_path, lab, entry="second")
+    assert (got["entry"], got["claimed_rules"], got["verdict"]) == ("second", ["901"], "caught")
+    (action,) = [t for _, c, t in lab.commands if c == "sudo -n sh -s"]
+    assert f"{got['marker']}.other.test" in action
+    assert "listed.test" not in action
+    # the other entry claims another rule, so it need not wait; its result does not replace this one
+    other = listed(tmp_path, lab, entry="first")
+    assert other["verdict"] == "seen_other"
+    out = checks.report(tmp_path / "state")
+    assert [(r["entry"], r["verdict"]) for r in out["rows"]] == [
+        ("first", "seen_other"),
+        ("second", "caught"),
+    ]
+    assert [g["entry"] for g in out["gaps"]] == ["first"]
+    with pytest.raises(checks.CheckError, match="would read missed"):
+        listed(tmp_path, lab, entry="second")
+
+
+def test_entries_that_claim_one_rule_wait_for_each_other(tmp_path):
+    lab = Lab(tmp_path, alerts=[("900", 2, True, "sensor-a")])
+    both = [entry("first", "listed.test", "900"), entry("second", "other.test", "900")]
+    listed(tmp_path, lab, dns=both, entry="first")
+    lab.commands.clear()
+    with pytest.raises(checks.CheckError, match="would read missed"):
+        listed(tmp_path, lab, dns=both, entry="second")
+    assert lab.commands == []
+
+
+def test_the_single_mappings_results_and_wait_go_on_under_a_list(tmp_path):
+    """A result and a ``last-`` file of the old form, then the same name as a list entry."""
+    lab = Lab(tmp_path, alerts=[("900", 2, True, "sensor-a")])
+    old = run(tmp_path, lab, name="dns-listed-name", expect={"dns-listed-name": ["900"]}, dns=DNS)
+    assert "entry" not in old
+    kept = [entry("first", "listed.test", "900", single_results=True), TWO[1]]
+    lab.commands.clear()
+    with pytest.raises(checks.CheckError, match="would read missed"):
+        listed(tmp_path, lab, dns=kept, entry="first")
+    lab.clock += timedelta(hours=1)
+    lab.alerts = [("5715", 0, False, "sensor-a")]  # the sensor lives, the rule is silent
+    new = listed(tmp_path, lab, dns=kept, entry="first")
+    assert "entry" not in new
+    (row,) = checks.report(tmp_path / "state")["rows"]
+    assert (row["run_id"], row["verdict"]) == (new["run_id"], "missed")
+
+
+@pytest.mark.parametrize(
+    ("asked", "match"),
+    [(None, "say which: first, second"), ("third", "no listed_dns entry")],
+)
+def test_a_list_needs_an_entry_that_is_there(tmp_path, asked, match):
+    lab = Lab(tmp_path)
+    with pytest.raises(checks.CheckError, match=match):
+        listed(tmp_path, lab, entry=asked)
+    assert lab.commands == []
+
+
+def test_only_the_listed_name_has_entries(tmp_path):
+    conf, inv = site(tmp_path)
+    with pytest.raises(checks.CheckError, match="has entries"):
+        checks.run_check(
+            "cron-file", HOST, conf, inv, tmp_path / "s", started_by="t", entry="first"
+        )
+
+
+@pytest.mark.parametrize(
+    ("levels", "file_limit", "refused"),
+    [
+        ({"level": 12}, 11, True),
+        ({"level": 12, "max_level": 12}, 11, False),  # the entry's own limit wins
+        ({"level": 8, "max_level": 7}, None, True),
+        ({"level": 11}, 11, False),
+        ({}, None, False),  # no limit anywhere: no level is needed
+        ({"level": 12}, None, False),
+    ],
+)
+def test_a_level_above_the_limit_needs_the_word(tmp_path, levels, file_limit, refused):
+    lab = Lab(tmp_path, alerts=[("900", 2, True, "sensor-a")])
+    conf, inv = site(
+        tmp_path, dns=[entry("first", "listed.test", "900", **levels)], expect=NO_CLAIM
+    )
+    if file_limit is not None:
+        path = tmp_path / "checks.yml"
+        doc = json.loads(path.read_text()) | {"max_level": file_limit}
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        conf = checks.load_checks(path)
+    args = ("dns-listed-name", HOST, conf, inv, tmp_path / "state")
+    kw = {"started_by": "t", "remote": lab.remote, "now": lab.now, "sleep": lab.sleep}
+    if refused:
+        with pytest.raises(checks.CheckError, match="allow-high-level"):
+            checks.run_check(*args, **kw)
+        assert lab.commands == []
+    assert checks.run_check(*args, **kw, allow_high_level=refused)["verdict"] == "caught"
+
+
+@pytest.mark.parametrize(
+    "dns",
+    [[TWO[0]], DNS, [{**TWO[0], "max_level": 7}]],
+    ids=["list", "single", "own-limit"],
+)
+def test_a_limit_without_a_stated_level_is_refused(tmp_path, dns):
+    site(tmp_path)
+    path = tmp_path / "checks.yml"
+    limit = {} if isinstance(dns, list) and "max_level" in dns[0] else {"max_level": 11}
+    claims = {"dns-listed-name": ["900"]} if dns is DNS else NO_CLAIM
+    doc = json.loads(path.read_text()) | {"expect": claims, "listed_dns": dns} | limit
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(checks.CheckError, match="state its level"):
+        checks.load_checks(path)
+
+
+def test_the_cli_passes_the_entry_and_the_word_on(tmp_path, capsys, monkeypatch):
+    site(tmp_path, dns=TWO, expect=NO_CLAIM)
+    seen = {}
+
+    def fake(*args, **kw):
+        seen.update(kw)
+        raise checks.CheckError("stop here")
+
+    monkeypatch.setattr(checks, "run_check", fake)
+    cli.main(
+        ["check", "--checks", str(tmp_path / "checks.yml"), "--guests", str(tmp_path / "guests"),
+         "--state", str(tmp_path / "s"), "--check", "dns-listed-name", "--target", HOST,
+         "--entry", "second", "--allow-high-level"]
+    )  # fmt: skip
+    assert (seen["entry"], seen["allow_high_level"]) == ("second", True)
+
+
+@pytest.mark.parametrize(
+    "dns",
+    [
+        [{**TWO[0], "resolver": "resolver.test"}],  # the guard holds for every entry
+        [TWO[0], {**TWO[1], "resolver": socket.gethostbyname("localhost")}],
+        [TWO[0], {**TWO[1], "id": "first"}],
+        [TWO[0], {**TWO[1], "name": "listed.test"}],
+        [{**TWO[0], "id": "Not A Slug"}],
+        [{**TWO[0], "expect": ["x"]}],
+        [{**TWO[0], "expect": "900"}],
+        [{**TWO[0], "levle": 12}],  # a misspelt limit is not ignored
+        [{**TWO[0], "level": "12"}],
+        [{**TWO[0], "max_level": True}],
+        [DNS],  # no id, no claim
+        [{**TWO[0], "single_results": True}, {**TWO[1], "single_results": True}],
+        [],
+        {**DNS, "levle": 12},
+    ],
+)
+def test_a_bad_list_is_refused(tmp_path, dns):
+    site(tmp_path)
+    path = tmp_path / "checks.yml"
+    doc = json.loads(path.read_text()) | {"expect": NO_CLAIM, "listed_dns": dns}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(checks.CheckError, match="checks file"):
+        checks.load_checks(path)
+
+
+def test_a_list_and_a_claim_in_expect_together_are_refused(tmp_path):
+    with pytest.raises(checks.CheckError, match="hold the claims"):
+        site(tmp_path, dns=TWO, expect={"dns-listed-name": ["900"]})

@@ -3,8 +3,11 @@
 
 The catalogue (:data:`CHECKS`) is closed: the commands are here, not in a settings file, and each
 one removes what it made.  The site's checks file says only *where* (``targets``, empty by
-default; for the listed-name lookup also which name, resolver and sensor) and *which engine rules* it claims for each check (``expect``; an empty list claims none,
-so the check must come out ``missed``: the negative control).
+default; for the listed-name lookup also which name, resolver and sensor) and *which engine rules*
+it claims for each check (``expect``; an empty list claims none, so the check must come out
+``missed``: the negative control).  The listed-name lookup may have several entries, each with its
+own id, name and claim; one run asks for one of them.  An entry's rule ``level`` is what the site
+states (nothing here reads the rules): above ``max_level`` a run needs ``allow_high_level``.
 
 This is not the chain guard of :mod:`.guard`: a chain runs abilities that a file names, so it
 needs an isolated range guest; a check can only be one of the entries below.  It still refuses
@@ -67,6 +70,8 @@ _GIVE_UP = timedelta(minutes=15)
 SSH_USER = "claude"
 #: a rule with an hourly alert threshold would read a second run as a miss
 QUIET = {"dns-listed-name": timedelta(hours=1)}
+#: the check that asks for a name of the site's ``listed_dns``
+LISTED = "dns-listed-name"
 _DOMAIN = re.compile(r"(?=.{4,190}\Z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
 #: the job's clock against the manager's: the marker is unique, so an earlier start admits nothing else
 _SKEW = timedelta(seconds=60)
@@ -107,6 +112,16 @@ class ListedDns:
     name: str  # a name one of the site's DNS rules lists
     resolver: str  # the site's own resolver, by private IPv4 address
     sensor: str  # the SIEM agent that sees the question, so whose alerts count
+    id: str = ""  # tells the entries of a list apart; "" for the single mapping
+    expect: tuple[str, ...] | None = None  # the entry's claim; None: ``expect[LISTED]``
+    level: int | None = None  # the claimed rule's level, as the site states it
+    max_level: int | None = None  # the entry's limit, else the file's
+    single_results: bool = False  # its results go on under the single mapping's key, without id
+
+    @property
+    def key(self) -> str:
+        """The entry part of a result's key."""
+        return "" if self.single_results else self.id
 
 
 def ssh_source(marker: str) -> str:
@@ -242,37 +257,88 @@ class ChecksFile:
     expect: dict[str, tuple[str, ...]]  # check -> engine rule ids
     manager: str  # user@host of the SIEM manager
     alerts_file: str
-    listed_dns: ListedDns | None = None
+    listed_dns: tuple[ListedDns, ...] = ()
 
 
 def load_checks(path: str | Path) -> ChecksFile:
     try:
         doc = yaml.load(Path(path).read_text(encoding="utf-8"), Loader=UniqueKeyStrDateLoader)
         required = {"schema", "targets", "expect", "manager"}
-        if set(doc) - {"listed_dns"} != required or doc["schema"] != SCHEMA:
+        if set(doc) - {"listed_dns", "max_level"} != required or doc["schema"] != SCHEMA:
             raise CheckError(
                 f"checks file: keys are schema ({SCHEMA}), targets, expect, manager "
-                "and optionally listed_dns"
+                "and optionally listed_dns, max_level"
             )
         targets = {str(t["name"]): str(t["address"]) for t in doc["targets"]}
         expect = {str(k): tuple(str(r) for r in v) for k, v in doc["expect"].items()}
         ssh, alerts = str(doc["manager"]["ssh"]), str(doc["manager"]["alerts_file"])
-        dns = None
+        limit = _level(doc, "max_level")
+        dns: tuple[ListedDns, ...] = ()
         if "listed_dns" in doc:
-            d = doc["listed_dns"]
-            dns = ListedDns(str(d["name"]), str(d["resolver"]), str(d["sensor"]))
+            raw = doc["listed_dns"]
+            many = isinstance(raw, list)
+            if many and (not raw or LISTED in expect):
+                raise CheckError(
+                    f"checks file: a listed_dns list is not empty, and its entries hold the "
+                    f"claims (no expect.{LISTED})"
+                )
+            dns = tuple(_entry(d, many, limit) for d in (raw if many else [raw]))
     except (OSError, UnicodeDecodeError, yaml.YAMLError, TypeError, KeyError, AttributeError) as e:
         raise CheckError(f"checks file unreadable: {type(e).__name__}: {e}") from None
     if len(targets) != len(doc["targets"]) or not all(_NAME.match(n) for n in targets):
         raise CheckError("checks file: a target name is repeated or not a host name")
     unknown = sorted(set(expect) - set(CHECKS))
-    if unknown or not all(r.isdigit() for rules in expect.values() for r in rules):
+    claims = [*expect.values(), *(d.expect for d in dns if d.expect is not None)]
+    if unknown or not all(r.isdigit() for rules in claims for r in rules):
         raise CheckError(f"checks file: expect maps a known check to rule ids; unknown: {unknown}")
     if not _SSH.match(ssh) or not _PATH.match(alerts):
         raise CheckError("checks file: manager.ssh is user@host and alerts_file an absolute path")
-    if dns is not None:
-        _assert_dns(dns)
+    for d in dns:
+        _assert_dns(d)
+    if len({d.id for d in dns}) != len(dns) or len({d.name for d in dns}) != len(dns):
+        raise CheckError("checks file: a listed_dns id or name is repeated")
+    if sum(d.single_results for d in dns) > 1:
+        raise CheckError("checks file: listed_dns has single_results on one entry at most")
     return ChecksFile(targets, expect, ssh, alerts, dns)
+
+
+def _level(doc: dict[str, Any], key: str) -> int | None:
+    if key not in doc:
+        return None
+    value = doc[key]
+    if type(value) is not int or value < 0:
+        raise CheckError(f"checks file: {key} is a whole number, 0 or more")
+    return value
+
+
+def _entry(d: dict[str, Any], many: bool, limit: int | None) -> ListedDns:
+    """One ``listed_dns`` mapping.  A misspelt key is refused: it could be the level limit."""
+    needed = {"name", "resolver", "sensor"} | ({"id", "expect"} if many else set())
+    allowed = needed | {"level", "max_level"} | ({"single_results"} if many else set())
+    if not needed <= set(d) <= allowed:
+        raise CheckError(
+            f"checks file: a listed_dns entry has {', '.join(sorted(needed))} and optionally "
+            f"{', '.join(sorted(allowed - needed))}"
+        )
+    ident, claim, single = "", None, False
+    if many:
+        ident, single = str(d["id"]), d.get("single_results", False)
+        if not _NAME.match(ident) or not isinstance(single, bool):
+            raise CheckError(
+                "checks file: a listed_dns id is a short slug, single_results true or false"
+            )
+        if not isinstance(d["expect"], list):
+            raise CheckError("checks file: a listed_dns entry's expect is a list of rule ids")
+        claim = tuple(str(r) for r in d["expect"])
+    own, level = _level(d, "max_level"), _level(d, "level")
+    top = limit if own is None else own
+    if top is not None and level is None:  # a forgotten level would turn the limit off
+        raise CheckError(
+            f"checks file: listed_dns entry {ident or d['name']}: max_level is set, state its level"
+        )
+    return ListedDns(
+        str(d["name"]), str(d["resolver"]), str(d["sensor"]), ident, claim, level, top, single
+    )
 
 
 def _assert_dns(dns: ListedDns) -> None:
@@ -333,6 +399,29 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _pick(checks: ChecksFile, name: str, entry: str | None) -> ListedDns | None:
+    """The ``listed_dns`` entry this run asks for, or None for a check that asks for none."""
+    if name != LISTED:
+        if entry is not None:
+            raise CheckError(f"only {LISTED} has entries")
+        return None
+    if not checks.listed_dns:
+        raise CheckError("the checks file has no listed_dns: nothing to look up")
+    ids = ", ".join(d.id for d in checks.listed_dns if d.id)
+    if entry is None:
+        if len(checks.listed_dns) > 1:
+            raise CheckError(f"listed_dns has several entries, say which: {ids}")
+        return checks.listed_dns[0]
+    for d in checks.listed_dns:
+        if d.id and d.id == entry:
+            return d
+    raise CheckError(f"no listed_dns entry {entry!r} (there are: {ids or 'none with an id'})")
+
+
+def _last(state: str | Path, name: str, entry: str, target: str) -> Path:
+    return Path(state) / "-".join(filter(None, ("last", name, entry, target)))
+
+
 def run_check(
     name: str,
     target: str,
@@ -346,27 +435,44 @@ def run_check(
     remote: Remote | None = None,
     now: Callable[[], datetime] = _now,
     sleep: Callable[[float], None] = time.sleep,
+    entry: str | None = None,
+    allow_high_level: bool = False,
 ) -> dict[str, Any]:
     """Run one check and wait up to ``window`` for its alert.  Returns (and stores) the result."""
     if name not in CHECKS:
         raise CheckError(f"no such check: {name}")
-    if name not in checks.expect:
+    dns = _pick(checks, name, entry)
+    claim = dns.expect if dns and dns.expect is not None else checks.expect.get(name)
+    if claim is None:
         raise CheckError(f"the checks file says nothing of {name} (an empty list claims no rule)")
     if window <= timedelta(0):
         raise CheckError("the window is longer than nothing")
     address = assert_listed(target, checks, inventory)
-    dns = checks.listed_dns if name == "dns-listed-name" else None
-    if name == "dns-listed-name" and dns is None:
-        raise CheckError("the checks file has no listed_dns: nothing to look up")
-    last = Path(state) / f"last-{name}-{target}"
+    over = dns and None not in (dns.level, dns.max_level) and dns.level > dns.max_level
+    if over and not allow_high_level:
+        raise CheckError(
+            f"{name}: the claimed rule's level {dns.level} is above max_level "
+            f"{dns.max_level}; say --allow-high-level to run it"
+        )
+    key = dns.key if dns else ""
+    last = _last(state, name, key, target)
     quiet = QUIET.get(name)
-    if quiet and last.exists():
-        before = datetime.fromisoformat(last.read_text(encoding="utf-8").strip())
-        if now() - before < quiet:
-            raise CheckError(f"{name} ran on {target} under {quiet} ago: it would read missed")
+    if quiet:  # this entry, and any other that claims one of the same rules
+        shared = [
+            _last(state, name, d.key, target)
+            for d in checks.listed_dns
+            if dns and set(claim) & set(d.expect or ())
+        ]
+        for p in (last, *shared):
+            if p.exists():
+                before = datetime.fromisoformat(p.read_text(encoding="utf-8").strip())
+                if now() - before < quiet:
+                    raise CheckError(
+                        f"{name} ran on {target} under {quiet} ago: it would read missed"
+                    )
     watched = dns.sensor if dns else target  # whose alerts count
     remote = remote or ssh_remote()
-    check, expect = CHECKS[name], set(checks.expect[name])
+    check, expect = CHECKS[name], set(claim)
     run_id = f"{now():%Y%m%dt%H%M%S}-{secrets.token_hex(3)}"
     marker = f"hnx-validation-{run_id}"
     where = {"inode": 0, "offset": -1}
@@ -466,6 +572,7 @@ def run_check(
     result = {
         "run_id": run_id,
         "check": name,
+        **({"entry": key} if key else {}),
         "technique": check.technique,
         "target": target,
         "claimed_rules": sorted(expect),
@@ -490,19 +597,20 @@ _SCORED = ("caught", "seen_other", "missed")
 
 
 def report(state: str | Path) -> dict[str, Any]:
-    """The newest answer per check and target, the score, and each miss as a gap entry.  A later
+    """The newest answer per check (and ``listed_dns`` entry) and target, the score, and each miss as a gap entry.  A later
     catch closes a gap; a run that could not measure changes nothing.  Writes ``gaps.json``."""
     results = []
     for p in Path(state).glob("runs/*.result.json"):
         results.append(json.loads(p.read_text(encoding="utf-8")))
-    rows: dict[tuple[str, str], dict[str, Any]] = {}
+    rows: dict[tuple[str, str, str], dict[str, Any]] = {}
     for r in sorted(results, key=lambda r: r["run_id"]):
-        key = (r["check"], r["target"])
+        key = (r["check"], r.get("entry", ""), r["target"])
         if r["verdict"] in _SCORED or key not in rows or rows[key]["verdict"] not in _SCORED:
             rows[key] = r
     table = [rows[k] for k in sorted(rows)]
     gaps = [
         {k: r[k] for k in ("technique", "check", "target", "claimed_rules", "started_at", "run_id")}
+        | ({"entry": r["entry"]} if "entry" in r else {})
         | {"why": "no rule claimed" if not r["claimed_rules"] else "the claimed rule did not alert"}
         for r in table
         if r["verdict"] in ("missed", "seen_other")

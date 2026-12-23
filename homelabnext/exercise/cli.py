@@ -3,7 +3,8 @@
 
 ``check --checks F --guests DIR --state DIR --check NAME --target HOST`` runs one harmless
 technique on one listed test guest, waits (``--window-minutes``, 60) for the SIEM's alert and
-records ``caught`` or ``missed`` (docs/detection-checks.md).  Exit codes: 0 caught, 1 missed,
+records ``caught`` or ``missed`` (docs/detection-checks.md).  ``--entry ID`` takes one of several
+``listed_dns`` entries; ``--allow-high-level`` runs a rule above ``max_level``.  Exit codes: 0 caught, 1 missed,
 seen only by another rule, or blind, 2 refused (nothing was run), 3 the cleanup could not be
 verified, 100 could not measure.  ``report --state DIR`` prints the score and the gaps.
 
@@ -49,6 +50,12 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--state", required=True, help="directory for run records and results")
     r.add_argument("--check", required=True, choices=sorted(checks.CHECKS))
     r.add_argument("--target", required=True, help="a guest name from the checks file's list")
+    r.add_argument("--entry", help=f"the id of one listed_dns entry ({checks.LISTED} only)")
+    r.add_argument(
+        "--allow-high-level",
+        action="store_true",
+        help="run although the entry's stated level is above max_level",
+    )
     r.add_argument("--window-minutes", type=int, default=checks.WINDOW_MINUTES)
     r.add_argument("--poll-seconds", type=int, default=60)
     r.add_argument("--known-hosts", help="ssh known_hosts file")
@@ -73,6 +80,8 @@ def _check(args: argparse.Namespace) -> int:
             window=timedelta(minutes=args.window_minutes),
             poll=max(5, args.poll_seconds),
             remote=checks.ssh_remote(options),
+            entry=args.entry,
+            allow_high_level=args.allow_high_level,
         )
     except (checks.CheckError, guard.TargetRefused) as exc:
         print(f"hnx exercise: refused: {exc}", file=sys.stderr)
@@ -92,9 +101,8 @@ def _report(args: argparse.Namespace) -> int:
         return 0
     print(f"caught {out['caught']} of {out['scored']} scored")
     for r in out["rows"]:
-        print(
-            f"{r['verdict']:10} {r['technique']:10} {r['check']:15} {r['target']}  {r['started_at']}"
-        )
+        check = "/".join(filter(None, (r["check"], r.get("entry"))))
+        print(f"{r['verdict']:10} {r['technique']:10} {check:15} {r['target']}  {r['started_at']}")
     for g in out["gaps"]:
         print(f"gap: {g['technique']} on {g['target']}: {g['why']} (run {g['run_id']})")
     return 0
