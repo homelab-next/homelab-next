@@ -1,0 +1,86 @@
+{
+  "schema": "homelabnext.app_requests/1",
+  "why": null,
+  "last_read": "2026-09-21T14:13:20Z",
+  "can_decide": true,
+  "waiting": 2,
+  "requests": [
+    {
+      "id": "req-0a1b2c3d4e5f6a7b",
+      "digest": "sha256:abababababababababababababababababababababababababababababababab",
+      "risk": "unrated",
+      "broker": {
+        "state": "unread",
+        "said": "The broker's score for this request could not be read.",
+        "score": null,
+        "of": null,
+        "tier": null,
+        "gate_only_watching": null,
+        "gate_applies": null,
+        "reasons": [],
+        "risk_by": "broker",
+        "claimed_risk": null
+      },
+      "kind": "service.restart",
+      "agent": "profile:triage",
+      "title": "service.restart svc:queue",
+      "summary": "",
+      "created": "2026-09-21T14:08:20Z",
+      "verdict": {
+        "said": "unvalidated",
+        "look": "none"
+      },
+      "grounding": {
+        "outcome": "none",
+        "said": "no validator answer",
+        "cited": null,
+        "grounded": null,
+        "absent": null,
+        "unknown_technique": null
+      },
+      "approval_state": "none",
+      "can_decide": true
+    },
+    {
+      "id": "req-1a2b3c4d5e6f7a8b",
+      "digest": "sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "risk": "unrated",
+      "broker": {
+        "state": "not_judged",
+        "said": "The broker did not score this request.",
+        "score": null,
+        "of": null,
+        "tier": null,
+        "gate_only_watching": null,
+        "gate_applies": null,
+        "reasons": [],
+        "risk_by": "request",
+        "claimed_risk": null
+      },
+      "kind": "proposal",
+      "agent": "j7-lead",
+      "title": "Rotate keys",
+      "summary": "",
+      "created": "2026-09-21T12:13:20Z",
+      "verdict": {
+        "said": "validated",
+        "look": "ok"
+      },
+      "grounding": {
+        "outcome": "review",
+        "cited": 2,
+        "grounded": 1,
+        "absent": [
+          {
+            "kind": "cve",
+            "count": 1
+          }
+        ],
+        "unknown_technique": 0,
+        "said": "grounding 1 of 2, not in the proposal: cve"
+      },
+      "approval_state": "none",
+      "can_decide": true
+    }
+  ]
+}

@@ -84,7 +84,14 @@ class FakeBroker:
 
     def audit(self, *, tail=50, **match):
         self._check()
-        rows = [r for r in self.audit_rows if all(r.get(k) == v for k, v in match.items() if v)]
+        # as the real broker: every waiting request has the record of its filing
+        filed = {r.get("request_id") for r in self.audit_rows if r.get("operation") == "submit"}
+        records = [
+            {"operation": "submit", "outcome": "ok", "request_id": r["request_id"]}
+            for r in self.rows
+            if r["request_id"] not in filed
+        ] + self.audit_rows
+        rows = [r for r in records if all(r.get(k) == v for k, v in match.items() if v)]
         return rows[-tail:]
 
     def _decide(self, op, rid, issuer, subject, note=None):

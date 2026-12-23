@@ -166,6 +166,11 @@ font-size:.85rem}.flt>span{color:var(--mute);min-width:3.6rem}.flt .chips{margin
 .ap .body{margin-top:.6rem;padding:.4rem .75rem;background:var(--bg);border-radius:.3rem;
 max-height:34rem;overflow:auto}.tblwrap{overflow-x:auto}
 .dec-approve{color:var(--ap-low)}.dec-deny{color:var(--ap-crit)}
+.broker{margin-top:.5rem;padding:.4rem .6rem;border:1px solid var(--line);border-left-width:.3rem;
+border-radius:.3rem;font-size:.88rem;overflow-wrap:anywhere}.broker p{margin:0}
+.broker ul{margin:.2rem 0 0;padding-left:1.1rem}.bwhy{margin-top:.2rem}.bclaim{color:var(--mute);font-size:.78rem}
+.b-critical{border-left-color:var(--ap-crit)}.b-high{border-left-color:var(--ap-high)}
+.b-medium{border-left-color:var(--ap-med)}.b-low{border-left-color:var(--ap-low)}
 .state{margin-top:.55rem;padding:.5rem .75rem;border-radius:.3rem;background:var(--bg);
 border-left:3px solid var(--mute)}.st-approved{border-left-color:var(--ap-low)}
 .st-applied{border-left-color:var(--ap-low)}.st-denied{border-left-color:var(--ap-crit)}

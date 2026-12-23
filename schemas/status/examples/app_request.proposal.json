@@ -6,6 +6,18 @@
     "id": "req-1a2b3c4d5e6f7a8b",
     "digest": "sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
     "risk": "unrated",
+    "broker": {
+      "state": "judged",
+      "said": "Broker's score 7 of 12 for filing this proposal, not for what it proposes: the filing would wait for you. The gate was only watching then.",
+      "score": 7,
+      "of": 12,
+      "tier": "needs_approval",
+      "gate_only_watching": true,
+      "gate_applies": true,
+      "reasons": [],
+      "risk_by": "request",
+      "claimed_risk": null
+    },
     "kind": "proposal",
     "agent": "j7-lead",
     "title": "Rotate keys",

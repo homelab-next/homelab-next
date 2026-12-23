@@ -5,7 +5,24 @@
   "request": {
     "id": "req-0a1b2c3d4e5f6a7b",
     "digest": "sha256:abababababababababababababababababababababababababababababababab",
-    "risk": "unrated",
+    "risk": "high",
+    "broker": {
+      "state": "judged",
+      "said": "Broker's score 7 of 12 when filed: would wait for you. The gate was only watching then.",
+      "score": 7,
+      "of": 12,
+      "tier": "needs_approval",
+      "gate_only_watching": true,
+      "gate_applies": true,
+      "reasons": [
+        "cannot be undone",
+        "touches several guests",
+        "touches app settings",
+        "reaches a service you use"
+      ],
+      "risk_by": "broker",
+      "claimed_risk": null
+    },
     "kind": "service.restart",
     "agent": "profile:triage",
     "title": "service.restart svc:queue",
