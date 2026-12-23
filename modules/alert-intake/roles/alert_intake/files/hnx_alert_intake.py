@@ -25,10 +25,11 @@ One event is one ``homelabnext.alert.created`` document (CloudEvents structured 
   after a downstream failure (502) resumes where it stopped and never double-counts or re-pages.
 * **Deduplicated** on ``detection``, the sorted ``entities`` and the source's rule when the event names one: a repeat
   while the alert is still new collapses into it and raises its count (the contract's rule, done by
-  the case store).  A repeat never pages.
+  the case store).  A repeat never pages.  An alert made by an attempt whose answer was lost is
+  not a repeat when the same event comes again: no other event made it, so it is paged and announced.
 * **Alerts, not cases**: the alert is recorded with ``create_alert``; ``promote`` runs only when
   the overlay's promotion policy names a severity and the alert reaches it (default: never).
-* **Paging is conservative**: a NEW alert (count 1) at or above the paging severity (default
+* **Paging is conservative**: a NEW alert (not a repeat) at or above the paging severity (default
   ``high``) is sent once through the shared notification sender (``homelabnext.notify``).  Canary alerts (a detection id under the
   canary prefix) are recorded, dismissed with the reason ``canary`` and never page.
 * **An event for an agent** (off unless ``ALERT_INTAKE_EVENT_URL`` is set): after a NEW alert that
@@ -289,6 +290,19 @@ class State:
         if len(self.store.keys()) > MAX_SEEN + 100:
             self.store.rewrite(_prune)
 
+    def first_seen_by_another(self, alert_id: str, event_id: str) -> bool:
+        """Whether another event already stands as the one that made this alert.  When that event is
+        older than the newest MAX_SEEN the answer is no: one page too many, not one too few."""
+        return any(
+            key != event_id and rec.get("alert") == alert_id and _is_new(rec)
+            for key, rec in self.store.items().items()
+        )
+
+
+def _is_new(rec: dict[str, Any]) -> bool:
+    """Whether the event made its alert (and so may page and be announced), not repeated it."""
+    return bool(rec.get("new", rec.get("count", 1) == 1))
+
 
 def _prune(data: dict[str, Any]) -> bool:
     drop = sorted(data, key=lambda k: data[k].get("at", 0))[: max(0, len(data) - MAX_SEEN)]
@@ -344,11 +358,22 @@ class Intake:
         data, eid = event["data"], event["id"]
         try:
             if "alert" not in rec:
+                # saved before the call: an answer that never comes leaves the attempt on record
+                # (a record without the counter is a failed attempt of the version before it)
+                rec["tries"] = rec.get("tries", 1 if self.state.get(eid) else 0) + 1
+                self.state.put(eid, rec)
                 alert = self.store.create_alert(
                     event["source"], data["title"], CASE_SEVERITY[data["severity"]],
                     dedup_key=dedup_key(data),
                 )  # fmt: skip
-                rec.update(alert=alert.id, count=alert.count, severity_id=severity_id(data))
+                # an earlier attempt whose answer was lost may have made this alert: the count then
+                # says "repeat" of an alert nobody was paged for
+                new = alert.count == 1 or (
+                    rec["tries"] > 1 and not self.state.first_seen_by_another(alert.id, eid)
+                )
+                rec.update(
+                    alert=alert.id, count=alert.count, severity_id=severity_id(data), new=new
+                )
                 self.state.put(eid, rec)
             if canary:
                 if not rec.get("dismissed"):
@@ -358,7 +383,7 @@ class Intake:
                 self._policy(eid, data, rec)
             # only an alert made while there is a poster owes an event: switching the events on
             # later must not announce the alerts already in the state
-            if self.poster and not canary and rec.get("count", 1) == 1:
+            if self.poster and not canary and _is_new(rec):
                 rec.setdefault("event", "owed")
             rec["done"] = True
         except Refused:
@@ -413,11 +438,7 @@ class Intake:
     def _policy(self, eid: str, data: dict[str, Any], rec: dict[str, Any]) -> None:
         """Page, then the details, then the promotion (a case takes what the alert says by then)."""
         rank = SEVERITY_RANK[data["severity"]]
-        if (
-            rec.get("count", 1) == 1
-            and rank >= SEVERITY_RANK[self.page_min]
-            and not rec.get("paged")
-        ):
+        if _is_new(rec) and rank >= SEVERITY_RANK[self.page_min] and not rec.get("paged"):
             self.pager(data, rec["alert"])
             rec["paged"] = True
             self.state.put(eid, rec)
