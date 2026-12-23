@@ -691,6 +691,8 @@ carry `risk`: `attributes`, `weights`, `score`, `computed_tier`, `tier`, `reason
 (what the broker did), `would_differ`, `approval_used`, `notifier`, `notice`, `broker_tier`,
 `requires_approval`, `relaxable`, `lane_write`, `target`, `policy_sha256`, `policy_error` and
 `engine_version`. It holds no param value. The caller, action and request id are the record's own.
+The hub's [Approvals page](status.md#the-approvals-page-broker-stage-2b) shows the judgement from the
+`submit` record; the `pending` list itself carries none.
 
 **Tuning before enforcing** (both read only):
 

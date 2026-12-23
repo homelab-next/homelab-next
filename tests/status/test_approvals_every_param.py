@@ -555,7 +555,7 @@ CLAIMS = {
         ['<dt>target</dt><dd><code>svc:a<span class="hid">[U+202E]</span>b  c'
          '<span class="hid">[U+0009]</span>d</code></dd>',
          '<dt>actor</dt><dd><code>profile:x<span class="hid">[U+200B]</span>y</code></dd>',
-         'title="request type">pro<span class="hid">[U+202E]</span>posal</span>'],
+         'title="request type">type: pro<span class="hid">[U+202E]</span>posal</span>'],
         [],
     ),
 }  # fmt: skip
