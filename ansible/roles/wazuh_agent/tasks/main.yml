@@ -153,9 +153,11 @@
       TimeoutStartSec=120
   # the start task below reloads systemd (daemon_reload) before it starts the unit
 
-- name: Enable and start the agent (restarted when its watch configuration changed)
+- name: Enable and start the agent (restarted for a changed watch configuration, or a new password before enrolment)
   ansible.builtin.systemd_service:
     name: "{{ siem_agent_unit }}"
     enabled: true
-    state: "{{ 'restarted' if siem_agent_watch_changed | default(false) | bool else 'started' }}"
+    state: >-
+      {{ 'restarted' if siem_agent_watch_changed | default(false) | bool
+         or siem_agent_enrolment_restart | default(false) | bool else 'started' }}
     daemon_reload: true
