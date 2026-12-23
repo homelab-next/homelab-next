@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -19,7 +18,7 @@ from tests.roles.rolerun import fake
 TEXT = (MODULE / "image" / "Dockerfile").read_text()
 ARGS = dict(re.findall(r"^ARG (\w+)=(\S+)$", TEXT, re.M))
 NGINX, PHP, BROTLI = ARGS["NGINX_VERSION"], ARGS["PHP_VERSION"], ARGS["BROTLI_VERSION"]
-pytestmark = pytest.mark.skipif(shutil.which("dpkg") is None, reason="dpkg not installed")
+pytestmark = pytest.mark.requires_tool("dpkg")
 
 
 def build(tmp_path: Path, pending: str = "", php: str = PHP.split("-")[0], **versions: str):
