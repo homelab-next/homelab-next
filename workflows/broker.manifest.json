@@ -112,6 +112,7 @@
   ],
   "handler_docs": [
     "handlers/agent-job-submit.handler.json",
+    "handlers/case-open.handler.json",
     "handlers/checks-probe.handler.json",
     "handlers/checks-run.handler.json",
     "handlers/container-triage.handler.json",
@@ -137,7 +138,8 @@
         "notify.page",
         "gate.canary-run",
         "gate.canary-hold",
-        "gate.canary-never"
+        "gate.canary-never",
+        "case.open"
       ],
       "max_tier": "write"
     }

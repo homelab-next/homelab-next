@@ -962,6 +962,111 @@ runner in the site's allowlist. The handler passes a script only the environment
 allowlist's `env_pass` names for it, and a secret reaches the handler only when its document declares it. The change
 touches `workflows/broker.manifest.json` and the scores, so the operator merges it.
 
+### Opening a case from a metrics alert (`case.open`)
+
+A security alert reaches the case store through the SIEM's alert webhook. An alert of the **metrics
+service** does not: it rings a phone and is gone when it stops. `case.open` adds one alert to the
+case store for it (`workflows/handlers/case-open.sh`, code in `homelabnext/case_open.py`; the pack is
+`alert-case`, [stackstorm](stackstorm.md)). It closes it again when the alert has stopped firing, is of a
+kind the site has listed, and nobody has touched it (pack `alert-case-follow-up`).
+
+A request holds the alert's reference and its severity, nothing else. An event can be forged, so
+the handler **asks the metrics service itself** and writes only what that says:
+
+| Answer | When |
+|---|---|
+| `opened` | the alert fires at that severity and no open alert was made for it before; `id` is the new one |
+| `already-open` | one is open (New, Assigned, In progress or Pending in the case store), or a person put it into a case and something that fired then still fires; nothing is written |
+| `waiting` | the site has set a wait; the request is written down and the follow-up opens it if it still fires then |
+| `refused`, `not-firing` | the metrics service does not fire an alert of that name and instance |
+| `refused`, `severity-mismatch` | it fires, at another severity |
+
+All of them are exit 0 with a document. A metrics service or case store that does not answer is exit 1.
+An alert a person escalated or merged into a case counts as open for the same firing only, because
+the account cannot read cases: a firing that began after the alert was made is a new one. One a
+person closed is over: asked again, the handler opens a new one. The reference is the alert's name
+and instance, so while one is open, a second failing unit or container on the same instance is
+answered `already-open` and not written down. Two requests in the same second can leave two alerts
+(the store has no lock for it); the pack's rule coalesces.
+
+**The list.** An alert that no longer fires is not always a fault that is over. A rule that looks at a time
+window (`increase(...[2h])`, `max_over_time(...[1d])`) goes quiet by the clock while the disk is as broken
+as before. The handler cannot tell the two apart, so the site names in `self_ending` the alerts whose
+silence does mean "over": their rule looks at the present only (`up == 0`). Only an alert on the list can
+wait, and only an alert on the list is ever closed by the follow-up. Every other one is opened at once and
+stays for a person. The list is empty unless the site fills it.
+
+**The follow-up.** `{"follow_up": true}` is the other form, for a schedule. It closes an alert when all
+of this holds, and leaves it open at every doubt:
+
+- its name is on the list;
+- the handler's own account made it, for the handler's own customer, and its status is still New;
+- the product's history of the alert names no other account, its owner is nobody or that account, and it
+  has no comment, no note and no case. So one that a person or another program has touched stays theirs;
+- its alert neither fires nor is about to, and has not fired for 15 minutes;
+- the metrics service can say so: it has run for 15 minutes, it still evaluates that rule, and what the
+  alert is about has answered it (`up`) all that time. An alert also stops when its machine dies: that one
+  stays open, and so does one that names no instance;
+- nothing that reads that machine failed in that time (`hw_collector_up` of the role `hardware_metrics`, the
+  node exporter's `systemd` collector): a reader that fails takes its measurements along, and the alerts on
+  them stop although nothing is mended. A reader that said something within the last day and says nothing now
+  counts as failed, since its own word stands in the same file as its measurements.
+
+The note is `stopped firing at TIME, after N minutes`, counted from the start in the title. It says what the
+metrics service saw, not that the fault was mended: a container that was removed stops its alert as well. An
+alert that fires again before it is closed stays the same one. The answer is `followed-up` with the ids it
+closed and opened, and how many stay open (`left`). An alert the case store refuses to change does not stop
+the others; the run then ends with exit 1.
+
+A pack that opens alerts is not to run live without the one that follows them up, and a rule must not
+coalesce the requests for one alert for more than 15 minutes: the alert can be closed after that, and a
+new firing needs a new request.
+
+**The wait.** If many alerts of the list stop again soon, set `wait_minutes`: a request for one of them is
+then answered `waiting`, and the first follow-up after the wait opens it if the alert still fires. The
+answer of a follow-up names those that stopped during their wait (`passed`) and those it gave up after a day
+in which the alert neither fired nor could be called over (`expired`). To see beforehand what a list and a
+wait would do, count from the metrics service's own history:
+
+```
+python -m homelabnext.case_open count --metrics-url http://metrics.example.test --self-ending TargetDown,ProbeDown --minutes 15 --days 7
+```
+
+or, where the settings are, `count --settings /etc/hnx-case-open/settings.yml`. `fired` is one per name and
+instance and firing, `short` of them fired for less than the wait; `on_the_list` and `on_the_list_short` are
+the same two for the list. `opened` is the most a person would find in the case store, `closed_again` how many
+of those the follow-up closes at most, `left_for_a_person` the ones that are not on the list. The real numbers
+can be lower: a muted alert is counted although a mute sends no request, and one of the list that stops after
+its wait but before the next follow-up is counted although nobody opens it.
+
+The title is the alert's name, instance, start and the labels `host`, `service`, `name`, `unit`,
+`container` and `mountpoint`, each only when it is a plain word. No summary, no description: whoever
+writes a metric chooses that text.
+
+**What the site adds.** One file, `/etc/hnx-case-open/settings.yml`, readable by the handler's user:
+
+```yaml
+metrics_url: http://metrics.example.test
+cases_url: https://cases.example.test           # https only: a key is never sent in clear
+cases_ca_file: /etc/hnx-case-open/ca.pem        # only for a private CA
+customer_id: 2                                  # the case store's customer the alerts belong to
+self_ending: [TargetDown]                       # optional: the alerts whose silence means "over"; none when absent
+wait_minutes: 0                                 # optional: open one of these only if it still fires after so long
+```
+
+With a wait the handler's user needs one directory it can write, `/var/lib/hnx-case-open`
+(`read_write_paths` of its unit). The site also adds one secret, `CASES_KEY`, the key of **an
+account of its own** in the case store. DFIR-IRIS has no right "add only". The handler needs
+`alerts_read` (to see whether one is open) and `alerts_write`, and the second one also lets a holder
+edit, merge and escalate alerts. So give the account those two permissions, no other, and **one
+customer of its own**: the product then shows it and lets it change that customer's alerts only,
+never a security alert. The product's own call for giving an account a customer also gives it full
+access to that customer's cases; set that row's access level to 1 ("deny all") afterwards, since the
+handler never opens a case.
+
+The packs `new-critical-alert` and `phishing-report` call `case.open` with a title of their own for a
+SIEM event. This handler refuses such params; a site that binds those two supplies its own.
+
 ## Running the service
 
 `hnx broker serve` runs the broker on a Unix-domain socket. Who is calling is the **peer's uid**,

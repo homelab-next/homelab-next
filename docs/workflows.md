@@ -13,10 +13,10 @@ digest from a passing commit. Contract: `schemas/workflows/` (`pack`, `deploy`).
 deploy pins: `workflows/deploy.yml`.
 
 `workflows/broker.manifest.json` is a **decision table**: the actions, tiers, approvals and grants
-the packs are checked against. `agent.job.submit`'s and `notify.page`'s handlers are in the tree
-(each pinned by its handler document); `case.open`, `notify.post`, `dns.block-domains` and
-`host.isolate` act on the site's own systems, so their handlers are the site's and the table
-cannot be served as it is (`hnx broker validate` names exactly those four). The manifest the
+the packs are checked against. Most handlers are in the tree (each pinned by its handler document);
+`notify.post`, `dns.block-domains`, `host.isolate` and `escalation.file` act on the site's own
+systems, so their handlers are the site's and the table cannot be served as it is
+(`hnx broker validate` names exactly those four). The manifest the
 broker serves is the site's: it adds the handler documents (and the `callers` its peers need) and
 may leave out any action it does not serve, and
 `hnx broker validate SERVED --decision-table workflows/broker.manifest.json` refuses it where it is
