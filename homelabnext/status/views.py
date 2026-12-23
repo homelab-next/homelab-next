@@ -141,12 +141,15 @@ HUD_SECTIONS = (
 #: the HUD's own pages (the worded lists behind the home page): withheld, ``red``.  The home page
 #: itself is ``/``, served by the viewer's grant (:mod:`homelabnext.status.hud`)
 HUD_ROUTES = ("/hud",)
+#: the signed-in pages as data for the phone app (:mod:`homelabnext.status.app`)
+APP_ROUTES = ("/app",)
 #: the routes of the withheld pages, the maps' shared script and the web app's files: a route
 #: that is one of them or below one (``/orchestration/job``) is served only through the trusted
 #: front door
 WITHHELD_ROUTES = (
     *sorted(PAGE_PANELS[p] for p in WITHHELD_PANELS),
     *HUD_ROUTES,
+    *APP_ROUTES,
     "/static/maps.js",
     # the web app's manifest and icons (homelabnext.status.webapp)
     *webapp.ROUTES,

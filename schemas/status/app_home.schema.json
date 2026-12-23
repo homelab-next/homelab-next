@@ -1,0 +1,854 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/app_home/1.0",
+  "x-draft": "ADR-0013 (amendment proposed): the signed-in hub as data for the phone app; not frozen until the owner has decided the amendment and the app reads it",
+  "title": "Phone app: the home page",
+  "description": "GET /app/home.json (docs/status.md, \"The hub's data for the phone app\"): what the signed-in home page says. Every string is plain text. A count that could not be read is null, never 0.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "why",
+    "title",
+    "requests",
+    "requests_said",
+    "requests_last_read",
+    "sections",
+    "lanes",
+    "lines",
+    "running",
+    "running_count",
+    "running_said",
+    "pins",
+    "sources"
+  ],
+  "properties": {
+    "schema": {
+      "const": "homelabnext.app_home/1"
+    },
+    "why": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Why there is nothing here, in the hub's words; null when there is something."
+    },
+    "title": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "requests": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "How many requests wait for a decision; null: not measured, and requests_said says why."
+    },
+    "requests_said": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "requests_last_read": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "When the broker last answered the count."
+    },
+    "sections": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "state",
+              "look",
+              "tag",
+              "sentence",
+              "short",
+              "href",
+              "watches",
+              "with_you",
+              "with_lab"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "state": {
+                "enum": [
+                  "ok",
+                  "warn",
+                  "fail",
+                  "unknown",
+                  "stale"
+                ]
+              },
+              "look": {
+                "enum": [
+                  "ok",
+                  "warn",
+                  "fail",
+                  "unknown",
+                  "stale"
+                ],
+                "description": "The colour: grey (unknown) where an OK would say too much."
+              },
+              "tag": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The state's shape and word, as the page shows it."
+              },
+              "sentence": {
+                "type": "string",
+                "minLength": 1
+              },
+              "short": {
+                "type": "string",
+                "minLength": 1
+              },
+              "href": {
+                "$ref": "#/$defs/href"
+              },
+              "watches": {
+                "type": "string",
+                "minLength": 1,
+                "description": "What the section watches."
+              },
+              "with_you": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Red cards of this section that are the person's; null, never 0, when a part of it could not be read (sentence says so), and for a section that repeats the count of waiting requests, which has no cards."
+              },
+              "with_lab": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "The same for the cards the lab has."
+              }
+            }
+          }
+        }
+      ]
+    },
+    "lanes": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/lane"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      ]
+    },
+    "lines": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "title",
+              "note",
+              "stations"
+            ],
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "note": {
+                "type": "string"
+              },
+              "stations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "title",
+                    "state",
+                    "look",
+                    "tag",
+                    "sentence",
+                    "short",
+                    "href"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "state": {
+                      "enum": [
+                        "ok",
+                        "warn",
+                        "fail",
+                        "unknown",
+                        "stale"
+                      ]
+                    },
+                    "look": {
+                      "enum": [
+                        "ok",
+                        "warn",
+                        "fail",
+                        "unknown",
+                        "stale"
+                      ],
+                      "description": "The colour: grey (unknown) where an OK would say too much."
+                    },
+                    "tag": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The state's shape and word, as the page shows it."
+                    },
+                    "sentence": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "short": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "href": {
+                      "$ref": "#/$defs/href"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "running": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "module",
+              "item",
+              "summary",
+              "last_read"
+            ],
+            "properties": {
+              "module": {
+                "type": "string"
+              },
+              "item": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "last_read": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "description": "When the hub last read the source, never when the phone asked; null: never, or not known."
+              }
+            }
+          }
+        }
+      ]
+    },
+    "running_count": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "All running jobs; running holds at most the first ones. Null, never 0, when a source that reports work is silent or none was read; running then holds the jobs that are known."
+    },
+    "running_said": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Why running_count is null."
+    },
+    "pins": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pin"
+          }
+        }
+      ]
+    },
+    "sources": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source"
+          }
+        }
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "why": {
+        "type": "null"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "title": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "requests_said": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "sections": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "lanes": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "lines": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "running": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "pins": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "sources": {
+        "not": {
+          "type": "null"
+        }
+      }
+    },
+    "if": {
+      "properties": {
+        "running_count": {
+          "type": "null"
+        }
+      }
+    },
+    "then": {
+      "properties": {
+        "running_said": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "title": {
+        "type": "null"
+      },
+      "requests_said": {
+        "type": "null"
+      },
+      "sections": {
+        "type": "null"
+      },
+      "lanes": {
+        "type": "null"
+      },
+      "lines": {
+        "type": "null"
+      },
+      "running": {
+        "type": "null"
+      },
+      "running_count": {
+        "type": "null"
+      },
+      "running_said": {
+        "type": "null"
+      },
+      "pins": {
+        "type": "null"
+      },
+      "sources": {
+        "type": "null"
+      }
+    }
+  },
+  "$defs": {
+    "href": {
+      "type": "string",
+      "pattern": "^(/|https?://)[^\\s\\\"'<>]*$(?!\\n)",
+      "description": "A path of this hub, or an http(s) address the registry built."
+    },
+    "trend": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "said",
+        "points",
+        "bound"
+      ],
+      "properties": {
+        "said": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The trend in words."
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "items": false,
+            "minItems": 2
+          },
+          "description": "The samples a picture may draw, oldest first: [unix seconds, value]. Empty: no history yet."
+        },
+        "bound": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "The limit to draw, null for none."
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "state",
+        "tag",
+        "last_read",
+        "last_try"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "ok",
+            "warn",
+            "fail",
+            "unknown",
+            "stale"
+          ]
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "last_read": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "When the hub last read the source, never when the phone asked; null: never, or not known."
+        },
+        "last_try": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "When the hub last tried; null: never."
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "state",
+        "tag",
+        "title",
+        "sentence",
+        "who",
+        "do",
+        "when",
+        "since",
+        "last_read",
+        "stands_for",
+        "trend_said",
+        "reading",
+        "links"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$(?!\\n)"
+        },
+        "kind": {
+          "enum": [
+            "status",
+            "source",
+            "group"
+          ]
+        },
+        "state": {
+          "enum": [
+            "ok",
+            "warn",
+            "fail",
+            "unknown",
+            "stale"
+          ]
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sentence": {
+          "type": "string"
+        },
+        "who": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "Who of the lab has it; null when nobody does."
+        },
+        "do": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "What the person does about it; null on a card that is not the person's."
+        },
+        "when": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Since when, and where, in the page's words."
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "Since when, as recorded; null: not known, or never read."
+        },
+        "last_read": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "When the hub last read the source, never when the phone asked; null: never, or not known."
+        },
+        "stands_for": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many readings a folded card stands for; 0: only itself."
+        },
+        "trend_said": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "Its trend in words; null for none."
+        },
+        "reading": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "source",
+                "item"
+              ],
+              "properties": {
+                "source": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "item": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          ]
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "said",
+              "href"
+            ],
+            "properties": {
+              "said": {
+                "type": "string",
+                "minLength": 1
+              },
+              "href": {
+                "$ref": "#/$defs/href"
+              }
+            }
+          }
+        }
+      }
+    },
+    "lane": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "count",
+        "calm",
+        "items"
+      ],
+      "properties": {
+        "id": {
+          "enum": [
+            "now",
+            "lab",
+            "incoming"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "All of them; items holds at most the first ones."
+        },
+        "calm": {
+          "type": "string",
+          "description": "What to say when the lane is empty."
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/item"
+          }
+        }
+      }
+    },
+    "pin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "item",
+        "name",
+        "state",
+        "tag",
+        "value",
+        "said",
+        "limit",
+        "normal",
+        "last_read",
+        "trend"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "item": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "ok",
+            "warn",
+            "fail",
+            "unknown",
+            "stale"
+          ]
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "The figure with its unit; null when it cannot be read now, or there is none."
+        },
+        "said": {
+          "type": "string",
+          "description": "What it means; for a reading that cannot be read now, since when."
+        },
+        "limit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "normal": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "last_read": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "When the hub last read the source, never when the phone asked; null: never, or not known."
+        },
+        "trend": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/trend"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "dependentSchemas": {
+    "requests": {
+      "if": {
+        "properties": {
+          "requests": {
+            "type": "integer"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "requests_last_read": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "running_count": {
+      "if": {
+        "properties": {
+          "running_count": {
+            "type": "integer"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "running_said": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  }
+}

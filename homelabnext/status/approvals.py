@@ -731,17 +731,23 @@ def verdict_pane_class(verdict: str) -> str:
     return "rv-" + cls.removeprefix("vd-") if cls else "rv-none"
 
 
-def verdict_badge(verdict: str) -> str:
-    """The verdict badge: a fixed class table over the verdict word; an unknown or missing value is
-    the dashed grey ``unvalidated`` look (the value, escaped, is the label when there is one)."""
+def verdict_words(verdict: str) -> tuple[str, str]:
+    """``(class, label)`` of a verdict: a fixed class table over the verdict word.  An unknown or
+    missing value has no class, and is its own label when there is one."""
     word = "-".join(verdict.upper().replace("_", " ").split())
-    cls = _VERDICT_CLASS.get(word)
+    if cls := _VERDICT_CLASS.get(word):
+        return cls, word.lower().replace("-", " ")
+    return "", (word.lower() if word and word != "UNVALIDATED" else "unvalidated")[:40]
+
+
+def verdict_badge(verdict: str) -> str:
+    """The verdict badge; an unknown or missing value is the dashed grey ``unvalidated`` look."""
+    cls, label = verdict_words(verdict)
     if cls:
-        return f'<span class="bd {cls}" title="proposal-validator verdict">{_e(word.lower().replace("-", " "))}</span>'
-    label = word.lower() if word and word != "UNVALIDATED" else "unvalidated"
+        return f'<span class="bd {cls}" title="proposal-validator verdict">{_e(label)}</span>'
     return (
         f'<span class="unval" title="no recognised proposal-validator verdict; advisory only, '
-        f'the request is decidable as normal">{_e(label[:40])}</span>'
+        f'the request is decidable as normal">{_e(label)}</span>'
     )
 
 
@@ -846,6 +852,19 @@ def measure_response(review: str, evidence: str | None) -> Measured:
         return _not_measured(f"check failed: {type(exc).__name__}")
 
 
+def grounding_words(m: Measured) -> str:
+    """What the grounding badge says; the missing values are not in it."""
+    if m.outcome == "no-claims":
+        return "grounding: cites nothing checkable"
+    if m.outcome not in ("grounded", "review"):
+        return "grounding not measured"
+    shown = [f"not in the proposal: {', '.join(sorted(m.absent)[:4])}"] if m.absent else []
+    shown += ["unknown technique id"] if m.unknown else []
+    if m.outcome == "review":
+        return f"grounding {m.grounded} of {m.cited}, {'; '.join(shown)}"
+    return f"grounding {m.grounded} of {m.cited}"
+
+
 def grounding_note(review: str, evidence: str | None) -> str:
     """The grounding badge of a validator response (ADR-0061, observe mode): how many of the
     indicators the response cites are in the proposal text the validator was given
@@ -857,35 +876,30 @@ def grounding_note(review: str, evidence: str | None) -> str:
     if not review.strip():
         return ""
     m = measure_response(review, evidence)
-    out, cited, ok, reason = m.outcome, m.cited, m.grounded, m.reason
-    absent, unknown = m.absent, m.unknown
-    if out == "grounded":
+    said = _e(grounding_words(m))
+    if m.outcome == "grounded":
         return (
             f'<span class="bd gr-ok" title="every indicator the validator response cites is in '
-            f'the proposal text (observe only)">grounding {ok} of {cited}</span>'
+            f'the proposal text (observe only)">{said}</span>'
         )
-    if out == "review":
-        shown, listed = [], []
-        if absent:
-            shown.append(f"not in the proposal: {', '.join(sorted(absent)[:4])}")
-            listed += [f"{k}: {', '.join(v[:5])}" for k, v in sorted(absent.items())]
-        if unknown:
-            shown.append("unknown technique id")
-            listed.append(f"unknown technique id: {', '.join(unknown[:5])}")
+    if m.outcome == "review":
+        listed = [f"{k}: {', '.join(v[:5])}" for k, v in sorted(m.absent.items())]
+        if m.unknown:
+            listed.append(f"unknown technique id: {', '.join(m.unknown[:5])}")
         return (
             f'<span class="bd gr-bad" title="cited by the validator response and not grounded '
             f'in the proposal text (observe only; a person decides): {_e("; ".join(listed))}">'
-            f"grounding {ok} of {cited}, {_e('; '.join(shown))}</span>"
+            f"{said}</span>"
         )
-    if out == "no-claims":
+    if m.outcome == "no-claims":
         return (
             '<span class="unval" title="the validator response cites no address, hash, host, '
             'account, CVE or technique id; nothing was checked (not a pass)">'
-            "grounding: cites nothing checkable</span>"
+            f"{said}</span>"
         )
     return (
-        f'<span class="unval" title="grounding not measured: {_e(reason[:120])} '
-        f'(not a pass; the verdict is unchanged)">grounding not measured</span>'
+        f'<span class="unval" title="grounding not measured: {_e(m.reason[:120])} '
+        f'(not a pass; the verdict is unchanged)">{said}</span>'
     )
 
 
@@ -954,6 +968,43 @@ def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+class Texts(NamedTuple):
+    """The texts of a request a person reads before deciding, as they came."""
+
+    review: str  # the validator's response, or ""
+    proposal: tuple[str, str] | None  # (param, the text without the bridge's header)
+    others: list[tuple[str, str]]  # every other param of several lines
+    params: str  # with no proposal text: every param, as JSON
+
+
+def request_texts(r: Mapping[str, Any], f: Mapping[str, Any]) -> Texts:
+    """``f``: :func:`_facts` of ``r``."""
+    raw = r.get("params", {})
+    raw = raw if isinstance(raw, Mapping) else {}
+    primary = f.get("body")
+    if not primary:
+        params = json.dumps(raw, indent=2, sort_keys=True, ensure_ascii=False)
+        return Texts(f.get("review") or "", None, [], params)
+    others = [
+        (k, v)
+        for k, v in sorted(raw.items())
+        if k != primary[0] and isinstance(v, str) and "\n" in v
+    ]
+    return Texts(f.get("review") or "", primary, others, "")
+
+
+def editable(primary: tuple[str, str] | None) -> bool:
+    """Whether a proposal text can be approved with changes.  Not without one, nor when the
+    approval cannot carry it (too big, or with control characters)."""
+    return bool(
+        primary and modified_text_problem(primary[1]) is None and _PARAM_RE.match(primary[0])
+    )
+
+
+def broker_silent(exc: Exception) -> str:
+    return f"The broker did not answer ({_reason(exc)})."
+
+
 def _reason(exc: Exception) -> str:
     return str(getattr(exc, "reason", "") or type(exc).__name__)
 
@@ -991,6 +1042,11 @@ def approval_valid(row: Mapping[str, Any]) -> bool:
     if state is not None:
         return state == "valid"
     return bool(row.get("approved"))
+
+
+def undecided(rows: Any) -> int:
+    """How many pending rows still need a decision."""
+    return sum(1 for r in rows if not approval_valid(r))
 
 
 def approval_lapsed(row: Mapping[str, Any]) -> bool:
@@ -1086,7 +1142,8 @@ class ApprovalsSite:
         self._key = key if key is not None else (settings.csrf_key or os.urandom(32))
         self._count_client = count_client if count_client is not None else client
         self._count_lock = threading.Lock()
-        self._count: tuple[float, int | None] | None = None  # (asked at, the answer)
+        #: (asked at, the answer, when the broker last gave one)
+        self._count: tuple[float, int | None, float | None] | None = None
 
     @classmethod
     def from_settings(
@@ -1108,19 +1165,29 @@ class ApprovalsSite:
         approved and only not yet run.  None when the broker did not answer, never 0.  An answer,
         or its absence, counts for :data:`COUNT_TTL_S`, so a page that reloads neither floods the
         broker nor waits for a silent one each time."""
+        return self.counted()[0]
+
+    def counted(self) -> tuple[int | None, float | None]:
+        """:meth:`waiting`, and when the broker last answered it (None: not since the start)."""
         with self._count_lock:
             now = self.clock()
             if self._count is None or not 0 <= now - self._count[0] < COUNT_TTL_S:
+                answered = self._count[2] if self._count is not None else None
                 try:
-                    rows = self._count_client.pending()
-                    n: int | None = sum(1 for r in rows if not approval_valid(r))
+                    n: int | None = undecided(self._count_client.pending())
+                    answered = now
                 except Exception as exc:  # down, refused or not understood: not measured
                     print(
                         f"hnx status serve: approvals count: {type(exc).__name__}", file=sys.stderr
                     )
                     n = None
-                self._count = (now, n)
-            return self._count[1]
+                self._count = (now, n, answered)
+            return self._count[1:]
+
+    def last_counted(self) -> float | None:
+        """When the broker last answered :meth:`counted`, without asking it now."""
+        with self._count_lock:
+            return self._count[2] if self._count is not None else None
 
     # ---------------------------------------------------------------- who
     def _viewer(self, client: str | None, headers: Any) -> Decision:
@@ -1132,6 +1199,10 @@ class ApprovalsSite:
 
     def _approver(self, client: str | None, headers: Any) -> Decision:
         return authorize(self.front_door, client, headers, groups=self.settings.approver_groups)
+
+    def may_decide(self, client: str | None, headers: Any, user: str) -> bool:
+        """Whether the front door's ``user`` is an approver under a name the broker can take."""
+        return self._approver(client, headers).allowed and self.subject(user) is not None
 
     def subject(self, user: str) -> str | None:
         """The approver subject for the front door's ``user``: the username unchanged when it is
@@ -1176,7 +1247,7 @@ class ApprovalsSite:
         only = q.get("request", [None])[0]
         only = only if is_id(only) else None
         self.access_log.append(d.user or "", "approvals", request=only)
-        can_decide = self._approver(client, headers).allowed
+        can_decide = self.may_decide(client, headers, d.user or "")
         private = authorize(self.front_door, client, headers).allowed
         return self._page(doc, d, private, can_decide, only, q)
 
@@ -1194,16 +1265,11 @@ class ApprovalsSite:
             pending = self.client.pending()
             recent = self._recent()
         except Exception as exc:  # the broker is down or refused the relay: say so, show nothing
-            main = (
-                "<h2>Approvals</h2>"
-                f'<p class="fail">The broker did not answer ({_e(_reason(exc))}).</p>'
-            )
+            main = f'<h2>Approvals</h2><p class="fail">{_e(broker_silent(exc))}</p>'
             return self._shell(doc, private, main, code=502)
         rows = [r for r in pending if only is None or r.get("request_id") == only]
         now = self.clock()
         subject = self.subject(user)
-        if subject is None:
-            can_decide = False
         role = "approver" if can_decide else "viewer (read only)"
         filed = (
             f"decisions are filed as <code>{_e(f'{self.settings.issuer}:{subject}')}</code>"
@@ -1360,43 +1426,66 @@ class ApprovalsSite:
         return found
 
     @staticmethod
-    def _state_line(kind: str, rec: Mapping[str, Any] | None, now: float, cls: str = "") -> str:
-        """The plain-words state of a card that has no buttons: who decided, how long ago, and what
-        happens next.  ``kind``: ``approved`` (waiting to be applied), ``applied``, ``denied``,
-        ``lapsed`` (approved, but the approval ended unused; the one line that stands above the
-        buttons), ``readonly`` (the viewer may not decide) or ``waiting``.  All text is escaped."""
+    def state_words(kind: str, rec: Mapping[str, Any] | None, now: float) -> tuple[str, str, str]:
+        """The plain-words state of a request without buttons: who decided, how long ago, and what
+        happens next, as ``(before, who, after)``.  ``kind``: ``approved`` (waiting to be applied),
+        ``applied``, ``denied``, ``lapsed`` (approved, but the approval ended unused; the one line
+        that stands above the buttons), ``readonly`` (the viewer may not decide) or ``waiting``."""
         rec = rec or {}
-        who = _e(rec.get("caller") or "") if rec.get("caller") else ""
+        who = str(rec.get("caller") or "")
         at = str(rec.get("at") or "")
         ago = _age(at, now) if at else ""
         when = "" if not ago else " just now" if ago in ("0s", "1s") else f" {ago} ago"
-        by = f" by <b>{who}</b>" if who else ""
-        edit = " with changes" if rec.get("modified_digest") else ""
-        text = {
-            "approved": f"Approved{edit}{by}{when} - waiting for the bridge to apply it.",
-            "applied": f"Approved{edit}{by}{when}. Applied: nothing more to do.",
-            "denied": f"Denied{by}{when}. It will not be applied.",
-            "lapsed": f"Approved{edit}{by}{when}, but nothing used that approval before it ended. "
-            "It needs a new decision.",
-            "readonly": "Waiting for an approver. You can read this request but not decide it.",
-            "waiting": "Waiting for an approver.",
-        }[kind]
+        by = " by " if who else ""
+        yes = f"Approved{' with changes' if rec.get('modified_digest') else ''}{by}"
+        return {
+            "approved": (yes, who, f"{when} - waiting for the bridge to apply it."),
+            "applied": (yes, who, f"{when}. Applied: nothing more to do."),
+            "denied": (f"Denied{by}", who, f"{when}. It will not be applied."),
+            "lapsed": (
+                yes,
+                who,
+                f"{when}, but nothing used that approval before it ended. It needs a new decision.",
+            ),
+            "readonly": (
+                "Waiting for an approver. You can read this request but not decide it.", "", ""
+            ),
+            "waiting": ("Waiting for an approver.", "", ""),
+        }[kind]  # fmt: skip
+
+    @staticmethod
+    def _state_line(kind: str, rec: Mapping[str, Any] | None, now: float, cls: str = "") -> str:
+        """:meth:`state_words` as the line of a card.  All text is escaped."""
+        before, who, after = ApprovalsSite.state_words(kind, rec, now)
+        name = f"<b>{_e(who)}</b>" if who else ""
+        text = f"{_e(before)}{name}{_e(after)}"
         return f'<div class="state st-{kind}{cls}" role="status">{text}</div>'
 
-    def _gone(self, rid: str, recent, now: float) -> str:
-        """``?request=ID`` of a request no longer awaiting an approver: what became of it, from the
-        decisions on record, in plain words."""
+    def became(self, rid: str, recent: Any = ()) -> tuple[str, Mapping[str, Any]] | None:
+        """What became of a request that waits no more, from the decisions on record: the kind for
+        :meth:`state_words` and the record.  None when none is on record; raises when the broker
+        does not answer and ``recent`` has none either."""
+        failed: Exception | None = None
         try:
             rows = self.client.audit(request_id=rid, outcome="ok", tail=20)
-        except Exception:
-            rows = []
+        except Exception as exc:
+            rows, failed = [], exc
         rows = [r for r in [*rows, *(x for x in recent if x.get("request_id") == rid)]
                 if r.get("operation") in ("approve", "deny")]  # fmt: skip
         if not rows:
-            return ""
+            if failed is not None:
+                raise failed
+            return None
         last = max(rows, key=lambda r: str(r.get("at", "")))
-        kind = "applied" if last.get("operation") == "approve" else "denied"
-        return f'<div class="gone">{self._state_line(kind, last, now)}</div>'
+        return ("applied" if last.get("operation") == "approve" else "denied"), last
+
+    def _gone(self, rid: str, recent, now: float) -> str:
+        """``?request=ID`` of a request no longer awaiting an approver: what became of it."""
+        try:
+            hit = self.became(rid, recent)
+        except Exception:
+            hit = None
+        return f'<div class="gone">{self._state_line(*hit, now)}</div>' if hit else ""
 
     # ---------------------------------------------------------------- the board
     @staticmethod
@@ -1560,17 +1649,14 @@ class ApprovalsSite:
     ) -> str:
         f = f if f is not None else _facts(r)
         rid, digest = str(r.get("request_id", "")), str(r.get("digest", ""))
-        raw = r.get("params", {})
-        raw = raw if isinstance(raw, Mapping) else {}
         # the proposal text (the bridge's header block already stripped) is the card's main content,
         # rendered by ``mdsafe``: it escapes every character and emits only its own small tag set,
         # and the exact raw text stays one click away.  A request with no text body (a plain
         # action) shows its params as JSON instead, so a person still sees what they approve.
         # Display only: the digest the form carries is the broker's, over the params as filed.
-        primary = f.get("body")
-        # the validator's response, when the bridge sent one, sits above the proposal it is about:
+        # The validator's response, when the bridge sent one, sits above the proposal it is about:
         # the person reads the reasoning behind the verdict badge before the text they decide on
-        review = f.get("review") or ""
+        review, primary, others, params = request_texts(r, f)
         review_html = (
             f'<details class="review {verdict_pane_class(f.get("verdict", ""))}" open>'
             '<summary class="muted">proposal-validator response '
@@ -1586,16 +1672,12 @@ class ApprovalsSite:
                 + ('<p class="muted prop-h">the proposal</p>' if review else "")
                 + f'<div class="body">{mdsafe.with_raw(primary[1])}</div>'
             )
-            extra = {
-                k: v for k, v in raw.items() if k != primary[0] and isinstance(v, str) and "\n" in v
-            }
             content += "".join(
                 f'<p class="muted">{_e(k)}</p><div class="body">{mdsafe.with_raw(v)}</div>'
-                for k, v in sorted(extra.items())
+                for k, v in others
             )
         else:
-            rawjson = json.dumps(raw, indent=2, sort_keys=True, ensure_ascii=False)
-            content = f'<pre class="body">{_e(rawjson)}</pre>'
+            content = f'<pre class="body">{_e(params)}</pre>'
         facts = "".join(
             f"<dt>{_e(k)}</dt><dd>{v}</dd>"
             for k, v in (
@@ -1670,13 +1752,11 @@ class ApprovalsSite:
     def _edit_form(rid: str, hidden: str, primary: tuple[str, str] | None) -> str:
         """The *Edit before approving* box: the proposal body (the bridge's header block already
         stripped) in a ``<textarea>`` inside a native ``<details>``, a note, and "Approve with
-        changes".  None for a request with no proposal text, or text the approval cannot carry (too
-        big, or with control characters): there is nothing to edit, or editing would be refused."""
-        if not primary or modified_text_problem(primary[1]) is not None:
+        changes".  None for a text that is not :func:`editable`: there is nothing to edit, or
+        editing would be refused."""
+        if not primary or not editable(primary):
             return ""
         name, body = primary
-        if not _PARAM_RE.match(name):
-            return ""
         return (
             '<details class="editbox"><summary class="btn edit-open">Edit before approving'
             f'</summary><form class="edit" method="post" action="{DECIDE}">{hidden}'

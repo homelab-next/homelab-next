@@ -1,0 +1,307 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/app_requests/1.0",
+  "x-draft": "ADR-0013 (amendment proposed): the signed-in hub as data for the phone app; not frozen until the owner has decided the amendment and the app reads it",
+  "title": "Phone app: the requests",
+  "description": "GET /app/requests.json (docs/status.md, \"The hub's data for the phone app\"): the requests on the Approvals page, without their text and without a token. Every string is plain text. 502 with requests null when the broker does not answer.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "why",
+    "last_read",
+    "can_decide",
+    "waiting",
+    "requests"
+  ],
+  "properties": {
+    "schema": {
+      "const": "homelabnext.app_requests/1"
+    },
+    "why": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Why there is nothing here, in the hub's words; null when there is something."
+    },
+    "last_read": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "When the broker last answered."
+    },
+    "can_decide": {
+      "type": "boolean",
+      "description": "Whether this person may decide requests at all."
+    },
+    "waiting": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "How many still need a decision; null: not measured."
+    },
+    "requests": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "digest",
+              "risk",
+              "kind",
+              "agent",
+              "title",
+              "summary",
+              "created",
+              "verdict",
+              "grounding",
+              "approval_state",
+              "can_decide"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "digest": {
+                "type": "string",
+                "description": "What a decision is bound to."
+              },
+              "risk": {
+                "enum": [
+                  "critical",
+                  "high",
+                  "medium",
+                  "low",
+                  "info",
+                  "unrated"
+                ]
+              },
+              "kind": {
+                "type": "string"
+              },
+              "agent": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "created": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "description": "As the source or the hub wrote it; null: never, or not known."
+              },
+              "verdict": {
+                "$ref": "#/$defs/verdict"
+              },
+              "grounding": {
+                "$ref": "#/$defs/grounding"
+              },
+              "approval_state": {
+                "enum": [
+                  "none",
+                  "valid",
+                  "expired",
+                  "consumed",
+                  "denied",
+                  "invalid",
+                  null
+                ],
+                "description": "The broker's word; valid: approved and only waiting to be applied; expired: that approval ended unused, decide again; null: a word this hub does not know."
+              },
+              "can_decide": {
+                "type": "boolean",
+                "description": "Whether this person may decide it now."
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "why": {
+        "type": "null"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "waiting": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "requests": {
+        "not": {
+          "type": "null"
+        }
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "waiting": {
+        "type": "null"
+      },
+      "requests": {
+        "type": "null"
+      }
+    }
+  },
+  "$defs": {
+    "verdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "said",
+        "look"
+      ],
+      "properties": {
+        "said": {
+          "type": "string",
+          "minLength": 1
+        },
+        "look": {
+          "type": "string",
+          "pattern": "^[a-z]+$(?!\\n)",
+          "description": "The badge's colour class; none for a verdict the hub does not know."
+        }
+      }
+    },
+    "grounding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "said",
+        "cited",
+        "grounded",
+        "absent",
+        "unknown_technique"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "grounded",
+            "review",
+            "no-claims",
+            "error",
+            "none"
+          ],
+          "description": "none: no validator answer came with the request."
+        },
+        "said": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cited": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "grounded": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "absent": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "count"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "minLength": 1
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "description": "How many cited values the proposal lacks, by kind; never the values."
+        },
+        "unknown_technique": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "if": {
+        "properties": {
+          "outcome": {
+            "enum": [
+              "error",
+              "none"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "cited": {
+            "type": "null"
+          },
+          "grounded": {
+            "type": "null"
+          },
+          "absent": {
+            "type": "null"
+          },
+          "unknown_technique": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "cited": {
+            "type": "integer"
+          },
+          "grounded": {
+            "type": "integer"
+          },
+          "unknown_technique": {
+            "type": "integer"
+          },
+          "absent": {
+            "type": "array"
+          }
+        }
+      }
+    }
+  }
+}

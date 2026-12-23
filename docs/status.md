@@ -485,7 +485,7 @@ Each sits in the `private` group at `red` (`WITHHELD_PANELS` in `homelabnext/sta
 | `links`, `schedule`, `roster`, `mcp-servers` | `group: directory` | the service directory and its sign-ins, every scheduled job, the agent roster (which reads the sessions unfiltered) and the MCP servers with their grants |
 
 `hnx status serve` judges their routes (`WITHHELD_ROUTES`: each page's path, anything below it,
-and the maps' script) before any site does any work: `403` to anyone not through the trusted
+the phone app's data under `/app`, and the maps' script) before any site does any work: `403` to anyone not through the trusted
 front door, the same `403` whether or not that site is configured, and always when no activity
 store with a front door is configured; a request that passes is access-logged like every private
 view. They get the full document, since only the
@@ -1572,6 +1572,37 @@ may approve to the manifest's `approvers` (`{issuer: sso, subject: <username>, k
 already puts every path and method of the hostname behind `import hnx_forward_auth` and the
 front-door `header_up`; it has no path matcher, so `/approvals` and `POST /approvals/decide` are
 covered with no change (a test pins this).
+
+### The hub's data for the phone app
+
+Five `GET` routes give the signed-in pages as JSON (`homelabnext.status.app`), each with a schema
+in `schemas/status` (`app_<name>.schema.json`, draft). They compute nothing of their own: every
+state, word and count comes from the function the page draws from.
+
+| Route | What it says |
+|---|---|
+| `/app/home.json` | the home page: sections, the three lanes, lines, running work, pins with their trend, and how many requests wait |
+| `/app/reading.json?source=&item=` | the page of one reading: its facts, what to do, the runbook and the way on |
+| `/app/requests.json` | the requests on the Approvals page, without their text and without a token |
+| `/app/request.json?request=` | one waiting request in full, with its form token for `POST /approvals/decide` when this person may decide |
+| `/app/brief.json` | the newest daily brief, as stored and in its page's words |
+
+- **Who.** `/app` is withheld (`403` before any work is done). The two routes about requests follow
+  the Approvals page's rule instead: a viewer who may not decide gets `can_decide: false` and no
+  token, and an approver outside the viewer group sees these two only.
+- **Unknown is never zero.** A figure that could not be read is `null`, and a sentence beside it
+  says why. With the broker silent, `home.json` is `200` with `requests: null`, and the two request
+  routes are `502` like their page. Running work is counted only when every source that reports it
+  was read (`running_said` says why not), and a section that repeats the number of waiting requests
+  has no card count. A request that is not waiting, an unknown source and a malformed
+  or doubled parameter are `404`; no answer repeats what was asked.
+- **When.** `last_read` is when the hub last read the source, never when the phone asked, and there
+  is no age. A few of the pages' sentences do count time ("since 13:53Z (20m ago)"): they count from
+  the answer's `Date` header.
+- **Text.** Every string is plain text, for the app to insert as text. Only a field whose name ends
+  in `_html` holds HTML, made by the hub's own renderer (`homelabnext.status.mdsafe`).
+- **Access log.** Polling is one line an hour per person and route; opening one request is a line
+  every time, with the request's id.
 
 ## 7. Product collectors (stage 2)
 

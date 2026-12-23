@@ -1,0 +1,73 @@
+{
+  "schema": "homelabnext.app_reading/1",
+  "why": null,
+  "source": {
+    "id": "dataflow-status",
+    "title": "dataflow-status",
+    "state": "ok",
+    "tag": "● OK",
+    "last_read": "2026-09-21T14:13:20Z",
+    "last_try": "2026-09-21T14:13:20Z"
+  },
+  "readings": [
+    {
+      "id": "dataflow-status/dataflow/flow-a",
+      "name": "dataflow / flow-a",
+      "state": "warn",
+      "tag": "▲ WATCH",
+      "sentence": "31000 items, over the 10000 items warning line; fails at 100000 items",
+      "value": "31000 items",
+      "normal": "Normal: not enough history yet (needs 24 h)",
+      "since": "2026-09-21T13:53:20Z",
+      "last_read": "2026-09-21T14:13:20Z",
+      "facts": [
+        {
+          "id": "when",
+          "word": "When",
+          "text": "since 13:53Z (20m ago)",
+          "href": null
+        },
+        {
+          "id": "reported-by",
+          "word": "Reported by",
+          "text": "dataflow-status",
+          "href": null
+        },
+        {
+          "id": "limit",
+          "word": "Limit",
+          "text": "warns over 10000 items, fails over 100000 items",
+          "href": null
+        }
+      ],
+      "trend": {
+        "said": "rising over the last 20m: from 3000 items to 31000 items, highest 31000 items",
+        "points": [
+          [
+            1789998800,
+            3000.0
+          ],
+          [
+            1789999100,
+            4000.0
+          ],
+          [
+            1789999400,
+            9000.0
+          ],
+          [
+            1789999700,
+            16000.0
+          ],
+          [
+            1790000000,
+            31000.0
+          ]
+        ],
+        "bound": 100000.0
+      },
+      "what": "Queued flowfiles, invalid and stopped components, and error or warning bulletins of the dataflow service.",
+      "technical": "31000 items wait"
+    }
+  ]
+}

@@ -15,14 +15,14 @@ import threading
 import urllib.parse
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from homelabnext.brief import store, words
 
-from .hud_words import esc, state_html
+from .hud_words import esc, state_html, tag_html
 from .render import nav_html, shell_html
 
-__all__ = ["ARCHIVE", "ROUTES", "BriefSite"]
+__all__ = ["ARCHIVE", "ROUTES", "BriefSite", "Newest", "Row", "needs_rows", "section_words"]
 
 ROOT_ROUTE = "/brief"
 ARCHIVE = "/brief/archive"
@@ -57,8 +57,25 @@ def _when(iso: str) -> str:
 
 
 def _badge(status: str) -> str:
-    cls, word = STATUS[status]
-    return f'<span class="s {cls}">{word}</span>'
+    return tag_html(*STATUS[status])
+
+
+class Row(NamedTuple):
+    """One card of a section, as plain text; ``look`` comes from the tables above."""
+
+    look: str
+    tag: str
+    title: str
+    said: str
+    meta: str
+
+
+#: what the page says before a day has a brief
+NONE_YET = "No brief has been written yet."
+NO_NEED = "Nothing needs you from what this brief can see."
+NOTHING_FIRED = "No alert at or above the bar fired."
+EMPTY = "The source holds nothing for these 24 hours. That is not the same as all clear."
+UNNAMED = "No event of this week names its sender."
 
 
 def _card(cls: str, *lines: str) -> str:
@@ -86,117 +103,186 @@ def _href(route: str, **params: str) -> str:
     return f"{route}?{q}" if q else route
 
 
-def _fired_cards(section: Mapping[str, Any]) -> str:
-    out = []
-    for row in section["rows"]:
-        where = words.where_text(row["hosts"], row["host"])
-        techniques = ", ".join(row["techniques"])
-        out.append(
-            _card(
-                EDGE.get(row["severity_id"], ""),
-                f'<span class="k"><span class="s {EDGE.get(row["severity_id"], "unknown")}">'
-                f"{esc(words.SEVERITY[row['severity_id']])}</span>"
-                f"<span>{esc(techniques)}</span></span>",
-                f'<b class="t">{esc(row["title"] or row["rule"])}</b>',
-                f"<p>{esc(words.reading_text(row['reading'], row['trend'], row['first_in_window']))}"
-                "</p>",
-                f'<p class="meta">{esc(where)} · {row["count_24h"]:,} in 24 h · '
-                f"{row['count_8d']:,} in 8 days</p>",
-            )
+def _fired_rows(section: Mapping[str, Any]) -> list[Row]:
+    return [
+        Row(
+            EDGE.get(row["severity_id"], ""),
+            words.SEVERITY[row["severity_id"]],
+            row["title"] or row["rule"],
+            words.reading_text(row["reading"], row["trend"], row["first_in_window"]),
+            f"{words.where_text(row['hosts'], row['host'])} · {row['count_24h']:,} in 24 h · "
+            f"{row['count_8d']:,} in 8 days",
         )
-    if section["more"]:
-        out.append(f'<p class="muted">{section["more"]:,} more kinds of alert are not shown.</p>')
-    out.append(
-        f'<p class="muted">Alerts of one rule are one card. {section["left_out"]:,} findings '
-        f"below {esc(words.SEVERITY[section['bar']])} are not shown. New: not seen on any earlier "
-        "day of the week. Chronic: seen on most of them. Recurring: on some.</p>"
+        for row in section["rows"]
+    ]
+
+
+def _fired_notes(section: Mapping[str, Any]) -> list[str]:
+    more = section["more"]
+    return ([f"{more:,} more kinds of alert are not shown."] if more else []) + [
+        f"Alerts of one rule are one card. {section['left_out']:,} findings below "
+        f"{words.SEVERITY[section['bar']]} are not shown. New: not seen on any earlier day of the "
+        "week. Chronic: seen on most of them. Recurring: on some."
+    ]
+
+
+def _fired_cards(section: Mapping[str, Any]) -> str:
+    cards = "".join(
+        _card(
+            row.look,
+            f'<span class="k"><span class="s {row.look or "unknown"}">{esc(row.tag)}</span>'
+            f"<span>{esc(', '.join(raw['techniques']))}</span></span>",
+            f'<b class="t">{esc(row.title)}</b>',
+            f"<p>{esc(row.said)}</p>",
+            f'<p class="meta">{esc(row.meta)}</p>',
+        )
+        for row, raw in zip(_fired_rows(section), section["rows"], strict=True)
     )
-    return "".join(out)
+    return cards + "".join(f'<p class="muted">{esc(n)}</p>' for n in _fired_notes(section))
+
+
+def _silent_words(section: Mapping[str, Any]) -> tuple[str, str]:
+    """``(title, the end of a cut list)`` of the senders that went silent; empty for none."""
+    more = section["silent_more"]
+    quiet = len(section["silent"]) + more
+    title = f"{quiet:,} went silent in the last 24 hours" if quiet else ""
+    return title, f"and {more:,} more" if more else ""
+
+
+def _silent_rows(section: Mapping[str, Any]) -> list[Row]:
+    return [
+        Row("warn", "", s["name"], f"last seen {_when(s['last_seen'])} UTC", "")
+        for s in section["silent"]
+    ]
+
+
+def _all_reported(section: Mapping[str, Any]) -> tuple[str, str]:
+    return (
+        f"All {section['seen_week']:,} senders seen this week reported in the last 24 hours.",
+        "A sender not seen all week is not listed: there is no list of hosts that should report.",
+    )
+
+
+def _unnamed(section: Mapping[str, Any]) -> str:
+    n = section["unnamed"]
+    return f"{n:,} events carry no sender name." if n else ""
+
+
+def _uncovered_rows(section: Mapping[str, Any]) -> list[Row]:
+    return [
+        Row("unknown", "Not covered", "", line["text"], _who(line["written_by"]))
+        for line in section["not_covered"]
+    ]
 
 
 def _blind_cards(section: Mapping[str, Any]) -> str:
     out = []
-    quiet = len(section["silent"]) + section["silent_more"]
-    if quiet:
+    title, more = _silent_words(section)
+    if title:
         names = "".join(
-            f'<p><b>{esc(s["name"])}</b> <span class="muted">last seen '
-            f"{esc(_when(s['last_seen']))} UTC</span></p>"
-            for s in section["silent"]
+            f'<p><b>{esc(r.title)}</b> <span class="muted">{esc(r.said)}</span></p>'
+            for r in _silent_rows(section)
         )
-        more = (
-            f'<p class="muted">and {section["silent_more"]:,} more</p>'
-            if section["silent_more"]
-            else ""
-        )
-        title = f'<b class="t">{quiet:,} went silent in the last 24 hours</b>'
-        out.append(_card("warn", state_html("warn"), title, names, more))
+        end = f'<p class="muted">{esc(more)}</p>' if more else ""
+        out.append(_card("warn", state_html("warn"), f'<b class="t">{esc(title)}</b>', names, end))
     elif section["status"] == "ok" and section["seen_week"]:
-        out.append(
-            _card(
-                "ok",
-                f'<b class="t">All {section["seen_week"]:,} senders seen this week reported '
-                "in the last 24 hours.</b>",
-                '<p class="meta">A sender not seen all week is not listed: there is no list '
-                "of hosts that should report.</p>",
-            )
-        )
+        said, meta = _all_reported(section)
+        out.append(_card("ok", f'<b class="t">{esc(said)}</b>', f'<p class="meta">{esc(meta)}</p>'))
     elif section["status"] == "ok":
-        out.append(_card("warn", "<p>No event of this week names its sender.</p>"))
-    if section["unnamed"]:
-        out.append(f'<p class="muted">{section["unnamed"]:,} events carry no sender name.</p>')
-    for line in section["not_covered"]:
+        out.append(_card("warn", f"<p>{UNNAMED}</p>"))
+    if unnamed := _unnamed(section):
+        out.append(f'<p class="muted">{esc(unnamed)}</p>')
+    for r in _uncovered_rows(section):
         out.append(
             _card(
-                "unknown",
-                '<span class="k"><span>Not covered</span></span>',
-                f"<p>{esc(line['text'])}</p>",
-                f'<p class="meta">{esc(_who(line["written_by"]))}</p>',
+                r.look,
+                f'<span class="k"><span>{esc(r.tag)}</span></span>',
+                f"<p>{esc(r.said)}</p>",
+                f'<p class="meta">{esc(r.meta)}</p>',
             )
         )
     return "".join(out)
+
+
+def _note(name: str, section: Mapping[str, Any]) -> tuple[str, str]:
+    """``(look, sentence)`` that a section says of itself before its cards; empty for none."""
+    status = section["status"]
+    if status == "no_source":
+        return "unknown", words.NO_SOURCE_TEXT.get(name, "Not connected.")
+    if status == "failed":
+        return "fail", f"Could not be read: {section['error']}."
+    if status == "stale":
+        what = "finding" if name == "fired" else "event"
+        return "warn", f"The newest {what} is from {_when(section['newest'])} UTC."
+    if status == "empty":
+        return "warn", EMPTY
+    if name == "fired" and not section["rows"]:
+        return "ok", NOTHING_FIRED
+    return "", ""
 
 
 def _section(name: str, section: Mapping[str, Any]) -> str:
     status = section["status"]
     head = f"<h3>{esc(words.NAMES[name])} {_badge(status)}</h3>"
-    if status == "no_source":
-        return head + _card(
-            "unknown", f"<p>{esc(words.NO_SOURCE_TEXT.get(name, 'Not connected.'))}</p>"
-        )
-    if status == "failed":
-        return head + _card("fail", f"<p>Could not be read: {esc(section['error'])}.</p>")
-    note = ""
-    if status == "stale":
-        what = "finding" if name == "fired" else "event"
-        newest = esc(_when(section["newest"]))
-        note = _card("warn", f"<p>The newest {what} is from {newest} UTC.</p>")
-    if status == "empty":
-        note = _card(
-            "warn",
-            "<p>The source holds nothing for these 24 hours. That is not the same as all "
-            "clear.</p>",
-        )
-    if name == "fired" and status != "empty":
-        if not section["rows"] and status == "ok":
-            note += _card("ok", "<p>No alert at or above the bar fired.</p>")
+    look, said = _note(name, section)
+    note = _card(look, f"<p>{esc(said)}</p>") if said else ""
+    if name == "fired" and status in ("ok", "stale"):
         return head + note + _fired_cards(section)
-    if name == "blind_spots":
+    if name == "blind_spots" and status in ("ok", "stale", "empty"):
         return head + note + _blind_cards(section)
     return head + note
 
 
+def section_words(name: str, section: Mapping[str, Any]) -> tuple[str, str, list[str], list[Row]]:
+    """``(look, tag, sentences, cards)``: what the page says of one section, in its order, for the
+    phone app (:mod:`homelabnext.status.app`)."""
+    status = section["status"]
+    said, rows = [_note(name, section)[1]], []
+    if name == "fired" and status in ("ok", "stale"):
+        rows, said = _fired_rows(section), said + _fired_notes(section)
+    if name == "blind_spots" and status in ("ok", "stale", "empty"):
+        title, more = _silent_words(section)
+        said += [title, more]
+        if not title and status == "ok":
+            said += _all_reported(section) if section["seen_week"] else [UNNAMED]
+        said.append(_unnamed(section))
+        rows = _silent_rows(section) + _uncovered_rows(section)
+    return *STATUS[status], [s for s in said if s], rows
+
+
+def needs_rows(doc: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """``(look, sentence)`` of each thing the brief says needs the person."""
+    return [
+        ("fail" if i["kind"] == "section-failed" else "warn", i["text"]) for i in doc["needs_you"]
+    ]
+
+
 def _needs(doc: Mapping[str, Any]) -> str:
-    items = doc["needs_you"]
-    if not items:
-        return "<h3>Needs you</h3>" + _card(
-            "ok", "<p>Nothing needs you from what this brief can see.</p>"
-        )
-    cards = "".join(
-        _card(cls, state_html(cls), f"<p>{esc(i['text'])}</p>")
-        for i in items
-        for cls in ["fail" if i["kind"] == "section-failed" else "warn"]
+    rows = needs_rows(doc)
+    if not rows:
+        return "<h3>Needs you</h3>" + _card("ok", f"<p>{NO_NEED}</p>")
+    cards = "".join(_card(look, state_html(look), f"<p>{esc(said)}</p>") for look, said in rows)
+    return f"<h3>Needs you ({len(rows)})</h3>{cards}"
+
+
+def head_words(doc: Mapping[str, Any]) -> tuple[str, str, str]:
+    """``(title, what it covers and when it was written, who wrote its summary)``."""
+    window = doc["window"]
+    return (
+        f"Daily brief, {_day(doc['date'])}",
+        f"Covers {_when(window['start'])} to {_when(window['end'])} UTC. "
+        f"Written {_when(doc['generated_at'])} UTC.",
+        _who(doc["summary"]["written_by"]),
     )
-    return f"<h3>Needs you ({len(items)})</h3>{cards}"
+
+
+class Newest(NamedTuple):
+    """The newest stored brief.  ``doc`` is None without a readable one, and ``why`` says why;
+    ``stale`` says that no newer one was written, or is empty."""
+
+    doc: dict[str, Any] | None
+    why: str
+    stale: str
 
 
 class BriefSite:
@@ -232,6 +318,7 @@ class BriefSite:
         return hit[1]
 
     def _stale(self, newest: str) -> str:
+        """What is said of a newest brief that is old; empty for one that is not."""
         try:
             end = dt.datetime.fromisoformat(
                 self._load(newest)["window"]["end"].replace("Z", "+00:00")
@@ -240,14 +327,30 @@ class BriefSite:
             end = dt.datetime.combine(dt.date.fromisoformat(newest), dt.time(), tzinfo=dt.UTC)
         if dt.datetime.fromtimestamp(self.clock(), dt.UTC) - end <= STALE_AFTER:
             return ""
-        return _banner("STALE", f"No brief since {_day(newest)}: the job has not written one.")
+        return f"No brief since {_day(newest)}: the job has not written one."
+
+    def _found(self) -> list[str]:
+        return [d for d in store.dates(self.root) if _real_date(d)]
+
+    def newest(self) -> Newest:
+        """The newest stored brief, for the phone app (:mod:`homelabnext.status.app`)."""
+        stale = ""
+        try:
+            found = self._found()
+            if not found:
+                return Newest(None, NONE_YET, "")
+            stale = self._stale(found[0])
+            return Newest(self._load(found[0]), "", stale)
+        except store.BriefError as exc:
+            return Newest(None, str(exc), stale)
 
     def _page(self, date: str, found: list[str]) -> str:
         if not found:
-            return _banner("EMPTY", "No brief has been written yet.")
+            return _banner("EMPTY", NONE_YET)
         newest = found[0]
         day = date or newest
-        stale = self._stale(newest)
+        old = self._stale(newest)
+        stale = _banner("STALE", old) if old else ""
         if day not in found:
             return (
                 stale
@@ -265,16 +368,14 @@ class BriefSite:
         if at:
             links.append(f'<a href="{esc(_href(ROOT_ROUTE, date=found[at - 1]))}">later</a>')
         links.append(f'<a href="{ARCHIVE}">Archive</a>')
-        window = doc["window"]
+        title, covers, who = head_words(doc)
         return "".join(
             [
                 stale,
-                f"<h2>Daily brief, {esc(_day(day))}</h2>",
-                f'<p class="muted">Covers {esc(_when(window["start"]))} to '
-                f"{esc(_when(window['end']))} UTC. Written {esc(_when(doc['generated_at']))} "
-                f"UTC.</p><p>{' · '.join(links)}</p>",
+                f"<h2>{esc(title)}</h2>",
+                f'<p class="muted">{esc(covers)}</p><p>{" · ".join(links)}</p>',
                 f"<p>{esc(doc['summary']['text'])}</p>",
-                f'<p class="muted">{esc(_who(doc["summary"]["written_by"]))}</p>',
+                f'<p class="muted">{esc(who)}</p>',
                 _needs(doc),
                 *(_section(n, doc["sections"][n]) for n in words.NAMES),
             ]
@@ -283,7 +384,7 @@ class BriefSite:
     def _archive(self, page: int, found: list[str]) -> str:
         out = ["<h2>Daily brief archive</h2>", f'<p><a href="{ROOT_ROUTE}">Newest brief</a></p>']
         if not found:
-            return "".join([*out, _banner("EMPTY", "No brief has been written yet.")])
+            return "".join([*out, _banner("EMPTY", NONE_YET)])
         first, last = dt.date.fromisoformat(found[-1]), dt.date.fromisoformat(found[0])
         have = set(found)
         total = (last - first).days + 1
@@ -331,8 +432,7 @@ class BriefSite:
         number = params.get("page", ["1"])[0]
         page = int(number) if number.isascii() and number.isdigit() and len(number) < 6 else 1
         try:
-            found = store.dates(self.root)
-            found = [d for d in found if _real_date(d)]
+            found = self._found()
             body = self._archive(page, found) if route == ARCHIVE else self._page(date, found)
         except store.BriefError as exc:
             body = _banner("ERROR", str(exc))

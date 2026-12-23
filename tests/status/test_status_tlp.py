@@ -596,13 +596,19 @@ def test_the_withheld_routes_cover_every_withheld_page():
     from homelabnext.status import webapp
     from homelabnext.status.maps import assets
     from homelabnext.status.maps.pages import JSON_ROUTES
-    from homelabnext.status.views import HUD_ROUTES, PAGE_PANELS, WITHHELD_ROUTES, withheld_route
+    from homelabnext.status.views import (
+        APP_ROUTES,
+        HUD_ROUTES,
+        PAGE_PANELS,
+        WITHHELD_ROUTES,
+        withheld_route,
+    )
 
     pages = {PAGE_PANELS[p] for p in WITHHELD_PANELS}
-    assert pages | {assets.SCRIPT_ROUTE, *webapp.ROUTES, *JSON_ROUTES, *HUD_ROUTES} == set(
-        WITHHELD_ROUTES
-    )
+    data = {*JSON_ROUTES, *HUD_ROUTES, *APP_ROUTES}
+    assert pages | {assets.SCRIPT_ROUTE, *webapp.ROUTES, *data} == set(WITHHELD_ROUTES)
     assert withheld_route("/orchestration/job") and not withheld_route("/rosterx")
+    assert withheld_route("/app/home.json") and not withheld_route("/apple")
     assert not any(withheld_route(r) for r in ("/", "/agents", "/activity", "/activity.csv"))
 
 

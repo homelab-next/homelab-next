@@ -14,9 +14,9 @@ Read-only by construction: the handler answers ``GET`` and ``HEAD`` (every other
   never does;
 - **withheld** (:data:`~homelabnext.status.views.WITHHELD_ROUTES`, ``red``): the strategy,
   projects, orchestration, baselines, map and directory pages, the HUD's lists (``/hud``) and the
-  maps' script, and the web app's manifest and icons (:mod:`homelabnext.status.webapp`), ``403``
-  unless the request passes the trusted front door, judged before any site does any work, and
-  access-logged;
+  maps' script, the web app's manifest and icons (:mod:`homelabnext.status.webapp`) and the
+  phone app's data (``/app``, :mod:`homelabnext.status.app`), ``403`` unless the request passes the
+  trusted front door, judged before any site does any work, and access-logged;
 - **private** (:data:`~homelabnext.status.views.PRIVATE_ROUTES`, ``red``): ``/private/*``, front
   door plus the access log; ``/approvals``, front door plus the approver group.
 
@@ -487,6 +487,7 @@ def make_server(
     brief: Any = None,
     maps: Any = None,
     hud: Any = None,
+    app: Any = None,
     releases: Any = None,
     max_connections: int = DEFAULT_MAX_CONNECTIONS,
     max_per_client: int | None = None,
@@ -517,6 +518,9 @@ def make_server(
     other request, and every request when no HUD or no front door is configured, gets the public
     page below, byte for byte.  ``/index.html`` answers by the same grant with
     the HUD's named view.  ``/status.json`` is never either.
+
+    ``app``: a :class:`homelabnext.status.app.AppSite`: what those pages say as JSON, under
+    ``/app`` (a withheld route).
 
     The public view: ``/`` and ``/index.html`` (for every request the HUD does not take) and
     ``/status.json`` are the document through its release transform
@@ -723,16 +727,31 @@ def make_server(
             pass the trusted front door gets ``403`` before any site does any work, and the same
             ``403`` whether or not that site is configured (always, without an activity store's
             front door).  One that passes reaches only the withheld sites and is access-logged
-            like every private view.  The agent pages, which are public, get the released
+            like every private view.  (The phone app's two routes about broker requests are judged
+            as early, by the Approvals page's rule.)  The agent pages, which are public, get the released
             document only; the Approvals page, private, judges the caller itself.  A route with
             no declared ceiling (:func:`homelabnext.status.views.route_ceiling`) is ``404``
             before any site sees it, so a page a site adds without declaring it is never served."""
             if route_ceiling(route) is None:
                 return None
             if withheld_route(route):
-                decision = agents.authorize(client, self.headers) if agents else None
+                decision = app.door(route, client, self.headers) if app is not None else None
+                if decision is None and agents:
+                    decision = agents.authorize(client, self.headers)
                 if decision is None or not decision.allowed:
                     return 403, "text/plain; charset=utf-8", b"forbidden: private view\n"
+                if app is not None:
+                    log = agents.access_log if agents else None
+                    if hit := app.handle(
+                        route,
+                        query,
+                        document,
+                        client,
+                        self.headers,
+                        user=decision.user or "",
+                        log=log,
+                    ):
+                        return hit
                 if hit := webapp.response(route):  # packaged files: no site and no document
                     if agents.access_log is not None:
                         # a browser asks again with every page it loads: one line an hour

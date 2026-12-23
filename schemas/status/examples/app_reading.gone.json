@@ -1,0 +1,13 @@
+{
+  "schema": "homelabnext.app_reading/1",
+  "why": "This is no longer reported: it was dealt with, or it has another name now.",
+  "source": {
+    "id": "invariants",
+    "title": "invariants",
+    "state": "ok",
+    "tag": "● OK",
+    "last_read": "2026-09-21T14:13:20Z",
+    "last_try": "2026-09-21T14:13:20Z"
+  },
+  "readings": []
+}

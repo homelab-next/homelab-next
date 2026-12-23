@@ -1,0 +1,541 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The signed-in hub as JSON, for the phone app (docs/status.md, "The hub's data for the phone app").
+
+Five ``GET`` routes under ``/app`` answer what the pages already say.  Nothing is worked out here:
+every state, word and count comes from the function the page itself draws from.
+
+=========================  =======================================================================
+``/app/home.json``         the home page: sections, the three lanes, lines, running work, pins
+``/app/reading.json``      ``?source=&item=``: the page of one reading
+``/app/requests.json``     the requests waiting on the Approvals page, without their text
+``/app/request.json``      ``?request=``: one of them in full, with its form token for an approver
+``/app/brief.json``        the newest daily brief, as stored and in the page's words
+=========================  =======================================================================
+
+**Who.**  ``/app`` is withheld (:data:`homelabnext.status.views.APP_ROUTES`), so
+:mod:`homelabnext.status.serve` refuses a request (``403``) before anything here runs: the first
+three pages by the viewer group, the two about requests by the Approvals page's own rule
+(:meth:`AppSite.door`).  A viewer who may not decide gets ``can_decide: false`` and no token.
+
+**What a phone may rely on.**  A figure that could not be read is ``null``, never ``0``, and a
+sentence beside it says why.  ``last_read`` is when the hub last read the source, not when the
+phone asked; there is no age.  Every string is plain text as its source gave it, for the app to
+insert as text; only a field whose name ends in ``_html`` holds HTML, which
+:mod:`homelabnext.status.mdsafe` rendered.  Each answer has a schema in ``schemas/status``
+(``app_<name>.schema.json``); it is checked by the tests, not at run time.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from homelabnext.broker.state import is_id
+
+from . import approvals as A
+from . import brief as B
+from . import hud as H
+from . import hud_words as W
+from . import mdsafe
+from .agents.auth import AccessLog, Decision
+from .model import iso
+
+__all__ = ["ROUTES", "AppSite"]
+
+HOME = "/app/home.json"
+READING = "/app/reading.json"
+REQUESTS = "/app/requests.json"
+REQUEST = "/app/request.json"
+BRIEF = "/app/brief.json"
+ROUTES = (HOME, READING, REQUESTS, REQUEST, BRIEF)
+JSON_TYPE = "application/json"
+
+Response = tuple[int, str, bytes, dict[str, str]]
+Answer = tuple[int, dict[str, Any]]
+
+NOT_CONNECTED = W.unmapped_words()[0]  # what a page says of a thing this hub does not have
+NO_READING = "The hub has no such source, or the address does not name one reading."
+NOT_WAITING = "This request is not waiting for a decision."
+NOT_TOLD = f"{NOT_WAITING} What became of it could not be read."
+NO_VALIDATOR = "no validator answer"
+NO_WORK_READ = "Running work could not be measured: no source that reports it has been read."
+WORK_SILENT = "Running work could not be measured: a source that reports it is silent."
+NOT_KNOWN_WHO = "Who decided this, and when, could not be read."
+#: the approval states the broker reports (docs/broker.md)
+APPROVAL_STATES = ("none", "valid", "expired", "consumed", "denied", "invalid")
+
+
+def _schema(route: str) -> str:
+    return f"homelabnext.app_{route.removeprefix('/app/').removesuffix('.json')}/1"
+
+
+def _or_none(text: Any) -> str | None:
+    """An empty text as ``null``: nothing is known, or nothing is to be said."""
+    return str(text) if text else None
+
+
+# ---------------------------------------------------------------- readings
+def _tag(state: str) -> dict[str, str]:
+    return {"state": W.clean_state(state), "tag": W.state_tag(state)}
+
+
+def _group(g: H.Group) -> dict[str, Any]:
+    look, tag = g.tagged
+    return {
+        "id": g.id,
+        "title": g.title,
+        "state": W.clean_state(g.state),
+        "look": look,
+        "tag": tag,
+        "sentence": g.sentence,
+        "short": g.few_words,
+        "href": g.href,
+    }
+
+
+def _section(g: H.Group, home: H.Home) -> dict[str, Any]:
+    # none is said only where everything behind the section was read: else null, not 0, and the
+    # sentence says what is silent or not connected.  A section that repeats the count of waiting
+    # requests has no cards to count: its sentence holds the number
+    read = g.connected and not g.silent and g.state not in ("unknown", "stale") and not g.requests
+    with_you, with_lab = H.HudSite.with_whom(g, home.lanes["now"], home.lanes["lab"])
+    return {
+        **_group(g),
+        "watches": H.SECTION_WORDS[g.id][1],
+        "with_you": with_you if with_you or read else None,
+        "with_lab": with_lab if with_lab or read else None,
+    }
+
+
+def _trend(t: H.Trend | None) -> dict[str, Any] | None:
+    if t is None:
+        return None
+    return {"said": t.words, "points": [[at, v] for at, v in t.points], "bound": t.bound}
+
+
+def _item(i: H.Item, ctx: H.Ctx) -> dict[str, Any]:
+    words = H.HudSite.card_words(i, ctx)
+    r = ctx.readings.get(i.key) if i.kind == "status" else None
+    # an item that is a source nobody could read carries its last try there, its last read here
+    read = i.since if i.kind == "source" else i.observed_at
+    return {
+        "id": i.id,
+        "kind": i.kind,
+        **_tag(i.state),
+        "title": i.title,
+        "sentence": i.sentence,
+        "who": _or_none(words.who),
+        "do": _or_none(words.do),
+        "when": words.when,
+        "since": _or_none(i.since),
+        "last_read": _or_none(read),
+        "stands_for": i.folded,
+        "trend_said": words.trend.words if words.trend is not None else None,
+        "reading": {"source": r.source, "item": r.item} if r is not None else None,
+        "links": [{"said": said, "href": href} for said, href in words.links],
+    }
+
+
+def _lane(lane: str, home: H.Home) -> dict[str, Any]:
+    rows = home.lanes[lane]
+    cap = H.INCOMING_CAP if lane == "incoming" else H.NOW_CAP
+    return {
+        "id": lane,
+        "title": H.LANES[lane],
+        "count": len(rows),
+        "calm": home.calm[lane],
+        "items": [_item(i, home.ctx) for i in rows[:cap]],
+    }
+
+
+def _pin(p: H.Pin) -> dict[str, Any]:
+    r = p.reading
+    return {
+        "source": p.source,
+        "item": p.item,
+        "name": p.name,
+        **_tag(r.state if r is not None else "unknown"),
+        "value": _or_none(r.value_text) if r is not None else None,
+        "said": p.said,
+        "limit": _or_none(r.limit_text) if r is not None else None,
+        "normal": _or_none(p.normal),
+        "last_read": _or_none(p.last_read),
+        "trend": _trend(p.trend),
+    }
+
+
+def _uncounted(ctx: H.Ctx) -> str | None:
+    """Why the running jobs cannot be counted; None when they can.  A source that was never read
+    is not known to report work: it stands in ``sources`` as unread."""
+    reports = {str(r.get("source")) for r in ctx.obs if r.get("work")}
+    if not reports:
+        return NO_WORK_READ
+    silent = {str(s["id"]) for s in ctx.sources if s["state"] in ("stale", "fail", "unknown")}
+    return WORK_SILENT if reports & silent else None
+
+
+def _source(ctx: H.Ctx, s: Mapping[str, Any]) -> dict[str, Any]:
+    sid = str(s["id"])
+    return {
+        "id": sid,
+        "title": ctx.source_title(sid),
+        **_tag(s["state"]),
+        "last_read": _or_none(s.get("last_ok")),
+        "last_try": _or_none(s.get("last_attempt")),
+    }
+
+
+def _told(t: H.Told, ctx: H.Ctx) -> dict[str, Any]:
+    r = t.reading
+    return {
+        "id": r.key,
+        "name": r.name,
+        **_tag(r.state),
+        "sentence": _or_none(t.lead),
+        "value": _or_none(r.value_text),
+        "normal": _or_none(ctx.normal(r)),
+        "since": _or_none(r.since),
+        "last_read": _or_none(r.observed_at),
+        # "Last read: 3m ago" is an age, which is wrong as soon as the phone keeps the answer
+        "facts": [
+            {"id": f.id, "word": f.word, "text": f.text, "href": _or_none(f.href)}
+            for f in t.facts
+            if f.id != "last-read"
+        ],
+        "trend": _trend(t.trend),
+        "what": _or_none(r.what),
+        "technical": t.technical,
+    }
+
+
+# ---------------------------------------------------------------- requests
+def _grounding(texts: A.Texts) -> dict[str, Any]:
+    """The counts of the grounding badge and its words, never the values it found missing."""
+    if not texts.review.strip():
+        m = None
+    else:
+        m = A.measure_response(texts.review, texts.proposal[1] if texts.proposal else None)
+    if m is None or m.outcome == "error":
+        said = NO_VALIDATOR if m is None else f"{A.grounding_words(m)}: {m.reason}"
+        return {
+            "outcome": "none" if m is None else "error",
+            "said": said,
+            "cited": None,
+            "grounded": None,
+            "absent": None,
+            "unknown_technique": None,
+        }
+    return {
+        **m.counts(),
+        "said": A.grounding_words(m),
+        "absent": [{"kind": k, "count": len(v)} for k, v in sorted(m.absent.items())],
+    }
+
+
+def _approval_state(r: Mapping[str, Any]) -> str | None:
+    """As the page judges it; None for a word this hub does not know."""
+    if A.approval_valid(r):
+        return "valid"
+    if A.approval_lapsed(r):
+        return "expired"
+    state = r.get("approval_state") or "none"
+    return state if state in APPROVAL_STATES else None
+
+
+def _request_row(
+    r: Mapping[str, Any], f: Mapping[str, Any], texts: A.Texts, may_decide: bool
+) -> dict[str, Any]:
+    cls, label = A.verdict_words(f["verdict"])
+    return {
+        "id": str(r.get("request_id", "")),
+        "digest": str(r.get("digest", "")),
+        "risk": f["risk"] or "unrated",
+        "kind": f["kind"],
+        "agent": f["agent"],
+        "title": f["title"],
+        "summary": f["summary"],
+        "created": _or_none(r.get("created")),
+        "verdict": {"said": label, "look": cls.removeprefix("vd-") or "none"},
+        "grounding": _grounding(texts),
+        "approval_state": _approval_state(r),
+        "can_decide": may_decide and not A.approval_valid(r),
+    }
+
+
+# ---------------------------------------------------------------- the site
+class AppSite:
+    """The five routes over the sites whose pages they repeat.  A page this hub does not serve is
+    None; its route then answers ``404`` and says that it is not connected."""
+
+    def __init__(
+        self,
+        hud: H.HudSite | None,
+        *,
+        approvals: A.ApprovalsSite | None = None,
+        brief: B.BriefSite | None = None,
+    ) -> None:
+        self.hud, self.approvals, self.brief = hud, approvals, brief
+        self._answered: float | None = None  # when the broker last listed the requests here
+
+    def door(self, route: str, client: str | None, headers: Any) -> Decision | None:
+        """The Approvals page's own judgement for the two routes about its requests; None for a
+        route that is judged like every withheld page."""
+        if self.approvals is None or route not in (REQUESTS, REQUEST):
+            return None
+        return self.approvals._viewer(client, headers)
+
+    def handle(
+        self,
+        route: str,
+        query: str,
+        document: Callable[[], Mapping[str, Any]],
+        client: str | None,
+        headers: Any,
+        *,
+        user: str,
+        log: AccessLog | None,
+    ) -> Response | None:
+        """The answer for one of :data:`ROUTES`, or None for another route.  The caller has judged
+        the request at the front door.  ``log``: the viewers' access log; the routes about requests
+        write to the Approvals page's own.  Polling is written once an hour per person, the opening
+        of one request every time."""
+        if route not in ROUTES:
+            return None
+        q = H._params(query)
+        rid = q.get("request")
+        rid = rid if is_id(rid) else None
+        if self.approvals is not None and route in (REQUESTS, REQUEST):
+            log = self.approvals.access_log
+        if log is not None:
+            if route == REQUEST:
+                log.append(user, route.lstrip("/"), request=rid)
+            else:
+                log.append_throttled(user, route.lstrip("/"))
+        try:
+            if route == HOME:
+                code, said = self._home(document)
+            elif route == READING:
+                code, said = self._reading(q, document)
+            elif route == BRIEF:
+                code, said = self._brief()
+            else:
+                can = self.approvals is not None and self.approvals.may_decide(
+                    client, headers, user
+                )
+                if route == REQUESTS:
+                    code, said = self._requests(can)
+                else:
+                    code, said = self._request(rid, user, can)
+            return self._reply(route, code, said)
+        except Exception as exc:  # an answer that cannot be built says so; nothing in it is a zero
+            print(f"hnx status serve: {route}: {type(exc).__name__}", file=sys.stderr)
+            return self._reply(route, 500, {**_EMPTY[route], "why": H.unbuilt(exc)})
+
+    @staticmethod
+    def _reply(route: str, code: int, said: Mapping[str, Any]) -> Response:
+        doc = {"schema": _schema(route), **said}
+        # allow_nan: a figure JSON cannot carry fails here, on the hub, not in the phone's parser
+        return code, JSON_TYPE, json.dumps(doc, allow_nan=False).encode("utf-8"), {}
+
+    # -- readings ---------------------------------------------------------
+    def _home(self, document: Callable[[], Mapping[str, Any]]) -> Answer:
+        if self.hud is None:
+            return 404, {**_EMPTY[HOME], "why": NOT_CONNECTED}
+        # asked for before the page takes its count: the time can be too old, never too new
+        read = self.approvals.counted()[1] if self.approvals is not None else None
+        doc = document()
+        home = self.hud.homepage(doc)
+        ctx = home.ctx
+        jobs, uncounted = H.running(ctx.obs), _uncounted(ctx)
+        waits = ctx.waiting[1] if ctx.waiting is not None else NOT_CONNECTED
+        return 200, {
+            "why": None,
+            "title": str(doc.get("title") or "Status"),
+            "requests": ctx.waiting_count,
+            "requests_said": waits,
+            "requests_last_read": iso(read) if read is not None else None,
+            "sections": [_section(g, home) for g in home.sections],
+            "lanes": [_lane(lane, home) for lane in H.LANES],
+            "lines": [
+                {"title": title, "note": note, "stations": [_group(g) for g in stations]}
+                for title, note, stations in home.lines
+            ],
+            "running": [
+                {
+                    "module": str(r["module"]),
+                    "item": str(r["item"]),
+                    "summary": str(r["summary"]),
+                    "last_read": _or_none(r.get("observed_at")),
+                }
+                for r in jobs[: H.RUNNING_CAP]
+            ],
+            "running_count": None if uncounted else len(jobs),
+            "running_said": uncounted,
+            "pins": [_pin(p) for p in home.pins],
+            "sources": [_source(ctx, s) for s in ctx.sources],
+        }
+
+    def _reading(self, q: Mapping[str, str], document: Callable[[], Mapping[str, Any]]) -> Answer:
+        sid, item = q.get("source", ""), q.get("item", "")
+        if self.hud is None or sid not in self.hud.specs or not item:
+            why = NOT_CONNECTED if self.hud is None else NO_READING
+            return 404, {**_EMPTY[READING], "why": why}
+        ctx, told = self.hud.told(document(), sid, item)
+        row = next((s for s in ctx.sources if s["id"] == sid), {"id": sid, "state": "unknown"})
+        return 200, {
+            "why": None if told else H.NOT_REPORTED,
+            "source": _source(ctx, row),
+            "readings": [_told(t, ctx) for t in told],
+        }
+
+    # -- requests ---------------------------------------------------------
+    def _pending(self, empty: Mapping[str, Any]) -> tuple[list[Mapping[str, Any]] | None, Any]:
+        """``(rows, None)``, or ``(None, the answer)`` when there are none to be had."""
+        if self.approvals is None:
+            return None, (404, {**empty, "why": NOT_CONNECTED})
+        try:
+            rows = list(self.approvals.client.pending())
+            self._answered = self.approvals.clock()
+            return rows, None
+        except Exception as exc:  # down, or it refused the relay: the page's own status and words
+            times = [t for t in (self._answered, self.approvals.last_counted()) if t is not None]
+            last = iso(max(times)) if times else None
+            return None, (502, {**empty, "why": A.broker_silent(exc), "last_read": last})
+
+    def _requests(self, can: bool) -> Answer:
+        rows, failed = self._pending({**_EMPTY[REQUESTS], "can_decide": can})
+        if rows is None or self.approvals is None:
+            return failed
+        said = []
+        for r in rows:
+            f = A._facts(r)
+            said.append(_request_row(r, f, A.request_texts(r, f), can))
+        return 200, {
+            "why": None,
+            "last_read": iso(self.approvals.clock()),
+            "can_decide": can,
+            "waiting": A.undecided(rows),
+            "requests": said,
+        }
+
+    def _request(self, rid: str | None, user: str, can: bool) -> Answer:
+        empty = _EMPTY[REQUEST]
+        if rid is None:
+            return 404, {**empty, "why": NOT_WAITING}
+        rows, failed = self._pending(empty)
+        if rows is None or self.approvals is None:
+            return failed
+        site, now = self.approvals, self.approvals.clock()
+        read = {"last_read": iso(now)}
+        r = next((r for r in rows if r.get("request_id") == rid), None)
+        if r is None:
+            try:
+                hit = site.became(rid)
+            except Exception:
+                return 404, {**empty, **read, "why": NOT_TOLD}
+            became = _decision(*hit, now) if hit else None
+            return 404, {**empty, **read, "why": NOT_WAITING, "became": became}
+        return 200, {**empty, **read, "request": self._one(r, user, can, now)}
+
+    def _one(self, r: Mapping[str, Any], user: str, can: bool, now: float) -> dict[str, Any]:
+        assert self.approvals is not None
+        f = A._facts(r)
+        texts = A.request_texts(r, f)
+        row = _request_row(r, f, texts, can)
+        decided = self.approvals._decided_by([r], ()).get(row["id"])
+        kind = "approved" if A.approval_valid(r) else "lapsed" if A.approval_lapsed(r) else None
+        proposal = texts.proposal
+        may = row["can_decide"]
+        return {
+            **row,
+            "action": str(r.get("action") or ""),
+            "actor": str(r.get("actor") or ""),
+            "target": _or_none(r.get("target")),
+            "file": _or_none(f["file"]),
+            "approval": _decision(kind, decided, now) if kind else None,
+            # the page says one thing: an approval that waits to be applied, or who may decide
+            "note": (
+                None
+                if can or A.approval_valid(r)
+                else "".join(A.ApprovalsSite.state_words("readonly", None, now))
+            ),
+            "review_html": mdsafe.render(texts.review) if texts.review else None,
+            "proposal_html": mdsafe.render(proposal[1]) if proposal else None,
+            "proposal_text": proposal[1] if proposal else None,
+            "others": [
+                {"name": k, "text": v, "text_html": mdsafe.render(v)} for k, v in texts.others
+            ],
+            "params_text": _or_none(texts.params),
+            "modified_param": proposal[0] if may and proposal and A.editable(proposal) else None,
+            "token": self.approvals.token(row["id"], row["digest"], user) if may else None,
+        }
+
+    # -- the brief --------------------------------------------------------
+    def _brief(self) -> Answer:
+        if self.brief is None:
+            return 404, {**_EMPTY[BRIEF], "why": NOT_CONNECTED}
+        doc, why, stale = self.brief.newest()
+        if doc is None:
+            return 200, {**_EMPTY[BRIEF], "why": why, "stale": _or_none(stale)}
+        title, covers, who = B.head_words(doc)
+        sections = []
+        for name, title_ in B.words.NAMES.items():
+            look, tag, said, rows = B.section_words(name, doc["sections"][name])
+            cards = [{**r._asdict(), "look": r.look or "unknown"} for r in rows]
+            sections.append(
+                {
+                    "id": name,
+                    "title": title_,
+                    "look": look,
+                    "tag": tag,
+                    "said": said,
+                    "cards": cards,
+                }
+            )
+        needs = [{"look": k, "tag": W.state_tag(k), "said": said} for k, said in B.needs_rows(doc)]
+        return 200, {
+            "why": None,
+            "stale": _or_none(stale),
+            # the job reads the sources when it writes the brief; the page asks none
+            "last_read": doc["generated_at"],
+            "page": {
+                "title": title,
+                "covers": covers,
+                "summary": doc["summary"]["text"],
+                "written_by": who,
+                "needs": needs,
+                "calm": B.NO_NEED,
+                "sections": sections,
+            },
+            "brief": doc,
+        }
+
+
+def _decision(kind: str, rec: Mapping[str, Any] | None, now: float) -> dict[str, Any]:
+    """Who decided a request and when, in the page's words; a part the record lacks is null."""
+    rec = rec or {}
+    return {
+        "kind": kind,
+        "said": "".join(A.ApprovalsSite.state_words(kind, rec, now)),
+        "by": _or_none(rec.get("caller")),
+        "at": _or_none(rec.get("at")),
+        "with_changes": bool(rec.get("modified_digest")) if rec else None,
+        "why": None if rec else NOT_KNOWN_WHO,
+    }
+
+
+#: each answer with nothing in it: every figure null, for a route that has none to give
+_EMPTY: dict[str, dict[str, Any]] = {
+    HOME: dict.fromkeys(
+        (
+            "why", "title", "requests", "requests_said", "requests_last_read", "sections", "lanes",
+            "lines", "running", "running_count", "running_said", "pins", "sources",
+        )
+    ),
+    READING: dict.fromkeys(("why", "source", "readings")),
+    REQUESTS: {**dict.fromkeys(("why", "last_read", "waiting", "requests")), "can_decide": False},
+    REQUEST: dict.fromkeys(("why", "last_read", "request", "became")),
+    BRIEF: dict.fromkeys(("why", "stale", "last_read", "page", "brief")),
+}  # fmt: skip

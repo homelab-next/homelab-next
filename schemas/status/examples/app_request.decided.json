@@ -1,0 +1,14 @@
+{
+  "schema": "homelabnext.app_request/1",
+  "why": "This request is not waiting for a decision.",
+  "last_read": "2026-09-21T14:13:20Z",
+  "request": null,
+  "became": {
+    "kind": "denied",
+    "said": "Denied by sso:operator just now. It will not be applied.",
+    "by": "sso:operator",
+    "at": "2026-09-21T14:13:20Z",
+    "with_changes": false,
+    "why": null
+  }
+}
