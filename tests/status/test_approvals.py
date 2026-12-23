@@ -136,7 +136,7 @@ def served(tmp_path, clock, registry, broker):
         srv = make_server(
             lambda: _doc(registry, approvals=approvals), approvals=site if approvals else None
         )
-        threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+        threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True).start()
         servers.append(srv)
         host, port = srv.server_address[:2]
         return f"http://{host}:{port}", site
@@ -657,7 +657,7 @@ def test_each_request_builds_the_document_at_most_once(registry):
 
     p = Passing()
     srv = make_server(document, agents=p, strategy=p, baselines=p, approvals=p)
-    threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+    threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True).start()
     try:
         host, port = srv.server_address[:2]
         for path in ("/agents", "/no-such-page"):
@@ -825,7 +825,7 @@ def test_an_approve_with_the_reference_proxys_headers_succeeds(
     settings = dataclasses.replace(cfg.approvals, public_origin=None)
     site = ApprovalsSite(broker, settings, fd, clock=clock, key=KEY)
     srv = make_server(lambda: _doc(registry, approvals=True), approvals=site)
-    threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+    threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True).start()
     base = "http://{}:{}".format(*srv.server_address[:2])
     headers = {
         "X-Hnx-Front-Door": FAKE_SECRET,
@@ -1008,7 +1008,7 @@ def test_round_trip_through_a_real_broker_socket(tmp_path, clock, registry):
         )
         site = ApprovalsSite.from_settings(settings, front_door(tmp_path), clock=clock)
         srv = make_server(lambda: _doc(registry), approvals=site)
-        threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+        threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True).start()
         base = "http://{}:{}".format(*srv.server_address[:2])
         try:
             who = {**APPROVER, "X-Auth-Request-Preferred-Username": "operator-one"}

@@ -54,7 +54,7 @@ def hub(tmp_path, registry, clock):
             {"now": iso(T0), "observations": [], "sources": []}, load_views(VIEWS), registry, []
         )
         srv = make_server(lambda: doc, approvals=site)
-        threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+        threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True).start()
         servers.append(srv)
         host, port = srv.server_address[:2]
         return f"http://{host}:{port}", tmp_path / "access.jsonl"

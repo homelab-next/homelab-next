@@ -153,10 +153,19 @@ def _app(site, row):
     return one
 
 
-@pytest.mark.parametrize("seed", range(300))
-def test_every_name_and_value_is_on_the_card_and_in_request_json(served, seed):  # noqa: F811
+@pytest.mark.parametrize("first", range(0, 300, 30))
+def test_every_name_and_value_is_on_the_card_and_in_request_json(served, first):  # noqa: F811
+    """300 random requests, 30 to a hub: starting one takes longer than the check."""
     _, site = served()
-    params = _params(seed)
+    for seed in range(first, first + 30):
+        try:
+            _all_of_it_is_shown(site, _params(seed))
+        except Exception as exc:
+            exc.add_note(f"seed {seed}")
+            raise
+
+
+def _all_of_it_is_shown(site, params):
     row = _row(params)
     card = site._request_block(row, "operator", T0, True)
     one = _app(site, row)

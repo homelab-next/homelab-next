@@ -104,7 +104,7 @@ class Rig:
             brief=self.brief,
             app=self.app if app else None,
         )
-        threading.Thread(target=self.srv.serve_forever, args=(0.05,), daemon=True).start()
+        threading.Thread(target=self.srv.serve_forever, args=(0.005,), daemon=True).start()
         host, port = self.srv.server_address[:2]
         self.base = f"http://{host}:{port}"
 

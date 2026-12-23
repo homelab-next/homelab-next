@@ -387,7 +387,7 @@ def test_approve_with_changes_through_a_real_broker_socket(tmp_path, clock, regi
         )
         site = ApprovalsSite.from_settings(settings, front_door(tmp_path), clock=clock)
         srv = make_server(lambda: _doc(registry), approvals=site)
-        threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
+        threading.Thread(target=srv.serve_forever, args=(0.005,), daemon=True).start()
         base = "http://{}:{}".format(*srv.server_address[:2])
         try:
             who = {**APPROVER, "X-Auth-Request-Preferred-Username": "operator-one"}
