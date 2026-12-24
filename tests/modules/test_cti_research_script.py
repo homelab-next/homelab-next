@@ -867,6 +867,87 @@ def test_what_a_report_writes_about_is_not_a_private_source(env, line):
     assert code == 0, rec["why"]
 
 
+def test_a_refusal_names_the_document_library_paths(env):
+    body = FOUND + "See [a](/library/document/6f1c), [b](/library/document/7a2d) and "
+    body += "[a again](/library/document/6f1c).\n"
+    code, rec = run_country(env, body, THREE)
+    assert code == 1 and rec["status"] == "private-source"
+    assert rec["why"].endswith(": 2; distinct document library paths among them: 2"), rec["why"]
+
+
+def test_the_service_s_failure_page_with_sources_is_not_ok(env):
+    body = "# \u26a0\ufe0f Research Failed\n\n**What happened:** Request timed out.\n\n"
+    body += "Help: https://github.com/x https://discord.gg/y https://www.reddit.com/r/z\n"
+    body += "Check the model service and start the research again.\n" * 40
+    code, rec = run_country(env, body, THREE)
+    assert code == 1 and rec["status"] == "engine_error", rec["why"]
+
+
+def test_a_sentence_naming_a_publisher_must_cite_it_and_is_only_marked(env):
+    publishers = {"Example CERT": ["cert.example.org"]}
+    cert = {"url": "https://www.cert.example.org/a", "title": "A"}
+    other = {"url": "https://news.example.net/b", "title": "B"}
+    body = (
+        FOUND
+        + "Example CERT warned of it [1]. Example CERT also said so. [[2]](https://news.example.net/b). "
+    )
+    body += "Example CERT and others agree [1][2]. The U.S. arm of Example CERT named it [2].\n"
+    code, rec = run_country(env, body, [cert, other, *THREE], publishers=publishers)
+    assert code == 0 and rec["status"] == "ok", rec["why"]
+    assert rec["publisher_mismatch"] == {"sentences": 2, "backed": 1, "numbers": [2]}
+    assert last(env, "country")["publisher_mismatch"] == rec["publisher_mismatch"]
+    line = "1 citations name a publisher but lead to another site, please check: [2]"
+    assert rec["attention"] == last(env, "country")["attention"] == line
+    assert not rec["report"].startswith("1 citations")
+
+
+def test_the_notice_lists_twenty_numbers_and_counts_the_rest():
+    assert mod.publisher_notice([]) == ""
+    line = mod.publisher_notice(list(range(1, 24)))
+    assert line.startswith("23 citations ") and line.endswith("[19], [20] and 3 more")
+
+
+def test_a_run_with_nothing_to_check_has_no_notice(env):
+    code, rec = run_country(env, FOUND, THREE, publishers={"Example CERT": ["cert.example.org"]})
+    assert code == 0 and "attention" not in rec and "attention" not in last(env, "country")
+
+
+@pytest.mark.parametrize(
+    ("text", "sentences", "numbers"),
+    [
+        ("Example CERT warned of it. [1] Example CERT also said so. [2] Done.", 1, [2]),
+        ("Example CERT warned of it.[1] Example CERT also said so.[2]", 1, [2]),
+        ("News reported it. [2] Example CERT is a team.", 0, []),
+        ("Example CERT warned of it. [2] 2026 was bad.", 1, [2]),
+        ("Example CERT warned of it. [2] npm was hit.", 1, [2]),
+        ('Example CERT said "patch now." [2] News said x [1].', 1, [2]),
+        ("**Example CERT warned.** [2] More text [1].", 1, [2]),
+        ('News said "it is bad." [2] Example CERT is a team.', 0, []),
+        ("It is old [2]. [Example CERT](https://cert.example.org/a) warned [1].", 0, []),
+    ],
+)
+def test_a_citation_after_the_full_stop_stays_with_its_sentence(text, sentences, numbers):
+    sources = (
+        "[1] A\n   URL: https://cert.example.org/a\n[2] B\n   URL: https://news.example.net/b\n"
+    )
+    found = mod.publisher_mismatches(
+        f"{text}\n\n## Sources\n\n{sources}", {"Example CERT": ["cert.example.org"]}
+    )
+    assert (found["sentences"], found["numbers"]) == (sentences, numbers)
+
+
+def test_a_publisher_list_of_the_wrong_shape_is_refused(env):
+    with Front(report=report()) as f:
+        make_config(env, f.url, publishers={"Example CERT": "cert.example.org"})
+        assert run(env) == 2 and f.queries == []
+
+
+@pytest.mark.parametrize("domains", [None, [None], "cert.example.org"])
+def test_validate_refuses_a_publisher_list_a_run_would_refuse(env, domains):
+    make_config(env, "http://engine.example.com", publishers={"Example CERT": domains})
+    assert mod.main(["validate", "--config-dir", str(env / "cfg")]) == 2
+
+
 def test_a_network_that_does_not_parse_is_refused_before_any_research(env):
     with Front(report=report()) as f:
         make_config(env, f.url, private_networks=["not-a-network"])

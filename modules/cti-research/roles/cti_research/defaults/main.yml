@@ -62,6 +62,9 @@ cti_research_min_public_hosts: 3
 # entry of the source list must be public whatever these say
 cti_research_private_domains: []
 cti_research_private_networks: []
+# publishers a report may name, each with its own domains, e.g. {Example CERT: [cert.example.org]}: a
+# sentence that names one and cites no address on its domains is counted in the record (marks only)
+cti_research_publishers: {}
 cti_research_poll_interval_s: 15
 
 # health: a job with no run yet right after an install is unhealthy (as cti-pipeline's freshness

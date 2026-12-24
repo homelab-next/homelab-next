@@ -60,6 +60,13 @@ out of `cti-pipeline`, the hub screens.
   `/library/document/` paths. Any other address in the prose is something the report writes about (an
   indicator, a router, a path) and is not judged, so a private address that is not the site's own, cited
   only in the prose, passes this check.
+- **A named publisher and its page** (`publisher_mismatch`, a mark, never a failure): the research
+  service's model writes the citation numbers and can write a wrong one. `cti_research_publishers` maps a
+  name to its domains; a sentence that names one and cites, but nothing on those domains, is counted with
+  its numbers in the record and the last-run summary, and one line, `attention`, beside the report in both
+  (numbers only, at most 20; absent when there is none). Read it as "check these": another site may report
+  what a publisher said, and a wrong number beside a right one passes. A sentence whose only numbers
+  have no listed source is not counted.
 - **A refused alert fails the run** (LL-676): a post that raises or answers non-2xx is counted in
   `alerts_failed`; the run still finishes its work and writes its record, then its final status is
   `failed` (when the research was ok) and the exit code is non-zero. No notify service configured is not

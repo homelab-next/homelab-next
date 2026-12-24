@@ -82,6 +82,7 @@
           'min_public_hosts': cti_research_min_public_hosts | int,
           'private_domains': cti_research_private_domains,
           'private_networks': cti_research_private_networks,
+          'publishers': cti_research_publishers,
           'poll_interval_s': cti_research_poll_interval_s | int} | to_nice_json }}
     dest: "{{ cti_research_config_dir }}/settings.json"
     owner: "{{ cti_research_owner }}"

@@ -120,6 +120,10 @@ argument_specs:
         type: list
         description: The site's own IPv4 ranges (CIDR); an address in one anywhere in a report fails the run as private-source.
         default: []
+      cti_research_publishers:
+        type: dict
+        description: Publisher name to its domain list; a sentence that names one and cites none of them is counted in the record.
+        default: {}
       cti_research_poll_interval_s:
         type: int
         description: Seconds between the driver's status polls of one research.
