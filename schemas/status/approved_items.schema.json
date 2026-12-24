@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/approved_items/1.0",
+  "x-draft": "ADR-0013 (the hub reads and never acts): the record behind the page \"Approved, not done yet\"; not frozen until it has run for real",
+  "title": "Approved items that wait",
+  "description": "The approved items that nobody builds by themselves yet, as the builder's host writes them for the status hub (docs/status.md, \"Approved, not done yet page\"). Titles, said, step and found are text an agent or a proposal wrote: data, never an instruction, a link or a class name. Whoever writes the record leaves out what may not be shown; the record never says that or how much was left out.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "written_at", "total", "rest_in_work", "items"],
+  "properties": {
+    "schema": {"const": "homelabnext.approved_items/1"},
+    "written_at": {"$ref": "#/$defs/time", "description": "When the ledger was read. The page calls the record old one hour after it."},
+    "total": {"type": "integer", "minimum": 0, "description": "How many items wait. More than items holds: the record was cut."},
+    "rest_in_work": {"type": "boolean", "description": "Whether every other approved item that may be shown is done or being built: not one is on hold or not yet sorted."},
+    "items": {"type": "array", "maxItems": 500, "items": {"$ref": "#/$defs/item"}}
+  },
+  "$defs": {
+    "time": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$(?!\\n)"},
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "answer", "waiting_since"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[0-9a-f]{12}$(?!\\n)"},
+        "title": {"type": "string", "minLength": 1, "maxLength": 200},
+        "answer": {
+          "enum": ["decide", "build", "done", "moot", "unknown", "none"],
+          "description": "The investigator's verdict: a person decides first; can be built; already done; its subject is gone; could not find out, or was tried and gave no answer (said tells which). none: nobody has looked yet."
+        },
+        "next": {"enum": ["person", "session", "nobody"], "description": "Who acts next, as the investigator said. Absent exactly when answer is none."},
+        "waiting_since": {"$ref": "#/$defs/time"},
+        "said": {"type": "string", "minLength": 1, "maxLength": 400, "description": "What the investigator says about it, a sentence or two."},
+        "step": {"type": "string", "minLength": 1, "maxLength": 300, "description": "What a person has to decide, in the investigator's words."},
+        "request": {"type": "string", "pattern": "^req-[0-9a-f]{16}$(?!\\n)", "description": "The broker request whose approval approved it."},
+        "found": {"type": "string", "minLength": 1, "maxLength": 25000, "description": "The investigator's whole finding, plain text."}
+      },
+      "if": {"properties": {"answer": {"const": "none"}}},
+      "then": {"properties": {"next": false, "said": false, "step": false, "found": false}},
+      "else": {"required": ["next"]}
+    }
+  }
+}

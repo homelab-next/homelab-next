@@ -124,6 +124,11 @@ status_hub_briefs_dir: ""
 # live. The menu entry (views.yml, panel: changes) is refused by a release older than this variable:
 # add it only once that release is installed.
 status_hub_applies_dir: ""
+# the folder the builder's record of approved items that wait is delivered into (approved-items.json,
+# schemas/status/approved_items, readable by the hub's user; a status_hub_pulls entry can fetch it):
+# serves the page "Approved, not done yet"; empty: no page. As above, the menu entry (views.yml,
+# panel: approved) only once a release that knows this variable is installed.
+status_hub_approved_dir: ""
 # the HUD's value history (one SQLite file the collector writes and the hub reads); empty: no history
 status_hub_hud_history: ""
 # the lab's own views (a file on the controller replacing the built-in two-entry menu)

@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only status hub: sources, views, status.json, events, agents, the collector, the mTLS edge hop, Approvals, the registers and the phone app.'
-summary_of: outline:sha256:37115258f117eef0
+summary_of: outline:sha256:80f5064dd20d18c8
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -1014,6 +1014,46 @@ To turn it on, in this order:
 3. Set `status_hub_applies_dir` to that folder and deploy the hub. This alone makes `/changes`
    answer a signed-in reader.
 4. Add the menu entry to `views.yml`: `{id: changes, title: What changed, panel: changes, group: private, tlp: red}`.
+
+### Approved, not done yet page
+
+`hnx status serve --approved DIR` adds `/approved`, in the private tier only (the `approved` panel,
+`tlp: red`; role variable `status_hub_approved_dir`): the approved items that wait for a person, for
+a session or for the investigator, oldest first in each group, one card per item. It only reads
+`DIR/approved-items.json`, one document of
+[`schemas/status/approved_items.schema.json`](../schemas/status/approved_items.schema.json) (draft),
+and it acts on nothing: no form, no button, no script.
+
+| `answer` | Card | Group |
+|---|---|---|
+| `decide` | YOU DECIDE; next: the item's `step` | For you |
+| `build` | CAN BE BUILT | For a Claude session (For you when `next` is `person`) |
+| `done`, `moot` | ALREADY DONE, NO LONGER NEEDED | For a Claude session, which asks you to close it |
+| `unknown` | NO ANSWER YET: looked and could not find out | For you, or For a Claude session when `next` is `session` |
+| `none` | NO ANSWER YET | Nobody has looked yet |
+
+- **What was approved** links to `/approvals?request=` when the item carries a request id and the hub
+  serves Approvals. **What the investigator found** is `/approved?item=`, the item's `found` as plain
+  text; without `found` there is no link.
+- "Nothing is waiting" is said only for a whole record that is not old. A record that is missing,
+  written more than one hour ago (`written_at`, not the file's time), written in the future,
+  malformed, larger than 4 MiB, not a plain file, or that counts more items than it holds, is "CANNOT
+  TELL". An old or cut one still shows its cards, without the groups' names.
+- Titles, sentences and findings are text of agents and proposals: escaped, one line, capped. The
+  words, groups and colours come from the page.
+- **Whoever writes the record leaves out what may not be shown.** The page cannot know what is
+  missing, so its second line always names what is never listed: items about a person's account or
+  sign-in, and items on hold or not yet sorted. `rest_in_work: false` (an item that may be shown is on
+  hold or not yet sorted) changes the words of an empty list and nothing else.
+
+To turn it on, in this order:
+
+1. Install a release that has the page. **An older release refuses `panel: approved`**.
+2. Deliver the record into a folder the hub's group can read, more often than once an hour; an entry of
+   `status_hub_pulls` can fetch it ("Pulled status files").
+3. Set `status_hub_approved_dir` to that folder and deploy the hub.
+4. Add the menu entry to `views.yml`:
+   `{id: approved, title: "Approved, not done yet", panel: approved, group: private, tlp: red}`.
 
 ### Baselines page
 

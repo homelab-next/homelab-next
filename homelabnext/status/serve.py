@@ -487,6 +487,7 @@ def make_server(
     registers: Any = None,
     brief: Any = None,
     changes: Any = None,
+    approved: Any = None,
     maps: Any = None,
     hud: Any = None,
     app: Any = None,
@@ -513,7 +514,8 @@ def make_server(
     ``registers``: a :class:`homelabnext.status.registers.RegistersSite` adds the register pages (Kanban,
     Lessons, Runbooks, Invariants); ``brief``: a
     :class:`homelabnext.status.brief.BriefSite` adds the daily brief and its archive; ``changes``:
-    a :class:`homelabnext.status.changes.ChangesSite` adds the What changed page.
+    a :class:`homelabnext.status.changes.ChangesSite` adds the What changed page; ``approved``: an
+    :class:`homelabnext.status.approved.ApprovedSite` adds the page of approved items that wait.
 
     ``hud``: a :class:`homelabnext.status.hud.HudSite`: the signed-in home page at ``/`` and its
     lists under ``/hud`` (a withheld route).  ``/`` answers by the viewer's grant: a request that
@@ -726,7 +728,7 @@ def make_server(
             once, and only when some site is configured.
 
             A withheld route (:func:`homelabnext.status.views.withheld_route`: strategy,
-            projects, orchestration, the registers, the daily brief, what changed, baselines, the maps and the directory pages,
+            projects, orchestration, the registers, the daily brief, what changed, what is approved and waits, baselines, the maps and the directory pages,
             which have no release transform, ADR-0033 decision 8) is judged **first**: a request that does not
             pass the trusted front door gets ``403`` before any site does any work, and the same
             ``403`` whether or not that site is configured (always, without an activity store's
@@ -774,6 +776,7 @@ def make_server(
                         registers,
                         brief,
                         changes,
+                        approved,
                         baselines,
                         maps,
                     )

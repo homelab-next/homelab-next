@@ -189,6 +189,12 @@ menu:
     panel: changes
     group: private
     tlp: red
+  # the approved items that wait (listed as unavailable without --approved)
+  - id: approved
+    title: "Approved, not done yet"
+    panel: approved
+    group: private
+    tlp: red
   # guest baselines (docs/compute-model.md; listed as unavailable without --guests)
   - id: baselines
     title: Baselines

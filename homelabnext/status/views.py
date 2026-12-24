@@ -105,6 +105,8 @@ PAGE_PANELS = {
     "brief": "/brief",
     # the deployments of the last 24 hours (homelabnext.status.changes), served with ``--applies DIR``
     "changes": "/changes",
+    # the approved items that wait (homelabnext.status.approved), served with ``--approved DIR``
+    "approved": "/approved",
 }
 STRATEGY_PANELS = frozenset({"strategy", "requirements", "objectives", "rfis"})
 MAP_PANELS = frozenset({"topology", "dataflow", "architecture", "roadmap"})
@@ -114,6 +116,7 @@ GENERATED_PANELS = MAP_PANELS | DIRECTORY_PANELS
 REGISTER_PANELS = frozenset({"kanban", "lessons", "runbooks", "invariants"})
 BRIEF_PANELS = frozenset({"brief"})
 CHANGES_PANELS = frozenset({"changes"})
+APPROVED_PANELS = frozenset({"approved"})
 PRIVATE_PANELS = frozenset({"agent-detail", "agent-access-log", "approvals"})
 PRIVATE_GROUP = "private"
 #: the TLP ceiling of each tier (ADR-0033 decision 8): anonymous readers of the public view and
@@ -137,6 +140,7 @@ WITHHELD_PANELS = (
     | REGISTER_PANELS
     | BRIEF_PANELS
     | CHANGES_PANELS
+    | APPROVED_PANELS
 )
 #: the eight sections of the HUD's top row, in display order (``hud.sections`` keys)
 HUD_SECTIONS = (
@@ -653,7 +657,10 @@ def _page_available(
     registers: bool = False,
     brief: bool = False,
     changes: bool = False,
+    approved: bool = False,
 ) -> bool:
+    if panel in APPROVED_PANELS:
+        return approved
     if panel in CHANGES_PANELS:
         return changes
     if panel in BRIEF_PANELS:
@@ -692,6 +699,7 @@ def build_status(
     registers: bool = False,
     brief: bool = False,
     changes: bool = False,
+    approved: bool = False,
 ) -> dict[str, Any]:
     """The ``status.json`` document (see the module docstring).  ``agents``: the summary tier's
     sessions (``{"sessions", "counts"}``) when an activity store is configured, else None.
@@ -732,6 +740,7 @@ def build_status(
                     registers=registers,
                     brief=brief,
                     changes=changes,
+                    approved=approved,
                 ),
             }
             if v.get("group"):

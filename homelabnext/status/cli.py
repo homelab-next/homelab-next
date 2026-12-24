@@ -18,6 +18,7 @@
                      [--strategy DIR] [--projects DIR]
                      [--orchestration-source FILE]
                      [--registers DIR] [--briefs DIR] [--applies DIR]
+                     [--approved DIR]
                      [--guests DIR --guests-site SITE [--guests-registry FILE]]
                      [--maps ROOT] [--invariants-results FILE] [--roster FILE]
                      [--mcp-catalog DIR]
@@ -150,6 +151,7 @@ def _document(args, reg, specs, views, clock, site=None, *, approvals=False, map
         registers=registers,
         brief=bool(getattr(args, "briefs", None)),
         changes=bool(getattr(args, "applies", None)),
+        approved=bool(getattr(args, "approved", None)),
     )
 
 
@@ -373,6 +375,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "--applies",
         help="the folder the deploy machine's applies.jsonl and applies.unchanged.jsonl are "
         "delivered into: serve the What changed page (docs/status.md, section 'What changed page')",
+    )
+    p.add_argument(
+        "--approved",
+        help="the folder the builder's approved-items.json is delivered into: serve the page of "
+        "approved items that wait (docs/status.md, section 'Approved, not done yet page')",
     )
     map_opts(p)
     agents_opt(p)
@@ -629,6 +636,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             registers=registers,
             brief=brief,
             changes=_changes_site(args, clock),
+            approved=_approved_site(args, clock),
             baselines=_baseline_site(args),
             approvals=approvals,
             maps=maps,
@@ -831,6 +839,15 @@ def _changes_site(args, clock: Callable[[], float]):
     from .changes import ChangesSite
 
     return ChangesSite(args.applies, clock=clock)
+
+
+def _approved_site(args, clock: Callable[[], float]):
+    """The page of approved items that wait for ``--approved DIR``, or None."""
+    if not getattr(args, "approved", None):
+        return None
+    from .approved import ApprovedSite
+
+    return ApprovedSite(args.approved, clock=clock)
 
 
 def _registers_site(args, clock: Callable[[], float]):

@@ -2084,6 +2084,19 @@ def test_status_hub_applies_dir_is_checked_with_or_without_the_collector(tmp_pat
     ])  # fmt: skip
 
 
+@pytest.mark.parametrize("base", [HUB_TLS, HUB_COLLECT], ids=["no-collector", "collector"])
+def test_status_hub_approved_dir_is_checked_with_or_without_the_collector(tmp_path, base):
+    # the good case lies below the state folder: the hub's own pull files the record there
+    good = "/var/lib/hnx-hub/files/approved"
+    _refusals(tmp_path, "status_hub", {**base, "status_hub_approved_dir": good}, [
+        {"status_hub_approved_dir": "/var/lib//hnx-hub/x"},
+        {"status_hub_approved_dir": "/var/lib/hnx-hub/files/../.."},
+        {"status_hub_approved_dir": "/var/lib/./hnx-hub/x"},
+        {"status_hub_approved_dir": "/var/lib/x --plain-http"},
+        {"status_hub_approved_dir": "lab/approved"},
+    ])  # fmt: skip
+
+
 def test_status_hub_serves_the_guest_pages_from_the_delivered_directory_only_when_given(tmp_path):
     """The topology, dataflow and schedule views (and their JSON) need the guest directory and the
     site model on the hub host; the unit names the delivered copies, never the controller paths."""

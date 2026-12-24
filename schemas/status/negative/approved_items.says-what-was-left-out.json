@@ -1,0 +1,16 @@
+{
+  "schema": "homelabnext.approved_items/1",
+  "written_at": "2026-03-03T06:56:00Z",
+  "total": 1,
+  "rest_in_work": true,
+  "items": [
+    {
+      "id": "4a1b2c3d4e5f",
+      "title": "Alert when a certificate has 14 days left",
+      "answer": "none",
+      "waiting_since": "2026-03-03T06:00:00Z",
+      "request": "req-4a1b2c3d4e5f6a7b",
+      "why_hidden": "x"
+    }
+  ]
+}
