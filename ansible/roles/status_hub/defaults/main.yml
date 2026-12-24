@@ -118,6 +118,12 @@ status_hub_registers_dir: ""
 # the folder `hnx brief write` keeps its dated documents in (module daily-brief, readable by the hub's
 # user): serves the daily brief page; empty: no page
 status_hub_briefs_dir: ""
+# the folder the deploy machine's apply record is delivered into (applies.jsonl and
+# applies.unchanged.jsonl, readable by the hub's user, owned by root and outside the state folder,
+# e.g. /var/lib/hnx-applies): serves the What changed page; empty: no page. Setting it makes /changes
+# live. The menu entry (views.yml, panel: changes) is refused by a release older than this variable:
+# add it only once that release is installed.
+status_hub_applies_dir: ""
 # the HUD's value history (one SQLite file the collector writes and the hub reads); empty: no history
 status_hub_hud_history: ""
 # the lab's own views (a file on the controller replacing the built-in two-entry menu)

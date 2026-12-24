@@ -168,6 +168,20 @@
       reference not also listed in status_hub_secret_refs
   when: status_hub_collect | bool or status_hub_registers_dir | length > 0
 
+# A task of its own: the folder is served with or without the collector.
+- name: Validate the apply record's folder
+  ansible.builtin.assert:
+    that:
+      - status_hub_applies_dir is match('^/[A-Za-z0-9._/-]+\Z')
+      # "//", "." and ".." would get a path into the state folder past the next line
+      - status_hub_applies_dir is not search('//|(^|/)\.\.?(/|$)')
+      # the hub's own user owns the state folder: a record in it could be rewritten by what it reports on
+      - not (status_hub_applies_dir ~ '/').startswith(status_hub_state_dir ~ '/')
+    fail_msg: >-
+      status_hub: status_hub_applies_dir is an absolute path without "//", "." or ".." parts, outside
+      status_hub_state_dir
+  when: status_hub_applies_dir | length > 0
+
 # Pulled status files (ADR-0049 decision 7): every value lands in the helper's configuration, a
 # known_hosts file and an ssh argv, so each is checked; the host is a registry host (its address is
 # the registry's), the key is a secret: reference that is a file for the root-run helper only.

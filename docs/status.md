@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only status hub: sources, views, status.json, events, agents, the collector, the mTLS edge hop, Approvals, the registers and the phone app.'
-summary_of: outline:sha256:6053ba0a70358ae6
+summary_of: outline:sha256:37115258f117eef0
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -974,6 +974,46 @@ needs you, then every section with its state as a word: WORKING, STALE, EMPTY, F
 CONNECTED. `/brief/archive` lists every day, newest first, and names a day with no brief. When the
 newest brief ends more than 36 hours ago the page says so. A missing, oversized or malformed file
 is a banner on its page. It is made for a narrow screen: cards, no wide table, no script, no form.
+
+### What changed page
+
+`hnx status serve --applies DIR` adds `/changes`, in the private tier only (the `changes` panel,
+`tlp: red`; role variable `status_hub_applies_dir`): the deployments of the last 24 hours, newest
+first, one card per run, with a link per machine to filter by it. It only reads `DIR`.
+
+The deploy machine delivers two files there, `applies.jsonl` (machines a run changed) and
+`applies.unchanged.jsonl` (machines it did not), one JSON line per run and machine:
+
+| Field | Use |
+|---|---|
+| `id`, `host` | required: lines of one `id` are one run (a command with two playbooks writes each machine twice) |
+| `started`, `finished` | ISO 8601 with an offset; one of the two is required. The latest `finished` counts; a line without one: "did not finish" |
+| `playbooks`, `tags`, `skip_tags`, `start_at` | what ran, in plain words; "parts not recorded" when one cannot be read |
+| `failed` | `true` on any line: failed. Only `false` on every line is OK; else "result not recorded" |
+| `hnx_rev`, `overlay_rev` | 40 hexadecimal digits; `hnx_rev` links to the commit. Otherwise "version not recorded" |
+| `approver` | `seat` ("a Claude session or by hand") or a broker request id (`req-` and 16 hexadecimal digits), linked to Approvals where served |
+
+A machine a run did not change reads "no change" only when the file of changed machines is whole and
+was delivered at or after the run's end; else "what it changed is not known yet". A command of
+several playbooks with fewer lines per machine than playbooks reads "result not recorded" (unless it
+failed or has no end) and never "no change": a later playbook may still change the machine. A run
+left out for its times, when a line of it says it failed, is named in the headline.
+
+A missing, unreadable or cut record, one not delivered for more than one hour and lines that cannot
+be read are said in words, once when both files share it, and the count then says "at least". A run
+that crashed or was stopped before it could write its line cannot be listed; the page says so. The
+record covers only the deploy machine and the machines it is made for: other runs are not on the
+page. No script, no table, no form: it is made for a narrow screen.
+
+To turn it on, in this order:
+
+1. Install a release that has the page. **An older release refuses `panel: changes`** and its
+   views check fails.
+2. Deliver the two files into a folder owned by root, readable by the hub's group, outside
+   `status_hub_state_dir` (for example `/var/lib/hnx-applies`).
+3. Set `status_hub_applies_dir` to that folder and deploy the hub. This alone makes `/changes`
+   answer a signed-in reader.
+4. Add the menu entry to `views.yml`: `{id: changes, title: What changed, panel: changes, group: private, tlp: red}`.
 
 ### Baselines page
 

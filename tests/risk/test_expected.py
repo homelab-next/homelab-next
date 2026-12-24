@@ -862,3 +862,16 @@ def test_the_new_lists_are_read_checked_and_in_the_digest(tmp_path):
     ):
         with pytest.raises(SettingsError):
             settings_from(doc(tmp_path, applies_file="/a", **bad))
+
+
+def test_fields_the_scorer_does_not_know_change_nothing(tmp_path):
+    """The deploy record grows for other readers (version, who asked): the scorer reads the same."""
+    plain = apply_line("alpha")
+    more = json.dumps(
+        {**json.loads(plain), "hnx_rev": "ab" * 20, "approver": "seat", "later": {"x": [1]}}
+    )
+    a = read_applies(applies_file(tmp_path, plain), NOW)
+    want = (a.by_host, a.summary())
+    b = read_applies(applies_file(tmp_path, more), NOW)
+    assert (b.by_host, b.summary()) == want
+    assert b.bad == 0 and b.accepted == 1 and "alpha" in b.by_host

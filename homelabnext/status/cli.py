@@ -17,7 +17,7 @@
                       | --plain-http]
                      [--strategy DIR] [--projects DIR]
                      [--orchestration-source FILE]
-                     [--registers DIR] [--briefs DIR]
+                     [--registers DIR] [--briefs DIR] [--applies DIR]
                      [--guests DIR --guests-site SITE [--guests-registry FILE]]
                      [--maps ROOT] [--invariants-results FILE] [--roster FILE]
                      [--mcp-catalog DIR]
@@ -149,6 +149,7 @@ def _document(args, reg, specs, views, clock, site=None, *, approvals=False, map
         orchestration=orchestration,
         registers=registers,
         brief=bool(getattr(args, "briefs", None)),
+        changes=bool(getattr(args, "applies", None)),
     )
 
 
@@ -367,6 +368,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "--briefs",
         help="the folder `hnx brief write` keeps its dated documents in: serve the daily brief "
         "page and its archive (docs/status.md, section 'Daily brief page')",
+    )
+    p.add_argument(
+        "--applies",
+        help="the folder the deploy machine's applies.jsonl and applies.unchanged.jsonl are "
+        "delivered into: serve the What changed page (docs/status.md, section 'What changed page')",
     )
     map_opts(p)
     agents_opt(p)
@@ -622,6 +628,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             orchestration=_orchestration_site(args, clock),
             registers=registers,
             brief=brief,
+            changes=_changes_site(args, clock),
             baselines=_baseline_site(args),
             approvals=approvals,
             maps=maps,
@@ -815,6 +822,15 @@ def _brief_site(args, clock: Callable[[], float]):
     from .brief import BriefSite
 
     return BriefSite(args.briefs, clock=clock)
+
+
+def _changes_site(args, clock: Callable[[], float]):
+    """The What changed page for ``--applies DIR``, or None."""
+    if not getattr(args, "applies", None):
+        return None
+    from .changes import ChangesSite
+
+    return ChangesSite(args.applies, clock=clock)
 
 
 def _registers_site(args, clock: Callable[[], float]):

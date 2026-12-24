@@ -149,6 +149,10 @@ argument_specs:
         type: path
         description: "The folder the daily brief job keeps its dated documents in (hnx status serve --briefs), readable by the hub's user; empty: no page."
         default: ""
+      status_hub_applies_dir:
+        type: path
+        description: "The folder the deploy machine's applies.jsonl and applies.unchanged.jsonl are delivered into (hnx status serve --applies), readable by the hub's user and not under status_hub_state_dir (the hub must not be able to rewrite it); empty: no What changed page."
+        default: ""
       status_hub_hud_history:
         type: path
         description: "A file under the state directory where the collector keeps the value history the HUD's trend lines and normal ranges read (hnx status collect and serve --hud-history); 7 days are kept. Empty: no history, and the HUD says so."

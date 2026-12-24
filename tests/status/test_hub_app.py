@@ -33,6 +33,7 @@ from homelabnext.status.agents import ActivityStore
 from homelabnext.status.agents.pages import AgentSite
 from homelabnext.status.approvals import ApprovalsSite
 from homelabnext.status.brief import BriefSite
+from homelabnext.status.changes import ChangesSite
 from homelabnext.status.hud import HudSite
 from homelabnext.status.maps import MapSite, assets
 from homelabnext.status.model import iso
@@ -124,6 +125,7 @@ def served(tmp_path, clock):
                 ),
                 "registers": RegistersSite(empty, clock=clock),
                 "brief": BriefSite(empty, clock=clock),
+                "changes": ChangesSite(empty, clock=clock),
             }
 
         def document():
