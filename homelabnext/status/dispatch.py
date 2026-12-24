@@ -25,6 +25,7 @@ __all__ = [
     "MAX_NOTE",
     "REQUEST_KEYS",
     "UNREACHABLE",
+    "UNSENT",
     "job_end",
     "lists_only",
     "occurrence_of",
@@ -41,6 +42,12 @@ UNREACHABLE = {
     "code": "sender-down",
     "message": "The service that sends agents did not answer, so it is not known whether one was "
     "sent. Trying again will not send a second one.",
+}
+#: no connection to the sender at all: nothing left the hub
+UNSENT = {
+    "ok": False,
+    "code": "sender-away",
+    "message": "The service that sends agents did not answer, nothing was sent.",
 }
 
 
@@ -72,12 +79,16 @@ def send(
     *,
     timeout_s: float = 60.0,
 ) -> dict[str, Any]:
-    """The sender's answer ``{ok, code, message, ...}``; :data:`UNREACHABLE` when there is none."""
+    """The sender's answer ``{ok, code, message, ...}``; :data:`UNSENT` when it cannot be
+    connected to, :data:`UNREACHABLE` when a request left and no answer came."""
     body = {"item": item, "occurrence": occurrence, "person": person, "note": note}
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout_s)
-            sock.connect(os.fspath(socket_path))
+            try:
+                sock.connect(os.fspath(socket_path))
+            except OSError:
+                return dict(UNSENT)
             try:
                 sock.sendall(json.dumps(body).encode("ascii") + b"\n")
                 sock.shutdown(socket.SHUT_WR)

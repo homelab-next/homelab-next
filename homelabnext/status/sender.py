@@ -63,6 +63,7 @@ MAX_TASK = 4000
 PRIORITY = 50
 #: longer than the handler's own 30 s
 BROKER_TIMEOUT_S = 45.0
+LEDGER_MODE = 0o640
 _log = logging.getLogger(__name__)
 
 _AGENT = re.compile(r"[a-z][a-z0-9-]{0,63}")
@@ -224,11 +225,14 @@ class Sender:
 
     def _ledger(self) -> StateStore:
         """What was sent: ``{key: {item, occurrence, person, agent, at, run_id}}``.  A corrupt
-        file stops every send (never quarantined: starting empty would forget the cap)."""
-        return StateStore(self.ledger, quarantine=False)
+        file stops every send (never quarantined: starting empty would forget the cap).  Its group
+        may read it: the hub says from it who was sent where."""
+        return StateStore(self.ledger, quarantine=False, new_file_mode=LEDGER_MODE)
 
     def prepare(self) -> None:
         self._ledger().keys()  # an unusable ledger stops the service at its start
+        if self.ledger.exists():  # a new one gets the mode when it is first written
+            self.ledger.chmod(LEDGER_MODE)
 
     def handle(self, raw: bytes) -> dict[str, Any]:
         request = _request(raw)
