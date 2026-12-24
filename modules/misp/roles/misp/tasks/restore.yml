@@ -108,6 +108,8 @@
       failed_when: false
     - name: Start the background workers
       ansible.builtin.include_tasks: workers.yml
+    - name: Set the administrator's password on the imported account
+      ansible.builtin.include_tasks: password.yml
     - name: Set the administrator's and the consumers' API keys on the imported accounts
       ansible.builtin.include_tasks: keys.yml
   tags: [restore]

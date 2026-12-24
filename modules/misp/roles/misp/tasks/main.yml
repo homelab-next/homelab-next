@@ -12,19 +12,26 @@
 - name: Refuse to replace the application's container by an image with an older PHP
   ansible.builtin.include_tasks: php_guard.yml
 
-- name: Build the application spec
-  ansible.builtin.include_tasks: app.yml
-
 - name: Create the data directories
   ansible.builtin.include_tasks: dirs.yml
+
+# A new database's administrator has the application's public default password until the role sets
+# its own: the port is not published until then
+- name: Decide whether the port is published yet
+  ansible.builtin.include_tasks: first_start.yml
+
+- name: Build the application spec
+  ansible.builtin.include_tasks: app.yml
 
 - name: Put the internal-CA certificate in place
   ansible.builtin.include_tasks: tls.yml
 
 # The passwords reach only the env_files (0600). The application takes the database account, the
-# cache password, the administrator's first password and key, the encryption key and the GnuPG
-# passphrase from its environment; the database sets its accounts when its data directory is first
-# created and ignores them afterwards.
+# cache password, the encryption key and the GnuPG passphrase from its environment; the database sets
+# its accounts when its data directory is first created and ignores them afterwards.
+# The administrator's password and API key are NOT in that environment: the image's entrypoint passes
+# them as command arguments at every start, and a host that logs commands keeps them. The role sets
+# both itself, on standard input or through a wrapper (password.yml, keys.yml).
 - name: Read the credentials the containers take
   ansible.builtin.set_fact:
     misp_secret_env:
@@ -36,12 +43,10 @@
       misp-core:
         MYSQL_PASSWORD: "{{ lookup('hnx_secret', misp_db_login_ref) }}"
         REDIS_PASSWORD: "{{ lookup('hnx_secret', misp_cache_login_ref) }}"
-        ADMIN_PASSWORD: "{{ lookup('hnx_secret', misp_admin_login_ref) }}"
-        ADMIN_KEY: "{{ lookup('hnx_secret', misp_admin_key_ref) }}"
         ENCRYPTION_KEY: "{{ lookup('hnx_secret', misp_encryption_key_ref) }}"
         GPG_PASSPHRASE: "{{ lookup('hnx_secret', misp_gpg_passphrase_ref) }}"
-        # not a secret, but compose_app keeps a name like this out of the compose file: the first
-        # start's administrator key and password are printed to no log
+        # not a secret, but compose_app keeps a name like this out of the compose file: the entrypoint
+        # prints no setting's secret value to its log
         DISABLE_PRINTING_PLAINTEXT_CREDENTIALS: "true"
   no_log: true
 
@@ -123,6 +128,16 @@
   ansible.builtin.include_tasks: workers.yml
   when: misp_start | bool
 
+- name: Set the administrator's password
+  ansible.builtin.include_tasks: password.yml
+  when: misp_start | bool
+
+# not in --check: no password was set there
+- name: Publish the port, now that the default password is gone (a first install)
+  ansible.builtin.include_tasks: publish.yml
+  when: misp_start | bool and misp_hold_port | bool and not ansible_check_mode
+
+# after the port: a first install's consumer accounts are made by a person, who needs to reach it
 - name: Set the administrator's and the consumers' API keys
   ansible.builtin.include_tasks: keys.yml
   when: misp_start | bool

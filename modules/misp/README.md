@@ -65,13 +65,20 @@ starts `misp-workers:*` after every start (main, the end of an export, the end o
 
 ### The first start (found against the real image)
 
-Three things the image does that a role has to know, each met by running the pinned images:
+Four things the image does that a role has to know, each met by running the pinned images:
 
 - **Healthy long before ready.** The application answers its heartbeat, and every container reports
   healthy, minutes before the first start has built the schema and created the first account. The
   role therefore waits for the database to hold its first account, then for the entrypoint's
   `INIT | Done` line **of this start** (logs since the container's own start time, so an earlier
   start's line is never counted), before it touches an API key.
+- **The first account has a public default password.** The application makes it with a password
+  anyone can look up, and keeps it until something sets another. The role does, after the start; on
+  a first install (a database with no users table) it renders the application **with no published
+  port** until the account takes the secret's password, then publishes it and starts the container
+  anew. A marker in the data root (`admin-password.pending`) keeps the port held when such a run
+  stops half way. The guest itself and the project's other containers can reach the application's
+  own address in that time.
 - **A first start can leave the web tier broken.** The entrypoint ends with
   `supervisorctl restart php-fpm`; against the pinned image that restart left the first PHP master
   running (the new one stops with "Another FPM instance seems to already listen") and the survivor
@@ -90,13 +97,31 @@ The supervisor's control socket needs the credentials the image's entrypoint set
 does not inherit them, so the role passes the image's own fixed defaults (local to the container,
 not a secret of the lab's).
 
+### The administrator's password and key
+
+The image's entrypoint passes `ADMIN_PASSWORD` and `ADMIN_KEY` as command arguments at every start,
+and a host that logs commands keeps them. So **neither is in the container's environment**; the role
+sets both after the start:
+
+- the password (`secret:misp/admin-password`): the role asks whether the account's stored hash is
+  that password's and only when it is not runs `cake user change_pw`; the address and the password
+  go to a PHP wrapper on standard input;
+- the key: below.
+
+A restart of the container leaves both as they are. A run of the role (and an import) puts the
+secret's value back when someone changed the password or the key by hand. Rotating either is
+changing the secret and running again; the old password or key is then refused.
+
+The entrypoint still passes other values as command arguments at every start: the database password
+(to its database client and `sed`), the cache password, the encryption key and the GnuPG passphrase
+(to the settings console).
+
 ### API keys (consumers)
 
 The application keeps only a hash of an API key, so a key can never be read back; the role
 therefore **sets** keys from secrets and **asks the API** whether each is already accepted:
 
-- the administrator's key is `secret:misp/admin-api-key` (40 alphanumeric characters), also given to
-  the first start as the initial key;
+- the administrator's key is `secret:misp/admin-api-key` (40 alphanumeric characters);
 - every other reader is an entry of `misp_consumers`, a mapping of `email` (an existing account:
   in the imported database, or created in the UI) and `key_ref` (a `secret:` reference the site
   names, 40 alphanumeric characters, distinct from every other credential):

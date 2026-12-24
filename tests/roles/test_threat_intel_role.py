@@ -129,8 +129,8 @@ def test_main_renders_four_narrow_containers_with_no_secret_in_the_compose_file(
         assert svc["cap_drop"] == ["ALL"] and svc["security_opt"] == ["no-new-privileges:true"]
         assert "privileged" not in svc and svc["mem_limit"], name
     assert doc["services"][APP]["image"] == CORE_IMAGE
-    published = {n: s["ports"] for n, s in doc["services"].items() if "ports" in s}
-    assert published == {APP: [f"{GUEST}:443:443"]}  # the guest's own address, one port
+    # a new database: nothing is published until the administrator's password is set
+    assert not [n for n, s in doc["services"].items() if "ports" in s]
     root = str(tmp_path / "data")
     assert doc["services"]["db"]["stop_grace_period"] == "600s"  # not killed while it writes out
     assert f"{root}/mysql:/var/lib/mysql" in doc["services"]["db"]["volumes"]
@@ -139,9 +139,7 @@ def test_main_renders_four_narrow_containers_with_no_secret_in_the_compose_file(
     core_env = doc["services"][APP]["environment"]
     assert core_env["BASE_URL"] == f"https://{GUEST}" and core_env["ADMIN_ORG"] == "Example Org"
     env_file = (tmp_path / "app" / "secrets" / f"{APP}.env").read_text()
-    assert (
-        "DISABLE_PRINTING_PLAINTEXT_CREDENTIALS='true'" in env_file
-    )  # the first start prints no key
+    assert "DISABLE_PRINTING_PLAINTEXT_CREDENTIALS='true'" in env_file
     # the credentials are in the 0600 env files and in no other file the role wrote
     compose_text = (tmp_path / "app" / "docker-compose.yml").read_text()
     for p in tmp_path.rglob("*"):
@@ -155,6 +153,10 @@ def test_main_renders_four_narrow_containers_with_no_secret_in_the_compose_file(
     assert sorted(p.name for p in (tmp_path / "app" / "secrets").iterdir()) == [
         "db.env", f"{APP}.env", "redis.env"
     ]  # fmt: skip
+    # the image's entrypoint passes these two as command arguments at every start: they never reach
+    # the application's environment, by the env file or by the compose file
+    handed = [line.split("=")[0] for line in env_file.splitlines()] + list(core_env)
+    assert not {"ADMIN_KEY", "ADMIN_PASSWORD"} & set(handed)
     assert "ADMIN_KEY" not in compose_text
     assert oct((tmp_path / "data").stat().st_mode & 0o777) == "0o750"
     assert oct((tmp_path / "data" / "export").stat().st_mode & 0o777) == "0o700"
@@ -255,6 +257,10 @@ elif "ps" in a and "-q" in a:
     sys.stdout.write("0123abcd\\n")
 elif "ps" in a:
     sys.stdout.write({rows!r})
+elif "up" in a:
+    # the database's first start: from here on it holds a users table
+    os.makedirs({str(tmp_path / "data" / "mysql" / MID)!r}, exist_ok=True)
+    open({str(tmp_path / "data" / "mysql" / MID / "users.frm")!r}, "a").close()
 elif "exec" in a:
     if "mariadb-dump" in a:
         open(St + "/dump.env", "w").write("pwd=" + ("yes" if env.get("MYSQL_PWD") else "no"))
@@ -281,6 +287,13 @@ elif "exec" in a:
     code, rest = a[k + 1], a[k + 3:]
     path, key = env.get("HNX_PATH", ""), env.get("HNX_KEY", "")
     accepted = read("accepted").split()
+    if "change_pw" in code:
+        open({str(tmp_path / "passwords.log")!r}, "a").write(sys.stdin.read().split()[0] + chr(10))
+        open(St + "/password_set", "w").write("1")
+        sys.exit(0)
+    if "password_verify" in code:
+        sys.stdin.read()
+        sys.stdout.write("yes" if have("password_set") else "no"); sys.exit(0)
     if "supervisorctl" in code:
         if have("sup.down"):
             sys.stdout.write("the control port refused" + chr(10)); sys.exit(1)
@@ -292,6 +305,8 @@ elif "exec" in a:
             sys.stdout.write(lines)
         sys.exit(0)
     if "change_authkey" in code:
+        if env["HNX_EMAIL"] in read("no_account").split():
+            sys.exit(1)
         open({str(tmp_path / "keys.log")!r}, "a").write(env["HNX_EMAIL"] + chr(10))
         open(St + "/accepted", "a").write(key + chr(10))
         sys.exit(0)
@@ -370,6 +385,55 @@ def test_main_starts_the_workers_and_sets_every_key_through_the_environment(tmp_
     )
     blob = "\n".join(calls)
     assert not [s for s in ALL_VALUES if s in blob]  # never an argument
+
+
+def test_a_first_install_publishes_the_port_only_after_the_password_is_set(tmp_path):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    r = run_role(tmp_path, ROLE, "main", _live(tmp_path), env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = _calls(tmp_path)
+    ups = [i for i, c in enumerate(calls) if " up -d" in c]
+    set_at = next(i for i, c in enumerate(calls) if "change_pw" in c)
+    assert len(ups) == 2 and ups[0] < set_at < ups[1]
+    assert (tmp_path / "passwords.log").read_text().splitlines() == ["admin@example.internal"]
+    assert compose(tmp_path)["services"][APP]["ports"] == [f"{LOOPBACK}:443:443"]
+    assert not (tmp_path / "data" / "admin-password.pending").exists()
+    assert not [s for s in ALL_VALUES if s in "\n".join(calls)]  # never an argument
+
+
+def test_a_first_install_that_could_not_set_the_password_stays_unpublished(tmp_path):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    _st(tmp_path, "init_pending", "")  # the first run stops before the password
+    assert run_role(tmp_path, ROLE, "main", _live(tmp_path), env=env).returncode != 0
+    assert "ports" not in compose(tmp_path)["services"][APP]
+    (tmp_path / "st" / "init_pending").unlink()
+    # the database exists by now; the marker alone keeps the port held
+    r = run_role(tmp_path, ROLE, "main", _live(tmp_path), env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "passwords.log").exists()
+    assert compose(tmp_path)["services"][APP]["ports"] == [f"{LOOPBACK}:443:443"]
+
+
+def test_a_first_install_is_published_although_a_consumers_account_does_not_exist_yet(tmp_path):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    _st(tmp_path, "no_account", CONSUMERS[0]["email"])  # a person makes it, on the published port
+    r = run_role(tmp_path, ROLE, "main", _live(tmp_path), env=env)
+    assert r.returncode != 0
+    assert compose(tmp_path)["services"][APP]["ports"] == [f"{LOOPBACK}:443:443"]
+    assert not (tmp_path / "data" / "admin-password.pending").exists()
+
+
+def test_a_password_the_account_takes_is_not_set_again_and_a_platform_in_use_stays_published(
+    tmp_path,
+):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    (tmp_path / "data" / "mysql" / MID).mkdir(parents=True)
+    (tmp_path / "data" / "mysql" / MID / "users.frm").touch()
+    _st(tmp_path, "password_set", "1")
+    r = run_role(tmp_path, ROLE, "main", _live(tmp_path), env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (tmp_path / "passwords.log").exists()
+    assert len([c for c in _calls(tmp_path) if " up -d" in c]) == 1
 
 
 def test_a_second_run_changes_nothing_and_a_key_the_api_accepts_is_not_set_again(tmp_path):
@@ -648,6 +712,9 @@ def test_restore_loads_the_dump_proves_the_counts_before_starting_and_sets_the_k
     assert stop < load < start
     assert any("supervisorctl" in c and "start" in c for c in calls[start:])
     assert (tmp_path / "keys.log").read_text().splitlines()[0] == "admin@example.internal"
+    assert (
+        any("change_pw" in c for c in calls[start:]) or (tmp_path / "st" / "password_set").exists()
+    )
     assert not [s for s in ALL_VALUES if s in "\n".join(calls)]
 
 
@@ -843,6 +910,13 @@ def test_no_script_the_role_runs_in_a_container_puts_a_key_in_an_argument():
         script = VARS[P + f"api_{name}_script"]
         assert "-K -" in script and "Authorization: %s" in script and '"$HNX_KEY"' in script
         assert script.count("$HNX_KEY") == 1 and "curl" in script
+    for name in ("check", "set"):  # the password: standard input only
+        script = VARS[P + f"{name}_password_script"]
+        assert "stream_get_contents(STDIN)" in script and "getenv" not in script
+    for task in ("password.yml",):
+        for t in yaml.safe_load((ROLE_DIR / "tasks" / task).read_text()):
+            assert "environment" not in t and t["no_log"] is True
+            assert "hnx_secret" not in str(t["ansible.builtin.command"]["argv"])
     wrapper = VARS[P + "set_key_script"]
     assert 'getenv("HNX_KEY")' in wrapper and "cake.php" in wrapper
     assert "change_authkey" in wrapper and '$HNX_KEY"' not in wrapper.replace(
