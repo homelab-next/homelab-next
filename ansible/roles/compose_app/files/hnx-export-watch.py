@@ -46,6 +46,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
@@ -59,6 +60,9 @@ ISOLATED = ("run", "--pull", "never", "--network", "none", "--cap-drop", "ALL", 
 ISOLATED += ("--security-opt", "no-new-privileges")
 DUMP_FACTOR = 15  # a custom-format dump grows about tenfold once loaded and indexed
 ROOM_MARGIN = 1 << 30
+ROOM_FLOOR = 5 << 30  # and a fifth of the file system, whichever is more, stays free at all times
+DISK_EVERY_S = 5
+SLACK_S = 3600  # how far ahead of this clock a written time may be before it is not believed
 DEFAULTS = {"every_days": 1, "timeout_s": 3600, "memory": "2g", "cpus": 2}
 COUNTS = (
     "select table_schema || '.' || table_name, (xpath('/row/c/text()', query_to_xml("
@@ -66,11 +70,49 @@ COUNTS = (
     "from information_schema.tables where table_type = 'BASE TABLE' "
     "and table_schema not in ('pg_catalog', 'information_schema') order by 1"
 )
+# a throwaway server: nothing has to survive a crash, and every memory use is bounded
+SETTINGS = (
+    "fsync=off synchronous_commit=off full_page_writes=off wal_level=minimal max_wal_senders=0 "
+    "max_wal_size=256MB shared_buffers=128MB work_mem=4MB maintenance_work_mem=64MB "
+    "max_locks_per_transaction=1024 max_parallel_maintenance_workers=0 max_parallel_workers_per_gather=0 max_parallel_workers=0 "
+    "autovacuum=off jit=off max_connections=10"
+)
+# does the dump itself hold a row of this table?  "data", "none" or nothing
+HAS_DATA = (
+    r'pg_restore --data-only -n "$1" -t "$2" -f - | '
+    r"""awk 'f {print ($0 == "\\.") ? "none" : "data"; exit} /^COPY .* FROM stdin;$/ {f = 1}'"""
+)
+# words of an engine or docker error that say the machine failed, not the dump
+NOT_THE_DUMP = (
+    "no space left",
+    "disk quota",
+    "could not extend",
+    "could not write",
+    "input/output error",
+    "read-only file system",
+    "could not resize shared memory",
+    "out of memory",
+    "out of shared memory",
+    "cannot allocate memory",
+    "resource temporarily unavailable",
+    "could not connect",
+    "connection to server",
+    "server closed the connection",
+    "terminating connection",
+    "is shutting down",
+    "in recovery mode",
+    "cannot connect to the docker daemon",
+    "no such container",
+    "is not running",
+    "error response from daemon",
+)
 PATHS = 'PATH="$(ls -d /usr/lib/postgresql/{major}/bin 2>/dev/null || true):$PATH"; '
 START = (
     PATHS + "mkdir -m 700 /scratch/sock && "
     "initdb -D /scratch/data -U postgres --auth=trust -E UTF8 --locale=C >/scratch/initdb.log 2>&1 && "
-    'pg_ctl -D /scratch/data -l /scratch/server.log -o "-c listen_addresses= -k /scratch/sock" -w start >/dev/null'
+    'pg_ctl -D /scratch/data -l /scratch/server.log -o "-c listen_addresses= -k /scratch/sock '
+    + " ".join(f"-c {setting}" for setting in SETTINGS.split())
+    + '" -w start >/dev/null'
 )
 
 
@@ -178,6 +220,24 @@ def created_of(manifest):
     return when.replace(tzinfo=datetime.timezone.utc).timestamp()  # noqa: UP017 - the guest's own Python 3
 
 
+def files_there(export_fd, name, job):
+    """Every file the manifest names for a job is a regular file that is not empty; a job without files
+    has to say why (``note``: its folder was empty)."""
+    files = job.get("files")
+    if not isinstance(files, list) or (not files and not job.get("note")):
+        return False
+    if not files:
+        return True
+    with folder(name, export_fd) as job_fd:
+        for file in files:
+            if not isinstance(file, str) or not NAME.match(file):
+                return False
+            st = os.stat(file, dir_fd=job_fd, follow_symlinks=False)
+            if not stat.S_ISREG(st.st_mode) or st.st_size == 0:
+                return False
+    return True
+
+
 def export_age(item, expected, at):
     """The time the export's oldest job was taken, or None when it is not all there."""
     try:
@@ -188,11 +248,13 @@ def export_age(item, expected, at):
             created = created_of(manifest)
             jobs = manifest.get("jobs")
             # a time ahead of the clock would read as fresh for ever
-            if created is None or created > at + 3600 or not isinstance(jobs, dict):
+            if created is None or created > at + SLACK_S or not isinstance(jobs, dict):
                 return None
             for name in expected:
                 job = jobs.get(name)
                 if not isinstance(job, dict):
+                    return None
+                if not files_there(export_fd, name, job):
                     return None
                 if job.get("stale"):
                     st = os.stat(name, dir_fd=export_fd, follow_symlinks=False)
@@ -204,7 +266,7 @@ def export_age(item, expected, at):
 
 def write_atomic(path, text, mode):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
+    tmp = f"{path}.{os.getpid()}.tmp"  # the report and a load write at the same time
     with contextlib.suppress(FileNotFoundError):
         os.unlink(tmp)
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
@@ -214,10 +276,13 @@ def write_atomic(path, text, mode):
     os.replace(tmp, path)
 
 
-def metrics(cfg, state, at):
+def metrics(cfg, state, at, left=None):
     """The textfile's text.  load_result: 1 verified, 0 failed, -1 not measured (never tried, not
-    triable, or the last verdict is older than the export's own rhythm allows)."""
+    triable, or the last verdict is older than the export's own rhythm allows, or dated ahead of the clock).
+    load_leftover: a load's container or folder is there although none runs."""
     lines = [f'hnx_export_report_timestamp_seconds{{guest="{cfg["guest"]}"}} {int(at)}']
+    if left is not None:
+        lines.append(f'hnx_export_load_leftover{{guest="{cfg["guest"]}"}} {left}')
     for item in cfg["exports"]:
         labels = f'{{guest="{cfg["guest"]}",export="{item["name"]}"}}'
         listed = job_list(item)
@@ -235,7 +300,11 @@ def metrics(cfg, state, at):
             result = (
                 0  # a failure stands until a load verifies: not being able to retry hides nothing
             )
-        elif verdict == "ok" and last.get("result") == "ok" and at - verdict_at <= max_age:
+        elif (
+            verdict == "ok"
+            and last.get("result") == "ok"
+            and -SLACK_S <= at - verdict_at <= max_age
+        ):
             result = 1
         else:
             result = -1
@@ -248,8 +317,42 @@ def metrics(cfg, state, at):
     return "\n".join(lines) + "\n"
 
 
+def disk(path):
+    return shutil.disk_usage(path)
+
+
+def lock_file(cfg):
+    os.makedirs(os.path.dirname(cfg["state"]), mode=0o700, exist_ok=True)
+    return open(cfg["state"] + ".lock", "w", encoding="utf-8")
+
+
+def leftover(cfg):
+    """1 when a load's container or folder is there while no load runs, 0 when not, None when it cannot be
+    said or this host loads nothing."""
+    if not any(item.get("load") for item in cfg["exports"]):
+        return None
+    with lock_file(cfg) as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0  # a load is running: what is there is its own
+        if os.path.lexists(cfg["scratch"]):
+            return 1
+        try:
+            proc = subprocess.run(
+                ["docker", "ps", "-a", "-q", "--filter", f"name=^/{CONTAINER}$"],
+                capture_output=True,
+                timeout=60,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return int(bool(proc.stdout.strip())) if proc.returncode == 0 else None
+
+
 def report(cfg, at):
-    write_atomic(cfg["textfile"], metrics(cfg, read_json(cfg["state"]) or {}, at), 0o644)
+    text = metrics(cfg, read_json(cfg["state"]) or {}, at, leftover(cfg))
+    write_atomic(cfg["textfile"], text, 0o644)
 
 
 def due(cfg, state, at):
@@ -260,8 +363,14 @@ def due(cfg, state, at):
             continue
         last = state.get(item["name"], {})
         tried = last.get("at", 0)
+        if tried > at + SLACK_S:  # written while the clock was ahead: it would never be due again
+            tried = 0
         # half a day of slack: a daily timer with a random delay must not skip every other day
-        if last.get("result") != "ok" or at - tried >= item["load"]["every_days"] * 86400 - 43200:
+        if (
+            last.get("result") != "ok"
+            or not tried
+            or at - tried >= item["load"]["every_days"] * 86400 - 43200
+        ):
             waiting.append((tried, item["name"], item))
     return min(waiting, key=lambda w: w[:2])[2] if waiting else None
 
@@ -331,21 +440,25 @@ def open_dump(service_fd, name):
     return os.fdopen(fd, "rb")
 
 
-def compare(name, loaded, recorded):
-    """Refuse a load that does not look like what was written down when the dump was made."""
+def compare(name, loaded, recorded, has_data=lambda table: True):
+    """Refuse a load that does not look like what was written down when the dump was made.  The counts
+    were taken after the dump, so one table may have filled in between (a queue): ``has_data`` asks the
+    dump itself before that one is held against it."""
     if not loaded:
         raise Failed(f"{name}: no table after the load")
     missing = sorted(set(recorded) - set(loaded))
     if missing:
         raise Failed(f"{name}: {len(missing)} recorded table(s) missing, first {missing[0]}")
-    want, got = sum(recorded.values()), sum(loaded[t] for t in recorded)
-    if want and not got:
-        raise Failed(f"{name}: every table is empty after the load")
     # a few rows may come and go between the dump and the count; a table that had some may not be empty
     empty = sorted(t for t, n in recorded.items() if n > 10 and not loaded[t])
-    if empty:
+    if len(empty) > 1 or (empty and has_data(empty[0])):
         raise Failed(f"{name}: {len(empty)} table(s) empty after the load, first {empty[0]}")
-    if got * 10 < want * 9:
+    rest = {t: n for t, n in recorded.items() if t not in empty}
+    want, got = sum(rest.values()), sum(loaded[t] for t in rest)
+    filled = [t for t, n in rest.items() if n]
+    if want and not got and (len(filled) > 1 or has_data(filled[0])):
+        raise Failed(f"{name}: every table is empty after the load")
+    if got and got * 10 < want * 9:
         raise Failed(f"{name}: {got} rows after the load, {want} recorded")
 
 
@@ -356,6 +469,47 @@ def parse_counts(text):
         if sep and name and num.isdigit():
             out[name] = int(num)
     return out
+
+
+def machine_fault(proc):
+    """Whether a failed command says the machine or the container failed rather than the dump."""
+    if proc.returncode < 0 or proc.returncode in (125, 126, 127, 137, 143):
+        return True
+    lines = (proc.stderr or b"").decode("utf-8", "replace").lower().splitlines()
+    own = [ln for ln in lines if not ln.lstrip().startswith(("context:", "detail:", "command"))]
+    return any(words in ln for ln in own for words in NOT_THE_DUMP)
+
+
+def watched(argv, dump, deadline, where, floor):
+    """``docker <argv>`` fed with the dump, the free space looked at every few seconds: below the floor
+    the container is removed and the load counts as not tried."""
+    with tempfile.TemporaryFile() as errors:
+        proc = subprocess.Popen(
+            ["docker", *argv], stdin=dump, stdout=subprocess.DEVNULL, stderr=errors
+        )
+        try:
+            while proc.poll() is None:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise subprocess.TimeoutExpired(argv, 0)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=min(DISK_EVERY_S, left))
+                if disk(where).free < floor:
+                    subprocess.run(
+                        ["docker", "rm", "-f", "-v", CONTAINER],
+                        capture_output=True,
+                        timeout=300,
+                        check=False,
+                    )
+                    raise Unmeasured(
+                        f"free space fell below {floor >> 20} MiB: the load was stopped"
+                    )
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        errors.seek(0)
+        return subprocess.CompletedProcess(argv, proc.returncode, stderr=errors.read())
 
 
 def teardown(scratch):
@@ -383,7 +537,6 @@ def _load(item, export_fd, scratch):
     ref, major, service, databases = plan(item, export_fd)
     limits = item["load"]
     deadline = time.monotonic() + limits["timeout_s"]
-    teardown(scratch)  # what a killed run left
     dumps = []
     try:
         try:
@@ -395,10 +548,14 @@ def _load(item, export_fd, scratch):
         if docker(["image", "inspect", ref], deadline, capture_output=True).returncode != 0:
             raise Unmeasured("the image the export names is not on this host (nothing is pulled)")
         size = sum(os.fstat(d.fileno()).st_size for _, d, _ in dumps)
-        need = DUMP_FACTOR * size + ROOM_MARGIN
-        free = shutil.disk_usage(os.path.dirname(scratch)).free
-        if free < need:
-            raise Unmeasured(f"not enough room: {free >> 20} MiB free, {need >> 20} MiB wanted")
+        where = os.path.dirname(scratch)
+        usage = disk(where)
+        floor = max(ROOM_FLOOR, usage.total // 5)
+        need = DUMP_FACTOR * size + ROOM_MARGIN + floor
+        if usage.free < need:
+            raise Unmeasured(
+                f"not enough room: {usage.free >> 20} MiB free, {need >> 20} MiB wanted"
+            )
         ids = []
         for flag in ("-u", "-g"):
             proc = docker(
@@ -422,7 +579,7 @@ def _load(item, export_fd, scratch):
             ids.append(int(out))
         os.mkdir(scratch, 0o700)
         os.chown(scratch, *ids)
-        start = [*ISOLATED, "-d", "--name", CONTAINER, "--init", "--tmpfs", "/tmp"]
+        start = [*ISOLATED, "-d", "--name", CONTAINER, "--init", "--tmpfs", "/tmp:rw,size=64m"]
         start += ["--user", f"{ids[0]}:{ids[1]}", "--cpu-shares", "2", "--oom-score-adj", "1000"]
         start += ["--memory", limits["memory"], "--memory-swap", limits["memory"]]
         start += ["--cpus", str(limits["cpus"]), "--pids-limit", "512", "-v", f"{scratch}:/scratch"]
@@ -439,12 +596,21 @@ def _load(item, export_fd, scratch):
         if proc.returncode != 0:
             raise Unmeasured(f"the throwaway database did not start: {said(proc)}")
 
+        def command(args):
+            return ["exec", "-i", CONTAINER, "sh", "-c", inside + 'exec "$@"', "sh", *args]
+
         def tool(args, **kw):
-            return docker(
-                ["exec", "-i", CONTAINER, "sh", "-c", inside + 'exec "$@"', "sh", *args],
-                deadline,
-                **kw,
-            )
+            return docker(command(args), deadline, **kw)
+
+        def check(proc, what):
+            """The verdict on a failed command: not tried when the machine failed, else the dump."""
+            if proc.returncode == 0:
+                return
+            why = f"{what} exit {proc.returncode}: {said(proc)}"
+            alive = tool(["pg_isready", "-q", "-U", "postgres"], capture_output=True)
+            if machine_fault(proc) or alive.returncode != 0 or disk(where).free < floor:
+                raise Unmeasured(why)
+            raise Failed(why)
 
         total = {"tables": 0, "rows": 0, "recorded_rows": 0}
         for name, dump, recorded in dumps:
@@ -452,25 +618,35 @@ def _load(item, export_fd, scratch):
                 proc = tool(
                     ["createdb", "-U", "postgres", "-T", "template0", name], capture_output=True
                 )
-                if proc.returncode != 0:
-                    raise Failed(f"{name}: createdb exit {proc.returncode}: {said(proc)}")
+                check(proc, f"{name}: createdb")
             restore = ["pg_restore", "-U", "postgres", "--no-owner", "--no-privileges"]
-            proc = tool([*restore, "--exit-on-error", "-d", name], stdin=dump, capture_output=True)
-            if proc.returncode != 0:
-                raise Failed(f"{name}: pg_restore exit {proc.returncode}: {said(proc)}")
+            restore += ["--exit-on-error", "-d", name]
+            check(watched(command(restore), dump, deadline, where, floor), f"{name}: pg_restore")
             proc = tool(
                 ["psql", "-U", "postgres", "-d", name, "-At", "-c", COUNTS], capture_output=True
             )
-            if proc.returncode != 0:
-                raise Failed(f"{name}: the count query failed: {said(proc)}")
+            check(proc, f"{name}: the count query")
             loaded = parse_counts(proc.stdout.decode("utf-8", "replace"))
-            compare(name, loaded, recorded)
+
+            def has_data(table, dump=dump, name=name):
+                os.lseek(dump.fileno(), 0, os.SEEK_SET)
+                schema, _, short = table.partition(".")
+                argv = ["exec", "-i", CONTAINER, "sh", "-c", inside + HAS_DATA, "sh", schema, short]
+                asked = docker(argv, deadline, stdin=dump, capture_output=True)
+                check(asked, f"{name}: reading the dump")
+                answer = asked.stdout.strip()
+                # the pipe's exit code is awk's: only a clear "none" excuses the table
+                if answer not in (b"data", b"none"):
+                    raise Unmeasured(f"{name}: the dump could not be asked about {table}")
+                return answer == b"data"
+
+            compare(name, loaded, recorded, has_data)
             total["tables"] += len(loaded)
             total["rows"] += sum(loaded.values())
             total["recorded_rows"] += sum(recorded.values())
         return total
     except subprocess.TimeoutExpired:
-        raise Failed(f"not finished within {limits['timeout_s']} s") from None
+        raise Unmeasured(f"not finished within {limits['timeout_s']} s") from None
     finally:
         for _, dump, _ in dumps:
             dump.close()
@@ -482,6 +658,10 @@ def _load(item, export_fd, scratch):
 
 
 def load(cfg, at):
+    if not teardown(cfg["scratch"]):  # what a killed run left, before anything else
+        print(
+            "hnx-export-watch: a leftover of an earlier load could not be removed", file=sys.stderr
+        )
     state = read_json(cfg["state"]) or {}
     item = due(cfg, state, at)
     if item is None:
@@ -518,6 +698,17 @@ def _stop(signum, frame):
     raise OSError(f"stopped by signal {signum}")
 
 
+def take(lock, tries=90):
+    """The load's lock; the report holds it for a moment while it looks for leftovers."""
+    for _ in range(tries):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            time.sleep(1)
+    return False
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Report and load-test application exports.")
     ap.add_argument("--config", required=True)
@@ -531,11 +722,8 @@ def main(argv=None):
     code = 0
     if args.command == "load":
         signal.signal(signal.SIGTERM, _stop)
-        os.makedirs(os.path.dirname(cfg["state"]), mode=0o700, exist_ok=True)
-        with open(cfg["state"] + ".lock", "w", encoding="utf-8") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+        with lock_file(cfg) as lock:
+            if not take(lock):
                 print("hnx-export-watch: a load is already running", file=sys.stderr)
                 return 3
             code = load(cfg, time.time())

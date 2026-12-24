@@ -1182,3 +1182,86 @@ def test_a_suffix_that_would_share_or_spoil_the_record_is_refused(tmp_path):
         [{"compose_app_export_job_suffix": ""}, {"compose_app_export_job_suffix": "-a b"}],
     )
     assert all(f and "compose_app_export_job_suffix is -" in m for f, m in results), results
+
+
+def test_an_include_list_keeps_only_what_it_names_and_new_key_files_stay_out(env):
+    import tarfile
+
+    mod = load()
+    src = env / "state"
+    for name in ("audit/a.jsonl", "audit/leaked.key", "audit/.digest.key.12.ab.tmp", "new.key",
+                 ".digest.key.99.cd.tmp", "codemode/s", "outbox.seq"):  # fmt: skip
+        (src / name).parent.mkdir(parents=True, exist_ok=True)
+        (src / name).write_text("x")
+    job = {"service": "record", "engine": "tree", "path": str(src),
+           "include": ["audit", "outbox.seq"], "exclude": ["*.key", "*.pem", ".*.tmp"]}  # fmt: skip
+    mf, export = manifest(env, [job])
+    assert mod.main(["--manifest", str(mf)]) == 0
+    with tarfile.open(export / "record" / "record.tar.gz") as tar:
+        names = sorted(m.name for m in tar if m.isfile())
+    assert names == ["tree/audit/a.jsonl", "tree/outbox.seq"]
+    mf, export = manifest(env, [{**job, "include": ["audit", "gone"]}])
+    assert mod.main(["--manifest", str(mf)]) == 0
+    note = json.loads((export / "manifest.json").read_text())["jobs"]["record"]["note"]
+    assert "include name(s) gone" in note
+    mf, _ = manifest(env, [{**job, "include": []}])
+    assert mod.main(["--manifest", str(mf)]) == 2
+
+
+def test_a_folder_that_may_be_empty_is_a_note_and_the_last_copy_stays(env):
+    mod = load()
+    src = env / "state"
+    src.mkdir()
+    (src / "a").write_text("x")
+    job = {"service": "state", "engine": "tree", "path": str(src), "may_be_empty": True}
+    mf, export = manifest(env, [job])
+    assert mod.main(["--manifest", str(mf)]) == 0
+    (src / "a").unlink()
+    assert mod.main(["--manifest", str(mf)]) == 0
+    got = json.loads((export / "manifest.json").read_text())["jobs"]["state"]
+    assert (
+        got["files"] == ["state.tar.gz"] and "holds no file" in got["note"] and got["stale"] is True
+    )
+    assert (export / "state" / "state.tar.gz").is_file()
+    src.rmdir()
+    assert mod.main(["--manifest", str(mf)]) == 0
+
+
+def test_a_folder_that_was_never_filled_is_listed_with_no_file(env):
+    mod = load()
+    job = {
+        "service": "state",
+        "engine": "tree",
+        "path": str(env / "no" / "such"),
+        "may_be_empty": True,
+    }
+    mf, export = manifest(env, [job])
+    assert mod.main(["--manifest", str(mf)]) == 0
+    assert json.loads((export / "manifest.json").read_text())["jobs"]["state"]["files"] == []
+
+
+def test_a_file_that_vanishes_during_the_copy_is_a_note_not_a_failure(env, monkeypatch):
+    import tarfile
+
+    mod = load()
+    src = env / "state"
+    src.mkdir()
+    for name in ("a", "gone", "z"):
+        (src / name).write_text(name)
+    real = mod.os.open
+
+    def opening(path, *args, **kw):
+        if str(path).endswith("/gone"):
+            raise FileNotFoundError(path)
+        return real(path, *args, **kw)
+
+    monkeypatch.setattr(mod.os, "open", opening)
+    job = {"service": "state", "engine": "tree", "path": str(src), "may_be_empty": True}
+    mf, export = manifest(env, [job])
+    assert mod.main(["--manifest", str(mf)]) == 0
+    with tarfile.open(export / "state" / "state.tar.gz") as tar:
+        assert sorted(m.name for m in tar if m.isfile()) == ["tree/a", "tree/z"]
+    assert (
+        "1 file(s) vanished"
+        in json.loads((export / "manifest.json").read_text())["jobs"]["state"]["note"]
+    )

@@ -203,7 +203,9 @@ argument_specs:
           tree's pre_exec may add finish: {file, wait_s} (wait_s 1 to 5400) for a command that can give
           up while the server still writes the copy: the folder the command made is waited for until
           file is there with no file-journal beside it, checked as SQLite and archived, whatever the
-          command's exit code. A glob that matches nothing is a failed run.
+          command's exit code. A glob that matches nothing is a failed run. A tree may add include (patterns
+          for the names at its top; nothing else is kept) and may_be_empty: true (a missing or empty folder,
+          or a file that vanishes during the copy, is a note in the manifest and the last copy stays).
         default: []
       compose_app_export_calendar:
         type: str

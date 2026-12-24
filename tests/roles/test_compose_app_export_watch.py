@@ -4,6 +4,7 @@ database, against a fake ``docker``, and the role's task on localhost."""
 
 from __future__ import annotations
 
+import collections
 import grp
 import importlib.util
 import json
@@ -19,10 +20,15 @@ REF = "example.com/postgres:17.1@sha256:" + "0" * 64
 NOW = 1_800_000_000.0
 
 
+Usage = collections.namedtuple("Usage", "total used free")
+
+
 def load():
     spec = importlib.util.spec_from_file_location("hnx_export_watch", SCRIPT)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    # a roomy disk, whatever this machine has
+    mod.disk = lambda path: Usage(1 << 40, 0, 1 << 39)
     return mod
 
 
@@ -37,6 +43,21 @@ if a[:2] == ["image", "inspect"]:
     sys.exit(1 if mode == "noimage" else 0)
 if "--entrypoint id" in cmd:
     print(0 if mode == "rootuser" else os.getuid() if a[-2] == "-u" else os.getgid()); sys.exit(0)
+if "pg_isready" in a:
+    sys.exit(1 if mode == "dead" else 0)
+if "awk" in cmd:
+    sys.stdin.buffer.read()
+    print({"queue": "none", "askfails": ""}.get(mode, "data")); sys.exit(0)
+if a[0] == "ps":
+    print("abc123" if mode == "leftcontainer" else ""); sys.exit(0)
+if "pg_restore" in a and mode in ("nospace", "killed", "restart", "dead", "locks"):
+    sys.stderr.write({"nospace": "pg_restore: error: could not write: No space left on device\n",
+                      "killed": "", "restart": "Error response from daemon: container is not running\n",
+                      "dead": "pg_restore: error: something\n", "locks": "ERROR: out of shared memory\n"}[mode])
+    sys.exit(137 if mode == "killed" else 1)
+if "pg_restore" in a and mode == "slowfill":
+    import time
+    time.sleep(5)
 if a[0] == "run" and mode == "norun":
     sys.stderr.write("docker: error: cannot start\n"); sys.exit(125)
 if "initdb" in cmd and mode == "noinit":
@@ -46,7 +67,7 @@ if "pg_restore" in a:
     if mode == "badrestore":
         sys.stderr.write('pg_restore: error: could not read\nCONTEXT: a row with words\n'); sys.exit(1)
 if "psql" in a:
-    answers = {"empty": "", "emptied": "public.orders|0\npublic.users|40", "short": "public.users|40", "lost": "public.orders|50\npublic.users|30"}
+    answers = {"queue": "public.orders|0\npublic.users|40", "askfails": "public.orders|0\npublic.users|40", "empty": "", "emptied": "public.orders|0\npublic.users|40", "short": "public.users|40", "lost": "public.orders|50\npublic.users|30"}
     print(answers.get(mode, "public.orders|51\npublic.users|40"))
 if a[0] == "rm":
     if mode == "stuck":
@@ -69,7 +90,9 @@ def export(tmp_path, created="2027-01-15T08:00:00Z", fingerprint=RECORDED, engin
     doc = {
         "created": created,
         "images": {"db": REF},
-        "jobs": {"db": {"engine": engine, "dumps": dumps}},
+        "jobs": {
+            "db": {"engine": engine, "files": ["appdb.dump", "postgres.dump"], "dumps": dumps}
+        },
     }
     (out / "manifest.json").write_text(json.dumps(doc))
     jobs = tmp_path / "job-list.json"
@@ -384,3 +407,118 @@ def test_the_role_refuses_a_host_whose_textfile_directory_is_not_there(tmp_path)
     v["compose_app_export_watch_textfile_dir"] = str(tmp_path / "absent")
     r = run_role(tmp_path, "compose_app", "export_watch", v)
     assert r.returncode != 0 and "textfile collector" in r.stdout
+
+
+@pytest.mark.parametrize("mode", ["nospace", "killed", "restart", "dead", "askfails", "locks"])
+def test_a_load_the_machine_broke_is_not_tried_and_leaves_no_failure(env, mode):
+    mod = load()
+    cfg = config(env, item(export(env)))
+    (env / "mode").write_text(mode)
+    assert run_load(mod, env, cfg) == 3
+    got = state(env)["app"]
+    assert got["result"] == "unmeasured" and "verdict" not in got
+
+
+def test_room_is_wanted_above_the_floor_and_a_filling_disk_stops_the_load(env):
+    mod = load()
+    cfg = config(env, item(export(env)))
+    # 8 GiB free of 100: the dump fits, the fifth that stays free does not
+    mod.disk = lambda path: Usage(100 << 30, 92 << 30, 8 << 30)
+    assert run_load(mod, env, cfg) == 3
+    assert "not enough room" in state(env)["app"]["reason"]
+    looks = []
+
+    def filling(path):
+        looks.append(path)
+        return Usage(100 << 30, 0, (50 << 30) if len(looks) == 1 else (1 << 30))
+
+    mod.disk, mod.DISK_EVERY_S = filling, 0.2
+    (env / "mode").write_text("slowfill")
+    assert run_load(mod, env, cfg, NOW + 86400) == 3
+    assert "the load was stopped" in state(env)["app"]["reason"]
+    assert any(c[:2] == ["rm", "-f"] for c in docker_calls(env))
+
+
+def test_a_leftover_is_removed_even_when_no_load_is_due_and_the_report_says_it(env):
+    mod = load()
+    cfg = config(env, item(export(env)))
+    assert run_load(mod, env, cfg) == 0
+    scratch = env / "state" / "scratch"
+    scratch.mkdir()
+    (env / "docker.log").unlink()
+    mod.report(mod.load_config(str(cfg)), NOW)
+    assert samples(env)['hnx_export_load_leftover{guest="g1"}'] == "1"
+    assert run_load(mod, env, cfg, NOW + 60) == 0  # nothing due
+    assert not scratch.exists() and docker_calls(env)[-1][0] == "rm"
+    mod.report(mod.load_config(str(cfg)), NOW)
+    assert samples(env)['hnx_export_load_leftover{guest="g1"}'] == "0"
+    (env / "mode").write_text("leftcontainer")
+    mod.report(mod.load_config(str(cfg)), NOW)
+    assert samples(env)['hnx_export_load_leftover{guest="g1"}'] == "1"
+
+
+def test_the_throwaway_server_is_started_small_and_without_durability(env):
+    mod = load()
+    cfg = config(env, item(export(env)))
+    assert run_load(mod, env, cfg) == 0
+    text = " ".join(word for call in docker_calls(env) for word in call)
+    for setting in (
+        "fsync=off", "synchronous_commit=off", "full_page_writes=off", "wal_level=minimal",
+        "max_wal_senders=0", "max_wal_size=256MB", "shared_buffers=128MB", "work_mem=4MB",
+        "maintenance_work_mem=64MB", "max_parallel_maintenance_workers=0",
+        "max_parallel_workers_per_gather=0", "max_parallel_workers=0", "autovacuum=off", "jit=off",
+        "max_connections=10", "max_locks_per_transaction=1024",
+    ):  # fmt: skip
+        assert f"-c {setting}" in text
+    assert "--tmpfs /tmp:rw,size=64m" in text
+
+
+def test_one_table_that_the_dump_itself_holds_empty_is_not_held_against_the_load(env):
+    mod = load()
+    cfg = config(env, item(export(env)))
+    (env / "mode").write_text("queue")
+    assert run_load(mod, env, cfg) == 0
+    two = {"public.a": 20, "public.b": 20, "public.c": 500}
+    with pytest.raises(mod.Failed, match="2 table"):
+        mod.compare("q", {"public.a": 0, "public.b": 0, "public.c": 500}, two, lambda t: False)
+
+
+def test_a_time_ahead_of_the_clock_is_never_believed(env):
+    mod = load()
+    cfg = config(env, item(export(env)))
+    assert run_load(mod, env, cfg, NOW + 10 * 86400) == 0
+    mod.report(mod.load_config(str(cfg)), NOW)
+    assert samples(env)['hnx_export_load_result{guest="g1",export="app"}'] == "-1"
+    assert mod.due(mod.load_config(str(cfg)), state(env), NOW)["name"] == "app"
+
+
+@pytest.mark.parametrize("damage", ["unlink", "truncate", "directory", "nofiles"])
+def test_a_file_the_manifest_names_has_to_be_there(env, damage):
+    out = export(env)
+    cfg = config(env, watched(out))
+    target = out / "db" / "appdb.dump"
+    if damage == "unlink":
+        target.unlink()
+    elif damage == "truncate":
+        target.write_bytes(b"")
+    elif damage == "directory":
+        target.unlink()
+        target.mkdir()
+    else:
+        rewrite(out, lambda d: d["jobs"]["db"].update(files=[]))
+    assert present(env, cfg) == ("0", None)
+
+
+def test_a_job_that_says_its_folder_was_empty_is_there(env):
+    out = export(env)
+    rewrite(out, lambda d: d["jobs"]["db"].update(files=[], note="holds no file"))
+    assert present(env, config(env, watched(out)))[0] == "1"
+
+
+def test_two_writers_never_share_a_temporary_file(tmp_path, monkeypatch):
+    mod = load()
+    seen = []
+    real = mod.os.replace
+    monkeypatch.setattr(mod.os, "replace", lambda a, b: (seen.append(a), real(a, b)))
+    mod.write_atomic(str(tmp_path / "x.prom"), "a\n", 0o644)
+    assert seen == [str(tmp_path / f"x.prom.{os.getpid()}.tmp")]

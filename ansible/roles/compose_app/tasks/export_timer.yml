@@ -27,6 +27,8 @@
       {%- if f.pre_exec is defined -%}{%- set extra = extra | combine({'pre_exec': f.pre_exec}) -%}{%- endif -%}
       {%- if f.stop_service | default(false) -%}{%- set extra = extra | combine({'stop_service': true}) -%}{%- endif -%}
       {%- if f.newest | default(false) -%}{%- set extra = extra | combine({'newest': true}) -%}{%- endif -%}
+      {%- if f.include is defined -%}{%- set extra = extra | combine({'include': f.include}) -%}{%- endif -%}
+      {%- if f.may_be_empty | default(false) -%}{%- set extra = extra | combine({'may_be_empty': true}) -%}{%- endif -%}
       {%- endif -%}
       {%- set _ = out.append(base | combine(extra)) -%}
       {%- endfor -%}
