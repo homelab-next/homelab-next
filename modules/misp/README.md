@@ -119,6 +119,8 @@ application's start. The upstream image passes them as command arguments at ever
 own image ("Own image with a newer PHP") does not. The cache and database health checks and the cache
 server's start take their passwords from the environment or standard input.
 
+Values: the administrator's API key is 40 of `A-Z a-z 0-9` (as the application makes it). Each password, the GnuPG passphrase and the encryption key are 16 to 128 of `A-Z a-z 0-9 . _ ~ -`; the administrator's password, the cache password, the GnuPG passphrase and the encryption key may not begin with `-`, and the encryption key should be at least 32 (the application's own rule, which its start does not check).
+
 ### API keys (consumers)
 
 The application keeps only a hash of an API key, so a key can never be read back; the role

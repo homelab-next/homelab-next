@@ -145,6 +145,35 @@ def test_the_argument_check_sees_a_password_handed_over(command):
 # ----------------------------------------------------------------------------- render
 
 
+@pytest.mark.parametrize(
+    ("name", "setting"),
+    [
+        ("admin-password", "admin_login_ref"),
+        ("redis-password", "cache_login_ref"),
+        ("gpg-passphrase", "gpg_passphrase_ref"),
+        ("encryption-key", "encryption_key_ref"),
+    ],
+)
+def test_a_value_the_console_would_read_as_an_option_is_refused_by_name(tmp_path, name, setting):
+    value = "-begins-with-a-hyphen-0123456789"
+    env = {**SECRETS, env_for(ref(name)): value}
+    r = run_role(tmp_path, ROLE, "main", dv(tmp_path), env=env)
+    assert r.returncode != 0, r.stdout
+    assert P + setting in r.stdout and 'begins with "-"' in r.stdout
+    assert value not in r.stdout + r.stderr
+    assert not (tmp_path / "app" / "docker-compose.yml").exists()
+
+
+def test_a_hyphen_elsewhere_and_a_database_password_beginning_with_one_still_pass(tmp_path):
+    env = {
+        **SECRETS,
+        env_for(ref("admin-password")): "a-hyphen-inside-0123456789",
+        env_for(ref("mysql-password")): "-database-password-0123456789",
+    }
+    r = run_role(tmp_path, ROLE, "main", dv(tmp_path), env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 def test_main_renders_four_narrow_containers_with_no_secret_in_the_compose_file(tmp_path):
     v = dv(tmp_path, hnx_module_slice=f"hnx-{MID}-server.slice")
     r = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
