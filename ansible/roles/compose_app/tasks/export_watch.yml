@@ -72,20 +72,32 @@
     compose_app_export_watch_jobs: >-
       {{ ['report'] + (['load'] if compose_app_export_watch_list | selectattr('load', 'defined') | selectattr('load') | list | length > 0 else []) }}
 
-- name: Write the units
+- name: Write the service units
   ansible.builtin.template:
-    src: "export-watch.{{ item.1 }}.j2"
-    dest: "{{ compose_app_unit_dir }}/hnx-export-watch-{{ item.0 }}.{{ item.1 }}"
+    src: "export-watch-{{ item }}.service.j2"
+    # spelled out: homelab-next reads a role's unit families from its dest
+    dest: "{{ compose_app_unit_dir }}/hnx-export-watch-{{ item }}.service"
     owner: "{{ compose_app_root_owner }}"
     group: "{{ compose_app_root_group }}"
     mode: "0644"
-  loop: "{{ compose_app_export_watch_jobs | product(['service', 'timer']) | list }}"
-  register: compose_app_export_watch_units
+  loop: "{{ compose_app_export_watch_jobs }}"
+  register: compose_app_export_watch_services
+
+- name: Write the timer units
+  ansible.builtin.template:
+    src: "export-watch-{{ item }}.timer.j2"
+    # spelled out: homelab-next reads a role's unit families from its dest
+    dest: "{{ compose_app_unit_dir }}/hnx-export-watch-{{ item }}.timer"
+    owner: "{{ compose_app_root_owner }}"
+    group: "{{ compose_app_root_group }}"
+    mode: "0644"
+  loop: "{{ compose_app_export_watch_jobs }}"
+  register: compose_app_export_watch_timers
 
 - name: Reload systemd (units changed)
   ansible.builtin.command:
     argv: ["{{ compose_app_systemctl_cli }}", daemon-reload]
-  when: compose_app_export_watch_units is changed
+  when: compose_app_export_watch_services is changed or compose_app_export_watch_timers is changed
   changed_when: true
 
 - name: Ask whether each timer is enabled
@@ -103,5 +115,5 @@
   loop: "{{ compose_app_export_watch_enabled.results }}"
   loop_control:
     label: "{{ item.item }}"
-  when: compose_app_export_watch_units is changed or item.stdout | default('') | trim != 'enabled'
+  when: compose_app_export_watch_services is changed or compose_app_export_watch_timers is changed or item.stdout | default('') | trim != 'enabled'
   changed_when: true

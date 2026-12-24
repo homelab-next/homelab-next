@@ -95,4 +95,5 @@ compose_app_export_watch_script: /usr/local/libexec/homelabnext/hnx-export-watch
 compose_app_export_watch_config: /etc/hnx/export-watch.json
 compose_app_export_watch_state_dir: /var/lib/homelabnext/export-watch
 compose_app_export_watch_textfile_dir: /var/lib/homelabnext-textfile
-compose_app_export_watch_calendars: {report: "hourly", load: "*-*-* 12:30:00 UTC"}
+compose_app_export_watch_report_calendar: "*-*-* *:07:00 UTC"
+compose_app_export_watch_load_calendar: "*-*-* 12:30:00 UTC"

@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role compose_app); local changes are overwritten.
+[Unit]
+Description=Report the age of each application export as a node-exporter textfile
+
+[Service]
+Type=oneshot
+ExecStartPre=-/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ compose_app_export_last_run_dir }} --group {{ compose_app_export_last_run_group }} --job timer:compose_app/export-watch-report --unit %n --calendar "{{ compose_app_export_watch_report_calendar }}" --delay 600
+# the path is literal (what the script catalog checks); compose_app_export_watch_script is where the role installs it
+ExecStart=/usr/local/libexec/homelabnext/hnx-export-watch --config {{ compose_app_export_watch_config }} report
+TimeoutStartSec=10min
+ExecStopPost=-/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ compose_app_export_last_run_dir }} --group {{ compose_app_export_last_run_group }} --job timer:compose_app/export-watch-report --unit %n --calendar "{{ compose_app_export_watch_report_calendar }}" --delay 600

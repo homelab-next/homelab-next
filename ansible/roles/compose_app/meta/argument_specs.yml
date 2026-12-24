@@ -241,6 +241,41 @@ argument_specs:
         type: path
         description: Where the shared last-run writer is installed.
         default: /usr/local/libexec/homelabnext/hnx-last-run
+      compose_app_export_watch_list:
+        type: list
+        elements: dict
+        description: >-
+          The exports the host is expected to hold, each {name, dir, job_list} and optionally load (true, or
+          {every_days, timeout_s, memory, cpus}) for a PostgreSQL export. job_list is the manifest hnx-export-run is given.
+        default: []
+      compose_app_export_watch_guest:
+        type: str
+        description: The host's name as the metrics carry it.
+        default: "{{ inventory_hostname_short }}"
+      compose_app_export_watch_script:
+        type: path
+        description: Where the watch script is installed.
+        default: /usr/local/libexec/homelabnext/hnx-export-watch
+      compose_app_export_watch_config:
+        type: path
+        description: Where the role writes the watch's config.
+        default: /etc/hnx/export-watch.json
+      compose_app_export_watch_state_dir:
+        type: path
+        description: The last load of each export and the throwaway database's folder (on disk, mode 0700).
+        default: /var/lib/homelabnext/export-watch
+      compose_app_export_watch_textfile_dir:
+        type: path
+        description: The node exporter's textfile directory; it must exist.
+        default: /var/lib/homelabnext-textfile
+      compose_app_export_watch_report_calendar:
+        type: str
+        description: OnCalendar of the report's timer.
+        default: "*-*-* *:07:00 UTC"
+      compose_app_export_watch_load_calendar:
+        type: str
+        description: OnCalendar of the load's timer.
+        default: "*-*-* 12:30:00 UTC"
   health:
     short_description: Assert every service of the spec has a container and every container is running and healthy.
     options:
@@ -303,34 +338,4 @@ argument_specs:
   export_watch:
     short_description: Report the age of each export of a host and load one PostgreSQL export into a throwaway database.
     options:
-      compose_app_export_watch_list:
-        type: list
-        elements: dict
-        description: >-
-          The exports the host is expected to hold, each {name, dir, job_list} and optionally load (true, or
-          {every_days, timeout_s, memory, cpus}) for a PostgreSQL export. job_list is the manifest hnx-export-run is given.
-        default: []
-      compose_app_export_watch_guest:
-        type: str
-        description: The host's name as the metrics carry it.
-        default: "{{ inventory_hostname_short }}"
-      compose_app_export_watch_script:
-        type: path
-        description: Where the watch script is installed.
-        default: /usr/local/libexec/homelabnext/hnx-export-watch
-      compose_app_export_watch_config:
-        type: path
-        description: Where the role writes the watch's config.
-        default: /etc/hnx/export-watch.json
-      compose_app_export_watch_state_dir:
-        type: path
-        description: The last load of each export and the throwaway database's folder (on disk, mode 0700).
-        default: /var/lib/homelabnext/export-watch
-      compose_app_export_watch_textfile_dir:
-        type: path
-        description: The node exporter's textfile directory; it must exist.
-        default: /var/lib/homelabnext-textfile
-      compose_app_export_watch_calendars:
-        type: dict
-        description: OnCalendar of the report and of the load.
-        default: {report: hourly, load: "*-*-* 12:30:00 UTC"}
+      compose_app_name: *id001

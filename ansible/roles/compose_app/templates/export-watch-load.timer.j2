@@ -1,10 +1,10 @@
 {# SPDX-License-Identifier: Apache-2.0 -#}
 # Managed by homelabnext (role compose_app); local changes are overwritten.
 [Unit]
-Description=Export watch: {{ item.0 }}
+Description=Export watch: load
 
 [Timer]
-OnCalendar={{ compose_app_export_watch_calendars[item.0] }}
+OnCalendar={{ compose_app_export_watch_load_calendar }}
 RandomizedDelaySec=10min
 Persistent=true
 

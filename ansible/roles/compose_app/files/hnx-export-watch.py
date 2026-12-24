@@ -5,7 +5,7 @@
 #   kind: job
 #   purpose: Say how old each expected application export of a host is, and load one PostgreSQL export into a throwaway database without network to prove it restores (ADR-0008 decision 2).
 #   owner: platform
-#   trigger: [role:compose_app, timer:compose_app/export-watch]
+#   trigger: [role:compose_app, timer:compose_app/export-watch-load, timer:compose_app/export-watch-report]
 #   inputs: the config the role renders (--config), each export's root-owned job list, its manifest.json and dumps
 #   outputs: a node-exporter textfile (hnx_export_*), the state file with the last load of each export; a throwaway container and folder, both removed
 #   installs_to: /usr/local/libexec/homelabnext/hnx-export-watch

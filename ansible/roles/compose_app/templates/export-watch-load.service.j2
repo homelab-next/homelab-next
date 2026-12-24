@@ -1,0 +1,22 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role compose_app); local changes are overwritten.
+[Unit]
+Description=Load one application export into a throwaway database without network (ADR-0008)
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStartPre=-/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ compose_app_export_last_run_dir }} --group {{ compose_app_export_last_run_group }} --job timer:compose_app/export-watch-load --unit %n --calendar "{{ compose_app_export_watch_load_calendar }}" --delay 600
+# the path is literal (what the script catalog checks); compose_app_export_watch_script is where the role installs it
+ExecStart=/usr/local/libexec/homelabnext/hnx-export-watch --config {{ compose_app_export_watch_config }} load
+# longer than any one export's own time limit; a killed run is cleaned up by the next one
+TimeoutStartSec=8h
+# a load that failed (4) or could not be tried (3) is told by the metrics to whoever checks them, not by a failed unit (which
+# would page somebody); a broken config (2) or a traceback (1) still fails the unit
+SuccessExitStatus=3 4
+# the script and the docker client; the container gets --cpu-shares and --oom-score-adj of its own
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=1
+ExecStopPost=-/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ compose_app_export_last_run_dir }} --group {{ compose_app_export_last_run_group }} --job timer:compose_app/export-watch-load --unit %n --calendar "{{ compose_app_export_watch_load_calendar }}" --delay 600
