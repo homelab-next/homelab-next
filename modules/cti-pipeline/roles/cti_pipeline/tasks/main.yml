@@ -2,6 +2,9 @@
 - name: Validate the inputs
   ansible.builtin.include_tasks: validate.yml
 
+- name: The service manager is new enough for the units
+  ansible.builtin.include_tasks: systemd.yml
+
 # a reference with no secret behind it is refused here, before any file is written
 - name: Every secret resolves, in its form
   ansible.builtin.include_tasks: credentials.yml

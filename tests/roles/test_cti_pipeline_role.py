@@ -99,6 +99,27 @@ def test_readiness_refuses_a_claude_cli_that_does_not_run(tmp_path, outside_home
     assert "missing or does not run (exit 7)" in " ".join((r.stdout + r.stderr).split())
 
 
+@pytest.mark.parametrize(("version", "accepted"), [(256, False), (257, True)])
+def test_an_older_systemd_is_refused(tmp_path, version, accepted):
+    """An older systemd ignores ``PrivatePIDs=`` with a warning only."""
+    v = {
+        **base_vars(),
+        "cti_pipeline_systemctl_cli": fake(
+            tmp_path / "systemctl", f"print('systemd {version} ({version}.1)')\n"
+        ),
+    }
+    r = run_role(tmp_path, ROLE, "systemd", v)
+    assert (r.returncode == 0) is accepted, r.stdout + r.stderr
+    assert accepted or "systemd 257 or later" in r.stdout
+
+
+@pytest.mark.static
+def test_the_version_is_asked_before_anything_is_written():
+    text = (Path(ROLE) / "tasks" / "main.yml").read_text()
+    assert 0 < text.index("systemd.yml") < text.index("dirs.yml")
+    assert "systemd.yml" in (Path(ROLE) / "tasks" / "readiness.yml").read_text()
+
+
 def test_a_working_claude_cli_passes_that_check_and_an_unset_one_is_not_checked(
     tmp_path, outside_home
 ):

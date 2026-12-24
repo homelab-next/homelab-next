@@ -90,6 +90,9 @@ def test_the_unit_is_least_privilege_and_pages_only_through_notify():
     assert unit["on_calendar"][0].endswith("UTC")
     rendered = fleet_units.render(UNITS)
     assert any("NoNewPrivileges=yes" in text for text in rendered.values())
+    template = (MODULE / "roles/source_census/templates/source-census-run.service.j2").read_text()
+    for text in (rendered["hnx-source-census-run.service"], template):
+        assert "PrivateUsers=yes" in text.splitlines()  # a wall to other units of its account
 
 
 def test_the_paging_titles_are_the_modules_notify_pair_and_carry_no_counts():

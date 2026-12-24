@@ -125,6 +125,7 @@ REFUSED = {
     "success status not a list": (entry(success_exit_status=1), "from 1 to 255"),
     "success status boolean": (entry(success_exit_status=[True]), "from 1 to 255"),
     "success status text": (entry(success_exit_status=["SIGKILL"]), "from 1 to 255"),
+    "private users text": (entry(private_users="yes"), "private_users must be a boolean"),
     "relative read_write_path": (entry(read_write_paths=["var/lib"]), "absolute paths"),
 }
 
@@ -192,6 +193,11 @@ def test_hardening_block_is_on_by_default_with_per_unit_opt_out():
 def test_success_exit_status_is_rendered_only_when_asked():
     assert "SuccessExitStatus" not in _service()
     assert "\nSuccessExitStatus=1 3\n" in _service(success_exit_status=[1, 3])
+
+
+def test_a_wall_to_other_units_of_the_user_is_rendered_only_when_asked():
+    assert "PrivateUsers" not in _service() + _service(private_users=False)
+    assert "\nPrivateUsers=yes\n" in _service(private_users=True)
 
 
 def test_read_write_paths_open_protect_system_strict():

@@ -44,6 +44,10 @@ ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 ProtectProc=invisible
+# each job has a process view of its own: it sees no other job of its lane, which may hold more
+# credentials (systemd 257 or later; the role refuses an older one, which would ignore the setting).
+# Not PrivateUsers=: the wrapper checks the owner of its run file and hands items to a second group
+PrivatePIDs=yes
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes

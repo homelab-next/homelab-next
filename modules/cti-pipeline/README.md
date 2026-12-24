@@ -45,7 +45,9 @@ store (docs/orchestration-controller.md, "The trust boundary"). These jobs need 
 data root, several credentials and egress the controller does not have. So the session is a thin
 trigger (the orchestration module's dispatcher) and the job runs under PID 1 in its **own** unit,
 user, sandbox and credentials: no secret of the job ever enters the controller's cgroup,
-environment or `/proc` view. Same-name runs serialise on the instance (the dispatcher locks it),
+environment or `/proc` view. Each job also has a process view of its own (`PrivatePIDs=`, systemd 257
+or later; the role refuses an older one), so a job given fewer credentials than another job of its lane
+sees nothing of that one. Same-name runs serialise on the instance (the dispatcher locks it),
 which replaces the old `flock` serialisation; the profiles' `min_context` / `exclusive` carry the
 LLM sizing (the controller's admission), not this module.
 
@@ -202,7 +204,7 @@ declares is removed.
 
 ## Health, readiness
 
-Readiness: systemd, an interpreter that can build a venv (`python3-venv`), the pinned artefact on
+Readiness: systemd (257 or later), an interpreter that can build a venv (`python3-venv`), the pinned artefact on
 the control host, every secret in its form, and the gateway's and lake's registry rows when named.
 
 Health (read-only): the current release is the pin; the wrapper, the template, every spec and
@@ -358,6 +360,12 @@ publishing: publishing_gate_lane_sources [{lane, dir}] -> gated, STAGED ONLY und
   item), or fix or drop the unusable item in the lane's `publishable/` (a refusal); the next run of that job no
   longer reports it, and health passes. With `cti_pipeline_manage_accounts: false` the per-lane groups must
   already exist (the role asserts it instead of chowning to a missing group).
+* **A stop during the handoff.** While a step runs, a stop (`systemctl stop`, the time budget) is orderly:
+  the step gets SIGTERM and up to 60 seconds, and the run record says `exit` 143. During the handoff no step
+  runs, and systemd does not wait for the first process of a view of its own: the job is ended at once and
+  the record stays at `running`. No new item is lost by it: a copied one is there whole or not at all, a half-built
+  `.tmp-` one is pruned after a day, the freshness check judges the run before, and the next run hands off
+  what is missing.
 * **Pruning.** Handed-off items the lane no longer stages are pruned (the newest `cti_pipeline_handoff_keep`
   of them stay, nothing younger than an hour goes, half-built leftovers go after a day); what the lane still
   stages is never pruned (it would only be copied again). Only directories the wrapper made, directly

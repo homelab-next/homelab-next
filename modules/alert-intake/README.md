@@ -15,7 +15,7 @@ through the `cases` contract, and pages for a new high-severity one.
 |---|---|
 | Needs | `cap:case-management` (provisional), `cap:notify`, `cap:secrets` |
 | Host role | `server`: kind `vm`, baseline `base`, 1 vCPU, 512 MB. Place it where the SIEM, the case store and the notifier all answer |
-| Role | `alert_intake`: a stdlib script and one systemd service. No container, no runtime release |
+| Role | `alert_intake`: a stdlib script and one systemd service (`PrivateUsers=`: another unit of the same account cannot open its files or environment). No container, no runtime release |
 | Config secrets | the webhook token, the case store's key and CA, the notification token, and the events intake token when events are on (names in `module.yml`) |
 | Egress | none declared: the case store and the notifier are slots the module requires |
 

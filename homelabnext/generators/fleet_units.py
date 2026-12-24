@@ -36,6 +36,7 @@ Spec entry (YAML list item)::
     randomized_delay_sec: 0         # optional
     timeout_start_sec: 3600         # optional
     success_exit_status: [1]        # optional; exit codes (1-255) that are not a unit failure
+    private_users: true             # optional; a wall to other units that run as the same user
     pages_directly: false           # optional; true adds OnFailure=hnx-page@%n.service
     replaced_by: "st2:pack.workflow"  # optional; unit is rendered DISABLED and marked retired
     umask: "0027"                   # optional; UMask= (files the unit writes)
@@ -72,6 +73,7 @@ ALLOWED = {
     "randomized_delay_sec",
     "timeout_start_sec",
     "success_exit_status",
+    "private_users",
     "pages_directly",
     "replaced_by",
     "run_as_root",
@@ -214,7 +216,7 @@ def validate(entries: Any) -> list[dict[str, Any]]:
             raise FleetUnitsError(f"{name}: on_calendar is empty")
         item = dict(e)
         item["on_calendar"] = [_check_calendar(name, c) for c in cals]
-        for k in ("persistent", "pages_directly"):
+        for k in ("persistent", "pages_directly", "private_users"):
             if k in item and not isinstance(item[k], bool):
                 raise FleetUnitsError(f"{name}: {k} must be a boolean")
         for k in ("randomized_delay_sec", "timeout_start_sec"):
@@ -323,6 +325,8 @@ def _service(e: dict[str, Any]) -> str:
         lines.append("SuccessExitStatus=" + " ".join(str(c) for c in e["success_exit_status"]))
     skip = set(e.get("hardening_opt_out", []))
     lines += [f"{d}={v}" for d, v in HARDENING if d not in skip]
+    if e.get("private_users"):
+        lines.append("PrivateUsers=yes")
     if e.get("read_write_paths"):
         lines.append("ReadWritePaths=" + " ".join(e["read_write_paths"]))
     return "\n".join(lines) + "\n"
