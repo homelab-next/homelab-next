@@ -601,7 +601,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             "admitted (pin the edge's name unless the CA signs nothing else)",
             file=sys.stderr,
         )
-    approvals = _approvals_site(agents_cfg, clock)
+    approvals = _approvals_site(agents_cfg, clock, views)
     registers = _registers_site(args, clock)
     names = _names(reg, getattr(args, "guests", None), registers)
     served = approvals is not None
@@ -884,13 +884,16 @@ def _record_history(path, hub, clock: Callable[[], float]) -> None:
         )
 
 
-def _approvals_site(cfg, clock: Callable[[], float]):
+def _approvals_site(cfg, clock: Callable[[], float], views):
     """The Approvals page when ``agents.yml`` configures it (and its front door is on)."""
     if cfg is None or cfg.approvals is None or cfg.front_door is None:
         return None
     from .approvals import ApprovalsSite
+    from .request_formats import Formats
 
-    return ApprovalsSite.from_settings(cfg.approvals, cfg.front_door, clock=clock)
+    return ApprovalsSite.from_settings(
+        cfg.approvals, cfg.front_door, clock=clock, formats=Formats.of(views)
+    )
 
 
 def _names(reg, guests, registers):

@@ -18,6 +18,21 @@ app:
   short_name: Example
   reach_hint: Turn on the example lab's VPN, then try again.
 
+# the programs that file texts for a decision, and the fixed lines by which the hub takes such a text apart
+# (docs/status.md, "Request formats"). Left out, as here: the built-in format. Named: only what is named; an empty list: every
+# request as it is
+# request_formats:
+#   - id: change-desk
+#     action: change.release
+#     actor: profile:change-desk
+#     first_line: "Change request (filed by the change desk)"
+#     own_lines:
+#       - "Change request (filed by the change desk)"
+#       - "approve = the change is made tonight, deny = it is put away"
+#     reviewer: change reviewer
+#     review_line: "===== change reviewer says {marker} ====="
+#     applies_changes: true
+
 shell:
   title: Northwind status
   main: overview

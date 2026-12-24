@@ -1401,7 +1401,7 @@
       const fact = (word, text) => (text ? [el("dt", "", word), el("dd", "", el("code", "", oneLine(text)))] : null);
       // what a program asks for; of a proposal it says only how the hub files it
       const does = [fact("Action", r.action), fact("Target", r.target)];
-      const filed = r.action === "vault.gate";
+      const filed = r.files_a_text;
       const title = el("h2", "t top", oneLine(r.title));
       return {
         ...page, bar,
@@ -1415,7 +1415,7 @@
           decision(r.approval),
           r.note ? el("div", "say", r.note) : null,
           el("section", "rev " + verdict,
-            r.review_html ? [el("h3", "", "The validator says: ", r.verdict.said), rendered(r, "review_html")]
+            r.review_html ? [el("h3", "", `The ${r.reviewer} says: `, r.verdict.said), rendered(r, "review_html")]
               : el("h3", "up", r.grounding.said)),
           r.text_param ? el("p", "m", "the proposal is the ", named(r.text_param)) : null,
           r.proposal_html ? rendered(r, "proposal_html") : null,

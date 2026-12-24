@@ -264,13 +264,13 @@ def _approval_state(r: Mapping[str, Any]) -> str | None:
 
 def _broken(f: Mapping[str, Any], error: str) -> tuple[dict[str, Any], A.Texts]:
     said = A.undrawable(error)
-    bare = {**f, "error": error, "review": "", "body": None, "bridge": False}
+    bare = {**f, "error": error, "review": "", "body": None, "format": None}
     return bare, A.Texts("", None, [], said)
 
 
-def _read(r: Mapping[str, Any]) -> tuple[Mapping[str, Any], A.Texts]:
+def _read(r: Mapping[str, Any], site: A.ApprovalsSite) -> tuple[Mapping[str, Any], A.Texts]:
     """The facts and texts of a row, or for one that cannot be read, words that say so."""
-    f = A._read(r)
+    f = site.read(r)
     if "error" in f:
         return _broken(f, f["error"])
     try:
@@ -321,7 +321,7 @@ def _request_row(
     r: Mapping[str, Any], f: Mapping[str, Any], texts: A.Texts, may_decide: bool, j: A.Judged
 ) -> dict[str, Any]:
     evidence = texts.proposal[1] if texts.proposal else None
-    cls, label = A.verdict_shown(f["verdict"], A.grounding_of(texts.review, evidence), f["bridge"])
+    cls, label = A.verdict_shown(f["verdict"], A.grounding_of(texts.review, evidence), f["format"])
     return {
         "id": str(r.get("request_id", "")),
         "digest": str(r.get("digest", "")),
@@ -510,7 +510,7 @@ class AppSite:
         said = []
         scores = self.approvals.judgements(rows)
         for r in rows:
-            f, texts = _read(r)
+            f, texts = _read(r, self.approvals)
             f, j = A.rated(r, f, scores.get(A.id_of(r), A.UNREAD))
             said.append(_request_row(r, f, texts, can, j))
         return 200, {
@@ -547,7 +547,7 @@ class AppSite:
         self, r: Mapping[str, Any], user: str, can: bool, now: float, j: A.Judged = A.UNJUDGED
     ) -> dict[str, Any]:
         assert self.approvals is not None
-        f, texts = _read(r)
+        f, texts = _read(r, self.approvals)
         unshown: list[str] = []
         notes: list[str] = []
         if "error" not in f:
@@ -567,6 +567,8 @@ class AppSite:
         return {
             **row,
             "action": str(r.get("action") or ""),
+            "files_a_text": f["files_a_text"],
+            "reviewer": f["format"].reviewer if f["format"] else None,
             "actor": str(r.get("actor") or ""),
             "target": _or_none(r.get("target")),
             "file": _or_none(f["file"]),
@@ -601,7 +603,7 @@ class AppSite:
                 and not unshown
                 and proposal
                 and A.editable(proposal)
-                and A.takes_changes(r.get("action"), j)
+                and A.takes_changes(f, j)
                 else None
             ),
             "token": self.approvals.token(row["id"], row["digest"], user) if may else None,

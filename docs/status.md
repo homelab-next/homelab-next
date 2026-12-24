@@ -1520,8 +1520,8 @@ outcome. The hub reads it from the audit record of the filing through the relay'
 operation; the request cannot write it. A judged program request is coloured, filtered and sorted
 by the broker's tier (`auto` low, `auto_notify` medium, `needs_approval` high, `operator_only`
 critical), its tag says "high, by the broker", and what it calls itself is one small line. Every
-card on such a board has a tag saying where its colour comes from. For a `vault.gate` proposal the broker judged
-only the filing, not what it proposes: the line says so, gives no reasons, and the rating stays the
+card on such a board has a tag saying where its colour comes from. For a request that files a text
+(its action has a request format, below) the broker judged only the filing, not what it proposes: the line says so, gives no reasons, and the rating stays the
 filer's own word, as its tag says. A score that cannot be read leaves a program request
 `unrated`. Once any waiting request is judged, the others say they were not; with none judged the
 board looks as without the gate. A program request, judged or unread, has no *Edit before
@@ -1693,17 +1693,42 @@ characters, it shows the source unstyled and whole. So nothing is cut or lost.
 
 **Which text is the proposal.** The first of the params `content`, `body`, `text`, `proposal` and
 `note` that holds a text, in that order, never by its length or its lines; the line *the proposal is
-the parameter `content`* stands directly above it. **Who speaks.** A vault bridge header, and the
-validator's response under its marker, count only for a request whose `action` is `vault.gate` and
-whose `actor` is `profile:vault`, as the broker recorded them. From anyone else they are part of the
-text, the agent shown is the actor, and the badge says `no validator answer`.
+the parameter `content`* stands directly above it. **Who speaks.** A header, and the validator's response under its marker, count only for a request
+that one of the hub's request formats reads: its `action` and its `actor` as the broker recorded
+them. From anyone else they are part of the text, the agent shown is the actor, and the badge says
+`no validator answer`.
+
+**Request formats.** `request_formats` in `views.yml` names the programs of this site that file
+texts for a decision. Such a program writes a header above the text: a first line of its own,
+`key: value` lines (`title`, `agent`, `type`, `file`, `validator verdict`, `response marker`) and a
+rule of at least 20 dashes. Under the text it may add a reviewer's answer, below a line that holds
+the marker its header declared.
+
+| key | says |
+|---|---|
+| `id` | a name for the format |
+| `action`, `actor` | whose requests it reads; two formats never name the same pair |
+| `first_line` | how the header's first line starts (at least 8 characters) |
+| `own_lines` | whole lines that say nothing about the request; the card leaves them out |
+| `reviewer` | who the answer is from (`reviewer`) |
+| `review_line` | the line above the answer, with `{marker}` in it (`===== response {marker} =====`) |
+| `applies_changes` | whether the program takes the text a person changed while approving (no) |
+
+All of these are compared as they stand, never as patterns. A format never touches a request or its
+digest. It decides how the card looks and what may be pressed there: a header that cannot be read
+locks *Approve*, and `applies_changes` opens *Approve with changes*. A request that no format reads
+is shown as it is, with every parameter; if its `action` is one that a format names, it still counts as
+a filing (its score is the filing's, and *Approve with changes* is offered where every program of that
+action takes changes), so name an action that only files texts. The list replaces the built-in format: with an empty list
+no request is read so, and without the key the hub reads the format of a vault bridge
+(`vault.gate`, filed by `profile:vault`).
 
 **Every parameter is on the card.** A card with a proposal text lists under *Also part of this
 request* each parameter it does not show otherwise: one line with the name and the exact value
 (lists, objects, numbers, booleans and null as JSON; a text in quotes when it is empty, has blanks
 at an end or could be read as a number or a word of JSON). A name is always written `parameter
 <name>`, quoted as a JSON text when it holds a line break, a colon, quotes, or blanks at an end or
-in a row, so it cannot pose as the page's own words. Of a bridge header, only the bridge's own
+in a row, so it cannot pose as the page's own words. Of a header, only the filing program's own
 sentences, whole and exact, and a `sha256` or `bytes` that fits the text are left out; every other
 line that says something the card does not is listed. A value of more than 200 characters shows its
 start and a *show all* (no script) with the whole. Hidden, control and direction characters, blanks
@@ -1719,7 +1744,7 @@ card says which (*Part of this request is not shown here*), offers no Approve an
 `POST /approvals/decide` refuses an approval with `409` and that reason, filing nothing. Past 500
 parameters the card says *too many parameters to show* and does the same. Denying stays possible.
 
-**What the card also says.** A bridge header that cannot be read (a key said twice, or no rule
+**What the card also says.** A header that cannot be read (a key said twice, or no rule
 that ends it) gives no verdict and no answer; the whole stands as text and the card offers *Deny*
 only, and an approval, with changes or without, answers `409`.
 JSON nested deeper than 32, or longer than 500,000 characters laid out, is shown compact and whole.

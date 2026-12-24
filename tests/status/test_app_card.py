@@ -290,6 +290,7 @@ NOT_DRAWN = {
     "id": "the address of the view and the form's request_id",
     "token": "the key of a decision, never shown",
     "approval_state": "a word of the broker; can_decide and approval say what follows from it",
+    "files_a_text": "where action and target stand: test_a_proposals_filing_is_technical_...",
 }
 
 
@@ -313,6 +314,7 @@ PROBES = {
             "actor",
             "target",
             "file",
+            "reviewer",
             "note",
             "proposal_text",
             "params_text",

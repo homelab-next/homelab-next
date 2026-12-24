@@ -243,6 +243,11 @@ def views_problems(
         return out
     ids = [v["id"] for v in doc["menu"]]
     out += [f"menu: duplicate view id {i!r}" for i in sorted({i for i in ids if ids.count(i) > 1})]
+    filers = [(f["action"], f["actor"]) for f in doc.get("request_formats", ())]
+    out += [
+        f"request_formats: {action} of {actor} is named twice"
+        for action, actor in sorted({p for p in filers if filers.count(p) > 1})
+    ]
     by_id = {v["id"]: v for v in doc["menu"]}
     main = by_id.get(doc["shell"]["main"])
     if main is None or "panel" not in main or main["panel"] in PAGE_PANELS:

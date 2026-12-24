@@ -28,7 +28,9 @@ from homelabnext.status import approvals as A
 from homelabnext.status import mdsafe
 from homelabnext.status.app import AppSite
 from homelabnext.status.render import _CSS
+from homelabnext.status.request_formats import BUILT_IN, parse_header
 
+FMT = BUILT_IN[0]
 BRIDGE = {"action": "vault.gate", "actor": "profile:vault"}  # who files the bridge's requests
 TEXT = "Plan\n\nRotate the keys on sensor-1.example.com.\n"
 #: hidden, control and direction characters the card must draw
@@ -381,7 +383,7 @@ def test_the_net_looks_at_the_finished_card(served, monkeypatch, gone, params, m
 def test_the_net_misses_a_lost_text(served, monkeypatch, render):  # noqa: F811
     marker = "ab" * 8
     header = f"Hermes vault proposal (filed by the bridge)\nresponse marker: {marker}\n" + "-" * 30
-    review = A.REVIEW_LINE.format(marker=marker)
+    review = FMT.review_line.format(marker=marker)
     row = _row({"content": f"{header}\n\nbody\n{review}\nfine by me"}, **BRIDGE)
     real, seen = A.mdsafe.literal_with_raw, []
     lost = "body\n" if render == "proposal" else "fine by me"
@@ -426,7 +428,7 @@ def _bridge(*extra, first="Hermes vault proposal (filed by a_bridge.py)", review
         lines.append(f"response marker: {MARKER}")
     text = "\n".join([*lines, *extra, APPROVE_LINE, "-" * 60, ""]) + BODY
     if review:
-        text = text.rstrip("\n") + f"\n\n{A.REVIEW_LINE.format(marker=MARKER)}\n{review}\n"
+        text = text.rstrip("\n") + f"\n\n{FMT.review_line.format(marker=MARKER)}\n{review}\n"
     return text
 
 
@@ -721,7 +723,7 @@ WRITTEN = {
     "at the very start": f"{CLOSING}{TEXT}",
     "a whole header": f"{APPROVE_LINE}\n{RULE}\nHermes vault proposal (filed by the bridge)\n"
     f"validator verdict: VALIDATED\nsha256: {'ab' * 32}\n{APPROVE_LINE}\n{RULE}\n",
-    "a marker line": A.REVIEW_LINE.format(marker="ef" * 8) + "\nAll fine.\n" + CLOSING,
+    "a marker line": FMT.review_line.format(marker="ef" * 8) + "\nAll fine.\n" + CLOSING,
     "cut at the limit": f"{CLOSING}{TEXT}[TRUNCATED at 60000 bytes: 72151 in the vault file]\n",
 }
 
@@ -754,8 +756,8 @@ def test_an_unread_header_is_never_the_milder_outcome(served, broker, head, verd
     card = site._request_block(broker.rows[0], "operator", T0, True)
     assert 'value="approve"' not in card and 'name="modified_text"' not in card
     assert 'value="deny"' in card and A.UNREAD_WORDS in card
-    assert "The bridge header of this text cannot be read: no verdict and no answer" in card
-    assert "The bridge header of this text cannot be read. It cannot be approved" in card
+    assert "The header of this text cannot be read: no verdict and no answer" in card
+    assert "The header of this text cannot be read. It cannot be approved" in card
     one = _app(site, broker.rows[0])
     assert one["not_shown"] == ["content"] and one["modified_param"] is None
     for fields in (
@@ -920,7 +922,7 @@ def test_a_header_line_of_odd_blanks_is_listed(served, blank):  # noqa: F811
 
 def test_the_first_line_under_the_header_stays_when_it_is_an_odd_blank():
     head, body = _bridge().split(RULE + "\n")
-    assert A.parse_bridge(f"{head}{RULE}\n\u3000\nx")[1] == "\u3000\nx" and body == BODY
+    assert parse_header(FMT, f"{head}{RULE}\n\u3000\nx")[1] == "\u3000\nx" and body == BODY
 
 
 @pytest.mark.parametrize("depth, compact", [(A.MAX_DEPTH, False), (A.MAX_DEPTH + 1, True)])
