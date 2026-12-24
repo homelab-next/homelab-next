@@ -1434,6 +1434,7 @@ def test_a_run_counts_the_rows_it_committed_and_the_first_run_counts_no_backlog(
         "mean_rows": 2.0,
         "list_retries": 0,
         "list_lost_s": 0.0,
+        "newest_row_ts": int(datetime(2026, 11, 22, 11, 0, tzinfo=UTC).timestamp()),
     }
 
 
@@ -1651,3 +1652,37 @@ def test_a_last_list_that_fails_leaves_the_runs_own_partial_record(lake, store, 
     after = lw.last_run(tmp_path / "state", "dns_activity")
     assert after["partial"] and after["batches"] == 1
     assert after["totals"]["list_retries"] == len(lw.LIST_RETRY_DELAYS_S)
+
+
+def test_the_newest_row_time_moves_forward_only_and_ignores_a_clock_that_runs_ahead(
+    lake, store, schemas, tmp_path
+):
+    ahead = (T0 + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def newest(name, events):
+        stage(store, "dns_activity", name, events)
+        make(lake, store, schemas, tmp_path).run()
+        return lw.last_run(tmp_path / "state", "dns_activity")["totals"]["newest_row_ts"]
+
+    want = int(datetime(2026, 11, 22, 11, 30, tzinfo=UTC).timestamp())
+    first = [
+        event("dns_activity", 1),
+        event("dns_activity", 2, time="2026-11-22T11:30:00Z"),
+        event("dns_activity", 3, time=ahead),
+    ]
+    assert newest("a.jsonl", first) == want
+    assert newest("b.jsonl", [event("dns_activity", 4, time="2026-11-22T09:00:00Z")]) == want
+    last = lw.last_run(tmp_path / "state", "dns_activity")
+    row = {
+        "pending": 0,
+        "rejected_objects": 0,
+        "oldest_pending_age_s": None,
+        "oldest_pending_unparsed": 0,
+        "oldest_pending_limit_s": 0,
+        "last": last,
+    }
+    text = lw.render_metrics(["dns_activity"], {"dns_activity": row}, None, T0)
+    name = 'hnx_lake_writer_newest_row_timestamp_seconds{table="dns_activity"}'
+    assert f"{name} {want}" in text
+    row["last"] = {**last, "totals": {**last["totals"], "newest_row_ts": 0}}
+    assert name not in lw.render_metrics(["dns_activity"], {"dns_activity": row}, None, T0)

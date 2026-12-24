@@ -82,7 +82,7 @@ from homelabnext.lake.errors import (
 )
 from homelabnext.lake.rows import row_from_event
 from homelabnext.lake.tables import load_schemas
-from homelabnext.lake.validate import normalize_rows
+from homelabnext.lake.validate import normalize_rows, parse_timestamp
 from homelabnext.state import StateError, StateStore
 from homelabnext.state.store import StateLockBusy, file_lock
 
@@ -116,6 +116,8 @@ REJECTED = "_rejected"
 STAGING_LAYOUT = "<prefix><table>/dt=YYYY-MM-DD/hour=HH/<id>.ndjson.gz"
 #: a staged object that inflates past this many bytes is refused whole (a decompression bomb)
 MAX_INFLATED = 256 * 1024 * 1024
+#: a row stamped further ahead than this (a wrong clock at its source) never counts as the table's newest
+NEWEST_ROW_AHEAD_S = 300
 
 
 def staging_key(prefix, table, when, name, gz=True):
@@ -554,6 +556,19 @@ class Writer:
         digest = hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest()[:24]
         return f"{keys[0]}+{len(keys) - 1}:{digest}"
 
+    def _newest_row(self, rows):
+        """The latest event time among ``rows`` in unix seconds, 0 when none can be told."""
+        limit = self._clock().timestamp() + NEWEST_ROW_AHEAD_S
+        newest = 0.0
+        for row in rows:
+            try:
+                at = parse_timestamp(row.get(self.schema.time_column)).timestamp()
+            except ValueError:
+                continue
+            if newest < at <= limit:
+                newest = at
+        return int(newest)
+
     def _commit_group(self, keys, rows, res):
         """ONE commit for every object of ``keys`` (their rows together), then the checkpoint,
         then the deletes: the order and the crash guarantees of one object, over a group."""
@@ -564,6 +579,7 @@ class Writer:
             res["replayed"] += 1 if out.replayed else 0
             res["counts_exact"] = res["counts_exact"] and getattr(out, "counts_exact", True)
             res["commits"] += 1
+            res["newest_row_ts"] = max(res.get("newest_row_ts", 0), self._newest_row(rows))
         for key in keys:
             if self._before_delete is not None:
                 self._before_delete()  # test seam: raise here to simulate a crash after the checkpoint
@@ -723,6 +739,8 @@ def _count_rows(before, res, n_before):
         "list_lost_s": round(before.get("list_lost_s", 0) + res.get("list_lost_s", 0), 1),
         "pending_after": pending if pending is not None else before.get("pending_after"),
         "mean_rows": mean,
+        # the newest event time ever committed: it only moves forward, so a late batch of old rows leaves it
+        "newest_row_ts": max(int(before.get("newest_row_ts", 0)), res.get("newest_row_ts", 0)),
     }
 
 
@@ -1251,6 +1269,10 @@ def render_metrics(tables, lag, meta, now, run_budget_s=0, export_list_retries=0
         # LL-661: cumulative rows per table, so "committing slower than staging" has a rate to read.
         # The staged figure is an estimate for objects the writer has not read yet (_count_rows).
         fam(
+            "hnx_lake_writer_newest_row_timestamp_seconds",
+            "event time of the newest row the writer has committed to the table",
+        )
+        fam(
             "hnx_lake_writer_rows_staged_total",
             "rows that arrived in the table's staging since the writer first recorded totals (an estimate: arrivals times the mean rows of the objects read)",
             "counter",
@@ -1326,6 +1348,9 @@ def render_metrics(tables, lag, meta, now, run_budget_s=0, export_list_retries=0
                         v = totals.get(key)
                         if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
                             L.append(f"hnx_lake_writer_rows_{name}_total{{{lab}}} {v}")
+                    newest = totals.get("newest_row_ts")
+                    if isinstance(newest, int) and newest > 0:  # none committed yet: no series
+                        L.append(f"hnx_lake_writer_newest_row_timestamp_seconds{{{lab}}} {newest}")
                     for name, key in (("retries", "list_retries"), ("lost_seconds", "list_lost_s")):
                         v = totals.get(key)
                         if isinstance(v, int | float) and not isinstance(v, bool) and v >= 0:
