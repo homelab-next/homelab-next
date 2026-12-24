@@ -81,6 +81,8 @@ NO_RESULT, PRIVATE_SOURCE = "no-result", "private-source"
 MIN_REPORT_CHARS = 1500
 MIN_SOURCES = 3
 MIN_PUBLIC_HOSTS = 3
+# how many citation numbers the notice about named publishers lists
+NOTICE_NUMBERS = 20
 # general encyclopaedias (with their subdomains): a report that cites nothing else found nothing
 ENCYCLOPAEDIAS = (
     "britannica.com",
@@ -121,6 +123,9 @@ ENGINE_ERROR_MARKERS = (
     "No models loaded",
     "model_not_found",
     "Error during research",
+    # the heading of the page the service completes with when a research's model call failed; its help
+    # links and the collected sources would pass the floors
+    "\u26a0\ufe0f Research Failed",
     "LLM Request - Failed",
     "Error during synthesis",
     "fallback synthesis",
@@ -156,6 +161,14 @@ SOURCES_HEAD_RE = re.compile(
 # a numbered citation: [1], [1, 3], [1-3], and the same in lenticular brackets
 CITATION_RE = re.compile(r"[\[\u3010](\d+(?:\s*[,\u2013-]\s*\d+)*)[\]\u3011]")
 NOT_FOUND = ("not found", "none found", "no information found")
+# citations written after a full stop belong to the sentence before it; they are moved in front of it
+TRAILING_CITATION_RE = re.compile(
+    r"((?<![.!?])[.!?]{1,3}[\"\u201d*)]{0,3})"  # the stop, with a closing quote, star or bracket
+    r"((?:\s*\[?[\[\u3010]\d[\d\s,\u2013-]*[\]\u3011]\]?(?:\([^()\s]*\))?)+)(?=\s|$|[.!?])"
+)
+# where a line's sentences part; not after a single capital ("U.S. Treasury")
+# a new line is put after moved citations: there the sentence ends, whatever starts the next one
+SENTENCE_END_RE = re.compile(r"\n\s*|(?<=[.!?])(?<!\b[A-Z]\.)\s+(?=[A-Z\"*(\[])")
 
 
 class Refused(Exception):
@@ -328,6 +341,12 @@ def load_settings(config_dir: str) -> dict:
     doc = _read_json(path)
     if not isinstance(doc, dict):
         raise Refused("settings.json is not an object")
+    publishers = doc.get("publishers") or {}
+    if not isinstance(publishers, dict) or not all(
+        name.strip() and isinstance(v, list) and v and all(isinstance(x, str) for x in v)
+        for name, v in publishers.items()
+    ):
+        raise Refused("settings.json: publishers is not a table of name to domain list")
     return doc
 
 
@@ -570,6 +589,12 @@ def private_addresses(text: str, listed: list[str], private_domains=(), private_
     return len(bad) + len({x for x in own if not any(x in u.lower() for u in bad)})
 
 
+def library_references(text: str, listed: list[str]) -> int:
+    """How many distinct addresses in the text and the service's list are relative document library
+    paths."""
+    return len(set(LIBRARY_RE.findall("\n".join([text, *listed]))))
+
+
 def _numbers(citation: str) -> set[int]:
     out: set[int] = set()
     for part in citation.split(","):
@@ -603,6 +628,51 @@ def cited_urls(text: str) -> set[str]:
     for citation in CITATION_RE.findall(body):
         cited.update(by_number.get(n, "") for n in _numbers(citation))
     return cited - {""}
+
+
+def publisher_mismatches(text: str, publishers: dict) -> dict:
+    """Sentences of the prose that name a declared publisher and cite, but no address on one of its
+    domains: how many, and their citation numbers. "backed" counts the sentences that cite the
+    publisher and another site beside it. It marks, it does not judge: another site may report what
+    a publisher said."""
+    by_number = {n: url for numbers, url in source_entries(text)[1] for n in _numbers(numbers)}
+    names = {
+        name: (re.compile(rf"(?<!\w){re.escape(name)}(?!\w)"), domains)
+        for name, domains in publishers.items()
+    }
+    sentences, backed, marked = 0, 0, set()
+    for line in prose(text).splitlines():
+        for sentence in SENTENCE_END_RE.split(TRAILING_CITATION_RE.sub(r"\2\1\n", line)):
+            numbers = {n for c in CITATION_RE.findall(sentence) for n in _numbers(c)}
+            cited = [*URL_RE.findall(sentence), *(by_number.get(n, "") for n in numbers)]
+            hosts = {public_host(u) for u in cited} - {""}
+            if not hosts:
+                continue
+            words = URL_RE.sub("", sentence)
+            named = [domains for pattern, domains in names.values() if pattern.search(words)]
+            if any(not any(_is_site_host(h, d) for h in hosts) for d in named):
+                sentences += 1
+                marked |= {
+                    n
+                    for n in numbers
+                    if not any(_is_site_host(public_host(by_number.get(n, "")), d) for d in named)
+                }
+            elif any(not all(_is_site_host(h, d) for h in hosts) for d in named):
+                backed += 1
+    return {"sentences": sentences, "backed": backed, "numbers": sorted(marked)}
+
+
+def publisher_notice(numbers: list[int]) -> str:
+    """The one line a reader of the report is shown: the citation numbers only, at most
+    NOTICE_NUMBERS of them; "" when there are none."""
+    if not numbers:
+        return ""
+    shown = ", ".join(f"[{n}]" for n in numbers[:NOTICE_NUMBERS])
+    if len(numbers) > NOTICE_NUMBERS:
+        shown += f" and {len(numbers) - NOTICE_NUMBERS} more"
+    return (
+        f"{len(numbers)} citations name a publisher but lead to another site, please check: {shown}"
+    )
 
 
 def judge_cited(
@@ -919,6 +989,8 @@ def cmd_run(args) -> int:
     if private:
         also = f" (also: {outcome['why']})" if outcome["why"] else ""
         outcome["status"] = PRIVATE_SOURCE
+        if library := library_references(outcome["text"], outcome.get("listed", [])):
+            also = f"; distinct document library paths among them: {library}{also}"
         outcome["why"] = f"cited addresses that are not public http(s) addresses: {private}{also}"
     elif outcome["status"] == OK:
         outcome["status"], outcome["why"] = judge_cited(
@@ -928,6 +1000,11 @@ def cmd_run(args) -> int:
             int(job.get("min_public_hosts", settings.get("min_public_hosts", MIN_PUBLIC_HOSTS))),
             private_domains,
         )
+
+    mismatch = publisher_mismatches(outcome["text"], settings.get("publishers") or {})
+    notice = publisher_notice(mismatch["numbers"])
+    if notice:
+        log(f"run {run_id}: {notice}")
 
     # alerts: on any non-ok status, and on ok when the job asks for them; a failed post never
     # aborts the run, it is counted (LL-676)
@@ -960,6 +1037,7 @@ def cmd_run(args) -> int:
         "report_sha256": hashlib.sha256(outcome["text"].encode()).hexdigest(),
         "query_sha256": hashlib.sha256(query.encode()).hexdigest(),
         "alerts_failed": alerts_failed,
+        "publisher_mismatch": mismatch,
         "engine": {
             "research_id": outcome["research_id"],
             "status": outcome["engine_status"],
@@ -968,6 +1046,8 @@ def cmd_run(args) -> int:
             "sign_ins": 1 if base and all(creds) else 0,
         },
     }
+    if notice:  # beside the report, never in it; keys are sorted, so near the top
+        record["attention"] = notice
     raw = dump(record)
     rec_path = os.path.join(lane_root, "out", job_name, f"{run_id}.json")
     write_atomic(rec_path, raw)
@@ -980,9 +1060,12 @@ def cmd_run(args) -> int:
         "started": record["started"],
         "finished": record["finished"],
         "alerts_failed": alerts_failed,
+        "publisher_mismatch": mismatch,
         "record": rec_path,
         "record_sha256": hashlib.sha256(raw).hexdigest(),
     }
+    if notice:
+        last["attention"] = notice
     write_atomic(os.path.join(lane_root, "state", f"{job_name}.last.json"), dump(last))
     log(f"run {run_id}: {final}" + (f" ({outcome['why']})" if outcome["why"] else ""))
     return 0 if final == OK else 1
@@ -993,6 +1076,7 @@ def cmd_run(args) -> int:
 
 def cmd_validate(args) -> int:
     jobs, lists, prompts = load_all(args.config_dir)
+    load_settings(args.config_dir)  # what every run reads is judged at deploy too
     print(
         json.dumps(
             {"ok": True, "jobs": sorted(jobs), "lists": sorted(lists), "prompts": sorted(prompts)}
