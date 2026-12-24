@@ -759,6 +759,13 @@ def report_dir(out_dir: str) -> str:
     return os.path.dirname(found[-1]) if found else out_dir
 
 
+def rule_levels(driver: dict) -> dict:
+    """The level each rule of a SARIF driver declares, for a result that has none of its own."""
+    return {
+        r.get("id"): r.get("defaultConfiguration", {}).get("level") for r in driver.get("rules", [])
+    }
+
+
 def semgrep_findings(out_dir: str) -> dict:
     """Semgrep's findings from one source, ``combined.sarif`` (deduplicated): a result's own level,
     else its rule's."""
@@ -771,10 +778,7 @@ def semgrep_findings(out_dir: str) -> dict:
                 if not driver.get("name", "").lower().startswith("semgrep"):
                     continue
                 ran = True
-                rules = {
-                    r.get("id"): r.get("defaultConfiguration", {}).get("level")
-                    for r in driver.get("rules", [])
-                }
+                rules = rule_levels(driver)
                 for result in part.get("results", []):
                     level = result.get("level") or rules.get(result.get("ruleId")) or "warning"
                     found.append(severity.get(level, "medium"))

@@ -166,10 +166,7 @@ def load_findings(w, cfg: dict, run_id: str) -> tuple[dict, list[dict]]:
         for part in runs:
             driver = part.get("tool", {}).get("driver", {})
             tool = str(driver.get("name", "")).split(" ")[0].lower()
-            rules = {
-                r.get("id"): r.get("defaultConfiguration", {}).get("level")
-                for r in driver.get("rules", [])
-            }
+            rules = w.rule_levels(driver)
             for result in part.get("results", []):
                 try:
                     place = result["locations"][0]["physicalLocation"]
