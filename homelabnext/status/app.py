@@ -28,6 +28,7 @@ insert as text; only a field whose name ends in ``_html`` holds HTML, which
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -41,6 +42,7 @@ from . import hud_words as W
 from . import mdsafe
 from .agents.auth import AccessLog, Decision
 from .model import iso
+from .views import REGISTER_PANELS
 
 __all__ = ["ROUTES", "AppSite"]
 
@@ -60,6 +62,8 @@ NO_READING = "The hub has no such source, or the address does not name one readi
 NOT_WAITING = "This request is not waiting for a decision."
 NOT_TOLD = f"{NOT_WAITING} What became of it could not be read."
 NO_VALIDATOR = "no validator answer"
+#: the website's wide or long pages, which the app links instead of drawing them
+WIDE_PAGES = REGISTER_PANELS | {"topology", "dataflow"}
 NO_WORK_READ = "Running work could not be measured: no source that reports it has been read."
 WORK_SILENT = "Running work could not be measured: a source that reports it is silent."
 NOT_KNOWN_WHO = "Who decided this, and when, could not be read."
@@ -261,6 +265,26 @@ def _read(r: Mapping[str, Any]) -> tuple[Mapping[str, Any], A.Texts]:
         return _broken(f, type(exc).__name__)
 
 
+def _notes(r: Mapping[str, Any], f: Mapping[str, Any], texts: A.Texts) -> list[str]:
+    """The lines the card says about the request beside its texts and parameters."""
+    said = (
+        (A.RTL_WORDS, A._right_to_left(r)),
+        (A.UNREAD_WORDS, f.get("unread_header")),
+        (A.COMPACT_WORDS, texts.compact),
+    )
+    notes = [words for words, on in said if on]
+    if cut := A._cut_words(f):
+        notes.append(re.sub(r"<[^>]*>", "", cut))
+    raw = r.get("params")
+    if not texts.proposal and isinstance(raw, Mapping):
+        notes += [
+            f"hidden by the lab: parameter {mdsafe.quoted_name(k)}"
+            for k, v in sorted(raw.items())
+            if isinstance(v, str) and A._KEYED_RE.fullmatch(v)
+        ]
+    return notes
+
+
 def _request_row(
     r: Mapping[str, Any], f: Mapping[str, Any], texts: A.Texts, may_decide: bool
 ) -> dict[str, Any]:
@@ -333,7 +357,7 @@ class AppSite:
                 log.append_throttled(user, route.lstrip("/"))
         try:
             if route == HOME:
-                code, said = self._home(document)
+                code, said = self._home(document, user)
             elif route == READING:
                 code, said = self._reading(q, document)
             elif route == BRIEF:
@@ -358,7 +382,7 @@ class AppSite:
         return code, JSON_TYPE, json.dumps(doc, allow_nan=False).encode("utf-8"), {}
 
     # -- readings ---------------------------------------------------------
-    def _home(self, document: Callable[[], Mapping[str, Any]]) -> Answer:
+    def _home(self, document: Callable[[], Mapping[str, Any]], user: str) -> Answer:
         if self.hud is None:
             return 404, {**_EMPTY[HOME], "why": NOT_CONNECTED}
         # asked for before the page takes its count: the time can be too old, never too new
@@ -371,6 +395,12 @@ class AppSite:
         return 200, {
             "why": None,
             "title": str(doc.get("title") or "Status"),
+            "user": _or_none(user),
+            "website": [
+                {"title": str(m["title"]), "href": m["href"]}
+                for m in doc["menu"]
+                if m.get("panel") in WIDE_PAGES and m["available"]
+            ],
             "requests": ctx.waiting_count,
             "requests_said": waits,
             "requests_last_read": iso(read) if read is not None else None,
@@ -409,27 +439,31 @@ class AppSite:
         }
 
     # -- requests ---------------------------------------------------------
-    def _pending(self, empty: Mapping[str, Any]) -> tuple[list[Mapping[str, Any]] | None, Any]:
-        """``(rows, None)``, or ``(None, the answer)`` when there are none to be had."""
+    def _pending(
+        self, empty: Mapping[str, Any]
+    ) -> tuple[tuple[list[Mapping[str, Any]], int] | None, Any]:
+        """``((rows, how many were no object), None)``, or ``(None, the answer)`` when there are
+        none to be had."""
         if self.approvals is None:
             return None, (404, {**empty, "why": NOT_CONNECTED})
         try:
             answered = list(self.approvals.client.pending())
             rows = [r for r in answered if isinstance(r, Mapping)]
-            if len(rows) < len(answered):
-                left = len(answered) - len(rows)
+            left = len(answered) - len(rows)
+            if left:
                 print(f"hnx status serve: approvals: {left} row(s) not an object", file=sys.stderr)
             self._answered = self.approvals.clock()
-            return rows, None
+            return (rows, left), None
         except Exception as exc:  # down, or it refused the relay: the page's own status and words
             times = [t for t in (self._answered, self.approvals.last_counted()) if t is not None]
             last = iso(max(times)) if times else None
             return None, (502, {**empty, "why": A.broker_silent(exc), "last_read": last})
 
     def _requests(self, can: bool) -> Answer:
-        rows, failed = self._pending({**_EMPTY[REQUESTS], "can_decide": can})
-        if rows is None or self.approvals is None:
+        got, failed = self._pending({**_EMPTY[REQUESTS], "can_decide": can})
+        if got is None or self.approvals is None:
             return failed
+        rows, unread = got
         said = []
         for r in rows:
             f, texts = _read(r)
@@ -438,7 +472,8 @@ class AppSite:
             "why": None,
             "last_read": iso(self.approvals.clock()),
             "can_decide": can,
-            "waiting": A.undecided(rows),
+            "waiting": A.undecided(rows) + unread,  # as the page counts them
+            "unread": unread,
             "requests": said,
         }
 
@@ -446,9 +481,10 @@ class AppSite:
         empty = _EMPTY[REQUEST]
         if rid is None:
             return 404, {**empty, "why": NOT_WAITING}
-        rows, failed = self._pending(empty)
-        if rows is None or self.approvals is None:
+        got, failed = self._pending(empty)
+        if got is None or self.approvals is None:
             return failed
+        rows = got[0]
         site, now = self.approvals, self.approvals.clock()
         read = {"last_read": iso(now)}
         r = next((r for r in rows if r.get("request_id") == rid), None)
@@ -465,13 +501,15 @@ class AppSite:
         assert self.approvals is not None
         f, texts = _read(r)
         unshown: list[str] = []
+        notes: list[str] = []
         if "error" not in f:
             try:
                 unshown = A.request_content(r, f)[1]
+                notes = _notes(r, f, texts)
             except Exception as exc:
                 f, texts = _broken(f, type(exc).__name__)
         if "error" in f:
-            unshown = ["params"]
+            unshown, notes = ["params"], []
         row = _request_row(r, f, texts, can)
         decided = self.approvals._decided_by([r], ()).get(row["id"])
         kind = "approved" if A.approval_valid(r) else "lapsed" if A.approval_lapsed(r) else None
@@ -499,6 +537,15 @@ class AppSite:
             "params_text": _or_none(texts.params),
             "also": [] if "error" in f else [e._asdict() for e in A.also_params(r, f)],
             "not_shown": unshown,
+            "not_shown_why": (
+                None
+                if not unshown
+                else A.undrawable(f["error"])
+                if "error" in f
+                else A.lock_words(f, unshown)
+            ),
+            "text_param": proposal[0] if proposal else None,
+            "notes": notes,
             "modified_param": (
                 proposal[0] if may and not unshown and proposal and A.editable(proposal) else None
             ),
@@ -563,12 +610,13 @@ def _decision(kind: str, rec: Mapping[str, Any] | None, now: float) -> dict[str,
 _EMPTY: dict[str, dict[str, Any]] = {
     HOME: dict.fromkeys(
         (
-            "why", "title", "requests", "requests_said", "requests_last_read", "sections", "lanes",
-            "lines", "running", "running_count", "running_said", "pins", "sources",
+            "why", "title", "user", "website", "requests", "requests_said", "requests_last_read",
+            "sections", "lanes", "lines", "running", "running_count", "running_said", "pins",
+            "sources",
         )
     ),
     READING: dict.fromkeys(("why", "source", "readings")),
-    REQUESTS: {**dict.fromkeys(("why", "last_read", "waiting", "requests")), "can_decide": False},
+    REQUESTS: {**dict.fromkeys(("why", "last_read", "waiting", "unread", "requests")), "can_decide": False},
     REQUEST: dict.fromkeys(("why", "last_read", "request", "became")),
     BRIEF: dict.fromkeys(("why", "stale", "last_read", "page", "brief")),
 }  # fmt: skip

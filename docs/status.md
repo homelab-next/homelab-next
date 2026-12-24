@@ -1,6 +1,6 @@
 ---
-summary: 'The read-only status hub: sources, views, status.json, events, agents, the collector, the mTLS edge hop, Approvals, the registers and a phone app''s data.'
-summary_of: outline:sha256:7206dc938e060022
+summary: 'The read-only status hub: sources, views, status.json, events, agents, the collector, the mTLS edge hop, Approvals, the registers and the phone app.'
+summary_of: outline:sha256:6053ba0a70358ae6
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -488,7 +488,7 @@ Each sits in the `private` group at `red` (`WITHHELD_PANELS` in `homelabnext/sta
 | `links`, `schedule`, `roster`, `mcp-servers` | `group: directory` | the service directory and its sign-ins, every scheduled job, the agent roster (which reads the sessions unfiltered) and the MCP servers with their grants |
 
 `hnx status serve` judges their routes (`WITHHELD_ROUTES`: each page's path, anything below it,
-the phone app's data under `/app`, and the maps' script) before any site does any work: `403` to anyone not through the trusted
+the phone app and its data under `/app`, and the maps' script) before any site does any work: `403` to anyone not through the trusted
 front door, the same `403` whether or not that site is configured, and always when no activity
 store with a front door is configured; a request that passes is access-logged like every private
 view. They get the full document, since only the
@@ -504,9 +504,10 @@ The signed-in pages link a web app manifest (`/manifest.webmanifest`) and icons 
 (`homelabnext.status.webapp`), so a phone or tablet can put the hub on its home screen and open it
 full screen. The routes are withheld like the maps' script (`403` without the front door), and the
 manifest link carries `crossorigin="use-credentials"` so the browser sends the sign-in cookie. Those
-pages' Content-Security-Policy adds `manifest-src 'self'`. There is no service worker: with the hub
-out of reach the app shows the browser's own error. The public page and written files link none of
-it. Installing on Android makes the browser build a small package through its vendor, so assume the
+pages' Content-Security-Policy adds `manifest-src 'self'`. The icon opens
+[the phone app](#the-phone-app) (`start_url` is `/app`); on a hub without it, the home page. The
+`id` is `/app` on both, so what is installed stays the same app. The public page and written files
+link none of it. Installing on Android makes the browser build a small package through its vendor, so assume the
 app's name, icon and address leave the device; no hub data does.
 
 ## 5. Events and the graph
@@ -1633,9 +1634,9 @@ state, word and count comes from the function the page draws from.
 
 | Route | What it says |
 |---|---|
-| `/app/home.json` | the home page: sections, the three lanes, lines, running work, pins with their trend, and how many requests wait |
+| `/app/home.json` | the home page: sections, the three lanes, lines, running work, pins with their trend, how many requests wait, who asks, and which wide pages of the website this hub has |
 | `/app/reading.json?source=&item=` | the page of one reading: its facts, what to do, the runbook and the way on |
-| `/app/requests.json` | the requests on the Approvals page, without their text and without a token |
+| `/app/requests.json` | the requests on the Approvals page, without their text and without a token; `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too |
 | `/app/request.json?request=` | one waiting request in full, with its form token for `POST /approvals/decide` when this person may decide |
 | `/app/brief.json` | the newest daily brief, as stored and in its page's words |
 
@@ -1655,10 +1656,134 @@ state, word and count comes from the function the page draws from.
   `is_json`, `header_lines`; empty without a proposal text, where `params_text` holds everything) and `not_shown`,
   the names the page could not show. While `not_shown` is not empty an approval is refused and
   `modified_param` is `null`; `can_decide` is still about this person's right, and denying works.
+  `not_shown_why` is the card's reason, `text_param` the parameter the proposal text is, and `notes`
+  the card's other lines about the request (cut by the bridge, right-to-left letters, an unreadable
+  header, compact JSON, a secret the lab keeps back).
 - **Text.** Every string is plain text, for the app to insert as text. Only a field whose name ends
   in `_html` holds HTML, made by the hub's own renderer (`homelabnext.status.mdsafe`).
 - **Access log.** Polling is one line an hour per person and route; opening one request is a line
   every time, with the request's id.
+
+### The phone app
+
+`/app` is the hub for a phone: a page that holds no data, one script and one style sheet
+(`homelabnext/status/static/app/`, served by `homelabnext.status.appshell`), which draw the answers
+above. A hub serves it when it serves those (`hnx status serve` with a front door). It changes one
+thing: a person's decision on a request, [sent as the website's own form](#deciding-in-the-app).
+
+| Address | View |
+|---|---|
+| `/app` | Now: how many requests wait, then the home page's three lanes |
+| `/app/requests`, `/app/requests?request=` | the requests, and one in full, with its decision and a link to it on `/approvals` |
+| `/app/lab` | pins, lines, running jobs, every section, and when each source was last read |
+| `/app/reading?source=&item=` | one reading: what to do, its facts, runbook and trend |
+| `/app/more`, `/app/brief` | the website's wide pages and who is signed in; the daily brief |
+
+- **Left out on purpose.** The home page's Control plane cards are not in `home.json` and so not in
+  the app: they are on the website, which *More* links.
+- **Who.** All of `/app` is withheld (`403` without the front door), the files too.
+- **How old.** It asks every 30 seconds while it is on the screen, at once on return, never while
+  hidden. A view says when the hub last read its source; *Now* and *Lab* have many sources and name
+  the newest reading, and *Lab* lists every source's own. An answer older than a minute gets a line
+  that says so and takes the count off the tab; the page's title never holds a count.
+- **No answer is not a figure.** Each has a screen of its own, without old figures: signed out
+  (`401`, or a redirect to the sign-in), not allowed (`403`), an answer that is not the hub's, and
+  the lab out of reach. Signing in returns to the same address. After a lost round the view comes
+  back where its reader was, with the new answer.
+- **A request.** The card's notes stand above the text.  The text stands there as written, as on
+  the card, followed by every parameter under *Also part of this request*, never folded.  Title,
+  agent, kind, action, target and actor mark a tab and every hidden character, as the card does.  A
+  row of the broker's answer that cannot be read is not listed; the list says how many there are and
+  sends the reader to the Approvals page.  The file, the text id
+  and, for a proposal (`vault.gate`), the action and target are behind *Technical text*; for a
+  program's request action and target are what is asked for, and stay in sight.  The grounding badge
+  is green when all was found, plain when there was nothing to check, and else amber.
+- **Text.** Every value goes in as text; only a field ending in `_html` becomes elements, through a
+  fixed list of them. The policy of `/app` allows the hub's own files and nothing inline.
+- **What the phone keeps.** The service worker (`/app/sw.js`) keeps the page, the script, the style
+  sheet and one icon, each checked against its hash, under a name made from their content: a new
+  release is there at the next start. It never answers or keeps a request for data, and if the
+  phone's storage fails the app opens from the hub. `localStorage` holds the ids of the readings a
+  person pinned, and nothing the hub said. `sessionStorage` holds what a person typed for a
+  decision, for the trip to the sign-in only ([below](#deciding-in-the-app)).
+- **Taking the app back.** The app has no switch of its own: a hub serves it with its data, whenever
+  it has the signed-in home page (`hud:`). A phone keeps an installed service worker until the hub
+  gives it another, so a hub without the app answers `/app/sw.js` with one that removes itself and
+  the app's stores (`sw-gone.js`): a phone that opens the app gives it up by itself, about a second
+  later, and then finds a page that links the website. **After going back to a release from before
+  the app, a phone keeps the old version until somebody presses *Load the new app* on it**: such a
+  hub answers `/app/sw.js` with `404`, and a browser then keeps the worker it has. The old version
+  shows no figures there, only *This hub has no phone app* with that button and a link to the
+  website. So take the app back with a release that has `sw-gone.js`, where there is a choice.
+
+#### Deciding in the app
+
+The app posts the closed form of the Approvals page to `POST /approvals/decide`. The hub judges it
+as it judges the website's: front door, approver group, origin, form token, digest and the broker.
+The app is only stricter.
+
+- **Only from the opened request.** Nothing in the list or in an address decides anything.
+- **Approve is press and hold, 0.9 s.** A tap does nothing. With a keyboard or a screen reader:
+  press twice within 5 seconds. A finger that leaves the button, a second finger, the phone locking
+  or the app losing focus cancels the hold.  For 3 s after the text on the screen changed there is
+  no hold.
+- **Locked until read.** For a `high` or `critical` risk, and for one that is unrated or unknown,
+  Approve waits until the end of the text has been on the screen. After a changed text, or a `409`,
+  every risk does, also for a person who left the request and came back.
+- **The exact text.** Under the rendered text stands the proposal's own, and every further text,
+  folded.  The app compares the two character for character (a mark of a hidden character standing
+  for that character); where they differ it stands open and Approve waits, for every risk, until its
+  end has been on the screen.
+- **What the card refuses.** While the card cannot show part of a request, the app offers no
+  Approve and no edit, in no state and from no kept draft, and says why in the card's words; Deny
+  stays.
+- **Hidden characters** are drawn as the card draws them, as marks with their code; what is edited
+  and posted keeps them.
+- **Deny** asks for a reason (optional, 500 characters), then a second button, which takes no press
+  for the first 0.6 s: two quick taps file nothing. While no box for a reason can be opened (below),
+  *Deny without a reason* stands there instead: a denial needs no name. **Edit** puts the proposal
+  text in a box, with the card's notes, every other parameter and every further text below it, and
+  is approved with the same hold; what has to be read first is read on the request's own view.
+- **What is sent is what stands there.** A box that does not show what would be sent sends nothing.
+  While a reason or a changed text goes out there is no box and no button: the text stands there
+  read-only, unless it is in doubt who is there, and while the person is on that request it is
+  compared once more just before it is posted.
+- **Nothing was sent.** A line with the request's title says so: on that request's view, and on
+  every other view with a link to it; a signed-out or refused screen stands alone.  It goes when it
+  was on a view for 3 s and the person leaves that view, or when the person presses Deny, Edit, Go
+  back or sends again there.  The box holds the text again, unless somebody else is signed in.
+- **Under whose name.** At the box for a reason and at the edit box the screen says who is signed
+  in.  Where `home.json` names nobody, a reason already in the box stays unsent and *Deny without a
+  reason* is offered beside the button; it says so.
+- **A fresh copy.** A text that can be decided is read again once it is a minute old and on return
+  to the app (so an open request is a line in the access log each minute). A changed text is shown
+  with what changed, and says that nothing was approved or denied.  In those lines blanks stand, and
+  a line that ends in one is in quotes.
+- **Sent once.** The app queues nothing and sends nothing again, the service worker never sees the
+  request, and one request has at most one decision under way. A browser may repeat a POST by
+  itself when the connection closes without an answer; the hub files it once.  A refusal is said
+  with its reason, also one in plain text from before the request was judged.
+- **What happened is read, not guessed.** After every answer, and after none, the app reads the
+  request and its recorded decision and says that.  With a decision on record it says nothing of
+  what this press did, except for a request somebody had approved otherwise.  If it cannot read:
+  "We don't know if it arrived", or after the hub's yes "Your decision is recorded", also on the
+  signed-out, not-allowed and out-of-reach screens.
+- **Signed out.** A typed reason or edited text is kept in `sessionStorage` under the request's id
+  and digest, with the name of the person, until that person is back.  Anybody else's is dropped.
+  It goes with a decision or another digest, from the tab's store too.  What was typed before
+  `home.json` had named anybody cannot be kept, and the screen says that it will be gone, or was
+  dropped.
+- **Who is here now.** After the app was out of sight or signed out, and while the tab's store holds
+  a draft, no box opens until `home.json` has named the person.  A reason or a changed text is sent
+  only if the person was named at the press and `home.json` names the same one again; an answer
+  without a name, or one asked for before the app was out of sight, sends nothing.
+- **A viewer** who may not decide gets no button and no token, and is told why.
+
+The tests run the script in jsdom (`tests/status/test_app_script.py`, the decisions in
+`tests/status/test_app_decide.py`, `test_app_card.py` and `test_app_review.py`, with
+`HNX_JSDOM_DIR`) and in
+a browser (`tests/browser/test_app_browser.py`, in named steps, which `pytest -s` shows;
+`HNX_APP_SHOTS=DIR` saves a picture of every view).
 
 ## 7. Product collectors (stage 2)
 

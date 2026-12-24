@@ -76,6 +76,7 @@ class Rig:
         self.broker = FakeBroker()
         self.asked = 0  # of the broker
         self.built = 0  # documents
+        self.serves = {}  # further pages of the website this hub has
         pending = self.broker.pending
 
         def counting():
@@ -110,7 +111,7 @@ class Rig:
 
     def document(self):
         self.built += 1
-        return self.lab.doc()
+        return self.lab.doc(**self.serves)
 
     def fill(self):
         """A usual day: values with a history, a failure, running work, a silent source."""
@@ -216,10 +217,11 @@ def test_a_hub_without_the_app_or_without_a_front_door_has_no_such_route(rig):
         assert r.raw(path_of(route))[0] == 403
 
 
-def test_only_the_five_routes_exist(rig):
+def test_only_the_five_routes_answer_with_data(rig):
     r = rig()
-    for path in ("/app", "/app/", "/app/home", "/app/home.json/", "/app/index.html"):
+    for path in ("/app/", "/app/home", "/app/home.json/", "/app/index.html", "/app/other.json"):
         assert r.raw(path, {})[0] == 403 and r.raw(path)[0] == 404, path
+        assert r.raw(path)[1]["Content-Type"] != "application/json"
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -252,6 +254,7 @@ def test_home_says_what_the_home_page_says(rig):
     r.lab.rec("job-runs", d("job-1", "fail", "it did not run"))  # not taken: what to do
     doc, page = r.get(HOME), r.raw("/")[2].decode()
     assert doc["requests"] == 1 and doc["requests_last_read"] == iso(T0)
+    assert doc["user"] == "operator" and f">{doc['title']}<" in page
     assert [s["id"] for s in doc["sections"]] == list(H.HUD_SECTIONS)
     for s in doc["sections"]:
         on_page(page, s["tag"], s["title"], s["sentence"])
@@ -282,6 +285,14 @@ def test_home_says_what_the_home_page_says(rig):
     assert [v for _at, v in pin["trend"]["points"]] == [3000, 4000, 9000, 16000, 31000]
     assert (silent["state"], silent["value"], silent["last_read"]) == ("unknown", None, None)
     on_page(page, silent["said"])
+
+
+def test_home_names_the_websites_wide_pages_that_this_hub_has(rig):
+    r = rig()
+    assert r.get(HOME)["website"] == []
+    r.serves = {"registers": True, "maps": ("topology", "dataflow", "architecture", "links")}
+    names = ("Kanban", "Lessons", "Runbooks", "Invariants", "Topology", "Dataflow")
+    assert r.get(HOME)["website"] == [{"title": n, "href": f"/{n.lower()}"} for n in names]
 
 
 def test_a_long_list_is_cut_like_the_pages_and_says_how_many_there_are(rig, monkeypatch):

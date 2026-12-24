@@ -20,6 +20,7 @@ import time
 import types
 import urllib.parse
 
+import app_driver
 import pytest
 import yaml
 from agent_helpers import AUTHORIZED, front_door, request
@@ -332,6 +333,29 @@ def test_the_same_decision_twice_files_one(tmp_path, clock, registry):
         assert len(svc.state.approvals(rid)) == 1
 
 
+@pytest.mark.parametrize(
+    "action, decision, edit, first, again",
+    [
+        ("service.restart", "approve", None, "approved", "already-approved"),
+        ("service.restart", "deny", None, "denied", "already-denied"),
+        ("memory.write", "modify", "mine\n", "approved-changes", "already-approved-changes"),
+    ],
+)
+def test_one_form_sent_three_times_files_one(
+    tmp_path, clock, registry, action, decision, edit, first, again
+):
+    """A browser repeats a POST by itself when the line closes without an answer: the same token,
+    digest and person (the clock stands still, so the three forms are the same bytes)."""
+    with _real_broker(tmp_path, clock, registry, action) as (svc, rid, press):
+        answers = [press(decision, edit) for _ in range(3)]
+        assert answers == [(200, first), (200, again), (200, again)]
+        operation = "deny" if decision == "deny" else "approve"
+        records = svc.audit_documents(operation=operation, request_id=rid)
+        assert [r["outcome"] for r in records] == ["ok"]
+        [decided] = svc.state.approvals(rid)  # a denial is a record of the same kind
+        assert (decided.get("decision") == "denied") == (decision == "deny")
+
+
 def test_a_deny_after_an_approve_that_arrived_stops_the_request(tmp_path, clock, registry):
     with _real_broker(tmp_path, clock, registry) as (svc, rid, press):
         assert press("approve") == (200, "approved")
@@ -413,15 +437,14 @@ needs_jsdom = pytest.mark.skipif(
 
 
 def _drive(base, scenario, arg=None, errors=False):
-    run = subprocess.run(
-        ["node", str(ROOT / "tests/status/fixtures/approvals_outcome_smoke.js"), base,
-         json.dumps(APPROVER), scenario, json.dumps(arg)],
-        env={**os.environ, "NODE_PATH": _jsdom_dir()}, capture_output=True, text=True, timeout=60,
-    )  # fmt: skip
-    assert run.returncode == 0, run.stderr
-    out = json.loads(run.stdout)
+    """One scenario in a window of its own, in the node process this worker's tests share."""
+    given = {"base": base, "headers": APPROVER, "scenario": scenario, "arg": arg}
+    said = json.loads(app_driver.OUTCOME.ask(given))
+    sys.stderr.write(said["stderr"])  # for the report of the test whose scenario said it
+    assert not said["stdout"], said["stdout"]  # the page prints nothing
+    out = said["out"]
     if errors:
-        out["stderr"] = run.stderr
+        out["stderr"] = said["stderr"]
     return out
 
 

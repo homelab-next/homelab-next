@@ -38,6 +38,9 @@
     "params_text": "{\n  \"grace_s\": 30,\n  \"why\": \"the queue is stuck\"\n}",
     "also": [],
     "not_shown": [],
+    "not_shown_why": null,
+    "text_param": null,
+    "notes": [],
     "modified_param": null,
     "token": null
   },

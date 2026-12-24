@@ -25,6 +25,7 @@ import yaml
 from agent_helpers import AUTHORIZED, FAKE_SECRET, HOSTILE, front_door, request
 from status_helpers import ROOT, T0, VIEWS
 
+from homelabnext.broker import modified_text_digest, modified_text_problem
 from homelabnext.status import build_status, load_views
 from homelabnext.status.agents import AgentsConfigError, load_config
 from homelabnext.status.agents.config import ApprovalsSettings
@@ -70,6 +71,7 @@ class FakeBroker:
         ]
         self.audit_rows: list[dict] = []
         self.calls: list[tuple] = []
+        self.changes: list[tuple] = []  # of an approval with changes: request, param, text
         self.down = False
 
     def _check(self):
@@ -102,8 +104,29 @@ class FakeBroker:
             self.rows = [r for r in self.rows if r["request_id"] != rid]
         return {"decision": "approved" if op == "approve" else "denied"}
 
-    def approve(self, rid, issuer, subject, *, note=None):
+    def approve(self, rid, issuer, subject, *, note=None, modified_text=None,
+                modified_param=None, modified_digest=None):  # fmt: skip
+        self._check()
+        if modified_text is not None or modified_param is not None:
+            self._modification(rid, modified_text, modified_param, modified_digest)
+            self.changes.append((rid, modified_param, modified_text))
         return self._decide("approve", rid, issuer, subject, note)
+
+    def _modification(self, rid, text, param, digest):
+        """The checks of the real broker (``broker.approvals``, ``_modification``), its reasons."""
+        params = next((r.get("params") for r in self.rows if r["request_id"] == rid), None)
+        if modified_text_problem(text):
+            reason = "modified-text-invalid"
+        elif not (isinstance(param, str) and isinstance(params, dict)
+                  and isinstance(params.get(param), str)):  # fmt: skip
+            reason = "modified-param-invalid"
+        elif digest is not None and digest != modified_text_digest(text):
+            reason = "modified-digest-mismatch"
+        else:
+            return
+        err = RuntimeError(reason)
+        err.reason = reason
+        raise err
 
     def deny(self, rid, issuer, subject, *, note=None):
         return self._decide("deny", rid, issuer, subject, note)

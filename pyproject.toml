@@ -114,6 +114,9 @@ homelabnext = [
   "status/maps/static/*.js",
   "status/maps/static/*.css",
   "status/static/*.png",
+  "status/static/app/*.html",
+  "status/static/app/*.js",
+  "status/static/app/*.css",
 ]
 
 [tool.ruff]
@@ -311,7 +314,10 @@ suite_budgets = [
   # 2026-12-22: at least 1.4x the totals of run 51008685156 (lake 127 s, status 118 s of 158 s; also raised above:
   # roles 32610, modules 1679, conform_sweeps 607, mcp 262, all scaled by 1.75)
   "tests/lake = 105",
-  "tests/status = 100",
+  # 455 since 2026-12-24: 567.6 s summed under the 1.75 xdist scale (run 51602482810) with the pages for a phone, 318-320 s on
+  # main before them; most of it is a node process that every one of the 48 shards starts for itself (about 100 s in one piece).
+  # 455 x 1.75 = 796 s, at least 1.4x 567.6 s, the 2026-11-23 rule
+  "tests/status = 455",
   # the sweeps: each registered mutant through its whole suite (test_conform_mutants.py, the
   # protocol mutants) and X-10 end to end over every suite (the CLI report tests, one of which
   # also runs every suite and mutant once, stay in tests/conform). They grow with

@@ -2,6 +2,17 @@
   "schema": "homelabnext.app_home/1",
   "why": null,
   "title": "Northwind status",
+  "user": "operator",
+  "website": [
+    {
+      "title": "Kanban",
+      "href": "/kanban"
+    },
+    {
+      "title": "Topology",
+      "href": "/topology"
+    }
+  ],
   "requests": 2,
   "requests_said": "2 requests are waiting for a decision.",
   "requests_last_read": "2026-09-21T14:13:20Z",

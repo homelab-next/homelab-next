@@ -1,0 +1,1786 @@
+// SPDX-License-Identifier: Apache-2.0
+// The phone app of the status hub (docs/status.md, "The phone app").  It asks the hub's five JSON
+// routes (homelabnext/status/app.py) and draws what they say.  It changes one thing: a person's
+// decision on a request, posted as the website's own closed form to POST /approvals/decide.  No
+// answer of the hub is written anywhere.  Rules it keeps:
+//  * A decision is made from the opened request only, by a press that cannot happen by itself, on a
+//    copy of the text less than a minute old.  The app sends it once: it never queues it and never
+//    sends it again.  The browser may repeat it when the line breaks, and the hub files it once.
+//  * What became of it is read from the hub before it is said.
+//  * Every value goes in as text.  An attribute's name comes from ATTRS, a class from this file and
+//    never from data, a link from way() or out().  HTML becomes nodes in one function, rendered(),
+//    which takes only a field whose name ends in _html and keeps only the elements in KEPT.
+//  * States, words and counts are the hub's.  A count that is null is "Could not measure".
+//  * What is on the screen is never older than it says.  No answer: a screen that says so, and no
+//    figure.  An answer older than two rounds of asking: a line that says so, and no count beside a
+//    tab.  The title of the page never carries a count.
+//  * "Signed out", "not allowed", "the hub does not answer" and "the lab is out of reach" are four
+//    different screens (STOPS).
+(() => {
+  "use strict";
+
+  const POLL_MS = 30000;
+  const OLD_MS = 2 * POLL_MS;
+  const PATIENCE_MS = 15000; // a request that hangs longer is no answer
+  const RETRY_MS = 1000; // a phone that just woke often loses its first request
+  const MAX_PINS = 8;
+  const PIN_KEY = "hubapp-pins";
+  const HOME = "/app/home.json";
+  const REQUESTS = "/app/requests.json";
+  const BRIEF = "/app/brief.json";
+  const PLACES = {
+    "/app": "now", "/app/requests": "requests", "/app/reading": "reading", "/app/lab": "lab",
+    "/app/more": "more", "/app/brief": "brief",
+  };
+  const TABS = [["/app", "Now"], ["/app/requests", "Approvals"], ["/app/lab", "Lab"], ["/app/more", "More"]];
+  const DECIDE = "/approvals/decide";
+  const HOLD_MS = 900;
+  const ARM_MS = 5000; // the second press of a keyboard or a screen reader
+  const FRESH_MS = OLD_MS; // an older copy of a text is read again before it can be approved
+  const MAX_REASON = 500;
+  const SWAP_MS = 3000; // after the text on the screen changed, no hold: a finger may be coming down
+  const READ_MS = 3000; // a notice this long on a view counts as seen when the view is left
+  const TAP_MS = 600; // a button that files by one press takes none this long after it appeared
+  // What the hub's page marks (mdsafe.unseen): control, format, private and half characters, blanks
+  // other than the plain space, separators, fillers and variation selectors, and a combining mark
+  // with no letter before it.  Tab and line break are not.
+  const UNSEEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\p{Zs}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u2800\u3164\uffa0\ufe00-\ufe0f\ufff0-\ufff8\u{e0000}-\u{e0fff}]/u;
+  // the broker's stand-in for a secret argument
+  const KEYED = /^hmac-sha256:[0-9a-f]{64}$/;
+  // any other risk, and none, keeps Approve locked until the end of the text was on the screen
+  const FREE_RISKS = ["medium", "low", "info"];
+  const DRAFT = "hubapp-draft:"; // in sessionStorage, for the trip to the sign-in only
+
+  const byId = (id) => document.getElementById(id);
+  const headBox = byId("head"), viewBox = byId("view"), barBox = byId("bar"), tabsBox = byId("tabs");
+
+  // ---------------------------------------------------------------- building nodes
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const ATTRS = new Set([
+    "class", "href", "rel", "type", "role", "tabindex", "hidden", "aria-hidden", "aria-current", "aria-pressed", "aria-label",
+    "viewBox", "width", "height", "d", "points", "cx", "cy", "r", "x", "y", "x1", "x2", "y1", "y2", "rx",
+    "id", "for", "maxlength", "rows", "spellcheck", "disabled", "aria-describedby", "open",
+  ]);
+  const ACTS = new WeakMap(); // a button -> what it does
+  const KEYS = new WeakMap(); // a node that stands for one thing -> that thing's id
+
+  function set(node, attrs) {
+    for (const [name, value] of Object.entries(attrs)) {
+      if (!ATTRS.has(name)) throw new Error("not an attribute this app sets");
+      node.setAttribute(name, value);
+    }
+    return node;
+  }
+
+  const code = (c) => "U+" + c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
+  /** `[text, hidden character, text, ...]` of a text, a CR of a CRLF being part of the break. */
+  function pieces(text) {
+    const out = [""];
+    let carried = false; // the run of combining marks has a letter to stand on
+    let marks = false;
+    let before = "";
+    for (const ch of text.replace(/\r\n/g, "\n")) {
+      const combining = /\p{M}/u.test(ch);
+      if (combining && !marks) carried = /\p{L}/u.test(before);
+      marks = combining;
+      const emoji = ch === "\ufe0f" && before >= "\u2600" && /\p{So}/u.test(before);
+      const hidden = !emoji && ch !== "\t" && ch !== "\n" && ch !== " " && (UNSEEN.test(ch) || (combining && !carried));
+      if (hidden) out.push(ch, "");
+      else out[out.length - 1] += ch;
+      before = ch;
+    }
+    return out;
+  }
+  const mark_ = (ch) => el("span", "hid", "[" + code(ch) + "]");
+  /** A text as nodes, every hidden character of it drawn as its code. */
+  const inked = (text) => pieces(text).map((part, n) => (n % 2 ? mark_(part) : document.createTextNode(part)));
+  /** A value or a name: in a text of one line a tab is marked too. */
+  const oneLine = (text) => (text.includes("\n") ? text
+    : text.split("\t").flatMap((part, n) => (n ? [mark_("\t"), part] : [part])));
+
+  function add(node, kids) {
+    for (const kid of kids.flat(Infinity)) {
+      if (kid === null || kid === undefined || kid === false || kid === "") continue;
+      if (kid instanceof Node) node.append(kid);
+      else node.append(...inked(String(kid)));
+    }
+    return node;
+  }
+
+  const el = (tag, cls, ...kids) => add(set(document.createElement(tag), cls ? { class: cls } : {}), kids);
+  const draw = (tag, attrs, ...kids) => add(set(document.createElementNS(SVG_NS, tag), attrs), kids);
+  const picture = (attrs, ...kids) => draw("svg", { "aria-hidden": "true", ...attrs }, kids);
+  const mute = (node) => set(node, { "aria-hidden": "true" });
+  const chevron = () => mute(el("span", "chev", "\u203a"));
+
+  function keyed(id, node) {
+    KEYS.set(node, id);
+    return node;
+  }
+
+  function button(cls, act, ...kids) {
+    const node = set(el("button", cls, kids), { type: "button" });
+    ACTS.set(node, act);
+    return node;
+  }
+
+  /** The address of a view of this app. */
+  const address = (path, query) => path + (query ? "?" + new URLSearchParams(query) : "");
+  const way = (to, cls, ...kids) => set(el("a", cls, kids), { href: to });
+
+  /** A link the hub gave: a path of the website, or a web address.  Anything else is only text. */
+  function out(href, cls, ...kids) {
+    const good = typeof href === "string" && /^(?:\/(?![/\\])|https?:\/\/)[^\s"'<>\\]*$/.test(href);
+    if (!good) return el("span", cls, kids);
+    const node = way(href, cls, kids);
+    return href.startsWith("/") ? node : set(node, { rel: "noopener noreferrer" });
+  }
+
+  // The elements homelabnext/status/mdsafe.py writes.  Of any other element only its text is kept.
+  const KEPT = new Set(["PRE", "CODE", "STRONG", "EM", "B", "A", "SPAN"]);
+  const SPANS = new Set(["hid", "mk"]); // a hidden character's mark, and a quiet mark of Markdown
+
+  function copy(from, to) {
+    for (const node of from.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) to.append(...inked(node.data));
+      else if (node.nodeType === Node.ELEMENT_NODE) {
+        let into = to;
+        if (KEPT.has(node.nodeName)) {
+          const cls = node.getAttribute("class");
+          into = node.nodeName === "A" ? out(node.getAttribute("href"), "")
+            : el(node.nodeName, node.nodeName === "SPAN" && SPANS.has(cls) ? cls : "");
+          to.append(into);
+        }
+        copy(node, into);
+      }
+    }
+  }
+
+  /** HTML of the hub read into a document of its own, where nothing of it runs or loads. */
+  const parsed = (html) => new DOMParser().parseFromString(String(html || ""), "text/html").body;
+
+  /** The one place where HTML becomes nodes: `name` is a field of `from` that the hub rendered. */
+  function rendered(from, name) {
+    if (!name.endsWith("_html")) throw new Error("this field is text");
+    const box = el("div", "md");
+    copy(parsed(from[name]), box);
+    return box;
+  }
+
+  // Make the children of `old` those of `fresh` and touch only what differs, so that a round of
+  // asking moves neither the focus nor the reading position, and closes nothing a person opened.
+  function patch(old, fresh) {
+    const keep = new Map([...old.childNodes].filter((n) => KEYS.has(n)).map((n) => [KEYS.get(n), n]));
+    const wanted = new Set([...fresh.childNodes].map((n) => KEYS.get(n)));
+    for (const [id, node] of keep) if (!wanted.has(id)) node.remove();
+    let at = old.firstChild;
+    for (const node of [...fresh.childNodes]) {
+      const same = KEYS.has(node) ? keep.get(KEYS.get(node)) : (at && !KEYS.has(at) ? at : null);
+      keep.delete(KEYS.get(node)); // two things with one id are still two
+      if (!same || same.nodeName !== node.nodeName) {
+        old.insertBefore(node, at);
+        continue;
+      }
+      if (same === at) at = at.nextSibling;
+      else old.insertBefore(same, at);
+      if (same.nodeType !== Node.ELEMENT_NODE) {
+        if (same.data !== node.data) same.data = node.data;
+        continue;
+      }
+      for (const name of same.getAttributeNames()) {
+        if (!node.hasAttribute(name) && name !== "open") same.removeAttribute(name);
+      }
+      for (const name of node.getAttributeNames()) {
+        const value = node.getAttribute(name);
+        if (name !== "open" && same.getAttribute(name) !== value) set(same, { [name]: value });
+      }
+      if (ACTS.has(node)) ACTS.set(same, ACTS.get(node));
+      patch(same, node);
+    }
+    while (at) {
+      const next = at.nextSibling;
+      at.remove();
+      at = next;
+    }
+  }
+
+  const fill = (box, kids) => patch(box, add(document.createDocumentFragment(), kids));
+
+  // ---------------------------------------------------------------- words and shapes
+  const LOOKS = { ok: "ok", warn: "warn", fail: "fail", unknown: "unk", stale: "stale" };
+  const VERDICTS = { ok: "good", caveat: "cav", warn: "dup", bad: "bad", sky: "sky", stale: "amber" };
+  // the grounding check: green only when all was found, plain with nothing to check, else amber
+  const GROUNDINGS = { grounded: "good", "no-claims": "" };
+  const DECIDED = { approved: "say g", applied: "say g", denied: "say r" }; // a lapsed one is neither
+  const RISKS = ["critical", "high", "medium", "low", "info"];
+  const NOT_MEASURED = "Could not measure";
+  const from = (table, word, other) => (Object.hasOwn(table, word) ? table[word] : other);
+  const look = (state) => from(LOOKS, state, "unk");
+
+  /** A state as the hub writes it, its shape and its word: the colour is never alone. */
+  function tag(said, state) {
+    const cut = said.indexOf(" ") + 1;
+    return el("span", "st " + look(state), cut ? mute(el("span", "", said.slice(0, cut))) : null, el("span", "", said.slice(cut)));
+  }
+
+  /** `14:02Z`, as the hub writes a time, with its date when that is not the day of `now` (UTC). */
+  function stamp(iso, now) {
+    const at = /^\d{4}-\d\d-\d\dT/.test(iso) ? Date.parse(iso) : NaN;
+    if (Number.isNaN(at)) return String(iso); // as its source wrote it
+    const day = (t) => new Date(t).toISOString().slice(0, 10);
+    return (day(at) === day(now) ? "" : day(at) + " ") + new Date(at).toISOString().slice(11, 16) + "Z";
+  }
+
+  const lastRead = (iso, now) => (iso ? "last read " + stamp(iso, now) : null);
+  /** The latest of all sources: it says nothing of a silent one, and so it is not "last read". */
+  function newest(sources, now) {
+    const times = sources.map((s) => s.last_read).filter((t) => Date.parse(t));
+    const last = times.reduce((a, b) => (a && Date.parse(a) >= Date.parse(b) ? a : b), "");
+    return last && "newest reading " + stamp(last, now);
+  }
+  const joined = (...parts) => parts.filter(Boolean).join(" \u00b7 ");
+
+  const ICONS = {
+    "/app": "M4 13h4l3-8 4 14 3-6h3",
+    "/app/requests": "M5 12l5 5L20 7",
+    "/app/lab": "M4 6h5l6 12h5M4 18h5",
+    "/app/more": "M5 12h.01M12 12h.01M19 12h.01",
+    back: "M15 5l-7 7 7 7",
+  };
+  const icon = (name) => picture({ width: 24, height: 24, viewBox: "0 0 24 24", class: name === "/app/more" ? "ic dots" : "ic" },
+    draw("path", { d: ICONS[name] }));
+  const mark = (size) => picture({ width: size, height: size, viewBox: "0 0 100 100", class: "mark" },
+    [[8, 16], [8, 62], [54, 62]].map(([x, y]) => draw("rect", { x, y, width: 38, height: 38, rx: 8 })),
+    draw("rect", { x: 64, y: 6, width: 34, height: 34, rx: 8, class: "dot" }));
+
+  /** The line of a trend.  Its words always stand beside it, so a reader without it loses nothing. */
+  function spark(trend, state) {
+    const points = trend ? trend.points : [];
+    if (points.length < 2) return null;
+    const [first, last] = [points[0][0], points[points.length - 1][0]];
+    const values = points.map((p) => p[1]);
+    const [low, high] = [Math.min(...values), Math.max(...values)];
+    const x = (at) => (4 + 102 * (last > first ? (at - first) / (last - first) : 0)).toFixed(1);
+    const y = (v) => (36 - 32 * (high > low ? (v - low) / (high - low) : 0.5)).toFixed(1);
+    const bound = trend.bound;
+    const limit = bound !== null && high > low && bound >= low && bound <= high
+      ? draw("line", { x1: 0, x2: 110, y1: y(bound), y2: y(bound) }) : null;
+    return picture({ viewBox: "0 0 110 40", class: "spark " + look(state) }, limit,
+      draw("polyline", { points: points.map(([at, v]) => x(at) + "," + y(v)).join(" ") }),
+      draw("circle", { cx: x(last), cy: y(values[values.length - 1]), r: 3.5 }));
+  }
+
+  // ---------------------------------------------------------------- pins: ids only, on this phone
+  let pins = [];
+  try {
+    const kept = JSON.parse(localStorage.getItem(PIN_KEY));
+    const id = (x) => typeof x === "string" && x.length > 0 && x.length <= 300;
+    if (Array.isArray(kept)) {
+      pins = kept.filter((p) => Array.isArray(p) && p.length === 2 && p.every(id)).slice(0, MAX_PINS);
+    }
+  } catch (err) {
+    /* storage is blocked, or not ours: no pins */
+  }
+  const pinned = (source, item) => pins.some((p) => p[0] === source && p[1] === item);
+
+  function pin(source, item) {
+    pins = pinned(source, item) ? pins.filter((p) => p[0] !== source || p[1] !== item) : [...pins, [source, item]];
+    try {
+      localStorage.setItem(PIN_KEY, JSON.stringify(pins));
+    } catch (err) {
+      /* the pin lasts until the app is closed */
+    }
+    show();
+  }
+
+  // ---------------------------------------------------------------- where the person is
+  function place() {
+    const query = new URLSearchParams(location.search);
+    const one = (name) => (query.getAll(name).length === 1 ? query.get(name) : "");
+    const name = from(PLACES, location.pathname, "lost");
+    if (name === "requests" && query.has("request")) return { name: "request", id: one("request") };
+    if (name === "reading") return { name, source: one("source"), item: one("item") };
+    return { name };
+  }
+
+  const readingData = (source, item) => address("/app/reading.json", { source, item });
+  const requestData = (id) => address("/app/request.json", { request: id });
+
+  /** The data a view is drawn from, its own first.  A request's text is asked for once (each opening
+   *  is a line in the access log); the list then tells whether anything about it changed. */
+  function needs(here) {
+    if (here.name === "requests") return [REQUESTS];
+    if (here.name === "request") return held.has(requestData(here.id)) ? [REQUESTS] : [REQUESTS, requestData(here.id)];
+    if (here.name === "reading") return [readingData(here.source, here.item), HOME];
+    if (here.name === "lab") return [HOME, ...pins.map((p) => readingData(...p))];
+    if (here.name === "more") return [HOME, REQUESTS];
+    if (here.name === "brief") return [BRIEF, HOME];
+    return [HOME];
+  }
+
+  // ---------------------------------------------------------------- asking the hub
+  const held = new Map(); // address of the data -> { doc, status, at, read, now }: in memory only
+  let stopped = null; // why nothing can be shown, a key of STOPS, or null
+  let stoppedBy = 0; // the HTTP status behind it
+  let asking = false;
+  let round = 0;
+  let cancel = null;
+  let nextRound = 0;
+  let turnsOld = 0;
+  let turnsStale = 0;
+
+  const clocks = () => [Date.now(), performance.now()];
+  // the larger of two clocks: one stops while the phone sleeps, the other can be set back
+  const ageOf = (entry) => Math.max(Date.now() - entry.at[0], performance.now() - entry.at[1]);
+  const isOld = (entry) => ageOf(entry) >= OLD_MS;
+  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+  /** One answer: `{ doc, status, at, read, now }`, or `{ stop, status }` when there is none to draw. */
+  async function read(url, signal) {
+    const ask = () => fetch(url, {
+      cache: "no-store", credentials: "same-origin", redirect: "manual", headers: { Accept: "application/json" }, signal,
+    });
+    let answer, text;
+    try {
+      answer = await ask().catch((err) => {
+        if (signal.aborted) throw err;
+        return pause(RETRY_MS).then(ask);
+      });
+      if (answer.type === "opaqueredirect" || answer.status === 401) return { stop: "out", status: 401 };
+      if (answer.status === 403) return { stop: "denied", status: 403 };
+      text = await answer.text();
+    } catch (err) {
+      return { stop: "away", status: 0 };
+    }
+    const status = answer.status;
+    const schema = "homelabnext.app_" + url.slice("/app/".length, url.indexOf(".json")) + "/";
+    let doc = null;
+    try {
+      doc = JSON.parse(text);
+    } catch (err) {
+      /* not an answer of the hub */
+    }
+    if (doc && doc.schema === schema + "1") {
+      const at = clocks(); // `at` moves on when the list says that nothing changed, `read` does not
+      return { doc, status, at, read: at, now: Date.parse(answer.headers.get("Date")) || Date.now() };
+    }
+    const other = doc && String(doc.schema).startsWith(schema);
+    return { stop: other ? "old" : status === 404 ? "gone" : "down", status };
+  }
+
+  /** What the list says of a request, and what its own answer said: another word means ask again. */
+  function standing(entry, id) {
+    const doc = entry.doc;
+    const one = "request" in doc ? doc.request : (doc.requests || []).find((r) => r.id === id);
+    if (one) return [one.digest, one.approval_state, one.can_decide].join(" ");
+    return entry.status === 404 || doc.requests ? "gone" : "silent";
+  }
+
+  /** "Approved 3m ago" is wrong soon after it was said, and what became of a request may be known
+   *  the next time.  A text this person may decide is read again once it is a minute old, and after
+   *  the app was out of sight.  Any other request that waits is not asked for again. */
+  function outdated({ doc, read, stale }) {
+    const r = doc.request;
+    return Boolean(stale) || ((!r || Boolean(r.approval) || r.can_decide) && ageOf({ at: read }) >= FRESH_MS);
+  }
+
+  /** A decision on this request is on its way: its copy is read by what follows the press. */
+  const inFlight = (id) => ["sending", "checking"].includes((sends.get(id) || {}).phase);
+
+  /** The round under way asked before a press: its answers do not count. */
+  function discard() {
+    round += 1;
+    if (cancel) cancel.abort();
+    asking = false;
+    plan();
+  }
+
+  async function ask() {
+    if (document.hidden) { // nobody is looking: the return to the app asks
+      show();
+      return;
+    }
+    const mine = ++round;
+    clearTimeout(nextRound);
+    if (cancel) cancel.abort();
+    const mineOnly = cancel = new AbortController();
+    const late = setTimeout(() => mineOnly.abort(), PATIENCE_MS);
+    asking = true;
+    show();
+    const here = place();
+    const sending = here.name === "request" && inFlight(here.id);
+    const wanted = sending ? [REQUESTS] : needs(here);
+    const got = await Promise.all(wanted.map((url) => read(url, mineOnly.signal)));
+    if (here.name === "request" && !sending && wanted.length === 1 && !got[0].stop && mine === round) {
+      const url = requestData(here.id);
+      const before = held.get(url);
+      const same = standing(before, here.id) === standing(got[0], here.id) && !outdated(before);
+      wanted.push(url);
+      got.push(same ? { ...before, at: got[0].at, now: got[0].now } : await read(url, mineOnly.signal));
+    }
+    clearTimeout(late);
+    if (mine !== round) return; // another round has begun: its answers count
+    asking = false;
+    const why = ["out", "denied", "old", "down", "gone", "away"].find((w) => got.some((g) => g.stop === w));
+    if (why) held.clear(); // no old figure stays behind a screen that says there is no answer
+    // a phone in a pocket has no network: no reason to greet a returning person with "out of reach"
+    stopped = why === "away" && document.hidden ? null : why || null;
+    stoppedBy = why ? got.find((g) => g.stop === why).status : 0;
+    if (!why) wanted.forEach((url, n) => held.set(url, got[n]));
+    if (!why && wanted.includes(HOME)) learn(got[wanted.indexOf(HOME)].doc.user);
+    show();
+    plan();
+  }
+
+  function plan() {
+    clearTimeout(nextRound);
+    clearTimeout(turnsOld);
+    clearTimeout(turnsStale);
+    if (document.hidden) return;
+    nextRound = setTimeout(ask, POLL_MS);
+    turnsOld = setTimeout(show, OLD_MS);
+    const here = place();
+    const entry = here.name === "request" ? held.get(requestData(here.id)) : null;
+    const left = entry && entry.doc.request && entry.doc.request.can_decide ? FRESH_MS - ageOf({ at: entry.read }) : 0;
+    if (left > 0) turnsStale = setTimeout(ask, left); // read again before its Approve goes stale
+  }
+
+  /** How many requests wait, for the tab: a number, null for "not known", undefined before any answer. */
+  function waiting() {
+    const counts = [[HOME, "requests"], [REQUESTS, "waiting"]].filter(([url]) => held.has(url))
+      .map(([url, field]) => [ageOf(held.get(url)), held.get(url).doc[field]]).sort((a, b) => a[0] - b[0]);
+    if (!counts.length) return undefined;
+    return counts[0][0] >= OLD_MS ? null : counts[0][1];
+  }
+
+  // ---------------------------------------------------------------- deciding
+  // the request on the screen: { id, digest, mode, seen, read, again, changed, swapped, before }
+  let form = null; // `seen`: the end was on the screen; `read`: the ends of which exact texts were
+  // `since`: when which button that files a denial appeared
+  let hold = null; // a finger on Approve: { node, key, op, pointer, timer }
+  let armed = null; // a first press of a keyboard: { key, timer }
+  let toTop = false; // the view is to be read from its start
+  const sends = new Map(); // request id -> { op, digest, phase, answer, since, said, cls, decided }
+  const drafts = new Map(); // id and digest -> { mode, note, edit }: what the person typed
+  let me = ""; // who is signed in, as home.json says it
+  let asksWho = false;
+  let doubts = 0; // how often the person at the phone may have changed
+  let doubted = false; // and home.json has not named them since
+  let claims = 0; // kept drafts taken back: a box drawn before is another box
+  let kept = false; // all that was typed is in the tab's store, under a name
+  const notices = new Map(); // request id -> { title, said, nameless, since }: what became of typing or a press
+
+  const draftKey = (id, digest) => id + " " + digest;
+  function draftOf(id, digest) {
+    const key = draftKey(id, digest);
+    if (!drafts.has(key)) drafts.set(key, { mode: "", note: "", edit: null });
+    return drafts.get(key);
+  }
+  const typed = (d) => Boolean(d.note) || d.edit !== null;
+  /** Forget what was typed about a request, but for one digest, in memory and in the tab's store.
+   *  True when something was. */
+  function forget(id, but) {
+    let lost = false;
+    for (const [key, d] of drafts) {
+      if (!key.startsWith(id + " ") || key === draftKey(id, but)) continue;
+      lost = lost || typed(d);
+      drafts.delete(key);
+    }
+    for (const key of stored()) {
+      if (!key.startsWith(DRAFT + id + " ") || key === DRAFT + draftKey(id, but)) continue;
+      lost = true; // only what was typed is stored
+      try {
+        sessionStorage.removeItem(key);
+      } catch (err) {
+        /* blocked: claim() will not read it either */
+      }
+    }
+    return lost;
+  }
+
+  /** The keys of the drafts in the tab's store, which holds nothing else of this app. */
+  function stored() {
+    try {
+      return keys();
+    } catch (err) {
+      return [];
+    }
+  }
+  function keys() {
+    return Array.from({ length: sessionStorage.length }, (_, n) => sessionStorage.key(n)).filter((k) => k.startsWith(DRAFT));
+  }
+  function stash() {
+    kept = false;
+    if (!me) return; // under no name nobody could take it back
+    try {
+      for (const [key, d] of drafts) {
+        if (typed(d)) sessionStorage.setItem(DRAFT + key, JSON.stringify({ user: me, ...d }));
+      }
+      kept = true;
+    } catch (err) {
+      /* storage is blocked: what was typed does not survive the trip */
+    }
+  }
+  /** Back from the sign-in: what this person typed returns to memory, and the store is emptied.
+   *  What somebody else typed in this tab is dropped unread. */
+  function claim() {
+    try {
+      for (const key of stored()) {
+        const text = sessionStorage.getItem(key);
+        sessionStorage.removeItem(key);
+        const d = JSON.parse(text);
+        const at = key.slice(DRAFT.length);
+        if (d.user !== me || (drafts.has(at) && typed(drafts.get(at)))) continue;
+        drafts.set(at, {
+          mode: ["deny", "edit"].includes(d.mode) ? d.mode : "",
+          note: typeof d.note === "string" ? d.note.replace(/[\r\n]/g, "").slice(0, MAX_REASON) : "",
+          edit: typeof d.edit === "string" ? d.edit : null,
+        });
+        claims += 1;
+        release(); // what a finger is on is not what it was
+        disarm();
+        if (form && at === draftKey(form.id, form.digest)) { // what was opened meanwhile stays open
+          form.mode = form.mode || drafts.get(at).mode;
+          drafts.get(at).mode = form.mode;
+        }
+      }
+    } catch (err) {
+      /* blocked, or not ours */
+    }
+  }
+  function learn(user) {
+    if (typeof user !== "string" || !user) return;
+    // nobody can say whose it is when it was typed before anyone was named and the person may be new
+    const unsaid = !me && doubted ? [...drafts].filter(([, d]) => typed(d)) : [];
+    for (const [key] of unsaid) {
+      const id = key.split(" ")[0];
+      notices.set(id, { title: titleOf(id), said: "What you had typed was not kept: the lab had not said who was signed in when you typed it." });
+    }
+    if (me ? me !== user : unsaid.length) {
+      drafts.clear();
+      if (form) form.mode = "";
+    }
+    me = user;
+    doubted = false;
+    claim();
+  }
+  function doubt() {
+    doubts += 1;
+    doubted = true;
+  }
+  /** Whether a box for typing has to wait: until home.json says who is here, nothing typed before
+   *  is shown, and nothing is typed that a kept draft would then replace. */
+  function unnamed() {
+    if (!doubted && (me || !stored().length)) return false;
+    who();
+    return true;
+  }
+  /** The one place that asks who is signed in now: `{ name }`, or `{ stop, status }` when nobody is
+   *  named.  An answer asked for before the person may have changed names nobody. */
+  async function askName() {
+    const before = doubts;
+    let got;
+    try {
+      got = await patient((signal) => read(HOME, signal));
+    } catch (err) {
+      got = { stop: "away", status: 0 };
+    }
+    if (got.stop) return got;
+    if (before !== doubts) return { stop: "stale" };
+    const name = got.doc.user;
+    if (typeof name !== "string" || !name) return { stop: "unnamed" };
+    learn(name);
+    return { name };
+  }
+  /** A view of a request reads no home.json of its own: ask for it when a name is needed. */
+  async function who() {
+    if (asksWho) return;
+    asksWho = true;
+    const got = await askName();
+    asksWho = false;
+    // not when it named nobody: drawing would only ask again, for ever
+    if (got.name || got.stop === "stale") show();
+  }
+
+  function disarm() {
+    if (armed) clearTimeout(armed.timer);
+    armed = null;
+  }
+  /** The finger is gone, or must not count: nothing is sent. */
+  function release() {
+    if (!hold) return;
+    clearTimeout(hold.timer);
+    hold.node.classList.remove("on");
+    const words = hold.node.querySelector("span");
+    if (words) words.textContent = "Keep holding to approve";
+    hold = null;
+  }
+
+  function leave() {
+    disarm();
+    release();
+    if (form && (sends.get(form.id) || {}).phase === "done") sends.delete(form.id);
+    form = null;
+  }
+
+  // ---- the exact text beside the rendered one
+  /** Is the rendering anything but the text, character for character?  The hub draws every
+   *  character in its place and a hidden one as a mark of its own, so there is no allowance. */
+  function incomplete(text, html) {
+    const body = parsed(html);
+    for (const mark of body.querySelectorAll("span.hid")) {
+      const at = /^\[U\+([0-9A-F]{4,6})\]$/.exec(mark.textContent);
+      if (at) mark.textContent = String.fromCodePoint(parseInt(at[1], 16));
+    }
+    return body.textContent !== text.replace(/\r\n/g, "\n");
+  }
+  const judged = new WeakMap(); // a request as the hub gave it -> its exact texts
+  /** `{ label, text, lost }` for the proposal and for every further text. */
+  function exactTexts(r) {
+    if (!judged.has(r)) {
+      const one = (label, text, html) => ({ label, text, lost: incomplete(text, html) });
+      judged.set(r, [
+        typeof r.proposal_text === "string" && r.proposal_html ? one("Exact text", r.proposal_text, r.proposal_html) : null,
+        ...r.others.map((o) => one("Exact text: " + o.name, o.text, o.text_html)),
+      ].filter(Boolean));
+    }
+    return judged.get(r);
+  }
+  /** Texts the rendering does not give whole, and whose end was not on the screen. */
+  const unread = (r) => exactTexts(r).filter((x) => x.lost && !form.read.has(x.label));
+
+  /** Folded; open by itself when the rendering above does not give it whole. */
+  function exactFold({ label, text, lost }) {
+    const node = el("details", "fold exact",
+      el("summary", "", label + (lost ? " (parts of it are not shown above)" : "")),
+      el("pre", "", text), lost ? keyed("to " + label, el("div", "exactend")) : null);
+    return keyed("exact " + draftKey(form.id, form.digest) + " " + label, lost ? set(node, { open: "" }) : node);
+  }
+
+  const plain = (html) => parsed(html).textContent;
+
+  // ---- every parameter, and what stands in the way of an approval
+  const ODD_NAME = /[\n\r:\t"'`]|\s\s/;
+  /** A name as the hub writes it: quoted where it could pose as words or hide where it ends. */
+  const nameOf = (name) => (!name || name !== name.trim() || ODD_NAME.test(name) ? JSON.stringify(name) : name);
+  const named = (name) => ["parameter ", el("code", "nm", oneLine(nameOf(name)))];
+  /** A text that would be read as something else stands in quotes, as on the page. */
+  function quoted(text) {
+    if (text.includes("\n")) return text;
+    if (text && text === text.trim() && !/^-?(NaN|Infinity)$/.test(text)) {
+      try {
+        JSON.parse(text);
+      } catch (err) {
+        return text;
+      }
+    }
+    return JSON.stringify(text);
+  }
+  function alsoEntry(e) {
+    const value = e.is_json || e.header_lines ? e.value : quoted(e.value);
+    const hidden = !e.is_json && KEYED.test(e.value) ? el("em", "", "hidden by the lab: ", named(e.name), " ") : null;
+    return el("div", "xp", e.header_lines ? "header lines of " : "", named(e.name), ": ", hidden,
+      el("code", "", oneLine(value)));
+  }
+  const alsoPart = (r) => ((r.also || []).length ? [el("h3", "", "Also part of this request"), r.also.map(alsoEntry)] : null);
+  const noteLines = (r) => (r.notes || []).map((said) => el("p", "m", said));
+  const otherTexts = (r) => r.others.map((o) => [el("h3", "", named(o.name)), rendered(o, "text_html")]);
+  /** The page refuses an approval of this request: so does the app.  No list: not known, refused. */
+  const lacking = (r) => !Array.isArray(r.not_shown) || r.not_shown.length > 0;
+  function whyNot(r) {
+    const why = r.not_shown_why || "part of this request is not shown here";
+    return why[0].toUpperCase() + why.slice(1) + ". It cannot be approved here; denying it stays possible.";
+  }
+
+  /** The words of a request as lines, to tell what changed between two copies. */
+  const wordsOf = (r) => [r.title, r.summary, "risk: " + r.risk, "kind: " + r.kind, r.action && "action: " + r.action,
+    r.target && "target: " + r.target, plain(r.review_html), r.proposal_text,
+    ...(r.also || []).map((e) => (e.header_lines ? "header lines of " : "") + "parameter " + e.name + ": " + e.value),
+    ...(r.not_shown || []).map((name) => "not shown: parameter " + name), ...(r.notes || []),
+    ...r.others.map((o) => o.name + ":\n" + o.text), r.params_text,
+  ].filter(Boolean).join("\n").split(/\r\n|\n/).filter((l) => l.trim());
+
+  /** `["del" | "ins", line]` for what is only in one of the two, in the order of the text. */
+  function difference(before, after) {
+    let start = 0, a = before.length, b = after.length;
+    while (start < a && start < b && before[start] === after[start]) start += 1;
+    while (a > start && b > start && before[a - 1] === after[b - 1]) {
+      a -= 1;
+      b -= 1;
+    }
+    const x = before.slice(start, a), y = after.slice(start, b);
+    const gone = (l) => ["del", l], come = (l) => ["ins", l];
+    if (x.length * y.length > 250000) return [...x.map(gone), ...y.map(come)];
+    const same = Array.from({ length: x.length + 1 }, () => new Array(y.length + 1).fill(0));
+    for (let i = x.length - 1; i >= 0; i -= 1) {
+      for (let j = y.length - 1; j >= 0; j -= 1) {
+        same[i][j] = x[i] === y[j] ? same[i + 1][j + 1] + 1 : Math.max(same[i + 1][j], same[i][j + 1]);
+      }
+    }
+    const lines = [];
+    let i = 0, j = 0;
+    while (i < x.length || j < y.length) {
+      if (i < x.length && j < y.length && x[i] === y[j]) {
+        i += 1;
+        j += 1;
+      } else if (i < x.length && (j >= y.length || same[i + 1][j] >= same[i][j + 1])) lines.push(gone(x[i++]));
+      else lines.push(come(y[j++]));
+    }
+    return lines;
+  }
+
+  /** Before a view is drawn: keep the form in step with the newest copy of its request. */
+  function follow(here) {
+    if (here.name !== "request" || (form && form.id !== here.id)) leave();
+    if (here.name !== "request") return;
+    const entry = held.get(requestData(here.id));
+    if (!entry) return;
+    const r = entry.doc.request;
+    let sent = sends.get(here.id);
+    // a later round may tell what the read after the press could not
+    if (sent && sent.phase === "unknown" && entry.read[1] > sent.since && (r || entry.doc.became)) {
+      conclude(here.id, sent, entry);
+      sent = sends.get(here.id);
+    }
+    if (!r) {
+      if (form) form.before = null;
+      if (entry.status === 404) forget(here.id);
+      return;
+    }
+    let differs = null; // the lines that changed, when this copy is another text than the last one
+    if (!form) {
+      form = {
+        id: here.id, digest: r.digest, mode: (drafts.get(draftKey(here.id, r.digest)) || {}).mode || "",
+        seen: false, read: new Set(), again: false, changed: null, swapped: null, before: null,
+        since: null,
+      };
+    } else if (form.digest !== r.digest) {
+      differs = { lines: form.before ? difference(wordsOf(form.before), wordsOf(r)) : null };
+      form.digest = r.digest;
+    }
+    // another text of this request was on this screen before, however the person left it
+    const earlier = [...drafts.keys()].some((k) => k.startsWith(here.id + " ") && k !== draftKey(here.id, r.digest));
+    if (differs || earlier) {
+      form.changed = { lines: differs && differs.lines, lost: forget(here.id, r.digest) };
+      Object.assign(form, { mode: "", seen: false, read: new Set(), swapped: clocks() });
+      disarm();
+      release();
+      if (sent && sent.phase === "done") sends.delete(here.id);
+      toTop = true;
+      setTimeout(show, SWAP_MS);
+    }
+    draftOf(here.id, r.digest); // remembers which text this was
+    form.before = r;
+    if (r.approval_state === "valid") forget(here.id);
+    if (!me && stored().length) who(); // whose are they?
+    // what was said after a press is over: an approval ended unused, or somebody else decided
+    if (sent && sent.phase === "done") {
+      const kind = r.approval && r.approval.kind;
+      if (sent.decided ? kind === "lapsed" : kind === "approved") sends.delete(here.id);
+    }
+  }
+
+  const isFresh = (entry) => !entry.stale && ageOf({ at: entry.read }) < FRESH_MS;
+  const locked = (r) => unread(r).length > 0
+    || (!form.seen && (Boolean(form.changed) || form.again || !FREE_RISKS.includes(r.risk)));
+  const swapped = () => Boolean(form.swapped) && ageOf({ at: form.swapped }) < SWAP_MS;
+  const sameText = (a, b) => a.replace(/\r\n?/g, "\n") === b.replace(/\r\n?/g, "\n");
+  const canEdit = (r) => !lacking(r) && typeof r.modified_param === "string" && typeof r.proposal_text === "string";
+
+  /** The end of the text, or of an exact text, has been on the screen. */
+  function readEnd() {
+    if (!form || form.mode === "edit" || document.hidden || stopped) return;
+    const view = viewBox.getBoundingClientRect();
+    const onScreen = (end) => {
+      const at = end.getBoundingClientRect();
+      return view.height > 0 && at.top >= view.top && at.top <= view.bottom;
+    };
+    let more = false;
+    for (const fold of viewBox.querySelectorAll("details.exact")) {
+      const end = fold.open && fold.querySelector(".exactend"); // what is folded away was not read
+      const label = end && KEYS.get(end).slice("to ".length);
+      if (label && !form.read.has(label) && onScreen(end)) {
+        form.read.add(label);
+        more = true;
+      }
+    }
+    const end = viewBox.querySelector(".end");
+    if (!form.seen && end && onScreen(end)) {
+      form.seen = true;
+      more = true;
+    }
+    if (more) show();
+  }
+
+  function turn(mode) {
+    if (mode && !me) who(); // what is typed now is kept for this person only
+    disarm();
+    release();
+    notices.delete(form.id);
+    form.mode = mode;
+    draftOf(form.id, form.digest).mode = mode;
+    toTop = mode === "edit";
+    show();
+    const field = byId(mode === "deny" ? "note" : "edit");
+    if (field) field.focus();
+    else headBox.querySelector("h1").focus({ preventScroll: true }); // "Go back" is gone
+  }
+
+  /** The decision as the website's form sends it.  Only from the opened request, only its own
+   *  text and token, and for an approval only a fresh copy whose end a high risk has seen. */
+  function submit(op, bare) { // bare: a denial without the box for a reason
+    const here = place();
+    const entry = form && held.get(requestData(form.id));
+    const r = entry && entry.doc.request;
+    if (!r || stopped || here.name !== "request" || here.id !== r.id || r.digest !== form.digest
+      || !r.can_decide || !r.token || !["", "done"].includes((sends.get(r.id) || {}).phase || "")) return;
+    if (op !== "deny" && (lacking(r) || swapped())) return;
+    if (op !== "deny" && (!isFresh(entry) || locked(r))) {
+      show();
+      ask();
+      return;
+    }
+    const d = draftOf(r.id, r.digest);
+    const fields = { request_id: r.id, digest: r.digest, decision: op, token: r.token };
+    if (op === "deny" && d.note && !bare) fields.note = d.note.slice(0, MAX_REASON);
+    if (op === "modify") {
+      if (!canEdit(r) || d.edit === null || sameText(d.edit, r.proposal_text)) return;
+      fields.modified_text = d.edit;
+      fields.modified_param = r.modified_param;
+    }
+    if (op !== "approve" && !bare) { // what is sent is what the box shows, or nothing
+      const box = byId(op === "deny" ? "note" : "edit");
+      if (!box) return;
+      if (op === "deny" ? box.value !== d.note : !sameText(box.value, d.edit)) {
+        claims += 1; // drawn again, from what would be sent
+        if (op === "modify") form.swapped = clocks();
+        nothingSent(r.id, titleOf(r.id), "the box did not show what would have been sent. It is drawn again: read it, then send.");
+        setTimeout(show, SWAP_MS);
+        return;
+      }
+    }
+    notices.delete(r.id);
+    send(fields);
+  }
+
+  /** The title of a request, as the hub last gave it. */
+  function titleOf(id) {
+    const own = ((held.get(requestData(id)) || {}).doc || {}).request;
+    const list = ((held.get(REQUESTS) || {}).doc || {}).requests || [];
+    return (own || list.find((r) => r.id === id) || {}).title || "";
+  }
+
+  function nothingSent(id, title, why, nameless) {
+    notices.set(id, { title, said: "Nothing was sent: " + why, nameless });
+    if (form) form.since = null;
+    show();
+  }
+
+  /** The notice of a request as a node.  `elsewhere`: not on that request's view, so with a link to
+   *  it; `inView`: in the part that scrolls, which goes to its top when the notice is new there. */
+  function noticed(id, elsewhere, inView) {
+    const n = notices.get(id);
+    if (!n.since) {
+      n.since = clocks();
+      if (inView) toTop = true;
+    }
+    return keyed("notice " + id, set(el("div", "say", el("b", "", oneLine(n.title || titleOf(id) || "A request")), ": ", n.said, " ",
+      elsewhere ? way(address("/app/requests", { request: id }), "lnk", "Open the request") : null), { role: "status" }));
+  }
+
+  /** A request with an end: after PATIENCE_MS it is no answer, also if it never says so. */
+  function patient(run) {
+    const giveUp = new AbortController();
+    let late = 0;
+    const never = new Promise((_, no) => {
+      late = setTimeout(() => {
+        giveUp.abort();
+        no(new Error("no answer"));
+      }, PATIENCE_MS);
+    });
+    return Promise.race([run(giveUp.signal), never]).finally(() => clearTimeout(late));
+  }
+
+  // how the hub's "already approved" begins, and its word of a button the app does not show then
+  const ALREADY_APPROVED = "this request is already approved ";
+  const DENY_THERE = / Denying it with the Deny button on this card stops it only if it has not run yet\.$/;
+
+  /** `{ out }`, `{ ok, status, said }`, `{ refused, status }`, or `{ status }`: nothing is known. */
+  async function post(fields) {
+    try {
+      return await patient(async (signal) => {
+        const answer = await fetch(DECIDE, {
+          method: "POST", cache: "no-store", credentials: "same-origin", redirect: "manual", signal,
+          headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams(fields).toString(),
+        });
+        const status = answer.status;
+        if (answer.type === "opaqueredirect" || status === 401) return { out: true };
+        const text = await answer.text();
+        let doc = null;
+        try {
+          doc = JSON.parse(text);
+        } catch (err) {
+          /* a refusal is plain text */
+        }
+        if (status === 200 && doc && doc.ok === true && doc.request_id === fields.request_id) {
+          return { ok: true, status, said: String(doc.outcome).startsWith("already") ? String(doc.message) : "" };
+        }
+        if (doc && doc.ok === false && doc.outcome === "refused") return { refused: String(doc.message), status };
+        if (text.startsWith("refused: ")) return { refused: text.slice("refused: ".length).trim(), status };
+        // any other 4xx is an answer too: nothing was filed
+        if (status >= 400 && status < 500 && !doc) {
+          const line = text.trim().split("\n")[0].slice(0, 200);
+          return { refused: line && !line.startsWith("<") ? line : "no reason was given", status };
+        }
+        return { status };
+      });
+    } catch (err) {
+      return { status: 0 };
+    }
+  }
+
+  function barred(why, status) {
+    held.clear();
+    stopped = why;
+    stoppedBy = status;
+    show();
+    plan();
+  }
+
+  async function send(fields) {
+    const id = fields.request_id;
+    const text = fields.modified_text === undefined ? fields.note : fields.modified_text; // what was typed
+    const title = titleOf(id);
+    const sent = { op: fields.decision, digest: fields.digest, phase: "sending", text };
+    sends.set(id, sent); // one in flight for a request
+    discard();
+    show();
+    if (text !== undefined) { // what was typed goes under a name
+      const was = me;
+      const got = await askName();
+      if (got.stop === "out" || got.stop === "denied") {
+        sends.delete(id);
+        barred(got.stop, got.status);
+        return;
+      }
+      const shown = place().id === id ? viewBox.querySelector("pre.sending") : null;
+      const why = got.stop ? "the lab did not say who is signed in. Try again."
+        : !was ? "the lab had not said who you are when you pressed. Read it, then send again."
+          : got.name !== was ? "somebody else is signed in now."
+            : shown && shown.textContent !== el("pre", "", text).textContent
+              ? "the screen did not show what would have been sent. Read it, then send again." : "";
+      if (why) {
+        sends.delete(id);
+        nothingSent(id, title, why, Boolean(got.stop));
+        plan();
+        return;
+      }
+    }
+    const answer = await post(fields);
+    if (answer.out) {
+      sends.delete(id);
+      barred("out", 401);
+      return;
+    }
+    sent.answer = answer;
+    if (answer.ok) forget(id);
+    await check(id);
+  }
+
+  /** Read what is recorded, and only then say it. */
+  async function check(id) {
+    const sent = sends.get(id);
+    if (!sent || sent.phase === "checking" || sent.phase === "done") return;
+    sent.phase = "checking";
+    discard();
+    show();
+    let got;
+    try {
+      got = await patient((signal) => read(requestData(id), signal));
+    } catch (err) {
+      got = { stop: "away" };
+    }
+    if (got.stop === "out" || got.stop === "denied") {
+      Object.assign(sent, { phase: "unknown", since: performance.now() }); // the screen says so
+      barred(got.stop, got.status);
+      return;
+    }
+    const told = !got.stop && (got.doc.request || got.status === 404);
+    if (told) held.set(requestData(id), got);
+    if (told && (got.doc.request || got.doc.became || sent.answer.ok)) conclude(id, sent, got);
+    else Object.assign(sent, { phase: "unknown", since: performance.now() });
+    show();
+    refocus(id);
+    // with nothing known, the next round asks: its answer may be a whole screen of its own
+    if (sent.phase !== "unknown") ask();
+  }
+
+  /** The button that had the focus is gone: what is said of the press gets it. */
+  function refocus(id) {
+    const here = place();
+    if (here.name !== "request" || here.id !== id || stopped) return;
+    const at = viewBox.querySelector(".told") || headBox.querySelector("h1");
+    at.focus({ preventScroll: true });
+    if (at.classList.contains("told")) viewBox.scrollTop = 0; // it stands at the top
+  }
+
+  function conclude(id, sent, { doc }) {
+    const { answer, op } = sent;
+    const r = doc.request;
+    const record = r ? r.approval : doc.became; // whatever its kind: an ended approval is one too
+    const made = !r || (record && record.kind === "approved") ? record : null;
+    const nothing = op === "deny" ? "Nothing was denied" : "Nothing was approved";
+    const hub = answer.refused
+      ? "The hub refused it (HTTP " + answer.status + "): " + answer.refused.replace(DENY_THERE, "").replace(/\.$/, "") + "."
+      : "";
+    Object.assign(sent, { phase: "done", cls: "say", decided: Boolean(answer.ok || made) });
+    if (answer.ok) {
+      sent.cls = op === "deny" ? "say r" : "say g";
+      sent.said = answer.said || (op === "deny" ? "Your denial is recorded. It will not be applied."
+        : op === "modify" ? "Your approval with changes is recorded." : "Your approval is recorded.");
+    } else if (record) {
+      // Never what this press did: the browser may have repeated it, and a repeat is refused.  Only
+      // "approved otherwise than you pressed" cannot be the echo of this press, and matters.
+      const other = answer.refused && answer.refused.startsWith(ALREADY_APPROVED);
+      sent.said = (other ? hub + " " : "") + "This is what is recorded:";
+    } else if (r && r.digest !== sent.digest) {
+      sent.said = ""; // the changed text says it
+    } else if (hub && op !== "deny" && r && lacking(r)) {
+      sent.said = nothing + ". " + hub; // no "again": the reason stands where Approve was
+    } else if (hub) {
+      sent.said = nothing + ". " + hub + " The request was read again: you can give your decision again.";
+    } else {
+      sent.said = "No answer came back. The lab was asked again: no decision on this request is recorded, "
+        + "and it still waits. You can give your decision again.";
+    }
+    if (answer.status === 409 && !sent.decided && r && r.digest === sent.digest && form && form.id === id) {
+      Object.assign(form, { again: true, seen: false, read: new Set(), mode: "" });
+      toTop = true;
+    }
+    if (made) forget(id);
+  }
+
+  const told = (sent) => (sent && sent.phase === "done" && sent.said
+    ? keyed("told", set(el("div", sent.cls + " told", sent.said), { role: "status", tabindex: "-1" })) : null);
+
+  function unsureBar(id) {
+    const { answer } = sends.get(id);
+    return [set(el("p", "hint", answer.ok ? "Your decision is recorded. The lab could not be read to show it."
+      : "We don't know if it arrived. Check again."), { role: "status" }),
+    button("btn pri", () => check(id), "Check again")];
+  }
+
+  function holdButton(op, label, ready) {
+    const key = draftKey(form.id, form.digest) + " " + op;
+    const again = armed && armed.key === key;
+    const node = button("btn hold" + (hold && hold.key === key ? " on" : ""), (e) => {
+      if (e.detail !== 0 || hold) return; // a tap or a click does nothing: the finger has to stay
+      if (armed && armed.key === key) {
+        disarm();
+        submit(op);
+        return;
+      }
+      disarm();
+      armed = { key, timer: setTimeout(() => { armed = null; show(); }, ARM_MS) };
+      show();
+    }, mute(el("i", "")), el("span", "", again ? "Press again to approve" : label));
+    set(node, ready ? { "aria-describedby": "holdhow" } : { "aria-describedby": "holdhow", disabled: "" });
+    return keyed("hold " + key, node);
+  }
+
+  function holdHow() {
+    return [set(el("p", "vh", "With a keyboard or a screen reader, press twice within 5 seconds."), { id: "holdhow" }),
+      keyed("armed", set(el("p", "vh", armed ? "Press again within 5 seconds to approve." : ""), { role: "status" }))];
+  }
+
+  function field(tag, id, value, attrs) {
+    const node = set(el(tag, ""), { id, ...attrs });
+    node.value = value;
+    return keyed(id + " " + claims + " " + draftKey(form.id, form.digest), node);
+  }
+
+  const hint = (text) => (text ? keyed("hint", el("p", "hint", text)) : null);
+
+  /** The buttons under a request: none for one who may not decide. */
+  function decideBar(r, entry) {
+    const since = form.since;
+    form.since = null; // kept only while the denial's button stays
+    if (r.id !== form.id) return null; // not the request that was opened: nothing to decide
+    const sent = sends.get(r.id);
+    if (sent && sent.phase === "unknown") return unsureBar(r.id);
+    if (sent && sent.phase !== "done") return set(el("p", "hint busy", "Checking with the lab\u2026"), { role: "status" });
+    if (sent && sent.decided) {
+      const list = held.get(REQUESTS);
+      const next = ((list && list.doc.requests) || []).find((x) => x.id !== r.id && x.approval_state !== "valid");
+      return el("div", "btns", way("/app/requests", "btn", "All requests"),
+        next ? way(address("/app/requests", { request: next.id }), "btn pri", "Next request") : null);
+    }
+    if (!r.can_decide || !r.token) return null;
+    const d = draftOf(r.id, r.digest);
+    const wait = form.mode && unnamed() ? hint("Checking who is signed in\u2026") : null;
+    const said = notices.has(r.id) ? noticed(r.id) : null;
+    const as = me ? keyed("as", el("p", "hint", "You are signed in as ", oneLine(me))) : null;
+    const cancel = form.mode === "edit" ? "cancel, then " : "";
+    const why = !isFresh(entry) ? "Reading the newest text from the lab\u2026"
+      : unread(r).length ? "Parts of this text are not shown above. "
+        + (cancel ? "Cancel, then read" : "Read") + " the exact text to approve."
+        : !locked(r) ? (swapped() ? "The text has just changed. Approve opens in a moment." : "")
+          : (form.changed || form.again ? "Read it again: " : r.risk === "high" || r.risk === "critical"
+            ? (r.risk === "high" ? "High" : "Critical") + " risk: " : "The risk is not known or not rated: ")
+            + cancel + "scroll to the end of the text to approve.";
+    if (form.mode === "deny") {
+      // a button that files stands where a press was: a second quick one must not file, also not
+      // after it changed its meaning.  Without a name there is no box for a reason, and a denial
+      // needs none; with a box open and no name to be had, both are offered
+      const bare = Boolean(wait);
+      const both = !bare && Boolean((notices.get(r.id) || {}).nameless);
+      const kind = bare ? "bare" : both ? "both" : "file";
+      const shown = since && since.kind === kind ? since : { kind, at: clocks() };
+      form.since = shown;
+      if (shown !== since) setTimeout(show, TAP_MS);
+      const filing = (id, without, label) => {
+        const node = keyed(id, button("btn no", () => submit("deny", without), label));
+        return ageOf(shown) < TAP_MS ? set(node, { disabled: "" }) : node;
+      };
+      const unsent = (bare || both) && d.note ? " Deny without a reason leaves out what you typed." : "";
+      const buttons = el("div", "btns", button("btn", () => turn(""), "Go back"),
+        bare ? null : filing("file", false, "Deny this request"),
+        bare || both ? filing("bare", true, "Deny without a reason") : null);
+      if (bare) return [said, wait, hint("The box for a reason opens once the lab has said it." + unsent), buttons];
+      return [said, set(el("label", "", "Why? The agent reads this. You can leave it empty."), { for: "note" }),
+        field("input", "note", d.note, { type: "text", maxlength: String(MAX_REASON) }), as, hint(unsent.trim()), buttons];
+    }
+    if (form.mode === "edit" && canEdit(r)) {
+      const changed = d.edit !== null && !sameText(d.edit, r.proposal_text);
+      return [said, wait || hint(why || (changed ? "" : "Change the text first.")), wait ? null : as, holdHow(),
+        el("div", "btns", button("btn small", () => turn(""), "Cancel"),
+          holdButton("modify", "Hold to approve with changes", !wait && !why && changed))];
+    }
+    if (lacking(r)) {
+      return [said, keyed("why not", set(el("div", "say", whyNot(r)), { role: "status" })),
+        el("div", "btns", button("btn no", () => turn("deny"), "Deny"))];
+    }
+    return [said, hint(why), holdHow(), el("div", "btns", button("btn no", () => turn("deny"), "Deny"),
+      canEdit(r) ? button("btn small", () => turn("edit"), "Edit") : null,
+      holdButton("approve", "Hold to approve", !why))];
+  }
+
+  function changedNote(r) {
+    if (!form || !form.changed) return null;
+    const { lines, lost } = form.changed;
+    return [set(el("div", "say", el("b", "", r.approval_state === "valid" ? "" : "Nothing was approved or denied. "),
+      "This request changed since you read it. Read it again.",
+      lost ? " What you had typed about the earlier text was not kept." : ""), { role: "status" }),
+    lines === null ? el("p", "m gap", "The earlier text is not kept here, so the change cannot be marked.")
+      : !lines.length ? el("p", "m gap", "None of the words shown here differ: what the request covers did.")
+        : el("div", "card", el("h3", "", "What changed"),
+          lines.map(([kind, text]) => el("p", "", el("span", "m", kind === "ins" ? "New: " : "Gone: "),
+            el(kind, "", oneLine(/[ \t]$/.test(text) ? JSON.stringify(text) : text)))))];
+  }
+
+  // ---------------------------------------------------------------- parts of the views
+  /** A box to type in draws hidden characters as nothing: say which it holds. */
+  function unseen(text) {
+    const found = [...new Set(pieces(text).filter((_, n) => n % 2))];
+    return found.length ? keyed("unseen", el("p", "say", "The box holds hidden characters it does not show: "
+      + found.map(code).join(", ") + ". Cancel: the exact text marks where they stand.")) : null;
+  }
+
+  const heading = (title, count) => el("h2", "", el("span", "", title), count === undefined ? null : el("small", "", count));
+  const rows = (...kids) => el("div", "rows", kids);
+
+  function row(link, title, sub, extra) {
+    const kids = [el("span", "", title, sub ? el("span", "m", sub) : null), extra, link ? chevron() : null];
+    return link ? add(set(link, { class: "row" }), kids) : el("div", "row", kids);
+  }
+
+  const again = () => button("btn pri", ask, asking ? "Asking the lab\u2026" : "Try again");
+
+  /** A whole screen for one thing to say, below the page's title.  `art`: its picture. */
+  const full = (art, title, said, ...ways) => el("div", "full", art, el("h2", "", title),
+    [said].flat().filter(Boolean).map((s) => el("p", "", s)), ways);
+  /** The same instead of the page: its title is the page's. */
+  const stopScreen = (art, title, said, ...ways) => el("div", "full", art,
+    set(el("h1", "", title), { tabindex: "-1" }), el("p", "", said), ways);
+
+  const question = () => mute(el("div", "st unk big", "?"));
+  const unmeasured = (...said) => full(question(), NOT_MEASURED, said, again());
+  const waitForIt = () => el("p", "m calm", "Asking the lab\u2026");
+
+  /** Where a card or row of the home page leads: its reading in the app, else the website. */
+  function onward(item) {
+    if (item.reading) return way(address("/app/reading", item.reading));
+    return item.links.length ? out(item.links[0].href) : null;
+  }
+
+  function card(item, now) {
+    const kids = [
+      tag(item.tag, item.state), el("div", "t", item.title), el("p", "", item.sentence),
+      item.do && el("p", "do", el("b", "", "What to do: "), item.do),
+      item.who && el("p", "do", el("b", "", "Who: "), item.who),
+      item.trend_said && el("p", "m", "Trend: ", item.trend_said, "."),
+      el("p", "m", joined(item.when, lastRead(item.last_read, now))),
+    ];
+    if (item.reading) return keyed(item.id, add(way(address("/app/reading", item.reading), "card"), kids));
+    return keyed(item.id, el("div", "card", kids, item.links.map((l) => out(l.href, "lnk", l.said))));
+  }
+
+  function lane({ id, title, count, calm, items }, now) {
+    if (!count && !calm) return null;
+    const more = count - items.length;
+    const list = id === "now" ? items.map((i) => card(i, now)) : rows(items.map((i) => keyed(i.id,
+      row(onward(i), i.title, joined(i.who ? "Who: " + i.who : i.sentence, i.when), tag(i.tag, i.state)))));
+    return [heading(title, count), count ? list : el("div", "card", el("p", "", calm)),
+      more > 0 ? out("/", "lnk", more + " more on the website") : null];
+  }
+
+  function pinCard(source, item, one, now) {
+    const unread = one.state === "unknown" || one.state === "stale";
+    return keyed(source + " " + item, add(way(address("/app/reading", { source, item }), "card pin"), [
+      el("span", "m", one.name), el("strong", "", one.value || (unread ? "?" : "")), spark(one.trend, one.state),
+      el("span", "pinned", tag(one.tag, one.state), el("span", "m", unread ? NOT_MEASURED : null)),
+      el("span", "m", joined(one.said, lastRead(one.last_read, now)))]));
+  }
+
+  function ownPin([source, item]) {
+    const entry = held.get(readingData(source, item));
+    if (!entry) {
+      return keyed(source + " " + item, way(address("/app/reading", { source, item }), "card pin",
+        el("span", "m", item), waitForIt()));
+    }
+    const one = (entry.doc.readings || [])[0];
+    const gone = { name: item, state: "unknown", tag: "? UNKNOWN", value: null, said: entry.doc.why, trend: null };
+    return pinCard(source, item, one ? { ...one, said: one.trend ? one.trend.said : one.sentence } : gone, entry.now);
+  }
+
+  function line({ title, note, stations }, n) {
+    const shape = { warn: "M9 2l7 13H2z", fail: "M3 3h12v12H3z" };
+    const stop = (s) => (from(shape, s.look, "") ? draw("path", { d: shape[s.look] }) : draw("circle", { cx: 9, cy: 9, r: 6 }));
+    const track = el("span", "trk", stations.map((s, i) => [i ? el("u", "") : null,
+      picture({ viewBox: "0 0 18 18", class: "stn " + look(s.look) }, stop(s))]));
+    const bad = stations.filter((s) => s.look !== "ok").length;
+    return keyed("line " + title, el("details", "ln l" + (n % 4), el("summary", "",
+      el("span", "lname", el("b", "", title), el("span", "m", note)), mute(track),
+      el("span", "vh", bad ? bad + " of " + stations.length + " stations are not OK" : "every station is OK")),
+    el("ol", "", stations.map((s) => el("li", look(s.look), el("b", "", s.title), " ", tag(s.tag, s.look),
+      el("span", "m", s.short))))));
+  }
+
+  const RISK_CLASS = Object.fromEntries(RISKS.map((r) => [r, r]));
+  const requestTags = (r) => el("div", "tags",
+    el("span", "tag " + from(RISK_CLASS, r.risk === "low" ? "" : r.risk, ""), // nobody's green but the filer's own
+      r.risk === "unrated" ? "risk unrated" : r.risk + " risk, the filer's own word"),
+    el("span", "tag " + from(VERDICTS, r.verdict.look, ""), r.verdict.said),
+    r.grounding && r.grounding.outcome !== "none"
+      ? el("span", "tag " + from(GROUNDINGS, r.grounding.outcome, "amber"), r.grounding.said) : null,
+    el("span", "tag", oneLine(r.kind)));
+
+  // how the hub's sentence of a standing approval ends; the view's own line says it on the phone
+  const TO_APPLY = / - waiting for the bridge to apply it\.$/;
+
+  /** What was decided about a request: the hub's sentence, and why a part of it is not known. */
+  const decision = (made) => (made
+    ? el("div", from(DECIDED, made.kind, "say"),
+      [made.kind === "approved" ? made.said.replace(TO_APPLY, ".") : made.said, made.why].filter(Boolean).join(" ")) : null);
+
+  /** What the home page says when it says nothing else: why, in the hub's words. */
+  const homeWhy = (entry) => (entry.doc.why ? unmeasured(entry.doc.why) : null);
+
+  // ---------------------------------------------------------------- the views
+  // Each gives { title, main, wait?, age?, back?, tab?, bar? }.  `wait`: there is no answer yet.
+  const VIEWS = {
+    now() {
+      const page = { title: "Now", tab: "/app" };
+      const entry = held.get(HOME);
+      if (!entry) return { ...page, wait: true, main: waitForIt() };
+      const { doc, now } = entry;
+      if (doc.why) return { ...page, main: homeWhy(entry) };
+      const n = doc.requests;
+      const said = doc.requests_said;
+      const read = lastRead(doc.requests_last_read, now);
+      const words = n === null && !said.startsWith(NOT_MEASURED) ? [NOT_MEASURED, el("em", "", said)]
+        : [n && said.startsWith(n + " ") ? said.slice(String(n).length + 1) : said, read ? el("em", "", read) : null];
+      const hero = way("/app/requests", "hero" + (n === null ? " dead" : n ? "" : " calm"),
+        el("strong", "", n === null ? "?" : n), " ", el("span", "", words), chevron());
+      return { ...page, age: newest(doc.sources, now), main: [hero, doc.lanes.map((l) => lane(l, now))] };
+    },
+
+    requests() {
+      const page = { title: "Approvals", tab: "/app/requests" };
+      const entry = held.get(REQUESTS);
+      if (!entry) return { ...page, wait: true, main: waitForIt() };
+      const { doc, now } = entry;
+      if (!doc.requests) {
+        return { ...page, main: unmeasured(doc.why, doc.last_read && "The approvals service last answered at " + stamp(doc.last_read, now) + ".") };
+      }
+      const open = doc.requests.filter((r) => r.approval_state !== "valid");
+      const armed = doc.requests.filter((r) => r.approval_state === "valid");
+      const count = (k) => open.filter((r) => r.risk === k).length;
+      const kinds = [...RISKS, "unrated"].filter(count);
+      if (!kinds.includes(risk)) risk = "all";
+      const chip = (k, label, n) => keyed(k, set(button("", () => { risk = k; show(); }, label + " " + n), { "aria-pressed": String(risk === k) }));
+      const chips = set(el("div", "chips", chip("all", "All", open.length), kinds.map((k) => chip(k, k, count(k)))), { role: "group", "aria-label": "Filter by risk" });
+      const list = open.filter((r) => risk === "all" || r.risk === risk).map((r) => keyed(r.id,
+        way(address("/app/requests", { request: r.id }), "card",
+          el("span", "m", oneLine(joined(r.agent, r.created && "asked " + stamp(r.created, now)))), el("div", "t", oneLine(r.title)),
+          r.summary ? el("p", "m", r.summary) : null, requestTags(r))));
+      const waits = (r) => keyed(r.id, row(way(address("/app/requests", { request: r.id })), oneLine(r.title), oneLine(r.agent)));
+      const unread = doc.unread ? el("div", "say", doc.unread === 1 ? "One request" : doc.unread + " requests",
+        " could not be read; look at the hub's page. ", out("/approvals", "lnk", "The hub's page")) : null;
+      return {
+        ...page, age: lastRead(doc.last_read, now), main: [
+          unread, open.length > 1 ? chips : null,
+          list.length ? list : unread ? null : el("div", "card", el("div", "t", "Nothing waits for a decision"), el("p", "m", "New requests show up here.")),
+          armed.length ? [heading("Approved, waiting to run", armed.length), rows(armed.map(waits))] : null],
+      };
+    },
+
+    request(here) {
+      const page = { title: "Request", tab: "/app/requests", back: "/app/requests" };
+      const entry = held.get(requestData(here.id));
+      if (!entry) return { ...page, wait: true, main: waitForIt() };
+      const { doc, status, now } = entry;
+      const r = doc.request;
+      const sent = sends.get(here.id);
+      const unsure = sent && sent.phase === "unknown" ? unsureBar(here.id) : null;
+      if (!r && status !== 404) return { ...page, main: unmeasured(doc.why), bar: unsure };
+      if (!r) {
+        const became = doc.became;
+        return {
+          ...page, main: [decision(became), el("div", "card", el("p", "", doc.why)),
+            way("/app/requests", "btn wide", "All requests")], bar: unsure,
+        };
+      }
+      const bar = decideBar(r, entry);
+      if (inFlight(here.id) && sent.text !== undefined && !doubted) { // no box while it goes out
+        return { ...page, bar, main: [el("h2", "t top", "Sending this text"), el("pre", "sending", sent.text)] };
+      }
+      if (form.mode === "edit" && r.can_decide && canEdit(r)) {
+        const d = draftOf(r.id, r.digest);
+        // every other text goes out with the change: it stands here as on the request's own view
+        const further = [noteLines(r), alsoPart(r), otherTexts(r),
+          exactTexts(r).filter((x) => x.label !== "Exact text").map(exactFold)];
+        return {
+          ...page, title: "Edit, then approve", bar, main: unnamed() ? further : [
+            el("p", "m gap", "You approve exactly the text in this box. The agent sees that you changed it."),
+            set(el("label", "", "Proposal text"), { for: "edit" }),
+            field("textarea", "edit", d.edit === null ? r.proposal_text : d.edit, { rows: "14", spellcheck: "false" }),
+            unseen(d.edit === null ? r.proposal_text : d.edit), further],
+        };
+      }
+      const list = held.get(REQUESTS);
+      const checked = (list && list.doc.last_read) || doc.last_read;
+      const approved = r.approval && r.approval.kind === "approved";
+      const verdict = from(VERDICTS, r.verdict.look, "none");
+      // a value of the request, as the page writes it: a tab marked, the blanks standing
+      const fact = (word, text) => (text ? [el("dt", "", word), el("dd", "", el("code", "", oneLine(text)))] : null);
+      // what a program asks for; of a proposal it says only how the hub files it
+      const does = [fact("Action", r.action), fact("Target", r.target)];
+      const filed = r.action === "vault.gate";
+      const title = el("h2", "t top", oneLine(r.title));
+      return {
+        ...page, bar,
+        main: [
+          changedNote(r),
+          approved ? el("p", "st waits", "Waiting for the lab to apply it") : null,
+          el("p", "m", oneLine(joined(r.agent, r.created && "asked " + stamp(r.created, now)))), title,
+          r.summary ? el("p", "", r.summary) : null, requestTags(r), noteLines(r),
+          // for one who gets no button the reason stands here
+          lacking(r) && !bar ? el("div", "say", whyNot(r)) : null,
+          decision(r.approval),
+          r.note ? el("div", "say", r.note) : null,
+          el("section", "rev " + verdict,
+            r.review_html ? [el("h3", "", "The validator says: ", r.verdict.said), rendered(r, "review_html")]
+              : el("h3", "up", r.grounding.said)),
+          r.text_param ? el("p", "m", "the proposal is the ", named(r.text_param)) : null,
+          r.proposal_html ? rendered(r, "proposal_html") : null,
+          alsoPart(r),
+          otherTexts(r),
+          r.params_text ? el("pre", "", r.params_text) : null,
+          exactTexts(r).map(exactFold),
+          el("div", "card", el("dl", "", fact("Asked by", r.agent), r.actor !== r.agent && fact("Sent by", r.actor),
+            filed ? null : does, checked && fact("Last read", stamp(checked, now)))),
+          keyed("end", el("div", "end")),
+          el("details", "fold", el("summary", "", "Technical text"),
+            el("dl", "", filed ? does : null, r.file ? [el("dt", "", "File"), el("dd", "", el("code", "", r.file))] : null,
+              el("dt", "", "Text id"), el("dd", "", el("code", "", r.digest)))),
+          out(address("/approvals", { request: r.id }), "lnk", "Full page"),
+        ],
+      };
+    },
+
+    lab() {
+      const page = { title: "Lab", tab: "/app/lab" };
+      const entry = held.get(HOME);
+      if (!entry) return { ...page, wait: true, main: waitForIt() };
+      const { doc, now } = entry;
+      if (doc.why) return { ...page, main: homeWhy(entry) };
+      const cards = [...pins.map(ownPin), ...doc.pins.filter((p) => !pinned(p.source, p.item)).map((p) => pinCard(p.source, p.item, p, now))];
+      const unread = doc.running_count === null; // a job that is known still shows
+      const more = unread ? 0 : doc.running_count - doc.running.length;
+      return {
+        ...page, age: newest(doc.sources, now), main: [
+          heading("Pinned"), cards.length ? cards : el("p", "m", "Nothing pinned. Open any reading and pin it."),
+          doc.lines.length ? [heading("Running now"), rows(doc.lines.map(line))] : null,
+          heading("Running jobs", unread ? "?" : doc.running_count),
+          unread ? el("div", "card", el("div", "t", NOT_MEASURED), el("p", "m", doc.running_said)) : null,
+          doc.running.length ? rows(doc.running.map((r) => row(null, r.module + " / " + r.item, r.summary, el("span", "m end", lastRead(r.last_read, now)))))
+            : unread ? null : el("p", "m", "Nothing is running right now."),
+          more > 0 ? out("/", "lnk", more + " more on the website") : null,
+          heading("Everything the hub watches"),
+          rows(doc.sections.map((s) => keyed(s.id, row(out(s.href), s.title, s.sentence, tag(s.tag, s.look))))),
+          el("details", "fold", el("summary", "", "When the hub last read each source (" + doc.sources.length + ")"),
+            rows(doc.sources.map((s) => keyed(s.id, row(null, s.title, joined(lastRead(s.last_read, now) || "never read",
+              s.last_try && s.last_try !== s.last_read && "last try " + stamp(s.last_try, now)), tag(s.tag, s.state)))))),
+        ],
+      };
+    },
+
+    more() {
+      const page = { title: "More", tab: "/app/more" };
+      const entry = held.get(HOME);
+      if (!entry) return { ...page, wait: true, main: waitForIt() };
+      const { doc } = entry;
+      const list = held.get(REQUESTS);
+      // no rule about who may decide without the Approvals page, and none is known from an error
+      const may = !list || list.status !== 200 ? null : list.doc.can_decide ? "read and approve requests" : "read requests, not approve them";
+      return {
+        ...page, main: [
+          doc.why ? homeWhy(entry) : null,
+          rows(row(way("/app/brief"), "Daily brief", "What the lab did, and what waits")),
+          heading("Better on the website"), el("p", "m gap", "Wide or long pages. You are already signed in there."),
+          rows(row(out("/"), "The website's home page", "Everything the hub shows"),
+            (doc.website || []).map((p) => row(out(p.href), p.title))),
+          doc.user ? [heading("Signed in"), el("div", "card", el("dl", "", el("dt", "", "As"), el("dd", "", doc.user),
+            may ? [el("dt", "", "May"), el("dd", "", may)] : null))] : null,
+        ],
+      };
+    },
+
+    brief() {
+      const page = { title: "Daily brief", tab: "/app/more", back: "/app/more" };
+      const entry = held.get(BRIEF);
+      if (!entry) return { ...page, wait: true, main: waitForIt() };
+      const { doc, now } = entry;
+      const stale = doc.stale ? el("div", "say", doc.stale) : null;
+      const said = doc.page;
+      if (!said) return { ...page, main: [stale, el("div", "card", el("p", "", doc.why))] };
+      return {
+        ...page, main: [
+          stale, el("p", "m", "Written " + stamp(doc.last_read, now)), el("h2", "t top", said.title), el("p", "m", said.covers),
+          el("p", "gap", said.summary), heading("What waits for you", said.needs.length),
+          said.needs.length ? rows(said.needs.map((x) => row(null, x.said, null, tag(x.tag, x.look)))) : el("div", "card", el("p", "", said.calm)),
+          said.sections.map((s) => [el("h2", "", el("span", "", s.title), tag(s.tag, s.look)), s.said.map((x) => el("p", "", x)),
+            s.cards.map((c) => el("div", "card", c.tag ? tag(c.tag, c.look) : null, el("div", "t", c.title), c.said ? el("p", "", c.said) : null,
+              c.meta ? el("p", "m", c.meta) : null))]),
+          el("p", "m", said.written_by)],
+      };
+    },
+
+    reading(here) {
+      const back = (history.state && history.state.from) === "/app/lab" ? "/app/lab" : "/app";
+      const page = { title: "Reading", tab: back, back };
+      const entry = held.get(readingData(here.source, here.item));
+      if (!entry) return { ...page, wait: true, main: waitForIt() };
+      const { doc, status, now } = entry;
+      if (!doc.readings && status !== 404) return { ...page, main: unmeasured(doc.why) };
+      const list = doc.readings || [];
+      const home = held.get(HOME);
+      const hubs = home && (home.doc.pins || []).some((p) => p.source === here.source && p.item === here.item);
+      const mine = pinned(here.source, here.item);
+      const label = mine ? "Unpin from Lab" : "Pin to Lab";
+      const pinning = hubs && !mine ? el("p", "m", "Pinned for everybody on this hub.")
+        : !mine && (!list.length || pins.length >= MAX_PINS) ? (list.length ? el("p", "m", "You have " + MAX_PINS + " pins. Unpin one to pin this.") : null)
+          : button("btn wide", () => pin(here.source, here.item), label);
+      return { ...page, main: [doc.why ? el("div", "card", el("p", "", doc.why)) : null, list.map((one) => reading(one, now)), pinning] };
+    },
+
+    lost: () => ({
+      title: "No such page", tab: "",
+      main: full(question(), "There is no such page in the app", "The address may be old or cut short.", way("/app", "btn pri", "Go to Now")),
+    }),
+  };
+
+  function reading(one, now) {
+    const unread = one.state === "unknown" || one.state === "stale";
+    const ways = one.facts.filter((f) => f.href);
+    const doing = one.facts.find((f) => f.id === "do");
+    const when = one.facts.find((f) => f.id === "when");
+    const facts = one.facts.filter((f) => !f.href && f !== doing && f !== when);
+    const figure = one.value || (unread ? NOT_MEASURED : null);
+    return keyed(one.id, el("article", "", tag(one.tag, one.state), el("h2", "t top", one.name),
+      one.sentence ? el("p", "", one.sentence) : null, when ? el("p", "m", when.text) : null,
+      figure || one.trend ? el("div", "card pin", el("span", "m", unread ? "Now" : "Last value"), el("strong", one.value ? "" : "words", figure),
+        spark(one.trend, one.state), one.trend ? el("span", "m", "Trend: ", one.trend.said, ".") : null,
+        one.normal ? el("span", "m", one.normal) : null) : null,
+      doing ? el("div", "say", el("b", "", doing.word + ": "), doing.text) : null,
+      el("div", "card", el("dl", "", facts.map((f) => [el("dt", "", f.word), el("dd", "", f.text)]),
+        el("dt", "", "Last read"), el("dd", "", one.last_read ? stamp(one.last_read, now) : "never, or not known"))),
+      ways.length ? rows(ways.map((f) => row(out(f.href), f.text, f.word + ", on the website"))) : null,
+      one.what ? el("p", "m gap", one.what) : null,
+      one.technical ? el("details", "fold", el("summary", "", "Technical text"), el("pre", "", one.technical)) : null));
+  }
+
+  // ---------------------------------------------------------------- when nothing can be shown
+  const crossed = (...paths) => picture({ width: 96, height: 96, viewBox: "0 0 96 96", class: "art" },
+    paths.map((d, n) => draw("path", { d, class: n === paths.length - 1 ? "slash" : "" })));
+  const signIn = () => way("/oauth2/sign_in?rd=" + encodeURIComponent(location.href), "btn pri", "Sign in");
+  /** What is known of a press whose outcome the screens have not said yet. */
+  function unknown() {
+    const open = [...sends.values()].filter((s) => s.phase !== "done");
+    if (!open.length) return "";
+    return (open.some((s) => s.answer && s.answer.ok) ? " Your decision is recorded."
+      : " We don't know if your decision arrived.") + " The request says what is recorded once it can be read.";
+  }
+  const STOPS = {
+    away: () => stopScreen(crossed("M14 40a50 50 0 0 1 68 0M28 55a30 30 0 0 1 40 0M48 72h.01", "M18 14l60 68"), "The phone can't reach the lab",
+      "Away from home, the hub works only over the lab's VPN. Turn it on, then try again. The app shows no old figures, because they could look fine when they aren't." + unknown(), again()),
+    out: () => stopScreen(mark(84), "Your sign-in has ended", "Sign in. You come back to the page you were on."
+      + (![...drafts.values()].some(typed) ? "" : kept ? " What you typed is kept."
+        : " What you typed will be gone after the sign-in: it could not be kept under your name.") + unknown(), signIn()),
+    denied: () => stopScreen(crossed("M28 44v-8a20 20 0 0 1 40 0v8M22 44h52v36H22z", "M48 56v12"), "This account may not read the hub",
+      "You are signed in and the lab can be reached, but the hub refused this account (HTTP 403). Whoever runs the lab can add it to the group that may read the hub."
+      + unknown(), again(),
+      out("/", "lnk", "The public status page")),
+    down: () => stopScreen(question(), "The hub gives no answer", "The phone reached the lab, but what came back was not the hub's answer (HTTP " + stoppedBy + "). The app shows no old figures." + unknown(), again()),
+    // HTTP 404: this copy of the app is all that is left of it
+    gone: () => stopScreen(question(), "This hub has no phone app", "The hub answers, but it no longer has the phone app.", again(),
+      button("btn", renew, "Load the new app"), out("/", "lnk", "The website"), el("p", "m", "HTTP " + stoppedBy)),
+    old: () => stopScreen(question(), "This app is older than the hub", "The hub answers in a way this copy of the app does not know. Load the new one.", button("btn pri", renew, "Load the new app")),
+    broken: () => stopScreen(question(), "The app could not draw this", "The hub did answer. The website shows the same.", again(), out("/", "lnk", "The website")),
+  };
+  const STOP_TITLES = {
+    away: "Out of reach", out: "Signed out", denied: "No access", down: "No answer", gone: "No app", old: "Old app", broken: "Not drawn",
+  };
+
+  /** Give up this copy of the app, worker and store, and ask the hub for the page. */
+  async function renew() {
+    try {
+      const worker = await navigator.serviceWorker.getRegistration("/app");
+      if (worker) await worker.unregister();
+      const names = await caches.keys();
+      await Promise.all(names.filter((n) => n.startsWith("hubapp-shell-")).map((n) => caches.delete(n)));
+    } catch (err) {
+      /* no worker or no store here: the page itself is asked for again */
+    }
+    location.reload();
+  }
+
+  // ---------------------------------------------------------------- drawing
+  let risk = "all"; // the chip chosen on Approvals
+  let arrived = false; // a change of view: draw anew, and move the focus to its title
+  let wantTop = 0;
+  let drawn = ""; // which screen stands there now
+  let whole = ""; // the address whose view stands there with its answer, or ""
+  let aside = null; // that view, while a screen without an answer stands in its place
+  const positions = new Map();
+
+  function show() {
+    const here = place();
+    const why = stopped;
+    let page;
+    try {
+      if (why) {
+        // nothing of a request stays behind a screen that gives no answer: only what was typed
+        release();
+        disarm();
+        for (const [id, sent] of sends) if (sent.phase === "done") sends.delete(id);
+        if (form) {
+          Object.assign(form, { before: null, seen: false, read: new Set(), changed: form.changed && { ...form.changed, lines: null }, since: null });
+        }
+        if (why === "out") stash();
+        if (why === "out" || why === "denied") doubt(); // another may sign in
+      } else follow(here);
+      page = why ? { stop: why, main: STOPS[why]() } : VIEWS[here.name](here);
+    } catch (err) {
+      console.error(err);
+      page = { stop: "broken", main: STOPS.broken() };
+    }
+    const entry = page.wait || page.stop || here.name === "lost" ? null : held.get(needs(here)[0]);
+    const old = entry && isOld(entry)
+      ? keyed("old", set(el("div", "say", "Last answer from the lab: " + stamp(new Date(entry.now).toISOString(), entry.now + ageOf(entry))
+        + ". What you see may have changed since."), { role: "status" })) : null;
+    const screen = page.stop ? "stop " + page.stop : spot();
+    const blank = Boolean(page.stop || page.wait);
+    // Who is signed out or refused leaves no text behind, not even out of sight.
+    const barred = page.stop === "out" || page.stop === "denied";
+    if (arrived || barred) aside = null;
+    // One lost round must not lose the reader's place: the view is put aside, nowhere to be seen,
+    // and is made to say the new answer when it comes back.
+    const leaves = blank && !barred && !arrived && whole === spot();
+    if (leaves) {
+      // of a request only the reader's place is kept, never its text
+      aside = { at: spot(), nodes: here.name === "request" ? [] : [...viewBox.childNodes], top: viewBox.scrollTop, focus: document.activeElement };
+    }
+    const back = !blank && aside && aside.at === spot() ? aside : null;
+    if (!blank) aside = null;
+    const anew = arrived || leaves || Boolean(back) || screen !== drawn;
+    if (anew) viewBox.replaceChildren(...(back ? back.nodes : []));
+    document.title = (page.stop ? STOP_TITLES[page.stop] : page.title) + " \u00b7 Lab hub";
+    headBox.hidden = Boolean(page.stop);
+    fill(headBox, page.stop ? [] : [
+      page.back ? keyed("back", way(page.back, "ico", icon("back"), el("span", "vh", "Back"))) : mark(34),
+      set(el("h1", "", page.title), { tabindex: "-1" }),
+      page.age ? el("span", "age", page.age) : null]);
+    // every open notice, the one of the request on the screen first and, with a bar, down there
+    const own = here.name === "request" ? here.id : null;
+    const open = page.stop || page.wait ? [] : [...notices.keys()].filter((id) => !(id === own && page.bar))
+      .sort((a, b) => (b === own) - (a === own));
+    // what became of a press: drawn here, so that no view of a request can leave it out
+    const said = page.stop || page.wait || own === null ? null : told(sends.get(own));
+    fill(viewBox, [old, open.map((id) => noticed(id, id !== own, true)), said, page.main]);
+    barBox.hidden = !page.bar;
+    fill(barBox, [page.bar]);
+    tabsBox.hidden = Boolean(page.bar);
+    fill(tabsBox, TABS.map(([to, name]) => tab(to, name, page)));
+    if (anew && drawn) {
+      const kept = back && back.focus !== document.body && back.focus.isConnected ? back.focus : null;
+      (kept || (page.stop ? viewBox : headBox).querySelector("h1")).focus({ preventScroll: true });
+    }
+    if (anew) viewBox.scrollTop = back ? back.top : 0;
+    if (!page.wait && wantTop) {
+      viewBox.scrollTop = wantTop;
+      wantTop = 0;
+    }
+    arrived = false;
+    drawn = screen;
+    whole = blank ? "" : spot();
+    if (toTop && !blank) {
+      viewBox.scrollTop = 0;
+      toTop = false;
+    }
+    readEnd();
+  }
+
+  function tab(to, name, page) {
+    const n = to === "/app/requests" && !page.stop ? waiting() : undefined;
+    const badge = n === undefined || n === 0 ? null
+      : el("span", n === null ? "badge not" : "badge", n === null ? "?" : n, el("span", "vh", n === null ? " not known how many wait" : " waiting"));
+    const node = way(to, "tab", icon(to), el("span", "", name), badge);
+    return page.tab === to ? set(node, { "aria-current": "page" }) : node;
+  }
+
+  // ---------------------------------------------------------------- moving about
+  function arrive(position) {
+    for (const [id, n] of notices) { // the view is left: what stood on it long enough was seen
+      if (n.since && ageOf({ at: n.since }) >= READ_MS) notices.delete(id);
+      else n.since = null;
+    }
+    disarm();
+    release();
+    arrived = true;
+    wantTop = position || 0;
+    for (const [url, entry] of [...held]) if (isOld(entry)) held.delete(url);
+    ask();
+  }
+
+  const spot = () => location.pathname + location.search;
+
+  function go(to) {
+    const before = spot();
+    positions.set(before, viewBox.scrollTop);
+    if (history.state && history.state.from === to) {
+      history.back(); // where the person came from: no second copy of it in the history
+      return;
+    }
+    if (to !== before) history.pushState({ from: before }, "", to);
+    arrive(TABS.some(([path]) => path === to) && to !== before ? positions.get(to) : 0);
+  }
+
+  document.addEventListener("click", (e) => {
+    const hit = e.target instanceof Element ? e.target.closest("a[href], button") : null;
+    if (!hit || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    if (ACTS.has(hit)) {
+      ACTS.get(hit)(e);
+      return;
+    }
+    const to = hit.nodeName === "A" ? new URL(hit.href) : null;
+    if (!to || to.origin !== location.origin || !Object.hasOwn(PLACES, to.pathname)) return; // the website's
+    e.preventDefault();
+    go(to.pathname + to.search);
+  });
+  window.addEventListener("popstate", () => {
+    positions.set(drawn, viewBox.scrollTop); // the address is the new one already
+    arrive(positions.get(spot()));
+  });
+  /** Out of sight, or back: a finger no longer counts and no copy of a text is fresh. */
+  function interrupted() {
+    for (const n of notices.values()) n.since = null; // out of sight is not read
+    doubt();
+    release();
+    disarm();
+    for (const entry of held.values()) if (entry.doc.request) entry.stale = true;
+  }
+  document.addEventListener("visibilitychange", () => {
+    interrupted();
+    if (document.hidden) plan();
+    else ask();
+  });
+  window.addEventListener("pageshow", (e) => {
+    if (!e.persisted) return;
+    interrupted();
+    who(); // another person may have signed in meanwhile
+    ask();
+  });
+  window.addEventListener("blur", () => {
+    release();
+    disarm();
+    show();
+  });
+
+  // ---------------------------------------------------------------- press and hold
+  document.addEventListener("pointerdown", (e) => {
+    if (hold) {
+      release(); // a second finger
+      return;
+    }
+    const node = e.target instanceof Element ? e.target.closest("button.hold") : null;
+    if (!node || node.disabled || e.button || e.isPrimary === false) return;
+    disarm();
+    const key = KEYS.get(node);
+    const op = key.slice(key.lastIndexOf(" ") + 1);
+    hold = {
+      node, key: key.slice("hold ".length), pointer: e.pointerId,
+      timer: setTimeout(() => {
+        hold = null;
+        node.classList.remove("on");
+        if (node.isConnected && !node.disabled && !document.hidden) submit(op);
+      }, HOLD_MS),
+    };
+    node.classList.add("on");
+  });
+  document.addEventListener("pointermove", (e) => {
+    if (!hold || e.pointerId !== hold.pointer) return;
+    const box = hold.node.getBoundingClientRect(); // a finger stays captured: ask where it is
+    if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) release();
+  });
+  for (const end of ["pointerup", "pointercancel"]) document.addEventListener(end, release);
+  document.addEventListener("contextmenu", (e) => {
+    if (e.target instanceof Element && e.target.closest("button.hold")) e.preventDefault();
+  });
+  document.addEventListener("keydown", (e) => {
+    // a key held down must not count as the second press
+    if (e.repeat && e.target instanceof Element && e.target.closest("button.hold")) e.preventDefault();
+  });
+  document.addEventListener("input", (e) => {
+    if (!form || !["note", "edit"].includes(e.target.id)) return;
+    const d = draftOf(form.id, form.digest);
+    d.mode = form.mode;
+    if (e.target.id === "note") d.note = e.target.value;
+    else {
+      d.edit = sameText(e.target.value, form.before.proposal_text) ? null : e.target.value;
+      show();
+    }
+  });
+  viewBox.addEventListener("scroll", readEnd, { passive: true });
+  viewBox.addEventListener("toggle", readEnd, true); // an exact text was opened
+  window.addEventListener("resize", readEnd);
+
+  history.scrollRestoration = "manual";
+  ask();
+  if (navigator.serviceWorker) {
+    // the app works without it: it only starts slower, and says less when the lab is out of reach
+    navigator.serviceWorker.register("/app/sw.js", { scope: "/app", updateViaCache: "none" }).catch(() => {});
+  }
+})();

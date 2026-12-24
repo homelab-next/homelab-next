@@ -10,6 +10,8 @@
     "schema",
     "why",
     "title",
+    "user",
+    "website",
     "requests",
     "requests_said",
     "requests_last_read",
@@ -40,6 +42,42 @@
         "null"
       ],
       "minLength": 1
+    },
+    "user": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Who asks, as the front door names them; null: it named nobody."
+    },
+    "website": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "title",
+              "href"
+            ],
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "href": {
+                "$ref": "#/$defs/href"
+              }
+            }
+          }
+        }
+      ],
+      "description": "The hub's wide or long pages that this hub has, by their menu titles, for the app to link."
     },
     "requests": {
       "type": [
@@ -358,6 +396,11 @@
           "type": "null"
         }
       },
+      "website": {
+        "not": {
+          "type": "null"
+        }
+      },
       "requests_said": {
         "not": {
           "type": "null"
@@ -412,6 +455,9 @@
   "else": {
     "properties": {
       "title": {
+        "type": "null"
+      },
+      "website": {
         "type": "null"
       },
       "requests_said": {

@@ -299,6 +299,9 @@
         "params_text",
         "also",
         "not_shown",
+        "not_shown_why",
+        "text_param",
+        "notes",
         "modified_param",
         "token"
       ],
@@ -491,6 +494,27 @@
             "type": "string"
           },
           "description": "The names of parameters the page could not show. While there is one, approving is refused (deny stays possible); can_decide still says only what this person may do."
+        },
+        "not_shown_why": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The page's own words for why approving is refused; null while nothing is in the way."
+        },
+        "text_param": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The name of the parameter the proposal text is."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The lines the page says about the request beside its texts and parameters."
         },
         "modified_param": {
           "type": [

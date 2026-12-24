@@ -12,6 +12,7 @@
     "last_read",
     "can_decide",
     "waiting",
+    "unread",
     "requests"
   ],
   "properties": {
@@ -45,6 +46,14 @@
       ],
       "minimum": 0,
       "description": "How many still need a decision; null: not measured."
+    },
+    "unread": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "Rows of the broker's answer that could not be read and are not in requests; waiting counts them. null: not measured."
     },
     "requests": {
       "anyOf": [
@@ -150,6 +159,11 @@
           "type": "null"
         }
       },
+      "unread": {
+        "not": {
+          "type": "null"
+        }
+      },
       "requests": {
         "not": {
           "type": "null"
@@ -160,6 +174,9 @@
   "else": {
     "properties": {
       "waiting": {
+        "type": "null"
+      },
+      "unread": {
         "type": "null"
       },
       "requests": {

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import app_driver
 import pytest
 from status_helpers import REGISTRY, Clock, FakeHttp
 
@@ -37,3 +38,12 @@ def make_hub(tmp_path, clock):
         return StatusHub(specs, StateStore(tmp_path / "state.json", clock=clock), clock=clock, **kw)
 
     return make
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _the_app_driver_ends_with_the_session():
+    """The phone app's tests share one node process per worker, and so do those of the Approvals
+    page's script (app_driver.py)."""
+    yield
+    app_driver.SHARED.close()
+    app_driver.OUTCOME.close()
