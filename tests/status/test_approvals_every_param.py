@@ -800,14 +800,35 @@ def _deep(n):
     return v
 
 
+def _writes(value):
+    """The compact JSON of ``value``, or None where this Python cannot write it: before 3.12
+    ``json`` stops near 1000 levels, a later one far deeper."""
+    try:
+        return json.dumps(value, sort_keys=True, ensure_ascii=False)
+    except RecursionError:
+        return None
+
+
 @pytest.mark.parametrize("params", [{"a": _deep(9000)}, {"a": [0] * 100_000, "b": "x"}])
-def test_json_too_deep_or_too_large_to_lay_out_stays_compact_and_whole(served, params):  # noqa: F811
-    _, site = served()
-    row = _row(params)
+def test_json_too_deep_or_too_large_to_lay_out_is_whole_or_not_approvable(served, broker, params):  # noqa: F811
+    broker.rows = [row := _row(params)]
+    base, site = served()
     card = site._request_block(row, "operator", T0, True)
-    assert A.COMPACT_WORDS in card and len(card) < 2_000_000 and 'value="deny"' in card
-    assert json.dumps(params, sort_keys=True, ensure_ascii=False).replace('"', "&quot;") in card
-    assert _app(site, row)["not_shown"] == [] and 'value="approve"' in card
+    one = AppSite(None, approvals=site)._one(row, "operator", True, T0)
+    assert len(card) < 2_000_000 and 'value="deny"' in card
+    if (text := _writes(params)) is not None:
+        assert A.COMPACT_WORDS in card and text.replace('"', "&quot;") in card
+        assert _app(site, row)["not_shown"] == [] and 'value="approve"' in card
+        return
+    assert (
+        "This request cannot be drawn: RecursionError. Something in it is nested too deeply to "
+        "show. It cannot be approved here; denying it stays possible."
+    ) in card
+    assert 'value="approve"' not in card
+    assert one["not_shown"] == ["params"] and one["modified_param"] is None
+    status, _, said = _post(base, _form(site))
+    assert status == 409 and b"cannot be drawn: RecursionError" in said and broker.calls == []
+    assert _post(base, _form(site, decision="deny"))[0] == 303 and broker.calls[0][0] == "deny"
 
 
 def test_the_compact_net_does_not_take_a_1_for_a_10(served, monkeypatch):  # noqa: F811

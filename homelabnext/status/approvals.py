@@ -1045,6 +1045,13 @@ def undrawable(error: str) -> str:
     return f"this request cannot be drawn: {error}"
 
 
+def undrawable_why(error: str) -> str:
+    """The plain reason after :func:`undrawable`, where the error's name does not tell a person."""
+    if error == "RecursionError":  # Python before 3.12 stops near 1000 levels
+        return " Something in it is nested too deeply to show."
+    return ""
+
+
 def cannot_approve(r: Mapping[str, Any]) -> str:
     """Why the card of ``r`` offers no Approve, or "": part of it is not shown, or not drawn."""
     f = _read(r)
@@ -2104,8 +2111,8 @@ class ApprovalsSite:
         out = (
             f'<div class="pane" id="{_e(rid)}" data-needs="1"><div class="ap r-none">'
             f'<details open><summary><span class="t">{_e(rid)}</span></summary><dl>{facts}</dl>'
-            f'</details><p class="xmiss">{_e(said[0].upper() + said[1:])}. It cannot be approved '
-            "here; denying it stays possible.</p>"
+            f'</details><p class="xmiss">{_e(said[0].upper() + said[1:])}.{undrawable_why(error)} '
+            "It cannot be approved here; denying it stays possible.</p>"
         )
         if can_decide and not isinstance(r, _NotARow) and not approval_valid(r):
             values = (

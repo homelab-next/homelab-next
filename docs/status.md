@@ -1618,6 +1618,8 @@ parameters the card says *too many parameters to show* and does the same. Denyin
 that ends it) gives no verdict and no answer; the whole stands as text and the card offers *Deny*
 only, and an approval, with changes or without, answers `409`.
 JSON nested deeper than 32, or longer than 500,000 characters laid out, is shown compact and whole.
+Python before 3.12 cannot write JSON nested near 1000 levels: that card says it is nested too
+deeply to show and offers *Deny* only.
 A risk badge says it is the filer's own word, and `low` is grey, not green. A text the bridge cut
 says `cut: N of M bytes`. Right-to-left letters are announced: text is shown in stored order. A
 combining mark with no letter before it is marked. A request that cannot be drawn gets its own card
