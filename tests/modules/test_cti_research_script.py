@@ -328,6 +328,19 @@ def test_tags_hold_only_ids_found_in_the_text_in_valid_form(env):
     assert tags["dimefil"] == []  # a brief on a list with no dimefil scheme is never DIMEFIL-tagged
 
 
+def test_tags_name_what_the_report_says_not_what_its_source_list_or_links_hold():
+    text = (
+        "## Intelligence\n\nThe actor used **CVE-2026-12345** and T1566 [1]"
+        "[2](https://news.example.com/zero-day-cve-2026-77777-t1190).\n\n"
+        "## Sources\n\n[1] Exploit Public-Facing Application, T1190 (source nr: 1)\n"
+        "   URL: https://attack.example.org/techniques/T1190/\n\n"
+        "[2] CVE-2026-99999 explained (source nr: 2)\n   URL: https://example.net/CVE-2026-99999\n\n"
+        "## Research Metrics\n- Search Iterations: 51\n"
+    )
+    tags = mod.make_tags(text, {"subject": "China", "report_type": "brief"}, {})
+    assert (tags["cve"], tags["attack"]) == (["CVE-2026-12345"], ["T1566"])
+
+
 def test_dimefil_tags_come_from_headings_with_real_content_only(env):
     with Front(report=report(COUNTRY)) as f:
         make_config(env, f.url)
