@@ -173,6 +173,10 @@ def test_the_dockerfile_pins_its_base_its_wheels_git_and_the_model():
     assert "git=1:" in text and "snapshot.debian.org/archive/debian/2026" in text
     assert "semantic_model.py /opt/hnx-context/model" in text  # the per-file sha256 fetcher
     assert "HF_HUB_OFFLINE=1" in text and "TRANSFORMERS_OFFLINE=1" in text
+    # one commit, one digest: nothing written at install time stays different between two builds
+    assert "/var/log/apt" in text and "/var/log/dpkg.log" in text
+    assert "/var/cache/ldconfig/aux-cache" in text and "--no-compile" in text
+    assert "PYTHONHASHSEED=0 python -m compileall" in text and "unchecked-hash" in text
     req = (MODULE / "image" / "requirements.txt").read_text()
     pins = [x for x in req.splitlines() if "==" in x and not x.startswith((" ", "#"))]
     assert pins and all(x.rstrip().endswith("\\") for x in pins)
