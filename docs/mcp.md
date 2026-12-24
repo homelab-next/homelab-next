@@ -287,6 +287,28 @@ agents from each other, not an account from itself.
   or `not_measured_reason` gets null there (not counted in the 64000), and the answer's `note` says
   which keys and in how many rows; `name`, `state` and `verdict` are never filled in. An acceptance
   contract reads such a null as "no value", so a rule that asks for one still rejects the row.
+  **A finding that does not fit its contract** is refused, twice. The environment variable
+  `HNX_VAULT_CONTRACTS` names a YAML file `{agent: contract file}`: the acceptance contract of each
+  agent, the same file the controller judges the run with. It is no setting on purpose: a release
+  that does not know it serves as before, so the two can be rolled out and back in any order. What is
+  known at the call is applied with the verifier's meaning (`finding.required_front_matter` and
+  `values`; a list's `min_items`, `item_fields`, `verdict_one_of`, `row_rules`); the answer's last
+  line, the number of findings and `consistency` stay the controller's. The mode (`shadow`,
+  `enforce`) does not matter here. The answer is an ordinary result, `{written: false, refused}`,
+  not an MCP error, because an agent runtime may pause a server after a few errors in a row; it
+  names rows, fields and what is expected. A finding is never lost over this: the third refusal of
+  one agent, with no more than 30 minutes between one and the next (counted in the server's memory over all its lanes and overlapping
+  runs; a written finding or a restart starts at zero) writes it as sent. The answer is then
+  `{path, written: true, fits: false}`, and the header key `contract_misfit` holds one line, "Rows do
+  not fit the contract: ...", with at most three of the reasons. It is a header key so that the body
+  opens as the agent wrote it. Rows the tool cannot write as front matter (an unknown key, a nested
+  value) are then kept as one JSON line in `rows_as_sent`, and there is no `items` list. The
+  controller judges that finding as any other. Each refusal, and each such write, is one line in
+  the server's log (agent, lane, check and field names, no contents). The tool's description and schema say the same demands for that caller. A named
+  file that is missing, broken, has a key this server does not know, or asks for a row field the
+  tool could never satisfy stops the server at start (run `--check` with the variable set to see
+  it first). An agent not named is treated as without contracts.
+  The examples `orchestrator/internal/accept/testdata/finding_rows.json` are tested by both.
 * `write_verdict(proposal, verdict, body, severity?, duplicate_of?, superseded_by?, new_items?)`: only for a lane with `verdicts: true` (which
   then has no `write_finding`); files `<findings_prefix><proposal>` with a `verdict:` line, and
   replaces the lane's own earlier verdict on that proposal, stamps `proposal_sha256` and `written_at`, refuses a DUPLICATE without an existing `duplicate_of`, and is bound to the text that was read (the whole proposal is read with `read_vault_file` first); see [mcp-vault](mcp-vault.md).
