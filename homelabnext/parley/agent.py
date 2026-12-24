@@ -63,11 +63,18 @@ NOT_ANSWERING = "The model is not answering."
 UNREADABLE = "The model's answer could not be read."
 NO_ANSWER = "I have no answer."
 OUT_OF_ROUNDS = "I could not finish that within the limits."
+#: what the last round is asked, without tools. The sentence is needed: without it a model writes
+#: the call it can no longer make as the text of its answer.
+LAST_ROUND = (
+    "No more reads are possible for this question. Answer it now, from what you have read, and say "
+    "what you could not read."
+)
 NOT_SENT = "I could not send the details to your phone."
 SPEECH_DOWN = "Speech is down; the answer is shown as text."
 MAX_READ_BACK = 3
 _DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
+_CALL_AS_TEXT = re.compile(r"<\|?/?tool_call|</?function[=>]|\[TOOL_CALLS\]", re.I)
 _CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -172,7 +179,10 @@ class Parley:
         ]
         cancel = turn.cancel
         timings = timing.current() or timing.TurnTimings()
-        for _ in range(self._limits.max_rounds):
+        for left_rounds in range(self._limits.max_rounds, 0, -1):
+            last = left_rounds == 1 and len(messages) > 2
+            if last:
+                messages.append({"role": "user", "content": LAST_ROUND})
             if cancel is not None and cancel.is_set():
                 return "", False
             left = self._limits.model_turn_s - (self._clock() - started)
@@ -181,7 +191,7 @@ class Parley:
             asked = timings.clock()
             try:
                 reply = self._model.chat(
-                    messages, self._tools,
+                    messages, () if last else self._tools,
                     first_token_s=min(self._limits.model_first_token_s, left), turn_s=left,
                     cancel=cancel,
                 )  # fmt: skip
@@ -192,7 +202,13 @@ class Parley:
             finally:
                 timings.add_model(timings.clock() - asked)
             if not reply.tool_calls:
+                if last and _CALL_AS_TEXT.search(reply.content):
+                    break  # a call written as text is no answer
                 return plain(reply.content) or NO_ANSWER, False
+            if last:  # not made, but on record like every call a model asks for
+                for call in reply.tool_calls:
+                    self._dispatcher.dispatch(turn, call, closed=True)
+                break
             messages.append(self._assistant(reply.content, reply.tool_calls))
             for i, call in enumerate(reply.tool_calls):
                 called = timings.clock()

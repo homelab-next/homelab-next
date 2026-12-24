@@ -251,7 +251,10 @@ class Dispatcher:
         return turn.cases
 
     # ------------------------------------------------------------------ the one place
-    def dispatch(self, turn: Turn, call: RawToolCall, *, initiator: str = "model") -> Outcome:
+    def dispatch(
+        self, turn: Turn, call: RawToolCall, *, initiator: str = "model", closed: bool = False
+    ) -> Outcome:
+        """``closed``: the question has no more reads; the call is refused and recorded."""
         started = self._clock()
         name = call.name if _NAME.fullmatch(call.name) else NOT_A_TOOL
         entry = self._tools.get(name)
@@ -275,7 +278,8 @@ class Dispatcher:
             turn.calls += 1
         over = initiator == "model" and turn.calls > self._limits.max_tool_calls
         stopped = turn.cancel is not None and turn.cancel.is_set()
-        if over or stopped or entry is None or call.oversize or turn.no_case is not None:
+        ended = closed or stopped or turn.no_case is not None
+        if over or ended or entry is None or call.oversize:
             return finish("refused", REFUSED)
         try:
             parsed = json.loads(call.arguments or "{}")

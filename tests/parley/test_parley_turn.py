@@ -31,7 +31,7 @@ from parley_fakes import (
 )
 
 from homelabnext.agent.envelope import wrap_untrusted
-from homelabnext.parley.agent import ANSWER_CAP, Answer
+from homelabnext.parley.agent import ANSWER_CAP, LAST_ROUND, Answer
 from homelabnext.parley.dispatch import StartError
 from homelabnext.parley.llm import ModelClient, ModelUnavailable, resolve_model_url
 from homelabnext.parley.service import CASE_TOOLS_OFF, build
@@ -283,7 +283,7 @@ def test_a_model_that_keeps_calling_tools_is_stopped_by_the_turn_limits(world):
         script,
         limits=Limits(
             max_tool_calls=2,
-            max_rounds=3,
+            max_rounds=4,
             tool_timeout_s=0.5,
             model_first_token_s=1.0,
             model_turn_s=5.0,
@@ -291,7 +291,61 @@ def test_a_model_that_keeps_calling_tools_is_stopped_by_the_turn_limits(world):
     )
     ans = p.ask("loop")
     assert ans.text == "I could not finish that within the limits. The details are on your screen."
+    assert [r["status"] for r in recs(sink)] == ["ok", "ok", "refused", "refused"] and len(
+        mcls.calls
+    ) == 2
+
+
+def test_the_last_round_is_asked_for_the_answer_and_has_no_tools(world):
+    script = [tool_round("orch_queue_now", {}, f"c{i}") for i in range(2)]
+    p, sink, _mcls, lcls = make(world, [*script, text_round("Two reads, no more.")])
+    ans = p.ask("queue?")
+    assert ans.text.startswith("Two reads, no more.")
+    first, _second, last = (r["body"] for r in lcls.requests)
+    assert first["tools"] and "tools" not in last
+    assert last["messages"][-1] == {"role": "user", "content": LAST_ROUND}
+    assert last["messages"][-2]["role"] == "tool" and len(recs(sink)) == 2
+    assert not any(m["content"] == LAST_ROUND for m in _second["messages"])
+
+
+def test_a_call_in_the_last_round_is_not_made_but_recorded(world):
+    script = [tool_round("orch_queue_now", {}, f"c{i}") for i in range(3)]
+    p, sink, mcls, _ = make(world, script)
+    assert p.ask("queue?").text.startswith("I could not finish that within the limits.")
     assert [r["status"] for r in recs(sink)] == ["ok", "ok", "refused"] and len(mcls.calls) == 2
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "<tool_call>\n<function=orch_running>",
+        "One moment. </TOOL_CALL>",
+        "<function=orch_running>",
+        "<|tool_call>orch_running",
+        "[TOOL_CALLS] orch_running",
+    ],
+)
+def test_a_call_written_as_text_is_no_answer_in_the_last_round(world, said):
+    script = [tool_round("orch_queue_now", {}, f"c{i}") for i in range(2)]
+    p, *_ = make(world, [*script, text_round(said)])
+    assert p.ask("queue?").text.startswith("I could not finish that within the limits.")
+
+
+def test_an_answer_may_speak_of_a_function(world):
+    said = "The delay is < function limit."
+    script = [tool_round("orch_queue_now", {}, f"c{i}") for i in range(2)]
+    p, *_ = make(world, [*script, text_round(said)])
+    assert p.ask("queue?").text.startswith(said)
+    p, *_ = make(world, [text_round("The log line is <function=start>.")])
+    assert p.ask("what is in the log?").text.startswith("The log line is")
+
+
+def test_one_round_alone_still_has_its_tools(world):
+    p, sink, _mcls, lcls = make(
+        world, [tool_round("orch_queue_now", {})], limits=Limits(max_rounds=1)
+    )
+    assert p.ask("queue?").text.startswith("I could not finish that within the limits.")
+    assert lcls.requests[0]["body"]["tools"] and [r["status"] for r in recs(sink)] == ["ok"]
 
 
 def test_several_calls_in_one_round_are_each_dispatched_and_recorded(world):
