@@ -1,0 +1,107 @@
+{
+ "sources_markdown": "[1] W (source nr: 1)\n   URL: https://w.example.com/a\n\n[2, 3, 4] D (source nr: 2, 3, 4)\n   URL: /library/document/01234567-89ab-cdef-0123-456789abcdef/chunks#chunk-0\n   Collection: open shelf\n\n[5] E (source nr: 5)\n   URL: /library/document/fedcba98-7654-3210-fedc-ba9876543210/chunks#chunk-2\n   Collection: open shelf\n\n\n",
+ "resources": [
+  {
+   "url": "https://w.example.com/a",
+   "title": "W",
+   "metadata": {
+    "original_data": {
+     "title": "W",
+     "link": "https://w.example.com/a",
+     "snippet": "web words",
+     "source_engine": "web_search",
+     "index": "1"
+    }
+   }
+  },
+  {
+   "url": "/library/document/01234567-89ab-cdef-0123-456789abcdef/chunks#chunk-0",
+   "title": "D",
+   "metadata": {
+    "original_data": {
+     "title": "D",
+     "link": "/library/document/01234567-89ab-cdef-0123-456789abcdef/chunks#chunk-0",
+     "snippet": "words of chunk 0 of D",
+     "source_id": "01234567-89ab-cdef-0123-456789abcdef",
+     "metadata": {
+      "source_id": "01234567-89ab-cdef-0123-456789abcdef",
+      "chunk_index": 0,
+      "collection_name": "open shelf",
+      "document_id": "01234567-89ab-cdef-0123-456789abcdef",
+      "source_type": "document"
+     },
+     "source_engine": "collection_x",
+     "url": "/library/document/01234567-89ab-cdef-0123-456789abcdef/chunks#chunk-0",
+     "index": "2"
+    }
+   }
+  },
+  {
+   "url": "/library/document/01234567-89ab-cdef-0123-456789abcdef/chunks#chunk-1",
+   "title": "D",
+   "metadata": {
+    "original_data": {
+     "title": "D",
+     "link": "/library/document/01234567-89ab-cdef-0123-456789abcdef/chunks#chunk-1",
+     "snippet": "words of chunk 1 of D",
+     "source_id": "01234567-89ab-cdef-0123-456789abcdef",
+     "metadata": {
+      "source_id": "01234567-89ab-cdef-0123-456789abcdef",
+      "chunk_index": 1,
+      "collection_name": "open shelf",
+      "document_id": "01234567-89ab-cdef-0123-456789abcdef",
+      "source_type": "document"
+     },
+     "source_engine": "collection_x",
+     "url": "/library/document/01234567-89ab-cdef-0123-456789abcdef/chunks#chunk-1",
+     "index": "3"
+    }
+   }
+  },
+  {
+   "url": "/library/document/01234567-89ab-cdef-0123-456789abcdef/chunks#chunk-2",
+   "title": "D",
+   "metadata": {
+    "original_data": {
+     "title": "D",
+     "link": "/library/document/01234567-89ab-cdef-0123-456789abcdef/chunks#chunk-2",
+     "snippet": "words of chunk 2 of D",
+     "source_id": "01234567-89ab-cdef-0123-456789abcdef",
+     "metadata": {
+      "source_id": "01234567-89ab-cdef-0123-456789abcdef",
+      "chunk_index": 2,
+      "collection_name": "open shelf",
+      "document_id": "01234567-89ab-cdef-0123-456789abcdef",
+      "source_type": "document"
+     },
+     "source_engine": "collection_x",
+     "url": "/library/document/01234567-89ab-cdef-0123-456789abcdef/chunks#chunk-2",
+     "index": "4"
+    }
+   }
+  },
+  {
+   "url": "/library/document/fedcba98-7654-3210-fedc-ba9876543210/chunks#chunk-2",
+   "title": "E",
+   "metadata": {
+    "original_data": {
+     "title": "E",
+     "link": "/library/document/fedcba98-7654-3210-fedc-ba9876543210/chunks#chunk-2",
+     "snippet": "words of chunk 2 of E",
+     "source_id": "fedcba98-7654-3210-fedc-ba9876543210",
+     "metadata": {
+      "source_id": "fedcba98-7654-3210-fedc-ba9876543210",
+      "chunk_index": 2,
+      "collection_name": "open shelf",
+      "document_id": "fedcba98-7654-3210-fedc-ba9876543210",
+      "source_type": "document"
+     },
+     "source_engine": "collection_x",
+     "url": "/library/document/fedcba98-7654-3210-fedc-ba9876543210/chunks#chunk-2",
+     "index": "5"
+    }
+   }
+  }
+ ],
+ "inline": "First [[2]](/library/document/01234567-89ab-cdef-0123-456789abcdef/chunks#chunk-0). Second [[3]](/library/document/01234567-89ab-cdef-0123-456789abcdef/chunks#chunk-0). Third [[4]](/library/document/01234567-89ab-cdef-0123-456789abcdef/chunks#chunk-0). Both [[3]](/library/document/01234567-89ab-cdef-0123-456789abcdef/chunks#chunk-0)[[4]](/library/document/01234567-89ab-cdef-0123-456789abcdef/chunks#chunk-0). Other [[5]](/library/document/fedcba98-7654-3210-fedc-ba9876543210/chunks#chunk-2). Web [[1]](https://w.example.com/a).\n\n"
+}

@@ -13,7 +13,7 @@
 #     "0": the research was judged ok and no alert post failed
 #     "1": the run ended not ok (empty, engine_error, no-result, private-source, timeout, engine_unavailable) or an alert post failed; its record and last-run summary are written
 #     "2": refused before any work (bad arguments, a job table or list that does not validate, a run file the dispatcher's reader refused)
-#     "143": stopped by SIGTERM (the research is asked to terminate; no record)
+#     "143": stopped by SIGTERM (the research is asked to terminate; a record only if the report was in hand, status pending, and no last-run summary)
 """The driver of module cti-research (modules/cti-research/README.md).
 
 Commands::
@@ -156,13 +156,22 @@ HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 APPENDED_RE = re.compile(r"^## Sources\b", re.MULTILINE)
 SOURCE_ENTRY_RE = re.compile(r"^\[([\d, ]+)\][^\n]*\n[ \t]*URL:[ \t]*(\S+)", re.MULTILINE)
 COLLECTION_RE = re.compile(r"^[ \t]+Collection:[ \t]*\S.*$", re.MULTILINE)
-# a library entry's address as a relative path (a public site may hold the same words in a path)
-LIBRARY_RE = re.compile(r"(?<![\w.\-/])/library/document/[\w-]*")
-# a library address in full (fragment and view included), and the one shape that names a chunk
-LIBRARY_PATH_RE = re.compile(r"(?<![\w.\-/])/library/document/[^\s<>\"'()\[\]]*[\w/]")
-LIBRARY_CHUNK_RE = re.compile(
-    r"/library/document/([0-9A-Fa-f-]{32,64})(?:/chunks)?#chunk-(\d{1,6})\Z"
+# an address into the document library: a relative path, or the service's other spelling of one (a
+# public site may hold the same words in a path of its own)
+_LIBRARY = (
+    r"(?:https?://(?:[^\s/@\"'()\[\]]*@)?library\.document(?::\d+)?/"
+    r"|(?<![\w.\-/])/(?:library|lib)/document/)"
 )
+LIBRARY_RE = re.compile(_LIBRARY + r"[\w-]*", re.IGNORECASE)
+# the address in full (fragment and view included), its document, and the one shape that names a chunk
+LIBRARY_PATH_RE = re.compile(_LIBRARY + r"[^\s<>\"'()\[\]]*[\w/]", re.IGNORECASE)
+LIBRARY_DOC_RE = re.compile(_LIBRARY + r"([0-9A-Fa-f-]{32,64})(?![0-9A-Fa-f-])", re.IGNORECASE)
+LIBRARY_CHUNK_RE = re.compile(
+    _LIBRARY + r"([0-9A-Fa-f-]{32,64})(?:/chunks)?/?#chunk-(\d{1,6})\Z", re.IGNORECASE
+)
+ENTRY_SPLIT_RE = re.compile(r"^(?=\[[\d, ]+\])", re.MULTILINE)  # where a source list's entry starts
+COLLECTION_PAGE_RE = re.compile(r"""href=["']/library/collections/([0-9A-Za-z-]+)["']""")
+DIGEST_COUNT_RE = re.compile(r"^- (?:Reports|Items): (\d{1,6})[ \t]*$", re.MULTILINE)
 DIGEST_HEAD_RE = re.compile(r"^#{1,2} .*$", re.MULTILINE)  # "## " starts an entry, both end one
 # what may stand outside the entries: the title and the digest's own counts
 PREAMBLE_RE = re.compile(r"(?:#.*|- (?:Source|TLP|Reports|Items|CVEs):.*)?\Z")
@@ -171,6 +180,7 @@ DIGEST_WORDS = "one of these pages, through a digest"
 DIGEST_SHOWN = 10
 DIGEST_LINE_RE = re.compile(rf"\n[ \t]*{DIGEST_WORDS}: ([^\n]*)")
 LIBRARY_BUDGET_S = 300  # for all of a report's library reads: the unit's time limit still runs
+MAX_RESOURCES = 64 << 20  # the research's own rows carry each result's text
 ORIGINS = ("one", "several", "none", "restricted")
 IPV4_RE = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)")
 # a heading or label under which a report lists sources instead of saying something
@@ -429,14 +439,14 @@ class Engine:
         self.sign_ins = 0
 
     def _call(
-        self, method: str, path: str, data=None, headers=None, ok=(200,)
+        self, method: str, path: str, data=None, headers=None, ok=(200,), limit=MAX_BODY
     ) -> tuple[int, bytes]:
         req = urllib.request.Request(
             self.base + path, data=data, method=method, headers=headers or {}
         )
         try:
             with self.opener.open(req, timeout=self.timeout) as r:
-                status, body = r.status, r.read(MAX_BODY)
+                status, body = r.status, r.read(limit)
         except urllib.error.HTTPError as e:
             status, body = e.code, b""
             e.close()
@@ -527,6 +537,28 @@ class Engine:
         page.feed(out.decode("utf-8", "replace"))
         return page.sections
 
+    def resources(self, rid: str) -> dict[int, set[str]]:
+        """{citation number: the address of its own result}. The appended source list has one
+        entry per document, with one chunk's address for all of its numbers."""
+        _, out = self._call("GET", f"/research/api/resources/{rid}", limit=MAX_RESOURCES)
+        try:
+            rows = json.loads(out)["resources"]
+            found: dict[int, set[str]] = {}
+            for row in rows:
+                index = str(row["metadata"]["original_data"]["index"])
+                if index.isascii() and index.isdigit():
+                    found.setdefault(int(index), set()).add(str(row["url"]))
+        except (ValueError, KeyError, TypeError) as e:
+            raise EngineUnavailable("resources: unreadable answer") from e
+        return found
+
+    def document_collections(self, document: str) -> list[str]:
+        """The ids of every collection a document is in, indexed there or not."""
+        _, out = self._call("GET", f"/library/document/{document}")
+        if len(out) >= MAX_BODY or b"</html>" not in out[-4096:]:
+            raise EngineUnavailable("document: the page is not whole")
+        return COLLECTION_PAGE_RE.findall(out.decode("utf-8", "replace"))
+
     def terminate(self, rid: str) -> bool:
         """Best effort, never raises: the engine keeps a research it was not told to drop."""
         try:
@@ -604,23 +636,39 @@ def _digest(document: str) -> tuple[list[tuple[int, int, str | None]], list[tupl
             urls = [m.group(1) for line in block if (m := ENTRY_URL_RE.match(line))]
             listed = all(line.startswith("- ") or ENTRY_URL_RE.match(line) for line in block)
             entries.append((start, end, urls[0] if listed and len(urls) == 1 else None))
-        elif not all(PREAMBLE_RE.match(x.strip()) for x in document[start:end].splitlines()):
+        # only the digest's own top is preamble: after an entry nothing is
+        elif entries or not all(
+            PREAMBLE_RE.match(x.strip()) for x in document[start:end].splitlines()
+        ):
             strays.append((start, end))
     return entries, strays
 
 
-def chunk_origins(document: str, chunk: str, private_domains=()) -> list[str] | None:
+def _counted(document: str) -> bool:
+    """Whether the digest holds exactly as many entries as it says: text quoted into one can
+    carry a heading and a "URL:" line of its own."""
+    heads = [m.start() for m in DIGEST_HEAD_RE.finditer(document) if m.group(0)[:3] == "## "]
+    said = DIGEST_COUNT_RE.findall(document[: heads[0]] if heads else document)
+    return len(said) == 1 and int(said[0]) == len(heads)
+
+
+def chunk_origins(
+    document: str, chunk: str, private_domains=(), until: float | None = None
+) -> list[str] | None:
     """The addresses of the digest entries a chunk lies in, or None when its origin is not wholly
-    known: the chunk is not in the document's text, lies in no entry, holds words outside every
-    entry, or one of its entries gives no public address. The whole entry is read, so a chunk that
+    known: the digest's entries are not the number it gives, the chunk is not in its text, lies in
+    no entry, holds words outside every entry, or one of its entries gives no public address; None
+    too when the time (until, on the monotonic clock) is up. The whole entry is read, so a chunk that
     starts inside one entry and runs into the next is not given the second one's address alone."""
     needle = chunk.strip()
     entries, strays = _digest(document)
     found: list[str] = []
     at = document.find(needle) if needle else -1
-    if at < 0:
+    if at < 0 or not _counted(document):
         return None
     while at >= 0:  # every place the chunk's words stand
+        if until is not None and time.monotonic() >= until:
+            return None
         end = at + len(needle)
 
         def touched(a, b, at=at, end=end):
@@ -630,9 +678,12 @@ def chunk_origins(document: str, chunk: str, private_domains=()) -> list[str] | 
         if not inside or any(touched(a, b) for a, b in strays):
             return None
         for url in inside:
+            # the address is written into a markdown link: nothing that could end it or start another
             if url is None or not public_host(url, private_domains) or not _encodes(url):
                 return None
-            found.append(url)
+            if set(url) & set("[]<>\"'`\\"):
+                return None
+            found.append(url.replace("(", "%28").replace(")", "%29"))
         at = document.find(needle, at + 1)
     return list(dict.fromkeys(found))
 
@@ -650,74 +701,101 @@ def library_paths(text: str, listed: list[str]) -> list[str]:
     return list(dict.fromkeys(LIBRARY_PATH_RE.findall("\n".join([text, *listed]))))
 
 
-def collection_names(text: str) -> dict[str, set[str]]:
-    """{library address: the collections the service's own source list names for it}."""
+def _split_tail(text: str) -> tuple[str, str]:
     starts = [m.start() for m in APPENDED_RE.finditer(text)]
-    out: dict[str, set[str]] = {}
-    path = ""
-    for line in text[starts[-1] :].split("\n") if starts else []:
-        if entry := re.match(r"[ \t]*URL:[ \t]*(\S+)", line):
-            path = entry.group(1)
-        elif line.startswith("["):
-            path = ""
-        elif path and (named := re.match(r"[ \t]+Collection:[ \t]*(.*\S)", line)):
-            out.setdefault(path, set()).add(named.group(1).strip())
-    return out
+    return (text[: starts[-1]], text[starts[-1] :]) if starts else (text, "")
+
+
+def _entry(block: str) -> dict | None:
+    """A source list's entry that names a library document, else None. "size" is how much of the
+    block is the entry; whatever follows it is the report's."""
+    m = SOURCE_ENTRY_RE.match(block)
+    if not m or not (doc := LIBRARY_DOC_RE.match(m.group(2))):
+        return None
+    size, collections = m.end(), set()
+    size = block.find("\n", size) + 1 or len(block)
+    while named := re.compile(r"[ \t]+Collection:[ \t]*([^\n]*\S)[ \t]*(?:\n|\Z)").match(
+        block, size
+    ):
+        collections.add(named.group(1).strip())
+        size = named.end()
+    head = block.split("\n", 1)[0]
+    title = re.sub(r"^\[[\d, ]+\][ \t]*|[ \t]*\(source nr:[\d, ]*\)[ \t]*$", "", head)
+    return {
+        "numbers": sorted(_numbers(m.group(1))),
+        "title": title,
+        "document": doc.group(1).lower(),
+        "collections": collections,
+        "size": size,
+    }
+
+
+def library_entries(text: str) -> list[dict]:
+    return [e for block in ENTRY_SPLIT_RE.split(_split_tail(text)[1]) if (e := _entry(block))]
 
 
 def library_origins(
     engine: Engine,
-    paths: list[str],
-    named: dict[str, set[str]],
+    entries: list[dict],
+    research_id: str,
     private_domains=(),
     budget_s: float = LIBRARY_BUDGET_S,
 ) -> dict:
-    """{path: (kind, addresses)}, kind one of ORIGINS. Only reads. "restricted": the service's list
-    names, or the document has chunks in, a collection not marked public. Whatever cannot be read,
-    for any reason or within budget_s, is "none": a report in hand is never lost to these reads."""
+    """{citation number: (kind, addresses, document)}, kind one of ORIGINS. Only reads. A number
+    is judged by its own result's address, never by the one its document's entry shows.
+    "restricted": the service's list, the document's page or its chunk page puts it in a
+    collection not marked public. Whatever cannot be read, for any reason or within budget_s, is
+    "none": a report in hand is never lost to these reads."""
     until = time.monotonic() + budget_s
+    numbers = [n for e in entries for n in e["numbers"]]
+    out = {n: ("none", [], "") for n in numbers}
     try:
         public: dict[str, bool] = {}
         for c in engine.collections():
-            name = str(c.get("name", "")).strip()
-            public[name] = public.get(name, True) and c.get("is_public") is True
+            for key in (str(c.get("name", "")).strip(), str(c.get("id", ""))):
+                public[key] = public.get(key, True) and c.get("is_public") is True
     except Exception:
-        return {p: ("none", []) for p in paths}
+        return out
+    try:
+        rows = engine.resources(research_id)
+    except Exception:
+        rows = {}
     documents: dict[str, tuple] = {}
-    out = {}
-    for path in paths:
-        out[path] = ("none", [])
-        if any(not public.get(name, False) for name in named.get(path, ())):
-            out[path] = ("restricted", [])
-            continue
-        if not (m := LIBRARY_CHUNK_RE.match(path)):
-            continue
-        try:
-            rid, number = m.group(1), int(m.group(2))
-            if rid not in documents:
-                if time.monotonic() >= until:
-                    continue
-                documents[rid] = ({}, "")  # a failed read is not asked for again
-                documents[rid] = (engine.chunks(rid), engine.document_text(rid))
-            sections, text = documents[rid]
-            if any(not public.get(name, False) for name in sections):
-                out[path] = ("restricted", [])
+    for entry in entries:
+        rid = entry["document"]
+        if rid not in documents and time.monotonic() < until:
+            try:
+                documents[rid] = (
+                    engine.document_collections(rid),
+                    engine.chunks(rid),
+                    engine.document_text(rid),
+                )
+            except Exception:
+                documents[rid] = ([], {}, "")  # a failed read is not asked for again
+        member, sections, text = documents.get(rid, ([], {}, ""))
+        closed = any(
+            not public.get(key, False) for key in (*entry["collections"], *member, *sections)
+        )
+        for n in entry["numbers"]:
+            if closed:
+                out[n] = ("restricted", [], rid)
                 continue
-            found = [
-                chunk_origins(text, chunk, private_domains)
-                for chunks in sections.values()
-                for chunk in chunks.get(number, ())
-            ]
-        except Exception:
-            continue
-        if found and None not in found:
-            urls = list(dict.fromkeys(u for one in found for u in one))
-            out[path] = ("one" if len(urls) == 1 else "several", urls)
+            own = rows.get(n, set())
+            m = LIBRARY_CHUNK_RE.match(next(iter(own))) if len(own) == 1 else None
+            if not member or not m or m.group(1).lower() != rid or numbers.count(n) != 1:
+                continue
+            try:
+                found = [
+                    chunk_origins(text, chunk, private_domains, until)
+                    for chunks in sections.values()
+                    for chunk in chunks.get(int(m.group(2)), ())
+                ]
+            except Exception:
+                continue
+            if found and None not in found:
+                urls = list(dict.fromkeys(u for one in found for u in one))
+                out[n] = ("one" if len(urls) == 1 else "several", urls, rid)
     return out
-
-
-def library_counts(origins: dict) -> dict:
-    return {kind: sum(k == kind for k, _u in origins.values()) for kind in ORIGINS}
 
 
 def _digest_line(urls: list[str]) -> str:
@@ -726,65 +804,79 @@ def _digest_line(urls: list[str]) -> str:
 
 
 def resolve_text(text: str, origins: dict) -> str:
-    """The report with each library address replaced by what it stands for; no citation number
-    changes. Only for origins that are all "one" or "several"."""
-    starts = [m.start() for m in APPENDED_RE.finditer(text)]
-    body, tail = (text[: starts[-1]], text[starts[-1] :]) if starts else (text, "")
-    lines, inside = [], None
-    for line in tail.split("\n"):
-        entry = re.match(r"([ \t]*URL:[ \t]*)(\S+)[ \t]*\Z", line)
-        if entry and entry.group(2) in origins:
-            inside = origins[entry.group(2)][1]
-            lines.append(entry.group(1) + inside[0])
-            if len(inside) > 1:
-                lines.append("   " + _digest_line(inside))
-            continue
-        if line.startswith("["):
-            inside = None
-        if inside is None or not COLLECTION_RE.match(line):  # the collection line goes with it
-            lines.append(line)
-    tail = "\n".join(lines)
+    """The report with each library citation given its pages' addresses, for origins that are all
+    "one" or "several": the source list gets an entry per number, and no number changes. An
+    address that no number accounts for is left where it stands."""
+    body, tail = _split_tail(text)
+    blocks = []
+    for block in ENTRY_SPLIT_RE.split(tail):
+        if entry := _entry(block):
+            rows = []
+            for n in entry["numbers"]:
+                urls = origins[n][1]
+                more = f"   {_digest_line(urls)}\n" if len(urls) > 1 else ""
+                rows.append(f"[{n}] {entry['title']} (source nr: {n})\n   URL: {urls[0]}\n{more}")
+            block = "\n".join(rows) + block[entry["size"] :]
+        blocks.append(block)
 
     def inline(m):
-        number, path = m.group(1), m.group(2)
-        if path not in origins:
+        n, path = int(m.group(1)), m.group(2)
+        doc = LIBRARY_DOC_RE.match(path)
+        if not doc or n not in origins or doc.group(1).lower() != origins[n][2]:
             return m.group(0)
-        urls = origins[path][1]
-        return f"[[{number}]]({urls[0]})" if len(urls) == 1 else f"[{number}]"
+        urls = origins[n][1]
+        return f"[[{n}]]({urls[0]})" if len(urls) == 1 else f"[{n}]"
 
-    def bare(m):
-        if m.group(0) not in origins:
-            return m.group(0)
-        urls = origins[m.group(0)][1]
-        return urls[0] if len(urls) == 1 else DIGEST_WORDS
-
-    body = re.sub(r"\[\[(\d+)\]\]\(([^()\s]+)\)", inline, body)
-    return LIBRARY_PATH_RE.sub(bare, body) + LIBRARY_PATH_RE.sub(bare, tail)
+    return re.sub(r"\[\[(\d{1,6})\]\]\(([^()\s]+)\)", inline, body) + "".join(blocks)
 
 
-def resolve_sources(sources: list[dict], origins: dict) -> list[dict]:
-    seen: dict[str, dict] = {}
-    for s in sources:
-        for url in origins[s["url"]][1] if s["url"] in origins else [s["url"]]:
-            seen.setdefault(url, {**s, "url": url})
-    return list(seen.values())
+def library_outcome(
+    engine: Engine, text: str, listed: list[str], research_id: str, private_domains=()
+) -> tuple[dict, dict | None]:
+    """(counts per ORIGINS, what to make of the report or None). All or nothing: None unless every
+    library citation has its page and no library address would be left."""
+    entries = library_entries(text)
+    origins = library_origins(engine, entries, research_id, private_domains)
+    counts = {kind: sum(o[0] == kind for o in origins.values()) for kind in ORIGINS}
+    if counts["none"] or counts["restricted"]:
+        return counts, None
+    new = resolve_text(text, origins)
+    documents = {o[2] for o in origins.values()}
+    stray = [
+        u
+        for u in listed
+        if LIBRARY_PATH_RE.search(u)
+        and not ((d := LIBRARY_DOC_RE.match(u)) and d.group(1).lower() in documents)
+    ]
+    left = library_paths(new, stray)
+    if left or not origins:
+        counts["none"] = len(left) or len(library_paths(text, listed))
+        return counts, None
+    pages: dict[str, str] = {}
+    for entry in entries:
+        for n in entry["numbers"]:
+            for url in origins[n][1]:
+                pages.setdefault(url, entry["title"])
+    return counts, {"text": new, "pages": pages}
 
 
 def resolve_library(engine: Engine, out: dict, private_domains=()) -> None:
-    """Give a completed report's library citations their pages' addresses. All or nothing: with
-    one that cannot be given, the report stays as the service wrote it and is refused as before."""
-    paths = library_paths(out["text"], out["listed"])
-    if not paths:
+    """Give a completed report's library citations their pages' addresses. With one that cannot
+    be given, the report stays as the service wrote it and is refused as before."""
+    if not library_paths(out["text"], out["listed"]):
         return
-    origins = library_origins(engine, paths, collection_names(out["text"]), private_domains)
-    out["library"] = library_counts(origins)
-    if out["library"]["none"] or out["library"]["restricted"]:
-        return
-    out["text"] = resolve_text(out["text"], origins)
-    out["sources"] = resolve_sources(out["sources"], origins)
-    out["listed"] = list(
-        dict.fromkeys(u for p in out["listed"] for u in origins.get(p, (0, [p]))[1])
+    out["library"], resolved = library_outcome(
+        engine, out["text"], out["listed"], out["research_id"], private_domains
     )
+    if resolved is None:
+        return
+    pages = resolved["pages"]
+    kept = [s for s in out["sources"] if not LIBRARY_PATH_RE.search(s["url"])]
+    have = {s["url"] for s in kept}
+    out["text"] = resolved["text"]
+    out["sources"] = kept + [{"url": u, "title": t} for u, t in pages.items() if u not in have]
+    listed = [u for u in out["listed"] if not LIBRARY_PATH_RE.search(u)]
+    out["listed"] = list(dict.fromkeys([*listed, *pages]))
 
 
 def service_sources(report) -> list[dict]:
@@ -935,10 +1027,11 @@ def cited_urls(text: str) -> set[str]:
     """The addresses the report's prose cites, not everything the search turned up: the addresses
     written there, and its numbered citations looked up in the appended source list."""
     body = prose(text)
-    by_number = pages_by_number(text)
+    # one page per number: a citation through a digest counts as one host, not as all it names
+    by_number = {n: url for numbers, url in source_entries(text)[1] for n in _numbers(numbers)}
     cited = {u.rstrip(".,;:") for u in URL_RE.findall(body)}
     for citation in CITATION_RE.findall(body):
-        cited.update(u for n in _numbers(citation) for u in by_number.get(n, ()))
+        cited.update(by_number.get(n, "") for n in _numbers(citation))
     return cited - {""}
 
 
@@ -1002,7 +1095,7 @@ def judge_cited(
     its headings. An address the query itself gave (a list entry's) that the appended source list
     does not hold is not a finding."""
     given = {str(e.get("url", "")).rstrip("/") for e in list_doc.get("entries", [])}
-    listed = {url.rstrip("/") for urls in pages_by_number(text).values() for url in urls}
+    listed = {url.rstrip("/") for _n, url in source_entries(text)[1]}
     hosts = {
         public_host(u, private_domains)
         for u in cited_urls(text)
@@ -1191,7 +1284,9 @@ def read_dispatch(args, instance: str, lane_root: str) -> dict | None:
     return doc
 
 
-def do_research(engine: Engine, job: dict, query: str, settings: dict, creds) -> dict:
+def do_research(
+    engine: Engine, job: dict, query: str, settings: dict, creds, keep=lambda out: None
+) -> dict:
     """Sign in once, start one bounded research, poll it, fetch the report. Returns the judged
     outcome: {status, why, text, sources, research_id, engine_status, signin_s, research_s}."""
     out = {
@@ -1239,6 +1334,8 @@ def do_research(engine: Engine, job: dict, query: str, settings: dict, creds) ->
                 text, sources = report_parts(payload)
                 out["text"], out["sources"] = text, sources
                 out["listed"] = [s["url"] for s in service_sources(payload)]
+                if library_paths(text, out["listed"]):
+                    keep(out)  # a stop during the library reads must not lose the report
                 resolve_library(engine, out, settings.get("private_domains") or [])
                 out["status"], out["why"] = judge(
                     out["text"], out["sources"], min_chars, min_sources
@@ -1289,6 +1386,43 @@ def cmd_run(args) -> int:
     started = utc_now()
     query = build_query(prompts[job["template"]], job, lists[job["list"]], started)
     log(f"run {run_id}: job {job_name} lane {lane}")
+    rec_path = os.path.join(lane_root, "out", job_name, f"{run_id}.json")
+
+    def make_record(outcome: dict, final: str, research_status: str) -> dict:
+        return {
+            "schema": SCHEMA,
+            "run_id": run_id,
+            "job": job_name,
+            "lane": lane,
+            "report_type": job["report_type"],
+            "subject": job["subject"],
+            "list": job["list"],
+            "template": job["template"],
+            "status": final,
+            "research_status": research_status,
+            "why": outcome["why"],
+            "tlp": job.get("tlp", "amber"),
+            "started": stamp(started),
+            "finished": stamp(utc_now()),
+            "tags": make_tags(outcome["text"], job, lists[job["list"]]),
+            "sources": outcome["sources"],
+            "report": outcome["text"],
+            "report_sha256": hashlib.sha256(outcome["text"].encode()).hexdigest(),
+            "query_sha256": hashlib.sha256(query.encode()).hexdigest(),
+            "alerts_failed": 0,
+            "engine": {
+                "research_id": outcome["research_id"],
+                "status": outcome["engine_status"],
+                "signin_s": outcome["signin_s"],
+                "research_s": outcome["research_s"],
+                "sign_ins": 1 if base and all(creds) else 0,
+            },
+        }
+
+    def keep(outcome: dict) -> None:
+        pending = {**outcome, "why": "stopped before the library citations were read"}
+        write_atomic(rec_path, dump(make_record(pending, "pending", "pending")))
+
     creds = (read_credential("research-username"), read_credential("research-password"))
     base = settings.get("research_url", "")
     if not (base and all(creds)):
@@ -1298,7 +1432,7 @@ def cmd_run(args) -> int:
             "signin_s": 0.0, "research_s": 0.0,
         }  # fmt: skip
     else:
-        outcome = do_research(Engine(base), job, query, settings, creds)
+        outcome = do_research(Engine(base), job, query, settings, creds, keep)
 
     # what the report cites, judged from the record's own fields. An address that is not public
     # outranks every other status: somebody must read that record before the job runs again
@@ -1341,43 +1475,14 @@ def cmd_run(args) -> int:
         alerts_failed += 1
     final = FAILED if research_status == OK and alerts_failed else research_status
 
-    finished = utc_now()
-    record = {
-        "schema": SCHEMA,
-        "run_id": run_id,
-        "job": job_name,
-        "lane": lane,
-        "report_type": job["report_type"],
-        "subject": job["subject"],
-        "list": job["list"],
-        "template": job["template"],
-        "status": final,
-        "research_status": research_status,
-        "why": outcome["why"],
-        "tlp": job.get("tlp", "amber"),
-        "started": stamp(started),
-        "finished": stamp(finished),
-        "tags": make_tags(outcome["text"], job, lists[job["list"]]),
-        "sources": outcome["sources"],
-        "report": outcome["text"],
-        "report_sha256": hashlib.sha256(outcome["text"].encode()).hexdigest(),
-        "query_sha256": hashlib.sha256(query.encode()).hexdigest(),
-        "alerts_failed": alerts_failed,
-        "publisher_mismatch": mismatch,
-        "engine": {
-            "research_id": outcome["research_id"],
-            "status": outcome["engine_status"],
-            "signin_s": outcome["signin_s"],
-            "research_s": outcome["research_s"],
-            "sign_ins": 1 if base and all(creds) else 0,
-        },
-    }
+    record = make_record(outcome, final, research_status)
+    record["alerts_failed"] = alerts_failed
+    record["publisher_mismatch"] = mismatch
     if "library" in outcome:
         record["library"] = outcome["library"]
     if notice:  # beside the report, never in it; keys are sorted, so near the top
         record["attention"] = notice
     raw = dump(record)
-    rec_path = os.path.join(lane_root, "out", job_name, f"{run_id}.json")
     write_atomic(rec_path, raw)
     last = {
         "job": job_name,
@@ -1430,18 +1535,18 @@ def cmd_library_check(args) -> int:
     base = settings.get("research_url", "")
     if paths and not (base and all(creds)):
         raise Refused("no research service url or account is configured")
-    origins = {}
+    text, counts = doc["report"], dict.fromkeys(ORIGINS, 0)
     if paths:
+        rid = str((doc.get("engine") or {}).get("research_id", ""))
+        if not re.match(r"^[A-Za-z0-9._-]{1,128}\Z", rid):
+            raise Refused("the record names no research")
         engine = Engine(base)
         try:
             engine.sign_in(*creds)
         except EngineUnavailable as e:
             raise Refused(f"sign-in refused or failed: {e}") from e
-        origins = library_origins(engine, paths, collection_names(doc["report"]), private_domains)
-    counts = library_counts(origins)
-    text = doc["report"]
-    if not (counts["none"] or counts["restricted"]):
-        text = resolve_text(text, origins)
+        counts, resolved = library_outcome(engine, text, listed, rid, private_domains)
+        text = resolved["text"] if resolved else text
     mismatch = publisher_mismatches(text, settings.get("publishers") or {})
     print(
         json.dumps(

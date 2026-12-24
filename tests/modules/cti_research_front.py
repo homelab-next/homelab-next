@@ -22,11 +22,15 @@ class Front:
     ``/notify`` answers."""
 
     def __init__(self, users=None, login_status=None, report=None, statuses=("completed",),
-                 start_status=200, notify_status=204, library=None, collections=()):  # fmt: skip
+                 start_status=200, notify_status=204, library=None, collections=(),
+                 resources=None, members=None):  # fmt: skip
         outer = self
         # library: {document id: (text, {collection name: [chunk text, ...]})}
         self.library, self.collections = dict(library or {}), list(collections)
         self.reads: list[str] = []
+        # resources: the research's rows (None: no such route); members: {document id: [names]} where
+        # a document is in more collections than its chunk page shows
+        self.resources, self.members = resources, dict(members or {})
         self.users = dict(users or {"cti": "pw"})
         self.login_status, self.report = login_status, report
         self.statuses, self.start_status, self.notify_status = (
@@ -85,8 +89,17 @@ class Front:
                         self._send(200, json.dumps({"status": outer.statuses[i], "progress": 10}))
                 elif self.path == "/library/api/collections":
                     if self._authed():
-                        rows = [{"name": n, "is_public": p} for n, p in outer.collections]
+                        rows = [
+                            {"id": f"c{i}", "name": n, "is_public": p}
+                            for i, (n, p) in enumerate(outer.collections)
+                        ]
                         self._send(200, json.dumps({"success": True, "collections": rows}))
+                elif self.path.startswith("/research/api/resources/"):
+                    if self._authed():
+                        if outer.resources is None:
+                            self._send(404, "{}")
+                        else:
+                            self._send(200, json.dumps({"resources": outer.resources}))
                 elif self.path.startswith(("/library/api/document/", "/library/document/")):
                     if self._authed():
                         self._library()
@@ -99,9 +112,18 @@ class Front:
             def _library(self):
                 outer.reads.append(self.path)
                 parts = self.path.strip("/").split("/")
-                found = outer.library.get(parts[-2])
+                details = len(parts) == 3  # /library/document/<id>
+                found = outer.library.get(parts[-1] if details else parts[-2])
                 if not found:
                     self._send(404, "{}")
+                elif details:
+                    ids = {n: f"c{i}" for i, (n, _p) in enumerate(outer.collections)}
+                    names = outer.members.get(parts[-1], list(found[1]))
+                    links = "".join(
+                        f'<a href="/library/collections/{ids.get(n, "gone")}">{html.escape(n)}</a>'
+                        for n in names
+                    )
+                    self._send(200, f"<html>{links}</html>", "text/html")
                 elif parts[-1] == "text":
                     self._send(200, json.dumps({"text_content": found[0]}))
                 else:
