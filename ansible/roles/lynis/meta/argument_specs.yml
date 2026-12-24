@@ -122,7 +122,7 @@ argument_specs:
         description: "The local mail aliases file (a root alias makes auto choose mail)."
         default: /etc/aliases
   config:
-    short_description: Write the checked configuration, the scan script and its timer, and enable the timer.
+    short_description: "Write the checked configuration, the scan script and its timer, enable the timer and mask the package's own lynis.timer."
     options:
       lynis_min_hardening_index: *index
       lynis_max_warnings: *warnings

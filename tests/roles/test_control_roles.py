@@ -3030,6 +3030,9 @@ def test_scanner_units_are_oncalendar_timers_enabled_once(first):
         "systemctl is-active hnx-lynis.timer",
         "systemctl daemon-reload",
         "systemctl enable --now hnx-lynis.timer",
+        # then the package's own timer: this fake knows none, so nothing is masked
+        "systemctl is-enabled lynis.timer",
+        "systemctl is-active lynis.timer",
     ]
     # the timer is now enabled and active: a second run only asks, and enables nothing
     fake(
@@ -3037,15 +3040,63 @@ def test_scanner_units_are_oncalendar_timers_enabled_once(first):
         "import sys\n"
         f"log = {str(tmp_path / 'calls.log')!r}\n"
         "open(log, 'a').write('systemctl ' + ' '.join(sys.argv[1:]) + '\\n')\n"
-        "print({'is-enabled': 'enabled', 'is-active': 'active'}.get(sys.argv[1], ''))\n",
+        "if sys.argv[-1] == 'hnx-lynis.timer':\n"
+        "    print({'is-enabled': 'enabled', 'is-active': 'active'}.get(sys.argv[1], ''))\n",
     )
-    assert run_role(tmp_path, "lynis", "config", v).returncode == 0 and len(calls(tmp_path)) == 6
-    assert calls(tmp_path)[4:] == [
+    assert run_role(tmp_path, "lynis", "config", v).returncode == 0 and len(calls(tmp_path)) == 10
+    assert calls(tmp_path)[6:] == [
         "systemctl is-enabled hnx-lynis.timer",
         "systemctl is-active hnx-lynis.timer",
+        "systemctl is-enabled lynis.timer",
+        "systemctl is-active lynis.timer",
     ]
     bad = run_role(tmp_path, "lynis", "config", {**v, "lynis_schedule": "daily\nExecStart=/bin/sh"})
     assert bad.returncode != 0 and "lynis: an OnCalendar schedule ending in UTC" in bad.stdout
+
+
+# A fake systemctl for the package's own lynis.timer: its two states live in <tmp>/package-timer ("<is-enabled> <is-active>"),
+# `mask --now` changes them; every other call answers nothing.
+PACKAGE_TIMER = r"""
+import sys
+args = sys.argv[1:]
+open(LOG, "a").write("systemctl " + " ".join(args) + "\n")
+if args[-1] == "lynis.timer":
+    enabled, active = open(STATE).read().split()
+    if args[0] == "mask":
+        open(STATE, "w").write("masked inactive")
+    else:
+        print(enabled if args[0] == "is-enabled" else active)
+"""
+
+
+@pytest.mark.parametrize(
+    ("state", "masks"),
+    [
+        ("enabled active", True),
+        # disabled is not masked: an upgrade or a preset may enable it again
+        ("disabled inactive", True),
+        ("masked active", True),  # masked by hand and left running
+        ("masked inactive", False),
+        ("not-found inactive", False),
+    ],
+)
+def test_lynis_masks_the_packages_own_timer_once(tmp_path, state, masks):
+    v = scanner_vars(tmp_path, "lynis", lynis_min_hardening_index=60, lynis_dpkg_verify=False)
+    (tmp_path / "package-timer").write_text(state)
+    fake(
+        Path(v["lynis_systemctl_cli"]),
+        PACKAGE_TIMER.replace("LOG", repr(str(tmp_path / "calls.log"))).replace(
+            "STATE", repr(str(tmp_path / "package-timer"))
+        ),
+    )
+    mask = "systemctl mask --now lynis.timer"
+    r = run_role(tmp_path, "lynis", "config", v, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert mask not in calls(tmp_path) and (tmp_path / "package-timer").read_text() == state
+    for _ in range(2):
+        r = run_role(tmp_path, "lynis", "config", v)
+        assert r.returncode == 0, r.stdout + r.stderr
+    assert calls(tmp_path).count(mask) == int(masks)
 
 
 LYNIS = r"""
