@@ -19,6 +19,11 @@ ExecStart=/usr/bin/docker compose -f {{ strata_dir }}/docker-compose.yml up --no
 # the model gets two minutes to unload the card (the image's recipe: docker's default 10 seconds is too short)
 ExecStop=/usr/bin/docker compose -f {{ strata_dir }}/docker-compose.yml stop --timeout 120
 Restart=on-failure
+# A planned stop ends `compose up` with 130, which is not a failure (measured: always 130, also when the container itself
+# left with 0, 143 or was killed at the stop timeout). The second line keeps a container that ends by itself with 130
+# restarting, as before. Every other code, 137 and 143 included, stays a failure.
+SuccessExitStatus=130
+RestartForceExitStatus=130
 RestartSec=30
 TimeoutStartSec={{ strata_start_timeout_s | int }}
 TimeoutStopSec=150
