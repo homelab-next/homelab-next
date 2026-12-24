@@ -1,6 +1,7 @@
 ---
 summary: The old lab cuts over through a ledger, one record per service, flow, agent, timer and dataset, each moved old to retired by gated, recorded transitions.
 summary_of: outline:sha256:e66f33ebadfab4c7
+build: partly
 ---
 # ADR-0043: The cutover from the old lab is a ledger, one row per service
 

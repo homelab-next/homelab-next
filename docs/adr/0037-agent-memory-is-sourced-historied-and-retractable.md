@@ -1,6 +1,7 @@
 ---
 summary: Every agent memory entry records its sources, TLP and revision history; an operator retracts a bad source and everything built on it.
 summary_of: outline:sha256:cc0b15786d3b8d62
+build: built
 ---
 # ADR-0037: Agent memory is sourced, historied and retractable
 

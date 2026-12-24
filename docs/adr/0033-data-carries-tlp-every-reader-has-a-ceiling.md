@@ -1,6 +1,7 @@
 ---
 summary: Every source and record carries a TLP 2.0 label (unlabelled is red); derived data takes its strictest input; every view, export and model has a TLP ceiling.
 summary_of: outline:sha256:91c8e47d3eaaa755
+build: built
 ---
 # ADR-0033: Data carries a TLP label from its source; every reader has a TLP ceiling
 

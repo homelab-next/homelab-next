@@ -1,6 +1,7 @@
 ---
 summary: Agents act on GitHub as an App, never with the operator's token; GitHub enforces the review tiers, only the operator deploys, the deny-list scan runs itself.
 summary_of: outline:sha256:721a3e2d31f4e38b
+build: partly
 ---
 # ADR-0046: Repository governance: agents are not the operator
 

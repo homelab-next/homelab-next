@@ -1,6 +1,7 @@
 ---
 summary: No context database; agent context stays authored Markdown/YAML in git, served in levels (summary, outline, one section).
 summary_of: outline:sha256:dcae13acf96324c2
+build: built
 ---
 # ADR-0032: Agent context is authored Markdown served in levels; no context database
 

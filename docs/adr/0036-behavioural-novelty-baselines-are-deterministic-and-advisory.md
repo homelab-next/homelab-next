@@ -1,6 +1,7 @@
 ---
 summary: A deterministic analyzer learns per-entity first-seen baselines from the lake over a decaying window; its findings are heuristic and never escalate alone.
 summary_of: outline:sha256:0365a5d172926402
+build: built
 ---
 # ADR-0036: Behavioural novelty baselines are deterministic, recomputed from the lake, and advisory
 

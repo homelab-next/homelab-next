@@ -1,6 +1,7 @@
 ---
 summary: A scheduled sweep gathers evidence per open board card and proposes moves; a person accepts or rejects each; a ledger stops repeat proposals.
 summary_of: outline:sha256:6ef7057b1b9b835b
+build: built
 ---
 # ADR-0062: Sweep the board with evidence and propose, never close
 

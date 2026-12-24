@@ -1,6 +1,7 @@
 ---
 summary: Each agent run carries one trace id end to end, spends a MAC-bound per-run budget the gateway and broker refuse past, is evaluated by task, and can be stopped.
 summary_of: outline:sha256:49cc9b22fad466de
+build: partly
 ---
 # ADR-0047: Agent runs are traced, budgeted and evaluated
 

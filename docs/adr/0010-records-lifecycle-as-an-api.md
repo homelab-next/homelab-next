@@ -1,6 +1,7 @@
 ---
 summary: The records lifecycle (propose, find, complete) is written through the records library and the broker's records-inbox lane, never by moving files.
 summary_of: outline:sha256:5cbd1fe67bd124f3
+build: built
 ---
 # ADR-0010: The records lifecycle and register edits are an API, not file moves
 

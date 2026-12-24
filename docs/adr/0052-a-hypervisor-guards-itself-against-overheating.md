@@ -1,6 +1,7 @@
 ---
 summary: "A hypervisor runs a thermal guard (role thermal_guard): warn, cool, shed and halt steps on CPU, NVMe, GPU and board temperatures; dry-run by default."
 summary_of: outline:sha256:319391012f4ba32e
+build: built
 ---
 # ADR-0052: A hypervisor guards itself against overheating
 

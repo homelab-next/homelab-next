@@ -1,10 +1,11 @@
 ---
 summary: The broker scores each automated action on four attributes; one tunable policy decides run, run and tell, wait for a person, or operator only.
 summary_of: outline:sha256:9b7c1deaa9cb3d6f
+build: partly
 ---
 # ADR-0054: The broker scores each action's risk and holds the risky ones
 
-- **Status:** accepted (2026-12-03, by the operator; nothing here is built yet)
+- **Status:** accepted (2026-12-03, by the operator)
 - **Date:** 2026-12-03
 - **Related:** ADR-0017 (the broker), ADR-0030 (agents act only through the broker), ADR-0045
   (per-principal credentials), ADR-0046 (agents are not the operator), ADR-0052 (the hypervisor's thermal guard), [broker](../broker.md),

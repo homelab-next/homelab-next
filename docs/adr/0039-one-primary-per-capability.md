@@ -1,6 +1,7 @@
 ---
 summary: Each capability has one primary product; other rows are eval, retiring or legacy with nothing bound to them; the registry refuses a second primary.
 summary_of: outline:sha256:30267d991007fea5
+build: partly
 ---
 # ADR-0039: Give each capability one primary product
 

@@ -1,6 +1,7 @@
 ---
 summary: The lab's LLM gateway becomes its own Go binary that reads a product-neutral rendered config; LiteLLM stays deployed until that binary passes the gateway suite.
 summary_of: outline:sha256:ee879beeb671ce89
+build: built
 ---
 # ADR-0038: Make the LLM gateway our own, behind the same contract
 

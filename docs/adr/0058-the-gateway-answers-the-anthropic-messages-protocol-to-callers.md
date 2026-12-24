@@ -1,6 +1,7 @@
 ---
 summary: 'The gateway also answers Anthropic Messages (POST /v1/messages) to callers: Messages-only tools use local models under the same keys, limits, TLP and failover.'
 summary_of: outline:sha256:0a7bf32e7356f0b2
+build: built
 ---
 # ADR-0058: The gateway answers the Anthropic Messages protocol to callers
 

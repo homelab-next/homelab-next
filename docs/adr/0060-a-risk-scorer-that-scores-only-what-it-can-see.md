@@ -1,6 +1,7 @@
 ---
 summary: The risk scorer keeps findings in a local ledger and scores only hosts it can prove it sees; a host it cannot see has no score; it notifies nobody.
 summary_of: outline:sha256:8aa38099168e3e13
+build: built
 ---
 # ADR-0060: A risk scorer that scores only what it can see
 

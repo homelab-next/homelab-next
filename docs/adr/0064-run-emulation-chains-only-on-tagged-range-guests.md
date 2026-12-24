@@ -1,6 +1,7 @@
 ---
 summary: A person-started emulation chain runs only on tagged, isolated range guests behind a guard with no override; each step is scored and each miss is a proposal.
 summary_of: outline:sha256:c0bcd812ae0ef47a
+build: partly
 ---
 # ADR-0064: Run an emulation chain only on tagged range guests, score each step, and propose a rule for each miss
 

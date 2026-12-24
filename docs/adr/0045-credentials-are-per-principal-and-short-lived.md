@@ -1,6 +1,7 @@
 ---
 summary: Each principal holds its own credential, short-lived where it can be; every secret has an owner and rotates by a verb and a drill; standing ones expire.
 summary_of: outline:sha256:862db64283ad1cbd
+build: partly
 ---
 # ADR-0045: Credentials are per principal and short-lived
 

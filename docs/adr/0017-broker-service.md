@@ -1,6 +1,7 @@
 ---
 summary: 'Agents ask a broker for named actions: default deny, pinned handlers, approvals bound to the request digest, every outcome audited.'
 summary_of: outline:sha256:c60df505d993e6ba
+build: built
 ---
 # ADR-0017: Broker service
 
