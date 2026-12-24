@@ -1,0 +1,351 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/views/1.25",
+  "title": "Status hub views (views.yml)",
+  "description": "The status hub shell: a main page and a left menu of views (ADR-0013). A view is a built-in panel (exceptions-first summary, per-module grid, source table) over a selection of the registered status sources, or an external link entry naming a registry service. Nothing here acts: the hub is read-only. 1.1 adds the live agent-activity pages as panels (agents, activity, agent-analytics; agent-detail and agent-access-log, which must sit in the private group and render only for an authorized request) and the optional menu group. 1.2 adds the strategy pages as panels (strategy, requirements, objectives, rfis: homelabnext.strategy.pages, served by hnx status serve --strategy DIR). 1.3 adds the baselines page as a panel (the guest x defense-layer coverage matrix: homelabnext.compute.pages, served by hnx status serve --guests DIR --guests-site SITE). 1.4 adds the approvals page as a panel (the broker Approvals page, ADR-0017 stage 2b: homelabnext.status.approvals, served when agents.yml configures approvals), which must sit in the private group. 1.5 adds the generated map pages as panels (topology, dataflow, architecture, roadmap: homelabnext.status.maps, ADR-0018; the topology served with hnx status serve --guests DIR --guests-site SITE, the other three with --maps ROOT; hnx status render also writes them as static files). 1.6 adds the projects page as a panel (open projects with step progress, blocked work, work by strategy record: homelabnext.projects.pages, served by hnx status serve --projects DIR). 1.7 adds the directory pages as panels (links, schedule, roster: the service link directory, every scheduled job with its cadence and last/next run, the agent roster; homelabnext.status.maps, served with hnx status serve --maps ROOT and written by hnx status render). 1.8 adds the MCP servers directory page as a panel (mcp-servers: every MCP catalog server with its owner, origin and pin, transport, classes, grants, review and lifecycle; homelabnext.status.maps.mcp, served with hnx status serve --maps ROOT). 1.9 adds the orchestration page as a panel (agent jobs of the orchestration controller per profile, backend and lane, and one job's gateway turns: homelabnext.orchestration.pages, served by hnx status serve --orchestration DB). 1.10 adds TLP ceilings (ADR-0033 decisions 6 and 8): tlp on every menu entry and exports, the TLP ceiling of each public export; hnx status views check refuses an entry or export without one, a public one that is not clear, a private one that is not red, and a public export or view no release transform serves. 1.12 adds the optional hud block: the lab's own mapping of its sources onto the signed-in HUD home page (eight sections, cards, lines of stations, units), read-only and never part of the public status document. 1.13 adds hud.pins: the lab's default set of pinned readings (up to 12, each a source and an item) for the HUD's Pinned column. 1.14 adds the optional words block (a title and one line of plain English per module, and per source its title, what is missing while it is not connected, what an empty answer means and what each of its readings means) and hud needs texts; both are for the signed-in pages only and never part of the public status document. Evolve additively. 1.19 adds the daily brief page as a panel (brief: the dated brief and its archive, homelabnext.status.brief, served by hnx status serve --briefs DIR). 1.20 adds the what-changed page as a panel (changes: the deployments of the last 24 hours from the apply record, homelabnext.status.changes, served by hnx status serve --applies DIR), which must sit in the private group. 1.21 adds the approved-not-done page as a panel (approved: the approved items that wait, homelabnext.status.approved, served by hnx status serve --approved DIR), which must sit in the private group. 1.22 adds app: what the phone app of this hub is called and what it says when it cannot reach the hub. 1.25 adds words.sources.<id>.agent: the agent `hnx status sender` sends to a reading of that source (ADR-0065 decision 6).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["views_version", "shell", "menu"],
+  "properties": {
+    "views_version": {"const": 1},
+    "app": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "Optional: the phone app's words for this hub (docs/status.md, 'The phone app'). A key left out keeps a neutral word that names no lab. Only a signed-in person gets them, and the phone keeps them with the app's page.",
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 40, "pattern": "^(?=.*[^ ])[^\\u0000-\\u001f\\u007f<>&\\ud800-\\udfff]*$(?!\\n)", "description": "The app's name, in the title of its pages and when it is installed. (shell.title is the heading of the website.)"},
+        "short_name": {"type": "string", "minLength": 1, "maxLength": 12, "pattern": "^(?=.*[^ ])[^\\u0000-\\u001f\\u007f<>&\\ud800-\\udfff]*$(?!\\n)", "description": "The word under the icon on the phone."},
+        "reach_hint": {"type": "string", "minLength": 1, "maxLength": 200, "pattern": "^(?=.*[^ ])[^\\u0000-\\u001f\\u007f<>&\\ud800-\\udfff]*$(?!\\n)", "description": "What to do when the phone cannot reach the hub: one or two sentences."}
+      }
+    },
+    "request_formats": {
+      "type": "array",
+      "maxItems": 8,
+      "description": "1.23: the programs of this site that file texts for a decision, and the fixed lines by which the Approvals page and the phone app take such a text apart (docs/status.md, 'Request formats'). It decides how a request looks and what may be pressed on its card, never its digest. The list replaces the built-in format. An empty list: every request is shown as it is, with all its parameters. Without the key the built-in format of a vault bridge counts.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "action", "actor", "first_line"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,40}$(?!\\n)"},
+          "action": {"type": "string", "pattern": "^[a-z][a-z0-9._-]{0,80}$(?!\\n)", "description": "The broker action its requests have."},
+          "actor": {"type": "string", "pattern": "^[a-z][a-z0-9:._-]{0,120}$(?!\\n)", "description": "Who files them, as the broker records it. From anyone else the same lines are part of the text."},
+          "first_line": {"$ref": "#/$defs/fixed_line", "minLength": 8, "description": "How the first line of the header starts."},
+          "own_lines": {"type": "array", "maxItems": 40, "items": {"$ref": "#/$defs/fixed_line"}, "description": "Whole header lines that say nothing about the request: the card leaves them out. Compared as they stand."},
+          "reviewer": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9 _-]{0,40}$(?!\\n)", "description": "Who the answer below the text is from. Default: reviewer."},
+          "review_line": {"type": "string", "maxLength": 120, "pattern": "^[^{} \\u0000-\\u001f\\u007f][^{}\\u0000-\\u001f\\u007f]* [{]marker[}](?:[^{}\\u0000-\\u001f\\u007f]*[^{} \\u0000-\\u001f\\u007f])?$(?!\\n)", "description": "The line that opens this answer; {marker} is the marker the text's header declares."},
+          "applies_changes": {"type": "boolean", "description": "Whether its program takes the text a person changed while approving, so that Approve with changes is offered. Default: no, the program gets the request as it was filed."}
+        }
+      }
+    },
+    "shell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "main"],
+      "properties": {
+        "title": {"type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[^\\u0000-\\u001f\\u007f<>&]*$(?!\\n)"},
+        "main": {"$ref": "#/$defs/view_id", "description": "The view shown as the main page; must be a panel view."},
+        "act_via": {"$ref": "#/$defs/service_ref", "description": "Optional: where anything that changes something is done (the broker or approval path). The hub only links to it."}
+      }
+    },
+    "menu": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"$ref": "#/$defs/view"}},
+    "hud": {"$ref": "#/$defs/hud"},
+    "words": {"$ref": "#/$defs/words"},
+    "messages": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["categories", "change_category"],
+      "description": "1.24: the kinds of message the hub sends. With this block every registered status source needs an entry in sources.",
+      "properties": {
+        "change_category": {"$ref": "#/$defs/slug", "description": "The category whose topic carries the message that names a change of anybody's settings."},
+        "categories": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 20,
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$(?!\\n)": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "level"],
+              "properties": {
+                "title": {"$ref": "#/$defs/hud_text"},
+                "level": {"enum": ["off", "quiet", "loud"], "description": "What it is until a person saves another."},
+                "topic": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$(?!\\n)", "description": "Its topic; default hub-<category>."},
+                "hub_sends": {"type": "boolean", "description": "false: another sender rings for this kind; the hub sends nothing of it and offers no switch."}
+              }
+            }
+          }
+        }
+      }
+    },
+    "sources": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "1.24: status source id to what the hub does with its items: the category of their messages, or the alarm without a switch they are (never sent by the hub).",
+      "patternProperties": {
+        "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$(?!\\n)": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "maxProperties": 1,
+          "properties": {
+            "category": {"$ref": "#/$defs/slug"},
+            "no_switch": {"enum": ["dead-man", "gpu-temperature", "mains-power"]}
+          }
+        }
+      }
+    },
+    "exports": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "1.10: the TLP ceiling of each public export the hub serves (status.json, and the activity exports of the agent pages). Each must be declared and clear; what leaves is what its release transform keeps (homelabnext/status/release_transforms.yml).",
+      "properties": {
+        "status.json": {"$ref": "#/$defs/ceiling"},
+        "activity.csv": {"$ref": "#/$defs/ceiling"},
+        "activity.jsonl": {"$ref": "#/$defs/ceiling"}
+      }
+    }
+  },
+  "$defs": {
+    "fixed_line": {"type": "string", "minLength": 1, "maxLength": 300, "pattern": "^(?=.*[^ ])[^\\u0000-\\u001f\\u007f\\ud800-\\udfff]*$(?!\\n)"},
+    "sentence": {"type": "string", "minLength": 1, "maxLength": 240, "pattern": "^[^\\u0000-\\u001f\\u007f<>&]*$(?!\\n)"},
+    "words": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "1.14: plain words for the signed-in pages (docs/status.md, the named view). A module or source without an entry is named from its id and described by its source's what.",
+      "properties": {
+        "modules": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Module name to its card: a short title and one line saying what this part of the lab does.",
+          "patternProperties": {
+            "^[a-z][a-z0-9-]{0,62}$(?!\\n)": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "what"],
+              "properties": {"title": {"$ref": "#/$defs/hud_text"}, "what": {"$ref": "#/$defs/sentence"}}
+            }
+          }
+        },
+        "seats": {
+          "type": "object",
+          "additionalProperties": false,
+          "maxProperties": 20,
+          "description": "1.18: who of the lab takes what is not OK, by name, in words. The name 'seat' stands for every check of the invariants register with route: seat that names no seat of its own.",
+          "patternProperties": {"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$(?!\\n)": {"$ref": "#/$defs/hud_text"}}
+        },
+        "sources": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Status source id to its words.",
+          "patternProperties": {
+            "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$(?!\\n)": {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "title": {"$ref": "#/$defs/hud_text"},
+                "needs": {"$ref": "#/$defs/sentence", "description": "What is missing while the hub has never read this source."},
+                "empty": {"$ref": "#/$defs/sentence", "description": "What an answer with no readings means; such an answer then counts as OK."},
+                "means": {"$ref": "#/$defs/sentence", "description": "What each reading of this source means, when its own text is only a title."},
+                "place": {"$ref": "#/$defs/hud_text", "description": "1.17: where the things of this source are, said when one is missing there: 'on the second store'."},
+                "seat": {"$ref": "#/$defs/slug", "description": "1.18: who of the lab takes a reading of this source that is not OK (a name of words.seats). Without it the reading is the person's."},
+                "waits": {
+                  "type": "array", "minItems": 1, "maxItems": 100,
+                  "description": "1.18: what of this source waits for the person, whoever takes the rest of it: a reading by its name (an alert's name stands for it on every machine), or one of the parts a failed check lists after its verdict. step says what the person has to do; written is the day of the entry.",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["name", "waits_for", "written"],
+                    "properties": {
+                      "name": {"type": "string", "minLength": 1, "maxLength": 128},
+                      "waits_for": {"enum": ["owner"]},
+                      "step": {"$ref": "#/$defs/sentence"},
+                      "written": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$(?!\\n)"}
+                    }
+                  }
+                },
+                "do": {"$ref": "#/$defs/sentence", "description": "1.16: what a person does about a reading that is not OK, or what already happens by itself."},
+                "agent": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$(?!\\n)", "description": "1.25: the agent (the controller's agent key) a person may send to a reading of this source (docs/status.md, 'Send an agent'). Without it none can be sent."},
+                "runbook": {"type": "string", "pattern": "^[A-Z]{1,4}-[0-9]{1,6}$(?!\\n)", "description": "1.16: the runbook's id; the reading's page links to it."},
+                "items": {
+                  "type": "object", "minProperties": 1, "maxProperties": 200,
+                  "description": "1.16: a plain title for an item this source names only by an id, by that item.",
+                  "propertyNames": {"maxLength": 128},
+                  "additionalProperties": {"$ref": "#/$defs/hud_text"}
+                },
+                "open": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["service", "path", "title"],
+                  "description": "1.16: the product that holds the event: the address is the registry service's, {id} in the path is the event's own id (mapping.details.id). The title says who can open it from where.",
+                  "properties": {
+                    "service": {"$ref": "#/$defs/slug"},
+                    "path": {"type": "string", "pattern": "^/[A-Za-z0-9._~/%@+=&?,{}-]*$(?!\\n)", "maxLength": 200},
+                    "title": {"$ref": "#/$defs/hud_text"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "hud_text": {"type": "string", "minLength": 1, "maxLength": 60, "pattern": "^[^\\u0000-\\u001f\\u007f<>&]*$(?!\\n)"},
+    "hud_select": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "1.12: the sources and modules a HUD group reads (as a menu view's select), optionally narrowed to the items whose name starts with one of item_prefix.",
+      "properties": {
+        "sources": {"type": "array", "uniqueItems": true, "minItems": 1, "items": {"$ref": "#/$defs/slug"}},
+        "modules": {"type": "array", "uniqueItems": true, "minItems": 1, "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$(?!\\n)"}},
+        "item_prefix": {"type": "array", "uniqueItems": true, "minItems": 1, "maxItems": 8, "items": {"type": "string", "pattern": "^[A-Za-z0-9._:/@-]{1,64}$(?!\\n)"}}
+      }
+    },
+    "hud_group": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "select": {"$ref": "#/$defs/hud_select"},
+        "opens": {"$ref": "#/$defs/view_id", "description": "A menu panel view whose worded list the group links to."},
+        "page": {"$ref": "#/$defs/view_id", "description": "A menu page entry the group links to."},
+        "noun": {"type": "string", "minLength": 1, "maxLength": 24, "pattern": "^[a-z][a-z ]*$(?!\\n)"},
+        "missing": {"type": "array", "maxItems": 4, "items": {"type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[^\\u0000-\\u001f\\u007f<>&]*$(?!\\n)"}},
+        "needs": {"$ref": "#/$defs/sentence", "description": "1.14: what is missing while no source feeds this."}
+      },
+      "not": {"required": ["opens", "page"]}
+    },
+    "hud_station": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title"],
+      "properties": {
+        "title": {"$ref": "#/$defs/hud_text"},
+        "select": {"$ref": "#/$defs/hud_select"},
+        "opens": {"$ref": "#/$defs/view_id"},
+        "page": {"$ref": "#/$defs/view_id"},
+        "noun": {"type": "string", "minLength": 1, "maxLength": 24, "pattern": "^[a-z][a-z ]*$(?!\\n)"},
+        "missing": {"type": "array", "maxItems": 4, "items": {"type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[^\\u0000-\\u001f\\u007f<>&]*$(?!\\n)"}},
+        "needs": {"$ref": "#/$defs/sentence", "description": "1.14: what is missing while no source feeds this."}
+      },
+      "not": {"required": ["opens", "page"]}
+    },
+    "hud_card": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"select": {"$ref": "#/$defs/hud_select"}}
+    },
+    "hud": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "1.12: the signed-in HUD home page (docs/status.md, the HUD). Optional; without it, or without a front door, / is the public page for everyone.",
+      "properties": {
+        "sections": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The eight top sections by id; a section left out reads no source yet.",
+          "properties": {
+            "alarms": {"$ref": "#/$defs/hud_group"},
+            "decisions": {"$ref": "#/$defs/hud_group"},
+            "cases": {"$ref": "#/$defs/hud_group"},
+            "findings": {"$ref": "#/$defs/hud_group"},
+            "agents": {"$ref": "#/$defs/hud_group"},
+            "data": {"$ref": "#/$defs/hud_group"},
+            "hardware": {"$ref": "#/$defs/hud_group"},
+            "safety": {"$ref": "#/$defs/hud_group"}
+          }
+        },
+        "cards": {
+          "type": "object",
+          "additionalProperties": false,
+          "maxProperties": 12,
+          "description": "Page entries of the menu to show as Control plane cards, by menu id; a card with no select says no source yet.",
+          "patternProperties": {"^[a-z][a-z0-9-]{0,40}$(?!\\n)": {"$ref": "#/$defs/hud_card"}}
+        },
+        "units": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Source id to the unit of its values, where the hub cannot know it. 1.14: up (1 is up, 0 is down) and passed (1 passed, 0 failed) for yes-or-no values.",
+          "patternProperties": {"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$(?!\\n)": {"enum": ["seconds", "count", "percent", "celsius", "watts", "bytes", "up", "passed"]}}
+        },
+        "pins": {
+          "type": "array",
+          "maxItems": 12,
+          "description": "1.13: the lab's default pinned readings, in order: a status source and one of its items (the HUD's Pinned column). A pin whose reading is gone or unreadable reads UNKNOWN.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source", "item"],
+            "properties": {
+              "source": {"$ref": "#/$defs/slug"},
+              "item": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:/@ -]+$(?!\\n)"}
+            }
+          }
+        },
+        "lines": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "stations"],
+            "properties": {
+              "id": {"$ref": "#/$defs/view_id"},
+              "title": {"$ref": "#/$defs/hud_text"},
+              "note": {"$ref": "#/$defs/hud_text"},
+              "stations": {"type": "array", "minItems": 1, "maxItems": 10, "items": {"$ref": "#/$defs/hud_station"}}
+            }
+          }
+        }
+      }
+    },
+    "view_id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,40}$(?!\\n)"},
+    "tlp": {"enum": ["clear", "green", "amber", "amber+strict", "red"], "description": "1.10: a TLP 2.0 label in its canonical spelling (homelabnext.tlp.LABELS)."},
+    "ceiling": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tlp"],
+      "properties": {"tlp": {"$ref": "#/$defs/tlp"}}
+    },
+    "slug": {"type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$(?!\\n)", "maxLength": 63},
+    "service_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["service"],
+      "properties": {
+        "service": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$(?!\\n)", "description": "A registry service name; the link is built from the registry (public hostname, else the capability alias)."},
+        "path": {"type": "string", "pattern": "^/[A-Za-z0-9._~/%@+=&?,-]*$(?!\\n)", "maxLength": 200},
+        "optional": {"type": "boolean", "default": false, "description": "When the service is not registered the entry is shown as unavailable instead of failing validation (agents and their dashboards are optional)."}
+      }
+    },
+    "view": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title"],
+      "properties": {
+        "id": {"$ref": "#/$defs/view_id"},
+        "title": {"type": "string", "minLength": 1, "maxLength": 60, "pattern": "^[^\\u0000-\\u001f\\u007f<>&]*$(?!\\n)"},
+        "panel": {"enum": ["exceptions", "grid", "sources", "agents", "activity", "agent-analytics", "agent-detail", "agent-access-log", "strategy", "requirements", "objectives", "rfis", "baselines", "approvals", "topology", "dataflow", "architecture", "roadmap", "projects", "links", "schedule", "roster", "mcp-servers", "orchestration", "kanban", "lessons", "runbooks", "invariants", "brief", "changes", "approved"], "description": "exceptions, grid and sources are sections of the page; the agent panels (1.1), the strategy panels (1.2), the baselines panel (1.3), the approvals panel (1.4), the map panels (1.5), the projects panel (1.6), the directory panels (1.7, 1.8) the orchestration panel (1.9) and the register panels (1.11: kanban, lessons, runbooks, invariants, read-only pages rendered from YAML register files, homelabnext.status.registers, served by hnx status serve --registers DIR), the daily brief panel (1.15), the what-changed panel (1.20) and the approved-not-done panel (1.21) are pages of their own, served live by hnx status serve."},
+        "group": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}$(?!\\n)", "description": "1.1: a menu group; the private group renders only for a request through the trusted front door."},
+        "select": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "sources": {"type": "array", "uniqueItems": true, "minItems": 1, "items": {"$ref": "#/$defs/slug"}},
+            "modules": {"type": "array", "uniqueItems": true, "minItems": 1, "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$(?!\\n)"}}
+          }
+        },
+        "external": {"$ref": "#/$defs/service_ref"},
+        "tlp": {"$ref": "#/$defs/tlp", "description": "1.10: the view's TLP ceiling: clear for a public view (an external entry included), red for the private group. Required by hnx status views check."}
+      },
+      "oneOf": [
+        {"required": ["panel"], "not": {"required": ["external"]}},
+        {"required": ["external"], "not": {"anyOf": [{"required": ["panel"]}, {"required": ["select"]}]}}
+      ]
+    }
+  }
+}
