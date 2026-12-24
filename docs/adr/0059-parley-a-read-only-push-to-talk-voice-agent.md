@@ -267,7 +267,8 @@ Four house rules bear on the brief and shape the decisions below:
       more, a digit run of 7 or more, and a spelled-out run (6 or more single letters or digit
       words in a row);
     - drops list and table markup beyond 3 items;
-    - stops at `max_spoken_words` (default 70) per answer;
+    - stops at `max_spoken_words` (default 70) per answer, at the end of a sentence (only a first
+      sentence that is longer by itself is cut);
     - appends the fixed sentence "The details are on your screen." when it removed anything, or
       when a result of the turn held an indicator-bearing field or more than 5 rows.
 
@@ -293,7 +294,8 @@ Four house rules bear on the brief and shape the decisions below:
 12. **A case is read back by number and name, by code.** When a turn called a case tool, the gate
     puts "Case 15, one five, *name*." before the answer, with the name taken from
     `iris_list_cases`, which `dispatch` calls itself when the turn has not (logged with
-    `initiator: code`). A case id that is not in the list gets the fixed answer "I find no case
+    `initiator: code`). It is spoken as soon as the case is confirmed, while the model still reads
+    it: it is the first thing the operator hears, and nothing of the model's answer is in it. A case id that is not in the list gets the fixed answer "I find no case
     15" and no further case call in that turn. Asked by name, PARLEY matches the name against the
     list in code; with two or more matches it speaks their numbers and names (at most 3) and
     waits, and never picks one. The page shows the transcript as heard before the answer starts.
@@ -481,7 +483,7 @@ started until step 6 passes.
    loader and the role's hooks; an upgrade without the identity header or with a foreign
    `Origin` is refused; the record's `user` is the header's username. On the lab: the page asks
    "what is in the queue right now" and "what is open on case N". *Proves:* D1 and D2.
-   *State: built offline (this pull request); nothing is deployed.* **Built:** `modules/parley` (a
+   *State: built, and in use on the lab since 2026-12-14; step 6 is open.* **Built:** `modules/parley` (a
    provider of the new provisional slot `voice`: role, edge admission table, unit, hooks, registry row
    `auth: idp` with roles, README), the origin fix (`public_url`, below), `GET /health`, the shared
    probe `conform.adapters.voice`, the model-store engine `stt-server` (`model_store` schema 1.2,

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -80,6 +81,9 @@ class Turn:
     details: list[Detail] = field(default_factory=list)
     cases: dict[int, str] | None = None  # id -> name, from the list, when the turn needed it
     read_back: list[int] = field(default_factory=list)  # the case ids this turn read, in order
+    early: threading.Thread | None = None  # says the first of them while the model is at work
+    said: int = 0  # how many of them it has said
+    speech_down: bool = False  # it could not: nothing else of this turn is tried
     no_case: int | None = None  # a case id that is not in the list: the turn ends on it
     unreachable: list[str] = field(default_factory=list)  # servers that failed, once each
     cancel: Cancel | None = None  # set by a barge-in: no further call is made
