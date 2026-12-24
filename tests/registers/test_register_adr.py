@@ -179,3 +179,5 @@ def test_our_own_decisions_read_and_fit_the_schema(capsys):
     for e in document["decisions"]:  # nothing is called built that its page does not call so
         front = yaml.safe_load((ROOT / "docs/adr" / e["file"]).read_text().split("---\n")[1])
         assert e["build"] == front.get("build")
+        if e["status"] == "accepted":
+            assert e["build"], f"{e['file']} is accepted: say in its front matter what is built"

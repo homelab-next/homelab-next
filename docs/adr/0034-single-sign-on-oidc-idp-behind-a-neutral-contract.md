@@ -1,6 +1,7 @@
 ---
 summary: The platform depends only on OIDC, one identity-header set and one group-to-role table; Keycloak is the default IdP, oauth2-proxy the edge's forward auth.
 summary_of: outline:sha256:881053abbe9b00d9
+build: built
 ---
 # ADR-0034: Single sign-on: an OIDC IdP behind a neutral contract; Keycloak is the default
 

@@ -1,6 +1,7 @@
 ---
 summary: An answer's indicators must be in its evidence or a person decides; a prompt is checked before it leaves the lab; every answer names its source.
 summary_of: outline:sha256:1d8009783fb4c912
+build: partly
 ---
 # ADR-0061: AI answers are grounded, checked before they leave, and name their source
 

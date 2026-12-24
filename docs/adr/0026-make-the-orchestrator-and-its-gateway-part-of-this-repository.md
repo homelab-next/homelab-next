@@ -1,6 +1,7 @@
 ---
 summary: The orchestrator joins this repository as the Go module orchestrator/, gateway first; lab data goes to the overlay, MCP servers become modules, in stages.
 summary_of: outline:sha256:07f8a62fd60cb6e2
+build: partly
 ---
 # ADR-0026: Make the orchestrator and its gateway part of this repository
 

@@ -1,6 +1,7 @@
 ---
 summary: A site may list tables that skip the key pre-lookup (the INSERT guard is replay-safe while a row keeps its time); runs end on a time budget.
 summary_of: outline:sha256:e156bfe042011eeb
+build: built
 ---
 # ADR-0053: The lake writer relies on the INSERT guard, not a pre-lookup
 

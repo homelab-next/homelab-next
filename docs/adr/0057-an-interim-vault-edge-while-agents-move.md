@@ -1,6 +1,7 @@
 ---
 summary: While agents move hosts, a scoped vault server on the runner's host reads a snapshot and writes an outbox; the old file vault stays the record.
 summary_of: outline:sha256:cb818aaff6fb5881
+build: built
 ---
 # ADR-0057: An interim vault edge while agents move
 

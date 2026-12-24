@@ -1,6 +1,7 @@
 ---
 summary: New threat-intel indicators are searched in a bounded window of the lake's history; a hit is stored as found later, never as a detection.
 summary_of: outline:sha256:a8e495b12c4e4cce
+build: partly
 ---
 # ADR-0063: Search the lake's history when a new indicator arrives, and label a hit as found later
 

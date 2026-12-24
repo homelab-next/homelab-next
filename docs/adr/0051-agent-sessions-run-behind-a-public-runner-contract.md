@@ -1,6 +1,7 @@
 ---
 summary: Agent sessions run behind a public runner contract (session spec, usage report, launcher), each in its own unit as its profile user; Hermes is one provider.
 summary_of: outline:sha256:78a9355a1a62bb9f
+build: partly
 ---
 # ADR-0051: Run agent sessions behind a public agent-runner contract
 

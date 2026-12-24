@@ -1,10 +1,11 @@
 ---
 summary: Local-model agents audit the lab's own exposure and coverage against each new threat lead or alert and propose detections and fixes through the gate.
 summary_of: outline:sha256:5cfbaa9ad1b97c39
+build: partly
 ---
 # ADR-0056: Defensive agents adapt the lab's defences by self-audit and self-validation
 
-- **Status:** accepted (2026-12-07, by the operator; nothing here is built yet)
+- **Status:** accepted (2026-12-07, by the operator)
 - **Date:** 2026-12-07
 - **Related:** ADR-0006 (detections as code), ADR-0022 (the gateway's locality rule), ADR-0030
   (agents act only through the broker), ADR-0033 (TLP; model-role ceilings, decisions 10 and 11),

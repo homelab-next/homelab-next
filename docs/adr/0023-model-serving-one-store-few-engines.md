@@ -1,6 +1,7 @@
 ---
 summary: One model store, each model once, pinned by commit and sha256; each module picks its production engine (the lab runs llama-server); vLLM is an alternative.
 summary_of: outline:sha256:ea58e6f6538f21ee
+build: built
 ---
 # ADR-0023: Serve models from one pinned store with an engine chosen per module; Unsloth Studio is the GUI; retire Ollama and LM Studio
 

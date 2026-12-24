@@ -1,6 +1,9 @@
 ---
 summary: Agents leave the file vault for the broker only once it carries the whole lifecycle (decisions, holds, tasks, findings, ledger, recalls) and its history.
 summary_of: outline:sha256:f41c0d8d7bbfb8bc
+build: partly
+build_done: 1
+build_total: 12
 ---
 # ADR-0044: The broker carries the vault's lifecycle
 

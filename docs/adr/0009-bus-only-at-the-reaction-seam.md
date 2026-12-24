@@ -1,6 +1,7 @@
 ---
 summary: 'A bus for reaction triggers, per-item records and decision events, via a forwarder or an outbox relay; telemetry stays direct, control typed RPC.'
 summary_of: outline:sha256:16a943a11ecd382a
+build: built
 ---
 # ADR-0009: A bus only at the reaction seam; telemetry stays direct and control stays typed RPC
 
