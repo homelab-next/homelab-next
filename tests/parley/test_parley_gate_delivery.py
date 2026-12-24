@@ -496,6 +496,44 @@ def test_an_unknown_case_id_gets_the_fixed_sentence_and_no_further_case_call(wor
         "code", "ok", "refused", "iris_list_case_iocs")  # fmt: skip
 
 
+def test_what_the_answer_says_is_on_the_screen_is_there(world):
+    """A model that read the notes alone says "on your screen" all the same: code reads the
+    indicators for it, and the model never sees them."""
+    plain = case_answers(notes=[{"id": 1, "title": "Plain", "directory": "A"}])
+    notes = tool_round("iris_list_case_notes", {"case_id": 15})
+    promise = text_round("One note is open; the addresses are on your screen.")
+
+    def reads(script, **answers):
+        p, tts, _n, mcls, lcls, sink = world(script, answers=plain | answers)
+        ans = p.ask("what is open on case 15")
+        assert leaks(tts.heard) == [] and leaks(model_saw(lcls)) == []
+        return ans, [c[0] for c in mcls.calls].count("iris_list_case_iocs"), recs(sink)[-1]
+
+    ans, n, last = reads([notes, promise])
+    assert n == 1 and IP4 in ans.details and SHA in ans.details
+    assert (last["initiator"], last["tool"], last["status"]) == (
+        "code",
+        "iris_list_case_iocs",
+        "ok",
+    )
+    # nothing promised, read already, or no case named: nothing is added
+    ans, n, _last = reads([notes, text_round("One note is open.")])
+    assert (n, ans.details) == (0, "")
+    assert reads([tool_round("iris_list_case_iocs", {"case_id": 15}), promise])[1] == 1
+    assert reads([tool_round("iris_list_cases", {}), promise])[1] == 0
+    # a word that only contains "screen" promises nothing
+    for word in ("The note is about ScreenConnect.", "The note holds a screenshot."):
+        ans, n, _last = reads([notes, text_round(word)])
+        assert (n, ans.details) == (0, "")
+    # a case without indicators still shows what was read, so the promise is not empty
+    none = json.dumps({"case_id": 15, "iocs": []})
+    ans, n, _last = reads([notes, promise], iris_list_case_iocs=lambda a: none)
+    assert n == 1 and "Plain" in ans.details
+    # a read that fails is said, never shown as an empty case
+    ans, n, _last = reads([notes, promise], iris_list_case_iocs=lambda a: "not json")
+    assert n == 1 and "I could not reach the case manager." in ans.text
+
+
 def test_a_case_server_that_fails_is_never_presented_as_an_empty_one(world):
     p, tts, _n, mcls, _l, _s = world([tool_round("iris_list_case_iocs", {"case_id": 15}),
                                       text_round("Nothing found.")])  # fmt: skip

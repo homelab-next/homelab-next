@@ -32,6 +32,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from homelabnext.parley import timing
 from homelabnext.parley.cancel import Cancel
 from homelabnext.parley.llm import ModelTool, RawToolCall
 from homelabnext.parley.mcp_client import McpClient, McpError, McpTimeout, RemoteTool
@@ -53,6 +54,7 @@ __all__ = [
 MODEL_RESULT_CAP = 4096
 CASE_LIST = "iris_list_cases"  # the read-back's source of a case's name (decision 12)
 CASE_LIST_LIMIT = 200  # the most the case server lists
+CASE_INDICATORS = "iris_list_case_iocs"  # what belongs on the screen, whatever the model read
 INT_MAX = 10**9  # an integer with a minimum and no maximum is bounded here (the record's bound)
 _NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 _WORD = re.compile(r"[a-z][a-z0-9_-]{0,31}")
@@ -77,10 +79,12 @@ class Turn:
     number: int
     trace_id: str
     calls: int = 0
-    #: the untouched answers of this turn's ok calls made by the model (the session's detail store)
+    #: the untouched answers of this turn's ok calls made by the model, and the indicators of its
+    #: cases, which code adds (the session's detail store)
     details: list[Detail] = field(default_factory=list)
     cases: dict[int, str] | None = None  # id -> name, from the list, when the turn needed it
     read_back: list[int] = field(default_factory=list)  # the case ids this turn read, in order
+    indicators_of: set[int] = field(default_factory=set)  # cases whose indicators the model read
     early: threading.Thread | None = None  # says the first of them while the model is at work
     said: int = 0  # how many of them it has said
     speech_down: bool = False  # it could not: nothing else of this turn is tried
@@ -250,6 +254,23 @@ class Dispatcher:
             }
         return turn.cases
 
+    def add_indicators(self, turn: Turn, case_ids: list[int]) -> None:
+        """Code reads the indicators of these confirmed cases where the model did not: its answer
+        says they are on the screen. The model never sees this read."""
+        server = self._tools.get(CASE_INDICATORS, ("", None))[0]
+        for case_id in case_ids:
+            if not server or server in turn.unreachable:
+                return
+            if case_id in turn.indicators_of:
+                continue
+            call = RawToolCall("code", CASE_INDICATORS, json.dumps({"case_id": case_id}))
+            timings = timing.current() or timing.TurnTimings()
+            called = timings.clock()
+            out = self.dispatch(turn, call, initiator="code")
+            timings.add_tool(timings.clock() - called)
+            if out.status == "ok":
+                turn.details.append(Detail(out.server, out.tool, out.raw))
+
     # ------------------------------------------------------------------ the one place
     def dispatch(
         self, turn: Turn, call: RawToolCall, *, initiator: str = "model", closed: bool = False
@@ -315,4 +336,6 @@ class Dispatcher:
             return finish("error", UNREADABLE)
         if initiator == "model":
             turn.details.append(Detail(server, name, answer.text))
+            if name == CASE_INDICATORS:
+                turn.indicators_of.add(args.get("case_id"))
         return finish("ok", _bounded(reduced), answer.text)

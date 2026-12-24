@@ -76,6 +76,8 @@ _DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
 _CALL_AS_TEXT = re.compile(r"<\|?/?tool_call|</?function[=>]|\[TOOL_CALLS\]", re.I)
 _CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+#: a promise that something is shown; "ScreenConnect" and "a screenshot" promise nothing
+_PROMISED = re.compile(r"\bon (?:your|the) screen\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -279,9 +281,14 @@ class Parley:
             )
             return self._say(turn, [*lead[: turn.said], said], "", speech)
         gated = self._gate.answer(text)
+        promised = _PROMISED.search(gated.text) is not None
+        if promised:  # by the model: code makes it true
+            self._dispatcher.add_indicators(turn, turn.read_back[:MAX_READ_BACK])
         lead += [f"I could not reach {self._dispatcher.label(s)}." for s in turn.unreachable]
         indicators, many = facts(turn.details)
-        on_screen = gated.removed or indicators or many or (failed and bool(turn.details))
+        on_screen = (
+            gated.removed or indicators or many or ((failed or promised) and bool(turn.details))
+        )
         tail: list[str] = []
         if on_screen:
             tail.append(ON_SCREEN)
