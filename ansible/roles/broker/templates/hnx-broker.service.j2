@@ -63,7 +63,7 @@ ReadWritePaths={{ broker_state_root }} {{ broker_data_root }} {{ broker_socket_d
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
-{% if not broker_network %}
+{% if not broker_network | bool %}
 # serve needs no network at all: the socket is its only door (each handler unit has its own)
 PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX
