@@ -8,7 +8,9 @@ one-shot passes write and another user may read).  A ``read_only`` open needs no
 the file or its directory only when the database is NOT in WAL mode: a WAL reader must map the
 ``-shm`` index, so it creates ``-wal`` and ``-shm`` when they are missing (owned by the reader, so
 a writer running as another user can never open the database again) and fails when it cannot
-create them.  A read-only open of a WAL database is therefore refused before SQLite sees it."""
+create them.  A read-only open of a WAL database is therefore refused before SQLite sees it, unless
+the caller asks for one ``beside_writer`` (the controller's database, read while the controller has
+it open): then both files are there already and none is made."""
 
 from __future__ import annotations
 
@@ -54,6 +56,7 @@ def transaction(
     *,
     secure_delete: bool = False,
     read_only: bool = False,
+    beside_writer: bool = False,
     journal_mode: str = "WAL",
 ) -> Iterator[sqlite3.Connection]:
     """A connection to ``path`` inside one transaction (committed on exit, rolled back on an
@@ -61,12 +64,17 @@ def transaction(
     ``journal_mode``: what a writer sets (:data:`JOURNAL_MODES`).  ``read_only``: opened with
     ``mode=ro`` (a missing file is an error, never created, and every write is refused by SQLite),
     the journal mode is left as the writer set it, and a database in WAL mode is refused
-    (:class:`sqlite3.OperationalError`) since reading it would create files (module docstring).
+    (:class:`sqlite3.OperationalError`) since reading it would create files (module docstring);
+    with ``beside_writer`` it is read while its ``-wal`` and ``-shm`` are there, and refused when
+    they are not (no writer has it open).
     A reader that meets a writer's lock waits for it (``timeout``) instead of failing."""
     if journal_mode not in JOURNAL_MODES:
         raise ValueError(f"journal_mode is one of {JOURNAL_MODES}, not {journal_mode!r}")
     if read_only:
-        if is_wal(path):
+        side = [Path(f"{Path(path).resolve()}{end}") for end in ("-wal", "-shm")]
+        if is_wal(path) and not (beside_writer and all(p.exists() for p in side)):
+            if beside_writer:
+                raise sqlite3.OperationalError(f"{path} is in WAL mode and no writer has it open")
             raise sqlite3.OperationalError(
                 f"{path} is in WAL mode: a read-only open would create its -wal and -shm files; "
                 "a writer pass of its owner converts it"

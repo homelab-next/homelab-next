@@ -1,0 +1,147 @@
+{
+  "schema": "homelabnext.fleet_record/1",
+  "as_of": "2027-01-15T08:00:02Z",
+  "window_days": 7,
+  "closed": {
+    "rows": [
+      {
+        "kind": "run",
+        "id": "3a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "who": "second-agent",
+        "at": "2027-01-15T07:09:00Z",
+        "how": "failed"
+      },
+      {
+        "kind": "item",
+        "id": "2a1b2c3d4e5f",
+        "who": "builder",
+        "at": "2027-01-14T06:00:00Z",
+        "how": "done"
+      },
+      {
+        "kind": "step",
+        "id": "PRJ-012.2",
+        "who": "session",
+        "at": "2027-01-14",
+        "how": "done"
+      },
+      {
+        "kind": "run",
+        "id": "2a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "who": "example-agent",
+        "at": "2027-01-13T08:09:00Z",
+        "how": "rejected"
+      }
+    ],
+    "not_measured": {},
+    "cut": 0
+  },
+  "runs": {
+    "rows": [
+      {
+        "who": "second-agent",
+        "done": 0,
+        "rejected": 0,
+        "failed": 1,
+        "last": "2027-01-15T07:09:00Z"
+      },
+      {
+        "who": "example-agent",
+        "done": 1,
+        "rejected": 1,
+        "failed": 0,
+        "last": "2027-01-14T08:09:00Z"
+      }
+    ],
+    "not_measured": {},
+    "cut": 0
+  },
+  "handed_over": {
+    "rows": [
+      {
+        "kind": "task",
+        "id": "RFI-20270114-01",
+        "from": "third-agent",
+        "to": "session",
+        "at": "2027-01-14T10:00:00Z",
+        "how": "filed"
+      },
+      {
+        "kind": "run",
+        "id": "1a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "from": "example-agent",
+        "to": "person",
+        "at": "2027-01-14T08:09:00Z",
+        "how": "page"
+      },
+      {
+        "kind": "item",
+        "id": "1a1b2c3d4e5f",
+        "from": "investigator",
+        "to": "person",
+        "at": "2027-01-13T06:30:00Z",
+        "how": "decide"
+      }
+    ],
+    "not_measured": {},
+    "cut": 0
+  },
+  "ready": {
+    "rows": [
+      {
+        "kind": "run",
+        "id": "PRJ-012.4",
+        "since": "2027-01-02"
+      }
+    ],
+    "not_measured": {},
+    "cut": 0
+  },
+  "blocked": {
+    "rows": [
+      {
+        "kind": "step",
+        "id": "PRJ-012.3",
+        "by": "turn",
+        "since": "2027-01-02",
+        "who_acts": "person"
+      },
+      {
+        "kind": "hold",
+        "id": "HOLD-20270110-01",
+        "by": "hold",
+        "since": "2027-01-10T09:00:00Z",
+        "who_acts": "session"
+      },
+      {
+        "kind": "item",
+        "id": "1a1b2c3d4e5f",
+        "by": "decision",
+        "since": "2027-01-12T06:00:00Z",
+        "who_acts": "person"
+      }
+    ],
+    "not_measured": {},
+    "cut": 0
+  },
+  "in_flight": {
+    "rows": [
+      {
+        "kind": "item",
+        "id": "0a1b2c3d4e5f",
+        "who": "builder",
+        "since": "2027-01-15T06:00:00Z",
+        "state": "pr-open"
+      },
+      {
+        "kind": "run",
+        "id": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "who": "example-agent",
+        "since": "2027-01-15T08:00:02Z",
+        "state": "running"
+      }
+    ],
+    "not_measured": {},
+    "cut": 0
+  }
+}

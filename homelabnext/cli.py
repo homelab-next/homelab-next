@@ -176,7 +176,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     ),
     "orchestration": (
         "orchestration telemetry: consume|ingest|turns|report|export|import|verdict (page on an agent's verdict)|status-source (the status hub's feed) "
-        "(docs/orchestration-telemetry.md); mcp (the read-only orchestrator-status MCP server, "
+        "(docs/orchestration-telemetry.md); fleet-record jobs|fold (who works on what and what is blocked, as one bounded file); "
+        "mcp (the read-only orchestrator-status MCP server, "
         "docs/mcp-orchestration.md)",
         lambda a: importlib.import_module("homelabnext.orchestration.cli").main(a),
     ),
