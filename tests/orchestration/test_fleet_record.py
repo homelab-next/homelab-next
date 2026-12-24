@@ -449,6 +449,23 @@ def test_jobs_then_fold(db, tmp_path, capsys):
     assert record.read_bytes() == first
 
 
+def test_bytes_that_are_not_utf8_stop_nothing_and_are_quoted_nowhere(db, tmp_path, capsys):
+    writer = sqlite3.connect(db)
+    # inside a string of the acceptance record, and in the name of an agent
+    said = b'{"state":"accepted","verdict":"page","checks_failed":["zebra\xff"]}'
+    writer.execute("UPDATE jobs SET acceptance = CAST(? AS TEXT) WHERE seq = 1", (said,))
+    writer.execute("UPDATE jobs SET agent_key = CAST(? AS TEXT) WHERE seq = 0", (b"zebra\xff",))
+    writer.commit()
+    writer.close()
+    out = tmp_path / "jobs.json"
+    assert fr.main(["jobs", "--db", str(db), "--out", str(out)], clock=lambda: NOW) == 0
+    doc = {"schema": fr.SOURCES_SCHEMA, "sources": {"jobs": json.loads(out.read_text())}}
+    got = valid(fr.fold(doc))
+    assert [r["how"] for r in got["handed_over"]["rows"]] == ["page"]
+    assert sorted(r["who"][:2] for r in got["in_flight"]["rows"]) == ["ex", "x-"]
+    assert "zebra" not in fr.encode(got) + "".join(capsys.readouterr())
+
+
 def test_reading_the_jobs_changes_nothing_with_and_without_the_controller(db, tmp_path):
     def files():
         return {p.name: p.read_bytes() for p in tmp_path.iterdir() if not p.name.endswith("-shm")}
