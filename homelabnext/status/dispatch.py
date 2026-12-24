@@ -19,6 +19,7 @@ from typing import Any
 
 from .hub import effective_state, left_ok_at
 from .model import SourceSpec, parse_iso
+from .products import reads_alerts
 
 __all__ = [
     "MAX_NOTE",
@@ -45,7 +46,7 @@ UNREACHABLE = {
 
 def lists_only(spec: SourceSpec) -> bool:
     """Whether the source lists only what is wrong now, so that an item it dropped has recovered."""
-    return spec.mapping.get("builtin") == "prometheus-alerts"
+    return reads_alerts(spec)
 
 
 def occurrence_of(record: Mapping[str, Any], interval_s: float, now: float) -> str | None:

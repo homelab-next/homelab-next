@@ -367,7 +367,13 @@ class Sender:
         return "unconfirmed", None
 
 
-def _answer_one(conn: socket.socket, sender: Sender, hub_uid: int, read_s: float) -> None:
+def _answer_one(
+    conn: socket.socket,
+    sender: Sender,
+    hub_uid: int,
+    read_s: float,
+    clock: Callable[[], float],
+) -> None:
     _pid, uid, _gid = peer_credentials(conn)
     conn.settimeout(read_s)
     if uid != hub_uid:
@@ -375,8 +381,8 @@ def _answer_one(conn: socket.socket, sender: Sender, hub_uid: int, read_s: float
         reply = _answer("not-allowed")
     else:
         raw = b""
-        deadline = time.monotonic() + read_s
-        while b"\n" not in raw and len(raw) <= MAX_REQUEST_BYTES and time.monotonic() < deadline:
+        deadline = clock() + read_s
+        while b"\n" not in raw and len(raw) <= MAX_REQUEST_BYTES and clock() < deadline:
             chunk = conn.recv(4096)
             if not chunk:
                 break
@@ -392,6 +398,7 @@ def serve(
     *,
     read_s: float = 5.0,
     ready: Callable[[socket.socket], None] | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> None:
     """Listen until the socket is closed.  The socket is 0660: the unit's group decides who may
     open it, ``SO_PEERCRED`` who is answered."""
@@ -415,7 +422,7 @@ def serve(
                 raise
             with conn:
                 try:
-                    _answer_one(conn, sender, hub_uid, read_s)
+                    _answer_one(conn, sender, hub_uid, read_s, clock)
                 except OSError as exc:
                     _log.warning("a connection to the sender broke: %s", exc)
                 except Exception:  # one bad request never ends the service

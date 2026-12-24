@@ -1,6 +1,6 @@
 ---
-summary: 'The status hub, read-only but for a few writes: sources, views, status.json, agents, collector, mTLS edge, Approvals, messages, registers and phone app.'
-summary_of: outline:sha256:99ca394ae99dfca4
+summary: 'The status hub, read-only but for a few writes: sources, views, collector, mTLS edge, Approvals, messages, registers, phone app and sending an agent.'
+summary_of: outline:sha256:e70602d93eb9f591
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
