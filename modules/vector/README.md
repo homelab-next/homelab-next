@@ -202,7 +202,11 @@ Every row is made from the event after masking; a recognised secret reads `[REDA
   a path or `sh -c`. For every other program `-p...` is kept (`nmap -p22,80`, `cp -pr`): this masks
   less than the earlier `process_activity` redaction did. Also `docker`/`podman`/`nerdctl`/`helm
   login -p`, `redis-cli -a`, `net user NAME SECRET`, `curl -u`, `openssl -passin pass:`,
-  `htpasswd -b`, `useradd -p`, `smbclient -U user%secret`, `ConvertTo-SecureString`.
+  `htpasswd -b`, `useradd -p`, `smbclient -U user%secret`, `ConvertTo-SecureString`, and a CakePHP
+  console's `User change_authkey`, `change_pw`, `authkey` and `create`, `Password`, `Authkey` and
+  `Admin setSetting NAME SECRET` (a name that ends in one of the words above, in `key` or in `salt`).
+  Sudo writes such a command without quotes, so there everything behind the secret's place is masked;
+  only behind a shell (`sh -c`, `su`, `ssh`) it is read as a shell's text, so that what follows stays.
   Program and option names stay.
 - **What, in a Windows event only:** `/password:VALUE` and its short forms (`cmdkey /pass:`), `Pwd=VALUE`
   of a connection string, a scheduled task's arguments read as those of its program, a field that is
