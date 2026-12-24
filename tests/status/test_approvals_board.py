@@ -50,8 +50,10 @@ def board(broker):  # noqa: F811
         _row(1, text=LONG, age=100000),
         _row(
             2,
-            text=_fm(type="completion-request", agent="pm-agent", risk="low", title="Close A"),
-            actor="pm-agent",
+            text=_fm(
+                type="completion-request", agent="example-writer", risk="low", title="Close A"
+            ),
+            actor="example-writer",
         ),
         _row(
             3,
@@ -352,8 +354,8 @@ def _vget(served, board, rows, query=""):  # noqa: F811
 
 
 V2 = _bridge(
-    "2026-11-15-honeypot-analyst-evidence-for-t1.md",
-    "---\ntype: completion-request\nagent: honeypot-analyst\ntitle: Evidence for T1\n---\n## Ask\n\nbody **text**\n",
+    "2026-11-15-example-analyst-evidence-for-t1.md",
+    "---\ntype: completion-request\nagent: example-analyst\ntitle: Evidence for T1\n---\n## Ask\n\nbody **text**\n",
     extra="title:   Header title wins\nagent:   header-agent\ntype:    escalation\n",
 )
 
@@ -370,34 +372,50 @@ def test_v2_header_title_agent_type_are_the_card_header(served, board):  # noqa:
     assert "<strong>text</strong>" in c or "<b>text</b>" in c or "text" in c
     # the bridge header block is gone from the body; the file name is in the footer, once
     assert "sha256:" not in c.split("<dl>")[0] and "Hermes vault proposal" not in c
-    assert "<dt>file</dt><dd><code>2026-11-15-honeypot-analyst-evidence-for-t1.md</code>" in c
+    assert "<dt>file</dt><dd><code>2026-11-15-example-analyst-evidence-for-t1.md</code>" in c
     assert 'class="rid"' in c and "req-0000000000000001" in c
 
 
 OLD_NAMES = [
-    ("2026-11-15-honeypot-analyst-evidence-for-approved-t1098-004-spot-check-j7-30-live-captured-hunt-boxes.md",
-     "honeypot-analyst", "Evidence for approved t1098-004 spot check j7-30 live captured hunt boxes"),
-    ("2026-10-27-j7-lead-j7-30-schedule-next-spot-check.md", "j7-lead", "J7-30 schedule next spot check"),
-    ("2026-10-28-pm-agent-pm-agent-completion-request-batch-close.md", "pm-agent",
-     "Pm agent completion request batch close"),
-    ("2026-11-02-cloud-identity-agent-rotate-keys.md", "cloud-identity-agent", "Rotate keys"),
-    ("2026-11-15-claude-lessons-sweep-ll567-status-correction.md", "claude",
-     "Lessons sweep ll567 status correction"),
+    ("2026-11-15-example-writer-evidence-for-t1098-004-spot-check-e7-30-two-hosts.md", "example-writer",
+     "Evidence for t1098-004 spot check e7-30 two hosts"),
+    ("2026-10-28-example-writer-example-writer-batch-close.md", "example-writer",
+     "Example writer batch close"),
+    ("2026-10-29-example-writer.md", "example-writer", "vault.gate lane:proposals"),
+    ("2026-11-02-example-writers-rotate-keys.md", "example-writer", "Example writers rotate keys"),
+    ("2026-11-19-newbot-do-a-thing.md", "example-writer", "Newbot do a thing"),
 ]  # fmt: skip
 
 
 @pytest.mark.parametrize("fname, agent, title", OLD_NAMES)
-def test_old_requests_without_the_new_lines_derive_agent_and_title(
+def test_a_request_without_a_title_takes_it_from_the_file_name(
     served,  # noqa: F811
     board,
     fname,
     agent,
     title,
 ):
-    c = _card(_vget(served, board, [_vrow(1, _bridge(fname, "plain body\n"))]), 1)
+    text = _bridge(fname, f"---\nagent: {agent}\n---\nplain body\n")
+    c = _card(_vget(served, board, [_vrow(1, text)]), 1)
     assert f'originating agent">{agent}</span>' in c
     assert f'<span class="t">{title}</span>' in c
     assert 'request type">proposal</span>' in c  # no type anywhere: the default
+
+
+@pytest.mark.parametrize("fname, title", [
+    ("2026-11-15-example-writer-evidence-for-t1.md", "Example writer evidence for t1"),
+    ("2026-11-19-newbot-do-a-thing.md", "Newbot do a thing"),
+])  # fmt: skip
+def test_nobody_is_named_when_the_request_does_not_say_who_wrote_it(
+    served,  # noqa: F811
+    board,
+    fname,
+    title,
+):
+    """A file name does not show where an agent's name ends, so the card shows all of it and no agent."""
+    c = _card(_vget(served, board, [_vrow(1, _bridge(fname, "plain body\n"))]), 1)
+    assert "originating agent" not in c
+    assert f'<span class="t">{title}</span>' in c
 
 
 def test_old_request_prefers_front_matter_and_handles_an_empty_agent_field(served, board):  # noqa: F811
@@ -411,18 +429,11 @@ def test_old_request_prefers_front_matter_and_handles_an_empty_agent_field(serve
         _vget(
             served,
             board,
-            [_vrow(1, _bridge("2026-11-12-j3-lead-x.md", "---\nagent: custom-bot\n---\nb\n"))],
+            [_vrow(1, _bridge("2026-11-12-example-lead-x.md", "---\nagent: custom-bot\n---\nb\n"))],
         ),
         1,
     )
-    assert 'originating agent">custom-bot</span>' in c  # front matter beats the roster
-
-
-def test_unknown_first_token_is_the_agent_when_not_in_the_roster(served, board):  # noqa: F811
-    c = _card(
-        _vget(served, board, [_vrow(1, _bridge("2026-11-19-newbot-do-a-thing.md", "b\n"))]), 1
-    )
-    assert 'originating agent">newbot</span>' in c and '<span class="t">Do a thing</span>' in c
+    assert 'originating agent">custom-bot</span>' in c  # not the name in the file name
 
 
 @pytest.mark.parametrize(
