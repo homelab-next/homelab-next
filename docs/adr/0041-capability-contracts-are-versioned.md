@@ -1,6 +1,9 @@
 ---
 summary: Each capability contract and suite carries a semver; providers declare the versions they meet, CI tests each claim, breaking changes get an overlap release.
 summary_of: outline:sha256:786224f667fe3270
+build: partly
+build_done: 1
+build_total: 8
 ---
 # ADR-0041: Version capability contracts and test every version claimed
 

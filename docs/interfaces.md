@@ -587,6 +587,7 @@ change until its ADR is accepted):
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |
 | `platform/swap_record` | 1.2 | `schemas/platform/swap_record.schema.json` | stable |
 | `records/note` | 1.4 | `schemas/records/note.schema.json` | stable |
+| `registers/adr_index` | 1.0 | `schemas/registers/adr_index.schema.json` | draft |
 | `registers/agent_roster` | 1.0 | `schemas/registers/agent_roster.schema.json` | draft |
 | `registers/cutover_revocation` | 1.0 | `schemas/registers/cutover_revocation.schema.json` | draft |
 | `registers/cutover_row` | 1.0 | `schemas/registers/cutover_row.schema.json` | draft |

@@ -1,6 +1,9 @@
 ---
 summary: The SIEM manager, log pipeline, lake writer, sensors and case and intel adapters become modules; native rules are tested; each lab check is an owned criterion.
 summary_of: outline:sha256:b296e3c827281701
+build: partly
+build_done: 7
+build_total: 14
 ---
 # ADR-0049: The SOC data plane and the lab's checks move as modules
 
