@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import jinja2
 import pytest
 import yaml
 
@@ -76,8 +77,18 @@ def test_the_status_hub_schedules_its_state_through_the_same_timer_when_the_lab_
     )
     assert task["ansible.builtin.include_role"]["name"] == "compose_app"
     assert "compose_app_export_timer" in task["when"]
-    kinds = {f["kind"] for f in task["vars"]["compose_app_export_files"]}
-    assert kinds == {"sqlite", "tree"}
+    env = jinja2.Environment(autoescape=True)
+    env.filters["bool"] = bool
+    state, store = "/var/lib/hub", "/var/lib/hub/person.sqlite"
+    for on in (False, True):
+        files = env.compile_expression(task["vars"]["compose_app_export_files"].strip()[2:-2])(
+            status_hub_state_dir=state, status_hub_person_store=store, status_hub_item_store=on
+        )
+        assert {f["kind"] for f in files} == {"sqlite", "tree"}
+        (tree,) = [f for f in files if f["kind"] == "tree"]
+        # with the item store its file goes through SQLite, and the tree leaves it out
+        assert (store in [f.get("glob") for f in files]) is on
+        assert ("person.sqlite*" in tree["exclude"]) is on
     assert task["vars"]["compose_app_export_dir"] == "{{ status_hub_export_dir }}"
 
 

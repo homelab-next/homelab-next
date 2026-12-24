@@ -195,9 +195,11 @@
         status_hub_person_store == '' or (status_hub_person_store is match('^/[A-Za-z0-9._/-]+\Z')
         and status_hub_person_store.startswith(status_hub_state_dir ~ '/') and '/../' not in status_hub_person_store)
       - status_hub_person_store == '' or (status_hub_views_file | length > 0 and status_hub_approvals_socket | length > 0)
+      - not (status_hub_item_store | bool) or (status_hub_person_store | length > 0 and status_hub_collect | bool)
     fail_msg: >-
       status_hub: status_hub_messages is "off", "shadow" or "on" and needs status_hub_views_file and the collector;
-      status_hub_person_store is a file under status_hub_state_dir and needs status_hub_views_file and the Approvals page
+      status_hub_person_store is a file under status_hub_state_dir and needs status_hub_views_file and the Approvals page;
+      status_hub_item_store needs status_hub_person_store and the collector
 
 # A task of its own: the folder is served with or without the collector.
 - name: Validate the apply record's folder

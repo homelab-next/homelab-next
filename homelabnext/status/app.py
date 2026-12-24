@@ -34,16 +34,16 @@ from __future__ import annotations
 import json
 import re
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from homelabnext.broker.state import is_id
 
 from . import approvals as A
 from . import brief as B
+from . import dismiss, mdsafe
 from . import hud as H
 from . import hud_words as W
-from . import mdsafe
 from . import registers as R
 from .agents.auth import AccessLog, Decision
 from .appshell import FEATURES
@@ -115,6 +115,7 @@ def _group(g: H.Group) -> dict[str, Any]:
 
 
 def _section(g: H.Group, home: H.Home) -> dict[str, Any]:
+    hidden = list(home.shown.hidden.values()) if home.shown is not None else []
     # none is said only where everything behind the section was read: else null, not 0, and the
     # sentence says what is silent or not connected.  A section that repeats the count of waiting
     # requests has no cards to count: its sentence holds the number
@@ -125,6 +126,7 @@ def _section(g: H.Group, home: H.Home) -> dict[str, Any]:
         "watches": H.SECTION_WORDS[g.id][1],
         "with_you": with_you if with_you or read else None,
         "with_lab": with_lab if with_lab or read else None,
+        "dismissed_said": _or_none(H.HudSite.dismissed_words(g, with_you + with_lab, hidden)),
     }
 
 
@@ -189,7 +191,9 @@ def _item(i: H.Item, ctx: H.Ctx, sending: Sending = None) -> dict[str, Any]:
     }
 
 
-def _lane(lane: str, home: H.Home, sending: Sending = None) -> dict[str, Any]:
+def _lane(
+    lane: str, home: H.Home, sending: Sending, offer: Callable[[H.Item], Any]
+) -> dict[str, Any]:
     rows = home.lanes[lane]
     cap = H.INCOMING_CAP if lane == "incoming" else H.NOW_CAP
     return {
@@ -197,7 +201,7 @@ def _lane(lane: str, home: H.Home, sending: Sending = None) -> dict[str, Any]:
         "title": H.LANES[lane],
         "count": len(rows),
         "calm": home.calm[lane],
-        "items": [_item(i, home.ctx, sending) for i in rows[:cap]],
+        "items": [{**_item(i, home.ctx, sending), "dismiss": offer(i)} for i in rows[:cap]],
     }
 
 
@@ -430,10 +434,17 @@ class AppSite:
             else:
                 log.append_throttled(user, route.lstrip("/"))
         try:
+            actor = None
+            if route in (HOME, READING) and self.hud is not None:
+                actor = self.hud.actor(client, headers, user)
             if route == HOME:
-                code, said = self._home(document, user, self._sending(client, headers, user))
+                code, said = self._home(
+                    document, user, self._sending(client, headers, user), actor
+                )
             elif route == READING:
-                code, said = self._reading(q, document, self._sending(client, headers, user))
+                code, said = self._reading(
+                    q, document, self._sending(client, headers, user), actor
+                )
             elif route == BRIEF:
                 code, said = self._brief()
             elif route == SITE:
@@ -467,16 +478,57 @@ class AppSite:
         return site, user if site.approvals.may_decide(client, headers, user) else ""
 
     # -- readings ---------------------------------------------------------
+    # -- dismiss and undo -------------------------------------------------
+    def _offer(self, facts: Any, shown: Any, card: str, of: Sequence[str], actor: str) -> Any:
+        """The fields a Dismiss of this card posts, without ``how`` and ``back``; None: none."""
+        if shown is None or shown.error or not facts.dismissable(of):
+            return None
+        site = self.hud.dismissals
+        return site.fields(dismiss.DISMISS, shown.handle(facts, card, of), actor)
+
+    def _undo(self, mark: Any, actor: str) -> dict[str, str]:
+        return self.hud.dismissals.fields(dismiss.UNDO, mark.handle, actor)
+
+    def _dismissed(self, home: H.Home, actor: str | None) -> list[dict[str, Any]] | None:
+        if home.shown is None or actor is None:
+            return None
+        out = []
+        for mark in sorted(home.shown.hidden.values(), key=lambda m: m.card.id):
+            r = home.ctx.readings.get(mark.card.key) if mark.card.kind == "status" else None
+            out.append(
+                {
+                    "id": mark.card.id,
+                    "title": mark.card.title,
+                    **_tag(mark.state),
+                    "colour": mark.colour,
+                    "said": mark.said,
+                    "reading": {"source": r.source, "item": r.item} if r is not None else None,
+                    "undo": self._undo(mark, actor),
+                }
+            )
+        return out
+
     def _home(
-        self, document: Callable[[], Mapping[str, Any]], user: str, sending: Sending = None
+        self,
+        document: Callable[[], Mapping[str, Any]],
+        user: str,
+        sending: Sending,
+        actor: str | None,
     ) -> Answer:
         if self.hud is None:
             return 404, {**_EMPTY[HOME], "why": NOT_CONNECTED}
         # asked for before the page takes its count: the time can be too old, never too new
         read = self.approvals.counted()[1] if self.approvals is not None else None
         doc = document()
-        home = self.hud.homepage(doc)
+        home = self.hud.homepage(doc, actor)
         ctx = home.ctx
+
+        def offer(i: H.Item) -> Any:
+            if home.shown is None:
+                return None
+            return self._offer(home.facts, home.shown, i.id, dismiss.members(i), actor)
+
+        unread = home.shown is not None and home.shown.error
         jobs, uncounted = H.running(ctx.obs), _uncounted(ctx)
         waits = ctx.waiting[1] if ctx.waiting is not None else NOT_CONNECTED
         return 200, {
@@ -492,7 +544,9 @@ class AppSite:
             "requests_said": waits,
             "requests_last_read": iso(read) if read is not None else None,
             "sections": [_section(g, home) for g in home.sections],
-            "lanes": [_lane(lane, home, sending) for lane in H.LANES],
+            "lanes": [_lane(lane, home, sending, offer) for lane in H.LANES],
+            "dismissed": self._dismissed(home, actor),
+            "dismissed_why": dismiss.UNREADABLE if unread else None,
             "lines": [
                 {"title": title, "note": note, "stations": [_group(g) for g in stations]}
                 for title, note, stations in home.lines
@@ -516,7 +570,8 @@ class AppSite:
         self,
         q: Mapping[str, str],
         document: Callable[[], Mapping[str, Any]],
-        sending: Sending = None,
+        sending: Sending,
+        actor: str | None,
     ) -> Answer:
         sid, item = q.get("source", ""), q.get("item", "")
         if self.hud is None or sid not in self.hud.specs or not item:
@@ -525,12 +580,24 @@ class AppSite:
         ctx, told = self.hud.told(document(), sid, item)
         row = next((s for s in ctx.sources if s["id"] == sid), {"id": sid, "state": "unknown"})
         gone = ctx.sent(f"{sid}/*/{item}") if not told and ctx.sent and sending else None
+        facts, shown = self.hud._dismissals(ctx, actor)
+        readings = []
+        for t in told:
+            offer, mine = None, None
+            if shown is not None and (card := facts.reading_card(t.reading.key)) is not None:
+                if mark := shown.mark(facts, *card, t.reading.state):
+                    mine = {"said": mark.said, "undo": self._undo(mark, actor)}
+                else:
+                    offer = self._offer(facts, shown, *card, actor)
+            readings.append({**_told(t, ctx, sending), "dismiss": offer, "dismissed": mine})
+        unread = shown is not None and shown.error
         return 200, {
             # a reading its source no longer lists, after an agent was sent to it
             **({"sent_said": gone.said} if gone is not None and gone.said else {}),
             "why": None if told else H.NOT_REPORTED,
             "source": _source(ctx, row),
-            "readings": [_told(t, ctx, sending) for t in told],
+            "readings": readings,
+            "dismissed_why": dismiss.UNREADABLE if unread else None,
         }
 
     # -- requests ---------------------------------------------------------
@@ -743,10 +810,10 @@ _EMPTY: dict[str, dict[str, Any]] = {
         (
             "why", "title", "user", "website", "requests", "requests_said", "requests_last_read",
             "sections", "lanes", "lines", "running", "running_count", "running_said", "pins",
-            "sources",
+            "sources", "dismissed", "dismissed_why",
         )
     ),
-    READING: dict.fromkeys(("why", "source", "readings")),
+    READING: dict.fromkeys(("why", "source", "readings", "dismissed_why")),
     REQUESTS: {**dict.fromkeys(("why", "last_read", "waiting", "unread", "requests")), "can_decide": False},
     REQUEST: dict.fromkeys(("why", "last_read", "request", "became")),
     BRIEF: dict.fromkeys(("why", "stale", "last_read", "page", "brief")),

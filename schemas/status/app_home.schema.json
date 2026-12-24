@@ -189,6 +189,14 @@
                 ],
                 "minimum": 0,
                 "description": "The same for the cards the lab has."
+              },
+              "dismissed_said": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "description": "2 red, 1 dismissed; null: none dismissed here."
               }
             }
           }
@@ -380,6 +388,118 @@
           }
         }
       ]
+    },
+    "dismissed": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "description": "This person's dismissed cards; null: this person cannot dismiss.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "state",
+          "tag",
+          "colour",
+          "said",
+          "reading",
+          "undo"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16}$(?!\\n)"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "warn",
+              "fail",
+              "unknown",
+              "stale"
+            ]
+          },
+          "tag": {
+            "type": "string",
+            "minLength": 1
+          },
+          "colour": {
+            "enum": [
+              "red",
+              "yellow",
+              "grey",
+              "green"
+            ]
+          },
+          "said": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reading": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "source",
+                  "item"
+                ],
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "item": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            ]
+          },
+          "undo": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "token",
+              "item",
+              "occurrence"
+            ],
+            "properties": {
+              "token": {
+                "type": "string",
+                "minLength": 1
+              },
+              "item": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{16}$(?!\\n)"
+              },
+              "occurrence": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{16}\\.[0-9]{1,12}$(?!\\n)"
+              }
+            }
+          }
+        }
+      }
+    },
+    "dismissed_why": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Set when the list of dismissed items cannot be read: every item is then on the list."
     }
   },
   "if": {
@@ -735,6 +855,42 @@
         },
         "send": {
           "$ref": "#/$defs/send"
+        },
+        "dismiss": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "token",
+                "item",
+                "occurrence",
+                "seen"
+              ],
+              "properties": {
+                "token": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "item": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}$(?!\\n)"
+                },
+                "occurrence": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}\\.[0-9]{1,12}$(?!\\n)"
+                },
+                "seen": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}$(?!\\n)"
+                }
+              }
+            }
+          ],
+          "description": "The fields of POST /item/dismiss, without how and back; null: no Dismiss here."
         }
       }
     },

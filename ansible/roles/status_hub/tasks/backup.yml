@@ -9,6 +9,6 @@
       ansible.builtin.copy:
         dest: "{{ status_hub_backup_dir }}/backup-manifest.json"
         content: "{{ {'service': status_hub_logical_id, 'paths': [status_hub_state_dir, status_hub_config_dir],
-                      'note': 'activity.db is SQLite: copy it with the unit stopped or with sqlite3 .backup'} | to_nice_json }}\n"
+                      'note': 'activity.db and the person store (status_hub_person_store: message settings and dismissals, which cannot be rebuilt) are SQLite: copy them with the unit stopped or with sqlite3 .backup'} | to_nice_json }}\n"
         mode: "0600"
   tags: [backup]

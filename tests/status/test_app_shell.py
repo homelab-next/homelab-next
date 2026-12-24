@@ -251,11 +251,18 @@ def test_the_script_has_no_way_to_run_text_or_draw_it_as_html(name):
                 "https://", "sendBeacon", "XMLHttpRequest", "WebSocket", "EventSource",
                 "indexedDB", "document.cookie", "postMessage", "SyncManager", ".sync"):  # fmt: skip
         assert bad not in code.replace('"http://www.w3.org/2000/svg"', ""), bad
-    # one place writes, to two addresses; the tab's store is for the drafts of the sign-in trip
+    # one place that writes, in one POST, to the four addresses of the hub's closed list; the tab's
+    # store is for the drafts of the sign-in trip
     app = name == "app.js"
     assert code.count('"POST"') == code.count("POST") == (1 if app else 0)
-    assert code.count('"/approvals/decide"') == code.count('"/item/dispatch"') == (1 if app else 0)
-    assert re.findall(r"\bwrite\((\w+),", code) == (["DECIDE", "DISPATCH"] if app else [])
+    addresses = ("/approvals/decide", "/item/dispatch", "/item/dismiss", "/item/undo")
+    for address in addresses:
+        assert code.count(f'"{address}"') == (1 if app else 0), address
+    named = re.findall(r'"(/(?:approvals/|item/|settings/)[^"]*)"', code)
+    assert sorted(named) == (sorted(addresses) if app else [])
+    # the write is called for the decision and the send by name, and by Dismiss and Undo's press
+    assert re.findall(r"\bwrite\((\w+),", code) == (["DECIDE", "DISPATCH", "url"] if app else [])
+    assert set(re.findall(r"\bpress\((\w+),", code)) == ({"url", "DISMISS", "UNDO"} if app else set())
     assert ("sessionStorage" in code) == app
     if app:
         kept = re.findall(r"sessionStorage\.(\w+)", code)
@@ -275,7 +282,7 @@ def test_the_script_has_no_way_to_run_text_or_draw_it_as_html(name):
 def test_the_app_shows_nothing_that_does_not_work_yet():
     code = CODE.sub("", source("app.js"))
     words = " ".join(re.findall(r'"([^"\\]*)"', code))
-    for bad in ("Dismiss", "Notification", "situation",
+    for bad in ("Notification", "situation",
                 "What comes when", "Prototype", "Control plane"):  # fmt: skip
         assert not re.search(rf"\b{bad}\b", words), bad
 

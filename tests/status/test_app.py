@@ -44,6 +44,8 @@ from homelabnext.status.agents.pages import AgentSite
 from homelabnext.status.app import BRIEF, HOME, READING, REQUEST, REQUESTS, ROUTES, AppSite
 from homelabnext.status.approvals import ApprovalsSite, grounding_note
 from homelabnext.status.brief import BriefSite
+from homelabnext.status.dismiss import DismissSite
+from homelabnext.status.hud_store import HudStore
 from homelabnext.status.model import iso, parse_iso
 from homelabnext.status.names import Names
 from homelabnext.status.registers import RegistersSite
@@ -72,7 +74,9 @@ def proposal_row(**kw):
 class Rig:
     """The hub with every page the app repeats, over HTTP."""
 
-    def __init__(self, tmp_path, *, agents=True, app=True, door=True, names=None, without=()):
+    def __init__(
+        self, tmp_path, *, agents=True, app=True, door=True, names=None, without=(), items=False
+    ):
         self.lab = Lab(tmp_path, history=True)
         self.log_path = tmp_path / "access.jsonl"
         self.broker = FakeBroker()
@@ -102,6 +106,12 @@ class Rig:
         parts = {"approvals": self.approvals, "brief": self.brief, "registers": self.registers}
         parts = {k: v for k, v in parts.items() if k not in without}
         self.app = AppSite(self.lab.site, **parts, names=names)
+        self.items = None
+        if items:
+            self.items = HudStore(tmp_path / "person.sqlite", clock=clock)
+            self.lab.site.dismissals = DismissSite(
+                self.approvals, self.items, self.lab.site, self.lab.views
+            )
         site = AgentSite(
             ActivityStore(tmp_path / "activity.db", clock=clock),
             front_door=front_door(tmp_path) if door else None,

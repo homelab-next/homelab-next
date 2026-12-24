@@ -319,7 +319,7 @@ def test_the_page_has_the_form_for_an_approver_and_none_for_a_viewer(hub_at):
     assert "<script" not in html and "style=" not in html
     assert "form-action 'self'" in headers["Content-Security-Policy"]
     assert "Three alarms have no switch here:" in html
-    for name in ("metrics dead-man", "card over its temperature", "mains power lost"):
+    for name in ("metrics server gone silent", "card over its temperature", "mains power lost"):
         assert name in html
     assert "only writes down what it would send" in html
     assert 'name="level.cards"' not in html and "Sent without the hub" in html

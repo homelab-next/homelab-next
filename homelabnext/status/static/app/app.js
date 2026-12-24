@@ -44,6 +44,10 @@
     ["/app/projects", "Projects", "projects"], ["/app/more", "More"]]
     .filter(([, , part]) => !part || has(part));
   const DECIDE = "/approvals/decide";
+  // Dismiss and Undo are one tap each, posted as the website's own closed forms
+  const DISMISS = "/item/dismiss";
+  const UNDO = "/item/undo";
+  const CHOICES = [["worse", "Until it gets worse or comes back"], ["1d", "For one day"], ["7d", "For 7 days"]];
   const HOLD_MS = 900;
   const ARM_MS = 5000; // the second press of a keyboard or a screen reader
   const FRESH_MS = OLD_MS; // an older copy of a text is read again before it can be approved
@@ -920,7 +924,8 @@
   const ALREADY_APPROVED = "this request is already approved ";
   const DENY_THERE = / Denying it with the Deny button on this card stops it only if it has not run yet\.$/;
 
-  // the one place the app writes from: the hub's closed list of addresses, a form, this origin
+  // the one place the app writes from: the hub's closed list of addresses (the decision, Send an
+  // agent, Dismiss and Undo), a form, this origin
   const write = (address, fields, signal) => fetch(address, {
     method: "POST", cache: "no-store", credentials: "same-origin", redirect: "manual", signal,
     headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
@@ -1349,12 +1354,135 @@
       item.trend_said && el("p", "m", "Trend: ", item.trend_said, "."),
       el("p", "m", joined(item.when, lastRead(item.last_read, now))),
     ];
+    let node;
     if (item.reading && send && (send.ask || send.request)) { // a button cannot stand in a link
-      return keyed(item.id, el("div", "card", add(way(address("/app/reading", item.reading), "tap"), kids),
-        send.ask ? askButton(item.reading) : null, readRequest(send)));
+      node = el("div", "card", add(way(address("/app/reading", item.reading), "tap"), kids),
+        send.ask ? askButton(item.reading) : null, readRequest(send));
+    } else if (item.reading) node = add(way(address("/app/reading", item.reading), "card"), kids);
+    else node = el("div", "card", kids, item.links.map((l) => out(l.href, "lnk", l.said)));
+    if (!item.dismiss) return keyed(item.id, node);
+    // a link holds no button: the card and its Dismiss stand one under the other
+    return keyed(item.id, el("div", "dismissable", node, tapButton("btn wide", "Dismiss",
+      () => press(DISMISS, { ...item.dismiss, how: "worse", back: "home" }, HOME, goneFrom(item.id)))));
+  }
+
+  // ---------------------------------------------------------------- dismiss and undo
+  let marking = false; // one press at a time
+  let choosing = ""; // the reading whose three choices are open
+  let chosen = "worse";
+  let justGone = ""; // the card this person dismissed last: Undo stands where it was
+  let heard = null; // { at, said } what became of a press that did not simply work
+
+  const tapButton = (cls, words, act) => set(button(cls, act, words), marking ? { disabled: "" } : {});
+
+  /** Whether the home page's answer lists this card as dismissed. */
+  const goneFrom = (id) => (doc) => (doc.dismissed || []).some((d) => d.id === id);
+
+  async function postMark(url, fields) {
+    try {
+      return await patient(async (signal) => {
+        const answer = await write(url, fields, signal);
+        const status = answer.status;
+        if (answer.type === "opaqueredirect" || status === 401) return { out: true };
+        const text = await answer.text();
+        if (status === 200) {
+          try {
+            if (JSON.parse(text).ok === true) return { ok: true };
+          } catch (err) {
+            return { status }; // not the hub's answer: nothing is known
+          }
+        }
+        if (text.startsWith("refused: ")) return { refused: text.slice("refused: ".length).trim(), status };
+        return { status };
+      });
+    } catch (err) {
+      return { status: 0 };
     }
-    if (item.reading) return keyed(item.id, add(way(address("/app/reading", item.reading), "card"), kids));
-    return keyed(item.id, el("div", "card", kids, item.links.map((l) => out(l.href, "lnk", l.said))));
+  }
+
+  /** One press, then what the hub records: the answer of the press alone is never believed, and it
+   *  is never sent again by itself.  `data`: the answer that shows it; `dismissed`: whether that
+   *  answer lists the thing as dismissed. */
+  async function press(url, fields, data, dismissed) {
+    if (marking) return;
+    marking = true;
+    heard = null;
+    const at = spot();
+    show();
+    const answer = await postMark(url, fields);
+    if (answer.out) {
+      marking = false;
+      barred("out", 401);
+      return;
+    }
+    discard();
+    let got;
+    try {
+      got = await patient((signal) => read(data, signal));
+    } catch (err) {
+      got = { stop: "away" };
+    }
+    marking = false;
+    if (got.stop === "out" || got.stop === "denied") {
+      barred(got.stop, got.status);
+      return;
+    }
+    if (!got.stop) held.set(data, got);
+    const gone = got.stop ? null : dismissed(got.doc);
+    const recorded = gone === null ? "Whether it is recorded could not be read. Look again later."
+      : gone ? "It is recorded as dismissed." : "No dismissal is recorded: it is on your list.";
+    choosing = "";
+    justGone = url === DISMISS && gone ? fields.item : "";
+    if (answer.refused) {
+      heard = { at, said: "The hub refused it (HTTP " + answer.status + "): " + answer.refused.replace(/\.$/, "") + ". " + recorded };
+    } else if (!answer.ok) heard = { at, said: "The lab did not answer. " + recorded };
+    show();
+    ask();
+  }
+
+  const undoButton = (undo, data, dismissed) => tapButton("btn small", "Undo",
+    () => press(UNDO, { ...undo, back: data === HOME ? "home" : "reading" }, data, dismissed));
+
+  /** The line where a card was: what was done, and Undo. */
+  function goneLine(doc) {
+    const gone = (doc.dismissed || []).find((d) => d.id === justGone);
+    return gone ? keyed("gone " + gone.id, set(el("div", "say", el("b", "", gone.title + ": "), gone.said, " ",
+      undoButton(gone.undo, HOME, goneFrom(gone.id))), { role: "status" })) : null;
+  }
+
+  function dismissedList(doc) {
+    const list = doc.dismissed || [];
+    if (!list.length) return null;
+    return [heading("Dismissed", list.length), list.map((d) => keyed("dismissed " + d.id, el("div", "card", tag(d.tag, d.state),
+      d.reading ? way(address("/app/reading", d.reading), "lnk", d.title) : el("div", "t", d.title),
+      el("p", "m", "Still " + d.colour + ". " + d.said), undoButton(d.undo, HOME, goneFrom(d.id)))))];
+  }
+
+  /** Dismiss on the page of one reading: the three choices, or what is dismissed and Undo. */
+  function dismissPart(one, data) {
+    const there = (doc) => (doc.readings || []).some((r) => r.id === one.id && r.dismissed);
+    if (one.dismissed) {
+      return set(el("div", "say", one.dismissed.said, " ", undoButton(one.dismissed.undo, data, there)), { role: "status" });
+    }
+    if (!one.dismiss) return null;
+    if (choosing !== one.id) {
+      return tapButton("btn wide", "Dismiss", () => {
+        choosing = one.id;
+        chosen = "worse";
+        show();
+      });
+    }
+    const colour = { fail: "red", stale: "red", warn: "yellow" }[one.state] || "grey";
+    return el("div", "card", el("div", "t", "Dismiss"),
+      el("p", "m", "It stays " + colour + " everywhere else. This takes it off your list and, unless somebody else still wants them, stops its messages."),
+      set(el("div", "pick", CHOICES.map(([how, words]) => set(button("btn wide", () => {
+        chosen = how;
+        show();
+      }, words), { "aria-pressed": String(chosen === how) }))), { role: "group", "aria-label": "For how long" }),
+      el("div", "btns", tapButton("btn", "Cancel", () => {
+        choosing = "";
+        show();
+      }), tapButton("btn pri", "Dismiss", () => press(DISMISS, { ...one.dismiss, how: chosen, back: "reading" }, data, there))));
   }
 
   function lane({ id, title, count, calm, items }, now) {
@@ -1444,7 +1572,9 @@
         : [n && said.startsWith(n + " ") ? said.slice(String(n).length + 1) : said, read ? el("em", "", read) : null];
       const hero = !has("requests") ? null : way("/app/requests", "hero" + (n === null ? " dead" : n ? "" : " calm"),
         el("strong", "", n === null ? "?" : n), " ", el("span", "", words), chevron());
-      return { ...page, age: newest(doc.sources, now), main: [hero, doc.lanes.map((l) => lane(l, now))] };
+      return { ...page, age: newest(doc.sources, now), main: [hero,
+        doc.dismissed_why ? el("div", "say", doc.dismissed_why) : null, goneLine(doc),
+        doc.lanes.map((l) => lane(l, now)), dismissedList(doc)] };
     },
 
     requests() {
@@ -1765,9 +1895,12 @@
           askAgent(here);
           show();
         }, "Send an agent") : null;
+      const data = readingData(here.source, here.item);
       return { ...page, bar, main: [doc.why ? el("div", "card", el("p", "", doc.why)) : null, pressed(url, send),
         sentBox(send), send ? readRequest(send) : null,
-        doc.sent_said ? el("div", "say g", el("b", "", doc.sent_said)) : null, list.map((r) => reading(r, now)), pinning] };
+        doc.sent_said ? el("div", "say g", el("b", "", doc.sent_said)) : null,
+        doc.dismissed_why ? el("div", "say", doc.dismissed_why) : null,
+        list.map((one) => [reading(one, now), dismissPart(one, data)]), pinning] };
     },
 
     lost: () => ({
@@ -2032,7 +2165,8 @@
       .sort((a, b) => (b === own) - (a === own));
     // what became of a press: drawn here, so that no view of a request can leave it out
     const said = page.stop || page.wait || own === null ? null : told(sends.get(own));
-    fill(viewBox, [old, open.map((id) => noticed(id, id !== own, true)), said, page.main]);
+    const pressed = page.stop || !heard || heard.at !== spot() ? null : set(el("div", "say", heard.said), { role: "status" });
+    fill(viewBox, [old, open.map((id) => noticed(id, id !== own, true)), said, pressed, page.main]);
     barBox.hidden = !page.bar;
     fill(barBox, [page.bar]);
     tabsBox.hidden = Boolean(page.bar);
@@ -2075,6 +2209,9 @@
     if (asked && !asked.fresh) asked = null; // the step is left
     if (asked) asked.fresh = false;
     for (const [url, sent] of dispatched) if (sent.phase === "done") dispatched.delete(url);
+    choosing = "";
+    justGone = "";
+    heard = null;
     arrived = true;
     wantTop = position || 0;
     for (const [url, entry] of [...held]) if (isOld(entry)) held.delete(url);

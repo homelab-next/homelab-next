@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""What the hub remembers per person: today, the message settings (ADR-0065 decision 7).
+"""What the hub remembers per person: the message settings (ADR-0065 decision 7) and, in the same
+file, the item store with the dismissals (:mod:`.hud_store`).
 
 One SQLite file (``--person-store``).  Reading never creates or writes it: a ``GET`` changes
 nothing.  A change of settings and the sentence that names it are one transaction; the collector
@@ -49,6 +50,9 @@ class Settings:
 
 
 class PersonStore:
+    #: what a writer creates when it opens the file
+    schema = _SCHEMA
+
     def __init__(self, path: str | os.PathLike[str], *, clock: Callable[[], float]) -> None:
         self.path = Path(path)
         self.clock = clock
@@ -68,7 +72,7 @@ class PersonStore:
             db = sqlite3.connect(uri, uri=True, timeout=BUSY_S, isolation_level=None)
             try:
                 if write:
-                    db.executescript(_SCHEMA)
+                    db.executescript(self.schema)
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 try:
                     yield db

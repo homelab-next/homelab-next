@@ -41,7 +41,7 @@ PREFIX = "hub-message"
 PROBLEM_TITLE, RECOVERY_TITLE = STATUS_ITEM
 #: the alarms that have no switch on the hub, by the word a source's ``no_switch`` uses
 NO_SWITCH = {
-    "dead-man": "the metrics dead-man",
+    "dead-man": "the metrics server gone silent",
     "gpu-temperature": "a card over its temperature",
     "mains-power": "mains power lost",
 }
@@ -72,7 +72,10 @@ def problems(doc: Mapping[str, Any], specs: Sequence[SourceSpec] | None) -> list
     block = doc.get("messages")
     entries = doc.get("sources") or {}
     if block is None:
-        return ["sources: needs the messages block that names the categories"] if entries else []
+        out = []
+        if any("category" in s or "no_switch" in s for s in entries.values()):
+            out.append("sources: needs the messages block that names the categories")
+        return out + _unknown(entries, specs)
     categories = block["categories"]
     out = []
     change = block["change_category"]
@@ -81,22 +84,47 @@ def problems(doc: Mapping[str, Any], specs: Sequence[SourceSpec] | None) -> list
     elif not categories[change].get("hub_sends", True):
         out.append(f"messages: change_category {change!r} is a category the hub does not send")
     out += [
+        f"sources {sid}: needs one of category and no_switch"
+        for sid, said in sorted(entries.items())
+        if ("category" in said) == ("no_switch" in said)
+    ]
+    out += [
         f"sources {sid}: {said['category']!r} is not a category"
         for sid, said in sorted(entries.items())
         if "category" in said and said["category"] not in categories
     ]
     if specs is None:
         return out
-    used = set()
+    out += [
+        f"sources: status source {spec.id!r} has no category"
+        for spec in specs
+        if entry_of(entries, spec.id, spec) is None
+    ]
+    return out + _unknown(entries, specs)
+
+
+def _unknown(entries: Mapping[str, Any], specs: Sequence[SourceSpec] | None) -> list[str]:
+    """Entries that name no registered source: a misspelt ``security: true`` would protect
+    nothing."""
+    if specs is None:
+        return []
+    used = {s.id for s in specs}
     for spec in specs:
         said = entry_of(entries, spec.id, spec)
-        if said is None:
-            out.append(f"sources: status source {spec.id!r} has no category")
-        else:
-            used.update(k for k, v in entries.items() if v is said)
-    known = {s.id for s in specs}
-    out += [f"sources {sid}: unknown status source" for sid in sorted(set(entries) - known - used)]
-    return out
+        used.update(k for k, v in entries.items() if v is said)
+    return [f"sources {sid}: unknown status source" for sid in sorted(set(entries) - used)]
+
+
+def security_problems(doc: Mapping[str, Any], specs: Sequence[SourceSpec]) -> list[str]:
+    """For a hub with Dismiss: every source of alerts says whether it reports security alerts
+    (``sources.<id>.security``), which have no Dismiss."""
+    entries = doc.get("sources") or {}
+    return [
+        f"sources {spec.id}: a source of alerts needs security: true or false (with the item store)"
+        for spec in specs
+        if str(spec.mapping.get("builtin") or "").endswith("-alerts")
+        and "security" not in (entry_of(entries, spec.id, spec) or {})
+    ]
 
 
 def switchable(views: Mapping[str, Any]) -> list[str]:
@@ -204,10 +232,14 @@ def send(
     notifier: Any,
     people: Iterable[Any],
     now: float | None = None,
+    muted: Iterable[str] = (),
 ) -> list[str]:
     """Report every item and source to ``notifier``; the keys a message was sent for.  As
     :meth:`.hub.StatusHub.notify`: a stale source is one message and its items are held, an
-    ``unknown`` reading is not a recovery, and an item its source no longer reports is over."""
+    ``unknown`` reading is not a recovery, and an item its source no longer reports is over.
+    ``muted``: the items (``source/module/item``, ``source/_source``) dismissed by everyone
+    (:func:`.dismiss.muted`): nothing is sent, and what was told is forgotten, so that an item
+    that is back is told again."""
     from homelabnext.notify import Message
 
     if not views.get("messages"):
@@ -234,6 +266,7 @@ def send(
          "summary": s["error"] or f"source {s['id']} is {s['state']}"}
         for s in srcs
     ]  # fmt: skip
+    muted = set(muted)
     sent: list[str] = []
     seen: set[str] = set()
     uncategorised: set[str] = set()
@@ -244,6 +277,9 @@ def send(
         spec = hub.specs.get(sid)
         said = entry_of(entries, sid, spec) or {}
         if said.get("no_switch") or _own_alarm(spec, item) or (sid, item) in on_battery:
+            continue
+        if (f"{sid}/_source" if item == "_source" else f"{sid}/{row['module']}/{item}") in muted:
+            notifier.clear(key)
             continue
         cid = said.get("category")
         if cid not in categories:  # never silently never sent
@@ -290,7 +326,8 @@ def send(
         cid = said["category"] if said.get("category") in categories else change
         category = categories[cid]
         if (
-            said.get("no_switch")
+            (f"{sid}/_source" if item == "_source" else f"{sid}/{_module}/{item}") in muted
+            or said.get("no_switch")
             or _own_alarm(spec, item)
             or not category.get("hub_sends", True)
             or levels[cid] == "off"

@@ -160,7 +160,8 @@
     argv: >-
       {{ [status_hub_hnx_bin, 'status', 'views', 'check', status_hub_config_dir ~ '/views.yml',
           '--registry', status_hub_config_dir ~ '/services.yml']
-         + (['--require-messages'] if status_hub_messages != 'off' else []) }}
+         + (['--require-messages'] if status_hub_messages != 'off' else [])
+         + (['--require-security'] if status_hub_item_store | bool else []) }}
   changed_when: false
   check_mode: false  # read-only: it runs in --check too
 
@@ -301,12 +302,14 @@
     compose_app_owner: root
     compose_app_group: root
     compose_app_export_dir: "{{ status_hub_export_dir }}"
-    compose_app_export_files:
-      - {name: hub-activity-db, kind: sqlite, glob: "{{ status_hub_state_dir }}/activity.db"}
-      - name: hub-state
-        kind: tree
-        path: "{{ status_hub_state_dir }}"
-        exclude: ["activity.db*", "*.lock"]
+    # the dismissals cannot be rebuilt: with the item store its file is copied through SQLite too
+    compose_app_export_files: >-
+      {{ [{'name': 'hub-activity-db', 'kind': 'sqlite', 'glob': status_hub_state_dir ~ '/activity.db'}]
+         + ([{'name': 'hub-item-db', 'kind': 'sqlite', 'glob': status_hub_person_store}]
+            if status_hub_item_store | bool else [])
+         + [{'name': 'hub-state', 'kind': 'tree', 'path': status_hub_state_dir,
+             'exclude': ['activity.db*', '*.lock']
+             + ([status_hub_person_store[status_hub_state_dir | length + 1:] ~ '*'] if status_hub_item_store | bool else [])}] }}
   when: compose_app_export_timer | default(false) | bool
 
 - name: Send an agent (the sender's user, socket and unit)

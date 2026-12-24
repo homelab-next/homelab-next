@@ -149,6 +149,10 @@ a.card:active, a.row:active { background: var(--up); }
 .btn.no { color: #ffb3b3; }
 .btn:disabled { color: var(--mut); background: var(--up); cursor: default; }
 .btn.wide { width: 100%; margin-top: 14px; }
+.dismissable { margin-bottom: 10px; }
+.dismissable > .card { margin-bottom: 0; }
+.dismissable > .btn.wide { margin-top: 6px; }
+.pick .btn[aria-pressed="true"] { outline: 2px solid var(--teal); }
 dl { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 7px 14px; font-size: .9375rem; }
 dt { color: var(--mut); overflow-wrap: break-word; }
 

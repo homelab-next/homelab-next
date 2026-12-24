@@ -1761,8 +1761,8 @@ with the type of the error and *Deny* only; the other cards stay.
 ### The closed list of writes and their door
 
 `homelabnext.status.door.WRITES` is every `POST` the hub may answer: `/approvals/decide`,
-`/settings/notify`, and `/item/dismiss`, `/item/undo`, `/item/dispatch`, which are listed for
-ADR-0065 and **answer `405` until they are built**. Every other `POST` is `405`, and a test walks
+`/settings/notify`, `/item/dismiss` and `/item/undo` (with the item store on), and `/item/dispatch`,
+which is listed for ADR-0065 and **answers `405` until it is built**. Every other `POST` is `405`, and a test walks
 the routes to hold that. A write passes one door, the same code for each: the host guard, the front
 door and an approver group, a canonical username, the same-origin check, a form body of a bounded
 length with exactly the route's fields, then its form token; one access-log line per attempt, a
@@ -1801,7 +1801,7 @@ is still wrong is sent). `shadow` appends each message as a JSON line to `--mess
 nothing, so a week of it can be read beside what rings today. It does not replace
 `--notify-topic`.
 
-**Three alarms have no sender and no switch here**: the metrics dead-man, a card over its
+**Three alarms have no sender and no switch here**: the metrics server gone silent, a card over its
 temperature and mains power lost. The hub never sends a source marked `no_switch`, the alerts
 `Watchdog`, `GpuTemperatureCritical`, `UpsOnBattery` and `UpsLowBattery` among an alerts source's
 items, or a UPS reading on battery. (`--notify-topic`, the older single topic, is unchanged and
@@ -1903,6 +1903,49 @@ and reads the ledger in the sender's directory (`0750`). Switching it off takes 
 stops the unit. A state file that the hub had
 to set aside as corrupt is written anew as `0600`: every request then answers `state-unreadable`
 until the role is applied again.
+
+### Dismiss and Undo
+
+**Off by default.** `hnx status serve --item-store` and `hnx status collect --item-store` (role:
+`status_hub_item_store`) turn it on; both need `--person-store FILE`, the item store is three more
+tables in that file. It needs the Approvals page (its sign-in and door) and the collector. Without
+the setting there is no button, both routes answer `405` and nothing is stored.
+
+**What it does.** A signed-in approver can take a card off *their own* lists: *Dismiss* on the home
+card (until it gets worse or comes back, seven days at most), or on the page of one reading (that, for one day, or for 7
+days). Nothing else changes: the item keeps its state and colour, other people see it as before, a
+section counts "2 red, 1 dismissed", and the home page lists *Dismissed* with who, when, until what
+and an *Undo*. *Undo* removes only your own. The pages work without a script.
+
+**A dismissal ends**, and the card is back, when:
+
+- its state gets worse (`ok` < `warn` < `fail`), or becomes `stale` or `unknown`; an item that was
+  already `stale` or `unknown` when dismissed comes back when its state changes at all;
+- its value moves one step further from good: a quarter of the gap between `warn` and `fail`, or a
+  tenth of the only limit (no limit, or a limit of 0: state only);
+- the chosen time passes; no dismissal lasts longer than seven days;
+- it is over and comes back: `ok` in three reads in a row. A source that lists only what is wrong
+  has no `ok` record, so there it is three reads that worked without the item. A read that failed
+  does not count, and a run of the collector without a new read is no read;
+- a folded card gets a new member, or a source it names is now marked `security`.
+
+The pages work the end out as they are read; the collector writes it once, so a value at the edge
+does not flap. One dismissal brings an item back at most once.
+
+**No Dismiss** on a security alert, a request that waits for a decision, or a source that was never
+connected. A source in `views.yml` says `security: true` or `false`; one of an `*-alerts` mapping
+without the word counts as security. `views check --require-security` (the role runs it when the
+item store is on) refuses such a source without the word.
+
+**Messages.** A dismissed item sends nothing while every person the hub knows of has dismissed it:
+whoever saved settings and whoever holds a dismissal. A topic is shared, so one person alone cannot
+silence it for them. The hub does not know who follows a topic: somebody who never saved
+settings and never dismissed anything is not counted. Once it is back, what is still wrong is sent. The older `--notify-topic`
+is unchanged.
+
+**When the store cannot be read**, every item is shown, the page says so, a write answers `503`, and
+the collector's run ends with an error after collecting. The file is in the state export and restore
+(with the person store), and the log of who did what is append-only.
 
 ### The hub's data for the phone app
 

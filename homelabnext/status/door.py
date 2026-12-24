@@ -38,7 +38,7 @@ DECIDE = "/approvals/decide"
 DISPATCH = "/item/dispatch"
 NOTIFY = "/settings/notify"
 #: every ``POST`` the hub may ever answer (ADR-0065 decision 1).  A route on it that no page site
-#: serves answers ``405`` like any other: the ``/item/`` routes until they are built
+#: serves answers ``405`` like any other
 WRITES = (DECIDE, "/item/dismiss", "/item/undo", DISPATCH, NOTIFY)
 
 FORM_TYPE = "application/x-www-form-urlencoded"

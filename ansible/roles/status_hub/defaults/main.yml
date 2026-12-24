@@ -135,6 +135,10 @@ status_hub_messages: "off"
 # each person's message settings (SQLite, a file under status_hub_state_dir): serves /settings, which needs the
 # Approvals page. Empty: no page, every category as the views give it
 status_hub_person_store: ""
+# Dismiss and Undo (docs/status.md, "Dismiss and Undo"): the item tables in the file status_hub_person_store
+# names, which has to be set, with the collector (status_hub_collect). Off: no button and no tables. With it
+# on, status_hub_views_file needs a hud: block, and a security: word for every source of alerts.
+status_hub_item_store: false
 # a directory of register files (kanban.yml, lessons.yml, runbooks.yml, invariants.yml) served as pages
 status_hub_registers_dir: ""
 # the folder `hnx brief write` keeps its dated documents in (module daily-brief, readable by the hub's

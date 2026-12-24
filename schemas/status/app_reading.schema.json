@@ -51,6 +51,14 @@
       "type": "string",
       "minLength": 1,
       "description": "Of a reading that is no longer reported: what became of the agent sent to it."
+    },
+    "dismissed_why": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Set when the list of dismissed items cannot be read: every item is then on the list."
     }
   },
   "if": {
@@ -319,6 +327,86 @@
         },
         "send": {
           "$ref": "#/$defs/send"
+        },
+        "dismiss": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "token",
+                "item",
+                "occurrence",
+                "seen"
+              ],
+              "properties": {
+                "token": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "item": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}$(?!\\n)"
+                },
+                "occurrence": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}\\.[0-9]{1,12}$(?!\\n)"
+                },
+                "seen": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}$(?!\\n)"
+                }
+              }
+            }
+          ],
+          "description": "The fields of POST /item/dismiss, without how and back; null: no Dismiss here."
+        },
+        "dismissed": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "said",
+                "undo"
+              ],
+              "properties": {
+                "said": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "undo": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "token",
+                    "item",
+                    "occurrence"
+                  ],
+                  "properties": {
+                    "token": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "item": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{16}$(?!\\n)"
+                    },
+                    "occurrence": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{16}\\.[0-9]{1,12}$(?!\\n)"
+                    }
+                  }
+                }
+              }
+            }
+          ]
         }
       }
     },
