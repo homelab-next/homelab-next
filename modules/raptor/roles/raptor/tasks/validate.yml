@@ -30,6 +30,11 @@
       - raptor_gateway_key_ref is match(raptor_ref_pattern)
       - raptor_gateway_key_ref.split('/')[0] == 'secret:raptor'
       - raptor_run_timeout_s | int >= 60 and raptor_run_timeout_s | int <= 86400
+      - raptor_model_role is match(raptor_model_role_pattern)
+      - raptor_max_findings | int >= 1 and raptor_max_findings | int <= 100
+      - raptor_max_files | int >= 1 and raptor_max_files | int <= 100
+      - raptor_max_model_tokens | int >= 10000 and raptor_max_model_tokens | int <= 5000000
+      - raptor_analysis_timeout_s | int >= 60 and raptor_analysis_timeout_s | int <= 86400
       - raptor_targets is sequence and raptor_targets is not string
       - raptor_targets | reject('string') | list | length == 0
       - raptor_targets | reject('match', raptor_target_pattern) | list | length == 0

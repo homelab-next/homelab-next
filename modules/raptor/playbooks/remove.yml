@@ -18,6 +18,8 @@
       loop:
         - "{{ raptor_env_file | default('/etc/hnx-raptor/gateway.env') }}"
         - "{{ raptor_wrapper_path | default('/usr/local/bin/hnx-raptor') }}"
+        # the folder, with the bytecode Python leaves beside the file
+        - "{{ raptor_analyse_path | default('/usr/local/lib/hnx-raptor/hnx_raptor_analyse.py') | dirname }}"
         - "{{ raptor_config_file | default('/etc/hnx-raptor/config.json') }}"
         # nothing is installed any more: the next install starts from its settings
         - "{{ raptor_config_dir | default('/etc/hnx-raptor') }}/installed.json"

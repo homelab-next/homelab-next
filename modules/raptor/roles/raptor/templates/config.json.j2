@@ -13,6 +13,15 @@
   'bundles': raptor_bundles,
   'bundle_owners': ['root'] + ([raptor_admin_user] if raptor_admin_user else []),
   'installing': raptor_installing_marker,
+  'analyse': raptor_analyse_path,
+  'analysis': {
+    'gateway_env': raptor_env_file,
+    'model': raptor_model_role,
+    'max_findings': raptor_max_findings | int,
+    'max_files': raptor_max_files | int,
+    'max_tokens': raptor_max_model_tokens | int,
+    'timeout_s': raptor_analysis_timeout_s | int
+  },
   'rules': {
     'packs': raptor_rule_packs,
     'cache': raptor_rule_cache,

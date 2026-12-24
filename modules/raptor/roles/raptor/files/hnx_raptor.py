@@ -6,13 +6,14 @@
 #   purpose: Operator-started wrapper that runs the RAPTOR self-assessment framework only against targets on the site's allowlist (a repository from a path, an address or a git bundle, scanned with no network), runs Bandit and gosec over it too, writes each run's report with a JSON summary record, keeps the cached rules and their checksums, and exports the results as an object tree.
 #   owner: operator
 #   trigger: [role:raptor]
-#   inputs: a target spec (repo:<absolute path>, repo:<https git url>, bundle:<name>@<commit> or host:<lab-owned name>), the role's config file (the allowlist and paths), the bundle folder, the rule cache and its record
-#   outputs: results/<run id>/ (the report tree and summary.json), one line per run in results/index.jsonl, export snapshots (files and listing.jsonl), and for rules fetch the rule cache and its record
+#   inputs: a target spec (repo:<absolute path>, repo:<https git url>, bundle:<name>@<commit> or host:<lab-owned name>) or a run and finding ids, the role's config file (the allowlist, paths and limits), the bundle folder, the rule cache and its record, and for a model step the gateway env file
+#   outputs: results/<run id>/ (the report tree, summary.json and for a patch a diff file that nothing applies), one line per run in results/index.jsonl, export snapshots (files and listing.jsonl), and for rules fetch the rule cache and its record
 #   exit:
 #     "0": done (a run that ended succeeded, a target that is on the allowlist, the sample's finding found, the rules as recorded, an export written)
-#     "1": the run ended failed, timed-out, interrupted or degraded (not every rule ran, code was left unread that is no known gap, or that cannot be told), the framework could not start or missed the sample's finding, or the rules are not as recorded or could not be fetched whole
+#     "1": the run ended failed, timed-out, interrupted, incomplete (a limit of an analysis) or degraded (not every rule ran, code was left unread that is no known gap, or that cannot be told), the framework could not start or missed the sample's finding, or the rules are not as recorded or could not be fetched whole
 #     "2": a refusal (a target not on the allowlist or not in a known form, a bundle that fails its checks, another run going, an unfinished install, no namespaces to scan in, an unusable config, a snapshot that fails its checks)
 #     "3": run by the wrong user
+#     "4": a validate run did not confirm every finding it judged (hnx_raptor_analyse.py)
 """The operator-started wrapper for the RAPTOR self-assessment framework (modules/raptor README).
 
     hnx-raptor probe                 start the framework far enough to see it can run (--version), as the service user
@@ -22,6 +23,10 @@
     hnx-raptor check <target-spec>   exit 0 if the target is on the allowlist, 2 if not; runs nothing
     hnx-raptor run <target-spec>     run one assessment of an allowlisted target, as the service user
     hnx-raptor runs                  the summary lines of past runs
+    hnx-raptor findings <run> [text] the findings of a scan: id, level, rule, file and line (no code)
+    sudo hnx-raptor understand <target-spec>          what the code does, where input enters
+    sudo hnx-raptor validate <scan run> <finding>...  is each finding real (evidence by file and line)
+    sudo hnx-raptor patch <validate run> <finding>    a proposed change for a confirmed one, as a diff file
     hnx-raptor export <dest>         write an object-tree snapshot of the results directory (any user)
     hnx-raptor restore <snapshot>    check a snapshot, then add its files to the results (never overwrites)
 
@@ -30,9 +35,13 @@ or ``host:<name>``. It is canonicalised and must equal an allowlist entry (a bun
 commit); anything else is refused before any file is written or process started. There is no timer:
 a run exists only because an operator started it. A repository is scanned in a network namespace with
 no interface, so nothing in it can connect anywhere or fetch a rule (README, "No network in a scan").
-The child process gets a minimal environment and **no credential**: the gateway env file is not
-read by the wrapper (README, "Models": no mode of this release can use the gateway). Standard
+A scan's child process gets a minimal environment and **no credential**: a scan calls no model and
+never reads the gateway env file. Standard
 library only: it runs on a guest with no repository checkout.
+
+What follows a scan (``findings``, ``understand``, ``validate``, ``patch``) is in the file beside it
+that the role installs (``hnx_raptor_analyse.py``). Those of them that ask a model start as root,
+read the gateway env file and become the service user; no scan reads it.
 """
 
 from __future__ import annotations
@@ -42,6 +51,7 @@ import datetime
 import fcntl
 import glob
 import hashlib
+import importlib.util
 import json
 import os
 import pwd
@@ -92,6 +102,9 @@ run(sys.argv[1])
 SAMPLE_RULE = "python.lang.security.audit.subprocess-shell-true.subprocess-shell-true"
 SAMPLE_LINE = 6
 
+
+#: what is never offered, whatever an argument says
+NOT_OFFERED = ("exploit", "poc", "fuzz", "web", "agentic", "codeql", "frida", "binary")
 
 #: a tool in one of these did not come to its end; no list of known gaps covers that
 BROKEN = ("crashed", "timed out")
@@ -477,7 +490,17 @@ def tool_result(state: str, reason: str = "", findings: list[str] | None = None)
     return entry
 
 
-def write_sarif(path: str, tool: str, findings: list[tuple]) -> None:
+def source_line(repo: str, uri: str, line: int) -> str:
+    """The text at a finding, so that a later step can see that the line is still the same."""
+    with contextlib.suppress(OSError):
+        with open(os.path.join(repo, uri), "rb") as f:
+            lines = f.read(CHUNK).split(b"\n")
+        if 0 < line <= len(lines):
+            return lines[line - 1].decode("utf-8", "surrogateescape").strip()[:300]
+    return ""
+
+
+def write_sarif(path: str, repo: str, tool: str, findings: list[tuple]) -> None:
     """A tool's (rule, severity, message, file relative to the repository, line) as SARIF."""
     levels = {"HIGH": "error", "MEDIUM": "warning", "LOW": "note"}
     results = [
@@ -489,7 +512,10 @@ def write_sarif(path: str, tool: str, findings: list[tuple]) -> None:
                 {
                     "physicalLocation": {
                         "artifactLocation": {"uri": uri},
-                        "region": {"startLine": max(line, 1)},
+                        "region": {
+                            "startLine": max(line, 1),
+                            "snippet": {"text": source_line(repo, uri, line)},
+                        },
                     }
                 }
             ],
@@ -552,7 +578,7 @@ def run_bandit(sast: dict, repo: str, env: dict, work: str, out: str, unread: Un
         notes.append(f"{len(read)} of {len(python)} Python files read")
     if not read:  # and no bandit.sarif: an empty one would look clean
         return tool_result("read nothing", "; ".join(notes))
-    write_sarif(os.path.join(out, "bandit.sarif"), "Bandit", found)
+    write_sarif(os.path.join(out, "bandit.sarif"), repo, "Bandit", found)
     totals = data["metrics"]["_totals"]  # bandit's own, LOW included though the SARIF has none
     severities = [s for s in ("HIGH", "MEDIUM", "LOW") for _ in range(int(totals[f"SEVERITY.{s}"]))]
     return tool_result("ran", "; ".join(notes), severities)
@@ -721,7 +747,7 @@ def run_gosec(sast: dict, repo: str, env: dict, work: str, out: str, unread: Unr
             broke = "crashed"
             notes.append(f"{name}: {type(e).__name__}: {e}"[:300])
     if loaded:
-        write_sarif(os.path.join(out, "gosec.sarif"), "gosec", found)
+        write_sarif(os.path.join(out, "gosec.sarif"), repo, "gosec", found)
     state = broke or ("ran" if loaded else nothing)
     return tool_result(state, "; ".join(notes), [f[1] for f in found] if loaded else None)
 
@@ -732,6 +758,13 @@ def report_dir(out_dir: str) -> str:
         glob.glob(os.path.join(glob.escape(out_dir), "**", "combined.sarif"), recursive=True)
     )
     return os.path.dirname(found[-1]) if found else out_dir
+
+
+def rule_levels(driver: dict) -> dict:
+    """The level each rule of a SARIF driver declares, for a result that has none of its own."""
+    return {
+        r.get("id"): r.get("defaultConfiguration", {}).get("level") for r in driver.get("rules", [])
+    }
 
 
 def semgrep_findings(out_dir: str) -> dict:
@@ -746,10 +779,7 @@ def semgrep_findings(out_dir: str) -> dict:
                 if not driver.get("name", "").lower().startswith("semgrep"):
                     continue
                 ran = True
-                rules = {
-                    r.get("id"): r.get("defaultConfiguration", {}).get("level")
-                    for r in driver.get("rules", [])
-                }
+                rules = rule_levels(driver)
                 for result in part.get("results", []):
                     level = result.get("level") or rules.get(result.get("ruleId")) or "warning"
                     found.append(severity.get(level, "medium"))
@@ -1147,6 +1177,22 @@ def assess(cfg: dict, target: str, installed: int) -> int:
     return 0 if outcome == "succeeded" else 1
 
 
+def analysis(cfg: dict, cmd: str, args: list[str]) -> int:
+    """The steps after a scan, from the file the role installed for them."""
+    module = sys.modules.get("hnx_raptor_analyse")
+    if module is None:
+        path = cfg.get("analyse") or os.path.join(
+            os.path.dirname(__file__), "hnx_raptor_analyse.py"
+        )
+        spec = importlib.util.spec_from_file_location("hnx_raptor_analyse", path)
+        module = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(module)
+        except OSError as e:
+            raise Refused("the analysis code is not installed: install the module again") from e
+    return module.main(sys.modules[__name__], cfg, cmd, args)
+
+
 def export(cfg: dict, dest: str) -> int:
     src = cfg["results"]
     stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -1251,8 +1297,15 @@ def restore(cfg: dict, snapshot: str) -> int:
 
 
 def main(argv: list[str]) -> int:
+    analyses = ("findings", "understand", "validate", "patch")
     try:
+        if len(argv) > 1 and argv[1] in NOT_OFFERED:
+            raise Refused(
+                f"{argv[1]} is not offered: no exploit, no proof of concept against anything "
+                "running, no fuzzing, no host or URL to aim at"
+            )
         if len(argv) < 2 or argv[1] not in (
+            *analyses,
             "list",
             "probe",
             "selftest",
@@ -1267,6 +1320,8 @@ def main(argv: list[str]) -> int:
             return 2
         cmd, args = argv[1], argv[2:]
         cfg = load_config()
+        if cmd in analyses:
+            return analysis(cfg, cmd, args)
         if cmd == "list":
             if cfg["_allow"]:
                 print("\n".join(cfg["_allow"]))

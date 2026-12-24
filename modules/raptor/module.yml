@@ -3,22 +3,21 @@
 # this file): the RAPTOR framework (github.com/gadievron/raptor, MIT) installed from a pinned upstream
 # commit on an ISOLATED guest, run only when an operator starts it, only against a site allowlist, a
 # repository with no network at all. No scan calls a model; the site's gateway is a switch, off by
-# default. It is not a slot provider. There is no public route, no timer and no reverse proxy. Every
+# default, and only understand, validate and patch ask it (local models, operator-started). It is not a slot provider. There is no public route, no timer and no reverse proxy. Every
 # real value (the guest, the allowlist, the bundles, the network rules to the listed targets) is the
 # site's: the overlay's lab/modules.yml, lab/guests and secret store.
 manifest_version: "1.0"
 id: raptor
 kind: feature
 title: Self-assessment of the lab's own code and systems, isolated
-description: Installs the RAPTOR self-assessment framework from a pinned upstream commit with its own
-  Python environment, under a dedicated user, with Bandit and gosec (CodeQL and Snyk only where switched
-  on). An operator-started wrapper (hnx-raptor) runs the framework only against an allowlist of lab-owned
-  repositories (a path, an address or a git bundle; scanned without network) and hosts. Results are
-  exported before a removal.
+description: Installs the RAPTOR self-assessment framework from a pinned commit, with Bandit and gosec (CodeQL and
+  Snyk only where switched on), under its own user. An operator-started wrapper (hnx-raptor) runs it only against an
+  allowlist of lab-owned repositories (scanned without network) and hosts. With the site's gateway on it also describes
+  code, judges findings and proposes patches as files. Results are exported before a removal.
 owner: operator
 author: agent:claude
 status: draft
-version: 0.3.0
+version: 0.4.0
 origin: {kind: in-tree}
 identifiers:
   - {kind: secret-name, name: raptor, on_remove: keep}
@@ -40,9 +39,9 @@ prefers:
   capabilities:
     - cap: cap:inference
       version: "1.0"
-      purpose: only with raptor_gateway_enabled (off by default), for the health hook's model list; no scan of this release calls a model (ADR-0038, ADR-0045)
+      purpose: only with raptor_gateway_enabled (off by default), for understand, validate, patch and the health hook's model list; no scan calls a model (ADR-0038, ADR-0045)
       fallback:
-        behaviour: nothing changes; no gateway address or key is installed
+        behaviour: scans work as before; understand, validate and patch are refused
 egress:
   - host: server
     to: [internet]
@@ -75,7 +74,7 @@ config:
     overlay: optional
   raptor_gateway_enabled:
     type: boolean
-    description: install the gateway's base URL and this instance's key; nothing in this release uses them (README)
+    description: install the gateway's base URL and this instance's key, for understand, validate and patch (README)
     default: false
     overlay: optional
   gateway_key:
