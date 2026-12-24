@@ -1,0 +1,386 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The export watch of compose_app (ADR-0008 decision 2): the age report and the load into a throwaway
+database, against a fake ``docker``, and the role's task on localhost."""
+
+from __future__ import annotations
+
+import grp
+import importlib.util
+import json
+import os
+from pathlib import Path
+
+import pytest
+from rolerun import calls, fake, logging_fake, run_role
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "ansible/roles/compose_app/files/hnx-export-watch.py"
+REF = "example.com/postgres:17.1@sha256:" + "0" * 64
+NOW = 1_800_000_000.0
+
+
+def load():
+    spec = importlib.util.spec_from_file_location("hnx_export_watch", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# A fake docker: MODE names what goes wrong; every call is logged.
+DOCKER = r"""
+import json, os, sys
+a = sys.argv[1:]
+open(LOG, "a").write(json.dumps(a) + "\n")
+mode = open(MODE).read() if os.path.exists(MODE) else ""
+cmd = " ".join(a)
+if a[:2] == ["image", "inspect"]:
+    sys.exit(1 if mode == "noimage" else 0)
+if "--entrypoint id" in cmd:
+    print(0 if mode == "rootuser" else os.getuid() if a[-2] == "-u" else os.getgid()); sys.exit(0)
+if a[0] == "run" and mode == "norun":
+    sys.stderr.write("docker: error: cannot start\n"); sys.exit(125)
+if "initdb" in cmd and mode == "noinit":
+    sys.stderr.write("initdb: error: no\n"); sys.exit(1)
+if "pg_restore" in a:
+    sys.stdin.buffer.read()
+    if mode == "badrestore":
+        sys.stderr.write('pg_restore: error: could not read\nCONTEXT: a row with words\n'); sys.exit(1)
+if "psql" in a:
+    answers = {"empty": "", "emptied": "public.orders|0\npublic.users|40", "short": "public.users|40", "lost": "public.orders|50\npublic.users|30"}
+    print(answers.get(mode, "public.orders|51\npublic.users|40"))
+if a[0] == "rm":
+    if mode == "stuck":
+        sys.stderr.write("Error: cannot remove\n"); sys.exit(1)
+"""
+
+RECORDED = {"public.orders": 51, "public.users": 40}
+
+
+def export(tmp_path, created="2027-01-15T08:00:00Z", fingerprint=RECORDED, engine="postgres"):
+    out = tmp_path / "exports" / "app"
+    (out / "db").mkdir(parents=True)
+    (out / "db" / "appdb.dump").write_bytes(b"PGDMP" + b"x" * 10)
+    (out / "db" / "postgres.dump").write_bytes(b"PGDMP")
+    dumps = {
+        "appdb.dump": {"engine_version": "17.1 (Debian)", "fingerprint": fingerprint},
+        "postgres.dump": {"engine_version": "17.1", "fingerprint": {}},
+        "globals.sql": {"engine_version": "17.1"},
+    }
+    doc = {
+        "created": created,
+        "images": {"db": REF},
+        "jobs": {"db": {"engine": engine, "dumps": dumps}},
+    }
+    (out / "manifest.json").write_text(json.dumps(doc))
+    jobs = tmp_path / "job-list.json"
+    jobs.write_text(
+        json.dumps({"jobs": [{"service": "db", "engine": engine}], "images": {"db": REF}})
+    )
+    jobs.chmod(0o600)
+    return out
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    body = DOCKER.replace("LOG", repr(str(tmp_path / "docker.log")))
+    fake(bindir / "docker", body.replace("MODE", repr(str(tmp_path / "mode"))))
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    return tmp_path
+
+
+def config(tmp_path, *items):
+    doc = {
+        "guest": "g1",
+        "exports": list(items),
+        "textfile": str(tmp_path / "textfile" / "hnx_exports.prom"),
+        "state": str(tmp_path / "state" / "state.json"),
+        "scratch": str(tmp_path / "state" / "scratch"),
+    }
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(doc))
+    return path
+
+
+def watched(out, name="app"):
+    return {"name": name, "dir": str(out), "job_list": str(out.parents[1] / "job-list.json")}
+
+
+def item(out, name="app", **limits):
+    return {**watched(out, name), "load": limits or True}
+
+
+def run_load(mod, env, cfg, at=NOW):
+    return mod.load(mod.load_config(str(cfg)), at)
+
+
+def state(env):
+    return json.loads((env / "state" / "state.json").read_text())
+
+
+def samples(env):
+    text = (env / "textfile" / "hnx_exports.prom").read_text()
+    return dict(line.rsplit(" ", 1) for line in text.splitlines())
+
+
+def docker_calls(env):
+    return [json.loads(line) for line in (env / "docker.log").read_text().splitlines()]
+
+
+def test_a_load_counts_tables_and_rows_in_a_container_with_no_network(env):
+    mod = load()
+    cfg = config(env, item(export(env), memory="1g", cpus=1))
+    assert run_load(mod, env, cfg) == 0
+    got = state(env)["app"]
+    assert (got["result"], got["tables"], got["rows"], got["recorded_rows"]) == ("ok", 2, 91, 91)
+    run = next(c for c in docker_calls(env) if c[0] == "run" and "-d" in c)
+    for flag, value in (
+        ("--network", "none"),
+        ("--pull", "never"),
+        ("--memory", "1g"),
+        ("--cap-drop", "ALL"),
+    ):
+        assert run[run.index(flag) + 1] == value
+    assert "--read-only" in run and REF in run
+    # the empty maintenance database is not loaded; the dump of the application is, once
+    assert sum("pg_restore" in c for c in docker_calls(env)) == 1
+    assert docker_calls(env)[-1][0] == "rm" and not (env / "state" / "scratch").exists()
+
+
+@pytest.mark.parametrize(
+    "mode,reason",
+    [
+        ("badrestore", "pg_restore exit 1: pg_restore: error: could not read"),
+        ("empty", "no table after the load"),
+        ("emptied", "1 table(s) empty after the load, first public.orders"),
+        ("lost", "80 rows after the load, 91 recorded"),
+        ("short", "1 recorded table(s) missing, first public.orders"),
+        ("stuck", ""),
+    ],
+)
+def test_a_load_that_does_not_come_back_is_a_failure_with_its_reason(env, mode, reason):
+    mod = load()
+    cfg = config(env, item(export(env)))
+    (env / "mode").write_text(mode)
+    code = run_load(mod, env, cfg)
+    got = state(env)["app"]
+    if (
+        mode == "stuck"
+    ):  # the load verified; the leftover is said on stderr, not turned into a verdict
+        assert got["result"] == "ok"
+        return
+    assert code == 4 and got["result"] == "failed" and reason in got["reason"]
+    assert "a row with words" not in got["reason"]
+    assert not (env / "state" / "scratch").exists()
+
+
+@pytest.mark.parametrize("mode", ["noimage", "norun", "noinit", "rootuser"])
+def test_a_load_that_cannot_be_tried_is_not_measured_and_never_ok(env, mode):
+    mod = load()
+    cfg = config(env, item(export(env)))
+    (env / "mode").write_text(mode)
+    assert run_load(mod, env, cfg) == 3
+    assert state(env)["app"]["result"] == "unmeasured"
+    mod.report(mod.load_config(str(cfg)), NOW)
+    assert samples(env)['hnx_export_load_result{guest="g1",export="app"}'] == "-1"
+
+
+def test_a_failure_stands_until_a_load_verifies(env):
+    mod = load()
+    cfg = config(env, item(export(env)))
+    (env / "mode").write_text("badrestore")
+    run_load(mod, env, cfg)
+    (env / "mode").write_text("noimage")
+    run_load(mod, env, cfg, NOW + 86400)
+    mod.report(mod.load_config(str(cfg)), NOW + 86400)
+    assert samples(env)['hnx_export_load_result{guest="g1",export="app"}'] == "0"
+    (env / "mode").write_text("")
+    assert run_load(mod, env, cfg, NOW + 2 * 86400) == 0
+    mod.report(mod.load_config(str(cfg)), NOW + 2 * 86400)
+    assert samples(env)['hnx_export_load_result{guest="g1",export="app"}'] == "1"
+    # an ok verdict older than the rhythm allows is no longer a measurement
+    mod.report(mod.load_config(str(cfg)), NOW + 6 * 86400)
+    assert samples(env)['hnx_export_load_result{guest="g1",export="app"}'] == "-1"
+
+
+def test_the_longest_untried_export_is_next_and_each_has_its_own_rhythm(env):
+    mod = load()
+    out = export(env)
+    cfg = mod.load_config(
+        str(config(env, item(out, "a"), item(out, "b", every_days=7), watched(out, "c")))
+    )
+    assert mod.due(cfg, {}, NOW)["name"] == "a"
+    ok = {"result": "ok", "at": NOW}
+    assert mod.due(cfg, {"a": ok}, NOW + 100)["name"] == "b"
+    both = {"a": ok, "b": ok}
+    assert mod.due(cfg, both, NOW + 100) is None
+    assert (
+        mod.due(cfg, both, NOW + 86400 - 600)["name"] == "a"
+    )  # the timer's random delay loses no day
+    assert (
+        mod.due(cfg, {"a": {"result": "ok", "at": NOW + 7 * 86400}, "b": ok}, NOW + 7 * 86400)[
+            "name"
+        ]
+        == "b"
+    )
+
+
+def test_the_report_says_an_old_export_is_old_and_a_missing_one_is_not_there(env):
+    mod = load()
+    old = export(env, created="2026-01-01T00:00:00Z")
+    cfg = config(env, watched(old), {**watched(old, "gone"), "dir": str(env / "nowhere")})
+    assert mod.main(["--config", str(cfg), "report"]) == 0
+    got = samples(env)
+    assert got['hnx_export_present{guest="g1",export="app"}'] == "1"
+    assert got['hnx_export_created_timestamp_seconds{guest="g1",export="app"}'] == "1767225600"
+    assert got['hnx_export_present{guest="g1",export="gone"}'] == "0"
+    assert 'hnx_export_created_timestamp_seconds{guest="g1",export="gone"}' not in got
+    assert (env / "textfile" / "hnx_exports.prom").stat().st_mode & 0o777 == 0o644
+
+
+def test_an_export_with_no_database_table_recorded_fails(env):
+    mod = load()
+    cfg = config(env, item(export(env, fingerprint={})))
+    assert run_load(mod, env, cfg) == 4
+    assert "held no table" in state(env)["app"]["reason"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"name": "a b", "dir": "/x/y", "job_list": "/x/j"},
+        {"name": "a", "dir": "relative", "job_list": "/x/j"},
+        {"name": "a", "dir": "/x"},
+        {"name": "a", "dir": "/x", "job_list": "/x/j", "load": {"memory": "lots"}},
+        {"name": "a", "dir": "/x", "job_list": "/x/j", "load": {"every_days": 0}},
+    ],
+)
+def test_a_config_the_script_does_not_understand_is_refused(env, bad):
+    assert load().main(["--config", str(config(env, bad)), "report"]) == 2
+
+
+def present(env, cfg, at=NOW):
+    mod = load()
+    mod.report(mod.load_config(str(cfg)), at)
+    got = samples(env)
+    key = '{guest="g1",export="app"}'
+    return got.get("hnx_export_present" + key), got.get(
+        "hnx_export_created_timestamp_seconds" + key
+    )
+
+
+def rewrite(out, change):
+    doc = json.loads((out / "manifest.json").read_text())
+    change(doc)
+    (out / "manifest.json").write_text(json.dumps(doc))
+
+
+def test_a_job_the_last_run_could_not_take_makes_the_export_as_old_as_its_last_copy(env):
+    out = export(env)
+    cfg = config(env, watched(out))
+    rewrite(out, lambda d: d["jobs"]["db"].update(stale=True))
+    os.utime(out / "db", (1000, 1000))
+    assert present(env, cfg) == ("1", "1000")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda d: d["jobs"].pop("db"),  # never taken: a new manifest without it
+        lambda d: d.update(created="2999-01-01T00:00:00Z"),  # ahead of the clock
+    ],
+)
+def test_an_export_that_misses_a_job_or_comes_from_the_future_is_not_there(env, change):
+    out = export(env)
+    rewrite(out, change)
+    assert present(env, config(env, watched(out))) == ("0", None)
+
+
+def test_without_its_own_job_list_an_export_is_not_reported_at_all(env):
+    out = export(env)
+    (env / "job-list.json").chmod(0o666)  # anybody could write it: not root's word
+    assert present(env, config(env, watched(out))) == (None, None)
+
+
+def test_the_export_s_own_manifest_chooses_no_path_no_image_and_no_link_is_followed(env):
+    mod = load()
+    out = export(env)
+    cfg = config(env, item(out))
+    rewrite(out, lambda d: d.update(images={"db": "evil@sha256:" + "1" * 64}))
+    assert run_load(mod, env, cfg) == 0
+    assert not any("evil" in word for call in docker_calls(env) for word in call)
+    (out / "db" / "appdb.dump").unlink()
+    (out / "db" / "appdb.dump").symlink_to("/etc/hostname")
+    assert run_load(mod, env, cfg, NOW + 86400) == 4
+    assert "not a readable file" in state(env)["app"]["reason"]
+    (out / "manifest.json").unlink()
+    os.mkfifo(out / "manifest.json")  # must not hang the report
+    assert present(env, cfg) == ("0", None)
+
+
+def test_counts_that_were_never_recorded_are_not_measured_and_an_empty_side_table_is_fine(env):
+    mod = load()
+    out = export(env)
+    cfg = config(env, item(out))
+    rewrite(out, lambda d: d["jobs"]["db"]["dumps"]["appdb.dump"].pop("fingerprint"))
+    assert run_load(mod, env, cfg) == 3
+    mod.compare("q", {"public.t": 0}, {"public.t": 0})
+
+
+def test_something_unforeseen_is_not_measured_and_does_not_leave_the_old_ok_standing(env):
+    mod = load()
+    out = export(env)
+    cfg = config(env, item(out))
+    assert run_load(mod, env, cfg) == 0
+    rewrite(out, lambda d: d["jobs"]["db"]["dumps"].update({"a.dump": None}))
+    assert run_load(mod, env, cfg, NOW + 86400) == 3
+    mod.report(mod.load_config(str(cfg)), NOW + 86400)
+    assert samples(env)['hnx_export_load_result{guest="g1",export="app"}'] == "-1"
+
+
+def role_vars(tmp_path, items):
+    group = grp.getgrgid(os.getgid()).gr_name
+    (tmp_path / "textfile").mkdir(exist_ok=True)
+    (tmp_path / "units").mkdir(exist_ok=True)
+    return {
+        "compose_app_name": "watch",
+        "compose_app_export_watch_list": items,
+        "compose_app_export_watch_guest": "g1",
+        "compose_app_export_watch_script": str(tmp_path / "libexec" / "hnx-export-watch"),
+        "compose_app_export_watch_config": str(tmp_path / "etc" / "export-watch.json"),
+        "compose_app_export_watch_state_dir": str(tmp_path / "watch-state"),
+        "compose_app_export_watch_textfile_dir": str(tmp_path / "textfile"),
+        "compose_app_root_owner": os.getenv("USER") or "root",
+        "compose_app_root_group": group,
+        "compose_app_unit_dir": str(tmp_path / "units"),
+        "compose_app_systemctl_cli": logging_fake(tmp_path, "systemctl", out="disabled\n"),
+        "compose_app_export_last_run_dir": str(tmp_path / "last-run"),
+        "compose_app_export_last_run_group": group,
+        "compose_app_export_last_run_writer": str(tmp_path / "libexec" / "hnx-last-run"),
+    }
+
+
+def test_the_role_installs_the_report_and_the_load_only_where_a_load_is_wanted(tmp_path):
+    both = [
+        {"name": "app", "dir": "/var/lib/x/export/db", "job_list": "/opt/x/jobs.json", "load": True}
+    ]
+    r = run_role(tmp_path, "compose_app", "export_watch", role_vars(tmp_path, both))
+    assert r.returncode == 0, r.stdout + r.stderr
+    units = sorted(p.name for p in (tmp_path / "units").iterdir())
+    assert units == [
+        f"hnx-export-watch-{j}.{k}" for j in ("load", "report") for k in ("service", "timer")
+    ]
+    assert any("enable --now hnx-export-watch-load.timer" in c for c in calls(tmp_path))
+    written = json.loads((tmp_path / "etc" / "export-watch.json").read_text())
+    assert written["textfile"].endswith("/hnx_exports.prom") and written["exports"] == both
+    assert load().load_config(str(tmp_path / "etc" / "export-watch.json"))
+
+
+def test_the_role_refuses_a_host_whose_textfile_directory_is_not_there(tmp_path):
+    v = role_vars(
+        tmp_path, [{"name": "app", "dir": "/var/lib/x/export/db", "job_list": "/opt/x/jobs.json"}]
+    )
+    v["compose_app_export_watch_textfile_dir"] = str(tmp_path / "absent")
+    r = run_role(tmp_path, "compose_app", "export_watch", v)
+    assert r.returncode != 0 and "textfile collector" in r.stdout
