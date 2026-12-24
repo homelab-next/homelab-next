@@ -30,7 +30,9 @@ export as old as that job's last good copy.
 container of the image the export's manifest names (never pulled; no network, no capabilities, not
 root, memory, CPU and time limited, its only writable path a scratch folder that is removed after),
 loads every database dump with ``pg_restore``, counts tables and rows and compares them with the
-counts written down when the dump was made.  ``failed`` means the dump was tried and did not come
+counts written down when the dump was made.  With ``mode: read`` (for a dump too big to write out) the
+archive is read through, not loaded: no engine, nothing written; it proves every block is there and
+unpacks with its rows, not that schema, extensions and indexes go in.  ``failed`` means the dump was tried and did not come
 back; ``unmeasured`` means it could not be tried (no image, no room, no container) and is never
 reported as a pass.  Nothing of it reaches the application the dump came from."""
 
@@ -63,7 +65,7 @@ ROOM_MARGIN = 1 << 30
 ROOM_FLOOR = 5 << 30  # and a fifth of the file system, whichever is more, stays free at all times
 DISK_EVERY_S = 5
 SLACK_S = 3600  # how far ahead of this clock a written time may be before it is not believed
-DEFAULTS = {"every_days": 1, "timeout_s": 3600, "memory": "2g", "cpus": 2}
+DEFAULTS = {"mode": "load", "every_days": 1, "timeout_s": 3600, "memory": "2g", "cpus": 2}
 COUNTS = (
     "select table_schema || '.' || table_name, (xpath('/row/c/text()', query_to_xml("
     "format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text "
@@ -82,6 +84,17 @@ HAS_DATA = (
     r'pg_restore --data-only -n "$1" -t "$2" -f - | '
     r"""awk 'f {print ($0 == "\\.") ? "none" : "data"; exit} /^COPY .* FROM stdin;$/ {f = 1}'"""
 )
+# mode "read": the whole archive as SQL text through a counter, no engine, nothing written.  Prints "<rows><tab><COPY line>"
+# per table ("open" for a block that never ends, then "end": without it the counter died) and exits with pg_restore's own code.
+READ = r"""exec 4>&1
+rc=$( { { pg_restore --data-only -f - 3>&- 4>&-; echo $? >&3; } | awk '
+  !b && /^COPY .* FROM stdin;$/ { b = 1; h = $0; n = 0; next }
+  b && $0 == "\\." { print n "\t" h; b = 0; next }
+  b { n++ }
+  END { if (b) print "open"; print "end" }' >&4 3>&-; } 3>&1 )
+exit "$rc"
+"""
+COPY_LINE = re.compile(r'^COPY ("(?:[^"]|"")*"|[^". ]+)\.("(?:[^"]|"")*"|[^". ]+) ')
 # words of an engine or docker error that say the machine failed, not the dump
 NOT_THE_DUMP = (
     "no space left",
@@ -146,6 +159,8 @@ def load_config(path):
             }
             if not SIZE.match(str(item["load"]["memory"])):
                 raise ValueError(f"export {name}: memory is a number and m or g")
+            if item["load"]["mode"] not in ("load", "read"):
+                raise ValueError(f"export {name}: mode is load or read")
             for key in ("every_days", "timeout_s", "cpus"):
                 if type(item["load"][key]) is not int or item["load"][key] < 1:
                     raise ValueError(f"export {name}: {key} is a whole number of at least 1")
@@ -303,12 +318,17 @@ def metrics(cfg, state, at, left=None):
         elif (
             verdict == "ok"
             and last.get("result") == "ok"
+            and last.get("mode", "load") == item["load"]["mode"]
             and -SLACK_S <= at - verdict_at <= max_age
         ):
             result = 1
         else:
             result = -1
         lines.append(f"hnx_export_load_result{labels} {result}")
+        if (
+            item["load"]["mode"] == "read"
+        ):  # read through, not loaded: a weaker proof, said beside the result
+            lines.append(f"hnx_export_read_through_not_loaded{labels} 1")
         if verdict:
             lines.append(f"hnx_export_load_timestamp_seconds{labels} {int(verdict_at)}")
             lines.append(f"hnx_export_load_tables{labels} {last.get('tables', 0)}")
@@ -363,6 +383,10 @@ def due(cfg, state, at):
             continue
         last = state.get(item["name"], {})
         tried = last.get("at", 0)
+        if (
+            last.get("mode", "load") != item["load"]["mode"]
+        ):  # the other proof: this one is still to do
+            tried = 0
         if tried > at + SLACK_S:  # written while the clock was ahead: it would never be due again
             tried = 0
         # half a day of slack: a daily timer with a random delay must not skip every other day
@@ -525,6 +549,52 @@ def teardown(scratch):
     return gone and not os.path.lexists(scratch)
 
 
+def parse_read(text):
+    """{schema.table: rows} of what READ printed (without its "end" line); None when a block never ended or a
+    line is not understood."""
+    out = {}
+    for line in text.splitlines():
+        num, sep, copy = line.partition("\t")
+        found = COPY_LINE.match(copy)
+        if not (sep and num.isdigit() and found):
+            return None
+        parts = [p[1:-1].replace('""', '"') if p.startswith('"') else p for p in found.groups()]
+        key = ".".join(parts)
+        out[key] = out.get(key, 0) + int(num)
+    return out
+
+
+def read_through(item, ref, major, ids, dumps, deadline):
+    """Every dump as SQL through a row counter, in a container that writes nothing; counts or raise."""
+    limits = item["load"]
+    run = [*ISOLATED, "--rm", "-i", "--name", CONTAINER, "--init", "--log-driver", "none"]
+    run += ["--user", f"{ids[0]}:{ids[1]}", "--cpu-shares", "2", "--oom-score-adj", "1000"]
+    run += ["--memory", limits["memory"], "--memory-swap", limits["memory"]]
+    run += ["--cpus", str(limits["cpus"]), "--pids-limit", "512", "--entrypoint", "sh", ref]
+    total = {"tables": 0, "rows": 0, "recorded_rows": 0}
+    for name, dump, recorded in dumps:
+        proc = docker(
+            [*run, "-c", PATHS.format(major=major) + READ],
+            deadline,
+            stdin=dump,
+            capture_output=True,
+        )
+        lines = proc.stdout.decode("utf-8", "replace").splitlines()
+        why = f"{name}: pg_restore exit {proc.returncode}: {said(proc)}"
+        if not lines or lines[-1] != "end":  # the counter did not finish: nothing was measured
+            raise Unmeasured(f"the row counter did not finish; {why}")
+        if proc.returncode != 0:
+            raise (Unmeasured if machine_fault(proc) else Failed)(why)
+        found = parse_read("\n".join(lines[:-1]))
+        if found is None:
+            raise Failed(f"{name}: the archive ends inside a table's rows")
+        compare(name, found, recorded, lambda table: False)  # none found: the dump holds none
+        total["tables"] += len(found)
+        total["rows"] += sum(found.values())
+        total["recorded_rows"] += sum(recorded.values())
+    return total
+
+
 def load_one(item, scratch):
     """Load every database of one export; {"tables", "rows", "recorded_rows"} or raise."""
     if not os.path.isdir(item["dir"]):
@@ -548,11 +618,12 @@ def _load(item, export_fd, scratch):
         if docker(["image", "inspect", ref], deadline, capture_output=True).returncode != 0:
             raise Unmeasured("the image the export names is not on this host (nothing is pulled)")
         size = sum(os.fstat(d.fileno()).st_size for _, d, _ in dumps)
+        reading = limits["mode"] == "read"
         where = os.path.dirname(scratch)
         usage = disk(where)
         floor = max(ROOM_FLOOR, usage.total // 5)
         need = DUMP_FACTOR * size + ROOM_MARGIN + floor
-        if usage.free < need:
+        if not reading and usage.free < need:
             raise Unmeasured(
                 f"not enough room: {usage.free >> 20} MiB free, {need >> 20} MiB wanted"
             )
@@ -577,6 +648,8 @@ def _load(item, export_fd, scratch):
             if proc.returncode != 0 or not out.isdigit() or int(out) == 0:
                 raise Unmeasured("the image has no unprivileged postgres user")
             ids.append(int(out))
+        if reading:
+            return read_through(item, ref, major, ids, dumps, deadline)
         os.mkdir(scratch, 0o700)
         os.chown(scratch, *ids)
         start = [*ISOLATED, "-d", "--name", CONTAINER, "--init", "--tmpfs", "/tmp:rw,size=64m"]
@@ -668,7 +741,7 @@ def load(cfg, at):
         print("hnx-export-watch: no load is due")
         return 0
     entry = dict(state.get(item["name"], {}))
-    entry["at"] = at
+    entry["at"], entry["mode"] = at, item["load"]["mode"]
     try:
         counts = load_one(item, cfg["scratch"])
     except Failed as exc:
@@ -687,7 +760,8 @@ def load(cfg, at):
         f"hnx-export-watch: {item['name']}: {entry['result']}: "
         + (
             entry["reason"]
-            or f"{entry['tables']} tables, {entry['rows']} rows ({entry['recorded_rows']} recorded at export)"
+            or ("read through, not loaded: " if item["load"]["mode"] == "read" else "")
+            + f"{entry['tables']} tables, {entry['rows']} rows ({entry['recorded_rows']} recorded at export)"
         ),
         file=sys.stderr if code else sys.stdout,
     )

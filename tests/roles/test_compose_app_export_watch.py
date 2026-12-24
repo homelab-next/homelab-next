@@ -9,6 +9,7 @@ import grp
 import importlib.util
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -45,6 +46,15 @@ if "--entrypoint id" in cmd:
     print(0 if mode == "rootuser" else os.getuid() if a[-2] == "-u" else os.getgid()); sys.exit(0)
 if "pg_isready" in a:
     sys.exit(1 if mode == "dead" else 0)
+if a[0] == "run" and "awk" in cmd:
+    sys.stdin.buffer.read()
+    if mode == "readcut":
+        sys.stderr.write("pg_restore: error: could not read from input file: end of file\n"); print("end"); sys.exit(1)
+    if mode == "readkilled":
+        sys.exit(137)
+    o = "%d\tCOPY public.orders (id) FROM stdin;"; u = "%d\tCOPY public.users (id) FROM stdin;"
+    lines = {"readnoawk": [], "readawkdies": [], "readopen": ["open"], "readmissing": [u % 40], "readfew": [o % 50, u % 30]}.get(mode, [o % 51, u % 40])
+    print("\n".join(lines + ([] if mode in ("readnoawk", "readawkdies") else ["end"]))); sys.exit(141 if mode == "readawkdies" else 0)
 if "awk" in cmd:
     sys.stdin.buffer.read()
     print({"queue": "none", "askfails": ""}.get(mode, "data")); sys.exit(0)
@@ -522,3 +532,95 @@ def test_two_writers_never_share_a_temporary_file(tmp_path, monkeypatch):
     monkeypatch.setattr(mod.os, "replace", lambda a, b: (seen.append(a), real(a, b)))
     mod.write_atomic(str(tmp_path / "x.prom"), "a\n", 0o644)
     assert seen == [str(tmp_path / f"x.prom.{os.getpid()}.tmp")]
+
+
+def read_item(out):
+    return item(out, mode="read")
+
+
+def test_reading_an_archive_through_writes_nothing_and_says_it_was_not_loaded(env):
+    mod = load()
+    cfg = config(env, read_item(export(env)))
+    mod.disk = lambda path: Usage(100 << 30, 99 << 30, 1 << 30)  # no room is needed
+    assert run_load(mod, env, cfg) == 0
+    got = state(env)["app"]
+    assert (got["result"], got["tables"], got["rows"]) == ("ok", 2, 91)
+    (run,) = [c for c in docker_calls(env) if c[0] == "run" and "--name" in c]
+    for flag, value in (("--network", "none"), ("--log-driver", "none"), ("--memory", "2g")):
+        assert run[run.index(flag) + 1] == value
+    assert "--read-only" in run and "-d" not in run
+    assert not {"-v", "--volume", "--mount", "--tmpfs"} & set(run)
+    assert not any("initdb" in word for call in docker_calls(env) for word in call)
+    assert not (env / "state" / "scratch").exists()
+    mod.report(mod.load_config(str(cfg)), NOW)
+    assert samples(env)['hnx_export_read_through_not_loaded{guest="g1",export="app"}'] == "1"
+
+
+@pytest.mark.parametrize(
+    "mode,code,reason",
+    [
+        ("readcut", 4, "could not read from input file"),
+        ("readopen", 4, "ends inside a table"),
+        ("readmissing", 4, "1 recorded table(s) missing, first public.orders"),
+        ("readfew", 4, "80 rows after the load, 91 recorded"),
+        ("readkilled", 3, "exit 137"),
+    ],
+)
+def test_an_archive_that_is_not_whole_fails_and_a_killed_reader_is_not_measured(
+    env, mode, code, reason
+):
+    mod = load()
+    cfg = config(env, read_item(export(env)))
+    (env / "mode").write_text(mode)
+    assert run_load(mod, env, cfg) == code
+    assert reason in state(env)["app"]["reason"]
+
+
+@pytest.mark.parametrize(
+    "stream,rc,want",
+    [
+        ('COPY public."Odd ""Name" (a, "b (c)") FROM stdin;\nCOPY x FROM stdin;\n2\n\\.\nCOPY s.e  FROM stdin;\n\\.\n',
+         0, {'public.Odd "Name': 2, "s.e": 0}),
+        ("COPY a.b (x) FROM stdin;\n1\n\\.\nCOPY a.b (x) FROM stdin;\n2\n\\.\n", 0, {"a.b": 2}),
+        ("COPY public.t (a) FROM stdin;\n1\n", 1, None),
+    ],
+)  # fmt: skip
+def test_the_row_counter_counts_blocks_and_keeps_pg_restore_s_exit_code(tmp_path, stream, rc, want):
+    mod = load()
+    (tmp_path / "stream").write_text(stream)
+    fake(
+        tmp_path / "pg_restore",
+        f"import sys\nsys.stdout.write(open({str(tmp_path / 'stream')!r}).read())\nsys.exit({rc})",
+    )
+    env_ = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
+    proc = subprocess.run(
+        ["sh", "-c", mod.READ], capture_output=True, text=True, env=env_, check=False
+    )
+    assert proc.returncode == rc
+    assert proc.stdout.endswith("end\n")
+    assert mod.parse_read(proc.stdout.removesuffix("end\n")) == want
+
+
+def test_a_mode_that_is_not_known_is_refused(env):
+    assert (
+        load().main(["--config", str(config(env, item(export(env), mode="peek"))), "report"]) == 2
+    )
+
+
+@pytest.mark.parametrize("mode", ["readawkdies", "readnoawk"])
+def test_a_row_counter_that_dies_is_not_the_dump_s_fault(env, mode):
+    mod = load()
+    cfg = config(env, read_item(export(env)))
+    (env / "mode").write_text(mode)
+    assert run_load(mod, env, cfg) == 3
+    assert "the row counter did not finish" in state(env)["app"]["reason"]
+
+
+def test_the_other_mode_s_verdict_is_no_proof_after_a_change(env):
+    mod = load()
+    out = export(env)
+    assert run_load(mod, env, config(env, read_item(out))) == 0
+    changed = mod.load_config(str(config(env, item(out, every_days=7))))
+    mod.report(changed, NOW + 60)
+    assert samples(env)['hnx_export_load_result{guest="g1",export="app"}'] == "-1"
+    assert mod.due(changed, state(env), NOW + 60)["name"] == "app"
