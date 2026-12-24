@@ -340,6 +340,70 @@ _PLACED_KEYS: dict[str, tuple[tuple[str, str], int]] = {
 }
 
 
+#: CakePHP's console, and how many places stand between a command of the platform's and its secret
+_CONSOLES = frozenset({"cake", "cake.php"})
+_CONSOLE_SHELLS = {
+    "password": {"": 1},
+    "authkey": {"": 1},
+    "user": {"change_pw": 1, "change_authkey": 1, "authkey": 0, "create": 3},
+    "admin": {"setsetting": 1},
+}
+_CONTAINERS = frozenset({"docker", "podman", "nerdctl"})
+#: programs that read a command line of their own, in which another command can follow
+_SHELLS = frozenset(
+    {"sh", "bash", "dash", "ash", "zsh", "ksh", "su", "runuser", "ssh", "flock", "script", "watch"}
+)  # fmt: skip
+_REDIRECT = re.compile(r"(?:\d*(?:>>?|<)|&>>?)(?:&\d|/\S*)?")
+
+
+def _console_secret(args: list[str]) -> tuple[int, int] | None:
+    """Where the console stands and where its secret does: ``User change_authkey ID SECRET``,
+    ``Password ADDRESS SECRET``, ``Admin setSetting NAME SECRET`` for a name that says so.  Another
+    program can have started the console: ``php cake.php``, ``docker exec NAME cake``."""
+    end = len(args)
+    console = next((i for i in range(end) if _base(args[i]) in _CONSOLES), end)
+    at = next((i for i in range(console + 1, end) if args[i].lower() in _CONSOLE_SHELLS), end)
+    if at == end:
+        return None
+    words = [i for i in range(at, end) if args[i] and not args[i].startswith("-")][:5]
+    commands = _CONSOLE_SHELLS[args[at].lower()]
+    if "" in commands:
+        last = commands[""]
+    elif len(words) > 1 and args[words[1]].lower() in commands:
+        last = 1 + commands[args[words[1]].lower()]
+    else:
+        return None
+    if last >= len(words) or words[last] + 1 == end:
+        return None
+    secret = words[last] + 1
+    if commands is _CONSOLE_SHELLS["admin"]:
+        name = args[words[last]].strip("\"'").rsplit(".", 1)[-1].lower()
+        if not (_secret_option("--" + name) or name.endswith(("key", "salt"))):
+            return None
+        if secret + 1 == end and _switch(args[secret]):
+            return None
+    return console, secret
+
+
+def _sudo_console(text: str) -> str:
+    """A console command as sudo writes it: the arguments joined by blanks, without quotes.  A blank,
+    a quote or a ``;`` of the secret cannot be told from the command's, so all behind its place goes.
+    Only where nothing between sudo and the console can be a shell: behind one, another command can
+    follow, and that is to stay readable."""
+    args = text.split(" ")
+    found = _console_secret(args)
+    if found is None:
+        return text
+    console, secret = found
+    start, program = _program(args)
+    between = {_base(arg) for arg in args[start + 1 : console]}
+    if start == console or (
+        (program.startswith("php") or program in _CONTAINERS) and not between & _SHELLS
+    ):
+        return " ".join([*args[:secret], REDACTED])
+    return text
+
+
 def _positional_secrets(program: str, start: int, args: list[str], out: list[str]) -> None:
     """``net user NAME SECRET``, ``htpasswd -b FILE USER SECRET``, ``mc alias set NAME URL ID SECRET``
     and ``garage key import ID SECRET``: a secret known by its place."""
@@ -356,7 +420,7 @@ def _positional_secrets(program: str, start: int, args: list[str], out: list[str
             out[places[at]] = REDACTED
     # object stores' clients, also when run inside a container. An option's own value can stand among
     # the places, so everything from the key's place on is masked
-    for i in rest if program in ("docker", "podman", "nerdctl") else (start,):
+    for i in rest if program in _CONTAINERS else (start,):
         words, place = _PLACED_KEYS.get(_base(args[i]), (None, 0)) if i < len(args) else (None, 0)
         if words is None:
             continue
@@ -365,6 +429,11 @@ def _positional_secrets(program: str, start: int, args: list[str], out: list[str
             for k in [k for k in range(at, len(args)) if not args[k].startswith("-")][place:]:
                 out[k] = REDACTED
         break
+    console = _console_secret(args)
+    for k in range(console[1], len(args)) if console else ():
+        if _REDIRECT.fullmatch(args[k]):
+            break
+        out[k] = REDACTED
 
 
 # ------------------------------------------------------------------------------ arguments
@@ -704,7 +773,7 @@ def _user_cmd(value: str) -> str:
         # not as auditd writes it: the command runs to the next field or the closing quote
         end = _CMD_END.search(value)
         cut = end.start() if end else len(value)
-        return mask_line(value[:cut]) + value[cut:]
+        return mask_line(_sudo_console(value[:cut])) + value[cut:]
     if value.startswith('"'):
         old, hexed, quote = value.strip('"'), False, '"'
     else:
@@ -712,7 +781,7 @@ def _user_cmd(value: str) -> str:
         old, hexed, quote = (
             (value, False, "") if decoded is None else (decoded.rstrip("\0"), True, "")
         )
-    new = mask_line(old)
+    new = mask_line(_sudo_console(old))
     return value if new == old else _encode(new, hexed, quote)
 
 
@@ -1378,7 +1447,7 @@ def _records(text: str, seen: _Seen) -> str:
         text = _PROCTITLE.sub(lambda m: m[1] + _proctitle(m[2], seen), text)
         text = _USER_CMD.sub(lambda m: m[1] + _user_cmd(m[2]), text)
     if "COMMAND=" in text or "(command continued)" in text:
-        text = _SUDO.sub(lambda m: m[1] + mask_line(m[2]), text)
+        text = _SUDO.sub(lambda m: m[1] + mask_line(_sudo_console(m[2])), text)
         # what sudo logs before the command (ENV=...)
         text = re.sub(r"ENV=[^\n;]*", lambda m: _patterns(m[0]), text)
     if "ine:" in text:
@@ -1453,8 +1522,8 @@ def _walk(value: Any, path: tuple[str, ...], seen: _Seen) -> Any:
                 new = _proctitle(item, seen)
             elif audit and name == "cmd":
                 new = _user_cmd(item)
-            else:
-                new = mask_line(item)
+            else:  # data.command is sudo's: its arguments without quotes
+                new = mask_line(_sudo_console(item) if path == ("data",) else item)
             if new != item:
                 seen[item] = new
             out[key] = new
