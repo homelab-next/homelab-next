@@ -293,8 +293,26 @@ def _notes(r: Mapping[str, Any], f: Mapping[str, Any], texts: A.Texts) -> list[s
     return notes
 
 
+def _broker(j: A.Judged, f: Mapping[str, Any]) -> dict[str, Any]:
+    """The broker's judgement as the card says it; with none, null and the sentence that says why.
+    ``f`` and ``j`` as :func:`.approvals.rated` gave them."""
+    judged = j.state == "judged"
+    return {
+        "state": "not_judged" if j.state == "none" else j.state,
+        "said": j.line,
+        "score": j.score,
+        "of": j.most,
+        "tier": _or_none(j.tier),
+        "gate_only_watching": j.watching if judged else None,
+        "gate_applies": j.applies if judged else None,
+        "reasons": list(j.reasons),
+        "risk_by": f["risk_by"],
+        "claimed_risk": _or_none(f["claimed"]),
+    }
+
+
 def _request_row(
-    r: Mapping[str, Any], f: Mapping[str, Any], texts: A.Texts, may_decide: bool
+    r: Mapping[str, Any], f: Mapping[str, Any], texts: A.Texts, may_decide: bool, j: A.Judged
 ) -> dict[str, Any]:
     evidence = texts.proposal[1] if texts.proposal else None
     cls, label = A.verdict_shown(f["verdict"], A.grounding_of(texts.review, evidence), f["bridge"])
@@ -302,6 +320,7 @@ def _request_row(
         "id": str(r.get("request_id", "")),
         "digest": str(r.get("digest", "")),
         "risk": f["risk"] or "unrated",
+        "broker": _broker(j, f),
         "kind": f["kind"],
         "agent": f["agent"],
         "title": f["title"],
@@ -479,9 +498,11 @@ class AppSite:
             return failed
         rows, unread = got
         said = []
+        scores = self.approvals.judgements(rows)
         for r in rows:
             f, texts = _read(r)
-            said.append(_request_row(r, f, texts, can))
+            f, j = A.rated(r, f, scores.get(A.id_of(r), A.UNREAD))
+            said.append(_request_row(r, f, texts, can, j))
         return 200, {
             "why": None,
             "last_read": iso(self.approvals.clock()),
@@ -509,9 +530,12 @@ class AppSite:
                 return 404, {**empty, **read, "why": NOT_TOLD}
             became = _decision(*hit, now) if hit else None
             return 404, {**empty, **read, "why": NOT_WAITING, "became": became}
-        return 200, {**empty, **read, "request": self._one(r, user, can, now)}
+        j = site.judgements(rows, first=rid).get(rid, A.UNREAD)
+        return 200, {**empty, **read, "request": self._one(r, user, can, now, j)}
 
-    def _one(self, r: Mapping[str, Any], user: str, can: bool, now: float) -> dict[str, Any]:
+    def _one(
+        self, r: Mapping[str, Any], user: str, can: bool, now: float, j: A.Judged = A.UNJUDGED
+    ) -> dict[str, Any]:
         assert self.approvals is not None
         f, texts = _read(r)
         unshown: list[str] = []
@@ -524,7 +548,8 @@ class AppSite:
                 f, texts = _broken(f, type(exc).__name__)
         if "error" in f:
             unshown, notes = ["params"], []
-        row = _request_row(r, f, texts, can)
+        f, j = A.rated(r, f, j)
+        row = _request_row(r, f, texts, can, j)
         decided = self.approvals._decided_by([r], ()).get(row["id"])
         kind = "approved" if A.approval_valid(r) else "lapsed" if A.approval_lapsed(r) else None
         proposal = texts.proposal
@@ -561,7 +586,13 @@ class AppSite:
             "text_param": proposal[0] if proposal else None,
             "notes": notes,
             "modified_param": (
-                proposal[0] if may and not unshown and proposal and A.editable(proposal) else None
+                proposal[0]
+                if may
+                and not unshown
+                and proposal
+                and A.editable(proposal)
+                and A.takes_changes(r.get("action"), j)
+                else None
             ),
             "token": self.approvals.token(row["id"], row["digest"], user) if may else None,
         }

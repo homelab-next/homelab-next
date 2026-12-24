@@ -228,6 +228,48 @@ def test_a_risk_is_the_filers_word_and_low_is_nobodys_green(lab):
     assert ["", "low risk, the filer's own word"] in one(asked(lab, r), url=AT_REQUEST)["badges"]
 
 
+@in_jsdom
+def test_the_brokers_score_is_the_risk_of_a_program_and_only_a_line_on_a_proposal(lab):
+    risk = {"tier": "needs_approval", "mode": "shadow", "gate": "needs-approval", "score": 6}
+    risk |= {
+        "weights": {"a": 1, "b": 1, "c": 1, "d": 1},
+        "gated": True,
+        "reasons": [],
+        "floors": [],
+    }
+    risk |= {"attributes": {"reversibility": 3, "blast_radius": 0, "sensitivity": 0, "reach": 0}}
+    program = row({"content": "---\nrisk: low\n---\nbody"})
+    lab.broker.audit_rows = [
+        {"operation": "submit", "outcome": "ok", "request_id": program["request_id"], "risk": risk}
+    ]
+    seen = one(asked(lab, program), url=AT_REQUEST)
+    assert ["high", "high risk, by the broker"] in seen["badges"]
+    assert "Broker's score 6 of 12 when filed: would wait for you" in seen["view"]
+    assert (
+        "Why: cannot be undone." in seen["view"] and "The request calls itself: low" in seen["view"]
+    )
+    assert "Edit" not in seen["buttons"]  # its program gets the text as filed
+    said = one(asked(lab, {**proposal_row(), "request_id": program["request_id"]}), url=AT_REQUEST)
+    assert "for filing this proposal, not for what it proposes" in said["view"]
+    assert not [b for b in said["badges"] if "by the broker" in b[1]] and "Why:" not in said["view"]
+
+
+@in_jsdom
+def test_a_hub_without_the_score_and_a_kind_of_many_words(lab):
+    # the app stays on the phone when the hub is put back to an older version
+    answers = asked(
+        lab, row({"content": "---\ntype: low risk, by the broker\nrisk: low\n---\nbody"})
+    )
+    for doc in ({}, None):
+        r = {k: v for k, v in answers[REQUEST]["doc"]["request"].items() if k != "broker"}
+        old = edit(answers, REQUEST, request=r if doc is None else {**r, "broker": None})
+        seen = one(old, url=AT_REQUEST)
+        assert seen["h1"] == ["Request"] and "Hold to approve" in seen["buttons"]
+        assert ["", "type: low risk, by the broker"] in seen["badges"]
+        assert ["", "low risk, the filer's own word"] in seen["badges"]
+        assert not [b for b in seen["badges"] if b[1] == "low risk, by the broker"]
+
+
 # ---------------------------------------------------------------- what changed under an open page
 @in_jsdom
 def test_a_parameter_that_changes_under_an_open_page_is_marked(lab):
@@ -281,6 +323,23 @@ PROBES = {
     "grounding": (
         {"grounding": {"outcome": "review", "said": mark("grounding")}},
         mark("grounding"),
+    ),
+    "broker": (
+        {
+            "broker": {
+                "state": "judged",
+                "said": mark("broker"),
+                "score": 6,
+                "of": 12,
+                "tier": "needs_approval",
+                "gate_only_watching": True,
+                "gate_applies": True,
+                "reasons": ["touches one guest"],
+                "risk_by": "broker",
+                "claimed_risk": "low",
+            }
+        },
+        mark("broker"),
     ),
     "can_decide": ({"can_decide": False}, None),
     "approval": (

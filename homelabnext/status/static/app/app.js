@@ -1276,13 +1276,22 @@
   }
 
   const RISK_CLASS = Object.fromEntries(RISKS.map((r) => [r, r]));
+  // a hub that was put back to an older version sends no `broker`
+  const byBroker = (r) => Boolean(r.broker) && r.broker.risk_by === "broker"; // else the filer's own word, or nobody's
+  // the requester wrote the kind, and it stands among the hub's own tags
+  const kindWords = (kind) => (/^[\w.-]+$/.test(kind) ? kind : "type: " + kind);
   const requestTags = (r) => el("div", "tags",
-    el("span", "tag " + from(RISK_CLASS, r.risk === "low" ? "" : r.risk, ""), // nobody's green but the filer's own
-      r.risk === "unrated" ? "risk unrated" : r.risk + " risk, the filer's own word"),
+    el("span", "tag " + from(RISK_CLASS, r.risk === "low" && !byBroker(r) ? "" : r.risk, ""), // the filer's own low is no green
+      r.risk === "unrated" ? "risk unrated" : r.risk + " risk, " + (byBroker(r) ? "by the broker" : "the filer's own word")),
     el("span", "tag " + from(VERDICTS, r.verdict.look, ""), r.verdict.said),
     r.grounding && r.grounding.outcome !== "none"
       ? el("span", "tag " + from(GROUNDINGS, r.grounding.outcome, "amber"), r.grounding.said) : null,
-    el("span", "tag", oneLine(r.kind)));
+    el("span", "tag", oneLine(kindWords(r.kind))));
+
+  /** What the broker recorded when the request was filed: a box of its own, outside the request's text. */
+  const brokerSays = (b) => (!b || b.state === "not_judged" ? null : el("div", "card", el("p", "", b.said),
+    b.reasons.length ? el("p", "m", "Why: " + b.reasons.map(oneLine).join("; ") + ".") : null,
+    b.risk_by !== "request" && b.claimed_risk ? el("p", "m", "The request calls itself: " + b.claimed_risk) : null));
 
   // how the hub's sentence of a standing approval ends; the view's own line says it on the phone
   const TO_APPLY = / - waiting for the bridge to apply it\.$/;
@@ -1407,6 +1416,7 @@
           otherTexts(r),
           r.params_text ? el("pre", "", r.params_text) : null,
           exactTexts(r).map(exactFold),
+          brokerSays(r.broker),
           el("div", "card", el("dl", "", fact("Asked by", r.agent), r.actor !== r.agent && fact("Sent by", r.actor),
             filed ? null : does, checked && fact("Last read", stamp(checked, now)))),
           keyed("end", el("div", "end")),

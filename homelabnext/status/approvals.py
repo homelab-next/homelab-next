@@ -98,6 +98,19 @@ marker is random per filing, so text inside a proposal cannot pose as the valida
 lists what nothing else shows), and checks its finished HTML for them (:func:`not_shown`): with
 one missing, the card says so and no approval is filed.
 
+**The broker's score.**  With the risk gate on, the broker records its judgement of a request on
+the audit record of its filing; the card reads it from there (:meth:`ApprovalsSite.judgements`) and
+shows it below the request's own text (:func:`rated`): the score when it was filed, what follows
+from the record's verdict (in shadow: would follow; for a caller the policy does not apply to,
+that; once approved, nothing) and the reasons in words.  A program's request the broker judged is
+coloured, filtered and sorted by its tier (``auto`` low, ``auto_notify`` medium,
+``needs_approval`` high, ``operator_only`` critical), its tag says "high, by the broker", and
+what it calls itself is one small line.  For an action in :data:`APPLIES_CHANGES` the broker judged only the filing of a
+proposal: the line says so, gives no reasons, and the rating stays the filer's own word, as its tag
+says.  A score that cannot be read leaves a program's request ``unrated``.  Where the
+gate judged no waiting request, the board looks as it would without the gate.  A program's request,
+judged or not read, gets no *Approve with changes*, says why, and the POST refuses one (``409``).
+
 **Approve with changes.**  A card whose proposal has text carries an *Edit before approving* box
 (a ``<details>`` holding a ``<textarea>`` of the proposal body, never the bridge's header, and a note);
 its form posts ``decision=modify`` with ``modified_text`` (UTF-8, bounded, no control characters; line
@@ -425,7 +438,7 @@ _JS = r"""
         if (t && n.value !== n.defaultValue) { t.value = n.value; }
       });
     });
-    ["details", "details.editbox", "details.review"].forEach(function (s) {
+    ["details", "details.editbox", "details.review", "details.bwhy"].forEach(function (s) {
       var od = q(s, oc), nd = q(s, nc);
       if (od && nd) { nd.open = od.open; }
     });
@@ -600,6 +613,61 @@ _RISK_KEYS = ("risk", "risk_level", "severity")
 _SORTS = {"queue": "queue order", "oldest": "oldest first", "newest": "newest first",
           "risk": "worst risk first"}  # fmt: skip
 _REFRESH = (15, 30, 60)
+#: the broker's tier for a request it judged (docs/broker.md, "Risk gate"): the level the board
+#: colours, filters and sorts a program's request by
+_TIERS = {"auto": "low", "auto_notify": "medium", "needs_approval": "high",
+          "operator_only": "critical"}  # fmt: skip
+#: what becomes of it, after the record's own verdict: enforced, and (the gate's own) watched only
+_DOES = {"needs-approval": "waits for you", "deny": "the broker will not run it",
+         "allow": "runs on its own", "notify": "runs and tells you"}  # fmt: skip
+_WOULD = {"needs-approval": "would wait for you", "deny": "the broker would not run it",
+          "allow": "would run on its own", "notify": "would run and tell you"}  # fmt: skip
+#: a proposal the broker could not score: what it did, or would do, with the filing
+_FILING_DOES = {"needs-approval": "holds the filing for you", "deny": "refuses the filing",
+                "allow": "lets the filing run", "notify": "lets the filing run and tells you"}  # fmt: skip
+_FILING_WOULD = {"needs-approval": "would hold the filing for you", "deny": "would refuse the filing",
+                 "allow": "would let the filing run",
+                 "notify": "would let the filing run and tell you"}  # fmt: skip
+#: shadow is what the record says of the day it was filed; the gate may enforce by now
+WATCHED = "The gate was only watching then."
+#: each risk attribute's values 1 to 3 in plain words; a 0 says nothing
+_ATTRIBUTE_WORDS = {
+    "reversibility": ("can easily be undone", "takes effort to undo (a restore)",
+                      "cannot be undone"),
+    "blast_radius": ("touches one guest", "touches several guests",
+                     "touches the whole fleet or a hypervisor"),
+    "sensitivity": ("touches app settings", "touches accounts, firewall rules or secrets",
+                    "touches the data lake, backups or GPU cards"),
+    "reach": ("reaches a service you use", "reaches your phone or your alerts",
+              "reaches outside the lab (cloud or money)"),
+}  # fmt: skip
+NOT_JUDGED = "The broker did not score this request."
+NOT_READ = "The broker's score for this request could not be read."
+#: the actions whose program takes the approver's changed text: the vault bridge applies it.  Any
+#: other program gets the params as they were filed (ADR-0054 decision 13)
+APPLIES_CHANGES = frozenset({"vault.gate"})
+NO_CHANGES = (
+    "this request takes no changes: its program would get the params as they were filed; "
+    "approve or deny it"
+)
+CHANGES_UNKNOWN = (
+    "the broker's score could not be read, so it is not known whether your changes would be used; "
+    "reload, or approve or deny it"
+)
+#: the most ``submit`` records one read asks for, when several requests are wanted
+SUBMIT_TAIL = 100
+#: how long a request whose record was not found is not looked for again, and how long while the
+#: request is young: the broker stores a request a moment before it writes the record
+NOT_FOUND_TTL_S = 300
+NOT_FOUND_YOUNG_S = 5
+YOUNG_S = 120
+#: how long after a read of the records failed none is asked
+FAILED_TTL_S = 45
+#: one load starts no further read of records after this long, and one read waits this long
+SCORE_BUDGET_S = 3.0
+SCORE_CALL_S = 2.0
+NO_EDIT_JUDGED = "No editing here: the program gets the request as it was filed."
+NO_EDIT_UNREAD = "No editing here: it is not known whether a change would be used."
 #: the params a request's text may stand in, in the order they are asked: never chosen by a
 #: text's length or its lines, so a short harmless one cannot stand in front of the real one
 _TEXT_PARAMS = ("content", "body", "text", "proposal", "note")
@@ -624,6 +692,12 @@ def _kind_class(kind: str) -> str:
     if k == "proposal" or k.endswith("-proposal") or k == "exercise-scheduling":
         return "kind-prop"
     return "kind-act"
+
+
+def kind_words(kind: str) -> str:
+    """The label of a request's kind.  The requester wrote it, and it stands among the hub's own tags:
+    a kind that is more than one word says that it is one."""
+    return kind if re.fullmatch(r"[\w.-]+", kind, re.ASCII) else f"type: {kind}"
 
 
 _BRIDGE_FIRST = "Hermes vault proposal"
@@ -931,6 +1005,161 @@ def grounding_note(review: str, evidence: str | None) -> str:
         f'<span class="unval" title="grounding not measured: {_e(m.reason[:120])} '
         f'(not a pass; the verdict is unchanged)">{said}</span>'
     )
+
+
+class Judged(NamedTuple):
+    """What the broker said about one request when it was filed, for the card and the phone app.
+    Every word of it comes from the broker's own audit record, none from the request."""
+
+    state: str  # "judged", "none" (no gate judged it) or "unread" (not known)
+    line: str  # the card's line, or the sentence that says why there is no score
+    score: int | None = None
+    most: int | None = None  # the highest score the weights allow
+    tier: str = ""  # a key of _TIERS, or ""
+    level: str = ""  # the level the broker rates it: one of RISKS, or ""
+    watching: bool = False  # shadow: recorded only, the gate changes nothing
+    applies: bool = True  # False: the policy does not apply to this caller
+    outcome: str = ""  # a key of _DOES, or ""
+    reasons: tuple[str, ...] = ()
+
+
+UNJUDGED = Judged("none", NOT_JUDGED)
+UNREAD = Judged("unread", NOT_READ)
+
+
+def _reasons(block: Mapping[str, Any]) -> tuple[str, ...]:
+    """The reasons of a judgement in plain words, one each: from its attributes, then from what
+    else raised or set the tier.  A policy's own ``why`` is the operator's text."""
+    out: list[str] = []
+    attributes = block.get("attributes")
+    if isinstance(attributes, Mapping):
+        for name, words in _ATTRIBUTE_WORDS.items():
+            value = attributes.get(name)
+            if type(value) is int and 1 <= value <= 3:
+                out.append(words[value - 1])
+    said = [str(t) for k in ("reasons", "floors") for t in block.get(k) or ()]
+    for text in said:
+        if text.startswith("hard-deny: "):
+            out.append("on the never-run list: " + text.removeprefix("hard-deny: "))
+        elif text.startswith("override to "):
+            out.append("set by the policy: " + text.partition(": ")[2])
+        elif text.startswith("target floor ") and ": " in text:
+            out.append("this target is held higher: " + text.partition(": ")[2])
+        elif text.startswith("risk-undeclared"):
+            out.append("the action does not say how risky it is")
+        elif text.startswith("the gate failed"):
+            out.append("the broker's risk check failed")
+        elif text.startswith("no notifier"):
+            out.append("the broker has no way to send a notice, so it waits")
+        elif text.endswith("judged by the built-in fallback"):
+            out.append("the risk policy could not be read, so built-in rules were used")
+        elif text.startswith("emergency switch: its state"):
+            out.append("the emergency switch cannot be read, so it counts as on")
+        elif text.startswith("emergency switch: lockdown"):
+            out.append("the emergency switch is on")
+        elif text.startswith(("manifest: privileged", "manifest: requires_approval")):
+            out.append("this action always needs a person")
+    if block.get("rate_limit_hit"):
+        out.append("run many times in the last hour without an approval")
+    return tuple(dict.fromkeys(t[:200] for t in out))
+
+
+def judged(block: Any) -> Judged:
+    """The ``risk`` block of a request's ``submit`` audit record as :class:`Judged`, worded from
+    its ``verdict``, ``gate``, ``gated`` and ``mode``."""
+    if block is None:
+        return UNJUDGED
+    if not isinstance(block, Mapping) or block.get("tier") not in _TIERS:
+        return UNREAD
+    tier = block["tier"]
+    watching = block.get("mode") != "enforce"
+    # shadow: what the gate would do is its own verdict, not what the broker did
+    said = block.get("gate") if watching else block.get("verdict")
+    if said not in _DOES:
+        return UNREAD
+    outcome = "notify" if said == "allow" and tier == "auto_notify" else said
+    score, weights = block.get("score"), block.get("weights")
+    most = None
+    if isinstance(weights, Mapping) and all(type(w) is int for w in weights.values()):
+        most = 3 * sum(weights.values()) or None
+    if score is None:
+        most = None
+    elif type(score) is not int or most is None or not 0 <= score <= most:
+        return UNREAD
+    j = Judged(
+        "judged", "", score, most, tier, _TIERS[tier], watching,
+        block.get("gated") is not False, outcome, _reasons(block),
+    )  # fmt: skip
+    return j._replace(line=_line(j))
+
+
+def _line(j: Judged, proposal: bool = False, approved: bool = False) -> str:
+    """The broker's line.  ``proposal``: the score is of filing a proposal, never of what the
+    proposal asks for.  An approved request is told no outcome: a person has decided."""
+    unscored = proposal and j.score is None
+    if unscored:
+        line = (
+            "The broker could not score the filing of this proposal "
+            "(this says nothing about what it proposes)"
+        )
+    elif j.score is None:
+        line = "The broker could not score this request when it was filed"
+    elif proposal:
+        line = f"Broker's score {j.score} of {j.most} for filing this proposal, not for what it proposes"
+    else:
+        line = f"Broker's score {j.score} of {j.most} when filed"
+    if not j.applies:
+        return f"{line}. The gate does not apply to this caller."
+    if not approved:
+        if unscored:
+            does = "it " + (_FILING_WOULD if j.watching else _FILING_DOES)[j.outcome]
+        else:
+            does = (_WOULD if j.watching else _DOES)[j.outcome]
+            if proposal and j.outcome == "deny":
+                does = f"the broker {'would refuse' if j.watching else 'refuses'} the filing"
+            elif proposal:
+                does = f"the filing {does}"
+        line += f": {does}"
+    if j.watching:
+        line += f". {WATCHED}"
+    elif unscored:
+        line += "."
+    return line
+
+
+def id_of(r: Mapping[str, Any]) -> str:
+    """The request's id, or "" for a row whose id is none: safe to look things up by."""
+    rid = r.get("request_id")
+    return rid if is_id(rid) else ""
+
+
+def _applies_changes(action: Any) -> bool:
+    return isinstance(action, str) and action in APPLIES_CHANGES
+
+
+def rated(r: Mapping[str, Any], f: Mapping[str, Any], j: Judged) -> tuple[dict[str, Any], Judged]:
+    """:func:`_facts` of ``r`` with the level the board goes by, and the judgement as this request's
+    card says it: what page and phone app both show.  ``claimed`` keeps what the request calls
+    itself and ``risk_by`` says whose level ``risk`` is: the ``broker``'s for a program it judged,
+    the ``request``'s own for a proposal (the broker judged only its filing) and where no gate
+    judged, ``unknown`` (unrated) where the score could not be read."""
+    claimed, proposal = f["risk"], _applies_changes(r.get("action"))
+    by, risk = "request", claimed
+    if j.state == "judged":
+        if proposal:
+            j = j._replace(reasons=())
+        else:
+            by, risk = "broker", j.level
+        j = j._replace(line=_line(j, proposal, approval_valid(r)))
+    elif j.state == "unread" and not proposal:
+        by, risk = "unknown", ""
+    return {**f, "claimed": claimed, "risk": risk, "risk_by": by}, j
+
+
+def takes_changes(action: Any, j: Judged) -> bool:
+    """Whether "Approve with changes" may be offered: not when the changed text might be dropped
+    because the program gets the params as filed."""
+    return j.state == "none" or _applies_changes(action)
 
 
 def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
@@ -1546,9 +1775,12 @@ class ApprovalsSite:
         clock: Callable[[], float] = time.time,
         key: bytes | None = None,
         count_client: Any = None,
+        score_client: Any = None,
+        timer: Callable[[], float] = time.monotonic,
     ) -> None:
         """``count_client``: the client :meth:`waiting` asks, when it is not ``client`` (one that
-        gives up sooner)."""
+        gives up sooner).  ``score_client``: likewise for the records of the broker's scores;
+        ``timer`` measures the time one load spends on them."""
         self.client = client
         self.settings = settings
         self.front_door = front_door
@@ -1568,6 +1800,15 @@ class ApprovalsSite:
         self._count_lock = threading.Lock()
         #: (asked at, the answer, when the broker last gave one)
         self._count: tuple[float, int | None, float | None] | None = None
+        self._judged_lock = threading.Lock()
+        #: request id -> (judgement, when to look again; None: a filed record never changes).
+        #: Changed in place, and only under the lock; no broker call is made while it is held
+        self._judged: dict[str, tuple[Judged, float | None]] = {}
+        self._reads_failed_until = float("-inf")
+        #: the read of the newest filings failed: the next load asks one request at a time
+        self._bulk_failed = False
+        self._score_client = score_client if score_client is not None else client
+        self._timer = timer
 
     @classmethod
     def from_settings(
@@ -1578,6 +1819,10 @@ class ApprovalsSite:
         kw.setdefault(
             "count_client",
             BrokerClient(settings.socket, timeout_s=min(COUNT_TIMEOUT_S, settings.timeout_s)),
+        )
+        kw.setdefault(
+            "score_client",
+            BrokerClient(settings.socket, timeout_s=min(SCORE_CALL_S, settings.timeout_s)),
         )
         return cls(
             BrokerClient(settings.socket, timeout_s=settings.timeout_s), settings, front_door, **kw
@@ -1612,6 +1857,97 @@ class ApprovalsSite:
         """When the broker last answered :meth:`counted`, without asking it now."""
         with self._count_lock:
             return self._count[2] if self._count is not None else None
+
+    # ---------------------------------------------------------------- the broker's judgement
+    def judgements(self, rows, first: str | None = None) -> dict[str, Judged]:
+        """The broker's judgement of each of ``rows`` (all the waiting requests; ``first`` is read
+        before the rest), from the audit record of its filing.  A record is read once and kept
+        while its request waits.  One load asks at most ``1 + RECENT`` times: one read of as many
+        of the newest filings as requests wait (so it goes no further back than the oldest of
+        them), then one per request that read did not hold; none is started after
+        :data:`SCORE_BUDGET_S`, or for :data:`FAILED_TTL_S` after a read failed.  What was not
+        read is ``unread`` this time and asked for on a later load.
+
+        A request whose own read fails is ``unread`` for :data:`NOT_FOUND_TTL_S`, so later loads
+        get to the others; after a failed read of the newest filings the next load asks one at a
+        time, newest first.  A judgement already kept is never replaced by ``unread``."""
+        ids = [r["request_id"] for r in rows if is_id(r.get("request_id"))]
+        now = self.clock()
+        with self._judged_lock:
+            for rid, (_, until) in list(self._judged.items()):
+                if rid not in ids or (until is not None and now >= until):
+                    del self._judged[rid]
+            found = {rid: self._judged[rid][0] for rid in ids if rid in self._judged}
+            silent = now < self._reads_failed_until
+            want = [rid for rid in ids if rid not in found]
+            one_by_one = bool(want) and not silent and self._bulk_failed
+            if one_by_one:
+                self._bulk_failed = False
+        if one_by_one:
+            created = {id_of(r): str(r.get("created") or "") for r in rows}
+            want.sort(key=lambda rid: created[rid], reverse=True)
+        want.sort(key=lambda rid: rid != first)
+        if want and not silent:
+            read = self._read_scores(rows, ids, want, one_by_one)
+            with self._judged_lock:
+                for rid, entry in read.items():
+                    kept = self._judged.get(rid)
+                    # another load may have read it while this one was asking
+                    if entry[0].state != "unread" or kept is None or kept[0].state == "unread":
+                        self._judged[rid] = entry
+                found.update((rid, self._judged[rid][0]) for rid in want if rid in self._judged)
+        return {rid: found.get(rid, UNREAD) for rid in ids}
+
+    def _read_scores(
+        self, rows, ids, want, one_by_one: bool
+    ) -> dict[str, tuple[Judged, float | None]]:
+        """:meth:`judgements`' reads for the requests in ``want``."""
+        read: dict[str, tuple[Judged, float | None]] = {}
+        created = {id_of(r): str(r.get("created") or "") for r in rows}
+        now, deadline = self.clock(), self._timer() + SCORE_BUDGET_S
+
+        def take(rid: str, rec: Any) -> None:
+            try:
+                read[rid] = (judged(rec.get("risk")), None)
+            except Exception as exc:  # this one record; the others are still read
+                print(f"hnx status serve: broker score: {type(exc).__name__}", file=sys.stderr)
+                read[rid] = (UNREAD, None)
+
+        def failed(exc: Exception, *, bulk: bool) -> None:
+            print(f"hnx status serve: broker scores: {type(exc).__name__}", file=sys.stderr)
+            with self._judged_lock:
+                self._reads_failed_until = self.clock() + FAILED_TTL_S
+                self._bulk_failed = self._bulk_failed or bulk
+
+        if len(want) > 1 and not one_by_one:
+            try:
+                for rec in self._score_client.audit(
+                    operation="submit", outcome="ok", tail=min(len(ids), SUBMIT_TAIL)
+                ):
+                    rid = rec.get("request_id") if isinstance(rec, Mapping) else None
+                    if rid in want:
+                        take(rid, rec)
+            except Exception as exc:  # said on each card as not read; asked again later
+                failed(exc, bulk=True)
+                return read
+        for rid in [w for w in want if w not in read][:RECENT]:
+            if self._timer() >= deadline:
+                break
+            try:
+                got = self._score_client.audit(
+                    request_id=rid, operation="submit", outcome="ok", tail=1
+                )
+            except Exception as exc:  # this request waits its turn again, after the others
+                failed(exc, bulk=False)
+                read[rid] = (UNREAD, now + NOT_FOUND_TTL_S)
+                break
+            if got:
+                take(rid, got[-1])
+                continue
+            age = _age_s(created.get(rid, ""), now)
+            young = age is not None and age < YOUNG_S
+            read[rid] = (UNREAD, now + (NOT_FOUND_YOUNG_S if young else NOT_FOUND_TTL_S))
+        return read
 
     # ---------------------------------------------------------------- who
     def _viewer(self, client: str | None, headers: Any) -> Decision:
@@ -1716,7 +2052,8 @@ class ApprovalsSite:
             )
         parts.append(self._grounding_line(*self._grounding(pending)))
         decided = self._decided_by(rows, recent)
-        parts.append(self._board(rows, user, now, can_decide, only, q or {}, decided))
+        scores = self.judgements(pending)
+        parts.append(self._board(rows, user, now, can_decide, only, q or {}, decided, scores))
         if only and not rows:
             parts.append(self._gone(only, recent, now))
         parts.append('<h3>Recent decisions</h3><div id="recent">')
@@ -1916,18 +2253,22 @@ class ApprovalsSite:
     def _view(q: Mapping[str, list[str]], key: str) -> str:
         return (q.get(key) or [""])[0]
 
-    def _board(self, rows, user: str, now: float, can_decide: bool, only, q, decided=None) -> str:
+    def _board(
+        self, rows, user: str, now: float, can_decide: bool, only, q, decided=None, scores=None
+    ) -> str:
         """The agentmetry board, server-rendered: an amber panel headed "Needs your approval" with
         a count of the requests still needing a decision, filter/sort chips (query-string links, which
         the page's script swaps in place), then one card per request -- a risk-coloured edge, title,
         summary, badges, and the decision forms or, when it cannot be decided, a plain-words state
         line -- each expandable through ``<details>`` (``open=all`` opens every one)."""
-        decided = decided or {}
+        decided, scores = decided or {}, scores or {}
         items = []
         for r in rows:
-            f = _read(r)
+            f, j = rated(r, _read(r), scores.get(id_of(r), UNREAD))
             age = _age_s(str(r.get("created", "")), now)
-            items.append({"row": r, "f": f, "age": age, "armed": approval_valid(r)})
+            items.append({"row": r, "f": f, "j": j, "age": age, "armed": approval_valid(r)})
+        # where the gate judged any waiting request, the others say that it did not judge them
+        some = any(j.state == "judged" for j in scores.values())
 
         def present(key: str) -> list[str]:
             seen: dict[str, int] = {}
@@ -1963,9 +2304,15 @@ class ApprovalsSite:
             shown.sort(key=lambda i: i["age"] if i["age"] is not None else 1 << 60)
         elif sort == "risk":
             order = {r: n for n, r in enumerate(RISKS)}
+            # with scores about, "unrated" is not "harmless": it sorts with those that wait for you
+            weighed = some or any(i["j"].state == "unread" for i in items)
+            unrated = order["high"] if weighed else len(RISKS)
             shown.sort(
                 key=lambda i: (
-                    order.get(i["f"]["risk"], len(RISKS)),
+                    # unread waits for the person, whatever a proposal claims of itself
+                    order["high"]
+                    if i["j"].state == "unread"
+                    else order.get(i["f"]["risk"], unrated),
                     -(i["age"] if i["age"] is not None else -1),
                 )
             )
@@ -2052,7 +2399,15 @@ class ApprovalsSite:
         else:
             body = "".join(
                 self._request_block(
-                    i["row"], user, now, can_decide, i["f"], i["age"], expand, decided
+                    i["row"],
+                    user,
+                    now,
+                    can_decide,
+                    (i["f"], i["j"]),
+                    i["age"],
+                    expand,
+                    decided,
+                    some,
                 )
                 for i in shown
             )
@@ -2068,15 +2423,16 @@ class ApprovalsSite:
         user: str,
         now: float,
         can_decide: bool,
-        f: Mapping[str, Any] | None = None,
+        said: tuple[Mapping[str, Any], Judged] | None = None,
         age: int | None = None,
         expand: bool = False,
         decided: Mapping[str, Mapping[str, Any]] | None = None,
+        some: bool = False,
     ) -> str:
-        f = f if f is not None else _read(r)
+        f, j = said if said is not None else rated(r, _read(r), UNJUDGED)
         if "error" not in f:
             try:
-                return self._card(r, user, now, can_decide, f, age, expand, decided)
+                return self._card(r, user, now, can_decide, (f, j), age, expand, decided, some)
             except Exception as exc:
                 print(f"hnx status serve: approvals card: {type(exc).__name__}", file=sys.stderr)
                 f = {**f, "error": type(exc).__name__}
@@ -2118,11 +2474,13 @@ class ApprovalsSite:
         user: str,
         now: float,
         can_decide: bool,
-        f: Mapping[str, Any],
+        said: tuple[Mapping[str, Any], Judged],
         age: int | None,
         expand: bool,
         decided: Mapping[str, Mapping[str, Any]] | None,
+        some: bool,
     ) -> str:
+        f, j = said
         rid, digest = str(r.get("request_id", "")), str(r.get("digest", ""))
         primary, review = f.get("body"), f.get("review") or ""
         content, unshown = request_content(r, f)
@@ -2146,13 +2504,18 @@ class ApprovalsSite:
         )
         valid = approval_valid(r)
         risk = f["risk"]
-        tone = "none" if risk == "low" else risk  # nobody's green but the filer's own
-        sev = (
-            f'<span class="bd sev-{tone}" title="rated by whoever filed it; the lab has not '
-            f"checked it\">{risk}, the filer's own word</span>"
-            if risk
-            else ""
-        )
+        # the tag says whose word the edge's colour is: the broker's, or the filer's own
+        broker = f["risk_by"] == "broker"
+        tone = "none" if risk == "low" and not broker else risk  # nobody's green but the broker's
+        if broker:
+            sev = f'<span class="bd sev-{risk}">{risk}, by the broker</span>'
+        elif risk:
+            sev = (
+                f'<span class="bd sev-{tone}" title="rated by whoever filed it; the lab has not '
+                f"checked it\">{risk}, the filer's own word</span>"
+            )
+        else:
+            sev = '<span class="bd sev-none">unrated</span>' if some or j.state != "none" else ""
         agecls = (
             "" if age is None else " age-3" if age >= 259200 else " age-1" if age >= 86400 else ""
         )
@@ -2162,7 +2525,7 @@ class ApprovalsSite:
                 if f["agent"]
                 else ""
             )
-            + f'<span class="bd {_kind_class(f["kind"])}" title="request type">{one_line(f["kind"])}</span>'
+            + f'<span class="bd {_kind_class(f["kind"])}" title="request type">{one_line(kind_words(f["kind"]))}</span>'
             + verdict_badge(
                 f.get("verdict", ""),
                 grounding_of(review, primary[1] if primary else None),
@@ -2185,6 +2548,7 @@ class ApprovalsSite:
             f'<details{opened}><summary><span class="t">{one_line(f["title"])}</span>{summ}'
             f'<div class="meta">{meta}</div></summary>'
             f"{content}<dl>{facts}</dl></details>",
+            self._score_block(j, f["claimed"] if f["risk_by"] != "request" else "", some),
         ]
         if unshown:
             said = lock_words(f, unshown)
@@ -2214,12 +2578,37 @@ class ApprovalsSite:
                 )
                 + "</div></form>"
             )
-            out.append("" if unshown else self._edit_form(rid, hidden, primary))
+            if takes_changes(r.get("action"), j):
+                out.append("" if unshown else self._edit_form(rid, hidden, primary))
+            elif editable(primary):
+                why = NO_EDIT_JUDGED if j.state == "judged" else NO_EDIT_UNREAD
+                out.append(f'<p class="bclaim">{_e(why)}</p>')
         elif valid:
             out.append(self._state_line("approved", (decided or {}).get(rid), now))
         elif not can_decide:
             out.append(self._state_line("readonly", None, now))
         out.append("</div></div>")
+        return "".join(out)
+
+    @staticmethod
+    def _score_block(j: Judged, claimed: str, some: bool) -> str:
+        """The broker's line, below the card's own text and outside it, so nothing a requester
+        writes stands in its box.  Empty for a request no gate judged, unless ``some`` other was."""
+        if j.state == "none" and not some:
+            return ""
+        level = j.level or "none"
+        out = [f'<div class="broker b-{level}"><p>{_e(j.line)}</p>']
+        if j.reasons:
+            items = "<ul>" + "".join(f"<li>{_e(t)}</li>" for t in j.reasons) + "</ul>"
+            if len(j.reasons) > 2:
+                items = (
+                    f'<details class="bwhy"><summary>{len(j.reasons)} reasons</summary>'
+                    f"{items}</details>"
+                )
+            out.append(items)
+        if claimed:
+            out.append(f'<p class="bclaim">the request calls itself: {_e(claimed)}</p>')
+        out.append("</div>")
         return "".join(out)
 
     @staticmethod
@@ -2403,7 +2792,7 @@ class ApprovalsSite:
         now = self.clock()
         sent = False  # whether the broker has been asked to act
         try:
-            pending = {r.get("request_id"): r for r in as_rows(self.client.pending())}
+            pending = {id_of(r): r for r in as_rows(self.client.pending())}
             row = pending.get(rid)
             if row is None or (approval_valid(row) and bop == "approve"):
                 # "already" only while the decision still stands: a denial removes the request,
@@ -2455,6 +2844,11 @@ class ApprovalsSite:
             if bop == "approve" and (why := cannot_approve(row)):
                 return refuse(409, op, f"{why}; nothing was filed")
             if op == "modify":
+                if not _applies_changes(row.get("action")):  # the bridge's: no score needed
+                    j = self.judgements(pending.values(), first=rid).get(rid, UNREAD)
+                    if not takes_changes(row.get("action"), j):
+                        why = NO_CHANGES if j.state == "judged" else CHANGES_UNKNOWN
+                        return refuse(409, op, why)
                 primary = _facts(row)["body"]
                 if primary is None or primary[0] != param:
                     return refuse(400, op, "modified_param is not this request's proposal text")

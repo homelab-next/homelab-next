@@ -277,6 +277,7 @@
         "id",
         "digest",
         "risk",
+        "broker",
         "kind",
         "agent",
         "title",
@@ -322,6 +323,9 @@
             "info",
             "unrated"
           ]
+        },
+        "broker": {
+          "$ref": "#/$defs/broker"
         },
         "kind": {
           "type": "string"
@@ -559,7 +563,239 @@
             "type": "null"
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "broker"
+            ],
+            "properties": {
+              "broker": {
+                "required": [
+                  "risk_by"
+                ],
+                "properties": {
+                  "risk_by": {
+                    "const": "unknown"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "risk": {
+                "const": "unrated"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "broker": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the broker's risk gate said of the request when it was filed, in the card's words. score is null unless the broker judged and could score it; said then says why. For a proposal (vault.gate) the score is of the filing only: reasons is empty and risk is the request's own claim.",
+      "required": [
+        "state",
+        "said",
+        "score",
+        "of",
+        "tier",
+        "gate_only_watching",
+        "gate_applies",
+        "reasons",
+        "risk_by",
+        "claimed_risk"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "judged",
+            "not_judged",
+            "unread"
+          ],
+          "description": "not_judged: no gate judged it; unread: the judgement could not be read."
+        },
+        "said": {
+          "type": "string",
+          "minLength": 1
+        },
+        "score": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "of": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "The highest score the policy's weights allow."
+        },
+        "tier": {
+          "enum": [
+            "auto",
+            "auto_notify",
+            "needs_approval",
+            "operator_only",
+            null
+          ]
+        },
+        "gate_only_watching": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true: recorded only (shadow); the gate changes nothing for this request."
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "gate_applies": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "false: the policy does not apply to this caller."
+        },
+        "risk_by": {
+          "enum": [
+            "broker",
+            "request",
+            "unknown"
+          ],
+          "description": "Whose level risk is. request: what the request calls itself. unknown: not read, risk is unrated."
+        },
+        "claimed_risk": {
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low",
+            "info",
+            null
+          ],
+          "description": "What the request calls itself."
+        }
+      },
+      "if": {
+        "properties": {
+          "state": {
+            "const": "judged"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "tier": {
+            "type": "string"
+          },
+          "gate_only_watching": {
+            "type": "boolean"
+          },
+          "gate_applies": {
+            "type": "boolean"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "score": {
+            "type": "null"
+          },
+          "of": {
+            "type": "null"
+          },
+          "tier": {
+            "type": "null"
+          },
+          "gate_only_watching": {
+            "type": "null"
+          },
+          "reasons": {
+            "maxItems": 0
+          },
+          "gate_applies": {
+            "type": "null"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "judged"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "risk_by": {
+                "enum": [
+                  "broker",
+                  "request"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "not_judged"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "risk_by": {
+                "enum": [
+                  "request"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "unread"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "risk_by": {
+                "enum": [
+                  "unknown",
+                  "request"
+                ]
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }
