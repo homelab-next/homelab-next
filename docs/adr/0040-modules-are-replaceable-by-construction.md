@@ -1,6 +1,9 @@
 ---
 summary: Modules declare their state class, never touch another module's storage, label and collect what they create, and are replaced by one gated protocol.
 summary_of: outline:sha256:61edf436f798ba33
+build: partly
+build_done: 1
+build_total: 11
 ---
 # ADR-0040: Make modules replaceable by construction
 

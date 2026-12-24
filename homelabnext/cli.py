@@ -144,7 +144,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     ),
     "registers": (
         "lessons/runbooks/invariants: build pages, split|join record files, links blocks, review, "
-        "summaries lint, events (migrate|add), decide transitions",
+        "summaries lint, events (migrate|add), decide transitions, adr (design decisions as data)",
         _registers,
     ),
     "invariants": (

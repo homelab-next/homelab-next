@@ -30,6 +30,11 @@ decide REGISTER_ROOT RECORDS_ROOT --as ISSUER:SUBJECT [--dry-run] [--json]
        [--policy FILE | --no-review-policy | --no-policy]
                      apply, deny or hold every register-transition intent in the records inbox
                      (exit 0; 1 on a fatal error, and when no review policy is found)
+adr DIR [--pull N=DIR]... [--check]
+                     the design decisions of DIR as JSON (registers/adr_index): status, and whether
+                     each is built, as its front matter says; --pull adds those an open pull request
+                     brings in; --check writes nothing and fails on a page that says something
+                     that does not fit
 """
 
 import argparse
@@ -62,6 +67,13 @@ def _policy_path(ns):
     """``--policy FILE``, ``False`` for ``--no-review-policy``/``--no-policy``, else None (look
     it up; none found fails closed, :data:`homelabnext.reviews.NO_POLICY`)."""
     return False if ns.no_review_policy else ns.policy
+
+
+def _pull(text: str) -> tuple[int, str]:
+    number, _, directory = text.partition("=")
+    if not (number.isascii() and number.isdigit() and int(number) and directory):
+        raise argparse.ArgumentTypeError(f"{text!r} is not N=DIR")
+    return int(number), directory
 
 
 def main(argv=None) -> int:
@@ -118,6 +130,17 @@ def main(argv=None) -> int:
     _policy_args(dc, "the register root")
     dc.add_argument("--dry-run", action="store_true", help="report, write and move nothing")
     dc.add_argument("--json", action="store_true", help="machine-readable output")
+    ad = sub.add_parser("adr", help="the design decisions as JSON: accepted, and built or not")
+    ad.add_argument("dir", help="the directory of NNNN-title.md pages")
+    ad.add_argument(
+        "--pull",
+        action="append",
+        default=[],
+        type=_pull,
+        metavar="N=DIR",
+        help="pages of open pull request N (those the first directory does not have are added)",
+    )
+    ad.add_argument("--check", action="store_true", help="write nothing, fail on any problem")
     ns = ap.parse_args(argv)
     try:
         if ns.cmd == "events":
@@ -126,6 +149,8 @@ def main(argv=None) -> int:
             return _decide(ns)
         if ns.cmd == "summaries":
             return _summaries(ns)
+        if ns.cmd == "adr":
+            return _adr(ns)
         if ns.cmd == "build":
             for p in build_all(ns.src, ns.out, ns.results, _policy_path(ns)):
                 print(p)
@@ -159,6 +184,19 @@ def main(argv=None) -> int:
     except RegisterError as ex:
         print(f"[registers] FATAL: {ex}", file=sys.stderr)
         return 1
+    return 0
+
+
+def _adr(ns) -> int:
+    from .adr import adr_index
+
+    document, problems = adr_index(ns.dir, ns.pull)
+    for line in problems:
+        print(f"[registers] {line}", file=sys.stderr)
+    if ns.check:
+        print(f"[registers] adr: {len(document['decisions'])} page(s), {len(problems)} problem(s)")
+        return 1 if problems else 0
+    print(json.dumps(document, indent=2, ensure_ascii=False))
     return 0
 
 

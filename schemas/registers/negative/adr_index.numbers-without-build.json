@@ -1,0 +1,22 @@
+{
+  "schema": "homelabnext.adr_index/1",
+  "decisions": [
+    {
+      "number": 1,
+      "file": "0001-one-door-for-the-garden-house.md",
+      "title": "One door for the garden house",
+      "summary": "The garden house keeps one door; the second becomes a window.",
+      "status": "accepted",
+      "status_text": "accepted (by the owner, 2026-01-05)",
+      "date": "2026-01-05",
+      "build": null,
+      "build_done": 1,
+      "build_total": 3,
+      "build_as_of": "2026-01-20",
+      "related": [
+        2
+      ],
+      "pull_request": null
+    }
+  ]
+}

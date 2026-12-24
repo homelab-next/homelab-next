@@ -24,6 +24,7 @@ hnx registers build examples/registers build/registers   # validate (fatal) and 
 hnx registers links examples/registers/lessons [--check]  # regenerate / check the Links blocks
 hnx registers review examples/registers [--today D] [--strict] [--json]   # what the review owes
 hnx registers summaries examples/registers docs [--json]   # summary lint (ADR-0032)
+hnx registers adr docs/adr [--check] [--pull N=DIR]        # the design decisions as JSON: accepted, and built or not
 hnx registers split lessons.yml lessons/ | join lessons/ lessons.yml     # convert either way
 hnx reviews digest examples/registers/lessons/<uid>.md   # the digest a review must carry
 hnx reviews digest lab/modules/<id>   # a fetched module's tree digest (docs/modules.md, "Supply chain")

@@ -1,6 +1,9 @@
 ---
 summary: Each fast-tier decision is a registered question with a frozen operator-checked gold set; teachers label, gold grades, failures fall through to a larger model.
 summary_of: outline:sha256:96e129d617366236
+build: partly
+build_done: 4
+build_total: 11
 ---
 # ADR-0055: Clef decision questions and distillation
 

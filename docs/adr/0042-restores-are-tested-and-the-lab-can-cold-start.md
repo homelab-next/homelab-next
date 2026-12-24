@@ -1,6 +1,9 @@
 ---
 summary: Every guest has a backup policy and every datastore a consistent dump; drills restore into an isolated zone; boot and UPS order come from the dependency graph.
 summary_of: outline:sha256:ce0bc906907aac22
+build: partly
+build_done: 0
+build_total: 11
 ---
 # ADR-0042: Restores are tested and the lab can cold-start
 

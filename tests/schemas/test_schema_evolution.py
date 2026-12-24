@@ -28,6 +28,7 @@ DRAFTS = {
     "conform/contract_versions.schema.json",  # ADR-0041: the contract lock, draft until the gate (PR 5)
     "registers/cutover_row.schema.json",
     "registers/cutover_revocation.schema.json",
+    "registers/adr_index.schema.json",  # the hub's app does not read it yet
     "registers/agent_roster.schema.json",
     "platform/module.schema.json",
     "platform/lake_table.schema.json",

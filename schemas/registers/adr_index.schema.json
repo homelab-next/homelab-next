@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/registers/adr_index/1.0",
+  "x-draft": "the list of design decisions for the status hub; not frozen until the hub's app reads it",
+  "title": "The design decisions, and whether they are built",
+  "description": "What `hnx registers adr docs/adr` writes: one entry per decision page on main, and one per page an open pull request brings in. Every string is plain text on one line. Accepted does not say built: `build` is what the page's front matter says, and null (nobody wrote it down) is never to be shown as built.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "decisions"
+  ],
+  "properties": {
+    "schema": {
+      "const": "homelabnext.adr_index/1"
+    },
+    "decisions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/decision"
+      }
+    }
+  },
+  "$defs": {
+    "line": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^\\n\\r]*$"
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "number",
+        "file",
+        "title",
+        "summary",
+        "status",
+        "status_text",
+        "date",
+        "build",
+        "build_done",
+        "build_total",
+        "build_as_of",
+        "related",
+        "pull_request"
+      ],
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9999
+        },
+        "file": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[a-z0-9][a-z0-9-]*\\.md$"
+        },
+        "title": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/line"
+            },
+            {
+              "maxLength": 200
+            }
+          ]
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[^\\n\\r]*$",
+          "description": "The page's own summary line; null when it has none, or one that the summary lint refuses. Never taken from its text."
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "accepted",
+            "superseded",
+            "rejected",
+            null
+          ],
+          "description": "The first word of the status line; null when it is none of these."
+        },
+        "status_text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 400,
+          "pattern": "^[^\\n\\r]*$",
+          "description": "The whole status line: it often says in words which parts are built."
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "The date in the status line, else the page's own."
+        },
+        "build": {
+          "enum": [
+            "none",
+            "partly",
+            "built",
+            "not_needed",
+            null
+          ],
+          "description": "null: nobody wrote down whether it is built."
+        },
+        "build_done": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 999
+        },
+        "build_total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 999,
+          "description": "The rows of the page's table \"Status of the build\"; both numbers or neither."
+        },
+        "build_as_of": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "The date of that table."
+        },
+        "related": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999
+          },
+          "description": "The decisions its Related, Amends and Depends-on lines name."
+        },
+        "pull_request": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "The open pull request that brings the page in: the decision is in review. null: it is on main."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "build": {
+                "const": null
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "build_done": {
+                "const": null
+              },
+              "build_total": {
+                "const": null
+              },
+              "build_as_of": {
+                "const": null
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "build_total": {
+                "type": "integer"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "build_done": {
+                "type": "integer"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "build_done": {
+                "const": null
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
