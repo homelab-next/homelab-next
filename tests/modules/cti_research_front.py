@@ -6,6 +6,7 @@ value. Beside ``research_front.py``, which holds the account and health surface 
 
 from __future__ import annotations
 
+import html
 import json
 import threading
 import urllib.parse
@@ -21,8 +22,11 @@ class Front:
     ``/notify`` answers."""
 
     def __init__(self, users=None, login_status=None, report=None, statuses=("completed",),
-                 start_status=200, notify_status=204):  # fmt: skip
+                 start_status=200, notify_status=204, library=None, collections=()):  # fmt: skip
         outer = self
+        # library: {document id: (text, {collection name: [chunk text, ...]})}
+        self.library, self.collections = dict(library or {}), list(collections)
+        self.reads: list[str] = []
         self.users = dict(users or {"cti": "pw"})
         self.login_status, self.report = login_status, report
         self.statuses, self.start_status, self.notify_status = (
@@ -79,11 +83,40 @@ class Front:
                         i = min(outer.polls, len(outer.statuses) - 1)
                         outer.polls += 1
                         self._send(200, json.dumps({"status": outer.statuses[i], "progress": 10}))
+                elif self.path == "/library/api/collections":
+                    if self._authed():
+                        rows = [{"name": n, "is_public": p} for n, p in outer.collections]
+                        self._send(200, json.dumps({"success": True, "collections": rows}))
+                elif self.path.startswith(("/library/api/document/", "/library/document/")):
+                    if self._authed():
+                        self._library()
                 elif self.path.startswith("/api/report/"):
                     if self._authed():
                         self._send(200, json.dumps(outer.report))
                 else:
                     self.send_error(404)
+
+            def _library(self):
+                outer.reads.append(self.path)
+                parts = self.path.strip("/").split("/")
+                found = outer.library.get(parts[-2])
+                if not found:
+                    self._send(404, "{}")
+                elif parts[-1] == "text":
+                    self._send(200, json.dumps({"text_content": found[0]}))
+                else:
+                    page = "<html><h2>Chunks</h2>" + "".join(
+                        '<div class="ldr-collection-section"><div class="ldr-collection-header">'
+                        f"<h2>{html.escape(name)}</h2><div>n</div></div>"
+                        + "".join(
+                            f'<div class="ldr-chunk" id="chunk-{i}"><div>meta</div>'
+                            f'<div class="ldr-chunk-text">{html.escape(c)}</div><div>e</div></div>'
+                            for i, c in enumerate(chunks)
+                        )
+                        + "</div>"
+                        for name, chunks in found[1].items()
+                    )
+                    self._send(200, page + "</html>", "text/html")
 
             def do_POST(self):
                 raw = self._body()

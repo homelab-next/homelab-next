@@ -60,6 +60,18 @@ out of `cti-pipeline`, the hub screens.
   `/library/document/` paths. Any other address in the prose is something the report writes about (an
   indicator, a router, a path) and is not judged, so a private address that is not the site's own, cited
   only in the prose, passes this check.
+- **A citation of the account's own library** (a chunk of one of its documents): the documents are
+  digests of public pages, one entry per page with a `URL:` line. The driver reads the chunk and the
+  document with the run's own sign-in and gives the citation the address of the entry the chunk lies
+  in; where it lies in several, the source list names them (at most 10) as "one of these pages,
+  through a digest". No citation number changes. It is all or nothing: with a citation whose origin
+  is not wholly known (no chunk, not readable, words outside the entries, an entry without a public
+  address), or of a document that the service's list or its chunk page puts in a collection not marked
+  public, the report stays as written and is refused `private-source`,
+  with a count of each in `why` and in the record's `library`. Every query ends with a line asking
+  the service to open the original page and cite that. `library-check --config-dir DIR --record
+  FILE` (run with the job's two credentials) prints what these rules and the publisher check say of
+  a kept record, as counts only, and writes nothing.
 - **A named publisher and its page** (`publisher_mismatch`, a mark, never a failure): the research
   service's model writes the citation numbers and can write a wrong one. `cti_research_publishers` maps a
   name to its domains; a sentence that names one and cites, but nothing on those domains, is counted with

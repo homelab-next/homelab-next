@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import http.client
 import http.cookiejar
 import ipaddress
 import json
@@ -52,6 +53,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from datetime import UTC, datetime, timedelta
+from html.parser import HTMLParser
 
 SCHEMA = "hnx-cti-research/1"
 JOBS_SCHEMA = "hnx-cti-research-jobs/1"
@@ -117,6 +119,11 @@ RESEARCH_MODE = "quick"
 MAX_ITERATIONS = 2
 QUESTIONS_PER_ITERATION = 2
 
+# asked of the service with every query: its account's library holds digests of pages, not pages
+LIBRARY_REQUEST = (
+    "Library documents are leads only: open the original page named in them and cite that page."
+)
+
 # text the research service puts into a "completed" report when its model backend failed under it
 ENGINE_ERROR_MARKERS = (
     "LangGraph agent error",
@@ -151,6 +158,20 @@ SOURCE_ENTRY_RE = re.compile(r"^\[([\d, ]+)\][^\n]*\n[ \t]*URL:[ \t]*(\S+)", re.
 COLLECTION_RE = re.compile(r"^[ \t]+Collection:[ \t]*\S.*$", re.MULTILINE)
 # a library entry's address as a relative path (a public site may hold the same words in a path)
 LIBRARY_RE = re.compile(r"(?<![\w.\-/])/library/document/[\w-]*")
+# a library address in full (fragment and view included), and the one shape that names a chunk
+LIBRARY_PATH_RE = re.compile(r"(?<![\w.\-/])/library/document/[^\s<>\"'()\[\]]*[\w/]")
+LIBRARY_CHUNK_RE = re.compile(
+    r"/library/document/([0-9A-Fa-f-]{32,64})(?:/chunks)?#chunk-(\d{1,6})\Z"
+)
+DIGEST_HEAD_RE = re.compile(r"^#{1,2} .*$", re.MULTILINE)  # "## " starts an entry, both end one
+# what may stand outside the entries: the title and the digest's own counts
+PREAMBLE_RE = re.compile(r"(?:#.*|- (?:Source|TLP|Reports|Items|CVEs):.*)?\Z")
+ENTRY_URL_RE = re.compile(r"^[ \t]*(?:-[ \t]*)?URL:[ \t]*(\S+)[ \t]*$", re.MULTILINE)
+DIGEST_WORDS = "one of these pages, through a digest"
+DIGEST_SHOWN = 10
+DIGEST_LINE_RE = re.compile(rf"\n[ \t]*{DIGEST_WORDS}: ([^\n]*)")
+LIBRARY_BUDGET_S = 300  # for all of a report's library reads: the unit's time limit still runs
+ORIGINS = ("one", "several", "none", "restricted")
 IPV4_RE = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)")
 # a heading or label under which a report lists sources instead of saying something
 SOURCES_HEAD_RE = re.compile(
@@ -377,7 +398,8 @@ def build_query(template: str, job: dict, list_doc: dict, today: datetime) -> st
     # placeholders are replaced in one pass over the template, so a subject or a source name that
     # holds a placeholder is never expanded again
     values = {"subject": job["subject"], "since": since, "sources": render_sources(list_doc)}
-    return re.sub(r"\{(subject|since|sources)\}", lambda m: values[m.group(1)], template)
+    filled = re.sub(r"\{(subject|since|sources)\}", lambda m: values[m.group(1)], template)
+    return f"{filled.rstrip()}\n\n{LIBRARY_REQUEST}\n"
 
 
 # ----------------------------------------------------------------------------- the research service
@@ -418,7 +440,7 @@ class Engine:
         except urllib.error.HTTPError as e:
             status, body = e.code, b""
             e.close()
-        except (urllib.error.URLError, OSError, ValueError) as e:
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
             raise EngineUnavailable(f"{path}: {type(e).__name__}") from e
         if status not in ok:
             raise EngineUnavailable(f"{path}: HTTP {status}")
@@ -480,6 +502,31 @@ class Engine:
         except ValueError as e:
             raise EngineUnavailable("report: unreadable answer") from e
 
+    def _read_json_answer(self, path: str, key: str):
+        _, out = self._call("GET", path)
+        try:
+            return json.loads(out)[key]
+        except (ValueError, KeyError, TypeError) as e:
+            raise EngineUnavailable(f"{path}: unreadable answer") from e
+
+    def collections(self) -> list[dict]:
+        found = self._read_json_answer("/library/api/collections", "collections")
+        if not isinstance(found, list) or not all(isinstance(c, dict) for c in found):
+            raise EngineUnavailable("collections: unreadable answer")
+        return found
+
+    def document_text(self, document: str) -> str:
+        return str(self._read_json_answer(f"/library/api/document/{document}/text", "text_content"))
+
+    def chunks(self, document: str) -> dict[str, dict[int, list[str]]]:
+        _, out = self._call("GET", f"/library/document/{document}/chunks")
+        # a page cut off on the way could hide a collection
+        if len(out) >= MAX_BODY or b"</html>" not in out[-4096:]:
+            raise EngineUnavailable("chunks: the page is not whole")
+        page = _ChunkPage()
+        page.feed(out.decode("utf-8", "replace"))
+        return page.sections
+
     def terminate(self, rid: str) -> bool:
         """Best effort, never raises: the engine keeps a research it was not told to drop."""
         try:
@@ -487,6 +534,257 @@ class Engine:
             return True
         except Exception:
             return False
+
+
+# ----------------------------------------------------------------------------- the account's library
+#
+# A report may cite a chunk of a document in the research account's own library. Such a document is
+# a digest of public pages, each entry with its "URL:" line, so the chunk is read back and the
+# citation given the address (or addresses) of the entries the chunk lies in.
+
+
+class _ChunkPage(HTMLParser):
+    """The service's page of a document's chunks: {collection name: {chunk number: text}}."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.sections: dict[str, dict[int, list[str]]] = {}
+        self._divs: list[str] = []
+        self._name: list[str] | None = None
+        self._section = ""
+        self._chunk: int | None = None
+        self._text: list[str] | None = None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        classes = (a.get("class") or "").split()
+        if tag == "div":
+            kind = next(
+                (c for c in ("ldr-collection-header", "ldr-chunk-text") if c in classes), ""
+            )
+            self._divs.append(kind)
+            if "ldr-chunk" in classes:
+                found = re.match(r"chunk-(\d+)\Z", a.get("id") or "")
+                self._chunk = int(found.group(1)) if found else None
+            if kind == "ldr-chunk-text":
+                self._text = []
+        elif tag == "h2" and "ldr-collection-header" in self._divs:
+            self._name = []
+
+    def handle_endtag(self, tag):
+        if tag == "h2" and self._name is not None:
+            self._section = "".join(self._name).strip()
+            self.sections.setdefault(self._section, {})
+            self._name = None
+        elif tag == "div" and self._divs and self._divs.pop() == "ldr-chunk-text":
+            if self._chunk is not None and self._section:
+                texts = self.sections[self._section].setdefault(self._chunk, [])
+                texts.append("".join(self._text or []))
+            self._text = None
+
+    def handle_data(self, data):
+        if self._text is not None:
+            self._text.append(data)
+        elif self._name is not None:
+            self._name.append(data)
+
+
+def _digest(document: str) -> tuple[list[tuple[int, int, str | None]], list[tuple[int, int]]]:
+    """A digest's entries as (start, end, address), and the parts outside them that are not its
+    preamble. The address is the one "URL:" line of the list under the entry's heading; an entry
+    with none, several or something else there has none."""
+    heads = list(DIGEST_HEAD_RE.finditer(document))
+    ends = [m.start() for m in heads[1:]] + [len(document)]
+    entries, strays = [], []
+    first = heads[0].start() if heads else len(document)
+    parts = [(0, first, None)] + [(m.start(), end, m) for m, end in zip(heads, ends, strict=True)]
+    for start, end, head in parts:
+        if head is not None and head.group(0).startswith("## "):
+            block = document[head.end() : end].lstrip("\n").split("\n\n", 1)[0].splitlines()
+            urls = [m.group(1) for line in block if (m := ENTRY_URL_RE.match(line))]
+            listed = all(line.startswith("- ") or ENTRY_URL_RE.match(line) for line in block)
+            entries.append((start, end, urls[0] if listed and len(urls) == 1 else None))
+        elif not all(PREAMBLE_RE.match(x.strip()) for x in document[start:end].splitlines()):
+            strays.append((start, end))
+    return entries, strays
+
+
+def chunk_origins(document: str, chunk: str, private_domains=()) -> list[str] | None:
+    """The addresses of the digest entries a chunk lies in, or None when its origin is not wholly
+    known: the chunk is not in the document's text, lies in no entry, holds words outside every
+    entry, or one of its entries gives no public address. The whole entry is read, so a chunk that
+    starts inside one entry and runs into the next is not given the second one's address alone."""
+    needle = chunk.strip()
+    entries, strays = _digest(document)
+    found: list[str] = []
+    at = document.find(needle) if needle else -1
+    if at < 0:
+        return None
+    while at >= 0:  # every place the chunk's words stand
+        end = at + len(needle)
+
+        def touched(a, b, at=at, end=end):
+            return document[max(at, a) : min(end, b)].strip()
+
+        inside = [url for a, b, url in entries if touched(a, b)]
+        if not inside or any(touched(a, b) for a, b in strays):
+            return None
+        for url in inside:
+            if url is None or not public_host(url, private_domains) or not _encodes(url):
+                return None
+            found.append(url)
+        at = document.find(needle, at + 1)
+    return list(dict.fromkeys(found))
+
+
+def _encodes(value: str) -> bool:
+    try:
+        value.encode()
+    except UnicodeError:
+        return False
+    return True
+
+
+def library_paths(text: str, listed: list[str]) -> list[str]:
+    """The distinct library addresses of the text and the service's list, fragments kept."""
+    return list(dict.fromkeys(LIBRARY_PATH_RE.findall("\n".join([text, *listed]))))
+
+
+def collection_names(text: str) -> dict[str, set[str]]:
+    """{library address: the collections the service's own source list names for it}."""
+    starts = [m.start() for m in APPENDED_RE.finditer(text)]
+    out: dict[str, set[str]] = {}
+    path = ""
+    for line in text[starts[-1] :].split("\n") if starts else []:
+        if entry := re.match(r"[ \t]*URL:[ \t]*(\S+)", line):
+            path = entry.group(1)
+        elif line.startswith("["):
+            path = ""
+        elif path and (named := re.match(r"[ \t]+Collection:[ \t]*(.*\S)", line)):
+            out.setdefault(path, set()).add(named.group(1).strip())
+    return out
+
+
+def library_origins(
+    engine: Engine,
+    paths: list[str],
+    named: dict[str, set[str]],
+    private_domains=(),
+    budget_s: float = LIBRARY_BUDGET_S,
+) -> dict:
+    """{path: (kind, addresses)}, kind one of ORIGINS. Only reads. "restricted": the service's list
+    names, or the document has chunks in, a collection not marked public. Whatever cannot be read,
+    for any reason or within budget_s, is "none": a report in hand is never lost to these reads."""
+    until = time.monotonic() + budget_s
+    try:
+        public: dict[str, bool] = {}
+        for c in engine.collections():
+            name = str(c.get("name", "")).strip()
+            public[name] = public.get(name, True) and c.get("is_public") is True
+    except Exception:
+        return {p: ("none", []) for p in paths}
+    documents: dict[str, tuple] = {}
+    out = {}
+    for path in paths:
+        out[path] = ("none", [])
+        if any(not public.get(name, False) for name in named.get(path, ())):
+            out[path] = ("restricted", [])
+            continue
+        if not (m := LIBRARY_CHUNK_RE.match(path)):
+            continue
+        try:
+            rid, number = m.group(1), int(m.group(2))
+            if rid not in documents:
+                if time.monotonic() >= until:
+                    continue
+                documents[rid] = ({}, "")  # a failed read is not asked for again
+                documents[rid] = (engine.chunks(rid), engine.document_text(rid))
+            sections, text = documents[rid]
+            if any(not public.get(name, False) for name in sections):
+                out[path] = ("restricted", [])
+                continue
+            found = [
+                chunk_origins(text, chunk, private_domains)
+                for chunks in sections.values()
+                for chunk in chunks.get(number, ())
+            ]
+        except Exception:
+            continue
+        if found and None not in found:
+            urls = list(dict.fromkeys(u for one in found for u in one))
+            out[path] = ("one" if len(urls) == 1 else "several", urls)
+    return out
+
+
+def library_counts(origins: dict) -> dict:
+    return {kind: sum(k == kind for k, _u in origins.values()) for kind in ORIGINS}
+
+
+def _digest_line(urls: list[str]) -> str:
+    more = f" and {len(urls) - DIGEST_SHOWN} more" if len(urls) > DIGEST_SHOWN else ""
+    return f"{DIGEST_WORDS}: {' '.join(urls[:DIGEST_SHOWN])}{more}"
+
+
+def resolve_text(text: str, origins: dict) -> str:
+    """The report with each library address replaced by what it stands for; no citation number
+    changes. Only for origins that are all "one" or "several"."""
+    starts = [m.start() for m in APPENDED_RE.finditer(text)]
+    body, tail = (text[: starts[-1]], text[starts[-1] :]) if starts else (text, "")
+    lines, inside = [], None
+    for line in tail.split("\n"):
+        entry = re.match(r"([ \t]*URL:[ \t]*)(\S+)[ \t]*\Z", line)
+        if entry and entry.group(2) in origins:
+            inside = origins[entry.group(2)][1]
+            lines.append(entry.group(1) + inside[0])
+            if len(inside) > 1:
+                lines.append("   " + _digest_line(inside))
+            continue
+        if line.startswith("["):
+            inside = None
+        if inside is None or not COLLECTION_RE.match(line):  # the collection line goes with it
+            lines.append(line)
+    tail = "\n".join(lines)
+
+    def inline(m):
+        number, path = m.group(1), m.group(2)
+        if path not in origins:
+            return m.group(0)
+        urls = origins[path][1]
+        return f"[[{number}]]({urls[0]})" if len(urls) == 1 else f"[{number}]"
+
+    def bare(m):
+        if m.group(0) not in origins:
+            return m.group(0)
+        urls = origins[m.group(0)][1]
+        return urls[0] if len(urls) == 1 else DIGEST_WORDS
+
+    body = re.sub(r"\[\[(\d+)\]\]\(([^()\s]+)\)", inline, body)
+    return LIBRARY_PATH_RE.sub(bare, body) + LIBRARY_PATH_RE.sub(bare, tail)
+
+
+def resolve_sources(sources: list[dict], origins: dict) -> list[dict]:
+    seen: dict[str, dict] = {}
+    for s in sources:
+        for url in origins[s["url"]][1] if s["url"] in origins else [s["url"]]:
+            seen.setdefault(url, {**s, "url": url})
+    return list(seen.values())
+
+
+def resolve_library(engine: Engine, out: dict, private_domains=()) -> None:
+    """Give a completed report's library citations their pages' addresses. All or nothing: with
+    one that cannot be given, the report stays as the service wrote it and is refused as before."""
+    paths = library_paths(out["text"], out["listed"])
+    if not paths:
+        return
+    origins = library_origins(engine, paths, collection_names(out["text"]), private_domains)
+    out["library"] = library_counts(origins)
+    if out["library"]["none"] or out["library"]["restricted"]:
+        return
+    out["text"] = resolve_text(out["text"], origins)
+    out["sources"] = resolve_sources(out["sources"], origins)
+    out["listed"] = list(
+        dict.fromkeys(u for p in out["listed"] for u in origins.get(p, (0, [p]))[1])
+    )
 
 
 def service_sources(report) -> list[dict]:
@@ -544,6 +842,8 @@ def public_host(url: str, private_domains=()) -> str:
     except ValueError:
         return ""
     if parts.scheme not in ("http", "https") or parts.username is not None:
+        return ""
+    if host == "library.document":  # the service's other spelling of a library address
         return ""
     try:
         return host if ipaddress.ip_address(host).is_global else ""
@@ -619,14 +919,26 @@ def prose(text: str) -> str:
     return "\n".join(kept)
 
 
+def pages_by_number(text: str) -> dict[int, list[str]]:
+    """{citation number: its addresses} from the appended source list, a digest's pages included."""
+    out: dict[int, list[str]] = {}
+    tail = source_entries(text)[0]
+    for m in SOURCE_ENTRY_RE.finditer(tail):
+        more = DIGEST_LINE_RE.match(tail, m.end())
+        urls = [m.group(2), *(URL_RE.findall(more.group(1)) if more else [])]
+        for n in _numbers(m.group(1)):
+            out[n] = list(dict.fromkeys(urls))
+    return out
+
+
 def cited_urls(text: str) -> set[str]:
     """The addresses the report's prose cites, not everything the search turned up: the addresses
     written there, and its numbered citations looked up in the appended source list."""
     body = prose(text)
-    by_number = {n: url for numbers, url in source_entries(text)[1] for n in _numbers(numbers)}
+    by_number = pages_by_number(text)
     cited = {u.rstrip(".,;:") for u in URL_RE.findall(body)}
     for citation in CITATION_RE.findall(body):
-        cited.update(by_number.get(n, "") for n in _numbers(citation))
+        cited.update(u for n in _numbers(citation) for u in by_number.get(n, ()))
     return cited - {""}
 
 
@@ -635,7 +947,7 @@ def publisher_mismatches(text: str, publishers: dict) -> dict:
     domains: how many, and their citation numbers. "backed" counts the sentences that cite the
     publisher and another site beside it. It marks, it does not judge: another site may report what
     a publisher said."""
-    by_number = {n: url for numbers, url in source_entries(text)[1] for n in _numbers(numbers)}
+    by_number = pages_by_number(text)
     names = {
         name: (re.compile(rf"(?<!\w){re.escape(name)}(?!\w)"), domains)
         for name, domains in publishers.items()
@@ -644,7 +956,7 @@ def publisher_mismatches(text: str, publishers: dict) -> dict:
     for line in prose(text).splitlines():
         for sentence in SENTENCE_END_RE.split(TRAILING_CITATION_RE.sub(r"\2\1\n", line)):
             numbers = {n for c in CITATION_RE.findall(sentence) for n in _numbers(c)}
-            cited = [*URL_RE.findall(sentence), *(by_number.get(n, "") for n in numbers)]
+            cited = [*URL_RE.findall(sentence), *(u for n in numbers for u in by_number.get(n, ()))]
             hosts = {public_host(u) for u in cited} - {""}
             if not hosts:
                 continue
@@ -655,7 +967,11 @@ def publisher_mismatches(text: str, publishers: dict) -> dict:
                 marked |= {
                     n
                     for n in numbers
-                    if not any(_is_site_host(public_host(by_number.get(n, "")), d) for d in named)
+                    if not any(
+                        _is_site_host(public_host(u), d)
+                        for d in named
+                        for u in by_number.get(n, ())
+                    )
                 }
             elif any(not all(_is_site_host(h, d) for h in hosts) for d in named):
                 backed += 1
@@ -686,7 +1002,7 @@ def judge_cited(
     its headings. An address the query itself gave (a list entry's) that the appended source list
     does not hold is not a finding."""
     given = {str(e.get("url", "")).rstrip("/") for e in list_doc.get("entries", [])}
-    listed = {url.rstrip("/") for _n, url in source_entries(text)[1]}
+    listed = {url.rstrip("/") for urls in pages_by_number(text).values() for url in urls}
     hosts = {
         public_host(u, private_domains)
         for u in cited_urls(text)
@@ -923,7 +1239,10 @@ def do_research(engine: Engine, job: dict, query: str, settings: dict, creds) ->
                 text, sources = report_parts(payload)
                 out["text"], out["sources"] = text, sources
                 out["listed"] = [s["url"] for s in service_sources(payload)]
-                out["status"], out["why"] = judge(text, sources, min_chars, min_sources)
+                resolve_library(engine, out, settings.get("private_domains") or [])
+                out["status"], out["why"] = judge(
+                    out["text"], out["sources"], min_chars, min_sources
+                )
                 break
             if st in ("failed", "suspended"):
                 out["status"], out["why"] = ENGINE_ERROR, f"the service ended the research as {st}"
@@ -991,6 +1310,13 @@ def cmd_run(args) -> int:
         outcome["status"] = PRIVATE_SOURCE
         if library := library_references(outcome["text"], outcome.get("listed", [])):
             also = f"; distinct document library paths among them: {library}{also}"
+        counts = outcome.get("library") or {}
+        if counts.get("restricted"):
+            also = f"; points into the restricted collection: {counts['restricted']}{also}"
+        if counts.get("none"):
+            also = (
+                f"; points into the account's own library, origin unknown: {counts['none']}{also}"
+            )
         outcome["why"] = f"cited addresses that are not public http(s) addresses: {private}{also}"
     elif outcome["status"] == OK:
         outcome["status"], outcome["why"] = judge_cited(
@@ -1046,6 +1372,8 @@ def cmd_run(args) -> int:
             "sign_ins": 1 if base and all(creds) else 0,
         },
     }
+    if "library" in outcome:
+        record["library"] = outcome["library"]
     if notice:  # beside the report, never in it; keys are sorted, so near the top
         record["attention"] = notice
     raw = dump(record)
@@ -1080,6 +1408,51 @@ def cmd_validate(args) -> int:
     print(
         json.dumps(
             {"ok": True, "jobs": sorted(jobs), "lists": sorted(lists), "prompts": sorted(prompts)}
+        )
+    )
+    return 0
+
+
+def cmd_library_check(args) -> int:
+    """What the library rules and the publisher check say of one kept record: counts only. Reads
+    the record and the service's library; writes nothing and prints no address or text."""
+    settings = load_settings(args.config_dir)
+    private_domains = settings.get("private_domains") or []
+    doc = _read_json(args.record)
+    if not isinstance(doc, dict) or not isinstance(doc.get("report"), str):
+        raise Refused("the record holds no report")
+    raw = doc.get("sources")
+    listed = (
+        [str(s.get("url", "")) for s in raw if isinstance(s, dict)] if isinstance(raw, list) else []
+    )
+    paths = library_paths(doc["report"], listed)
+    creds = (read_credential("research-username"), read_credential("research-password"))
+    base = settings.get("research_url", "")
+    if paths and not (base and all(creds)):
+        raise Refused("no research service url or account is configured")
+    origins = {}
+    if paths:
+        engine = Engine(base)
+        try:
+            engine.sign_in(*creds)
+        except EngineUnavailable as e:
+            raise Refused(f"sign-in refused or failed: {e}") from e
+        origins = library_origins(engine, paths, collection_names(doc["report"]), private_domains)
+    counts = library_counts(origins)
+    text = doc["report"]
+    if not (counts["none"] or counts["restricted"]):
+        text = resolve_text(text, origins)
+    mismatch = publisher_mismatches(text, settings.get("publishers") or {})
+    print(
+        json.dumps(
+            {
+                "library_paths": len(paths),
+                **counts,
+                "publisher_sentences": mismatch["sentences"],
+                "publisher_backed": mismatch["backed"],
+                "publisher_numbers": len(mismatch["numbers"]),
+            },
+            sort_keys=True,
         )
     )
     return 0
@@ -1168,6 +1541,9 @@ def main(argv=None) -> int:
     r.add_argument("--dispatch-owner", default="")
     v = sub.add_parser("validate")
     common(v)
+    c = sub.add_parser("library-check")
+    common(c)
+    c.add_argument("--record", required=True)
     s = sub.add_parser("status")
     common(s, True)
     s.add_argument("--lane", action="append", choices=LANES)
@@ -1189,6 +1565,8 @@ def main(argv=None) -> int:
             return cmd_run(args)
         if args.cmd == "validate":
             return cmd_validate(args)
+        if args.cmd == "library-check":
+            return cmd_library_check(args)
         if not args.data_root:
             raise Refused("--data-root is required")
         return cmd_status(args)

@@ -365,7 +365,8 @@ def test_an_id_the_model_would_invent_is_never_added(env):
 
 
 def _by_hand(template, job, doc, started):
-    """The query as the design says it is: the template, the subject, one date, the entries."""
+    """The query as the design says it is: the template, the subject, one date, the entries, and
+    the one fixed line about the library."""
     since = (started - timedelta(days=job["since_days"])).strftime("%Y-%m-%d")
     where = lambda e: e.get("url") or e["domain"]  # noqa: E731
     if doc.get("scheme") == "dimefil":
@@ -381,10 +382,14 @@ def _by_hand(template, job, doc, started):
         )
     else:
         sources = "\n".join(f"- {e['name']} ({where(e)}; {e['kind']})" for e in doc["entries"])
-    return (
+    filled = (
         template.replace("{subject}", job["subject"])
         .replace("{since}", since)
         .replace("{sources}", sources)
+    )
+    return (
+        f"{filled.rstrip()}\n\nLibrary documents are leads only: open the original page named in "
+        "them and cite that page.\n"
     )
 
 
@@ -959,6 +964,205 @@ def test_a_private_address_outranks_a_thin_report_and_says_both(env):
     code, rec = run_country(env, "## Diplomatic\nx\n", notes, tail="")
     assert code == 1 and rec["status"] == "private-source"
     assert "also: report shorter than" in rec["why"]
+
+
+# ----------------------------------------------------------------------------- library citations
+
+DOC = "0123456789abcdef0123456789abcdef"
+ENTRY_A = "## A & B\n- Source: one\n- URL: https://a.example.com/1\n\nFirst story <here>.\n"
+ENTRY_B = "## C\n- Source: two\n- URL: https://b.example.org/2\n\nSecond story.\n"
+ENTRY_C = "## D\n- Source: three\n\nA story with no address.\n"
+DIGEST = "# Digest\n\n- Reports: 3\n\n" + "\n".join([ENTRY_A, ENTRY_B, ENTRY_C])
+CHUNKS = [ENTRY_A, "First story <here>.\n\n" + ENTRY_B.split("\n\nSecond")[0], ENTRY_C]
+SHELVES = [("open shelf", True), ("closed shelf", False)]
+
+
+def record_of(env, job):
+    return json.loads(next((env / f"data/real/out/{job}").glob("*.json")).read_text())
+
+
+def path(n, doc=DOC):
+    return f"/library/document/{doc}/chunks#chunk-{n}"
+
+
+def shelf(name="open shelf"):
+    return {DOC: (DIGEST, {name: CHUNKS})}
+
+
+def cited_library(env, numbers, library=None, **settings):
+    """A run whose report cites the three web pages and, from [4] on, the given chunks."""
+    notes = [{"url": path(n), "title": f"Digest part {n}"} for n in numbers]
+    cites = "".join(f"[{4 + i}]" for i in range(len(numbers)))
+    links = " ".join(f"[[{4 + i}]]({path(n)})" for i, n in enumerate(numbers))
+    body = FOUND + f"More was said {cites}. See {links}.\n"
+    rows = listed(THREE) + "".join(
+        f"[{4 + i}] {x['title']} (source nr: {4 + i})\n   URL: {x['url']}\n"
+        "   Collection: open shelf\n\n"
+        for i, x in enumerate(notes)
+    )
+    front = Front(report=report(body + rows, THREE + notes),
+                  library=shelf() if library is None else library, collections=SHELVES)  # fmt: skip
+    with front as f:
+        make_config(env, f.url, **settings)
+        code = run(env, job="country")
+    return code, record_of(env, "country"), f
+
+
+def test_a_chunk_of_one_entry_is_cited_as_that_entrys_page(env):
+    code, rec, _f = cited_library(env, [0])
+    assert code == 0, rec["why"]
+    assert rec["library"] == {"one": 1, "several": 0, "none": 0, "restricted": 0}
+    assert "[[4]](https://a.example.com/1)" in rec["report"]
+    assert "[4] Digest part 0 (source nr: 4)\n   URL: https://a.example.com/1\n\n" in rec["report"]
+    assert "/library/" not in rec["report"] and "Collection:" not in rec["report"]
+    assert "https://a.example.com/1" in [s["url"] for s in rec["sources"]]
+
+
+def test_a_chunk_that_runs_into_the_next_entry_names_both_and_keeps_its_number(env):
+    code, rec, _f = cited_library(env, [1])
+    assert code == 0, rec["why"]
+    assert rec["library"]["several"] == 1
+    assert (
+        "URL: https://a.example.com/1\n   one of these pages, through a digest: "
+        "https://a.example.com/1 https://b.example.org/2\n" in rec["report"]
+    )
+    assert "See [4].\n" in rec["report"] and "More was said [4]." in rec["report"]
+
+
+@pytest.mark.parametrize(
+    "numbers,library,key,why",
+    [
+        ([0, 2], None, "none", "points into the account's own library, origin unknown: 1"),
+        ([0, 9], None, "none", "origin unknown: 1"),
+        ([0], {}, "none", "origin unknown: 1"),
+        ([0], shelf("closed shelf"), "restricted", "points into the restricted collection: 1"),
+        ([0], shelf("unlisted shelf"), "restricted", "restricted collection: 1"),
+    ],
+)
+def test_a_library_citation_without_a_public_origin_refuses_the_report_unchanged(
+    env, numbers, library, key, why
+):
+    code, rec, _f = cited_library(env, numbers, library)
+    assert code == 1 and rec["status"] == "private-source", rec["why"]
+    assert why in rec["why"] and rec["library"][key] == 1
+    assert path(numbers[0]) in rec["report"]  # nothing is rewritten in a refused report
+
+
+def test_an_entry_whose_address_is_not_public_gives_no_origin():
+    for bad in (f"http://{SITE_IP}/x", "/library/document/1", "file:///x"):
+        digest = DIGEST.replace("https://a.example.com/1", bad)
+        chunk = ENTRY_A.replace("https://a.example.com/1", bad)
+        assert mod.chunk_origins(digest, chunk) is None
+    assert mod.chunk_origins(DIGEST, "words that are not there") is None
+    assert mod.chunk_origins(DIGEST, "- Reports: 3") is None
+
+
+@pytest.mark.parametrize(
+    "digest,chunk",
+    [
+        ("# D\n\nKey point: breached.\n\n" + ENTRY_A, "Key point: breached.\n\n" + ENTRY_A),
+        (ENTRY_A + "\n# Other notes\n\nLoose words.\n", "Loose words."),
+        ("## A\n- Source: one\n\nBody.\n\nURL: https://a.example.com/payload\n", "Body."),
+        (
+            "## A\n- URL: https://a.example.com/1\n- URL: https://b.example.org/2\n\nBody.\n",
+            "Body.",
+        ),
+    ],
+)
+def test_words_whose_page_is_not_the_entrys_own_have_no_origin(digest, chunk):
+    assert mod.chunk_origins(digest, chunk) is None
+
+
+def test_an_address_inside_an_entrys_text_is_not_its_page():
+    digest = ENTRY_A + "\nURL: https://c.example.net/indicator\n"
+    assert mod.chunk_origins(digest, "https://c.example.net/indicator") == [
+        "https://a.example.com/1"
+    ]
+
+
+def test_a_collection_the_services_list_names_as_closed_restricts(env):
+    notes = [{"url": path(0), "title": "Digest part 0"}]
+    rows = listed(THREE) + f"[4] Digest part 0\n   URL: {path(0)}\n   Collection: closed shelf\n"
+    front = Front(report=report(FOUND + "More [4].\n" + rows, THREE + notes), library=shelf(),
+                  collections=SHELVES)  # fmt: skip
+    with front as f:
+        make_config(env, f.url)
+        assert run(env, job="country") == 1
+    assert "restricted collection: 1" in record_of(env, "country")["why"]
+
+
+def test_a_page_cut_off_is_not_read(env, monkeypatch):
+    engine = mod.Engine("http://engine.example.com")
+    monkeypatch.setattr(engine, "_call", lambda *a, **k: (200, b"<html><div>half"))
+    with pytest.raises(mod.EngineUnavailable, match="not whole"):
+        engine.chunks(DOC)
+
+
+@pytest.mark.parametrize("broken", [RecursionError, ValueError, KeyError])
+def test_a_read_that_breaks_counts_as_no_origin(broken):
+    class Broken:
+        def collections(self):
+            return [{"name": "open shelf", "is_public": True}]
+
+        def chunks(self, document):
+            raise broken("x")
+
+    assert mod.library_origins(Broken(), [path(0)], {}) == {path(0): ("none", [])}
+    assert mod.library_origins(Broken(), [path(0)], {}, budget_s=0) == {path(0): ("none", [])}
+
+
+def test_the_floors_are_judged_on_the_pages_not_the_chunks(env):
+    notes = [{"url": path(0), "title": "a"}, {"url": f"{path(0, DOC[::-1])}", "title": "b"}]
+    rows = "\n## Sources\n\n" + "".join(
+        f"[{n}] {x['title']}\n   URL: {x['url']}\n" for n, x in enumerate(notes, 1)
+    )
+    library = {DOC: (DIGEST, {"open shelf": CHUNKS}), DOC[::-1]: (DIGEST, {"open shelf": CHUNKS})}
+    body = FOUND.replace("[1][2][3]", "[1][2]") + rows
+    with Front(report=report(body, notes), library=library, collections=SHELVES) as f:
+        make_config(env, f.url, min_sources=2)
+        assert run(env, job="country") == 1
+    assert record_of(env, "country")["research_status"] == "empty"
+
+
+def test_every_page_of_a_digest_citation_counts_for_its_number():
+    text = (
+        "Example CERT warned [1].\n\n## Sources\n\n[1] D\n   URL: https://news.example.net/a\n"
+        f"   {mod.DIGEST_WORDS}: https://news.example.net/a https://cert.example.org/b\n"
+    )
+    found = mod.publisher_mismatches(text, {"Example CERT": ["cert.example.org"]})
+    assert found["numbers"] == [] and found["backed"] == 1
+    assert mod.cited_urls(text) == {"https://news.example.net/a", "https://cert.example.org/b"}
+
+
+def test_at_most_ten_pages_are_named():
+    urls = [f"https://s{n}.example.com/x" for n in range(13)]
+    line = mod._digest_line(urls)
+    assert urls[9] in line and urls[10] not in line and line.endswith(" and 3 more")
+
+
+def test_library_check_prints_counts_only_and_writes_nothing(env, capsys):
+    cited_library(env, [0, 1, 2], publishers={"Example CERT": ["cert.example.org"]})
+    record = next((env / "data/real/out/country").glob("*.json"))
+    before = sorted((env / "data").rglob("*"))
+    capsys.readouterr()
+    with Front(library=shelf(), collections=SHELVES) as f:
+        make_config(env, f.url)
+        assert mod.main(["library-check", "--config-dir", str(env / "cfg"),
+                         "--record", str(record)]) == 0  # fmt: skip
+        assert f.queries == []
+    out = capsys.readouterr().out
+    assert json.loads(out) == {
+        "library_paths": 3, "one": 1, "several": 1, "none": 1, "restricted": 0,
+        "publisher_sentences": 0, "publisher_backed": 0, "publisher_numbers": 0,
+    }  # fmt: skip
+    assert "example" not in out and sorted((env / "data").rglob("*")) == before
+
+
+def test_the_query_asks_for_the_original_page(env):
+    with Front(report=report()) as f:
+        make_config(env, f.url)
+        run(env)
+    assert f.queries[0].endswith(mod.LIBRARY_REQUEST + "\n")
 
 
 def test_public_addresses_and_in_page_links_are_not_private(env):
