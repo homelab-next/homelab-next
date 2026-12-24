@@ -362,16 +362,31 @@ class StatusHub:
         everything); the id derives from the item and ``observed_at``, so a re-send is a
         duplicate.  ``source`` is the publishing service's logical id (``svc:<name>``)."""
         from homelabnext.events.envelope import build_event
+        from homelabnext.made_id import as_unicode, content_id
 
         out = []
         for obs in observations:
+            seen = obs.to_dict()
+            data = as_unicode(seen)
+            identity = {"dedupe_key": f"{obs.key}@{obs.observed_at}"}
+            if data != seen:  # a collector read text that is not Unicode: the record still goes
+                # the fields written out are held to their schema; the
+                # observation schema is closed, so the id's "x-" is the mark
+                data["summary"] = data["summary"][:300]
+                if data.get("link") != seen.get("link"):
+                    del data["link"]  # optional, and its pattern takes no written-out text
+                for name in ("module", "item"):
+                    if data[name] != seen[name]:
+                        data[name] = content_id(seen[name])
+                identity = {"id": content_id(seen)}
+                _log.warning("an observation's text is not Unicode: sent as %s", identity["id"])
             ev = build_event(
                 OBSERVED_EVENT,
                 source,
-                obs.to_dict(),
-                dedupe_key=f"{obs.key}@{obs.observed_at}",
+                data,
+                **identity,
                 time=obs.observed_at,
-                subject=obs.key[:256],
+                subject=as_unicode(obs.key)[:256],
                 severity={"fail": "high", "warn": "medium"}.get(obs.state, "info"),
             )
             out.append(publisher.publish(ev))

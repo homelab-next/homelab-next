@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,6 +39,14 @@ func TestDeriveID_MatchesThePythonDerivation(t *testing.T) {
 			DedupeKey string  `json:"dedupe_key"`
 			ID        string  `json:"id"`
 		} `json:"vectors"`
+		Refusals []struct {
+			Name      string   `json:"name"`
+			Type      string   `json:"type"`
+			Source    string   `json:"source"`
+			Subject   string   `json:"subject"`
+			DedupeKey string   `json:"dedupe_key"`
+			Languages []string `json:"languages"`
+		} `json:"refusals"`
 	}
 	if err := json.Unmarshal(data, &file); err != nil {
 		t.Fatal(err)
@@ -50,10 +59,67 @@ func TestDeriveID_MatchesThePythonDerivation(t *testing.T) {
 		if v.Subject != nil {
 			subject = *v.Subject
 		}
-		if got := DeriveID(v.Type, v.Source, subject, v.DedupeKey); got != v.ID {
-			t.Errorf("%s: DeriveID(%q,%q,%q,%q) = %s, want %s", v.Name, v.Type, v.Source, subject, v.DedupeKey, got, v.ID)
+		if got, err := DeriveID(v.Type, v.Source, subject, v.DedupeKey); err != nil || got != v.ID {
+			t.Errorf("%s: DeriveID(%q,%q,%q,%q) = %s, %v, want %s", v.Name, v.Type, v.Source, subject, v.DedupeKey, got, err, v.ID)
 		}
 	}
+	shared := 0
+	for _, v := range file.Refusals {
+		if !slices.Contains(v.Languages, "go") {
+			continue
+		}
+		shared++
+		if got, err := DeriveID(v.Type, v.Source, v.Subject, v.DedupeKey); !errors.Is(err, ErrMalformed) || got != "" {
+			t.Errorf("%s: DeriveID = %q, %v, want a refusal", v.Name, got, err)
+		}
+	}
+	if shared == 0 {
+		t.Fatal("no refusal vector for Go")
+	}
+}
+
+// What is not text is refused, never made into text: a Go string can hold bytes a JSON file
+// cannot carry, so these cases are Go's alone.
+func TestDeriveID_RefusesMalformedIdentities(t *testing.T) {
+	ok := [4]string{"t.x", "svc:a", "s", "k"}
+	for name, bad := range map[string]string{
+		"a stray byte":         "a\xffb",
+		"a cut rune":           "caf\xc3",
+		"an overlong slash":    "\xc0\xaf",
+		"an encoded surrogate": "\xed\xa0\x80",
+	} {
+		for i := range ok {
+			in := ok
+			in[i] = bad
+			id, err := DeriveID(in[0], in[1], in[2], in[3])
+			if !errors.Is(err, ErrMalformed) || id != "" {
+				t.Errorf("%s as the %s: DeriveID = %q, %v", name, fieldNames[i], id, err)
+			}
+			if _, err := New(in[0], in[1], in[2], in[3], time.Unix(0, 0), nil); !errors.Is(err, ErrMalformed) {
+				t.Errorf("%s as the %s: New = %v", name, fieldNames[i], err)
+			}
+		}
+	}
+	if _, err := DeriveID("t.x", "svc:a", "s", ""); !errors.Is(err, ErrMalformed) {
+		t.Errorf("an empty dedupe key: %v", err)
+	}
+}
+
+// must is the event New built, for tests whose identity is well-formed.
+func must(e Event, err error) Event {
+	if err != nil {
+		panic(err)
+	}
+	return e
+}
+
+// mustEventID is DeriveID for a well-formed identity.
+func mustEventID(eventType, source, subject, dedupeKey string) string {
+	id, err := DeriveID(eventType, source, subject, dedupeKey)
+	if err != nil {
+		panic(err)
+	}
+	return id
 }
 
 func TestAsciiJSON(t *testing.T) {
@@ -84,12 +150,12 @@ func TestNew_TypedNilDataBecomesAnObject(t *testing.T) {
 		"nil pointer": (*payload)(nil),
 		"nil slice":   []any(nil),
 	} {
-		b, _ := json.Marshal(New("homelabnext.agent.job.started", DefaultSource, "r", "k", time.Unix(0, 0), d))
+		b, _ := json.Marshal(must(New("homelabnext.agent.job.started", DefaultSource, "r", "k", time.Unix(0, 0), d)))
 		if !strings.Contains(string(b), `"data":{}`) {
 			t.Errorf("%s: %s", name, b)
 		}
 	}
-	b, _ := json.Marshal(New("t.x", DefaultSource, "r", "k", time.Unix(0, 0), &payload{X: 1}))
+	b, _ := json.Marshal(must(New("t.x", DefaultSource, "r", "k", time.Unix(0, 0), &payload{X: 1})))
 	if !strings.Contains(string(b), `"data":{"X":1}`) {
 		t.Errorf("a non-nil pointer was replaced: %s", b)
 	}
@@ -97,9 +163,9 @@ func TestNew_TypedNilDataBecomesAnObject(t *testing.T) {
 
 func TestNew(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 600000000, time.FixedZone("x", 3600))
-	e := New("homelabnext.agent.job.started", DefaultSource, "run-1", "run-1:started", at, map[string]any{"run_id": "run-1"})
+	e := must(New("homelabnext.agent.job.started", DefaultSource, "run-1", "run-1:started", at, map[string]any{"run_id": "run-1"}))
 	if e.SpecVersion != "1.0" || e.Time != "2026-01-02T02:04:05.6Z" || e.Subject != "run-1" ||
-		e.ID != DeriveID(e.Type, e.Source, e.Subject, "run-1:started") {
+		e.ID != mustEventID(e.Type, e.Source, e.Subject, "run-1:started") {
 		t.Fatalf("New = %+v", e)
 	}
 }

@@ -528,3 +528,71 @@ def test_the_same_alert_sent_twice_has_the_same_body():
     first, second = alert.build(ALERT, CFG), alert.build(ALERT, CFG)
     assert first == second
     assert first["time"] == first["data"]["observed_at"]
+
+
+BAD_IDS = [None, "", 7, "1" * 65, "1700000000.1\n", "1700000000.\udcff", "x-" + "a" * 40]
+
+
+def _with_id(bad, **more):
+    raw = {**ALERT, "id": bad, **more}
+    if bad is None:
+        del raw["id"]
+    return raw
+
+
+@pytest.mark.parametrize("bad", BAD_IDS)
+def test_an_alert_whose_id_is_missing_or_malformed_arrives_once_under_a_made_id(
+    bad, forwarder, tmp_path, monkeypatch
+):
+    (tmp_path / "hnx-alert.json").write_text(json.dumps(CFG))
+    (tmp_path / "hnx-alert.auth").write_text("Bearer " + "x" * 24 + "\n")
+    (tmp_path / "a.json").write_text(json.dumps(_with_id(bad)))
+    monkeypatch.setattr(alert, "HERE", str(tmp_path))
+    monkeypatch.setattr(alert, "LOG", str(tmp_path / "integrations.log"))
+    assert alert.main(["x", str(tmp_path / "a.json"), "k", forwarder]) == 0
+    (sent,) = _Forwarder.seen
+    event = sent["body"]
+    validate_event(event)
+    assert event["data"]["alert_id_made"] is True
+    assert alert.MADE_ID.fullmatch(event["data"]["alert_id"])
+    assert event["id"] == derive_event_id(
+        "homelabnext.alert.created", "svc:siem", event["data"]["alert_id"]
+    )
+    assert "made from its content" in (tmp_path / "integrations.log").read_text()
+
+
+@pytest.mark.parametrize("bad", BAD_IDS)
+def test_two_alerts_without_a_usable_id_are_two_events_and_one_alert_is_one(bad):
+    one = alert.build(_with_id(bad), CFG)
+    assert alert.build(_with_id(bad), CFG)["id"] == one["id"]
+    other = alert.build(_with_id(bad, full_log="another line"), CFG)
+    assert other["id"] != one["id"]
+
+
+def test_a_well_formed_id_carries_no_mark():
+    assert "alert_id_made" not in alert.build(ALERT, CFG)["data"]
+
+
+def test_an_alert_with_bytes_that_are_not_utf8_still_arrives(forwarder, tmp_path, monkeypatch):
+    (tmp_path / "hnx-alert.json").write_text(json.dumps(CFG))
+    (tmp_path / "hnx-alert.auth").write_text("Bearer " + "x" * 24 + "\n")
+    body = json.dumps(_with_id("bad id", full_log="MARK")).encode().replace(b"MARK", b"\xff\xfe")
+    body = body.replace(b"Off-baseline", b"Off\xff")
+    (tmp_path / "a.json").write_bytes(body)
+    monkeypatch.setattr(alert, "HERE", str(tmp_path))
+    monkeypatch.setattr(alert, "LOG", str(tmp_path / "integrations.log"))
+    assert alert.main(["x", str(tmp_path / "a.json"), "k", forwarder]) == 0
+    (sent,) = _Forwarder.seen
+    assert sent["body"]["data"]["title"] == "Off\\udcff SSH login"
+
+
+def test_an_alert_with_no_canonical_form_is_named_by_its_bytes():
+    deep: list = []
+    for _ in range(100_000):
+        deep = [deep]
+    assert alert.content_id(deep, b"one") != alert.content_id(deep, b"two")
+    assert alert.MADE_ID.fullmatch(alert.content_id(deep, b"one"))
+
+
+def test_the_longest_well_formed_alert_id_is_kept_whole():
+    assert alert.build({**ALERT, "id": "1" * 64}, CFG)["data"]["alert_id"] == "1" * 64

@@ -115,22 +115,22 @@ func TestEmittedEnvelopesValidateAgainstTheSchemasInPlace(t *testing.T) {
 	v := mustValidator(t)
 	at := time.Date(2026, 1, 1, 0, 1, 5, 250000000, time.UTC)
 	run := "run-7f3a"
-	started := New("homelabnext.agent.job.started", DefaultSource, run, run+":homelabnext.agent.job.started", at,
-		map[string]any{"run_id": run, "agent_key": "watcher"})
+	started := must(New("homelabnext.agent.job.started", DefaultSource, run, run+":homelabnext.agent.job.started", at,
+		map[string]any{"run_id": run, "agent_key": "watcher"}))
 	assertValid(t, v, "envelope", started)
 
-	failed := New("homelabnext.agent.job.failed", DefaultSource, run, run+":homelabnext.agent.job.failed", at,
+	failed := must(New("homelabnext.agent.job.failed", DefaultSource, run, run+":homelabnext.agent.job.failed", at,
 		map[string]any{"run_id": run, "agent_key": "watcher", "profile": "profile:watcher", "state": "failed",
-			"reason": "stall", "failure_class": "stall", "attempts": 2, "resubmits": 0, "priority": 50})
+			"reason": "stall", "failure_class": "stall", "attempts": 2, "resubmits": 0, "priority": 50}))
 	assertValid(t, v, "agent.job.failed", failed)
 	assertValid(t, v, "envelope", failed)
 
-	finished := New("homelabnext.agent.job.finished", DefaultSource, run, run+":homelabnext.agent.job.finished", at, finishedData(run))
+	finished := must(New("homelabnext.agent.job.finished", DefaultSource, run, run+":homelabnext.agent.job.finished", at, finishedData(run)))
 	finished.CorrelationID = run
 	assertValid(t, v, "agent.job.finished", finished)
 
 	// an event built with no data still carries the object the envelope requires
-	assertValid(t, v, "envelope", New("homelabnext.agent.job.started", DefaultSource, run, "k", at, nil))
+	assertValid(t, v, "envelope", must(New("homelabnext.agent.job.started", DefaultSource, run, "k", at, nil)))
 }
 
 // The checks above can fail: an envelope the package could be misused to build is refused.
@@ -138,15 +138,15 @@ func TestSchemaValidatorRefusesABadEnvelope(t *testing.T) {
 	v := mustValidator(t)
 	at := time.Unix(0, 0)
 	for name, e := range map[string]Event{
-		"url source":   New("homelabnext.agent.job.started", "https://ctl.example.internal", "r", "k", at, nil),
-		"foreign type": New("agent.job.started", DefaultSource, "r", "k", at, nil),
+		"url source":   must(New("homelabnext.agent.job.started", "https://ctl.example.internal", "r", "k", at, nil)),
+		"foreign type": must(New("agent.job.started", DefaultSource, "r", "k", at, nil)),
 		"spec version": func() Event {
-			e := New("homelabnext.agent.job.started", DefaultSource, "r", "k", at, nil)
+			e := must(New("homelabnext.agent.job.started", DefaultSource, "r", "k", at, nil))
 			e.SpecVersion = "0.3"
 			return e
 		}(),
-		"text in data":  New("homelabnext.agent.job.finished", DefaultSource, "r", "k", at, func() map[string]any { d := finishedData("r"); d["task"] = "free text"; return d }()),
-		"model address": New("homelabnext.agent.job.finished", DefaultSource, "r", "k", at, func() map[string]any { d := finishedData("r"); d["model"] = "http://x/y"; return d }()),
+		"text in data":  must(New("homelabnext.agent.job.finished", DefaultSource, "r", "k", at, func() map[string]any { d := finishedData("r"); d["task"] = "free text"; return d }())),
+		"model address": must(New("homelabnext.agent.job.finished", DefaultSource, "r", "k", at, func() map[string]any { d := finishedData("r"); d["model"] = "http://x/y"; return d }())),
 	} {
 		stem := "envelope"
 		if e.Type == "homelabnext.agent.job.finished" {

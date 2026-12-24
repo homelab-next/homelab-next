@@ -30,6 +30,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from homelabnext.made_id import MADE_ID, content_id
+
 from ..collectors import CollectContext, CollectError, _inside
 from ..mapping import Draft, age_text, clean_item, clean_summary
 from ..model import SourceSpec, iso, parse_iso
@@ -75,6 +77,28 @@ def _fit(value: Any, kind: str) -> str | None:
     return text if _PATTERNS[kind].match(text) else None
 
 
+#: a trail event id that fits the summary's id once "am-" is in front of it
+_AM_EVENT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,124}")
+
+
+def _session(value: Any) -> str | None:
+    """A trail's session id: as it is if the summary takes it, else one made from it, so that a
+    session's events stay together and two sessions stay two. None for none at all."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, str) and _PATTERNS["id"].fullmatch(value) and not MADE_ID.fullmatch(value):
+        return value
+    return content_id(value)
+
+
+def _json_line(raw: bytes) -> Any:
+    """``raw`` as JSON; bytes that are not UTF-8 stay, as surrogates, and do not drop the record."""
+    try:
+        return json.loads(raw)
+    except UnicodeDecodeError:
+        return json.loads(raw.decode("utf-8", "surrogateescape"))
+
+
 def _time(value: Any) -> str | None:
     try:
         return iso(parse_iso(str(value)))
@@ -90,11 +114,23 @@ def map_agentmetry(ev: Mapping[str, Any]) -> dict[str, Any] | None:
     if atype not in _AM_KIND:
         return None
     kind, forced = _AM_KIND[atype]
-    event_id = _fit(ev.get("event_id"), "id")
-    session = _fit(ev.get("session_id") or ev.get("correlation_id"), "id")
+    event_id = ev.get("event_id")
     when = _time(ev.get("timestamp_utc"))
-    if not (event_id and session and when):
+    if not when:
         return None
+    if not (
+        isinstance(event_id, str)
+        and _AM_EVENT_ID.fullmatch(event_id)
+        and not MADE_ID.fullmatch(event_id)
+    ):
+        # never trimmed or cut (two events could share the result), never dropped (it may be a
+        # denial): an id from the content, whose "x-" is the mark
+        event_id = content_id(ev)
+        _log.warning("a trail event's event_id is missing or malformed: made am-%s", event_id)
+    session = _session(ev.get("session_id") or ev.get("correlation_id"))
+    if session is None:  # none at all: the event stands alone, under its own id
+        session = content_id(ev)
+        _log.warning("a trail event has no session: kept as %s", session)
     outcome = forced or _AM_OUTCOME.get(str(action.get("outcome") or ""), "info")
     if atype == "approval_response" and outcome == "success":
         outcome = "approved"
@@ -105,7 +141,7 @@ def map_agentmetry(ev: Mapping[str, Any]) -> dict[str, Any] | None:
     tool = ev.get("tool") if isinstance(ev.get("tool"), Mapping) else {}
     model = ev.get("model") if isinstance(ev.get("model"), Mapping) else {}
     out: dict[str, Any] = {
-        "event_id": f"am-{event_id}"[:128],
+        "event_id": f"am-{event_id}",
         "session_id": session,
         "runtime": _fit(str(source.get("app") or "").lower(), "runtime") or "agentmetry",
         "time": when,
@@ -117,7 +153,7 @@ def map_agentmetry(ev: Mapping[str, Any]) -> dict[str, Any] | None:
         "model": _fit(model.get("id"), "model"),
         "agent": _fit(agent.get("skill_id") or agent.get("name"), "agent"),
         "tool": _fit(tool.get("qualified") or tool.get("name"), "tool"),
-        "parent_session_id": _fit(ev.get("correlation_id"), "id")
+        "parent_session_id": _session(ev.get("correlation_id"))
         if ev.get("session_id") and ev.get("correlation_id") != ev.get("session_id")
         else None,
     }
@@ -212,7 +248,7 @@ def drain_agentmetry(store: ActivityStore, trail: Path, via: str) -> tuple[int, 
         events = []
         for raw in chunk[start:end].splitlines():
             try:
-                ev = json.loads(raw)
+                ev = _json_line(raw)
             except ValueError:
                 bad += 1
                 continue

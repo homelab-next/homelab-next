@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 import pytest
 
 from homelabnext.agent_audit.rows import RAW_MAX, canonical_json, row_from_event
+from homelabnext.made_id import MADE_ID
 
 NOW = datetime(2026, 12, 1, 8, 30, tzinfo=UTC)
 
@@ -82,10 +83,30 @@ def test_a_missing_event_id_gives_the_hash_of_the_canonical_json():
     assert row_from_event(other, "amber", now=NOW)["uid"] != row["uid"]
 
 
-def test_an_unusable_event_id_is_replaced_by_the_hash():
-    for bad in ("", "   ", "x" * 129, 42, None):
-        row = row_from_event(event(event_id=bad), "amber", now=NOW)
-        assert len(row["uid"]) == 64 and row["uid"] != bad
+def test_an_event_id_given_as_none_is_the_hash():
+    for absent in ("", None):
+        row = row_from_event(event(event_id=absent), "amber", now=NOW)
+        assert len(row["uid"]) == 64
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["   ", " ev-1", "ev-1\n", "ev\x00", "ev\x7f", "ev\x85", "ev\ud800", "x" * 129, 42, 0, [],
+     "x-" + "a" * 40],
+)  # fmt: skip
+def test_a_malformed_event_id_keeps_the_row_under_a_made_id_and_says_so(bad, caplog):
+    row = row_from_event(event(event_id=bad), "amber", now=NOW)
+    assert MADE_ID.fullmatch(row["uid"]) and json.loads(row["raw_data"])["event_id_made"] is True
+    assert row["uid"] in caplog.text
+    row["raw_data"].encode("utf-8")  # it can be stored
+    assert row_from_event(event(event_id=bad), "amber", now=NOW)["uid"] == row["uid"]
+    other = row_from_event(event(event_id=bad, session_id="other"), "amber", now=NOW)
+    assert other["uid"] != row["uid"]
+
+
+def test_the_longest_and_the_unusual_well_formed_ids_are_kept_as_they_are():
+    for good in ("x" * 128, "f47ac10b-58cc-4372-a567-0e02b2c3d479", "s-1:42", "a b/\u00e9#1"):
+        assert row_from_event(event(event_id=good), "amber", now=NOW)["uid"] == good
 
 
 def test_the_time_is_utc_whatever_the_offset_and_the_receive_time_fills_a_gap():
