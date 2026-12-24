@@ -3,10 +3,13 @@
 
 :func:`triage_host` runs on the host where a container crash-loops.  It lists the host's
 containers (``docker ps -a``), inspects them in one call (``docker inspect``), keeps the ones
-that restarted at least ``min_restarts`` times, is restarting now, or report ``unhealthy``, reads
-a bounded tail of each one's log (``docker logs --tail``) and hands both to the deterministic
-classifier (:func:`homelabnext.container_triage.diagnose_container`).  It starts, stops, restarts
-and removes nothing: the only commands it builds are ``ps``, ``inspect`` and ``logs``, with
+that are restarting now or report ``unhealthy``, and those that restarted at least
+``min_restarts`` times and either started within the last :data:`RECENT` or are down with a
+non-zero exit code (given up, whenever that was), reads a bounded tail of each one's log (``docker logs
+--tail``) and hands both to the deterministic classifier
+(:func:`homelabnext.container_triage.diagnose_container`).  A log that cannot be read (a container
+with logging switched off) costs that log only: its verdict comes from inspect alone and the
+record says ``log_unreadable``.  It starts, stops, restarts and removes nothing: the only commands it builds are ``ps``, ``inspect`` and ``logs``, with
 arguments in a list (never a shell), a time limit each and a byte limit on what it reads.
 
 Nothing here takes text from an alert: a container name comes only from ``docker ps`` and must fit
@@ -31,7 +34,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +43,10 @@ from homelabnext.container_triage import diagnose_container
 SCHEMA = "homelabnext.container-triage.verdict/1"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 MIN_RESTARTS = 3
+# RestartCount counts over the container's whole life; a loop is one that also started lately.
+# The window is for a container that runs now; one that is down with a non-zero exit stays listed.
+# The longer window of the alert this serves (ContainerRestartingRepeatedly: 3 restarts in 3 h).
+RECENT = timedelta(hours=3)
 LOG_LINES = 200
 LOG_BYTES = 64 * 1024
 MAX_CONTAINERS = 10
@@ -100,16 +107,33 @@ def _inspect(runner: Runner, names: Sequence[str]) -> list[Mapping[str, Any]]:
     return [o for o in data if isinstance(o, Mapping)]
 
 
-def is_candidate(obj: Mapping[str, Any], min_restarts: int = MIN_RESTARTS) -> bool:
-    """A container worth triaging: restarted often, restarting now, or unhealthy."""
-    state = obj.get("State") if isinstance(obj.get("State"), Mapping) else {}
-    count = obj.get("RestartCount")
-    if isinstance(count, int) and not isinstance(count, bool) and count >= min_restarts:
+def _started_lately(state: Mapping[str, Any], now: datetime) -> bool:
+    """Whether the current or last run began within :data:`RECENT`.  A start that cannot be read
+    counts as lately: the container is then shown rather than left out."""
+    try:
+        return now - datetime.fromisoformat(state.get("StartedAt")) <= RECENT
+    except (TypeError, ValueError):  # no time, or one without a zone
         return True
+
+
+def is_candidate(
+    obj: Mapping[str, Any], min_restarts: int = MIN_RESTARTS, now: datetime | None = None
+) -> bool:
+    """A container worth triaging: restarting now, unhealthy, or restarted often and then either
+    started lately or down with a non-zero exit code (``on-failure:N`` that gave up)."""
+    state = obj.get("State") if isinstance(obj.get("State"), Mapping) else {}
     if state.get("Restarting") is True:
         return True
     health = state.get("Health") if isinstance(state.get("Health"), Mapping) else {}
-    return health.get("Status") == "unhealthy"
+    if health.get("Status") == "unhealthy":
+        return True
+    count = obj.get("RestartCount")
+    often = isinstance(count, int) and not isinstance(count, bool) and count >= min_restarts
+    if not often:
+        return False
+    if state.get("Running") is not True and state.get("ExitCode") not in (0, None):
+        return True
+    return _started_lately(state, now or datetime.now(UTC))
 
 
 def read_log_tail(runner: Runner, name: str, lines: int = LOG_LINES) -> str:
@@ -156,26 +180,31 @@ def triage_host(
     else:
         names = list_container_names(runner)
     objects = _inspect(runner, names)
+    moment = now()
     if only is None:
-        objects = [o for o in objects if is_candidate(o, min_restarts)]
+        objects = [o for o in objects if is_candidate(o, min_restarts, moment)]
     objects.sort(key=_restarts, reverse=True)
     records = []
-    stamp = now().strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
     for obj in objects[:max_containers]:
         name = str(obj.get("Name", "")).lstrip("/")
         if not NAME_RE.match(name):
             continue
-        tail = read_log_tail(runner, name, log_lines)
-        records.append(
-            {
-                "schema": SCHEMA,
-                "at": stamp,
-                "mode": mode,
-                "host_label": host_label,
-                "container": name,
-                "diagnosis": diagnose_container(obj, tail),
-            }
-        )
+        try:
+            tail, unreadable = read_log_tail(runner, name, log_lines), False
+        except CollectError:
+            tail, unreadable = None, True  # not read is not the same as empty
+        record = {
+            "schema": SCHEMA,
+            "at": stamp,
+            "mode": mode,
+            "host_label": host_label,
+            "container": name,
+            "diagnosis": diagnose_container(obj, tail),
+        }
+        if unreadable:
+            record["log_unreadable"] = True
+        records.append(record)
     return records
 
 

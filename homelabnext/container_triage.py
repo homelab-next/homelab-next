@@ -154,8 +154,11 @@ def _matches(log_text: str) -> dict[str, list[str]]:
     return found
 
 
-def diagnose_container(inspect_data: Any, log_text: str) -> dict[str, Any]:
-    """Classify a Docker inspect payload and log tail without performing I/O."""
+def diagnose_container(inspect_data: Any, log_text: str | None) -> dict[str, Any]:
+    """Classify a Docker inspect payload and log tail without performing I/O.
+
+    ``log_text`` None: the log was not read, so nothing is concluded from what is not in it.
+    """
     obj = _inspect_object(inspect_data)
     state = obj.get("State") if isinstance(obj.get("State"), Mapping) else {}
     host = obj.get("HostConfig") if isinstance(obj.get("HostConfig"), Mapping) else {}
@@ -179,8 +182,8 @@ def diagnose_container(inspect_data: Any, log_text: str) -> dict[str, Any]:
         "health": health,
     }
 
-    log_text = log_text if isinstance(log_text, str) else ""
-    matches = _matches(log_text)
+    log_read = isinstance(log_text, str)
+    matches = _matches(log_text) if log_read else {}
     evidence_by_class = dict(matches)
     memory_evidence = bool(facts["memory_limit_bytes"])
     if oom_killed is True:
@@ -197,6 +200,7 @@ def diagnose_container(inspect_data: Any, log_text: str) -> dict[str, Any]:
         and oom_killed is not True
         and restart_count is not None
         and restart_count > 0
+        and log_read
         and not matches
     ):
         evidence_by_class["clean_exit_restart_loop"] = [

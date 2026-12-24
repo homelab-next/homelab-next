@@ -2,7 +2,7 @@
 """Tests for the read-only crash-loop collector, with a fake docker."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -67,6 +67,62 @@ def test_unhealthy_and_restarting_count_as_candidates():
         [obj("a", 0, Running=True, Health={"Status": "unhealthy"}), obj("b", 0, Restarting=True)]
     )
     assert [r["container"] for r in triage_host(runner=fake, now=NOW)] == ["a", "b"]
+
+
+def test_a_container_that_restarted_long_ago_and_runs_since_is_not_looping():
+    def started(age):
+        return (NOW() - age).strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
+
+    fake = FakeDocker(
+        [
+            obj("weeks-ago", 40, Running=True, StartedAt=started(timedelta(days=20))),
+            # on-failure:N gave up four hours ago: down and failed, so listed whatever the time
+            obj(
+                "gave-up", 5, Running=False, Status="exited", StartedAt=started(timedelta(hours=4))
+            ),
+            obj("ended-well", 5, Running=False, ExitCode=0, StartedAt=started(timedelta(hours=4))),
+            obj("gave-up-early", 2, Running=False, StartedAt=started(timedelta(hours=4))),
+            obj("just-over", 3, Running=True, StartedAt=started(timedelta(hours=3, minutes=1))),
+            obj("slow-loop", 3, Running=True, StartedAt=started(timedelta(minutes=75))),
+            obj("twice", 2, Running=True, StartedAt=started(timedelta(minutes=1))),
+            obj("now", 9, Restarting=True, StartedAt=started(timedelta(days=20))),
+            obj("no-time", 3),
+            obj("bad-time", 3, StartedAt="yesterday"),
+        ]
+    )
+    got = {r["container"] for r in triage_host(runner=fake, now=NOW)}
+    assert got == {"slow-loop", "now", "no-time", "bad-time", "gave-up"}
+
+
+def test_one_log_that_cannot_be_read_costs_that_log_only():
+    class NoLog(FakeDocker):
+        def __call__(self, argv, timeout_s):
+            if argv[1] == "logs" and argv[4] == "quiet":
+                return 1, b"configured logging driver does not support reading"
+            return super().__call__(argv, timeout_s)
+
+    fake = NoLog([obj("quiet", 5), obj("loud", 4)], {"loud": LOG})
+    quiet, loud = triage_host(runner=fake, now=NOW)
+    assert (quiet["container"], quiet["log_unreadable"]) == ("quiet", True)
+    assert quiet["diagnosis"]["class"] == "unknown"
+    assert quiet["diagnosis"]["evidence"] == []
+    assert loud["diagnosis"]["class"] == "jvm_oom_metaspace"
+    assert "log_unreadable" not in loud
+
+
+def test_an_unread_log_never_counts_as_a_log_without_a_signature():
+    def no_log(argv, timeout_s):
+        if argv[1] == "logs":
+            return 1, b""
+        return FakeDocker([obj("x", 5, ExitCode=0)])(argv, timeout_s)
+
+    (rec,) = triage_host(runner=no_log, now=NOW)
+    assert rec["log_unreadable"] is True
+    assert rec["diagnosis"]["class"] == "unknown"
+    assert "also_matched" not in rec["diagnosis"]
+    # the same container with a log that was read and is empty
+    (read,) = triage_host(runner=FakeDocker([obj("x", 5, ExitCode=0)]), now=NOW)
+    assert read["diagnosis"]["class"] == "clean_exit_restart_loop"
 
 
 def test_one_named_container_is_classified_even_when_stable():
