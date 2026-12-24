@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 )
 
 // anthropicEvent is the part of a Messages stream event the translation reads.
@@ -41,6 +42,8 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 		started, stopped bool // message_start and a stop_reason were read
 		why              string
 		done, gone       bool
+		stopReason       string
+		answered         bool
 	)
 	chunk := func(delta map[string]any, finish any) []byte {
 		return mustJSON(map[string]any{"id": id, "object": "chat.completion.chunk", "created": created,
@@ -84,6 +87,7 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 				continue
 			}
 			contentBytes += len(ev.Delta.Text)
+			answered = answered || strings.TrimSpace(ev.Delta.Text) != ""
 			gone = !r.send(chunk(map[string]any{"content": ev.Delta.Text}, nil))
 		case "message_delta":
 			if ev.Usage != nil {
@@ -93,6 +97,7 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 				continue
 			}
 			stopped = true
+			stopReason = ev.Delta.StopReason
 			r.whole = true
 			gone = !r.send(chunk(map[string]any{}, finishReason(ev.Delta.StopReason)))
 		case "message_stop":
@@ -109,5 +114,7 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 	if !haveUsage {
 		u = estimateUsage(cl, contentBytes)
 	}
-	return r.end(why, gone || at.callerGone(), u)
+	res := r.end(why, gone || at.callerGone(), u)
+	res.lengthStop = lengthStop(finishReason(stopReason), answered)
+	return res
 }

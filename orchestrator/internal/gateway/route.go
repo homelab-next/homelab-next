@@ -156,7 +156,7 @@ func (s *Server) tryDeployment(w http.ResponseWriter, r *http.Request, cl *call,
 	}
 	if res.answered {
 		cl.status, cl.errorCode, cl.servedRole, cl.deployment = res.status, res.code, role.alias, d.ID
-		cl.usage, cl.ttft, cl.upstreamEr = res.usage, res.ttft, res.upstreamErr
+		cl.usage, cl.ttft, cl.upstreamEr, cl.lengthStop = res.usage, res.ttft, res.upstreamErr, res.lengthStop
 		if res.broken != "" {
 			// the caller got a 200 and then an error event: the record says the call failed
 			cl.status, cl.errorCode = http.StatusBadGateway, codeStreamBroken

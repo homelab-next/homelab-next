@@ -89,15 +89,16 @@ func (d *discardWriter) WriteHeader(int)             {}
 func TestGatewayReplyRewriteDoesNotCopyTheReply(t *testing.T) {
 	content := strings.Repeat("c", 8<<20)
 	data := mustJSON(map[string]any{"model": "backend-x", "object": "chat.completion",
-		"choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": content}}},
-		"usage":   map[string]any{"prompt_tokens": 1, "completion_tokens": 2}})
+		"choices": []any{map[string]any{"index": 0, "finish_reason": "length",
+			"message": map[string]any{"role": "assistant", "content": content}}},
+		"usage": map[string]any{"prompt_tokens": 1, "completion_tokens": 2}})
 	cl := &call{alias: "chat-a"}
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
 	res := relayOpenAIReply(&discardWriter{h: http.Header{}}, data, cl)
 	runtime.ReadMemStats(&after)
-	if !res.answered || *res.usage.output != 2 {
+	if !res.answered || *res.usage.output != 2 || res.lengthStop != LengthStopPartial {
 		t.Fatalf("result %+v", res)
 	}
 	// decoding into a map and re-encoding allocated at least two more copies (16 MiB)

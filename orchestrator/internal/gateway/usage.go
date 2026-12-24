@@ -51,9 +51,14 @@ type UsageRecord struct {
 	Fallbacks       int      `json:"fallbacks"`
 	// MaskedCredentials is how many credential values maskBody replaced in the call's body (PRJ-083
 	// step 2); the record never carries the value itself.
-	MaskedCredentials int        `json:"masked_credentials"`
-	UsageEstimated    bool       `json:"usage_estimated"`
-	TLP               *TLPRecord `json:"tlp"`
+	MaskedCredentials int  `json:"masked_credentials"`
+	UsageEstimated    bool `json:"usage_estimated"`
+	// LengthStop is, on a chat call that stopped at its output limit (finish_reason "length"),
+	// what the caller got of it: LengthStopEmpty, no answer text and no tool call (the whole
+	// limit went into reasoning), or LengthStopPartial. A word, never the text. Absent from every
+	// other record.
+	LengthStop string     `json:"length_stop,omitempty"`
+	TLP        *TLPRecord `json:"tlp"`
 	// Count is how many decisions the record stands for: 1, or for an aggregated refusal the
 	// identical refusals within its second (AppendRefusal: every field but ts, turn_id and
 	// duration_ms is the same).
@@ -63,6 +68,12 @@ type UsageRecord struct {
 	// gateway_tag is null, and its other fields are those of the first refusal folded into it.
 	AggregatedOverflow bool `json:"aggregated_overflow"`
 }
+
+// The two values of a usage record's length_stop.
+const (
+	LengthStopEmpty   = "empty"
+	LengthStopPartial = "partial"
+)
 
 // TLPRecord is the admission verdict on the requested role; null when the request was refused
 // before TLP was judged (scope).
