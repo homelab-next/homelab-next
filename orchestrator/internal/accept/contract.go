@@ -35,6 +35,7 @@ const (
 	KindAnswerLastLine = "answer_last_line"
 	KindFrontMatter    = "front_matter"
 	KindConsistency    = "consistency"
+	KindAnswerField    = "answer_field"
 )
 
 // Limits that keep a contract file small and its meaning plain.
@@ -96,6 +97,14 @@ type Check struct {
 
 	// consistency
 	Rules []*Rule `yaml:"rules"`
+
+	// answer_field: Field of the JSON object on the answer's last line, and either OneOf (the
+	// value) or LineMatches / NoLineMatches (RE2 expressions over the lines of a string value)
+	Field         string   `yaml:"field"`
+	LineMatches   []string `yaml:"line_matches"`
+	NoLineMatches []string `yaml:"no_line_matches"`
+
+	lineRe, noLineRe []*regexp.Regexp
 }
 
 // RowRule is one per-row rule of a front_matter list. Either When + Require (every row whose When
@@ -177,6 +186,8 @@ func DefaultMessage(kind string) string {
 		return "the finding's front matter does not carry what the contract requires"
 	case KindConsistency:
 		return "the answer and the finding disagree"
+	case KindAnswerField:
+		return "the answer's record does not say what the contract requires"
 	}
 	return "the check failed"
 }
@@ -266,6 +277,7 @@ func (ck *Check) set() map[string]bool {
 		"min_items": ck.MinItems != nil, "item_fields": ck.ItemFields != nil,
 		"item_types": ck.ItemTypes != nil, "verdict_one_of": ck.VerdictOneOf != nil,
 		"consistency": ck.Consistency != nil, "rules": ck.Rules != nil, "row_rules": ck.RowRules != nil,
+		"field": ck.Field != "", "line_matches": ck.LineMatches != nil, "no_line_matches": ck.NoLineMatches != nil,
 	}
 }
 
@@ -274,12 +286,13 @@ var kindFields = map[string][]string{
 	KindAnswerLastLine: {"in", "one_of"},
 	KindFrontMatter:    {"of", "required", "list", "min_items", "item_fields", "item_types", "verdict_one_of", "consistency", "row_rules"},
 	KindConsistency:    {"rules"},
+	KindAnswerField:    {"field", "one_of", "line_matches", "no_line_matches"},
 }
 
 func (ck *Check) validate() error {
 	allowed, ok := kindFields[ck.Kind]
 	if !ok {
-		return fmt.Errorf("kind %q: want finding, answer_last_line, front_matter or consistency", ck.Kind)
+		return fmt.Errorf("kind %q: want finding, answer_last_line, front_matter, consistency or answer_field", ck.Kind)
 	}
 	ok2 := map[string]bool{}
 	for _, f := range allowed {
@@ -306,6 +319,8 @@ func (ck *Check) validate() error {
 		return checkLines(ck.lines())
 	case KindFrontMatter:
 		return ck.validateFrontMatter()
+	case KindAnswerField:
+		return ck.validateAnswerField()
 	default:
 		return ck.validateConsistency()
 	}
@@ -328,6 +343,49 @@ func checkLines(lines []string) error {
 		}
 	}
 	return nil
+}
+
+func (ck *Check) validateAnswerField() error {
+	if !keyPattern.MatchString(ck.Field) {
+		return fmt.Errorf("field %q is not a field name", ck.Field)
+	}
+	patterns := ck.LineMatches != nil || ck.NoLineMatches != nil
+	if (ck.OneOf != nil) == patterns {
+		return errors.New("set either one_of, or line_matches and no_line_matches")
+	}
+	if ck.OneOf != nil {
+		return checkLines(ck.OneOf)
+	}
+	var err error
+	if ck.lineRe, err = compile(ck.LineMatches); err != nil {
+		return fmt.Errorf("line_matches: %w", err)
+	}
+	if ck.noLineRe, err = compile(ck.NoLineMatches); err != nil {
+		return fmt.Errorf("no_line_matches: %w", err)
+	}
+	return nil
+}
+
+// compile compiles a list of RE2 expressions; nil stays nil, an empty list is refused.
+func compile(exprs []string) ([]*regexp.Regexp, error) {
+	if exprs == nil {
+		return nil, nil
+	}
+	if len(exprs) == 0 || len(exprs) > maxListItems {
+		return nil, fmt.Errorf("want 1 to %d expressions", maxListItems)
+	}
+	var out []*regexp.Regexp
+	for _, e := range exprs {
+		if e == "" || len(e) > maxItemBytes {
+			return nil, fmt.Errorf("expression %q is empty or long", e)
+		}
+		re, err := regexp.Compile(e)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, re)
+	}
+	return out, nil
 }
 
 func (ck *Check) validateFinding() error {
