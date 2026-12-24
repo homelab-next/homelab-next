@@ -1,0 +1,2047 @@
+{
+ "about": "Findings and contracts that the controller's verifier (Go) and hnx vault mcp (Python) must judge alike. args: the write_finding call; front_matter: what it writes; fails: the ids of the failed checks.",
+ "cases": [
+  {
+   "id": "state-left-out-a-reason-on-every-row",
+   "contract": {
+    "agent_key": "alert-sorter",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "one-finding",
+      "kind": "finding",
+      "count": 1,
+      "required_front_matter": [
+       "title",
+       "status",
+       "severity",
+       "escalate"
+      ],
+      "values": {
+       "status": [
+        "clean",
+        "findings"
+       ]
+      }
+     },
+     {
+      "id": "item-rows",
+      "kind": "front_matter",
+      "list": "items",
+      "min_items": 0,
+      "item_fields": [
+       "name",
+       "verdict",
+       "state"
+      ],
+      "item_types": {
+       "name": "alert-<id>",
+       "state": "the next step: close, ignore, act or look"
+      },
+      "verdict_one_of": [
+       "benign",
+       "real",
+       "unknown"
+      ],
+      "row_rules": [
+       {
+        "id": "urgent-stays-open",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "real",
+          "unknown"
+         ]
+        },
+        "require": {
+         "field": "state",
+         "not_in": [
+          "close",
+          "ignore"
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": [
+     {
+      "name": "alert-1",
+      "verdict": "unknown",
+      "not_measured_reason": "lookup failed"
+     },
+     {
+      "name": "alert-2",
+      "verdict": "benign",
+      "not_measured_reason": "lookup failed"
+     }
+    ]
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "items": [
+     {
+      "measured_at": null,
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": "lookup failed",
+      "name": "alert-1",
+      "verdict": "unknown"
+     },
+     {
+      "measured_at": null,
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": "lookup failed",
+      "name": "alert-2",
+      "verdict": "benign"
+     }
+    ]
+   },
+   "fails": [
+    "item-rows"
+   ]
+  },
+  {
+   "id": "state-put-into-the-reason",
+   "contract": {
+    "agent_key": "case-picker",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "one-finding",
+      "kind": "finding",
+      "count": 1,
+      "required_front_matter": [
+       "title",
+       "status",
+       "severity",
+       "escalate"
+      ],
+      "values": {
+       "status": [
+        "clean",
+        "findings"
+       ],
+       "escalate": [
+        false
+       ]
+      }
+     },
+     {
+      "id": "item-rows",
+      "kind": "front_matter",
+      "list": "items",
+      "min_items": 0,
+      "item_fields": [
+       "name",
+       "verdict",
+       "state"
+      ],
+      "item_types": {
+       "state": "who takes it: person, session or nobody"
+      },
+      "verdict_one_of": [
+       "done",
+       "build",
+       "unknown"
+      ],
+      "row_rules": [
+       {
+        "id": "unfinished-names-someone",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "build",
+          "unknown"
+         ]
+        },
+        "require": {
+         "field": "state",
+         "not_in": [
+          "nobody"
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": [
+     {
+      "name": "a1b2c3d4e5f6",
+      "verdict": "build",
+      "not_measured_reason": "session"
+     }
+    ]
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "items": [
+     {
+      "measured_at": null,
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": "session",
+      "name": "a1b2c3d4e5f6",
+      "verdict": "build"
+     }
+    ]
+   },
+   "fails": [
+    "item-rows"
+   ]
+  },
+  {
+   "id": "name-and-state-in-no-row",
+   "contract": {
+    "agent_key": "health-checker",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "one-finding",
+      "kind": "finding",
+      "count": 1,
+      "required_front_matter": [
+       "title",
+       "status",
+       "severity",
+       "escalate"
+      ],
+      "values": {
+       "status": [
+        "clean",
+        "findings"
+       ]
+      }
+     },
+     {
+      "id": "item-rows",
+      "kind": "front_matter",
+      "list": "items",
+      "min_items": 1,
+      "item_fields": [
+       "name",
+       "measured_at",
+       "state",
+       "verdict",
+       "not_measured_reason"
+      ],
+      "verdict_one_of": [
+       "ok",
+       "bad",
+       "not_measured"
+      ],
+      "row_rules": [
+       {
+        "id": "measured-has-timestamp",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "ok",
+          "bad"
+         ]
+        },
+        "require": {
+         "field": "measured_at",
+         "not_null": true
+        }
+       },
+       {
+        "id": "not-measured-says-why",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "not_measured"
+         ]
+        },
+        "require": {
+         "field": "not_measured_reason",
+         "not_null": true
+        }
+       },
+       {
+        "id": "no-filler",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "not_measured"
+         ]
+        },
+        "require": {
+         "field": "not_measured_reason",
+         "not_in": [
+          "none",
+          "null",
+          "n/a",
+          ""
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": [
+     {
+      "measured_at": "2026-01-02T03:04:05Z",
+      "verdict": "ok",
+      "not_measured_reason": "none"
+     },
+     {
+      "measured_at": "2026-01-02T03:04:05Z",
+      "verdict": "ok",
+      "not_measured_reason": "none"
+     },
+     {
+      "measured_at": "2026-01-02T03:04:05Z",
+      "verdict": "ok",
+      "not_measured_reason": "none"
+     }
+    ]
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "items": [
+     {
+      "measured_at": "2026-01-02T03:04:05Z",
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": "none",
+      "verdict": "ok"
+     },
+     {
+      "measured_at": "2026-01-02T03:04:05Z",
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": "none",
+      "verdict": "ok"
+     },
+     {
+      "measured_at": "2026-01-02T03:04:05Z",
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": "none",
+      "verdict": "ok"
+     }
+    ]
+   },
+   "fails": [
+    "item-rows"
+   ]
+  },
+  {
+   "id": "good-rows",
+   "contract": {
+    "agent_key": "health-checker",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "one-finding",
+      "kind": "finding",
+      "count": 1,
+      "required_front_matter": [
+       "title",
+       "status",
+       "severity",
+       "escalate"
+      ],
+      "values": {
+       "status": [
+        "clean",
+        "findings"
+       ]
+      }
+     },
+     {
+      "id": "item-rows",
+      "kind": "front_matter",
+      "list": "items",
+      "min_items": 1,
+      "item_fields": [
+       "name",
+       "measured_at",
+       "state",
+       "verdict",
+       "not_measured_reason"
+      ],
+      "verdict_one_of": [
+       "ok",
+       "bad",
+       "not_measured"
+      ],
+      "row_rules": [
+       {
+        "id": "measured-has-timestamp",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "ok",
+          "bad"
+         ]
+        },
+        "require": {
+         "field": "measured_at",
+         "not_null": true
+        }
+       },
+       {
+        "id": "not-measured-says-why",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "not_measured"
+         ]
+        },
+        "require": {
+         "field": "not_measured_reason",
+         "not_null": true
+        }
+       },
+       {
+        "id": "no-filler",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "not_measured"
+         ]
+        },
+        "require": {
+         "field": "not_measured_reason",
+         "not_in": [
+          "none",
+          "null",
+          "n/a",
+          ""
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": [
+     {
+      "name": "host-a",
+      "measured_at": "2026-01-02T03:04:05Z",
+      "state": "disk 41 %",
+      "verdict": "ok",
+      "not_measured_reason": "none"
+     },
+     {
+      "name": "engine-a",
+      "measured_at": "2026-01-02T03:04:05Z",
+      "state": "answers",
+      "verdict": "not_measured",
+      "not_measured_reason": "no queue series"
+     }
+    ]
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "items": [
+     {
+      "measured_at": "2026-01-02T03:04:05Z",
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": "none",
+      "name": "host-a",
+      "state": "disk 41 %",
+      "verdict": "ok"
+     },
+     {
+      "measured_at": "2026-01-02T03:04:05Z",
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": "no queue series",
+      "name": "engine-a",
+      "state": "answers",
+      "verdict": "not_measured"
+     }
+    ]
+   },
+   "fails": []
+  },
+  {
+   "id": "a-null-state-is-there",
+   "contract": {
+    "agent_key": "alert-sorter",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "one-finding",
+      "kind": "finding",
+      "count": 1,
+      "required_front_matter": [
+       "title",
+       "status",
+       "severity",
+       "escalate"
+      ],
+      "values": {
+       "status": [
+        "clean",
+        "findings"
+       ]
+      }
+     },
+     {
+      "id": "item-rows",
+      "kind": "front_matter",
+      "list": "items",
+      "min_items": 0,
+      "item_fields": [
+       "name",
+       "verdict",
+       "state"
+      ],
+      "item_types": {
+       "name": "alert-<id>",
+       "state": "the next step: close, ignore, act or look"
+      },
+      "verdict_one_of": [
+       "benign",
+       "real",
+       "unknown"
+      ],
+      "row_rules": [
+       {
+        "id": "urgent-stays-open",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "real",
+          "unknown"
+         ]
+        },
+        "require": {
+         "field": "state",
+         "not_in": [
+          "close",
+          "ignore"
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": [
+     {
+      "name": "alert-1",
+      "verdict": "real",
+      "state": null
+     }
+    ]
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "items": [
+     {
+      "measured_at": null,
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": null,
+      "name": "alert-1",
+      "verdict": "real",
+      "state": null
+     }
+    ]
+   },
+   "fails": []
+  },
+  {
+   "id": "verdict-outside-the-set",
+   "contract": {
+    "agent_key": "alert-sorter",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "one-finding",
+      "kind": "finding",
+      "count": 1,
+      "required_front_matter": [
+       "title",
+       "status",
+       "severity",
+       "escalate"
+      ],
+      "values": {
+       "status": [
+        "clean",
+        "findings"
+       ]
+      }
+     },
+     {
+      "id": "item-rows",
+      "kind": "front_matter",
+      "list": "items",
+      "min_items": 0,
+      "item_fields": [
+       "name",
+       "verdict",
+       "state"
+      ],
+      "item_types": {
+       "name": "alert-<id>",
+       "state": "the next step: close, ignore, act or look"
+      },
+      "verdict_one_of": [
+       "benign",
+       "real",
+       "unknown"
+      ],
+      "row_rules": [
+       {
+        "id": "urgent-stays-open",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "real",
+          "unknown"
+         ]
+        },
+        "require": {
+         "field": "state",
+         "not_in": [
+          "close",
+          "ignore"
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": [
+     {
+      "name": "alert-1",
+      "verdict": "harmless",
+      "state": "close"
+     }
+    ]
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "items": [
+     {
+      "measured_at": null,
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": null,
+      "name": "alert-1",
+      "verdict": "harmless",
+      "state": "close"
+     }
+    ]
+   },
+   "fails": [
+    "item-rows"
+   ]
+  },
+  {
+   "id": "real-suggested-for-close",
+   "contract": {
+    "agent_key": "alert-sorter",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "one-finding",
+      "kind": "finding",
+      "count": 1,
+      "required_front_matter": [
+       "title",
+       "status",
+       "severity",
+       "escalate"
+      ],
+      "values": {
+       "status": [
+        "clean",
+        "findings"
+       ]
+      }
+     },
+     {
+      "id": "item-rows",
+      "kind": "front_matter",
+      "list": "items",
+      "min_items": 0,
+      "item_fields": [
+       "name",
+       "verdict",
+       "state"
+      ],
+      "item_types": {
+       "name": "alert-<id>",
+       "state": "the next step: close, ignore, act or look"
+      },
+      "verdict_one_of": [
+       "benign",
+       "real",
+       "unknown"
+      ],
+      "row_rules": [
+       {
+        "id": "urgent-stays-open",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "real",
+          "unknown"
+         ]
+        },
+        "require": {
+         "field": "state",
+         "not_in": [
+          "close",
+          "ignore"
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": [
+     {
+      "name": "alert-1",
+      "verdict": "real",
+      "state": "close"
+     }
+    ]
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "items": [
+     {
+      "measured_at": null,
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": null,
+      "name": "alert-1",
+      "verdict": "real",
+      "state": "close"
+     }
+    ]
+   },
+   "fails": [
+    "item-rows"
+   ]
+  },
+  {
+   "id": "empty-list-where-none-is-needed",
+   "contract": {
+    "agent_key": "alert-sorter",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "one-finding",
+      "kind": "finding",
+      "count": 1,
+      "required_front_matter": [
+       "title",
+       "status",
+       "severity",
+       "escalate"
+      ],
+      "values": {
+       "status": [
+        "clean",
+        "findings"
+       ]
+      }
+     },
+     {
+      "id": "item-rows",
+      "kind": "front_matter",
+      "list": "items",
+      "min_items": 0,
+      "item_fields": [
+       "name",
+       "verdict",
+       "state"
+      ],
+      "item_types": {
+       "name": "alert-<id>",
+       "state": "the next step: close, ignore, act or look"
+      },
+      "verdict_one_of": [
+       "benign",
+       "real",
+       "unknown"
+      ],
+      "row_rules": [
+       {
+        "id": "urgent-stays-open",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "real",
+          "unknown"
+         ]
+        },
+        "require": {
+         "field": "state",
+         "not_in": [
+          "close",
+          "ignore"
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": []
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "items": []
+   },
+   "fails": []
+  },
+  {
+   "id": "no-list-at-all",
+   "contract": {
+    "agent_key": "alert-sorter",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "one-finding",
+      "kind": "finding",
+      "count": 1,
+      "required_front_matter": [
+       "title",
+       "status",
+       "severity",
+       "escalate"
+      ],
+      "values": {
+       "status": [
+        "clean",
+        "findings"
+       ]
+      }
+     },
+     {
+      "id": "item-rows",
+      "kind": "front_matter",
+      "list": "items",
+      "min_items": 0,
+      "item_fields": [
+       "name",
+       "verdict",
+       "state"
+      ],
+      "item_types": {
+       "name": "alert-<id>",
+       "state": "the next step: close, ignore, act or look"
+      },
+      "verdict_one_of": [
+       "benign",
+       "real",
+       "unknown"
+      ],
+      "row_rules": [
+       {
+        "id": "urgent-stays-open",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "real",
+          "unknown"
+         ]
+        },
+        "require": {
+         "field": "state",
+         "not_in": [
+          "close",
+          "ignore"
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b"
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false
+   },
+   "fails": [
+    "item-rows"
+   ]
+  },
+  {
+   "id": "too-few-rows",
+   "contract": {
+    "agent_key": "health-checker",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "one-finding",
+      "kind": "finding",
+      "count": 1,
+      "required_front_matter": [
+       "title",
+       "status",
+       "severity",
+       "escalate"
+      ],
+      "values": {
+       "status": [
+        "clean",
+        "findings"
+       ]
+      }
+     },
+     {
+      "id": "item-rows",
+      "kind": "front_matter",
+      "list": "items",
+      "min_items": 1,
+      "item_fields": [
+       "name",
+       "measured_at",
+       "state",
+       "verdict",
+       "not_measured_reason"
+      ],
+      "verdict_one_of": [
+       "ok",
+       "bad",
+       "not_measured"
+      ],
+      "row_rules": [
+       {
+        "id": "measured-has-timestamp",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "ok",
+          "bad"
+         ]
+        },
+        "require": {
+         "field": "measured_at",
+         "not_null": true
+        }
+       },
+       {
+        "id": "not-measured-says-why",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "not_measured"
+         ]
+        },
+        "require": {
+         "field": "not_measured_reason",
+         "not_null": true
+        }
+       },
+       {
+        "id": "no-filler",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "not_measured"
+         ]
+        },
+        "require": {
+         "field": "not_measured_reason",
+         "not_in": [
+          "none",
+          "null",
+          "n/a",
+          ""
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": []
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "items": []
+   },
+   "fails": [
+    "item-rows"
+   ]
+  },
+  {
+   "id": "measured-without-a-time",
+   "contract": {
+    "agent_key": "health-checker",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "one-finding",
+      "kind": "finding",
+      "count": 1,
+      "required_front_matter": [
+       "title",
+       "status",
+       "severity",
+       "escalate"
+      ],
+      "values": {
+       "status": [
+        "clean",
+        "findings"
+       ]
+      }
+     },
+     {
+      "id": "item-rows",
+      "kind": "front_matter",
+      "list": "items",
+      "min_items": 1,
+      "item_fields": [
+       "name",
+       "measured_at",
+       "state",
+       "verdict",
+       "not_measured_reason"
+      ],
+      "verdict_one_of": [
+       "ok",
+       "bad",
+       "not_measured"
+      ],
+      "row_rules": [
+       {
+        "id": "measured-has-timestamp",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "ok",
+          "bad"
+         ]
+        },
+        "require": {
+         "field": "measured_at",
+         "not_null": true
+        }
+       },
+       {
+        "id": "not-measured-says-why",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "not_measured"
+         ]
+        },
+        "require": {
+         "field": "not_measured_reason",
+         "not_null": true
+        }
+       },
+       {
+        "id": "no-filler",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "not_measured"
+         ]
+        },
+        "require": {
+         "field": "not_measured_reason",
+         "not_in": [
+          "none",
+          "null",
+          "n/a",
+          ""
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": [
+     {
+      "name": "host-a",
+      "state": "x",
+      "verdict": "ok"
+     }
+    ]
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "items": [
+     {
+      "measured_at": null,
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": null,
+      "name": "host-a",
+      "state": "x",
+      "verdict": "ok"
+     }
+    ]
+   },
+   "fails": [
+    "item-rows"
+   ]
+  },
+  {
+   "id": "not-measured-without-a-reason",
+   "contract": {
+    "agent_key": "health-checker",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "one-finding",
+      "kind": "finding",
+      "count": 1,
+      "required_front_matter": [
+       "title",
+       "status",
+       "severity",
+       "escalate"
+      ],
+      "values": {
+       "status": [
+        "clean",
+        "findings"
+       ]
+      }
+     },
+     {
+      "id": "item-rows",
+      "kind": "front_matter",
+      "list": "items",
+      "min_items": 1,
+      "item_fields": [
+       "name",
+       "measured_at",
+       "state",
+       "verdict",
+       "not_measured_reason"
+      ],
+      "verdict_one_of": [
+       "ok",
+       "bad",
+       "not_measured"
+      ],
+      "row_rules": [
+       {
+        "id": "measured-has-timestamp",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "ok",
+          "bad"
+         ]
+        },
+        "require": {
+         "field": "measured_at",
+         "not_null": true
+        }
+       },
+       {
+        "id": "not-measured-says-why",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "not_measured"
+         ]
+        },
+        "require": {
+         "field": "not_measured_reason",
+         "not_null": true
+        }
+       },
+       {
+        "id": "no-filler",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "not_measured"
+         ]
+        },
+        "require": {
+         "field": "not_measured_reason",
+         "not_in": [
+          "none",
+          "null",
+          "n/a",
+          ""
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": [
+     {
+      "name": "host-a",
+      "state": "x",
+      "verdict": "not_measured"
+     }
+    ]
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "items": [
+     {
+      "measured_at": null,
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": null,
+      "name": "host-a",
+      "state": "x",
+      "verdict": "not_measured"
+     }
+    ]
+   },
+   "fails": [
+    "item-rows"
+   ]
+  },
+  {
+   "id": "not-measured-with-a-filler",
+   "contract": {
+    "agent_key": "health-checker",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "one-finding",
+      "kind": "finding",
+      "count": 1,
+      "required_front_matter": [
+       "title",
+       "status",
+       "severity",
+       "escalate"
+      ],
+      "values": {
+       "status": [
+        "clean",
+        "findings"
+       ]
+      }
+     },
+     {
+      "id": "item-rows",
+      "kind": "front_matter",
+      "list": "items",
+      "min_items": 1,
+      "item_fields": [
+       "name",
+       "measured_at",
+       "state",
+       "verdict",
+       "not_measured_reason"
+      ],
+      "verdict_one_of": [
+       "ok",
+       "bad",
+       "not_measured"
+      ],
+      "row_rules": [
+       {
+        "id": "measured-has-timestamp",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "ok",
+          "bad"
+         ]
+        },
+        "require": {
+         "field": "measured_at",
+         "not_null": true
+        }
+       },
+       {
+        "id": "not-measured-says-why",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "not_measured"
+         ]
+        },
+        "require": {
+         "field": "not_measured_reason",
+         "not_null": true
+        }
+       },
+       {
+        "id": "no-filler",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "not_measured"
+         ]
+        },
+        "require": {
+         "field": "not_measured_reason",
+         "not_in": [
+          "none",
+          "null",
+          "n/a",
+          ""
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": [
+     {
+      "name": "host-a",
+      "state": "x",
+      "verdict": "not_measured",
+      "not_measured_reason": "none"
+     }
+    ]
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "items": [
+     {
+      "measured_at": null,
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": "none",
+      "name": "host-a",
+      "state": "x",
+      "verdict": "not_measured"
+     }
+    ]
+   },
+   "fails": [
+    "item-rows"
+   ]
+  },
+  {
+   "id": "guests-good",
+   "contract": {
+    "agent_key": "backup-checker",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "guest-rows",
+      "kind": "front_matter",
+      "list": "guests",
+      "min_items": 1,
+      "item_fields": [
+       "name",
+       "last_ok",
+       "age_h",
+       "verdict"
+      ],
+      "verdict_one_of": [
+       "ok",
+       "never"
+      ],
+      "row_rules": [
+       {
+        "id": "age-with-last-ok",
+        "iff_null": [
+         "age_h",
+         "last_ok"
+        ]
+       },
+       {
+        "id": "never-has-none",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "never"
+         ]
+        },
+        "require": {
+         "field": "last_ok",
+         "null": true
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": [
+     {
+      "name": "g1",
+      "last_ok": "2026-01-02T03:04:05Z",
+      "age_h": 3,
+      "verdict": "ok"
+     },
+     {
+      "name": "g2",
+      "verdict": "never"
+     }
+    ],
+    "items_key": "guests"
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "guests": [
+     {
+      "measured_at": null,
+      "last_ok": "2026-01-02T03:04:05Z",
+      "age_h": 3,
+      "not_measured_reason": null,
+      "name": "g1",
+      "verdict": "ok"
+     },
+     {
+      "measured_at": null,
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": null,
+      "name": "g2",
+      "verdict": "never"
+     }
+    ]
+   },
+   "fails": []
+  },
+  {
+   "id": "age-without-last-ok",
+   "contract": {
+    "agent_key": "backup-checker",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "guest-rows",
+      "kind": "front_matter",
+      "list": "guests",
+      "min_items": 1,
+      "item_fields": [
+       "name",
+       "last_ok",
+       "age_h",
+       "verdict"
+      ],
+      "verdict_one_of": [
+       "ok",
+       "never"
+      ],
+      "row_rules": [
+       {
+        "id": "age-with-last-ok",
+        "iff_null": [
+         "age_h",
+         "last_ok"
+        ]
+       },
+       {
+        "id": "never-has-none",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "never"
+         ]
+        },
+        "require": {
+         "field": "last_ok",
+         "null": true
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": [
+     {
+      "name": "g1",
+      "age_h": 3,
+      "verdict": "ok"
+     }
+    ],
+    "items_key": "guests"
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "guests": [
+     {
+      "measured_at": null,
+      "last_ok": null,
+      "age_h": 3,
+      "not_measured_reason": null,
+      "name": "g1",
+      "verdict": "ok"
+     }
+    ]
+   },
+   "fails": [
+    "guest-rows"
+   ]
+  },
+  {
+   "id": "never-with-a-last-ok",
+   "contract": {
+    "agent_key": "backup-checker",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "guest-rows",
+      "kind": "front_matter",
+      "list": "guests",
+      "min_items": 1,
+      "item_fields": [
+       "name",
+       "last_ok",
+       "age_h",
+       "verdict"
+      ],
+      "verdict_one_of": [
+       "ok",
+       "never"
+      ],
+      "row_rules": [
+       {
+        "id": "age-with-last-ok",
+        "iff_null": [
+         "age_h",
+         "last_ok"
+        ]
+       },
+       {
+        "id": "never-has-none",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "never"
+         ]
+        },
+        "require": {
+         "field": "last_ok",
+         "null": true
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": [
+     {
+      "name": "g1",
+      "last_ok": "2026-01-02T03:04:05Z",
+      "age_h": 3,
+      "verdict": "never"
+     }
+    ],
+    "items_key": "guests"
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "guests": [
+     {
+      "measured_at": null,
+      "last_ok": "2026-01-02T03:04:05Z",
+      "age_h": 3,
+      "not_measured_reason": null,
+      "name": "g1",
+      "verdict": "never"
+     }
+    ]
+   },
+   "fails": [
+    "guest-rows"
+   ]
+  },
+  {
+   "id": "the-wrong-list",
+   "contract": {
+    "agent_key": "backup-checker",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "guest-rows",
+      "kind": "front_matter",
+      "list": "guests",
+      "min_items": 1,
+      "item_fields": [
+       "name",
+       "last_ok",
+       "age_h",
+       "verdict"
+      ],
+      "verdict_one_of": [
+       "ok",
+       "never"
+      ],
+      "row_rules": [
+       {
+        "id": "age-with-last-ok",
+        "iff_null": [
+         "age_h",
+         "last_ok"
+        ]
+       },
+       {
+        "id": "never-has-none",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "never"
+         ]
+        },
+        "require": {
+         "field": "last_ok",
+         "null": true
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": [
+     {
+      "name": "g1",
+      "verdict": "never"
+     }
+    ]
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": false,
+    "items": [
+     {
+      "measured_at": null,
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": null,
+      "name": "g1",
+      "verdict": "never"
+     }
+    ]
+   },
+   "fails": [
+    "guest-rows"
+   ]
+  },
+  {
+   "id": "status-outside-the-set",
+   "contract": {
+    "agent_key": "alert-sorter",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "one-finding",
+      "kind": "finding",
+      "count": 1,
+      "required_front_matter": [
+       "title",
+       "status",
+       "severity",
+       "escalate"
+      ],
+      "values": {
+       "status": [
+        "clean",
+        "findings"
+       ]
+      }
+     },
+     {
+      "id": "item-rows",
+      "kind": "front_matter",
+      "list": "items",
+      "min_items": 0,
+      "item_fields": [
+       "name",
+       "verdict",
+       "state"
+      ],
+      "item_types": {
+       "name": "alert-<id>",
+       "state": "the next step: close, ignore, act or look"
+      },
+      "verdict_one_of": [
+       "benign",
+       "real",
+       "unknown"
+      ],
+      "row_rules": [
+       {
+        "id": "urgent-stays-open",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "real",
+          "unknown"
+         ]
+        },
+        "require": {
+         "field": "state",
+         "not_in": [
+          "close",
+          "ignore"
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "done",
+    "severity": "info",
+    "escalate": false,
+    "body": "b",
+    "items": []
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "done",
+    "severity": "info",
+    "escalate": false,
+    "items": []
+   },
+   "fails": [
+    "one-finding"
+   ]
+  },
+  {
+   "id": "escalate-not-allowed",
+   "contract": {
+    "agent_key": "case-picker",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "one-finding",
+      "kind": "finding",
+      "count": 1,
+      "required_front_matter": [
+       "title",
+       "status",
+       "severity",
+       "escalate"
+      ],
+      "values": {
+       "status": [
+        "clean",
+        "findings"
+       ],
+       "escalate": [
+        false
+       ]
+      }
+     },
+     {
+      "id": "item-rows",
+      "kind": "front_matter",
+      "list": "items",
+      "min_items": 0,
+      "item_fields": [
+       "name",
+       "verdict",
+       "state"
+      ],
+      "item_types": {
+       "state": "who takes it: person, session or nobody"
+      },
+      "verdict_one_of": [
+       "done",
+       "build",
+       "unknown"
+      ],
+      "row_rules": [
+       {
+        "id": "unfinished-names-someone",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "build",
+          "unknown"
+         ]
+        },
+        "require": {
+         "field": "state",
+         "not_in": [
+          "nobody"
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": true,
+    "body": "b",
+    "items": []
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": true,
+    "items": []
+   },
+   "fails": [
+    "one-finding"
+   ]
+  },
+  {
+   "id": "both-checks",
+   "contract": {
+    "agent_key": "case-picker",
+    "mode": "shadow",
+    "checks": [
+     {
+      "id": "one-finding",
+      "kind": "finding",
+      "count": 1,
+      "required_front_matter": [
+       "title",
+       "status",
+       "severity",
+       "escalate"
+      ],
+      "values": {
+       "status": [
+        "clean",
+        "findings"
+       ],
+       "escalate": [
+        false
+       ]
+      }
+     },
+     {
+      "id": "item-rows",
+      "kind": "front_matter",
+      "list": "items",
+      "min_items": 0,
+      "item_fields": [
+       "name",
+       "verdict",
+       "state"
+      ],
+      "item_types": {
+       "state": "who takes it: person, session or nobody"
+      },
+      "verdict_one_of": [
+       "done",
+       "build",
+       "unknown"
+      ],
+      "row_rules": [
+       {
+        "id": "unfinished-names-someone",
+        "when": {
+         "field": "verdict",
+         "in": [
+          "build",
+          "unknown"
+         ]
+        },
+        "require": {
+         "field": "state",
+         "not_in": [
+          "nobody"
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "args": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": true,
+    "body": "b",
+    "items": [
+     {
+      "name": "p",
+      "verdict": "build",
+      "state": "nobody"
+     }
+    ]
+   },
+   "front_matter": {
+    "title": "t",
+    "status": "findings",
+    "severity": "info",
+    "escalate": true,
+    "items": [
+     {
+      "measured_at": null,
+      "last_ok": null,
+      "age_h": null,
+      "not_measured_reason": null,
+      "name": "p",
+      "verdict": "build",
+      "state": "nobody"
+     }
+    ]
+   },
+   "fails": [
+    "one-finding",
+    "item-rows"
+   ]
+  }
+ ]
+}

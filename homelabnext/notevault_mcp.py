@@ -102,6 +102,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
 
+from homelabnext import finding_contract
 from homelabnext._mcp_serve import (
     PROC_TABLES,
     peer_uid,
@@ -262,6 +263,8 @@ class Settings:
     paths: Mapping[str, str] = field(default_factory=lambda: {"/mcp": "real"})
     listen_loopback: bool = False
     findings_group_readable: bool = False
+    #: agent -> its acceptance contract, held against each finding before it is written
+    contracts: Mapping[str, finding_contract.Contract] = field(default_factory=dict)
 
     @property
     def findings_mode(self) -> int:
@@ -475,7 +478,41 @@ def common_settings(
     return root, callers, dict(paths)
 
 
-def load_settings(path: str | Path) -> Settings:
+def _contracts(path: str, callers: Sequence[Caller]) -> dict[str, finding_contract.Contract]:
+    """The file ``path`` (``""``: none) maps ``{agent: absolute contract file}``; every one is loaded
+    at start. A file that is missing or broken, one the tool could never satisfy, or one for an agent
+    that is no caller stops the server: never silently no rules."""
+    if not path:
+        return {}
+    raw = read_settings_mapping(path, SettingsError)
+    agents = {c.agent: c for c in callers}
+    out = {}
+    for agent, file in raw.items():
+        if agent not in agents:
+            raise SettingsError(f"{path}: contracts: {agent!r} is no caller")
+        if not isinstance(file, str) or not file.startswith("/"):
+            raise SettingsError(f"{path}: contracts: {agent}: an absolute path")
+        try:
+            contract = finding_contract.load(file, agent, _ITEM_FIELDS, ITEMS_KEYS)
+        except finding_contract.ContractError as exc:
+            raise SettingsError(f"{path}: {exc}") from None
+        # a lane that files verdicts names its own keys; write_finding is not listed to it
+        lanes = agents[agent].lanes.values()
+        if any(x.findings_prefix and not x.verdicts for x in lanes):
+            if unknown := contract.unwritable_keys():
+                raise SettingsError(f"{path}: {file}: a finding never has the key(s) {unknown}")
+            if not all(_ITEM_VERDICT.fullmatch(v) for v in contract.verdicts() or []):
+                raise SettingsError(f"{path}: {file}: verdict_one_of holds a word no row may have")
+            if any(c.get("min_items", 0) > ITEMS_MAX for c in contract.list_checks()):
+                raise SettingsError(f"{path}: {file}: min_items is above {ITEMS_MAX} rows")
+        out[agent] = contract
+    return out
+
+
+def load_settings(path: str | Path, contracts: str | None = None) -> Settings:
+    """``contracts`` is the file of :func:`_contracts`; None: what :data:`CONTRACTS_ENV` names."""
+    if contracts is None:
+        contracts = os.environ.get(CONTRACTS_ENV, "")
     doc = read_settings_mapping(path, SettingsError)
     allowed = {
         "root",
@@ -499,6 +536,7 @@ def load_settings(path: str | Path) -> Settings:
     if loopback and host.is_loopback:
         raise SettingsError(f"{path}: listen_loopback is for a listen_host that is not loopback")
     return Settings(
+        contracts=_contracts(contracts, callers),
         root=root,
         listen_host=str(host),
         listen_loopback=loopback,
@@ -692,6 +730,14 @@ def _qy(value: str) -> str:
     )
 
 
+#: the environment variable that names the contracts. Not a setting: a release that does not know
+#: it serves as before, where an unknown setting would keep it from starting
+CONTRACTS_ENV = "HNX_VAULT_CONTRACTS"
+# A finding is never lost: from this refusal of one agent on it is written although it does not fit.
+WRITE_AT_REFUSAL = 3
+# Refusals older than this (since the last one) no longer count. In memory: a restart starts at zero.
+REFUSALS_FORGOTTEN_S = 1800
+_MISFIT_REASONS, _MISFIT_REASON_MAX = 3, 200
 ITEMS_MAX = 200
 ITEMS_BYTES_MAX = 64000
 ITEMS_KEYS = ("items", "guests")
@@ -774,7 +820,10 @@ def _items_yaml(args: Mapping[str, Any]) -> str:
             raise ToolError(f"items[{i}] is an object with some of: {', '.join(_ITEM_FIELDS)}")
         bad = [k for k in row if k not in _ITEM_FIELDS]
         if bad:
-            raise ToolError(f"items[{i}] has an unknown key; allowed: {', '.join(_ITEM_FIELDS)}")
+            raise ToolError(
+                f"nothing was written: items[{i}] has an unknown key {str(bad[0])[:40]!r}; "
+                f"allowed: {', '.join(_ITEM_FIELDS)}"
+            )
         full = {**dict.fromkeys(_ITEM_NULLED), **row}
         for n, k in enumerate(f for f in _ITEM_FIELDS if f in full):
             out.append(f"{'  - ' if n == 0 else '    '}{k}: {_item_value(k, i, full[k])}\n")
@@ -794,10 +843,85 @@ def _nulled_note(items: Any) -> dict[str, str]:
     return {"note": f"written, with null for keys left out: {keys}; do not send it again"}
 
 
+def _front_to_be(
+    args: Mapping[str, Any], title: str, status: str, severity: str, escalate: bool
+) -> dict[str, Any]:
+    """The front matter that ``write_finding`` would write for these arguments, as a contract reads
+    it: a row has the keys sent, and null for each of ``_ITEM_NULLED`` left out. What is no list of
+    rows at all is left to :func:`_items_yaml` to refuse."""
+    front: dict[str, Any] = {
+        "title": title,
+        "status": status,
+        "severity": severity,
+        "escalate": escalate,
+    }
+    items, key = args.get("items"), args.get("items_key", "items")
+    if key in ITEMS_KEYS and isinstance(items, list) and len(items) <= ITEMS_MAX:
+        front[key] = [
+            {**dict.fromkeys(_ITEM_NULLED), **r} if isinstance(r, dict) and r else r for r in items
+        ]
+    elif items is not None:
+        _items_yaml(args)  # raises, with the reason
+    return front
+
+
+def _unknown_keys(
+    contract: finding_contract.Contract, front: Mapping[str, Any]
+) -> list[finding_contract.Problem]:
+    """A row key the tool does not write (``suggestion`` for ``state``): named in the same answer as
+    what is missing. Refused without a contract too (:func:`_items_yaml`)."""
+    check = next((c["id"] for c in contract.list_checks()), "")
+    text = f"is no row key; allowed: {', '.join(_ITEM_FIELDS)}"
+    return [
+        finding_contract.Problem(check, "unknown-key", str(k)[:40], text, i)
+        for key in ITEMS_KEYS
+        for i, row in enumerate(front.get(key, []))
+        if isinstance(row, dict)
+        for k in row
+        if k not in _ITEM_FIELDS
+    ]
+
+
+def _refused_answer(
+    front: Mapping[str, Any], problems: Sequence[finding_contract.Problem]
+) -> dict[str, Any]:
+    """An ordinary result, not an MCP error: the pinned agent runtime pauses a server for a minute
+    after three errors in a row, which would take the vault from a run that is correcting."""
+    return {
+        "written": False,
+        "refused": "NOTHING WAS WRITTEN: this finding does not fit your acceptance contract.\n"
+        f"{finding_contract.explain(front, problems)}\n"
+        "Correct these and send the whole finding again with write_finding.",
+    }
+
+
+def _misfit_line(front: Mapping[str, Any], problems: Sequence[finding_contract.Problem]) -> str:
+    """The header line of a finding written although it does not fit: the first few reasons, from the
+    finding itself and the contract. A header key and not the body's first line, because readers
+    judge the body by how it opens."""
+    lines = finding_contract.explain(front, problems).splitlines()
+    reasons = [ln[2:] for ln in lines if ln.startswith("- ")][:_MISFIT_REASONS]
+    reasons = [" ".join(r.split())[:_MISFIT_REASON_MAX] for r in reasons]
+    return re.sub(
+        "[\ud800-\udfff]", "\ufffd", "Rows do not fit the contract: " + "; ".join(reasons)
+    )
+
+
+def _rows_as_sent(items: Any) -> str:
+    """Rows the tool cannot write as front matter, kept as one line of JSON so nothing is lost."""
+    # never cut: the request is bounded already; only a lone surrogate, which no reader takes, is escaped
+    text = re.sub(
+        "[\ud800-\udfff]", lambda m: f"\\u{ord(m[0]):04x}", json.dumps(items, ensure_ascii=False)
+    )
+    return f"rows_as_sent: {_q(text)}\n"
+
+
 def _body(value: Any) -> str:
     if not isinstance(value, str) or not value.strip() or "\x00" in value:
         raise ToolError("body is non-empty text")
-    if len(value.encode("utf-8", "surrogatepass")) > BODY_MAX:
+    if re.search("[\ud800-\udfff]", value):
+        raise ToolError("body has half of a surrogate pair: it cannot be stored")
+    if len(value.encode("utf-8")) > BODY_MAX:
         raise ToolError(f"body is at most {BODY_MAX} bytes")
     return value
 
@@ -1127,7 +1251,34 @@ def _review(args: Mapping[str, Any], body: str, now: datetime) -> tuple[str, int
     return f"{until:%Y-%m-%dT%H:%M:%S}Z", left
 
 
-def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
+def _hold_to(tool: dict[str, Any], contract: finding_contract.Contract) -> None:
+    """Say in ``write_finding``'s description and schema what this caller's contract requires."""
+    tool["description"] += contract.describe()
+    schema = tool["inputSchema"]
+    props, required = schema["properties"], list(schema["required"])
+    for key in ("status", "severity", "escalate"):
+        if (allowed := contract.values(key)) is not None:
+            props[key] = {**props[key], "enum": list(allowed)}
+    name = contract.list_name
+    if name is not None:
+        required.append("items")
+        props["items_key"] = {"type": "string", "enum": [name], "default": name}
+        if name != "items":
+            required.append("items_key")
+        row = props["items"]["items"]
+        # the server writes null for a key of _ITEM_NULLED that a row leaves out
+        row["required"] = [f for f in contract.row_fields() if f not in _ITEM_NULLED]
+        for f in row["properties"]:
+            if text := contract.field_text(f):
+                row["properties"][f] = {**row["properties"][f], "description": text}
+        if verdicts := contract.verdicts():
+            row["properties"]["verdict"] = {"type": "string", "enum": list(verdicts)}
+    schema["required"] = required
+
+
+def tools_for(
+    lane: Lane, contract: finding_contract.Contract | None = None
+) -> dict[str, dict[str, Any]]:
     """The tool set of one lane: write tools only where the lane's scope allows them."""
     obj = {"type": "object", "additionalProperties": False}
     tools: dict[str, dict[str, Any]] = {
@@ -1312,6 +1463,8 @@ def tools_for(lane: Lane) -> dict[str, dict[str, Any]]:
                 "required": ["title", "status", "body"],
             },
         }
+        if contract is not None:
+            _hold_to(tools["write_finding"], contract)
     if matches(lane.writable, "proposed/x.md"):
         tools["write_proposal"] = {
             "description": (
@@ -1438,6 +1591,36 @@ class Vault(CallerAuth):
         # (agent, lane, path) -> the sha256 of the text, and how many bytes of it were read
         self._reads: dict[tuple[str, str, str], tuple[str, int]] = {}
         self._reads_lock = threading.Lock()
+        self._refused: dict[str, tuple[int, datetime]] = {}  # agent: (count, last refusal)
+        self._refused_lock = threading.Lock()
+
+    def _refusal_number(
+        self, scope: Scope, problems: Sequence[finding_contract.Problem]
+    ) -> tuple[int, str]:
+        """Which refusal of this agent this one would be, and what the log says of it (no contents).
+        Overlapping runs of one agent share the count, and a finding one of them writes starts it
+        again for all."""
+        now = self._now()
+        with self._refused_lock:
+            count, last = self._refused.get(scope.agent, (0, now))
+            if (now - last).total_seconds() > REFUSALS_FORGOTTEN_S:
+                count = 0
+            self._refused[scope.agent] = (count + 1, now)
+        checks = ",".join(sorted({p.check for p in problems}))
+        kinds = sorted(
+            {
+                p.kind if p.kind in ("unknown-key", "bad-value") else f"{p.kind}:{p.field}"
+                for p in problems
+            }
+        )
+        return count + 1, (
+            f"agent={scope.agent} lane={scope.lane} checks={checks} "
+            f"problems={','.join(kinds)} n={count + 1}"
+        )
+
+    def _forget_refusals(self, scope: Scope) -> None:
+        with self._refused_lock:
+            self._refused.pop(scope.agent, None)
 
     # -- reads
 
@@ -2167,13 +2350,51 @@ class Vault(CallerAuth):
         if type(escalate) is not bool:
             raise ToolError("escalate is true or false")
         now = self._now().astimezone(UTC)
+        contract = self.s.contracts.get(scope.agent)
+        misfit = ""
+        if contract is not None:
+            front: dict[str, Any] = {}
+            try:
+                front = _front_to_be(args, title, status, severity, escalate)
+                problems = contract.problems(front) + _unknown_keys(contract, front)
+                if not problems:
+                    _items_yaml(args)
+            except ToolError as exc:  # a row value the tool cannot write: refused the same way
+                problems = [finding_contract.Problem("row-value", "bad-value", "", str(exc))]
+            if problems:
+                number, logged = self._refusal_number(scope, problems)
+                if number < WRITE_AT_REFUSAL:
+                    print(f"hnx vault mcp: finding refused {logged}", file=sys.stderr)
+                    return _refused_answer(front, problems)
+                misfit = _misfit_line(front, problems)
+        try:
+            rows = _items_yaml(args)
+        except ToolError:
+            if not misfit:
+                raise
+            rows = _rows_as_sent(args.get("items"))
         fm = (
-            f"type: finding\nagent: {_q(scope.agent)}\ndate: {now:%Y-%m-%d}\ntime: {now:%H%M}Z\n"
-            f"status: {_q(status)}\nseverity: {severity}\nescalate: {str(escalate).lower()}\n"
-            f"title: {_q(title)}\n"
-        ) + _items_yaml(args)
+            (
+                f"type: finding\nagent: {_q(scope.agent)}\ndate: {now:%Y-%m-%d}\ntime: {now:%H%M}Z\n"
+                f"status: {_q(status)}\nseverity: {severity}\nescalate: {str(escalate).lower()}\n"
+                f"title: {_q(title)}\n"
+            )
+            + (f"contract_misfit: {_q(misfit)}\n" if misfit else "")
+            + rows
+        )
         stem = f"{now:%Y-%m-%d-%H%M}-{scope.agent}"
         rel = self._create(scope, prefix, stem, ".md", f"---\n{fm}---\n\n{body}\n")
+        self._forget_refusals(scope)
+        if misfit:
+            print(
+                f"hnx vault mcp: finding written although it does not fit {logged}", file=sys.stderr
+            )
+            return {
+                "path": rel,
+                "written": True,
+                "fits": False,
+                "note": "written although it does not fit your contract; do not send it again",
+            }
         return {"path": rel, **_nulled_note(args.get("items"))}
 
     def write_verdict(self, scope: Scope, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -2326,7 +2547,7 @@ def handle_message(vault: Vault, scope: Scope, msg: Any) -> dict[str, Any] | Non
         msg,
         server_name=SERVER_NAME,
         instructions=INSTRUCTIONS,
-        tools=tools_for(scope.lane_scope),
+        tools=tools_for(scope.lane_scope, vault.s.contracts.get(scope.agent)),
         call=lambda name, args: getattr(vault, name)(scope, args),
     )
 
@@ -2423,7 +2644,11 @@ def run_cli(
 
 def check(settings: Settings) -> int:
     """The health hook of ``hnx vault mcp --check`` (see :func:`check_trees`)."""
-    return check_trees(settings, "hnx vault mcp")
+    rc = check_trees(settings, "hnx vault mcp")
+    if settings.contracts:
+        held = ", ".join(sorted(settings.contracts))
+        print(f"hnx vault mcp: findings held to contracts: {held}")
+    return rc
 
 
 def serve(settings: Settings) -> int:
