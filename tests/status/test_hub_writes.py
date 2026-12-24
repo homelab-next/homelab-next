@@ -13,9 +13,9 @@ import pytest
 from agent_helpers import front_door, request
 from status_helpers import T0
 from test_approvals import APPROVER, DIGEST, KEY, RID, SETTINGS, VIEWER, FakeBroker
-from test_status_views import VIEWS
+from test_hub_messages import categorised
 
-from homelabnext.status import build_status, door, load_views, views
+from homelabnext.status import build_status, door, views
 from homelabnext.status.approvals import ApprovalsSite
 from homelabnext.status.model import iso
 from homelabnext.status.person_store import PersonStore, Settings, StoreError
@@ -28,8 +28,8 @@ EVE = {**APPROVER, "X-Auth-Request-Preferred-Username": "second"}
 
 
 @pytest.fixture
-def doc_views(registry, specs):
-    return load_views(VIEWS, registry, specs)
+def doc_views(tmp_path, registry, specs):
+    return categorised(tmp_path, registry, specs)[1]
 
 
 @pytest.fixture
@@ -39,7 +39,7 @@ def hub_at(tmp_path, clock, registry, doc_views):
 
     def start(settings=True, mode="shadow"):
         broker = FakeBroker()
-        fd = front_door(tmp_path, "127.0.0.1")
+        fd = front_door(tmp_path)
         approvals = ApprovalsSite(broker, SETTINGS, fd, clock=clock, key=KEY)
         store = PersonStore(tmp_path / "person.sqlite", clock=clock)
         site = SettingsSite(approvals, store, doc_views, mode=mode) if settings else None

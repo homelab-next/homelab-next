@@ -11,17 +11,18 @@ import sys
 from argparse import Namespace
 
 import pytest
+import yaml
 from status_helpers import T0, spec
 from test_status_views import VIEWS
 
 from homelabnext.notify import Notifier
-from homelabnext.status import cli, hud, load_views, messages
+from homelabnext.status import cli, hud, load_views, messages, products
 from homelabnext.status.mapping import Draft
 from homelabnext.status.person_store import PersonStore, Settings
 from homelabnext.status.scheduler import SourceResult
 from homelabnext.status.views import ViewsError, views_problems
 
-ALERTS = {"builtin": "prometheus-alerts"}
+ALERTS = {"builtin": products.ALERTS_BUILTIN}
 
 
 def site_views(**sources):
@@ -52,6 +53,47 @@ SPECS = [
     spec("heat"),
     spec("ups-a", kind="poll-nut", mapping={"ups": "a"}),
 ]
+
+
+# ---------------------------------------------------------------- the example views with categories
+CATEGORIES = {
+    "decisions": {"title": "Decisions", "level": "loud"},
+    "alarms": {"title": "Alarms", "level": "loud"},
+    "cards": {"title": "Graphics card failures", "level": "loud", "hub_sends": False},
+    "security": {"title": "Security alerts", "level": "loud"},
+    "hardware": {"title": "Hardware", "level": "loud"},
+    "checks": {"title": "Backups and checks", "level": "quiet"},
+    "data": {"title": "Data and logs", "level": "quiet"},
+    "agents": {"title": "Agents you sent", "level": "quiet"},
+    "brief": {"title": "Daily brief", "level": "off"},
+}
+#: source id to category; a source not named here is ``data``
+SOURCE_CATEGORIES = {
+    "agent-push": "agents",
+    "agent-spool": "agents",
+    "approvals": "decisions",
+    "automation-executions": "checks",
+    "invariants": "checks",
+    "job-runs": "checks",
+    "metrics-alerts": "alarms",
+    "metrics-targets": "alarms",
+    "notify-health": "alarms",
+    "orchestrator-queues": "agents",
+    "orchestrator-runs": "agents",
+    "proposals": "decisions",
+    "uptime-monitors": "alarms",
+}
+
+
+def categorised(tmp_path, registry, specs):
+    """The example views plus a ``messages`` block and a category for every registered source,
+    as a site writes them: ``(path, loaded document)``."""
+    doc = yaml.safe_load(VIEWS.read_text())
+    doc["messages"] = {"change_category": "alarms", "categories": copy.deepcopy(CATEGORIES)}
+    doc["sources"] = {s.id: {"category": SOURCE_CATEGORIES.get(s.id, "data")} for s in specs}
+    path = tmp_path / "categorised-views.yml"
+    path.write_text(yaml.safe_dump(doc, sort_keys=False))
+    return path, load_views(path, registry, specs)
 
 
 class Outbox:
@@ -230,9 +272,9 @@ def test_each_change_of_settings_is_one_loud_message(tmp_path, clock, outbox):
 
 
 # ---------------------------------------------------------------- shadow
-def collect_args(tmp_path, **kw):
+def collect_args(tmp_path, registry, specs, **kw):
     base = {
-        "views": str(VIEWS),
+        "views": str(categorised(tmp_path, registry, specs)[0]),
         "person_store": str(tmp_path / "p.sqlite"),
         "messages": "shadow",
         "messages_shadow": str(tmp_path / "shadow.jsonl"),
@@ -246,18 +288,16 @@ def collect_args(tmp_path, **kw):
 def test_shadow_writes_what_would_be_sent_and_sends_nothing(
     tmp_path, clock, registry, specs, make_hub, monkeypatch
 ):
-    import homelabnext.notify
-
     def never(*a, **k):
         raise AssertionError("shadow built a real sender")
 
-    monkeypatch.setattr(homelabnext.notify, "NtfySender", never)
+    monkeypatch.setattr(cli, "_topic_sender", never)
     hub = make_hub(specs)
     hub.record(SourceResult("job-runs", (Draft("backup", "fail", "the run failed"),)))
     PersonStore(tmp_path / "p.sqlite", clock=clock).save(
         "operator", Settings(0, {"security": "off"}), "operator changed it."
     )
-    args = collect_args(tmp_path)
+    args = collect_args(tmp_path, registry, specs)
     assert cli._messages(args, registry, specs, hub, clock) == 0
     rows = [json.loads(x) for x in (tmp_path / "shadow.jsonl").read_text().splitlines()]
     assert {(r["topic"], r["priority"]) for r in rows} >= {("hub-checks", 2), ("hub-alarms", 4)}
@@ -270,9 +310,11 @@ def test_a_failure_to_write_fails_the_run_and_is_tried_again(
 ):
     hub = make_hub(specs)
     hub.record(SourceResult("job-runs", (Draft("backup", "fail", "the run failed"),)))
-    args = collect_args(tmp_path, messages_shadow=str(tmp_path / "no" / "such.jsonl"))
+    args = collect_args(
+        tmp_path, registry, specs, messages_shadow=str(tmp_path / "no" / "such.jsonl")
+    )
     assert cli._messages(args, registry, specs, hub, clock) == 1
-    args = collect_args(tmp_path)
+    args = collect_args(tmp_path, registry, specs)
     assert cli._messages(args, registry, specs, hub, clock) == 0
     assert "the run failed" in (tmp_path / "shadow.jsonl").read_text()
 
@@ -294,9 +336,8 @@ def test_collect_needs_the_views_and_the_shadow_file(tmp_path, flags, capsys):
 
 
 # ---------------------------------------------------------------- the views check
-def test_the_example_views_give_every_source_a_category(registry, specs):
-    doc = load_views(VIEWS, registry, specs)
-    assert len(doc["messages"]["categories"]) == 9
+def test_a_category_for_every_source_satisfies_the_views_check(tmp_path, registry, specs):
+    _, doc = categorised(tmp_path, registry, specs)
     assert messages.problems(doc, specs) == []
 
 
@@ -316,14 +357,14 @@ def test_the_example_views_give_every_source_a_category(registry, specs):
         ),
     ],
 )
-def test_the_views_check_refuses(registry, specs, change, problem):
-    doc = copy.deepcopy(load_views(VIEWS, registry, specs))
+def test_the_views_check_refuses(tmp_path, registry, specs, change, problem):
+    doc = categorised(tmp_path, registry, specs)[1]
     change(doc)
     assert any(problem in p for p in views_problems(doc, registry, specs))
 
 
-def test_a_source_that_is_an_alarm_without_a_switch_needs_no_category(registry, specs):
-    doc = copy.deepcopy(load_views(VIEWS, registry, specs))
+def test_a_source_that_is_an_alarm_without_a_switch_needs_no_category(tmp_path, registry, specs):
+    doc = categorised(tmp_path, registry, specs)[1]
     doc["sources"]["job-runs"] = {"no_switch": "mains-power"}
     assert views_problems(doc, registry, specs) == []
 
@@ -334,11 +375,9 @@ def test_a_source_generated_per_ups_takes_the_templates_category():
 
 
 def test_require_messages_fails_a_views_file_without_categories(tmp_path, registry, capsys):
-    import yaml
     from test_status_views_preview import REGISTRY
 
     doc = yaml.safe_load(VIEWS.read_text())
-    del doc["messages"], doc["sources"]
     path = tmp_path / "views.yml"
     path.write_text(yaml.safe_dump(doc))
     argv = ["views", "check", str(path), "--registry", str(REGISTRY)]
@@ -358,10 +397,10 @@ class Off:
         return self.cids
 
 
-def test_a_section_says_which_of_its_categories_are_off(registry, specs, clock, make_hub):
+def test_a_section_says_which_of_its_categories_are_off(tmp_path, registry, specs, clock, make_hub):
     from homelabnext.status import build_status
 
-    views = load_views(VIEWS, registry, specs)
+    views = categorised(tmp_path, registry, specs)[1]
     doc = build_status(make_hub(specs).snapshot(), views, registry, specs)
     site = hud.HudSite(views, specs, clock=clock)
     plain = site.root("", doc, "operator")[2]
@@ -379,7 +418,7 @@ def test_an_unreadable_store_sends_every_kind_loud(tmp_path, clock, registry, sp
     hub = make_hub(specs)
     hub.record(SourceResult("job-runs", (Draft("backup", "fail", "the run failed"),)))
     (tmp_path / "p.sqlite").write_bytes(b"not a database, " * 100)
-    assert cli._messages(collect_args(tmp_path), registry, specs, hub, clock) == 1
+    assert cli._messages(collect_args(tmp_path, registry, specs), registry, specs, hub, clock) == 1
     rows = [json.loads(x) for x in (tmp_path / "shadow.jsonl").read_text().splitlines()]
     assert rows and {r["priority"] for r in rows} == {4}
 
@@ -394,7 +433,7 @@ def test_a_change_that_cannot_be_told_does_not_hold_back_an_alert(
     PersonStore(tmp_path / "p.sqlite", clock=clock).save("operator", Settings(), "a change")
     hub = make_hub(specs)
     hub.record(SourceResult("job-runs", (Draft("backup", "fail", "the run failed"),)))
-    assert cli._messages(collect_args(tmp_path), registry, specs, hub, clock) == 1
+    assert cli._messages(collect_args(tmp_path, registry, specs), registry, specs, hub, clock) == 1
     assert "the run failed" in (tmp_path / "shadow.jsonl").read_text()
 
 

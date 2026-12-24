@@ -32,6 +32,7 @@ from homelabnext.notify.core_pairs import STATUS_ITEM
 
 from . import power
 from .model import SourceSpec
+from .products import reads_alerts
 
 LEVELS = ("off", "quiet", "loud")
 PRIORITY = {"quiet": 2, "loud": 4}
@@ -174,7 +175,7 @@ class ShadowSender:
 
 
 def _own_alarm(spec: SourceSpec | None, item: str) -> bool:
-    if spec is None or spec.mapping.get("builtin") != "prometheus-alerts":
+    if spec is None or not reads_alerts(spec):
         return False
     # "name:label", and "name@digest" when two series share a name
     return re.split(r"[:@]", item, maxsplit=1)[0] in OWN_SENDER_ALERTS

@@ -266,13 +266,21 @@ def prometheus_alerts(payload: Any, mapping: Mapping[str, Any], fallback_item: s
     return _unique(drafts)
 
 
+ALERTS_BUILTIN = "prometheus-alerts"
+
+
+def reads_alerts(spec: SourceSpec) -> bool:
+    """Whether the source's items are the alerts that are firing."""
+    return spec.mapping.get("builtin") == ALERTS_BUILTIN
+
+
 class PrometheusCollector:
     """``poll-prometheus``: an instant query, or ``builtin: prometheus-alerts``."""
 
     def collect(self, spec: SourceSpec, ctx: CollectContext) -> list[Draft]:
         from .collectors import fetch_json
 
-        if spec.mapping.get("builtin") == "prometheus-alerts":
+        if reads_alerts(spec):
             return prometheus_alerts(fetch_json(spec, ctx), spec.mapping, spec.id)
         query = {"query": str(spec.mapping.get("query", ""))}
         return prometheus_query(fetch_json(spec, ctx, query=query), spec.mapping, spec.id)

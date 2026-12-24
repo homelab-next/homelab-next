@@ -1117,13 +1117,20 @@ def _publisher(args, cfg):
     return bus_publisher(pub, args.publish_source)
 
 
+def _topic_sender(reg, topic: str):
+    """The sender of the hub's own messages, to ``topic`` unless a message names another."""
+    from homelabnext.notify import NtfySender
+    from homelabnext.registry.resolver import Resolver
+
+    return NtfySender(default_topic=topic, resolver=Resolver(reg))
+
+
 def _messages(args, reg, specs, hub, clock: Callable[[], float]) -> int:
     """The messages by category (:mod:`.messages`).  The collection is done and saved already: a
     failure here is said and makes the run fail, and what was not sent is tried again."""
-    from homelabnext.notify import CeilingSender, Notifier, NtfySender
+    from homelabnext.notify import CeilingSender, Notifier
     from homelabnext.notify.ceiling import ceiling_from_flag
     from homelabnext.notify.record import record_in
-    from homelabnext.registry.resolver import Resolver
 
     from .person_store import PersonStore, StoreError
 
@@ -1145,10 +1152,7 @@ def _messages(args, reg, specs, hub, clock: Callable[[], float]) -> int:
             code, store, people = 1, None, [messages.all_loud(views)]
     live = args.messages == "on"
     inner = (
-        NtfySender(
-            default_topic=messages.topic_of(views, views["messages"]["change_category"]),
-            resolver=Resolver(reg),
-        )
+        _topic_sender(reg, messages.topic_of(views, views["messages"]["change_category"]))
         if live
         else messages.ShadowSender(args.messages_shadow, clock)
     )
@@ -1220,12 +1224,11 @@ def _collect(args, reg, specs, clock: Callable[[], float], store=None) -> int:
     if getattr(args, "hud_history", None):
         _record_history(args.hud_history, hub, clock)
     if args.notify_topic:
-        from homelabnext.notify import CeilingSender, Notifier, NtfySender
+        from homelabnext.notify import CeilingSender, Notifier
         from homelabnext.notify.ceiling import ceiling_from_flag
-        from homelabnext.registry.resolver import Resolver
 
         sender = CeilingSender(
-            NtfySender(default_topic=args.notify_topic, resolver=Resolver(reg)),
+            _topic_sender(reg, args.notify_topic),
             ceiling_from_flag(getattr(args, "notify_ceiling", None)),
         )
         from homelabnext.notify.record import record_in
