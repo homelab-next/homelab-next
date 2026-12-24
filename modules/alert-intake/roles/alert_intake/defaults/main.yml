@@ -50,6 +50,10 @@ alert_intake_cases_settings: {}
 # only its top tier, so `high` is the conservative default); promote an alert to a case at or above this
 # severity ("" = never: alerts, not cases); a detection id under the canary prefix is recorded, dismissed
 # and never pages
+# Metrics (README "Metrics"), off when empty: the node exporter's text folder on this guest. The role makes one file
+# there, owned by the service, which is the only path outside the state directory the unit may write.
+alert_intake_textfile_dir: ""
+alert_intake_textfile_name: "hnx_{{ alert_intake_logical_id | replace('-', '_') }}.prom"
 alert_intake_page_min: high
 alert_intake_promote_min: ""
 alert_intake_canary_prefix: "det:canary"

@@ -120,6 +120,17 @@
   no_log: true
   register: alert_intake_logins_copy
 
+# made once and then written in place by the service: the folder is root's, shared with the host's other writers
+- name: Make the metrics file the service writes (the host exporter reads it, so anyone may)
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ alert_intake_textfile_dir }}/{{ alert_intake_textfile_name }}"
+    owner: "{{ alert_intake_user }}"
+    group: "{{ alert_intake_group }}"
+    mode: "0644"
+    force: false
+  when: alert_intake_textfile_dir != ''
+
 - name: Write the unit
   ansible.builtin.template:
     src: alert-intake.service.j2

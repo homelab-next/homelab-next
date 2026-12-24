@@ -7,7 +7,7 @@
 #   owner: operator
 #   trigger: [role:alert_intake]
 #   inputs: alert.created events posted to /v1/alerts (bearer token), the cases adapter named by the environment, the state file
-#   outputs: alerts (and, by the promotion policy, cases) through the cases contract, notifications, one homelabnext.ops.alert.firing event per new alert (only when an events intake is set; ids and a severity, never alert text), the state file, and journal lines
+#   outputs: a text file of when each serious alert entered the case store (only when one is named), alerts (and, by the promotion policy, cases) through the cases contract, notifications, one homelabnext.ops.alert.firing event per new alert (only when an events intake is set; ids and a severity, never alert text), the state file, and journal lines
 #   installs_to: /usr/local/libexec/homelabnext/hnx-alert-intake
 #   exit:
 #     "0": stopped on SIGTERM
@@ -101,6 +101,9 @@ ALERT_EVENT_SEVERITY = {
 ALERT_EVENT_TIMEOUT = 5  # seconds; the webhook is answered before the post
 MAX_BODY = 256 * 1024
 MAX_SEEN = 5000
+#: how far back the metrics file lists serious alerts, and how often it is written without an event
+METRICS_DAYS = 30
+METRICS_EVERY_S = 600
 _ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _DET = re.compile(r"det:[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 _ALERT_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
@@ -311,6 +314,35 @@ def _prune(data: dict[str, Any]) -> bool:
     return bool(drop)
 
 
+def entered_metrics(records: list[dict[str, Any]], now: float) -> str:
+    """The text file of the serious alerts (severity_id 4 and up: the SIEM's level 12 and up) this
+    service made in the case store in the last :data:`METRICS_DAYS`, and when.  Ids and times only,
+    never a title, host or rule.  A canary and a repeat are no entry."""
+    lines = [
+        "# HELP hnx_alert_intake_metrics_timestamp_seconds when this file was written",
+        "# TYPE hnx_alert_intake_metrics_timestamp_seconds gauge",
+        f"hnx_alert_intake_metrics_timestamp_seconds {int(now)}",
+        "# HELP hnx_alert_intake_entered_timestamp_seconds when a serious alert entered the case store",
+        "# TYPE hnx_alert_intake_entered_timestamp_seconds gauge",
+    ]
+    first: dict[str, float] = {}
+    for rec in records:
+        alert, at = str(rec.get("alert", "")), rec.get("at", 0)
+        serious = rec.get("severity_id") in (4, 5, 6) and not rec.get("dismissed")
+        if (
+            serious
+            and _is_new(rec)
+            and _ALERT_ID.fullmatch(alert)
+            and at >= now - METRICS_DAYS * 86400
+        ):
+            first[alert] = min(at, first.get(alert, at))
+    lines += [
+        f'hnx_alert_intake_entered_timestamp_seconds{{alert="{a}"}} {int(t)}'
+        for a, t in sorted(first.items())
+    ]
+    return "\n".join(lines) + "\n"
+
+
 class Intake:
     """The event handler: a case store, a pager, an optional event poster and the policy, with no
     network of its own."""
@@ -393,6 +425,20 @@ class Intake:
             self.state.put(eid, rec)
             raise Downstream(f"{type(exc).__name__}: {str(exc)[:160]}") from None
         self.state.put(eid, rec)
+
+    def publish(self, path: str) -> None:
+        """Write the metrics file.  In place, not by rename: its directory is not this service's to
+        write, the file alone is (the role makes it).  Never raises: a page matters more."""
+        if not path:
+            return
+        try:
+            with self._lock:
+                text = entered_metrics(list(self.state.store.items().values()), time.time())
+                with open(path, "r+", encoding="utf-8") as f:
+                    f.write(text)
+                    f.truncate()
+        except Exception as exc:
+            LOG.error("metrics file not written: %s", type(exc).__name__)
 
     def announce(self, event: dict[str, Any]) -> None:
         """Post the event a handled alert still owes.  Never raises and holds no lock while it
@@ -538,7 +584,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _handler(intake: Intake, token: str) -> type[http.server.BaseHTTPRequestHandler]:
+def _handler(
+    intake: Intake, token: str, metrics: str = ""
+) -> type[http.server.BaseHTTPRequestHandler]:
     class H(http.server.BaseHTTPRequestHandler):
         server_version = "alert-intake"
         sys_version = ""
@@ -575,6 +623,7 @@ def _handler(intake: Intake, token: str) -> type[http.server.BaseHTTPRequestHand
             try:
                 self._send(202, intake.handle(body))
                 intake.announce(body)  # after the answer: a slow events intake delays nobody
+                intake.publish(metrics)
             except Refused as exc:
                 self._send(exc.status, {"error": str(exc)})
             except Downstream as exc:
@@ -627,15 +676,23 @@ def build() -> tuple[Intake, http.server.ThreadingHTTPServer]:
     )  # fmt: skip
     server = http.server.ThreadingHTTPServer(
         (_env("ALERT_INTAKE_LISTEN_HOST"), int(_env("ALERT_INTAKE_LISTEN_PORT"))),
-        _handler(intake, _env("ALERT_INTAKE_TOKEN")),
+        _handler(
+            intake, _env("ALERT_INTAKE_TOKEN"), os.environ.get("ALERT_INTAKE_METRICS_FILE", "")
+        ),
     )
     return intake, server
+
+
+def _publish_forever(intake: Intake, path: str) -> None:
+    while True:  # a quiet month still says the writer is alive
+        intake.publish(path)
+        time.sleep(METRICS_EVERY_S)
 
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(name)s %(levelname)s %(message)s")
     try:
-        _, server = build()
+        intake, server = build()
     except (
         SystemExit,
         ValueError,
@@ -648,6 +705,9 @@ def main() -> int:
         LOG.error("cannot start: %s", exc if isinstance(exc, SystemExit) else type(exc).__name__)
         return 2
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown).start())
+    metrics = os.environ.get("ALERT_INTAKE_METRICS_FILE", "")
+    if metrics:
+        threading.Thread(target=_publish_forever, args=(intake, metrics), daemon=True).start()
     LOG.info("listening on %s:%s", *server.server_address[:2])
     server.serve_forever()
     return 0

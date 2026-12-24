@@ -199,7 +199,7 @@
       "installs_to": "/usr/local/libexec/homelabnext/hnx-alert-intake",
       "kind": "service",
       "language": "python",
-      "outputs": "alerts (and, by the promotion policy, cases) through the cases contract, notifications, one homelabnext.ops.alert.firing event per new alert (only when an events intake is set; ids and a severity, never alert text), the state file, and journal lines",
+      "outputs": "a text file of when each serious alert entered the case store (only when one is named), alerts (and, by the promotion policy, cases) through the cases contract, notifications, one homelabnext.ops.alert.firing event per new alert (only when an events intake is set; ids and a severity, never alert text), the state file, and journal lines",
       "owner": "operator",
       "path": "modules/alert-intake/roles/alert_intake/files/hnx_alert_intake.py",
       "purpose": "Receive the SIEM's alert events over an authenticated webhook, deduplicate them, record each as an alert in the case-management provider through the cases contract, page for high severity and, when a site sets an events intake, say that a new alert is there.",

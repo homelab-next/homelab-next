@@ -803,3 +803,31 @@ def test_a_medium_alert_opens_a_record_and_sends_no_message(parts):
     out = intake.handle(event(severity="medium"))
     assert out["paged"] is False and pages.sent == []
     assert [(a.status, a.severity) for a in store.list_alerts()] == [("new", "medium")]
+
+
+def test_the_metrics_file_lists_serious_new_alerts_by_id_and_time_only(parts, monkeypatch):
+    intake, _, _, tmp = parts
+    now = 2_000_000_000.0
+    monkeypatch.setattr(ai.time, "time", lambda: now)
+    high = intake.handle(event("a", detection="det:one"))
+    intake.handle(event("b", detection="det:one"))  # a repeat of the same alert
+    intake.handle(event("c", severity="medium", detection="det:two"))
+    intake.handle(event("d", detection="det:canary-x"))
+    path = tmp / "out.prom"
+    path.write_text("x" * 4000, encoding="utf-8")  # the longer text of before is cut off
+    intake.publish(str(path))
+    text = path.read_text(encoding="utf-8")
+    listed = [x for x in text.splitlines() if x.startswith("hnx_alert_intake_entered")]
+    want = f'hnx_alert_intake_entered_timestamp_seconds{{alert="{high["alert"]}"}} {int(now)}'
+    assert listed == [want]
+    assert f"hnx_alert_intake_metrics_timestamp_seconds {int(now)}\n" in text
+    assert "Burst" not in text and "app-01" not in text and "xxx" not in text
+    old = ai.entered_metrics(list(intake.state.store.items().values()), now + 31 * 86400)
+    assert "entered_timestamp_seconds{" not in old
+
+
+def test_a_metrics_file_that_cannot_be_written_stops_nothing(parts):
+    intake, _, _, tmp = parts
+    intake.publish("")
+    intake.publish(str(tmp / "no-such-file.prom"))
+    assert not (tmp / "no-such-file.prom").exists()

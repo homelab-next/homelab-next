@@ -23,6 +23,7 @@
         state: absent
       loop:
         - "/etc/systemd/system/hnx-{{ alert_intake_logical_id }}.service"
+        - "{{ alert_intake_textfile_dir | default('/var/lib/homelabnext-textfile', true) }}/{{ alert_intake_textfile_name | default('hnx_' ~ (alert_intake_logical_id | replace('-', '_')) ~ '.prom') }}"
         - "{{ alert_intake_config_dir | default('/etc/hnx/' ~ alert_intake_logical_id) }}/credentials"
         - "{{ alert_intake_lib_dir | default('/usr/local/lib/hnx-modules/' ~ alert_intake_logical_id) }}"
         - /usr/local/libexec/homelabnext/hnx-alert-intake

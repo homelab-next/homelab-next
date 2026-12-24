@@ -112,6 +112,14 @@ argument_specs:
         type: dict
         description: Extra settings for the adapter's factory (customer_id, timeout); the URL, credential reference and CA path are set by the role.
         default: {}
+      alert_intake_textfile_dir:
+        type: str
+        description: "The node exporter's text folder for the serious-alert metrics file; empty: none is written."
+        default: ''
+      alert_intake_textfile_name:
+        type: str
+        description: The metrics file's name in that folder.
+        default: "hnx_{{ alert_intake_logical_id | replace('-', '_') }}.prom"
       alert_intake_page_min:
         type: str
         description: Page a NEW alert at or above this severity (info, low, medium, high, critical).

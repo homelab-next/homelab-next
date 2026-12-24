@@ -28,6 +28,7 @@
       - alert_intake_event_intake_auth_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
       - alert_intake_event_intake_ca_ref == '' or alert_intake_event_intake_ca_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
       - alert_intake_event_intake_auth_ref not in [alert_intake_webhook_login_ref, alert_intake_cases_key_ref, alert_intake_notify_login_ref]
+      - alert_intake_textfile_dir == '' or alert_intake_textfile_dir is match('^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z')
       - alert_intake_page_min in alert_intake_severities
       - alert_intake_promote_min == '' or alert_intake_promote_min in alert_intake_severities
       - alert_intake_canary_prefix is match('^det:[a-z][a-z0-9-]{0,60}\Z')
