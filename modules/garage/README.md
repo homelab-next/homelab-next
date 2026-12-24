@@ -115,6 +115,33 @@ consumers (the catalog and the query engine on the same guest, and the lake's wr
 on the guest does not protect a Docker-published port. Cutover check: from a non-admitted host,
 `curl -m5 http://<store host>:3900/` must time out.
 
+## Changing the key pair
+
+The data root is kept: Garage holds several keys at once, so the old and the new pair overlap. The module has
+no hook or play that creates, grants or expires a key; those steps are by hand with the server's CLI on the store
+guest (`docker compose -f <garage_dir>/docker-compose.yml exec -T garage /garage ...`).
+
+1. **Create** the second key: `key create <name>`. Its output holds the secret: do not let it reach a terminal
+   log or a job's output. Put the id and the secret into the secret store under new names.
+2. **Grant** it what the old key holds: `bucket info <bucket>` lists each bucket's keys and their letters;
+   `bucket allow --read --write --owner <bucket> --key <new id>` (leave out the letters the old key does not have)
+   for every such bucket. At every start the server grants all three on `garage_bucket` to its default key; a key
+   it creates at start may also create buckets, a key made by hand only after `key allow --create-bucket <new id>`.
+3. **Move the callers**, one at a time, and check each. Point its references at the new names and converge it with
+   its module's `playbooks/install.yml`: `iceberg_rest_access_key_ref` / `iceberg_rest_signing_ref`,
+   `trino_access_key_ref` / `trino_signing_ref`, `lake_writer_s3_id_ref` / `lake_writer_s3_key_ref`,
+   `nifi_s3_access_key_ref` / `nifi_s3_signing_ref`, and any other `*_s3_*_ref` that the site pointed at this
+   pair (a caller with a key of its own stays as it is). Lakekeeper keeps the pair inside its warehouse, so a converge
+   does not change it: call `POST /management/v1/warehouse/<id>/storage-credential` and set
+   `lakekeeper_access_key_ref` / `lakekeeper_signing_ref` to the same names ([Lakekeeper](../lakekeeper/README.md)).
+4. **Move this module**: set `garage_access_key_ref` / `garage_signing_ref` to the new names and run
+   `modules/garage/playbooks/install.yml`. The server accepts an existing key as its default when the secret
+   matches. The run rewrites the env_file and runs `docker compose up -d`, which restarts a container whose
+   environment changed: plan it, and check that the container is a new one.
+5. **Expire** the old key: `key set --expires-in 1s <old id>`. The store then refuses requests signed with it.
+   Do not delete it (`key delete`, `key delete-expired`): a deleted key that the running container or an old
+   setting still names stops the server from starting. `key set --never-expires <old id>` takes the expiry back.
+
 ## Known limits
 
 - The exit copy is a crash-consistent archive of a running store: the metadata is snapshotted first
@@ -122,5 +149,5 @@ on the guest does not protect a Docker-published port. Cutover check: from a non
   archive. Freeze the writers first for a copy that must be exact (the lake's cutover does).
 - The conformance target needs a key that may create buckets (`createBucket`); run it with a key
   made for the purpose, never by widening the lake key.
-- Garage never re-imports a key id it has held: changing the key pair on a kept data root needs a
-  fresh data root.
+- Garage never re-imports a key id that was **deleted**: a server start that still names one as the
+  default key fails. Change the pair as in "Changing the key pair".
