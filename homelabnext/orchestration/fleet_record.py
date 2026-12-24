@@ -362,6 +362,9 @@ def read_jobs(db: str | Path, since: str) -> list[dict[str, Any]]:
     """The jobs that have not ended or ended at or after ``since``. Read-only, beside the
     controller that has the database open; while it does not, this refuses (nothing is created)."""
     with transaction(db, read_only=True, beside_writer=True) as con:
+        # a byte that is not UTF-8 spoils its own word only; else SQLite stops the read, and its
+        # error quotes the column
+        con.text_factory = lambda raw: raw.decode("utf-8", "replace")
         got = con.execute(
             f"SELECT {', '.join(_JOB_COLUMNS)} FROM jobs"
             " WHERE finished_at IS NULL OR finished_at = '' OR finished_at >= ?"
