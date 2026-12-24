@@ -525,6 +525,26 @@ def test_a_job_that_says_its_folder_was_empty_is_there(env):
     assert present(env, config(env, watched(out)))[0] == "1"
 
 
+def test_a_file_is_private_until_it_is_whole(tmp_path, monkeypatch):
+    mod = load()
+    seen = []
+    real = mod.os.fchmod
+
+    def fchmod(fd, mode):
+        st = os.fstat(fd)
+        seen.append((st.st_mode & 0o777, st.st_size, mode))
+        real(fd, mode)
+
+    monkeypatch.setattr(mod.os, "fchmod", fchmod)
+    old = os.umask(0)
+    try:
+        mod.write_atomic(str(tmp_path / "x.prom"), "abc\n", 0o644)
+    finally:
+        os.umask(old)
+    assert seen == [(0o600, 4, 0o644)]
+    assert (tmp_path / "x.prom").stat().st_mode & 0o777 == 0o644
+
+
 def test_two_writers_never_share_a_temporary_file(tmp_path, monkeypatch):
     mod = load()
     seen = []
