@@ -5,6 +5,8 @@
   "last_read": "2026-01-05T06:00:00Z",
   "commit": "0f1e2d3",
   "can_decide": true,
+  "decisions_why": null,
   "projects": [],
-  "tasks": []
+  "tasks": [],
+  "decisions": null
 }

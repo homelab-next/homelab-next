@@ -27,7 +27,7 @@ const READING = "/app/reading?source=dataflow-status&item=flow-a";
 const REQUEST = "/app/requests?request=" + request;
 const VIEWS = {
   now: "/app", approvals: "/app/requests", request: REQUEST, lab: "/app/lab", reading: READING, more: "/app/more",
-  projects: "/app/projects", project: "/app/projects?project=PRJ-001", brief: "/app/brief", "no-such-page": "/app/nothing",
+  projects: "/app/projects", project: "/app/projects?project=PRJ-001", decision: "/app/projects?decision=1", brief: "/app/brief", "no-such-page": "/app/nothing",
 };
 const LARGE = ["now", "approvals", "request", "lab", "projects"]; // pictured with text of twice the size too
 const out = { views: {}, states: {}, tags: [], errors: [], pictures: [], failed: {} };

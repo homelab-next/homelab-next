@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import html
+import itertools
+import json
 import re
 
 import pytest
@@ -199,3 +201,93 @@ def test_who_the_operator_is_and_who_gets_nothing(rig):
     assert rig.get(PROJECTS, AUTHORIZED)["can_decide"] is False
     for headers in ({}, APPROVER):  # who may not open the page gets no projects either
         assert rig.raw("/kanban", headers)[0] == rig.raw(PROJECTS, headers)[0] == 403
+
+
+# ---------------------------------------------------------------- the design decisions
+LIST = json.loads((ROOT / "examples/registers/adr.json").read_text(encoding="utf-8"))
+
+
+def deliver(r, doc):
+    text = doc if isinstance(doc, str) else json.dumps(doc)
+    (r.registers_dir / "adr.json").write_text(text, encoding="utf-8")
+
+
+def test_the_example_labs_decisions_the_open_ones_first(rig):
+    doc = rig.get(PROJECTS)
+    said = [(d["id"], d["status"], d["build"], d["open"]) for d in doc["decisions"]]
+    assert said == [
+        ("4-12", "proposed", None, True),
+        ("1", "accepted", "partly", True),
+        ("2", "accepted", None, True),
+        ("3", "accepted", "built", False),
+    ]
+    review, first = doc["decisions"][:2]
+    assert review["href"] == "https://code.example.com/example-lab/reviews/12"
+    assert first["href"].endswith("/decisions/0001-every-machine-has-a-second-backup.md")
+    assert (first["build_done"], first["build_total"]) == (2, 3)
+    assert {p["id"]: p["decisions"] for p in doc["projects"]}["PRJ-002"] == [1]
+    # the list holds every page of the file: nothing is left out silently
+    assert len(doc["decisions"]) == len(LIST["decisions"]) and doc["decisions_why"] is None
+
+
+def test_a_project_names_a_decision_wherever_its_card_does(rig):
+    card = project(step(1), step(2, text="after \u201cADR-0003\u201d\u2014ADR-0004"))
+    card |= {
+        "why": "see\nADR-0001\tADR-0002",
+        "deep": [{"x": ["ADR-0005."]}],
+        "no": "XADR-0006 ADR-00071",
+    }
+    board(rig, card)
+    assert rig.get(PROJECTS)["projects"][0]["decisions"] == [1, 2, 3, 4, 5]
+
+
+def test_two_pages_with_one_number_are_two_decisions(rig):
+    page = LIST["decisions"][0]
+    rows = [{**page, "file": f"0001-{name}.md", "pull_request": pull}
+            for name, pull in (("a", None), ("b", None), ("a", 7), ("b", 7), ("a", 8))]  # fmt: skip
+    deliver(rig, {**LIST, "decisions": rows})
+    ids = sorted(d["id"] for d in rig.get(PROJECTS)["decisions"])
+    assert ids == ["0001-a", "0001-a.7", "0001-b", "0001-b.7", "1-8"]
+
+
+def test_only_what_its_page_calls_built_is_finished(rig):
+    states = ("proposed", "accepted", "superseded", "rejected", None)
+    builds = ("none", "partly", "built", "not_needed", None)
+    rows = [
+        {**LIST["decisions"][1], "number": n, "status": s, "build": b}
+        for n, (s, b) in enumerate(itertools.product(states, builds), 1)
+    ]
+    deliver(rig, {**LIST, "decisions": rows})
+    finished = {(d["status"], d["build"]) for d in rig.get(PROJECTS)["decisions"] if not d["open"]}
+    replaced = set(itertools.product(("superseded", "rejected"), builds))
+    assert finished == {("accepted", "built"), ("accepted", "not_needed")} | replaced
+
+
+@pytest.mark.parametrize(
+    ("given", "why"),
+    [
+        ("{", "adr.json is not valid JSON"),
+        ("[" * 100_000, "adr.json is not valid JSON"),
+        (
+            {"schema": LIST["schema"], "error": "git could not be read"},
+            "the list was not made: git",
+        ),
+        ({**LIST, "decisions": []}, "adr.json does not follow its schema"),
+        ({**LIST, "pages": {"main": "http://a.example/"}}, "adr.json does not follow its schema"),
+    ],
+)
+def test_a_list_that_cannot_be_read_is_not_an_empty_one(rig, given, why):
+    deliver(rig, given)
+    doc = rig.get(PROJECTS)
+    assert doc["decisions"] is None and doc["decisions_why"].startswith(why)
+    assert len(doc["projects"]) == 3  # the board is another file
+
+
+def test_a_hub_without_the_list_says_nothing_of_it_and_a_broken_board_keeps_it(rig):
+    (rig.registers_dir / "adr.json").unlink()
+    doc = rig.get(PROJECTS)
+    assert (doc["decisions"], doc["decisions_why"]) == (None, None) and doc["projects"]
+    deliver(rig, {k: v for k, v in LIST.items() if k != "pages"})
+    (rig.registers_dir / "kanban.yml").write_text("cards: [", encoding="utf-8")
+    doc = rig.get(PROJECTS)
+    assert doc["projects"] is None and [d["href"] for d in doc["decisions"]] == [None] * 4

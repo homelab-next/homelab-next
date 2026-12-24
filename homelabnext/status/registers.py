@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import datetime as dt
 import fnmatch
+import functools
 import html
 import json
 import re
@@ -82,7 +83,10 @@ CSP = (
 )
 _PAGE_HEADERS = {"Content-Security-Policy": CSP}
 ROUTES = ("/kanban", "/lessons", "/runbooks", "/invariants")
+#: the design decisions as ``hnx registers adr`` writes them: no page, read by the phone app
+DECISIONS = "decisions"
 FILES = {
+    DECISIONS: "adr.json",
     "/kanban": "kanban.yml",
     "/lessons": "lessons.yml",
     "/runbooks": "runbooks.yml",
@@ -641,7 +645,30 @@ def _scope_of(d: Mapping[str, Any], rules: _ScopeRules) -> tuple[str, str]:
     return rules.fallback, "fallback (no rule matched)"
 
 
+@functools.cache
+def _decisions_schema():
+    import jsonschema
+
+    from homelabnext import paths
+
+    schema = json.loads(paths.schema_file("registers", "adr_index.schema.json").read_text("utf-8"))
+    return jsonschema.Draft202012Validator(schema)
+
+
+def _load_decisions(path: Path) -> _Loaded:
+    try:
+        doc = json.loads(_read_bounded(path, MAX_FILE_BYTES))
+    except (ValueError, RecursionError):
+        raise RegisterError(f"{path.name} is not valid JSON") from None
+    if isinstance(doc, Mapping) and doc.get("error"):  # what is delivered when it could not be made
+        raise RegisterError(f"the list was not made: {_t(doc['error'], 300)}")
+    if next(_decisions_schema().iter_errors(doc), None) is not None:
+        raise RegisterError(f"{path.name} does not follow its schema")
+    return _Loaded(tuple(_Row(d, "") for d in doc["decisions"]), {"pages": doc.get("pages")})
+
+
 _LOADERS = {
+    DECISIONS: _load_decisions,
     "/kanban": _load_kanban,
     "/lessons": _load_lessons,
     "/runbooks": _load_runbooks,
@@ -669,7 +696,7 @@ class RegistersSite:
 
     def __init__(self, root: str | Path, *, clock: Callable[[], float]):
         self.root, self.clock = Path(root), clock
-        self._locks = {r: threading.Lock() for r in ROUTES}
+        self._locks = {r: threading.Lock() for r in FILES}
         self._cache: dict[str, tuple[tuple, _Loaded | RegisterError]] = {}
         self.parses = 0
         self.scope_runs = 0  # how many times records were sorted into scopes (a test counter)
@@ -912,6 +939,14 @@ class RegistersSite:
         else:
             out.append(_board(route, params, rows, cols, subtitles, projects, now, counts, rfi))
         return "".join(out)
+
+    def decisions(self) -> tuple[list[Mapping[str, Any]], Mapping[str, str]] | None:
+        """The design decisions of the snapshot and where their pages are; None: this hub is given
+        no such list.  Raises :class:`RegisterError` for one that cannot be read."""
+        if not (self.root / FILES[DECISIONS]).exists():
+            return None
+        loaded = self._load(DECISIONS)
+        return [r.d for r in loaded.rows], loaded.extra["pages"] or {}
 
     def open_cards(self) -> list[Mapping[str, Any]]:
         """The register's own cards that are not done, in the board's order: newest first, the

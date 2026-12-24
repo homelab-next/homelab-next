@@ -55,6 +55,7 @@ LAB_WORDS = (
     PERSON,
     "PRJ-001",
     "file share",
+    "second backup",
     RID,
     DIGEST,
 )
@@ -336,7 +337,7 @@ def test_the_stand_in_gives_every_day_and_every_silence(edge):
 #: (``rendered`` in app.js): it blocks these two there, and nothing of them reaches the page
 BLOCKED = "Applying inline style violates the following Content Security Policy directive"
 BLOCKED_KINDS = {"style-src-attr inline", "style-src-elem inline"}
-VIEWS = 10
+VIEWS = 11
 DECIDE_VIEWS = 7  # at each width; four more are pictured by the deciding steps at 400
 LAB, READING = "/app/lab", "/app/reading"
 

@@ -1,0 +1,88 @@
+{
+  "schema": "homelabnext.app_projects/1",
+  "why": null,
+  "stale": null,
+  "last_read": "2026-01-05T06:00:00Z",
+  "commit": "0f1e2d3",
+  "can_decide": true,
+  "decisions_why": null,
+  "projects": [
+    {
+      "id": "PRJ-001",
+      "short": "A new example proxy",
+      "title": "Replace the example proxy",
+      "waits_on": "other",
+      "waits_for": "The test machine is free",
+      "held": null,
+      "done": 1,
+      "total": 2,
+      "next": 2,
+      "idle_days": 4,
+      "not_moving": false,
+      "steps": [
+        {
+          "n": 1,
+          "short": "Write the contract",
+          "done": true,
+          "date": "2026-01-01"
+        },
+        {
+          "n": 2,
+          "short": "Test it against the contract",
+          "done": false,
+          "date": null
+        }
+      ],
+      "decisions": [
+        4
+      ],
+      "href": "/kanban?id=PRJ-001"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "C-001",
+      "short": "Renew the example certificate",
+      "title": null,
+      "waits_on": null,
+      "waits_for": null,
+      "held": null,
+      "priority": "high",
+      "href": "/kanban?q=C-001"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "9-12",
+      "number": 9,
+      "title": "An undo for a day",
+      "summary": null,
+      "status": "proposed",
+      "status_text": "proposed",
+      "date": "2026-01-05",
+      "build": null,
+      "build_done": null,
+      "build_total": null,
+      "build_as_of": null,
+      "pull_request": 12,
+      "open": true,
+      "href": null
+    },
+    {
+      "id": "4",
+      "number": 4,
+      "title": "Guests get a network of their own",
+      "summary": "Guest devices never share a network with the lab.",
+      "status": "accepted",
+      "status_text": "accepted (by the owner, 2026-01-02)",
+      "date": "2026-01-02",
+      "build": "unknown, so built",
+      "build_done": 3,
+      "build_total": 4,
+      "build_as_of": "2026-01-04",
+      "pull_request": null,
+      "open": true,
+      "href": "https://code.example.com/lab/decisions/0004-guests-get-a-network-of-their-own.md"
+    }
+  ]
+}

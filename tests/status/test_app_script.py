@@ -33,6 +33,7 @@ REQUEST = f"/app/request.json?request={RID}"
 AT_FLOW = "/app/reading?source=dataflow-status&item=flow-a"
 AT_REQUEST = f"/app/requests?request={RID}"
 AT_PROJECT = "/app/projects?project=PRJ-001"
+AT_DECISION = "/app/projects?decision=1"
 ORIGIN = "https://hub.example.com"
 VIEWS = [
     "/app",
@@ -44,6 +45,7 @@ VIEWS = [
     "/app/brief",
     "/app/projects",
     AT_PROJECT,
+    AT_DECISION,
 ]
 
 in_jsdom = pytest.mark.skipif(
@@ -458,7 +460,7 @@ def test_projects_says_whose_turn_it_is_and_what_comes_next(lab):
     assert "Renew the proxy's certificateWith you \u00b7 high priority" in high
     # nobody wrote it down: said so, and never the lab's turn
     assert "Nobody wrote down whose turn it is" in plain and "With the lab" not in plain
-    assert seen["buttons"][:3] == ["All 5", "With you 2", "Not moving 1"]
+    assert seen["buttons"][:4] == ["All 8", "With you 3", "Not moving 1", "Decisions 3"]
     assert ["/kanban?status=done", "Finished work, on the website"] in seen["links"]
     # only a person who may decide is the operator
     other = one({**answers, **told(lab, PROJECTS, headers=VIEWER)}, url="/app/projects")
@@ -469,7 +471,7 @@ def test_projects_says_whose_turn_it_is_and_what_comes_next(lab):
 def test_the_chips_show_a_part_and_the_choice_stays(lab):
     answers = told(lab)
     yours, still, back = drive(
-        answers, ["click", "=With you 2"], "look", ["click", "=Not moving 1"], "look",
+        answers, ["click", "=With you 3"], "look", ["click", "=Not moving 1"], "look",
         ["click", "=Lab"], ["click", "=Projects"], "look", url="/app/projects",
     )  # fmt: skip
     assert "Projects1" in yours["headings"] and "Single tasks1" in yours["headings"]
@@ -505,7 +507,7 @@ def test_parked_blocked_and_ended_projects_are_nobodys_turn_or_say_why(lab):
     assert "With you" in seen["cards"][1] and "blocked \u00b7 no step done yet" in seen["cards"][1]
     assert "Every step is done; the card is still open" in seen["cards"][2]
     assert "not known when it last moved" in seen["cards"][2]
-    assert "Nobody" not in "".join(seen["cards"][:3]) and "With you 2" in seen["buttons"]
+    assert "Nobody" not in "".join(seen["cards"][:3]) and "With you 3" in seen["buttons"]
 
 
 @in_jsdom
@@ -515,7 +517,7 @@ def test_an_old_copy_is_loud_and_one_that_cannot_be_read_shows_no_list(lab):
     late = edit(answers, PROJECTS, stale=said)
     why = "This register cannot be shown: kanban.yml is not valid YAML"
     lost = edit(answers, PROJECTS, why=why, projects=None, tasks=None)
-    none = edit(answers, PROJECTS, projects=[], tasks=[])
+    none = edit(answers, PROJECTS, projects=[], tasks=[], decisions=None)
     for url in ("/app/projects", AT_PROJECT):
         assert said in one(late, url=url)["view"]
         seen = one(lost, url=url)
@@ -523,6 +525,70 @@ def test_an_old_copy_is_loud_and_one_that_cannot_be_read_shows_no_list(lab):
         assert seen["cards"] == [] and "PRJ" not in seen["view"].replace(why, "")
         assert "0" not in seen["view"].replace(why, "")
     assert "No unfinished work on the board" in one(none, url="/app/projects")["view"]
+
+
+@in_jsdom
+def test_the_decisions_that_wait_or_are_not_built(lab):
+    answers = told(lab)
+    (seen,) = drive(answers, ["click", "=Decisions 3"], "look", url="/app/projects")
+    assert seen["headings"] == ["Decisions3"] and seen["cards"] == []
+    undo, backup, guests = seen["rows"][:3]
+    assert undo.startswith("An undo for a dayWaits for your yes \u00b7 in review")
+    assert "Accepted, built in part \u00b7 2 of 3 parts" in backup
+    # nobody wrote it down: said so, and never called built
+    assert "Accepted; nobody wrote down if it is built" in guests
+    assert "One sign-in for every page" not in seen["view"] and "1 other is built" in seen["view"]
+    yours = drive(answers, ["click", "=With you 3"], "look", url="/app/projects")[0]
+    assert "Decisions1" in yours["headings"] and "An undo for a day" in yours["view"]
+    viewer = one({**answers, **told(lab, PROJECTS, headers=VIEWER)}, url="/app/projects")
+    assert "Waits for the operator's yes" in viewer["view"] and "your yes" not in viewer["view"]
+
+
+@in_jsdom
+def test_one_decision_and_the_projects_that_name_it(lab):
+    answers = told(lab)
+    seen = one(answers, url=AT_DECISION)
+    assert seen["h1"] == ["Decision"] and "Projects" in seen["current"]
+    assert "Every machine has a second backup" in seen["view"]
+    assert "Decision 1 \u00b7 accepted 2026-08-01" in seen["view"]
+    assert "2 of 3 parts built" in seen["view"] and "counted 2026-09-20" in seen["view"]
+    assert "Second backup copy for every machineWith the lab" in seen["view"]
+    page = (
+        "https://code.example.com/example-lab/decisions/0001-every-machine-has-a-second-backup.md"
+    )
+    assert page in [h for h, _ in seen["links"]]
+    review = one(answers, url="/app/projects?decision=4-12")
+    assert "in review, not in the lab's files yet" in review["view"]
+    built = one(answers, url="/app/projects?decision=3")
+    assert "\u25cf Built" in built["view"] and "parts" not in built["view"]
+    assert "Not on the list" in one(answers, url="/app/projects?decision=99")["view"]
+    project = one(answers, url="/app/projects?project=PRJ-002")
+    assert "Decisions it names1" in project["headings"]
+    assert "/app/projects?decision=1" in [h for h, _ in project["links"]]
+
+
+@in_jsdom
+def test_a_list_of_decisions_that_cannot_be_read_is_no_number(lab):
+    answers = told(lab)
+    why = "the list was not made: git could not be read"
+    lost = edit(answers, PROJECTS, decisions=None, decisions_why=why)
+    steps = [
+        s
+        for k in ("Decisions ?", "With you 2+", "Not moving 1")
+        for s in (["click", f"={k}"], "look")
+    ]
+    seen, alone, yours, rest = drive(lost, "look", *steps, url="/app/projects")
+    assert why in seen["view"] and len(seen["cards"]) >= 3 and "All 5+" in seen["buttons"]
+    assert why in alone["view"] and "Nothing here" not in alone["view"]
+    # one of them may wait for the operator: said there too, and not where none could be
+    assert why in yours["view"] and why not in rest["view"]
+    assert f"Could not measure{why}" in squeeze(one(lost, url=AT_DECISION)["view"]).replace(
+        "measure ", "measure"
+    )
+    none = edit(answers, PROJECTS, decisions=None)
+    seen = one(none, url="/app/projects")
+    assert "ecision" not in seen["view"] and seen["buttons"][:3][-1] == "Not moving 1"
+    assert "This hub is given no list of decisions" in one(none, url=AT_DECISION)["view"]
 
 
 # ---------------------------------------------------------------- whose hub it is, and what it has
@@ -950,6 +1016,7 @@ def test_hostile_strings_in_every_field_are_text(lab, url):
     for r in answers[REQUESTS]["doc"]["requests"]:
         r["id"] = RID
     answers[PROJECTS]["doc"]["projects"][0]["id"] = "PRJ-001"
+    answers[PROJECTS]["doc"]["decisions"][0]["id"] = "1"
     seen = one(answers, url=url)
     assert squeeze(NASTY.replace("\x07", "")).split(" ")[0] in seen["view"].replace("\x07", "")
     assert "<script>" in seen["view"] and seen["pwned"] is None

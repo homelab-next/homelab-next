@@ -95,7 +95,8 @@ class Rig:
         self.brief = BriefSite(self.briefs, clock=clock)
         self.registers_dir = tmp_path / "registers"
         self.registers_dir.mkdir(exist_ok=True)
-        shutil.copy(ROOT / "examples" / "registers" / "kanban.yml", self.registers_dir)
+        for name in ("kanban.yml", "adr.json"):
+            shutil.copy(ROOT / "examples" / "registers" / name, self.registers_dir)
         self.copied()
         self.registers = RegistersSite(self.registers_dir, clock=clock)
         parts = {"approvals": self.approvals, "brief": self.brief, "registers": self.registers}

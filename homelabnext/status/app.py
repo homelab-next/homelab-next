@@ -11,7 +11,8 @@ every state, word and count comes from the function the page itself draws from.
 ``/app/request.json``      ``?request=``: one of them in full, with its form token for an approver
 ``/app/brief.json``        the newest daily brief, as stored and in the page's words
 ``/app/projects.json``     the unfinished work of the kanban register: projects with their steps,
-                           single tasks, whose turn it is, and how old the hub's copy is
+                           single tasks, whose turn it is, and how old the hub's copy is; and the
+                           design decisions, with what is built
 ``/app/site.json``         what this hub is called, what to say when it cannot be reached, which
                            parts of the app it has, and the version of these answers
 =========================  =======================================================================
@@ -49,7 +50,7 @@ from .appshell import FEATURES
 from .model import iso
 from .views import REGISTER_PANELS
 from .webapp import AppNames
-from .worklist import open_work
+from .worklist import decisions, open_work
 
 __all__ = ["ROUTES", "AppSite"]
 
@@ -617,6 +618,7 @@ class AppSite:
             "last_read": snap.fetched if snap.dated else None,
             "commit": _or_none(snap.commit),
             "can_decide": can,
+            **decisions(self.registers),
         }
         try:
             return 200, {**said, **open_work(self.registers)}
@@ -695,7 +697,10 @@ _EMPTY: dict[str, dict[str, Any]] = {
     REQUEST: dict.fromkeys(("why", "last_read", "request", "became")),
     BRIEF: dict.fromkeys(("why", "stale", "last_read", "page", "brief")),
     PROJECTS: {
-        **dict.fromkeys(("why", "stale", "last_read", "commit", "projects", "tasks")),
+        **dict.fromkeys(
+            ("why", "stale", "last_read", "commit", "projects", "tasks", "decisions",
+             "decisions_why")
+        ),
         "can_decide": False,
     },
     SITE: dict.fromkeys(("why", "api", "name", "short_name", "reach_hint", "features")),

@@ -1,0 +1,57 @@
+{
+  "schema": "homelabnext.adr_index/1",
+  "decisions": [
+    {
+      "number": 1,
+      "file": "0001-one-door-for-the-garden-house.md",
+      "title": "One door for the garden house",
+      "summary": "The garden house keeps one door; the second becomes a window.",
+      "status": "accepted",
+      "status_text": "accepted (by the owner, 2026-01-05)",
+      "date": "2026-01-05",
+      "build": "partly",
+      "build_done": 1,
+      "build_total": 3,
+      "build_as_of": "2026-01-20",
+      "related": [
+        2
+      ],
+      "pull_request": null
+    },
+    {
+      "number": 2,
+      "file": "0002-the-key-hangs-in-the-kitchen.md",
+      "title": "The key hangs in the kitchen",
+      "summary": null,
+      "status": "accepted",
+      "status_text": "accepted (by the owner, 2026-01-06)",
+      "date": "2026-01-06",
+      "build": null,
+      "build_done": null,
+      "build_total": null,
+      "build_as_of": null,
+      "related": [],
+      "pull_request": null
+    },
+    {
+      "number": 3,
+      "file": "0003-a-light-over-the-door.md",
+      "title": "A light over the door",
+      "summary": "A lamp with a motion sensor over the garden house's door.",
+      "status": "proposed",
+      "status_text": "proposed",
+      "date": "2026-01-12",
+      "build": null,
+      "build_done": null,
+      "build_total": null,
+      "build_as_of": null,
+      "related": [
+        1
+      ],
+      "pull_request": 41
+    }
+  ],
+  "pages": {
+    "main": "javascript:alert(1)/"
+  }
+}

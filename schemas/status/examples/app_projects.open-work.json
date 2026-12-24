@@ -5,6 +5,7 @@
   "last_read": "2026-01-05T06:00:00Z",
   "commit": "0f1e2d3",
   "can_decide": true,
+  "decisions_why": null,
   "projects": [
     {
       "id": "PRJ-001",
@@ -32,6 +33,9 @@
           "date": null
         }
       ],
+      "decisions": [
+        4
+      ],
       "href": "/kanban?id=PRJ-001"
     }
   ],
@@ -45,6 +49,40 @@
       "held": null,
       "priority": "high",
       "href": "/kanban?q=C-001"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "9-12",
+      "number": 9,
+      "title": "An undo for a day",
+      "summary": null,
+      "status": "proposed",
+      "status_text": "proposed",
+      "date": "2026-01-05",
+      "build": null,
+      "build_done": null,
+      "build_total": null,
+      "build_as_of": null,
+      "pull_request": 12,
+      "open": true,
+      "href": null
+    },
+    {
+      "id": "4",
+      "number": 4,
+      "title": "Guests get a network of their own",
+      "summary": "Guest devices never share a network with the lab.",
+      "status": "accepted",
+      "status_text": "accepted (by the owner, 2026-01-02)",
+      "date": "2026-01-02",
+      "build": "partly",
+      "build_done": 3,
+      "build_total": 4,
+      "build_as_of": "2026-01-04",
+      "pull_request": null,
+      "open": true,
+      "href": "https://code.example.com/lab/decisions/0004-guests-get-a-network-of-their-own.md"
     }
   ]
 }

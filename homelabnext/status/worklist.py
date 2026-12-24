@@ -7,13 +7,17 @@ RegistersSite`), and every count, age and order here comes from the functions th
 optional fields are for a small screen: ``short`` (a name in plain words) and, for the next step of a
 project or for a single card, ``waits_on`` (whose turn it is: ``operator``, ``lab``, ``other``) with
 ``waits_for``.  A card without them is not hidden: its whole title stands in for the short name, and
-whose turn it is stays unknown, never "the lab's"."""
+whose turn it is stays unknown, never "the lab's".
+
+The design decisions come from their own list in the same snapshot.  Accepted does not say built: one
+that nobody wrote a ``build`` for stays open here and says so."""
 
 from __future__ import annotations
 
 import html
 import re
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 from . import registers as R
@@ -27,6 +31,7 @@ _PRIORITY = {
     "tag-priority-low": "low",
 }
 _ORDER = ("critical", "high", "medium", "low", None)
+_NAMED = re.compile(r"\bADR-(\d{4})\b")
 
 
 def plain(v: Any) -> str:
@@ -94,6 +99,7 @@ def _project(d: Mapping[str, Any], cid: str, now: float) -> dict[str, Any]:
         else idle,  # a date ahead of the clock says nothing
         "not_moving": R._not_moving(idle),
         "steps": steps,
+        "decisions": sorted({int(n) for text in _texts(d) for n in _NAMED.findall(text)}),
         "href": _website(d, cid),
     }
 
@@ -128,3 +134,52 @@ def open_work(site: R.RegistersSite) -> dict[str, Any]:
     for rows in (projects, tasks):
         rows.sort(key=lambda r: (r["held"] == "parked", r["waits_on"] != "operator"))
     return {"projects": projects, "tasks": tasks}
+
+
+def _texts(v: Any) -> Iterator[str]:
+    """Every text of a card, however deep."""
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, Mapping | list | tuple):
+        for x in v.values() if isinstance(v, Mapping) else v:
+            yield from _texts(x)
+
+
+def _finished(d: Mapping[str, Any]) -> bool:
+    """Nothing is left to do about it: replaced, turned down, or accepted and *said to be* built."""
+    return d["status"] in ("superseded", "rejected") or (
+        d["status"] == "accepted" and d["build"] in ("built", "not_needed")
+    )
+
+
+def _decision(d: Mapping[str, Any], pages: Mapping[str, str]) -> dict[str, Any]:
+    pull = d["pull_request"]
+    base, last = (pages.get("pull"), pull) if pull else (pages.get("main"), d["file"])
+    keys = ("number", "title", "summary", "status", "status_text", "date", "build", "build_done",
+            "build_total", "build_as_of", "pull_request")  # fmt: skip
+    return {
+        # two open pull requests may bring the same number
+        "id": f"{d['number']}-{pull}" if pull else f"{d['number']}",
+        **{k: d[k] for k in keys},
+        "open": not _finished(d),
+        "href": f"{base}{last}" if base else None,
+    }
+
+
+def decisions(site: R.RegistersSite) -> dict[str, Any]:
+    """``decisions``: every one of the list, those that wait for a yes first, then the other open
+    ones, by number; None with ``decisions_why`` when it cannot be read, without it where the hub
+    is given no list."""
+    try:
+        found = site.decisions()
+    except R.RegisterError as exc:
+        return {"decisions": None, "decisions_why": f"{exc}"}
+    rows = [_decision(d, found[1]) for d in found[0]] if found else None
+    if rows:
+        taken = Counter(r["id"] for r in rows)
+        for r, d in zip(rows, found[0], strict=True):
+            if taken[r["id"]] > 1:  # two pages with one number: each is told apart by its file
+                pull = f".{d['pull_request']}" if d["pull_request"] else ""
+                r["id"] = d["file"].removesuffix(".md") + pull
+        rows.sort(key=lambda r: (not r["open"], r["status"] != "proposed", r["number"], r["id"]))
+    return {"decisions": rows, "decisions_why": None}

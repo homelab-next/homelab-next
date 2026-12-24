@@ -18,7 +18,7 @@ cards:
       - {n: 2, text: Pick a day when the share may be off for a few hours, short: Pick a day when the share may be off, waits_on: operator, status: open}
       - {n: 3, text: Copy the data twice and compare both copies file by file, short: Copy the data twice and compare it, waits_on: lab, status: open}
   - id: PRJ-002
-    title: A second backup copy of every guest
+    title: A second backup copy of every guest (ADR-0001)
     short: Second backup copy for every machine
     column: partial
     date: "2026-08-01"

@@ -312,6 +312,7 @@
     if (PARTS.includes(name) && !has(name)) return { name: "lost" }; // an old link to a part this hub lacks
     if (name === "requests" && query.has("request")) return { name: "request", id: one("request") };
     if (name === "projects" && query.has("project")) return { name: "project", id: one("project") };
+    if (name === "projects" && query.has("decision")) return { name: "decision", id: one("decision") };
     if (name === "reading") return { name, source: one("source"), item: one("item") };
     return { name };
   }
@@ -328,7 +329,7 @@
     if (here.name === "lab") return [HOME, ...pins.map((p) => readingData(...p))];
     if (here.name === "more") return has("requests") ? [HOME, REQUESTS] : [HOME];
     if (here.name === "brief") return [BRIEF, HOME];
-    if (here.name === "projects" || here.name === "project") return [PROJECTS, HOME];
+    if (["projects", "project", "decision"].includes(here.name)) return [PROJECTS, HOME];
     return [HOME];
   }
 
@@ -1468,21 +1469,36 @@
       const { doc, now } = entry;
       const late = doc.stale ? el("div", "say r", doc.stale) : null;
       if (!doc.projects) return { ...page, main: [late, unmeasured(doc.why)] };
-      const all = [...doc.projects, ...doc.tasks];
-      const keeps = { all: () => true, turn: (x) => x.waits_on === "operator" && x.held !== "parked", rest: (x) => Boolean(x.not_moving) };
-      const labels = { all: "All", turn: TURNS.operator(doc)[0].slice(2), rest: "Not moving" };
-      const chip = (k) => keyed(k, set(button("", () => { work = k; show(); }, labels[k] + " " + all.filter(keeps[k]).length), { "aria-pressed": String(work === k) }));
+      const undecided = (doc.decisions || []).filter((d) => d.open);
+      const all = [...doc.projects, ...doc.tasks, ...undecided];
+      const keeps = {
+        all: () => true, turn: (x) => (x.waits_on === "operator" && x.held !== "parked") || x.status === "proposed",
+        rest: (x) => Boolean(x.not_moving), decisions: (x) => undecided.includes(x),
+      };
+      const labels = { all: "All", turn: TURNS.operator(doc)[0].slice(2), rest: "Not moving", decisions: "Decisions" };
+      if (!doc.decisions && !doc.decisions_why) delete labels.decisions; // this hub is given no list of them
+      if (!Object.hasOwn(labels, work)) work = "all";
+      // where decisions count and could not be read, what was counted is the least there is
+      const short = (k) => doc.decisions_why && k !== "rest";
+      const count = (k) => (k === "decisions" && short(k) ? "?" : all.filter(keeps[k]).length + (short(k) ? "+" : ""));
+      const chip = (k) => keyed(k, set(button("", () => { work = k; show(); }, labels[k] + " " + count(k)), { "aria-pressed": String(work === k) }));
       const projects = doc.projects.filter(keeps[work]);
       const tasks = doc.tasks.filter(keeps[work]);
+      const decisions = undecided.filter(keeps[work]);
+      const unread = short(work);
+      const past = doc.decisions && work === "decisions" ? doc.decisions.length - undecided.length : 0;
       return {
         ...page, age: doc.last_read && "copied " + stamp(doc.last_read, now), main: [
-          late, set(el("div", "chips", Object.keys(keeps).map(chip)), { role: "group", "aria-label": "Filter the work" }),
+          late, set(el("div", "chips", Object.keys(labels).map(chip)), { role: "group", "aria-label": "Filter the work" }),
+          unread ? el("div", "say r", el("b", "", "The decisions could not be read: "), doc.decisions_why) : null,
           projects.length ? [heading("Projects", projects.length), projects.map((p) => keyed(p.id, way(address("/app/projects", { project: p.id }), "card",
-            el("div", "two", whose(p, doc), el("span", "m", joined(p.held === "blocked" && "blocked", moved(p)))), el("div", "t", oneLine(p.short)), ...progress(p),
+            el("div", "two", whose(p, doc), el("span", "m", joined(p.held === "blocked" && "blocked", moved(p)))), el("div", "t", oneLine(p.short)), ...progress(p.done, p.total, "steps done"),
             p.next ? el("p", "", el("b", "", "Next: "), oneLine(p.steps[p.next - 1].short)) : null)))] : null,
           tasks.length ? [heading("Single tasks", tasks.length), rows(tasks.map((t) => keyed(t.id, row(out(t.href), oneLine(t.short),
             joined(whoseWords(t, doc), t.waits_for, t.held === "blocked" && "blocked", t.priority && t.priority + " priority")))))] : null,
-          projects.length || tasks.length ? null : el("div", "card", el("div", "t", all.length ? "Nothing here" : "No unfinished work on the board")),
+          decisions.length ? [heading("Decisions", decisions.length), decisionRows(decisions, doc)] : null,
+          past ? el("p", "m gap", past + (past === 1 ? " other is" : " others are") + " built, need nothing built, or were replaced or turned down.") : null,
+          projects.length || tasks.length || decisions.length || unread ? null : el("div", "card", el("div", "t", all.length ? "Nothing here" : "No unfinished work on the board")),
           el("p", "m gap", "A copy of the lab's list; this app changes nothing in it."),
           out("/kanban?status=done", "lnk", "Finished work, on the website")],
       };
@@ -1502,16 +1518,43 @@
       }
       const done = p.steps.filter((s) => s.done);
       const open = p.steps.filter((s) => !s.done);
+      const rests = (doc.decisions || []).filter((d) => p.decisions.includes(d.number));
       const step = (s) => keyed(s.n, el("li", s.done ? "dn" : s.n === p.next ? "nx" : "", el("span", "", oneLine(s.short)),
         el("span", "m", s.done ? "Done" + (s.date ? " " + s.date : "") : s.n === p.next ? "Next" : "Later")));
       return {
         ...page, age: doc.last_read && "copied " + stamp(doc.last_read, now), main: [
           late, whose(p, doc), el("h2", "t top", oneLine(p.short)), p.title ? el("p", "m", oneLine(p.title)) : null,
-          el("div", "card", progress(p), el("p", "m", joined(p.held === "blocked" && "blocked", moved(p)))),
+          el("div", "card", progress(p.done, p.total, "steps done"), el("p", "m", joined(p.held === "blocked" && "blocked", moved(p)))),
           p.waits_for ? el("div", "say", el("b", "", "Waits for: "), oneLine(p.waits_for)) : null,
           open.length ? [heading("Still to do", open.length), el("ol", "steps", open.map(step))] : null,
           done.length ? el("details", "fold", el("summary", "", "Done (" + done.length + ")"), el("ol", "steps", done.map(step))) : null,
+          rests.length ? [heading("Decisions it names", rests.length), decisionRows(rests, doc)] : null,
           rows(row(out(p.href), "The full card", "Notes and results of every step, on the website"))],
+      };
+    },
+
+    decision(here) {
+      const page = { title: "Decision", tab: "/app/projects", back: "/app/projects" };
+      const entry = held.get(PROJECTS);
+      if (!entry) return { ...page, wait: true, main: waitForIt() };
+      const { doc, now } = entry;
+      const late = doc.stale ? el("div", "say r", doc.stale) : null;
+      if (!doc.decisions) return { ...page, main: [late, unmeasured(doc.decisions_why || doc.why || "This hub is given no list of decisions.")] };
+      const d = doc.decisions.find((x) => x.id === here.id);
+      if (!d) {
+        return { ...page, main: [late, el("div", "card", el("div", "t", "Not on the list of decisions"),
+          el("p", "m", "It may have another number now, or its review may have ended.")), way("/app/projects", "btn wide", "All projects")] };
+      }
+      const named = (doc.projects || []).filter((p) => p.decisions.includes(d.number));
+      return {
+        ...page, age: doc.last_read && "copied " + stamp(doc.last_read, now), main: [
+          late, tag(...buildOf(d, doc)), el("h2", "t top", oneLine(d.title)),
+          el("p", "m", joined("Decision " + d.number, d.status && d.status + (d.date ? " " + d.date : ""), d.pull_request && "in review, not in the lab's files yet")),
+          d.summary ? el("p", "gap", oneLine(d.summary)) : null,
+          d.build_total ? el("div", "card", progress(d.build_done, d.build_total, "parts built"), d.build_as_of ? el("p", "m", "counted " + d.build_as_of) : null) : null,
+          d.status_text ? el("p", "m gap", "Its page says: " + oneLine(d.status_text)) : null,
+          named.length ? [heading("Projects that name it", named.length), rows(named.map((p) => keyed(p.id, row(way(address("/app/projects", { project: p.id })), oneLine(p.short), whoseWords(p, doc)))))] : null,
+          d.href ? rows(row(out(d.href), "The whole decision", "Its page on the web")) : null],
       };
     },
 
@@ -1595,9 +1638,21 @@
   const whoseWords = (x, doc) => turnOf(x, doc)[0].slice(2);
   const moved = (p) => (!p.done ? "no step done yet" : p.idle_days === null ? "not known when it last moved"
     : p.idle_days === 0 ? "moved today" : p.idle_days === 1 ? "moved yesterday" : "last moved " + p.idle_days + " days ago");
-  const progress = (p) => [picture({ viewBox: "0 0 100 1", preserveAspectRatio: "none", class: "prog" },
-    draw("rect", { x: 0, y: 0, width: (100 * p.done) / p.total, height: 1 })),
-  el("p", "m", p.done + " of " + p.total + " steps done")];
+  const progress = (done, total, what) => [picture({ viewBox: "0 0 100 1", preserveAspectRatio: "none", class: "prog" },
+    draw("rect", { x: 0, y: 0, width: (100 * Math.min(done, total)) / total, height: 1 })),
+  el("p", "m", done + " of " + total + " " + what)];
+
+  /** Where a decision stands.  Accepted does not say built, and what nobody wrote down is said so. */
+  const BUILT = {
+    none: ["\u25cb Accepted, nothing built yet", "unknown"], partly: ["\u25b2 Accepted, built in part", "warn"],
+    built: ["\u25cf Built", "ok"], not_needed: ["\u25cf Accepted, nothing to build", "ok"],
+    unsaid: ["? Accepted; nobody wrote down if it is built", "unknown"],
+  };
+  const ENDED = { superseded: ["\u25cb Replaced by a later one", "unknown"], rejected: ["\u25cb Turned down", "unknown"] };
+  const buildOf = (d, doc) => (d.status === "proposed" ? [doc.can_decide ? "\u25b2 Waits for your yes" : "\u25b2 Waits for the operator's yes", "warn"]
+    : d.status === "accepted" ? from(BUILT, d.build, BUILT.unsaid) : from(ENDED, d.status, ["? Its status cannot be read", "unknown"]));
+  const decisionRows = (list, doc) => rows(list.map((d) => keyed(d.id, row(way(address("/app/projects", { decision: d.id })), oneLine(d.title),
+    joined(buildOf(d, doc)[0].slice(2), d.build_total && d.build_done + " of " + d.build_total + " parts", d.pull_request && "in review")))));
 
   function reading(one, now) {
     const unread = one.state === "unknown" || one.state === "stale";

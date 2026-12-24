@@ -1743,7 +1743,7 @@ state, word and count comes from the function the page draws from.
 | `/app/requests.json` | the requests on the Approvals page, without their text and without a token; `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too; each request with `broker`, the card's [score line](#the-approvals-page-broker-stage-2b) and reasons, `score` null with the sentence in `said` when there is none, and `risk` as the board rates it |
 | `/app/request.json?request=` | one waiting request in full, with its form token for `POST /approvals/decide` when this person may decide |
 | `/app/brief.json` | the newest daily brief, as stored and in its page's words |
-| `/app/projects.json` | the open cards of the kanban register: projects with their steps, single tasks, whose turn it is, and how old the hub's copy is |
+| `/app/projects.json` | the open cards of the kanban register: projects with their steps, single tasks, whose turn it is, and how old the hub's copy is; and the design decisions, with what is built |
 | `/app/site.json` | what this hub's app is called, what to do when it cannot be reached, `features` (the parts of the app this hub has) and `api`, the version of all these answers |
 
 - **Who.** `/app` is withheld (`403` before any work is done). The two routes about requests follow
@@ -1774,6 +1774,13 @@ state, word and count comes from the function the page draws from.
   turn. `can_decide` says whether the reader is the operator meant. An old copy has a sentence in
   `stale`; a register that cannot be read gives `why` and no list, never an empty one. The cards the
   board makes from the request feed are not in it.
+- **The design decisions.** `decisions` is the list `adr.json` of the same copy, as `hnx registers adr` writes
+  it ([registers](registers.md)), whole: the open ones first, those that wait for a yes before the others.
+  **Accepted does not say built**: `open` is false only for a decision that is replaced, turned down, or
+  accepted with a `build` of `built` or `not_needed`; one that nobody wrote a `build` for stays open and says so.
+  A list that cannot be read, or that was delivered with an `error`, gives `decisions_why` and no list; a hub
+  that is given no `adr.json` says nothing of decisions. `pages` in the file (`main`, `pull`) is where their
+  pages are; without it there is no link. A project's `decisions` are the numbers (`ADR-0001`) its card names.
 - **Text.** Every string is plain text, for the app to insert as text. Only a field whose name ends
   in `_html` holds HTML, made by the hub's own renderer (`homelabnext.status.mdsafe`).
 - **Access log.** Polling is one line an hour per person and route; opening one request is a line
@@ -1792,7 +1799,7 @@ thing: a person's decision on a request, [sent as the website's own form](#decid
 | `/app/requests`, `/app/requests?request=` | the requests, and one in full, with its decision and a link to it on `/approvals` |
 | `/app/lab` | pins, lines, running jobs, every section, and when each source was last read |
 | `/app/reading?source=&item=` | one reading: what to do, its facts, runbook and trend |
-| `/app/projects`, `/app/projects?project=` | the unfinished work by whose turn it is, and one project with its steps |
+| `/app/projects`, `/app/projects?project=`, `/app/projects?decision=` | the unfinished work by whose turn it is, one project with its steps, one design decision with what is built |
 | `/app/more`, `/app/brief` | the website's wide pages and who is signed in; the daily brief |
 
 - **Whose hub it is.** The code names no lab. `app` in `views.yml` gives `name`, `short_name` (under
