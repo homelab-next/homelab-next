@@ -415,6 +415,10 @@ argument_specs:
         type: str
         description: "FilesystemFillPredicted: the window the fill rate is measured over."
         default: 6h
+      prometheus_alert_fill_recent: &alert_fill_recent
+        type: str
+        description: "FilesystemFillPredicted: the recent window whose trend must say the same (or that of the lookback before), so that a copy that has ended does not go on alerting."
+        default: 75m
       prometheus_alert_fill_horizon_hours: &alert_fill_horizon_hours
         type: int
         description: "FilesystemFillPredicted: alert when the free space is projected to end within this many hours."
@@ -795,6 +799,7 @@ argument_specs:
       prometheus_alert_timer_job_failing_for: *alert_timer_job_failing_for
       prometheus_alert_oom_window: *alert_oom_window
       prometheus_alert_fill_lookback: *alert_fill_lookback
+      prometheus_alert_fill_recent: *alert_fill_recent
       prometheus_alert_fill_horizon_hours: *alert_fill_horizon_hours
       prometheus_alert_fill_ignore_fstypes: *alert_fill_ignore_fstypes
       prometheus_alert_cert_warning_days: *alert_cert_warning_days
@@ -941,6 +946,7 @@ argument_specs:
       prometheus_alert_timer_job_failing_for: *alert_timer_job_failing_for
       prometheus_alert_oom_window: *alert_oom_window
       prometheus_alert_fill_lookback: *alert_fill_lookback
+      prometheus_alert_fill_recent: *alert_fill_recent
       prometheus_alert_fill_horizon_hours: *alert_fill_horizon_hours
       prometheus_alert_fill_ignore_fstypes: *alert_fill_ignore_fstypes
       prometheus_alert_cert_warning_days: *alert_cert_warning_days
@@ -1085,6 +1091,7 @@ argument_specs:
       prometheus_alert_timer_job_failing_for: *alert_timer_job_failing_for
       prometheus_alert_oom_window: *alert_oom_window
       prometheus_alert_fill_lookback: *alert_fill_lookback
+      prometheus_alert_fill_recent: *alert_fill_recent
       prometheus_alert_fill_horizon_hours: *alert_fill_horizon_hours
       prometheus_alert_fill_ignore_fstypes: *alert_fill_ignore_fstypes
       prometheus_alert_cert_warning_days: *alert_cert_warning_days
@@ -1234,6 +1241,7 @@ argument_specs:
       prometheus_alert_timer_job_failing_for: *alert_timer_job_failing_for
       prometheus_alert_oom_window: *alert_oom_window
       prometheus_alert_fill_lookback: *alert_fill_lookback
+      prometheus_alert_fill_recent: *alert_fill_recent
       prometheus_alert_fill_horizon_hours: *alert_fill_horizon_hours
       prometheus_alert_fill_ignore_fstypes: *alert_fill_ignore_fstypes
       prometheus_alert_cert_warning_days: *alert_cert_warning_days

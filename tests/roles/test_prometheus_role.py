@@ -2568,6 +2568,45 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: a, mountpoint: /data, fstype: ext4}
             exp_annotations: {summary: "a /data is filling at its recent rate and will be full within 24 h (-740B projected)"}
+  - name: a copy of two hours fires until 75 minutes after its end at most, though the six-hour trend goes on falling for five hours
+    interval: 5m
+    input_series:
+      # 3000 of 10000 go between 50 h and 52 h, then nothing moves
+      - {series: 'node_filesystem_avail_bytes{instance="a", mountpoint="/", fstype="ext4"}', values: '4500x600 4500-125x24 1500x120'}
+      - {series: 'node_filesystem_size_bytes{instance="a", mountpoint="/", fstype="ext4"}', values: '10000x800'}
+    alert_rule_test:
+      - eval_time: 52h45m
+        alertname: FilesystemFillPredicted
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, mountpoint: /, fstype: ext4}
+            exp_annotations: {summary: "a / is filling at its recent rate and will be full within 24 h (-11.8kiB projected)"}
+      - {eval_time: 54h, alertname: FilesystemFillPredicted, exp_alerts: []}
+      - {eval_time: 56h, alertname: FilesystemFillPredicted, exp_alerts: []}
+      - {eval_time: 57h, alertname: FilesystemFillPredicted, exp_alerts: []}
+  - name: a filesystem that loses a piece at once every hour fires while there is time, by the recent window
+    interval: 1m
+    input_series:
+      # 300 of 10000 every hour from 50 h on: empty at 64 h
+      - {series: 'node_filesystem_avail_bytes{instance="a", mountpoint="/", fstype="ext4"}', values: '4500x2999 4200x59 3900x59 3600x59 3300x59 3000x59'}
+      - {series: 'node_filesystem_size_bytes{instance="a", mountpoint="/", fstype="ext4"}', values: '10000x3300'}
+    alert_rule_test:
+      - eval_time: 3290m
+        alertname: FilesystemFillPredicted
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, mountpoint: /, fstype: ext4}
+            exp_annotations: {summary: "a / is filling at its recent rate and will be full within 24 h (-3.965kiB projected)"}
+  - name: steps four hours apart fire by the trend of the six hours before, while the recent window is flat
+    interval: 5m
+    input_series:
+      # 750 of 10000 every four hours from 50 h on; the last one before 65 h comes at 62 h
+      - {series: 'node_filesystem_avail_bytes{instance="a", mountpoint="/", fstype="ext4"}', values: '4500x599 3750x47 3000x47 2250x47 1500x47'}
+      - {series: 'node_filesystem_size_bytes{instance="a", mountpoint="/", fstype="ext4"}', values: '10000x800'}
+    alert_rule_test:
+      - eval_time: 65h
+        alertname: FilesystemFillPredicted
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, mountpoint: /, fstype: ext4}
+            exp_annotations: {summary: "a / is filling at its recent rate and will be full within 24 h (-3.112kiB projected)"}
   - name: a module slice the kernel keeps throttling at its MemoryHigh fires; a flat counter, one throttled only once and one that waits for nothing do not (LL-735)
     interval: 1m
     input_series:

@@ -313,8 +313,11 @@ prometheus_alert_critical_unit_failed_for: 5m
 prometheus_alert_timer_job_failing_for: 1h
 # HostOomKill: any kernel OOM kill in this window
 prometheus_alert_oom_window: 10m
-# FilesystemFillPredicted: the trend of the last lookback says the free space ends within the horizon
+# FilesystemFillPredicted: the trend of the last lookback says the free space ends within the horizon, and so does the
+# trend of the recent window or of the lookback before (a copy that has ended is no fill). The recent window is a little
+# over an hour, so that an hourly step lies in it
 prometheus_alert_fill_lookback: 6h
+prometheus_alert_fill_recent: 75m
 prometheus_alert_fill_horizon_hours: 24
 prometheus_alert_fill_ignore_fstypes: 'tmpfs|overlay|squashfs|ramfs|devtmpfs|fuse.*|nsfs|proc|sysfs'
 # CertExpiringSoon / CertExpiryCritical (with probes): days left on a certificate a probe sees
