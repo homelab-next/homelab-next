@@ -168,6 +168,7 @@
                   }
                 },
                 "do": {"$ref": "#/$defs/sentence", "description": "1.16: what a person does about a reading that is not OK, or what already happens by itself."},
+                "agent": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$(?!\\n)", "description": "1.25: the agent (the controller's agent key) a person may send to a reading of this source (docs/status.md, 'Send an agent'). Without it none can be sent."},
                 "runbook": {"type": "string", "pattern": "^[A-Z]{1,4}-[0-9]{1,6}$(?!\\n)", "description": "1.16: the runbook's id; the reading's page links to it."},
                 "items": {
                   "type": "object", "minProperties": 1, "maxProperties": 200,

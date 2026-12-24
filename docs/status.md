@@ -1818,6 +1818,57 @@ are `off`). A category that is off for everybody is named on its section of the 
 has no script and a `GET` writes nothing. The store is one SQLite file in the state directory: the
 state export and restore carry it.
 
+### Send an agent
+
+ADR-0065 decision 6. A person asks that an agent looks at one item that is not OK. The process that
+relays approvals never starts work, so a second small service does: `hnx status sender`, a user of
+its own, on a Unix socket that answers the hub's user alone (`SO_PEERCRED`). The pages do not yet
+show a button; the route that calls it comes with the hub's door for writes.
+
+**Request**, one JSON line, exactly these four strings (at most 8192 bytes):
+
+| Key | Value |
+|---|---|
+| `item` | the reading's key in the state file, `source/module/item` |
+| `occurrence` | `homelabnext.status.dispatch.occurrence_of(record, interval_s, now)`: when the item left OK |
+| `person` | the signed-in person the hub authenticated |
+| `note` | their words, at most 500 characters, may be empty |
+
+**Answer**, one JSON line: `ok`, `code`, `message` (one sentence for the page) and, when a job
+exists, `agent`, `run_id`, `sent_by`, `sent_at`. `homelabnext.status.dispatch.send` does both.
+
+| `code` | `ok` | Meaning |
+|---|---|---|
+| `sent`, `already-sent` | true | the job is queued; a second post answers with the first job |
+| `changed`, `unknown-item`, `not-needed`, `no-agent` | false | the page is old, the item is gone or OK, or its source names no agent |
+| `cap`, `queue-full`, `refused`, `broker-down` | false | nothing was queued |
+| `unconfirmed`, `sender-down` | false | not known; trying again makes no second job |
+| `bad-request`, `not-allowed`, `state-unreadable` | false | nothing was sent |
+
+**The job.** The agent is `words.sources.<source>.agent` of `views.yml`; no request can name one.
+The task holds the item's facts; everything a reading carried from outside stands inside the
+untrusted-data envelope (`homelabnext.agent.envelope`), the person's note outside it, marked as
+theirs. One job per item and occurrence (the idempotency key is their hash, and the sender keeps a
+ledger), at most `status_hub_sender_max_per_hour` (6) an hour. An unsure send counts.
+
+**An occurrence** starts when the item leaves OK; an OK spell shorter than three intervals of its
+source does not end it. The hub keeps that time in the state file (`since`).
+
+The sender cannot see whether a job has ended, so "one open job per item" across two occurrences is
+the calling page's part: it offers no button while `job_end` says `working`.
+
+**Coming back** (`homelabnext.status.dispatch.job_end`, not yet shown on a page): from the agent
+reports, one of working, asks for your approval, needs your hands, gave up or failed. Solved only
+when the item's own reading is OK.
+
+**Install** (role `status_hub`): `status_hub_sender: true`, with `status_hub_collect` and
+`status_hub_views_file`, and in the broker's manifest a caller for the sender's user whose profile
+is granted `agent.job.submit` and nothing else. The broker host must have the account first. With
+the sender on, the hub's state directory is `2710` and `state.json` `0640` in the sender's group;
+it can read that file and no other. Switching it off stops the unit. A state file that the hub had
+to set aside as corrupt is written anew as `0600`: every request then answers `state-unreadable`
+until the role is applied again.
+
 ### The hub's data for the phone app
 
 `GET` routes give the signed-in pages as JSON (`homelabnext.status.app`), each with a schema

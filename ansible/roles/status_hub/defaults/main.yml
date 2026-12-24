@@ -65,6 +65,15 @@ status_hub_ingest_bind_address: "{{ status_hub_bind_address }}"
 status_hub_ingest_allowed_hosts: []
 status_hub_ingest_plain_http: false
 status_hub_ingest_rate_per_min: 120
+# "Send an agent" (docs/status.md; ADR-0065 decision 6): `hnx status sender` under a user of its own, on a socket only
+# the hub is answered on. Off by default. It needs status_hub_collect (it reads the state file), status_hub_views_file
+# (the agent of each source, words.sources.<id>.agent) and a broker manifest that lists status_hub_sender_user as a
+# caller granted agent.job.submit alone.
+status_hub_sender: false
+status_hub_sender_user: hnx-hub-sender
+status_hub_sender_config_dir: /etc/hnx-hub-sender
+status_hub_sender_broker_socket: /run/hnx-broker/broker.sock
+status_hub_sender_max_per_hour: 6
 # agents.yml: the private tier is on whenever the registry row has a front door.
 status_hub_retention_days: 30
 status_hub_detail: false

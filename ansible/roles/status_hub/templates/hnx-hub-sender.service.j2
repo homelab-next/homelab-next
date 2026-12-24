@@ -1,0 +1,55 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role status_hub, service {{ status_hub_logical_id }}); local changes are overwritten.
+# docs/status.md "Send an agent": the one part of the hub that can start work, and only that. The process that vouches
+# for approvals never does; this user is a broker caller, never an approval relay.
+[Unit]
+Description=homelab-next status hub: send an agent ({{ status_hub_logical_id }})
+After=network.target hnx-broker.service
+
+[Service]
+Type=simple
+User={{ status_hub_sender_user }}
+Group={{ status_hub_sender_user }}
+SupplementaryGroups={{ status_hub_broker_clients_group }}
+RuntimeDirectory=hnx-hub-sender
+RuntimeDirectoryMode=0750
+StateDirectory=hnx-hub-sender
+StateDirectoryMode=0700
+ExecStart={{ status_hub_hnx_bin }} status sender --registry {{ status_hub_sender_config_dir }}/services.yml --views {{ status_hub_sender_config_dir }}/views.yml --state {{ status_hub_state_dir }}/state.json --socket /run/hnx-hub-sender/sender.sock --hub-user {{ status_hub_user }} --broker-socket {{ status_hub_sender_broker_socket }} --ledger /var/lib/hnx-hub-sender/sent.json --max-per-hour {{ status_hub_sender_max_per_hour | int }}
+{% if status_hub_runtime_release %}
+Environment=HNX_RUNTIME_RELEASE={{ status_hub_runtime_release }}
+{% endif %}
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+# it speaks over unix sockets only
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

@@ -61,6 +61,8 @@ words:
     metrics-alerts:
       title: Alarms firing now
       empty: No alarm is firing
+      # who a person may send to one of these readings (`hnx status sender`): the controller's agent key
+      agent: host-health
     job-runs:
       title: Scheduled jobs
       needs: the records of each host's last job run, delivered to the hub

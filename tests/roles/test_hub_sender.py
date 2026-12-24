@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The hub role's "Send an agent" (status_hub_sender): off by default, a user of its own, one socket,
+and of the hub's state directory the state file alone."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+from test_control_plane_roles import HUB, ROLES, _directives, _refusals, _render
+
+ROLE = ROLES / "status_hub"
+ON = {
+    **HUB,
+    "status_hub_sender": True,
+    "status_hub_collect": True,
+    "status_hub_views_file": str(Path(__file__).resolve().parents[2] / "examples/status/views.yml"),
+}
+
+
+def _tasks(name: str) -> list[dict]:
+    return yaml.safe_load((ROLE / "tasks" / name).read_text())
+
+
+def test_it_ships_switched_off():
+    assert yaml.safe_load((ROLE / "defaults/main.yml").read_text())["status_hub_sender"] is False
+    (include,) = [
+        t for t in _tasks("main.yml")
+        if t.get("ansible.builtin.include_tasks") == "sender.yml"
+    ]  # fmt: skip
+    assert include["when"] == "status_hub_sender | bool"
+
+
+def test_the_unit_is_a_user_of_its_own_with_no_secret_and_no_network(tmp_path):
+    files = _render(tmp_path, "status_hub", ON)
+    unit = _directives(files["hnx-hub-sender.service"])
+    assert unit["User"] == unit["Group"] == ["hnx-hub-sender"]
+    assert unit["SupplementaryGroups"] == ["hnx-broker-clients"]
+    assert unit["RuntimeDirectory"] == ["hnx-hub-sender"]
+    assert unit["RuntimeDirectoryMode"] == ["0750"]
+    assert unit["PrivateNetwork"] == ["yes"] and unit["RestrictAddressFamilies"] == ["AF_UNIX"]
+    assert "EnvironmentFile" not in unit and "ReadWritePaths" not in unit
+    argv = unit["ExecStart"][0].split()
+    assert argv[:3] == ["/opt/hnx/bin/hnx", "status", "sender"]
+    assert argv[argv.index("--hub-user") + 1] == "hnx-hub"
+    assert argv[argv.index("--max-per-hour") + 1] == "6"
+    assert argv[argv.index("--state") + 1] == "/var/lib/hnx-hub/state.json"
+    hub = _directives(files["hnx-hub.service"])["SupplementaryGroups"]
+    assert hub == ["hnx-broker-clients", "hnx-hub-sender"]
+    off = _render(tmp_path / "off", "status_hub", HUB)["hnx-hub.service"]
+    assert _directives(off)["SupplementaryGroups"] == ["hnx-broker-clients"]
+
+
+def test_of_the_state_directory_it_gets_the_state_file_only():
+    main = _tasks("main.yml")
+    names = [t["name"] for t in main]
+    made = main[names.index("Create the directories")]
+    (state,) = [d for d in made["loop"] if d["path"] == "{{ status_hub_state_dir }}"]
+    assert "'2710' if status_hub_sender" in state["mode"]  # traverse, never list
+    # made, with the group there, before the hub's unit starts in it
+    assert names.index("Create the sender's group and let the hub join it") < names.index(
+        "Create the directories"
+    ) < names.index("Enable and start the hub, restarting it when its unit, configuration or "
+                    "secrets changed")  # fmt: skip
+    tasks = {t["name"]: t for t in _tasks("sender.yml")}
+    start = tasks["Start the state file when the hub has none yet"]["ansible.builtin.copy"]
+    assert start["force"] is False and start["mode"] == "0640"
+    account = tasks["Create the sender's account"]["ansible.builtin.user"]
+    assert account["groups"] == ["{{ status_hub_broker_clients_group }}"]  # never the hub's group
+
+
+def test_a_restore_gives_the_sender_its_state_file_back():
+    (block,) = _tasks("restore.yml")
+    (task,) = [t for t in block["block"] if t["name"].startswith("Give the sender")]
+    assert task["when"] == "status_hub_sender | default(false) | bool"
+    assert [d["mode"] for d in task["loop"]] == ["2710", "0640"]
+
+
+@pytest.mark.parametrize("bad", [
+    {"status_hub_sender_user": "hnx-hub"},
+    {"status_hub_sender_user": "root"},
+    {"status_hub_sender_config_dir": "/etc/hnx-hub"},
+    {"status_hub_sender_max_per_hour": 0},
+    {"status_hub_collect": False},
+    {"status_hub_views_file": ""},
+    {"status_hub_sender_broker_socket": "/run/a b"},
+])  # fmt: skip
+def test_the_settings_are_checked(tmp_path, bad):
+    _refusals(tmp_path, "status_hub", ON, [bad])
