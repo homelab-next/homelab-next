@@ -1822,8 +1822,29 @@ state export and restore carry it.
 
 ADR-0065 decision 6. A person asks that an agent looks at one item that is not OK. The process that
 relays approvals never starts work, so a second small service does: `hnx status sender`, a user of
-its own, on a Unix socket that answers the hub's user alone (`SO_PEERCRED`). The pages do not yet
-show a button; the route that calls it comes with the hub's door for writes.
+its own, on a Unix socket that answers the hub's user alone (`SO_PEERCRED`).
+
+**The button** stands on the page of a reading (`/hud/list?source=&item=`, no script needed), and in
+the phone app on that reading and its card, when the reading is not OK, its source names an agent,
+none is on it, the person is an approver and the sender's socket is there. One press opens a confirm
+step that names the agent, says that it only reads and may ask for an approval, and how many are sent
+an hour; a `GET` never sends. A card that stands for many readings has no button.
+
+**`POST /item/dispatch`** passes the door of every write ([ADR-0065](adr/0065-the-hub-gains-four-guarded-writes.md),
+`homelabnext.status.door`): the fields are `token`, `item`, `occurrence` and `note`, and the person
+is the signed-in name. Without `--sender-socket` the route answers `405` like any unserved write;
+with it and the socket missing it answers `405` and says that nothing was sent. A send without the
+script answers `303` to the reading with the sender's sentence.
+
+**What a page says afterwards** comes from the sender's ledger, which the hub reads through the
+sender's group (the file is `0640`) and never writes; the hub keeps nothing of its own, and shows a
+person's note nowhere. While the agent works the item stands under "The lab is on it". When it asks
+for an approval, needs your hands, or gave up or failed, it is back under "Needs you now". "Solved"
+is said for a day, only when the reading itself is OK. A ledger that cannot be read is said so, and
+no button is drawn. The ledger of a stopped sender is still read. When the waiting requests or the
+agent reports cannot be read, the page says so and the item is with you. A request that is approved
+and not yet run keeps the item with the lab. A request the agent filed after its job ended is not
+taken for this item; which job filed an earlier one is not known.
 
 **Request**, one JSON line, exactly these four strings (at most 8192 bytes):
 
@@ -1843,6 +1864,7 @@ exists, `agent`, `run_id`, `sent_by`, `sent_at`. `homelabnext.status.dispatch.se
 | `recent` | false | the item was sent to within the hold time, under another occurrence; `sent_by`, `sent_at` and, when known, `run_id` are that job's |
 | `changed`, `unknown-item`, `not-needed`, `no-agent` | false | the page is old, the item is gone or OK, or its source names no agent |
 | `cap`, `queue-full`, `refused`, `broker-down` | false | nothing was queued |
+| `sender-away` | false | the sender's socket could not be connected to: nothing left the hub |
 | `unconfirmed`, `sender-down` | false | not known; trying again makes no second job |
 | `bad-request`, `not-allowed`, `state-unreadable` | false | nothing was sent |
 
@@ -1863,7 +1885,7 @@ pass followed by a pause of the collector counts as three.
 than `status_hub_sender_hold_s` (3600) ago gets no second agent, whatever its occurrence (`recent`).
 Set it longer than a job of these agents takes; where your controller limits one agent's run time, take that limit.
 
-**Coming back** (`homelabnext.status.dispatch.job_end`, not yet shown on a page): from the agent
+**Coming back** (`homelabnext.status.dispatch.job_end`): from the agent
 reports, one of working, asks for your approval, needs your hands, gave up or failed. Solved only
 when the item's own reading is OK, or when a list-only source (`dispatch.lists_only`) no longer lists
 it (`reading_state="gone"`).
@@ -1875,7 +1897,9 @@ cannot limit parameters: to limit the agents, give the site's manifest a second,
 the same handler script (its own handler document with `agent_key` as an `enum`), grant only that, and
 name it in `status_hub_sender_action`. The broker host must have the account first. With
 the sender on, the hub's state directory is `2710` and `state.json` `0640` in the sender's group;
-it can read that file and no other. Switching it off stops the unit. A state file that the hub had
+of that directory it can read that file and no other. The hub gets the flags that draw the button,
+and reads the ledger in the sender's directory (`0750`). Switching it off takes the button away and
+stops the unit. A state file that the hub had
 to set aside as corrupt is written anew as `0600`: every request then answers `state-unreadable`
 until the role is applied again.
 
@@ -1888,7 +1912,7 @@ state, word and count comes from the function the page draws from.
 | Route | What it says |
 |---|---|
 | `/app/home.json` | the home page: sections, the three lanes, lines, running work, pins with their trend, how many requests wait, who asks, and which wide pages of the website this hub has |
-| `/app/reading.json?source=&item=` | the page of one reading: its facts, what to do, the runbook and the way on |
+| `/app/reading.json?source=&item=` | the page of one reading: its facts, what to do, the runbook and the way on; `send` when an agent can be or was sent to it (also on the items of `home.json`) |
 | `/app/requests.json` | the requests on the Approvals page, without their text and without a token; `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too; each request with `broker`, the card's [score line](#the-approvals-page-broker-stage-2b) and reasons, `score` null with the sentence in `said` when there is none, and `risk` as the board rates it |
 | `/app/request.json?request=` | one waiting request in full, with its form token for `POST /approvals/decide` when this person may decide |
 | `/app/brief.json` | the newest daily brief, as stored and in its page's words |

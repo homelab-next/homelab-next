@@ -1818,6 +1818,11 @@ class ApprovalsSite:
         bound = (request_id, digest, self.settings.issuer, user)
         return verify(self._key, token, self.clock(), *bound)
 
+    @property
+    def count_client(self) -> Any:
+        """The broker client that gives up soon, for what a page can do without."""
+        return self._count_client
+
     def door(self) -> Door:
         """The door every write of this hub passes (:mod:`.door`): this page's front door,
         approver group, access log and refusal limit."""

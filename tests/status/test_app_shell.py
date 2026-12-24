@@ -251,10 +251,11 @@ def test_the_script_has_no_way_to_run_text_or_draw_it_as_html(name):
                 "https://", "sendBeacon", "XMLHttpRequest", "WebSocket", "EventSource",
                 "indexedDB", "document.cookie", "postMessage", "SyncManager", ".sync"):  # fmt: skip
         assert bad not in code.replace('"http://www.w3.org/2000/svg"', ""), bad
-    # one write, to one address; the tab's store is for the drafts of the sign-in trip
+    # one place writes, to two addresses; the tab's store is for the drafts of the sign-in trip
     app = name == "app.js"
     assert code.count('"POST"') == code.count("POST") == (1 if app else 0)
-    assert code.count('"/approvals/decide"') == (1 if app else 0)
+    assert code.count('"/approvals/decide"') == code.count('"/item/dispatch"') == (1 if app else 0)
+    assert re.findall(r"\bwrite\((\w+),", code) == (["DECIDE", "DISPATCH"] if app else [])
     assert ("sessionStorage" in code) == app
     if app:
         kept = re.findall(r"sessionStorage\.(\w+)", code)
@@ -274,7 +275,7 @@ def test_the_script_has_no_way_to_run_text_or_draw_it_as_html(name):
 def test_the_app_shows_nothing_that_does_not_work_yet():
     code = CODE.sub("", source("app.js"))
     words = " ".join(re.findall(r'"([^"\\]*)"', code))
-    for bad in ("Dismiss", "Send an agent", "Notification", "situation",
+    for bad in ("Dismiss", "Notification", "situation",
                 "What comes when", "Prototype", "Control plane"):  # fmt: skip
         assert not re.search(rf"\b{bad}\b", words), bad
 

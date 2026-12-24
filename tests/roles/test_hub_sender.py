@@ -48,10 +48,18 @@ def test_the_unit_is_a_user_of_its_own_with_no_secret_and_no_network(tmp_path):
     assert argv[argv.index("--hold-s") + 1] == "3600"
     assert argv[argv.index("--action") + 1] == "agent.job.submit"
     assert argv[argv.index("--state") + 1] == "/var/lib/hnx-hub/state.json"
-    hub = _directives(files["hnx-hub.service"])["SupplementaryGroups"]
-    assert hub == ["hnx-broker-clients", "hnx-hub-sender"]
+    hub_unit = _directives(files["hnx-hub.service"])
+    assert hub_unit["SupplementaryGroups"] == ["hnx-broker-clients", "hnx-hub-sender"]
+    # the hub reads the ledger through the sender's group, and writes nothing there
+    assert unit["StateDirectoryMode"] == ["0750"]
+    assert hub_unit["ReadWritePaths"] == ["/var/lib/hnx-hub"]
+    served = hub_unit["ExecStart"][0].split()
+    assert served[served.index("--sender-socket") + 1] == argv[argv.index("--socket") + 1]
+    assert served[served.index("--sender-ledger") + 1] == argv[argv.index("--ledger") + 1]
+    assert served[served.index("--sender-max-per-hour") + 1] == "6"
     off = _render(tmp_path / "off", "status_hub", HUB)["hnx-hub.service"]
     assert _directives(off)["SupplementaryGroups"] == ["hnx-broker-clients"]
+    assert "--sender" not in off
 
 
 def test_of_the_state_directory_it_gets_the_state_file_only():

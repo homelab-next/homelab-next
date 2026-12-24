@@ -920,15 +920,18 @@
   const ALREADY_APPROVED = "this request is already approved ";
   const DENY_THERE = / Denying it with the Deny button on this card stops it only if it has not run yet\.$/;
 
+  // the one place the app writes from: the hub's closed list of addresses, a form, this origin
+  const write = (address, fields, signal) => fetch(address, {
+    method: "POST", cache: "no-store", credentials: "same-origin", redirect: "manual", signal,
+    headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(fields).toString(),
+  });
+
   /** `{ out }`, `{ ok, status, said }`, `{ refused, status }`, or `{ status }`: nothing is known. */
   async function post(fields) {
     try {
       return await patient(async (signal) => {
-        const answer = await fetch(DECIDE, {
-          method: "POST", cache: "no-store", credentials: "same-origin", redirect: "manual", signal,
-          headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams(fields).toString(),
-        });
+        const answer = await write(DECIDE, fields, signal);
         const status = answer.status;
         if (answer.type === "opaqueredirect" || status === 401) return { out: true };
         const text = await answer.text();
@@ -1229,14 +1232,127 @@
     return item.links.length ? out(item.links[0].href) : null;
   }
 
+  // ---------------------------------------------------------------- send an agent
+  const DISPATCH = "/item/dispatch";
+  const MAX_NOTE = 500;
+  let asked = null; // the confirm step: { url, note, fresh, shown }; a GET never opens it, only a press
+  const dispatched = new Map(); // address of a reading's data -> { phase, said, lost }: one press
+
+  /** Open the confirm step of a reading, from its card or its own page. */
+  function askAgent(reading) {
+    asked = { url: readingData(reading.source, reading.item), note: "", fresh: false };
+  }
+
+  const askButton = (reading) => button("btn wide", () => {
+    askAgent(reading);
+    asked.fresh = true;
+    go(address("/app/reading", reading));
+  }, "Send an agent");
+
+  const readRequest = (send) => (send.request
+    ? way(address("/app/requests", { request: send.request }), "btn wide", "Read its request") : null);
+
+  /** One POST, never a second one: what became of it is read from the hub afterwards. */
+  async function sendAgent(url, send) {
+    const step = send.ask;
+    const note = asked.note.slice(0, MAX_NOTE);
+    const sent = { phase: "sending", said: "", lost: false };
+    dispatched.set(url, sent);
+    asked = null;
+    discard();
+    show();
+    let status = 0;
+    try {
+      await patient(async (signal) => {
+        const answer = await write(DISPATCH, { token: step.token, item: step.item, occurrence: step.occurrence, note }, signal);
+        status = answer.type === "opaqueredirect" ? 401 : answer.status;
+        if (status === 401) return;
+        const text = await answer.text();
+        let doc = null;
+        try {
+          doc = JSON.parse(text);
+        } catch (err) {
+          /* a refusal is plain text */
+        }
+        if (status === 200 && doc && typeof doc.said === "string") {
+          sent.said = doc.ok === true ? "" : doc.said; // a send that worked is said by the reading
+        } else if (status === 405) { // the sender is gone, or the hub sends no agent any more
+          sent.said = "The service that sends agents did not answer, nothing was sent.";
+        } else if (status >= 400 && status < 500) {
+          const line = text.trim().split("\n")[0].replace(/^refused: /, "").slice(0, 200).replace(/\.$/, "");
+          sent.said = "Nothing was sent: " + (line && !line.startsWith("<") ? line : "no reason was given") + ".";
+        } else sent.lost = true;
+      });
+    } catch (err) {
+      sent.lost = true;
+    }
+    if (status === 401) {
+      dispatched.delete(url);
+      barred("out", 401);
+      return;
+    }
+    sent.phase = "done";
+    discard();
+    held.delete(url); // what is recorded is read anew before anything is said of it
+    held.delete(HOME);
+    show();
+    ask();
+  }
+
+  /** What became of a press.  After a lost answer: what the lab has recorded, read since. */
+  function pressed(url, send) {
+    const sent = dispatched.get(url);
+    if (!sent || sent.phase !== "done") return null;
+    const recorded = send && send.state !== "offer";
+    const said = sent.lost ? "The answer was lost. " + (recorded ? "What the lab has recorded is below."
+      : "The lab has nothing recorded for this. Asking again does not make a second job.") : sent.said;
+    return said ? keyed("pressed", set(el("div", "say", said), { role: "status" })) : null;
+  }
+
+  const sentBox = (send) => (send && send.said
+    ? el("div", send.state === "working" || send.state === "solved" ? "say g" : "say", el("b", "", send.said)) : null);
+
+  /** The confirm step as a page of its own. */
+  function confirmPage(back, url, one) {
+    if (!asked.shown) {
+      asked.shown = clocks();
+      setTimeout(show, TAP_MS);
+    }
+    const early = ageOf({ at: asked.shown }) < TAP_MS; // the button stands where the last one stood
+    const note = set(el("input", ""), { id: "agentnote", type: "text", maxlength: String(MAX_NOTE) });
+    note.value = asked.note;
+    note.addEventListener("input", () => {
+      if (asked) asked.note = note.value;
+    });
+    const sendIt = button("btn pri", () => sendAgent(url, one.send), "Send " + one.send.agent);
+    return {
+      title: "Send an agent", tab: back, back,
+      main: [el("h2", "t top", one.name), el("h2", "", "Who goes"),
+        el("div", "card", el("b", "", one.send.agent), el("p", "m", "The hub picks the agent that knows this part.")),
+        el("h2", "", "What it may do"), el("p", "", one.send.ask.confirm),
+        set(el("label", "", "Anything it should know? You can leave it empty."), { for: "agentnote" }),
+        keyed("agentnote " + url, note)],
+      bar: el("div", "btns", button("btn", () => {
+        asked = null;
+        show();
+      }, "Cancel"), early ? set(sendIt, { disabled: "" }) : sendIt),
+    };
+  }
+
   function card(item, now) {
+    const send = item.send;
     const kids = [
       tag(item.tag, item.state), el("div", "t", item.title), el("p", "", item.sentence),
       item.do && el("p", "do", el("b", "", "What to do: "), item.do),
       item.who && el("p", "do", el("b", "", "Who: "), item.who),
+      send && send.said && el("p", "do", el("b", "", oneLine(send.said))),
       item.trend_said && el("p", "m", "Trend: ", item.trend_said, "."),
       el("p", "m", joined(item.when, lastRead(item.last_read, now))),
     ];
+    if (item.reading && send && (send.ask || send.request)) { // a button cannot stand in a link
+      return keyed(item.id, el("div", "card", add(way(address("/app/reading", item.reading), "tap"), kids),
+        send.ask ? askButton(item.reading) : null, readRequest(send)));
+    }
     if (item.reading) return keyed(item.id, add(way(address("/app/reading", item.reading), "card"), kids));
     return keyed(item.id, el("div", "card", kids, item.links.map((l) => out(l.href, "lnk", l.said))));
   }
@@ -1245,7 +1361,8 @@
     if (!count && !calm) return null;
     const more = count - items.length;
     const list = id === "now" ? items.map((i) => card(i, now)) : rows(items.map((i) => keyed(i.id,
-      row(onward(i), i.title, joined(i.who ? "Who: " + i.who : i.sentence, i.when), tag(i.tag, i.state)))));
+      row(onward(i), i.title, joined(i.send && i.send.said ? i.send.said : i.who ? "Who: " + i.who : i.sentence, i.when),
+        tag(i.tag, i.state)))));
     return [heading(title, count), count ? list : el("div", "card", el("p", "", calm)),
       more > 0 ? out("/", "lnk", more + " more on the website") : null];
   }
@@ -1631,6 +1748,11 @@
       const { doc, status, now } = entry;
       if (!doc.readings && status !== 404) return { ...page, main: unmeasured(doc.why) };
       const list = doc.readings || [];
+      const url = readingData(here.source, here.item);
+      const one = list.find((r) => r.send);
+      const send = one && one.send;
+      const busy = (dispatched.get(url) || {}).phase === "sending";
+      if (asked && asked.url === url && send && send.ask && !busy) return confirmPage(back, url, one);
       const home = held.get(HOME);
       const hubs = home && (home.doc.pins || []).some((p) => p.source === here.source && p.item === here.item);
       const mine = pinned(here.source, here.item);
@@ -1638,7 +1760,14 @@
       const pinning = hubs && !mine ? el("p", "m", "Pinned for everybody on this hub.")
         : !mine && (!list.length || pins.length >= MAX_PINS) ? (list.length ? el("p", "m", "You have " + MAX_PINS + " pins. Unpin one to pin this.") : null)
           : button("btn wide", () => pin(here.source, here.item), label);
-      return { ...page, main: [doc.why ? el("div", "card", el("p", "", doc.why)) : null, list.map((one) => reading(one, now)), pinning] };
+      const bar = busy ? set(el("p", "hint busy", "Asking the lab\u2026"), { role: "status" })
+        : send && send.ask ? button("btn pri wide", () => {
+          askAgent(here);
+          show();
+        }, "Send an agent") : null;
+      return { ...page, bar, main: [doc.why ? el("div", "card", el("p", "", doc.why)) : null, pressed(url, send),
+        sentBox(send), send ? readRequest(send) : null,
+        doc.sent_said ? el("div", "say g", el("b", "", doc.sent_said)) : null, list.map((r) => reading(r, now)), pinning] };
     },
 
     lost: () => ({
@@ -1860,7 +1989,11 @@
           Object.assign(form, { before: null, seen: false, read: new Set(), changed: form.changed && { ...form.changed, lines: null }, since: null });
         }
         if (why === "out") stash();
-        if (why === "out" || why === "denied") doubt(); // another may sign in
+        if (why === "out" || why === "denied") {
+          doubt(); // another may sign in
+          asked = null;
+          dispatched.clear(); // else a press and what was typed outlive a lost network
+        }
       } else follow(here);
       page = why ? { stop: why, main: STOPS[why]() } : VIEWS[here.name](here);
     } catch (err) {
@@ -1939,6 +2072,9 @@
     }
     disarm();
     release();
+    if (asked && !asked.fresh) asked = null; // the step is left
+    if (asked) asked.fresh = false;
+    for (const [url, sent] of dispatched) if (sent.phase === "done") dispatched.delete(url);
     arrived = true;
     wantTop = position || 0;
     for (const [url, entry] of [...held]) if (isOld(entry)) held.delete(url);

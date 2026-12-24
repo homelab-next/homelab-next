@@ -342,6 +342,18 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         default="off",
         help="what collect does with the messages, so /settings says it",
     )
+    p.add_argument(
+        "--sender-socket",
+        help="the socket of 'hnx status sender': draw the 'Send an agent' button and serve "
+        "POST /item/dispatch (needs approvals: in --agents, --views and --sender-ledger)",
+    )
+    p.add_argument("--sender-ledger", help="the sender's ledger, read to say what was sent")
+    p.add_argument(
+        "--sender-max-per-hour",
+        type=int,
+        default=6,
+        help="the sender's limit, said before a send (default 6)",
+    )
     common(p, views=True, state=True)
     remote_opts(p, 8099)
     p.add_argument(
@@ -707,6 +719,10 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         clock,
     )
     try:
+        orchestration = _orchestration_site(args, clock)
+        sender = _send_site(args, specs, views, approvals, orchestration, site)
+        if hud is not None:
+            hud.sender = sender
         srv = make_server(
             document,
             host=args.bind or LOOPBACK,
@@ -717,7 +733,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             agents=site,
             strategy=_strategy_site(args, clock),
             projects=_projects_site(args, clock),
-            orchestration=_orchestration_site(args, clock),
+            orchestration=orchestration,
             registers=registers,
             brief=brief,
             changes=_changes_site(args, clock),
@@ -725,6 +741,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             baselines=_baseline_site(args),
             approvals=approvals,
             settings=settings,
+            sender=sender,
             maps=maps,
             hud=hud,
             app=_app_site(hud, approvals, brief, views, registers),
@@ -998,6 +1015,33 @@ def _settings_site(args, views, approvals, clock: Callable[[], float]):
 
     store = PersonStore(args.person_store, clock=clock)
     return SettingsSite(approvals, store, views, mode=args.messages)
+
+
+def _send_site(args, specs, views, approvals, orchestration, agents):
+    """ "Send an agent", with ``--sender-socket``; without the Approvals page's door or the
+    sender's ledger there is none, and that is said."""
+    if not args.sender_socket:
+        return None
+    if approvals is None or not args.sender_ledger:
+        print(
+            "hnx status serve: --sender-socket: no button without approvals: in --agents and "
+            "--sender-ledger",
+            file=sys.stderr,
+        )
+        return None
+    from .send_site import SendSite
+
+    return SendSite(
+        approvals,
+        specs,
+        socket=args.sender_socket,
+        state=args.state,
+        ledger=args.sender_ledger,
+        words=(views.get("words") or {}).get("sources") or {},
+        max_per_hour=args.sender_max_per_hour,
+        jobs=orchestration.store.jobs if orchestration is not None else None,
+        sessions=agents.store.sessions if agents is not None else None,
+    )
 
 
 def _names(reg, guests, registers):
