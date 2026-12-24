@@ -81,7 +81,13 @@ precheck-run: agent-lint prompts-lint injection-check workflows scripts-check de
 precheck-run: ids-check conform-check spdx leak-scan changelog-check docs-site gateway-check bindings-check
 precheck-run: mcp-check contracts private-overlay-check licence-check helpers-lint dup-check tls-lint
 precheck-run: caddy-lint workstation-lint keyring-check run-output-lint invariants hygiene ratchets
-precheck-run: static-tests go-lint actions-lint
+precheck-run: static-tests go-lint actions-lint module-tests
+
+# The module tests the change since BASE can affect (tools/precheck_modules.py, CI's selection
+# rules); in CI itself the test shards run them.
+.PHONY: module-tests
+module-tests:
+	$(PY) tools/precheck_modules.py --base "$(BASE)"
 
 # gofmt, vet and the pinned staticcheck of CI's `go` job, before the push: only when the change touches a
 # Go module, and not in CI, where that job runs them.  Without a Go toolchain it says so and passes.

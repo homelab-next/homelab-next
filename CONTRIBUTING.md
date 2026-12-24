@@ -94,7 +94,9 @@ and generated-docs checks (`docs facts`, systems and capability pages, the scrip
 against the base, the review tier and swap gate, register ids, `shared_helpers_lint`, the leak,
 private-overlay and hygiene scans, `no_raw_endpoints`, `product_name_lint`, `role_lint`, SPDX,
 the changelog check, the invariants register's fast criteria, gofmt, vet and staticcheck when `orchestrator/`
-changed and Go is installed, and the `static` pytest rules. It
+changed and Go is installed, the `static` pytest rules, and the files of `tests/modules` the change can
+affect (`tools/precheck_modules.py`: CI's selection rules for the changed roles, modules and tests; for
+shared code it says that CI runs the rest; it names what it runs, and runs nothing in CI). It
 ends with `precheck: OK in Ns`, or `precheck: FAILED in Ns: <targets>` naming each failed target
 (each target's output is grouped above). The base is the merge base with `origin/main` (fetch
 first); `BASE=<rev>` overrides it, and with no `origin/main` the ratchets are skipped and it says
