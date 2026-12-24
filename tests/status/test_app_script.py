@@ -516,6 +516,13 @@ def test_the_chips_show_a_part_and_the_choice_stays(lab):
     assert "With the lab" not in yours["view"]
     assert "Projects1" in still["headings"] and "Single tasks" not in "".join(still["headings"])
     assert back["headings"] == still["headings"]
+    # a card on which nobody wrote whose turn it is may be the reader's too: said beside the number
+    assert "1 other card does not say whose turn it is" in yours["view"]
+    assert "not say whose turn" not in still["view"]
+    for row in answers[PROJECTS]["doc"]["projects"] + answers[PROJECTS]["doc"]["tasks"]:
+        row["waits_on"] = None
+    steps = (["click", "=With you 1"], "look")  # the decision that waits for a yes
+    assert "5 other cards do not say" in drive(answers, *steps, url="/app/projects")[0]["view"]
 
 
 @in_jsdom
@@ -623,6 +630,13 @@ def test_a_list_of_decisions_that_cannot_be_read_is_no_number(lab):
     assert f"Could not measure{why}" in squeeze(one(lost, url=AT_DECISION)["view"]).replace(
         "measure ", "measure"
     )
+    # a project that names one says that it could not be read, and the other way round
+    named = one(lost, url="/app/projects?project=PRJ-002")
+    assert "Decisions it names1" in named["headings"] and why in named["view"]
+    assert why not in one(lost, url="/app/projects?project=PRJ-003")["view"]
+    board = edit(answers, PROJECTS, why="the board is lost", projects=None, tasks=None)
+    seen = one(board, url=AT_DECISION)
+    assert "Projects that name it" in seen["headings"] and "the board is lost" in seen["view"]
     none = edit(answers, PROJECTS, decisions=None)
     seen = one(none, url="/app/projects")
     assert "ecision" not in seen["view"] and seen["buttons"][:3][-1] == "Not moving 1"

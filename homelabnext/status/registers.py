@@ -677,12 +677,13 @@ _LOADERS = {
 
 
 class Snapshot(NamedTuple):
-    """The copy of the registers a hub shows.  ``dated``: ``fetched`` is a time that can be read;
-    ``stale``: a sentence, or None while the copy is fresh."""
+    """The copy of the registers a hub shows.  ``fetched``: the time as the file says it; ``at``: the
+    same in UTC, or None where it cannot be read; ``stale``: a sentence, or None while the copy is
+    fresh."""
 
     commit: str
     fetched: str
-    dated: bool
+    at: str | None
     stale: str | None
 
 
@@ -828,15 +829,16 @@ class RegistersSite:
         now = self.clock()
         commit = meta.get("commit", "")[:40]
         fetched = meta.get("fetched_at", "")
-        age = None
+        age = at = None
         if fetched:
             try:
                 ts = dt.datetime.fromisoformat(fetched.replace("Z", "+00:00"))
                 if ts.tzinfo is None:
                     ts = ts.replace(tzinfo=dt.UTC)
                 age = max(0.0, now - ts.timestamp())
-            except ValueError:
-                age = None
+                at = ts.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            except (ValueError, OverflowError):
+                age = at = None
         stale = None
         if age is None:
             why = problem or "meta.json carries no readable fetched_at"
@@ -846,7 +848,7 @@ class RegistersSite:
                 f"this snapshot was fetched {_human_age(age)} ago (limit "
                 f"{STALE_AFTER_S // 3600} hours): the register may have changed since."
             )
-        return Snapshot(commit, fetched, age is not None, stale)
+        return Snapshot(commit, fetched, at, stale)
 
     def _snapshot(self) -> str:
         snap = self.snapshot()
@@ -858,7 +860,7 @@ class RegistersSite:
         out = [f'<p class="muted">{line}</p>']
         if snap.stale:
             out.append(
-                f'<div class="pane private"><b class="s fail">STALE{"" if snap.dated else "?"}</b> '
+                f'<div class="pane private"><b class="s fail">STALE{"" if snap.at else "?"}</b> '
                 f"{_e(snap.stale)}</div>"
             )
         return "".join(out)
@@ -943,7 +945,8 @@ class RegistersSite:
     def decisions(self) -> tuple[list[Mapping[str, Any]], Mapping[str, str]] | None:
         """The design decisions of the snapshot and where their pages are; None: this hub is given
         no such list.  Raises :class:`RegisterError` for one that cannot be read."""
-        if not (self.root / FILES[DECISIONS]).exists():
+        path = self.root / FILES[DECISIONS]
+        if not path.exists() and not path.is_symlink():  # a link to nowhere is a list that is lost
             return None
         loaded = self._load(DECISIONS)
         return [r.d for r in loaded.rows], loaded.extra["pages"] or {}
@@ -1467,7 +1470,9 @@ _TAG_CLASS = {
 
 
 def _steps_of(c: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    return [s for s in _list(c.get("steps")) if isinstance(s, Mapping)]
+    """The steps of a card.  One that is only a text counts, as open: dropped, it would leave a
+    project that looks finished."""
+    return [s if isinstance(s, Mapping) else {"text": _t(s)} for s in _list(c.get("steps"))]
 
 
 def _is_project(c: Mapping[str, Any]) -> bool:

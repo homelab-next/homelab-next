@@ -1771,7 +1771,8 @@ state, word and count comes from the function the page draws from.
   one is nobody's turn on the screen. A card may carry `short`, a name for a small screen, and the
   next open step (or a card without steps) `waits_on` (`operator`, `lab`, `other`) with `waits_for`.
   Without a short name the whole title is sent; without `waits_on` it is `null`, which is not the lab's
-  turn. `can_decide` says whether the reader is the operator meant. An old copy has a sentence in
+  turn, and the screen says beside its count of what waits for the reader how many cards name nobody. A
+  step that is only a text counts, as open. `can_decide` says whether the reader is the operator meant. An old copy has a sentence in
   `stale`; a register that cannot be read gives `why` and no list, never an empty one. The cards the
   board makes from the request feed are not in it.
 - **The design decisions.** `decisions` is the list `adr.json` of the same copy, as `hnx registers adr` writes

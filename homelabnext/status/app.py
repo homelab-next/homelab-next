@@ -615,7 +615,7 @@ class AppSite:
         said = {
             **_EMPTY[PROJECTS],
             "stale": snap.stale and snap.stale[0].upper() + snap.stale[1:],
-            "last_read": snap.fetched if snap.dated else None,
+            "last_read": snap.at,
             "commit": _or_none(snap.commit),
             "can_decide": can,
             **decisions(self.registers),

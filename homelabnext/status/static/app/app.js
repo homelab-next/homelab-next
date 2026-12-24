@@ -1486,11 +1486,13 @@
       const tasks = doc.tasks.filter(keeps[work]);
       const decisions = undecided.filter(keeps[work]);
       const unread = short(work);
+      const unsaid = work === "turn" ? [...doc.projects, ...doc.tasks].filter((x) => x.held !== "parked" && x.next !== null && !x.waits_on).length : 0;
       const past = doc.decisions && work === "decisions" ? doc.decisions.length - undecided.length : 0;
       return {
         ...page, age: doc.last_read && "copied " + stamp(doc.last_read, now), main: [
           late, set(el("div", "chips", Object.keys(labels).map(chip)), { role: "group", "aria-label": "Filter the work" }),
           unread ? el("div", "say r", el("b", "", "The decisions could not be read: "), doc.decisions_why) : null,
+          unsaid ? el("div", "say", unsaid + (unsaid === 1 ? " other card does" : " other cards do") + " not say whose turn it is. They are under All.") : null,
           projects.length ? [heading("Projects", projects.length), projects.map((p) => keyed(p.id, way(address("/app/projects", { project: p.id }), "card",
             el("div", "two", whose(p, doc), el("span", "m", joined(p.held === "blocked" && "blocked", moved(p)))), el("div", "t", oneLine(p.short)), ...progress(p.done, p.total, "steps done"),
             p.next ? el("p", "", el("b", "", "Next: "), oneLine(p.steps[p.next - 1].short)) : null)))] : null,
@@ -1529,6 +1531,7 @@
           open.length ? [heading("Still to do", open.length), el("ol", "steps", open.map(step))] : null,
           done.length ? el("details", "fold", el("summary", "", "Done (" + done.length + ")"), el("ol", "steps", done.map(step))) : null,
           rests.length ? [heading("Decisions it names", rests.length), decisionRows(rests, doc)] : null,
+          p.decisions.length && doc.decisions_why ? [heading("Decisions it names", p.decisions.length), unmeasured(doc.decisions_why)] : null,
           rows(row(out(p.href), "The full card", "Notes and results of every step, on the website"))],
       };
     },
@@ -1554,6 +1557,7 @@
           d.build_total ? el("div", "card", progress(d.build_done, d.build_total, "parts built"), d.build_as_of ? el("p", "m", "counted " + d.build_as_of) : null) : null,
           d.status_text ? el("p", "m gap", "Its page says: " + oneLine(d.status_text)) : null,
           named.length ? [heading("Projects that name it", named.length), rows(named.map((p) => keyed(p.id, row(way(address("/app/projects", { project: p.id })), oneLine(p.short), whoseWords(p, doc)))))] : null,
+          doc.projects ? null : [heading("Projects that name it"), unmeasured(doc.why)],
           d.href ? rows(row(out(d.href), "The whole decision", "Its page on the web")) : null],
       };
     },

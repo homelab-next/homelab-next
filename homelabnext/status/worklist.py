@@ -122,14 +122,16 @@ def open_work(site: R.RegistersSite) -> dict[str, Any]:
     ones last, tasks then by priority, else in the board's order.  Raises
     :class:`homelabnext.status.registers.RegisterError`."""
     projects, tasks = [], []
+    seen: Counter[str] = Counter()
     now = site.clock()
     for n, d in enumerate(site.open_cards(), 1):
         # an id tells cards apart in the app's address: a card without one gets its place
         cid = R._t(d.get("id"), 64) or R._t(d.get("ref"), 64) or f"card {n}"
-        if R._is_project(d):
-            projects.append(_project(d, cid, now))
-        else:
-            tasks.append(_task(d, cid))
+        row = _project(d, cid, now) if R._is_project(d) else _task(d, cid)
+        seen[cid] += 1
+        if seen[cid] > 1:  # two cards with one reference: each opens as itself
+            row["id"] = f"{cid} ({seen[cid]})"
+        (projects if "steps" in row else tasks).append(row)
     tasks.sort(key=lambda t: _ORDER.index(t["priority"]))
     for rows in (projects, tasks):
         rows.sort(key=lambda r: (r["held"] == "parked", r["waits_on"] != "operator"))

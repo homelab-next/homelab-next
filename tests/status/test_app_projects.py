@@ -186,6 +186,33 @@ def test_an_old_copy_says_so_and_so_does_one_of_unknown_age(rig):
     assert '<b class="s fail">STALE?</b> the age of this snapshot is unknown' in page
 
 
+def test_when_it_was_copied_is_said_in_one_zone(rig):
+    meta = rig.registers_dir / "meta.json"
+    given = json.loads(meta.read_text(encoding="utf-8"))
+    for said, at in (("2026-09-21T10:00:00", "2026-09-21T10:00:00Z"),
+                     ("2026-09-21T10:00:00+02:00", "2026-09-21T08:00:00Z")):  # fmt: skip
+        meta.write_text(json.dumps({**given, "fetched_at": said}), encoding="utf-8")
+        assert rig.get(PROJECTS)["last_read"] == at
+
+
+def test_a_step_that_is_only_a_text_is_still_to_do(rig):
+    board(rig, project("Ask for the key", step(2, "done")), project("Only a text", id="PRJ-010"))
+    first, second = rig.get(PROJECTS)["projects"]
+    assert (first["done"], first["total"], first["next"]) == (1, 2, 1)
+    assert first["steps"][0]["short"] == "Ask for the key" and second["total"] == 1
+    page = rig.raw("/kanban")[2].decode()
+    assert "1/2 steps" in page and "0/1 steps" in page
+
+
+def test_two_cards_with_one_reference_are_two_cards(rig):
+    a, b = ({"ref": "R1", "title": t, "column": "todo", "date": "2026-09-01"} for t in ("a", "b"))
+    board(rig, a, b, project(step(1), id=None, ref="R1"))
+    doc = rig.get(PROJECTS)
+    rows = doc["projects"] + doc["tasks"]
+    assert sorted(r["id"] for r in rows) == ["R1", "R1 (2)", "R1 (3)"]
+    assert {r["href"] for r in rows} == {"/kanban?q=R1"}
+
+
 @pytest.mark.parametrize("broken", ["cards: [", "cards: 7", None])
 def test_a_register_that_cannot_be_read_shows_no_list_and_no_old_one(rig, broken):
     assert rig.get(PROJECTS)["projects"]
@@ -281,6 +308,13 @@ def test_a_list_that_cannot_be_read_is_not_an_empty_one(rig, given, why):
     doc = rig.get(PROJECTS)
     assert doc["decisions"] is None and doc["decisions_why"].startswith(why)
     assert len(doc["projects"]) == 3  # the board is another file
+
+
+def test_a_link_to_a_list_that_is_gone_is_not_a_hub_without_one(rig):
+    path = rig.registers_dir / "adr.json"
+    path.unlink()
+    path.symlink_to(rig.registers_dir / "gone.json")
+    assert rig.get(PROJECTS)["decisions_why"].startswith("adr.json not found")
 
 
 def test_a_hub_without_the_list_says_nothing_of_it_and_a_broken_board_keeps_it(rig):
