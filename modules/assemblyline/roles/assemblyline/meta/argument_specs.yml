@@ -128,6 +128,10 @@ argument_specs:
         type: bool
         description: Set the existing administrator's password to the stored value on every apply.
         default: false
+      assemblyline_handin_accounts: &idhandin
+        type: dict
+        description: 'Accounts that can only hand in files, each with the secret:<name> of its API key''s value (at least 32 letters and digits).'
+        default: {}
       assemblyline_elastic_login_ref: &id029
         type: str
         description: secret:<name> of the datastore superuser's password.
@@ -311,6 +315,7 @@ argument_specs:
       assemblyline_admin_user: *id027
       assemblyline_admin_login_ref: *id028
       assemblyline_admin_set_from_store: *idpwenf
+      assemblyline_handin_accounts: *idhandin
       assemblyline_elastic_login_ref: *id029
       assemblyline_filestore_login_ref: *id030
       assemblyline_service_api_ref: *id031
@@ -376,6 +381,7 @@ argument_specs:
       assemblyline_admin_user: *id027
       assemblyline_admin_login_ref: *id028
       assemblyline_admin_set_from_store: *idpwenf
+      assemblyline_handin_accounts: *idhandin
       assemblyline_elastic_login_ref: *id029
       assemblyline_filestore_login_ref: *id030
       assemblyline_service_api_ref: *id031

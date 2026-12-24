@@ -30,6 +30,13 @@
           | reject('match', assemblyline_ref_pattern) | list | length == 0"
       - "[assemblyline_admin_login_ref, assemblyline_elastic_login_ref, assemblyline_filestore_login_ref, assemblyline_service_api_ref]
           | unique | list | length == 4"
+      # accounts that only hand in files: never the administrator, each with a secret of its own
+      - assemblyline_handin_accounts is mapping
+      - assemblyline_handin_accounts.keys() | reject('match', assemblyline_account_pattern) | list | length == 0
+      - assemblyline_admin_user not in assemblyline_handin_accounts
+      - assemblyline_handin_accounts.values() | reject('match', assemblyline_ref_pattern) | list | length == 0
+      - "([assemblyline_admin_login_ref, assemblyline_elastic_login_ref, assemblyline_filestore_login_ref, assemblyline_service_api_ref]
+          + assemblyline_handin_accounts.values() | list) | unique | list | length == 4 + assemblyline_handin_accounts | length"
       # services: a list of {name, image}; CAPE is never in it (only a backend adds it)
       - assemblyline_services is sequence and assemblyline_services is not string
       - assemblyline_health_ca is match(assemblyline_path_pattern)

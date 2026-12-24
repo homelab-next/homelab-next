@@ -16,6 +16,9 @@
 #                     HNX_ADMIN_PASSWORD), the way upstream's own bootstrap does
 #   HNX_MODE=password set HNX_ADMIN_USER's password to the value on the first line of stdin, only
 #                     when it differs (this mode runs as ``python3 -c``, so stdin is the value's)
+#   HNX_MODE=handin   an account that can only hand in files (HNX_HANDIN_USER): its one API key, named
+#                     ``folder``, takes the value on the first line of stdin (``python3 -c`` as above);
+#                     no password anybody knows, no right to read a result, a file or a setting
 #   HNX_MODE=wanted   queue every service of the configured list that is not installed: the updater reads that
 #                     list only while the appliance is empty, so a service added later would never come
 #   HNX_MODE=cape     HNX_CAPE_BACKEND (json {host, port}) + HNX_CAPE_TOKEN: set the CAPE service's
@@ -71,6 +74,69 @@ elif mode == "password":
         ds.user.commit()
         print("HNX-PASSWORD changed")
 
+elif mode == "handin":
+    import secrets
+
+    from assemblyline.common.security import get_password_hash, verify_password
+    from assemblyline.odm.models.apikey import Apikey, get_apikey_id
+    from assemblyline.odm.models.user import User
+
+    user = os.environ["HNX_HANDIN_USER"]
+    value = sys.stdin.readline().rstrip("\n")
+    if len(value) < 32:
+        sys.exit("HNX-HANDIN nothing to set: no value, or shorter than 32 characters")
+    # what makes it one of these: a person's account of the same name is never taken over
+    mark = "Hands in files, reads nothing"
+    want = {
+        "type": ["custom"],
+        "roles": ["apikey_access", "submission_create"],
+        "can_impersonate": False,
+    }
+    account = ds.user.get_if_exists(user, as_obj=False)
+    if account is not None and (account["name"] != mark or account["type"] != ["custom"]):
+        sys.exit("HNX-HANDIN refused: that account exists and is not one of these")
+    if account is not None and not account["is_active"]:
+        # switched off by an administrator, perhaps because its key got out: an apply does not undo that
+        print("HNX-HANDIN left switched off")
+        raise SystemExit(0)
+    changed = False
+    if account is None or {**account, "roles": sorted(account["roles"])} != {**account, **want}:
+        base = account or {
+            "agrees_with_tos": "NOW",
+            "name": mark,
+            "uname": user,
+            "submission_quota": 50,
+            # the field is required; the value is thrown away, so nobody can sign in with it
+            "password": get_password_hash(secrets.token_urlsafe(48)),
+        }
+        ds.user.save(user, User({**base, **want}))
+        ds.user.commit()
+        changed = True
+    key_id = get_apikey_id("folder", user)
+    key = ds.apikey.get_if_exists(key_id, as_obj=False)
+    if (
+        key is None
+        or key["roles"] != ["submission_create"]
+        or key["acl"] != ["C"]
+        or key.get("expiry_ts")
+        or not verify_password(value, key["password"])
+    ):
+        ds.apikey.save(
+            key_id,
+            Apikey(
+                {
+                    "acl": ["C"],
+                    "roles": ["submission_create"],
+                    "password": get_password_hash(value),
+                    "uname": user,
+                    "key_name": "folder",
+                }
+            ),
+        )
+        ds.apikey.commit()
+        changed = True
+    print("HNX-HANDIN " + ("changed" if changed else "unchanged"))
+
 elif mode == "wanted":
     from assemblyline.remote.datatypes import get_client
     from assemblyline.remote.datatypes.hash import Hash
@@ -118,13 +184,23 @@ elif mode == "cape":
                 "ub": {"x64": [], "x86": []},
             }
         want = True
+        # one copy of the service for each analysis machine: a further copy only waits for a machine, and its file
+        # is given up at the service's time limit (800 s, about three analyses). What no copy takes waits in the queue
+        copies = max(1, len(images))
     else:
         want = False
-    if delta.get("enabled") == want and delta.get("config") == config:
+        copies = delta.get("licence_count")
+    if (
+        delta.get("enabled") == want
+        and delta.get("config") == config
+        and delta.get("licence_count") == copies
+    ):
         print("HNX-CAPE unchanged %s" % ("enabled" if want else "disabled"))
     else:
         delta["config"] = config
         delta["enabled"] = want
+        if copies is not None:
+            delta["licence_count"] = copies
         ds.service_delta.save("CAPE", ds.service_delta.model_class(delta))
         # what the UI sends after a change: the scaler restarts the service, which reads its settings only at start
         from assemblyline.odm.messages.changes import Operation

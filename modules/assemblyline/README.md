@@ -56,6 +56,12 @@ which run beside the compose project, and the disk is this module's own choice: 
   health sign-in; with `assemblyline_admin_set_from_store: true` an apply also sets the existing
   account to it, the value on stdin), the datastore superuser, the filestore root and the service-API key. They are
   written only to per-container env files (0600), never into the compose file or the configuration.
+* **Accounts that only hand in files** (`assemblyline_handin_accounts`, `{account: secret:<name>}`; none by default): for a
+  program that submits, for example, what lands in a folder. The account has the roles `apikey_access` and
+  `submission_create`, its one key (`folder:<value>`) has `submission_create` alone, and nobody knows its password. It
+  cannot read a result, a file or a service's settings; it can see the names of the installed services. An apply repairs
+  the roles and the key; an account that an administrator switched off stays off, and an account the module did not make is
+  refused. An account taken out of the list stays until an administrator removes it.
 * **Services.** `assemblyline_services` is a list of `{name, image}`; the default is a small static
   set that needs no external account (Extract, Characterize, PE, ELF, Oletools, PDFId, FrankenStrings,
   YARA, Safelist, Badlist). The updater installs them on its first start from upstream's `stable`
@@ -89,6 +95,8 @@ assemblyline_cape_backend:
   windows_x64_images: [cape-win1]   # the 64-bit Windows analysis machines (each name also a tag of that machine in CAPE)
 ```
 
+The service runs as many copies as machines are listed: a further copy would only wait for a machine until the
+service's time limit gives its file up, while a file in the queue waits as long as it takes.
 Without `windows_x64_images` the service accepts no machine (its allowed list is empty) and every
 file comes back with "Requested Image Does Not Exist". A machine is picked when its name holds one of
 the names, and the service asks CAPE for that name as a tag; the cape module tags its machine with its

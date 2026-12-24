@@ -73,7 +73,8 @@ assemblyline_handoff_key_ref: "{{ ('' if assemblyline_ghidra_handoff | length ==
 assemblyline_refs: >-
   {{ [assemblyline_admin_login_ref, assemblyline_elastic_login_ref, assemblyline_filestore_login_ref, assemblyline_service_api_ref]
      + ([assemblyline_cape_token_ref] if assemblyline_cape_backend | length > 0 else [])
-     + ([assemblyline_handoff_key_ref] if assemblyline_ghidra_handoff | length > 0 else []) }}
+     + ([assemblyline_handoff_key_ref] if assemblyline_ghidra_handoff | length > 0 else [])
+     + (assemblyline_handin_accounts.values() | list) }}
 # the CAPE host and port the service is configured with, taken from the backend url
 assemblyline_cape_host: "{{ assemblyline_cape_backend.url | regex_replace('^http://([^:/]+).*$', '\\1') if assemblyline_cape_backend | length > 0 else '' }}"
 assemblyline_cape_port: "{{ (assemblyline_cape_backend.url | regex_replace('^http://[^:/]+(:([0-9]+))?/?$', '\\2') or '80') if assemblyline_cape_backend | length > 0 else '' }}"
