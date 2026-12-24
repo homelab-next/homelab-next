@@ -12,6 +12,7 @@
 #     "1": the run ended failed, incomplete (a limit, or no patch) or interrupted
 #     "2": a refusal (not offered, an unknown target or finding, the gateway off, an unconfirmed finding)
 #     "3": run by the wrong user
+#     "4": a validate run came to its end and did not confirm every finding (a hint for a person, no clearance)
 """``hnx-raptor findings|understand|validate|patch``: what follows a scan, with a local model.
 
 The role installs this file for the wrapper (``hnx_raptor.py``), which passes itself in as ``w``
@@ -59,6 +60,10 @@ COMMANDS = ("findings", "understand", "validate", "patch")
 MODEL_COMMANDS = ("understand", "validate", "patch")
 FINDING_ID_RE = re.compile(r"^[0-9a-f]{10}\Z")
 VERDICTS = ("confirmed", "not_confirmed", "undecided")
+UNPARSED = "the answer did not parse"
+#: the exit code of a validate run that came to its end with a finding it did not confirm
+LEFT_OPEN = 4
+HINT = "a hint for a person, never a clearance: the finding stands until a person has looked"
 CALL_MAX_TOKENS = 8192
 CALL_LEAST_TOKENS = 512
 CALL_TIMEOUT_S = 600
@@ -254,7 +259,8 @@ SLASHES = r"//[^\n]*"
 #: a regular expression literal of JavaScript, where one can start: its ``/*`` is no comment
 JS_REGEX = (
     r"(?:(?<=[(,=:\[!&|?{};])|(?<=[(,=:\[!&|?{};] )|^[ \t]*|(?<=return ))"
-    r"/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/"
+    # not "/>" of a JSX tag, and a slash that opens a comment closes no expression
+    r"/(?![*/>])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/(?![*/])"
 )
 
 
@@ -296,13 +302,15 @@ def file_type(path: str, lines: list[str]) -> tuple | None:
     """How ``path`` is read, or None: there is no rule for its comments, so nothing of it is shown."""
     name = path.rsplit("/", 1)[-1].lower().removesuffix(".j2")
     ending = name.rsplit(".", 1)[-1] if "." in name else ""
-    if name.startswith(("dockerfile", "makefile", "containerfile")) or (
+    if ending in TYPES:  # the extension decides: dockerfile_parser.go is Go
+        return TYPES[ending]
+    if name.partition(".")[0] in ("dockerfile", "makefile", "containerfile") or (
         name.startswith("requirements") and ending == "txt"
     ):
         return HASH
     if not ending and lines and re.match(r"#!.*\b(ba|z)?sh\b", lines[0]):
         return HASH
-    return TYPES.get(ending)
+    return None
 
 
 def is_python(path: str, lines: list[str]) -> bool:
@@ -576,8 +584,12 @@ def checked_evidence(items: object, shown: dict) -> tuple[list[dict], int]:
 def judge(answer: dict | None, shown: dict) -> dict:
     """The verdict that stands: the model's, only with a checked line on its side."""
     result = {"verdict": "undecided", "reason": "", "evidence_for": [], "evidence_against": []}
-    if answer is None or answer["verdict"] not in VERDICTS:
-        return result | {"reason": "the answer did not parse"}
+    if (
+        answer is None
+        or answer["verdict"] not in VERDICTS
+        or not all(isinstance(answer[k], list) for k in ("evidence_for", "evidence_against"))
+    ):
+        return result | {"reason": UNPARSED}
     bad = 0
     for key in ("evidence_for", "evidence_against"):
         result[key], wrong = checked_evidence(answer[key], shown)
@@ -646,6 +658,8 @@ def new_lines(
 
 def unified(path: str, old: list[str], new: list[str]) -> str:
     """A diff git can apply, from lines split at ``\\n`` only."""
+    if not path.isprintable():  # a line end in a name would write a header of its own
+        raise ValueError("the file's name is not printable")
 
     def kept_ends(lines: list[str]) -> list[str]:
         ended = [x + "\n" for x in lines[:-1]]
@@ -727,7 +741,14 @@ def validate_step(w, cfg, run: dict, repo: str, work: str, model: Model, out_dir
             results.append(entry)
     finally:
         counts = {v: sum(r["verdict"] == v for r in results) for v in VERDICTS}
+        counts["unparsed"] = sum(r.get("reason") == UNPARSED for r in results)
         run["counts"] = counts | {"asked": len(run["findings"]), "judged": len(results)}
+        if counts["unparsed"]:
+            run["gaps"].append(f"{counts['unparsed']} answer(s): {UNPARSED}")
+        if counts["not_confirmed"] or counts["undecided"]:
+            run["notes"].append(
+                f"{counts['not_confirmed']} not confirmed, {counts['undecided']} undecided: {HINT}"
+            )
         run["lines"] = [
             f"{r['id']} {r['verdict']} {r['rule']} {shown_name(r['file'])}:{r['line']}"
             + (f" ({r['reason']})" if r["reason"] else "")
@@ -737,6 +758,7 @@ def validate_step(w, cfg, run: dict, repo: str, work: str, model: Model, out_dir
             "schema": "hnx-raptor-validation/1",
             "source_run": run["source_run"],
             "target": run["target"],
+            "note": f"not_confirmed and undecided are {HINT}",
             "results": results,
         }
         write(os.path.join(out_dir, "validation.json"), json.dumps(document, indent=2) + "\n")
@@ -747,6 +769,9 @@ def patch_step(w, cfg, run: dict, repo: str, work: str, model: Model, out_dir: s
     finding = verdict["finding"]
     path = finding["file"]
     run["counts"] = {"patches": 0}
+    if not path.isprintable():
+        run["gaps"].append("no patch: the file's name is not printable")
+        return
     source = read_source(repo, path)
     if source is None or hashlib.sha256(source[0]).hexdigest() != verdict["file_sha256"]:
         run["gaps"].append("the file changed since it was validated")
@@ -817,12 +842,12 @@ def understand_step(w, cfg, run: dict, repo: str, work: str, model: Model, out_d
                 keep |= set(range(n - 8, n + 9))
             shown = {path: {n: view[n - 1] for n in sorted(keep) if 0 < n <= len(view)}}
             answer = model.ask(ASK_UNDERSTAND, render(shown), {"purpose", "inputs"})
-            if answer is None:
+            if answer is None or not isinstance(answer["inputs"], list):
                 described.append({"file": path, "purpose": "", "inputs": [], "parsed": False})
                 continue
             items = [
                 i | {"file": path, "why": i.get("what", "")}
-                for i in (answer["inputs"] if isinstance(answer["inputs"], list) else [])
+                for i in answer["inputs"]
                 if isinstance(i, dict)
             ]
             good, bad = checked_evidence(items, shown)
@@ -845,6 +870,8 @@ def understand_step(w, cfg, run: dict, repo: str, work: str, model: Model, out_d
             "unparsed": sum(not d["parsed"] for d in described),
             "inputs_quoted": sum(len(d["inputs"]) for d in described),
         }
+        if run["counts"]["unparsed"]:
+            run["gaps"].append(f"{run['counts']['unparsed']} file(s) not described: {UNPARSED}")
         run["lines"] = [f"{shown_name(d['file'])}: {len(d['inputs'])} input(s)" for d in described]
         document = {
             "schema": "hnx-raptor-understanding/1",
@@ -931,6 +958,13 @@ def plan(w, cfg: dict, cmd: str, args: list[str]) -> dict:
     return {"target": target, "source_run": source, "findings": chosen}
 
 
+def exit_code(outcome: str, counts: dict) -> int:
+    """0 is never "nothing there": a validate run with a finding it did not confirm ends ``LEFT_OPEN``."""
+    if outcome != "succeeded":
+        return 2 if outcome == "refused" else 1
+    return LEFT_OPEN if counts.get("not_confirmed") or counts.get("undecided") else 0
+
+
 def assess(w, cfg: dict, cmd: str, run: dict, gateway: tuple, installed: int) -> int:
     """One analysis run with its record; the caller holds the lock."""
     run_id = w.datetime.datetime.now(w.datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -988,7 +1022,7 @@ def assess(w, cfg: dict, cmd: str, run: dict, gateway: tuple, installed: int) ->
         record |= {
             "ended_utc": w.now(),
             "outcome": outcome,
-            "exit_code": {"succeeded": 0, "refused": 2}.get(outcome, 1),
+            "exit_code": exit_code(outcome, run["counts"]),
             "detail": detail,
             "counts": run["counts"],
             "model": {"role": model.role, "calls": model.calls, "tokens": model.tokens},

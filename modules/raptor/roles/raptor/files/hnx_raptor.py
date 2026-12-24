@@ -13,6 +13,7 @@
 #     "1": the run ended failed, timed-out, interrupted, incomplete (a limit of an analysis) or degraded (not every rule ran, code was left unread that is no known gap, or that cannot be told), the framework could not start or missed the sample's finding, or the rules are not as recorded or could not be fetched whole
 #     "2": a refusal (a target not on the allowlist or not in a known form, a bundle that fails its checks, another run going, an unfinished install, no namespaces to scan in, an unusable config, a snapshot that fails its checks)
 #     "3": run by the wrong user
+#     "4": a validate run did not confirm every finding it judged (hnx_raptor_analyse.py)
 """The operator-started wrapper for the RAPTOR self-assessment framework (modules/raptor README).
 
     hnx-raptor probe                 start the framework far enough to see it can run (--version), as the service user

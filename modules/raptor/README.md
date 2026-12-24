@@ -203,6 +203,10 @@ sudo hnx-raptor understand bundle:<name>@<commit>          # what the code does,
   An answer that does not parse is `undecided`, and so is a finding in a file whose comments cannot be told
   (no rule for its type, or Python that does not parse): nothing of such a file is shown. **It is still a model's opinion**: a string in the code can
   try to steer it, and a quoted line shows that the line is there, not that the reasoning is right.
+- **"Not confirmed" is a hint for a person, never a clearance.** No finding disappears by it: the scan's
+  report stays as it is, `validation.json` keeps the finding with its verdict and evidence, the summary counts
+  `not_confirmed` on its own, and a `validate` run that did not confirm everything it judged exits **4**
+  (0 means all confirmed). Blanking comments cannot be complete and strings in the code stay visible.
 - **A patch is a file** (`report/patch-<id>.diff`), built by the program from the checked edit of the
   finding's file. Nothing applies, commits or sends it. Comments the model did not see can be lost in the
   replaced lines; `comment_lines_dropped` counts them.
@@ -210,7 +214,7 @@ sudo hnx-raptor understand bundle:<name>@<commit>          # what the code does,
   shows counts, rule ids, file names and line numbers, never code.
 - **Limits** per run: `raptor_max_findings` (10), `raptor_max_files` (12, for `understand`),
   `raptor_max_model_tokens` (300000), `raptor_analysis_timeout_s` (3600). A run that hits one, or ends
-  without the patch asked for, is `incomplete` (exit 1).
+  without the patch asked for, is `incomplete` (exit 1); so is one with an answer that did not parse.
 - **Not offered:** exploits, proofs of concept against anything running, fuzzing, web or agent modes.
 
 Why not upstream's own: `understand` and `validate` run inside a Claude Code session
