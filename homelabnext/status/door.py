@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import re
 import urllib.parse
 from collections.abc import Callable
@@ -127,6 +128,11 @@ def verify(key: bytes, token: str, now: float, *bound: str) -> bool:
     return hmac.compare_digest(got, mac(key, issued, *bound))
 
 
+#: what a person is told when a write's form is not the one this hub process drew: the item key
+#: is new at each start, and a form also ages out
+STALE_FORM = "this page is out of date (the hub may have restarted): reload the page and try again"
+
+
 # ---------------------------------------------------------------- the door
 class Door:
     """The checks of a write for one hub: who is let in, from where, with what form."""
@@ -183,12 +189,18 @@ class Door:
     def item_token(self, route: str, item: str, occurrence: str, user: str) -> str:
         """The form token of a write on ``item``: bound to the route, the item, the occurrence
         the person saw and the person."""
-        return mint(self._item_key, int(self.clock()), route, item, occurrence, self.issuer, user)
+        bound = self._item_bound(route, item, occurrence, user)
+        return mint(self._item_key, int(self.clock()), bound)
 
     def item_token_ok(self, token: str, route: str, item: str, occurrence: str, user: str) -> bool:
-        return verify(
-            self._item_key, token, self.clock(), route, item, occurrence, self.issuer, user
-        )
+        bound = self._item_bound(route, item, occurrence, user)
+        return verify(self._item_key, token, self.clock(), bound)
+
+    def _item_bound(self, route: str, item: str, occurrence: str, user: str) -> str:
+        """The values of an item token as one string no other values give: an item's name may
+        hold the line break that :func:`mac` puts between values.  A decision's token keeps the
+        bytes it always had."""
+        return json.dumps([route, item, occurrence, self.issuer, user])
 
 
 class Attempt:

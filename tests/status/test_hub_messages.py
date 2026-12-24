@@ -427,3 +427,36 @@ def test_a_store_left_with_a_journal_by_a_killed_writer_still_reads(tmp_path, cl
     assert (tmp_path / "p.sqlite-journal").exists()
     assert store.get("operator").levels == {"alarms": "off"}
     assert [t for _, t in store.unannounced()] == ["one"]
+
+
+# ---------------------------------------------------------------- a thing that disappears
+def test_what_disappears_while_off_says_nothing_then_or_later(world):
+    read, run = world
+    read("alerts", {"HighCpu:web-1": "fail", "HighCpu:web-2": "fail"})
+    assert len(run()) == 2
+    read("alerts", {"HighCpu:web-2": "fail"})  # an alert that ended is no longer listed
+    assert run([Settings(1, {"alarms": "off"})]) == []
+    assert run() == []
+
+
+def test_what_disappears_is_named_like_the_rest_on_its_category_s_topic(world):
+    read, run = world
+    read("jobs", {"backup": "fail"})
+    assert len(run()) == 1
+    read("jobs", {})
+    (m,) = run()
+    assert m.body == "Checks: jobs, backup is no longer reported."
+    assert m.topic == "lab-checks"
+
+
+def test_a_source_that_is_gone_from_the_hub_counts_as_the_change_category(make_hub, clock, outbox):
+    hub = make_hub(SPECS)
+    notifier = Notifier(outbox, hub.store, clock=clock, namespace="messages")
+    hub.record(SourceResult("jobs", (Draft("backup", "fail", "the run failed"),)))
+    messages.send(hub, site_views(), notifier, ())
+    del hub.specs["jobs"]
+    off = [Settings(1, {"alarms": "off"})]
+    before = len(outbox.sent)
+    messages.send(hub, site_views(), notifier, off)
+    messages.send(hub, site_views(), notifier, ())
+    assert outbox.sent[before:] == []

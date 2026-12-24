@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import threading
 import urllib.parse
@@ -217,8 +219,8 @@ def test_the_door_refuses(hub_at, tmp_path, headers, origin, ctype, code, reason
         ({"night_start": "22:00"}, 400, "night hours need"),
         ({"night_start": "22:00", "night_end": "22:00"}, 400, "night hours need"),
         ({"night_start": "25:00", "night_end": "06:00"}, 400, "a night hour is"),
-        ({"token": "1.fake0deadbeef"}, 403, "bad or expired form token"),
-        ({"token": ""}, 403, "bad or expired form token"),
+        ({"token": "1.fake0deadbeef"}, 403, "reload the page and try again"),
+        ({"token": ""}, 403, "reload the page and try again"),
     ],
 )
 def test_a_bad_form_is_refused(hub_at, change, code, reason):
@@ -258,6 +260,28 @@ def test_an_item_token_is_not_signed_with_the_approvals_key(hub_at, clock):
     base, _, site, _ = hub_at()
     forged = door.mint(KEY, int(clock()), door.NOTIFY, "notify", "0", "sso", "operator")
     assert post(base, {**fields(site, level__data="off"), "token": forged})[0] == 403
+
+
+@pytest.mark.parametrize(
+    "one, other",
+    [
+        (("a\nb", "c"), ("a", "b\nc")),
+        (("a", "b\noperator"), ("a\nb", "operator")),
+    ],
+)
+def test_no_two_things_share_a_token(hub_at, one, other):
+    gate = hub_at()[1].door()
+    token = gate.item_token(door.NOTIFY, *one, "operator")
+    assert gate.item_token_ok(token, door.NOTIFY, *one, "operator")
+    assert not gate.item_token_ok(token, door.NOTIFY, *other, "operator")
+
+
+def test_the_bytes_of_a_decision_token_are_unchanged(hub_at):
+    """An open approval form stays good over an update of the hub."""
+    approvals = hub_at()[1]
+    signed = "\n".join(("1000", RID, DIGEST, approvals.settings.issuer, "operator"))
+    want = hmac.new(approvals._key, signed.encode("utf-8"), hashlib.sha256).hexdigest()
+    assert approvals._mac(1000, RID, DIGEST, "operator") == want
 
 
 def test_an_old_token_is_refused(hub_at, clock):

@@ -207,7 +207,7 @@ class SettingsSite:
             return attempt.refuse(400, VIEW, "night hours need a start and a different end")
         revision = int(f["revision"])
         if not gate.item_token_ok(f["token"], door.NOTIFY, ITEM, f["revision"], user):
-            return attempt.refuse(403, VIEW, "bad or expired form token")
+            return attempt.refuse(403, VIEW, door.STALE_FORM)
         levels = {c: f[f"level.{c}"] for c in ours}
         try:
             old = self.store.get(user)

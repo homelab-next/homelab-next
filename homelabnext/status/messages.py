@@ -191,6 +191,12 @@ def forget_others(store: Any, keep: str | None) -> None:
             store.delete(key)
 
 
+def _head(category: Mapping[str, Any], words: Mapping[str, Any], sid: str, item: str) -> str:
+    """How a message names what it is about: category, the source's title, the item."""
+    title = (words.get(sid) or {}).get("title") or sid
+    return f"{category['title']}: {title if item == '_source' else f'{title}, {item}'}"
+
+
 def send(
     hub: Any,
     views: Mapping[str, Any],
@@ -252,10 +258,8 @@ def send(
             if not problem:
                 notifier.clear(key)  # over while off: nothing is owed about it later
             continue
-        title = (words.get(sid) or {}).get("title") or sid
-        thing = title if item == "_source" else f"{title}, {item}"
         sentence = " ".join(str(row["summary"]).split())[:_SENTENCE]
-        head = f"{category['title']}: {thing}"
+        head = _head(category, words, sid, item)
         msg = Message(
             key=key,
             title=PROBLEM_TITLE,
@@ -276,11 +280,31 @@ def send(
         key = nk[len(notifier.namespace) + 1 :]
         if not nk.startswith(pre) or key in seen or key.split("/")[1] in dead:
             continue
-        if notifier.state_of(key) != "ok":
-            body = f"{key[len(PREFIX) + 1 :]} is no longer reported by its source."
-            msg = Message(key=key, title=PROBLEM_TITLE, body=body, tags=("status",))
-            if notifier.report(key, "ok", msg):
-                sent.append(key)
+        if notifier.state_of(key) == "ok":
+            continue
+        _, sid, _module, item = key.split("/", 3)
+        spec = hub.specs.get(sid)
+        # a source the hub no longer has counts as the change category
+        said = (entry_of(entries, sid, spec) if spec is not None else None) or {}
+        cid = said["category"] if said.get("category") in categories else change
+        category = categories[cid]
+        if (
+            said.get("no_switch")
+            or _own_alarm(spec, item)
+            or not category.get("hub_sends", True)
+            or levels[cid] == "off"
+        ):
+            notifier.clear(key)  # over while off: nothing is owed about it later
+            continue
+        msg = Message(
+            key=key,
+            title=PROBLEM_TITLE,
+            body=f"{_head(category, words, sid, item)} is no longer reported.",
+            tags=("status", cid),
+            topic=topic_of(views, cid),
+        )
+        if notifier.report(key, "ok", msg):
+            sent.append(key)
     return sent
 
 
