@@ -11,9 +11,10 @@ import json
 import re
 import subprocess
 from email.utils import formatdate
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote
 
 import app_driver
+import code_reader
 import pytest
 from status_helpers import T0
 from test_app import BOTH, BUSY, NASTY, Rig, d, proposal_row
@@ -46,6 +47,7 @@ VIEWS = [
     "/app/projects",
     AT_PROJECT,
     AT_DECISION,
+    "/app/hubs",
 ]
 
 in_jsdom = pytest.mark.skipif(
@@ -223,6 +225,42 @@ def test_more_has_the_brief_the_websites_pages_and_who_is_signed_in(lab):
               "requests": None, "waiting": None, "why": "It could not be built."}}  # fmt: skip
     unknown = one({**answers, REQUESTS: failed}, url="/app/more")
     assert "Asoperator" in unknown["view"] and "read requests" not in unknown["view"]
+
+
+@in_jsdom
+def test_the_code_for_another_phone_holds_the_address_and_the_name(lab):
+    answers = told(lab)
+    assert "/app/hubs" in [h for h, _ in one(answers, url="/app/more")["links"]]
+    sizes = set()
+    # names of several lengths, so that several sizes of code are drawn; then one that does not fit
+    for name in [
+        "Lab hub",
+        *("Orchard & hub #1 +"[:n].strip() for n in (1, 9)),
+        "x" * 24,
+        "%" * 14,
+        "#" * 20,
+        "\u4e2d" * 40,
+    ]:
+        shell = appshell.page(AppNames(name, "Hub", "Turn it on.")).decode()
+        seen = one(answers, url="/app/hubs", shell=shell)
+        assert (
+            seen["h1"] == ["Hubs"] and name in seen["view"] and "Signed inoperator" in seen["view"]
+        )
+        ((path, box, role),) = seen["code"]
+        lines = code_reader.grid(path)
+        # a camera needs four light squares on every side, and a screen reader a picture
+        assert box == f"0 0 {len(lines) + 8} {len(lines) + 8}" and role == "img"
+        sizes.add(len(lines))
+        address, _, rest = code_reader.read(lines).partition("#")
+        assert address == f"{ORIGIN}/app"
+        # what anybody may read and nothing else: no person, no sign-in
+        want = {} if name[0] == "\u4e2d" else {"v": ["1"], "name": [name]}
+        assert parse_qs(rest, strict_parsing=bool(rest)) == want
+        assert ("address and name" in seen["view"]) == bool(want)
+    # dark on light, also on the dark page
+    css = (appshell.STATIC / "app.css").read_text()
+    assert ".code { background: #fff;" in css and "fill: #000;" in css.split(".code svg {")[1][:200]
+    assert sizes == {29, 33, 37, 41}  # never larger than it must be
 
 
 @in_jsdom

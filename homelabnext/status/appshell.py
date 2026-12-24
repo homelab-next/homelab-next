@@ -52,6 +52,7 @@ PAGES = (
     "/app/more",
     "/app/brief",
     "/app/projects",
+    "/app/hubs",
 )
 WORKER = "/app/sw.js"
 #: the parts of the app a hub may have or not: the app draws no way to one that is missing

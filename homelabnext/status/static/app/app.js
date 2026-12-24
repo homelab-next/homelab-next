@@ -32,7 +32,7 @@
   const PLACES = {
     "/app": "now", "/app/requests": "requests", "/app/reading": "reading", "/app/lab": "lab",
     "/app/more": "more", "/app/brief": "brief",
-    "/app/projects": "projects",
+    "/app/projects": "projects", "/app/hubs": "hubs",
   };
   // what this hub's page says of it (homelabnext/status/appshell.py, page): text, never markup
   const ofHub = (name) => document.querySelector('meta[name="' + name + '"]').content;
@@ -1569,13 +1569,33 @@
       return {
         ...page, main: [
           doc.why ? homeWhy(entry) : null,
-          has("brief") ? rows(row(way("/app/brief"), "Daily brief", "What the lab did, and what waits")) : null,
+          rows(has("brief") ? row(way("/app/brief"), "Daily brief", "What the lab did, and what waits") : null,
+            row(way("/app/hubs"), "Hubs", oneLine(HUB) + ", the one you are looking at")),
           heading("Better on the website"), el("p", "m gap", "Wide or long pages. You are already signed in there."),
           rows(row(out("/"), "The website's home page", "Everything the hub shows"),
             (doc.website || []).map((p) => row(out(p.href), p.title))),
           doc.user ? [heading("Signed in"), el("div", "card", el("dl", "", el("dt", "", "As"), el("dd", "", doc.user),
             may ? [el("dt", "", "May"), el("dd", "", may)] : null))] : null,
         ],
+      };
+    },
+
+    hubs() {
+      const page = { title: "Hubs", tab: "/app/more", back: "/app/more" };
+      const entry = held.get(HOME);
+      const user = entry && entry.doc.user;
+      const named = squares(CODE + "#" + new URLSearchParams({ v: 1, name: HUB }));
+      const lines = named || squares(CODE); // a name that does not fit stays out of it
+      return {
+        ...page, main: [
+          el("div", "card", el("div", "t", oneLine(HUB)), el("dl", "", el("dt", "", "Address"), el("dd", "", location.host),
+            user ? [el("dt", "", "Signed in"), el("dd", "", user)] : null)),
+          el("p", "m gap", "This page comes from this hub, so there is nothing to connect here. Another hub has its own address."),
+          heading("Another phone"),
+          lines ? el("details", "fold", el("summary", "", "Show the code"), el("div", "card code", codePicture(lines)),
+            el("p", "", "Point the other phone's camera at it. It opens this hub, where that person signs in."),
+            el("p", "m", "The code holds this hub's address" + (named ? " and name" : "") + ". It holds no password, and a photo of it lets nobody in."))
+            : el("p", "", "The address is too long for a code. Type it on the other phone.")],
       };
     },
 
@@ -1641,6 +1661,99 @@
   const progress = (done, total, what) => [picture({ viewBox: "0 0 100 1", preserveAspectRatio: "none", class: "prog" },
     draw("rect", { x: 0, y: 0, width: (100 * Math.min(done, total)) / total, height: 1 })),
   el("p", "m", done + " of " + total + " " + what)];
+
+  // A code for another phone's camera (ISO/IEC 18004): bytes, correction level M, sizes 1 to 6.
+  // It holds what anybody may read, the address and (if it fits) the hub's name, and never anything of a sign-in.
+  const CODE = location.origin + "/app";
+  const SIZES = [[16, 10, 1], [28, 16, 1], [44, 26, 1], [32, 18, 2], [43, 24, 2], [27, 16, 4]]; // per block data and check bytes; blocks
+  const MASKS = [(y, x) => (y + x) % 2, (y) => y % 2, (y, x) => x % 3, (y, x) => (y + x) % 3, (y, x) => ((y >> 1) + Math.floor(x / 3)) % 2,
+    (y, x) => ((y * x) % 2) + ((y * x) % 3), (y, x) => (((y * x) % 2) + ((y * x) % 3)) % 2, (y, x) => (((y + x) % 2) + ((y * x) % 3)) % 2];
+
+  /** The bytes of the text with their check bytes, in the order in which the code holds them. */
+  function checked(said, [data, checks, blocks]) {
+    const power = [1]; // of 2, in the field of 256 elements that the standard uses
+    while (power.length < 255) power.push((power.at(-1) << 1) ^ (power.at(-1) > 127 ? 0x11d : 0));
+    const log = new Map(power.map((v, n) => [v, n]));
+    const times = (a, b) => (a && b ? power[(log.get(a) + log.get(b)) % 255] : 0);
+    let by = [1];
+    for (let n = 0; n < checks; n += 1) by = [...by, 0].map((v, k) => v ^ (k ? times(by[k - 1], power[n]) : 0));
+    const halves = [4, said.length >> 4, said.length & 15, ...said.flatMap((b) => [b >> 4, b & 15]), 0];
+    const bytes = Array.from({ length: halves.length / 2 }, (_, n) => (halves[2 * n] << 4) | halves[2 * n + 1]);
+    for (let n = 0; bytes.length < data * blocks; n += 1) bytes.push(n % 2 ? 17 : 236);
+    const parts = Array.from({ length: blocks }, (_, n) => bytes.slice(n * data, (n + 1) * data));
+    const rests = parts.map((part) => {
+      const left = [...part, ...Array(checks).fill(0)];
+      for (let n = 0; n < data; n += 1) { const lead = left[n]; by.forEach((v, k) => { left[n + k] ^= times(v, lead); }); }
+      return left.slice(data);
+    });
+    const woven = (lists) => lists[0].flatMap((_, k) => lists.map((list) => list[k]));
+    return [...woven(parts), ...woven(rests)];
+  }
+
+  /** How hard a camera finds these squares, by the standard's four rules. */
+  function burden(lines) {
+    const wide = lines.length;
+    let sum = 0;
+    for (const list of [...lines, ...lines.map((_, x) => lines.map((line) => line[x]))]) {
+      const text = list.map(Number).join("");
+      for (const run of text.match(/0{5,}|1{5,}/g) || []) sum += run.length - 2;
+      sum += 40 * (text.match(/(?=00001011101|10111010000)/g) || []).length;
+    }
+    for (let y = 1; y < wide; y += 1) for (let x = 1; x < wide; x += 1) {
+      if (lines[y][x] === lines[y - 1][x] && lines[y][x] === lines[y][x - 1] && lines[y][x] === lines[y - 1][x - 1]) sum += 3;
+    }
+    const dark = lines.flat().filter(Boolean).length / (wide * wide);
+    return sum + 10 * Math.floor(Math.abs(dark * 20 - 10));
+  }
+
+  /** The lines of squares (true: dark) of a code that says `text`, or null when it does not fit. */
+  function squares(text) {
+    const said = [...new TextEncoder().encode(text)];
+    const size = 1 + SIZES.findIndex(([data, , blocks]) => said.length + 2 <= data * blocks);
+    if (!size) return null;
+    const wide = 17 + 4 * size;
+    const frame = Array.from({ length: wide }, () => Array(wide).fill(null)); // null: free for the text
+    const put = (y, x, dark) => { if (y >= 0 && x >= 0 && y < wide && x < wide) frame[y][x] = Boolean(dark); };
+    for (let n = 8; n < wide - 8; n += 1) { put(6, n, n % 2 === 0); put(n, 6, n % 2 === 0); }
+    const ring = (y0, x0, reach, light) => {
+      for (let y = -reach; y <= reach; y += 1) for (let x = -reach; x <= reach; x += 1) put(y0 + y, x0 + x, !light.includes(Math.max(Math.abs(y), Math.abs(x))));
+    };
+    for (const [y, x] of [[3, 3], [3, wide - 4], [wide - 4, 3]]) ring(y, x, 4, [2, 4]);
+    if (size > 1) ring(wide - 7, wide - 7, 2, [1]);
+    const label = (mask) => { // correction level and mask, twice, with check bits of their own
+      let rest = mask << 10;
+      for (let n = 14; n > 9; n -= 1) if (rest >> n & 1) rest ^= 0x537 << (n - 10);
+      const bits = ((mask << 10) | rest) ^ 0x5412;
+      for (let n = 0; n < 15; n += 1) {
+        const dark = bits >> n & 1;
+        put(n < 6 ? n : n < 8 ? n + 1 : 8, n < 8 ? 8 : n === 8 ? 7 : 14 - n, dark);
+        put(n < 8 ? 8 : wide - 15 + n, n < 8 ? wide - 1 - n : 8, dark);
+      }
+      put(wide - 8, 8, true);
+    };
+    label(0);
+    const free = [];
+    for (let x = wide - 1, up = true; x > 0; x -= 2, up = !up) {
+      if (x === 6) x -= 1;
+      for (let n = 0; n < wide; n += 1) for (const at of [x, x - 1]) if (frame[up ? wide - 1 - n : n][at] === null) free.push([up ? wide - 1 - n : n, at]);
+    }
+    const bytes = checked(said, SIZES[size - 1]);
+    const bits = free.map((_, n) => (bytes[n >> 3] || 0) >> (7 - (n % 8)) & 1);
+    const all = MASKS.map((flips, mask) => {
+      free.forEach(([y, x], n) => put(y, x, bits[n] ^ (flips(y, x) === 0)));
+      label(mask);
+      return frame.map((line) => [...line]);
+    });
+    const sums = all.map(burden);
+    return all[sums.indexOf(Math.min(...sums))];
+  }
+
+  function codePicture(lines) {
+    const edge = 4; // the light margin a camera needs
+    const wide = lines.length + 2 * edge;
+    const dark = lines.flatMap((line, y) => line.map((on, x) => (on ? "M" + (x + edge) + " " + (y + edge) + "h1v1h-1z" : ""))).join("");
+    return set(picture({ viewBox: "0 0 " + wide + " " + wide }, draw("path", { d: dark })), { "aria-hidden": "false", role: "img", "aria-label": "Code with the address of this hub" });
+  }
 
   /** Where a decision stands.  Accepted does not say built, and what nobody wrote down is said so. */
   const BUILT = {

@@ -1801,6 +1801,7 @@ thing: a person's decision on a request, [sent as the website's own form](#decid
 | `/app/reading?source=&item=` | one reading: what to do, its facts, runbook and trend |
 | `/app/projects`, `/app/projects?project=`, `/app/projects?decision=` | the unfinished work by whose turn it is, one project with its steps, one design decision with what is built |
 | `/app/more`, `/app/brief` | the website's wide pages and who is signed in; the daily brief |
+| `/app/hubs` | this hub's name, its address and who is signed in, with a code another phone's camera can read: the address of the app and, if it fits, the hub's name (`#v=1&name=`), nothing of a sign-in |
 
 - **Whose hub it is.** The code names no lab. `app` in `views.yml` gives `name`, `short_name` (under
   the icon) and `reach_hint` (what to do when the phone cannot reach the hub); each has a neutral word

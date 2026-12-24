@@ -30,6 +30,7 @@ PAGES = (
     "/app/more",
     "/app/brief",
     "/app/projects",
+    "/app/hubs",
 )
 WORKER = "/app/sw.js"
 FILES = {

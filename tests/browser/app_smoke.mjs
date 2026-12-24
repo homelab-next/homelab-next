@@ -27,7 +27,7 @@ const READING = "/app/reading?source=dataflow-status&item=flow-a";
 const REQUEST = "/app/requests?request=" + request;
 const VIEWS = {
   now: "/app", approvals: "/app/requests", request: REQUEST, lab: "/app/lab", reading: READING, more: "/app/more",
-  projects: "/app/projects", project: "/app/projects?project=PRJ-001", decision: "/app/projects?decision=1", brief: "/app/brief", "no-such-page": "/app/nothing",
+  projects: "/app/projects", project: "/app/projects?project=PRJ-001", decision: "/app/projects?decision=1", hubs: "/app/hubs", brief: "/app/brief", "no-such-page": "/app/nothing",
 };
 const LARGE = ["now", "approvals", "request", "lab", "projects"]; // pictured with text of twice the size too
 const out = { views: {}, states: {}, tags: [], errors: [], pictures: [], failed: {} };
@@ -170,6 +170,7 @@ for (const day of ["busy", "next-day", "hostile"]) {
         await go(page, path);
         const got = { title: await title(page), ...await page.evaluate(fit) };
         const shown = day === "busy" && width === 400;
+        if (name === "hubs") await page.locator("#view summary").click(); // the code is behind a fold
         if (shown) await picture(page, name);
         if (shown && ["approvals", "request"].includes(name)) out.tags.push(...await page.evaluate(tagsOff));
         if (shown && name === "request") {
