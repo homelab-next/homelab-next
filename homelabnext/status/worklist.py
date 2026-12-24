@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The unfinished work of the kanban register as plain data: ``/app/projects.json`` of the phone
+app (docs/status.md, "The hub's data for the phone app").
+
+The page ``/kanban`` and this answer read one loaded file (:class:`homelabnext.status.registers.
+RegistersSite`), and every count, age and order here comes from the functions the page uses.  Three
+optional fields are for a small screen: ``short`` (a name in plain words) and, for the next step of a
+project or for a single card, ``waits_on`` (whose turn it is: ``operator``, ``lab``, ``other``) with
+``waits_for``.  A card without them is not hidden: its whole title stands in for the short name, and
+whose turn it is stays unknown, never "the lab's"."""
+
+from __future__ import annotations
+
+import html
+import re
+from collections.abc import Mapping
+from typing import Any
+
+from . import registers as R
+
+WAITS_ON = ("operator", "lab", "other")
+_PRIORITY = {
+    "tag-priority-critical": "critical",
+    "tag-priority-high": "high",
+    "tag-priority-medium": "medium",
+    "tag-priority-med": "medium",
+    "tag-priority-low": "low",
+}
+_ORDER = ("critical", "high", "medium", "low", None)
+
+
+def plain(v: Any) -> str:
+    """A text of the register without its formatting tags, on one line."""
+    s = R._STRIP_TAG.sub("", html.unescape(R._t(v)))
+    return re.sub(r"\s+", " ", R._ALLOWED_TAG.sub("", s)).strip()
+
+
+def _turn(d: Mapping[str, Any]) -> dict[str, Any]:
+    who = d.get("waits_on")
+    return {
+        "waits_on": who if who in WAITS_ON else None,
+        "waits_for": plain(d.get("waits_for")) or None,
+    }
+
+
+def _named(d: Mapping[str, Any]) -> dict[str, Any]:
+    """The short name, and the whole title where that says more."""
+    title = plain(d.get("title")) or "a card without a title"
+    short = plain(d.get("short")) or title
+    return {"short": short, "title": title if title != short else None}
+
+
+def _website(d: Mapping[str, Any], cid: str) -> str:
+    """The card on the website: by its id, or by a search for the reference it has instead."""
+    key = "id" if d.get("id") else "q" if d.get("ref") else None
+    return R._href("/kanban", {}, **{key: cid}) if key and R._VALUE.fullmatch(cid) else "/kanban"
+
+
+def _held(d: Mapping[str, Any]) -> str | None:
+    """What keeps the card from moving, as the board marks it."""
+    return (
+        "parked" if d.get("parked") else "blocked" if R._t(d.get("column")) == "blocked" else None
+    )
+
+
+def _step(s: Mapping[str, Any], n: int) -> dict[str, Any]:
+    """``n`` is the step's place in the list; the register may number its steps otherwise."""
+    done = R._t(s.get("status")) == "done"
+    date = R._t(s.get("date"), 40)
+    return {
+        "n": n,
+        "short": plain(s.get("short")) or plain(s.get("text")) or "a step without a text",
+        "done": done,
+        "date": date if done and R._ISO_DATE.fullmatch(date) else None,
+    }
+
+
+def _project(d: Mapping[str, Any], cid: str, now: float) -> dict[str, Any]:
+    raw = R._steps_of(d)
+    steps = [_step(s, n) for n, s in enumerate(raw, 1)]
+    next_ = next((s["n"] for s in steps if not s["done"]), None)
+    idle = R._project_idle_days(d, now)
+    turn = _turn(raw[next_ - 1]) if next_ else {"waits_on": None, "waits_for": None}
+    return {
+        "id": cid,
+        **_named(d),
+        **turn,
+        "held": _held(d),
+        "done": sum(s["done"] for s in steps),
+        "total": len(steps),
+        "next": next_,
+        "idle_days": None
+        if idle is None or idle < 0
+        else idle,  # a date ahead of the clock says nothing
+        "not_moving": R._not_moving(idle),
+        "steps": steps,
+        "href": _website(d, cid),
+    }
+
+
+def _task(d: Mapping[str, Any], cid: str) -> dict[str, Any]:
+    classes = [t.get("class") for t in R._list(d.get("tags")) if isinstance(t, Mapping)]
+    found = {_PRIORITY[c] for c in classes if isinstance(c, str) and c in _PRIORITY}
+    return {
+        "id": cid,
+        **_named(d),
+        **_turn(d),
+        "priority": next((p for p in _ORDER if p in found), None),
+        "held": _held(d),
+        "href": _website(d, cid),
+    }
+
+
+def open_work(site: R.RegistersSite) -> dict[str, Any]:
+    """``projects`` and ``tasks`` of the open cards: what waits for the operator first and parked
+    ones last, tasks then by priority, else in the board's order.  Raises
+    :class:`homelabnext.status.registers.RegisterError`."""
+    projects, tasks = [], []
+    now = site.clock()
+    for n, d in enumerate(site.open_cards(), 1):
+        # an id tells cards apart in the app's address: a card without one gets its place
+        cid = R._t(d.get("id"), 64) or R._t(d.get("ref"), 64) or f"card {n}"
+        if R._is_project(d):
+            projects.append(_project(d, cid, now))
+        else:
+            tasks.append(_task(d, cid))
+    tasks.sort(key=lambda t: _ORDER.index(t["priority"]))
+    for rows in (projects, tasks):
+        rows.sort(key=lambda r: (r["held"] == "parked", r["waits_on"] != "operator"))
+    return {"projects": projects, "tasks": tasks}

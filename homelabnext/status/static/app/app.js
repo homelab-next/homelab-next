@@ -28,17 +28,20 @@
   const HOME = "/app/home.json";
   const REQUESTS = "/app/requests.json";
   const BRIEF = "/app/brief.json";
+  const PROJECTS = "/app/projects.json";
   const PLACES = {
     "/app": "now", "/app/requests": "requests", "/app/reading": "reading", "/app/lab": "lab",
     "/app/more": "more", "/app/brief": "brief",
+    "/app/projects": "projects",
   };
   // what this hub's page says of it (homelabnext/status/appshell.py, page): text, never markup
   const ofHub = (name) => document.querySelector('meta[name="' + name + '"]').content;
   const HUB = ofHub("application-name");
   const FEATURES = ofHub("hub-features").split(" ");
-  const PARTS = ["requests", "brief"]; // the views a hub may do without
+  const PARTS = ["requests", "brief", "projects"]; // the views a hub may do without
   const has = (part) => FEATURES.includes(part);
-  const TABS = [["/app", "Now"], ["/app/requests", "Approvals", "requests"], ["/app/lab", "Lab"], ["/app/more", "More"]]
+  const TABS = [["/app", "Now"], ["/app/requests", "Approvals", "requests"], ["/app/lab", "Lab"],
+    ["/app/projects", "Projects", "projects"], ["/app/more", "More"]]
     .filter(([, , part]) => !part || has(part));
   const DECIDE = "/approvals/decide";
   const HOLD_MS = 900;
@@ -66,7 +69,7 @@
   const ATTRS = new Set([
     "class", "href", "rel", "type", "role", "tabindex", "hidden", "aria-hidden", "aria-current", "aria-pressed", "aria-label",
     "viewBox", "width", "height", "d", "points", "cx", "cy", "r", "x", "y", "x1", "x2", "y1", "y2", "rx",
-    "id", "for", "maxlength", "rows", "spellcheck", "disabled", "aria-describedby", "open",
+    "id", "for", "maxlength", "rows", "spellcheck", "disabled", "aria-describedby", "open", "preserveAspectRatio",
   ]);
   const ACTS = new WeakMap(); // a button -> what it does
   const KEYS = new WeakMap(); // a node that stands for one thing -> that thing's id
@@ -251,6 +254,7 @@
     "/app": "M4 13h4l3-8 4 14 3-6h3",
     "/app/requests": "M5 12l5 5L20 7",
     "/app/lab": "M4 6h5l6 12h5M4 18h5",
+    "/app/projects": "M4 6l2 2 3-4M13 6h7M4 17l2 2 3-4M13 17h7",
     "/app/more": "M5 12h.01M12 12h.01M19 12h.01",
     back: "M15 5l-7 7 7 7",
   };
@@ -307,6 +311,7 @@
     const name = from(PLACES, location.pathname, "lost");
     if (PARTS.includes(name) && !has(name)) return { name: "lost" }; // an old link to a part this hub lacks
     if (name === "requests" && query.has("request")) return { name: "request", id: one("request") };
+    if (name === "projects" && query.has("project")) return { name: "project", id: one("project") };
     if (name === "reading") return { name, source: one("source"), item: one("item") };
     return { name };
   }
@@ -323,6 +328,7 @@
     if (here.name === "lab") return [HOME, ...pins.map((p) => readingData(...p))];
     if (here.name === "more") return has("requests") ? [HOME, REQUESTS] : [HOME];
     if (here.name === "brief") return [BRIEF, HOME];
+    if (here.name === "projects" || here.name === "project") return [PROJECTS, HOME];
     return [HOME];
   }
 
@@ -1455,6 +1461,60 @@
       };
     },
 
+    projects() {
+      const page = { title: "Projects", tab: "/app/projects" };
+      const entry = held.get(PROJECTS);
+      if (!entry) return { ...page, wait: true, main: waitForIt() };
+      const { doc, now } = entry;
+      const late = doc.stale ? el("div", "say r", doc.stale) : null;
+      if (!doc.projects) return { ...page, main: [late, unmeasured(doc.why)] };
+      const all = [...doc.projects, ...doc.tasks];
+      const keeps = { all: () => true, turn: (x) => x.waits_on === "operator" && x.held !== "parked", rest: (x) => Boolean(x.not_moving) };
+      const labels = { all: "All", turn: TURNS.operator(doc)[0].slice(2), rest: "Not moving" };
+      const chip = (k) => keyed(k, set(button("", () => { work = k; show(); }, labels[k] + " " + all.filter(keeps[k]).length), { "aria-pressed": String(work === k) }));
+      const projects = doc.projects.filter(keeps[work]);
+      const tasks = doc.tasks.filter(keeps[work]);
+      return {
+        ...page, age: doc.last_read && "copied " + stamp(doc.last_read, now), main: [
+          late, set(el("div", "chips", Object.keys(keeps).map(chip)), { role: "group", "aria-label": "Filter the work" }),
+          projects.length ? [heading("Projects", projects.length), projects.map((p) => keyed(p.id, way(address("/app/projects", { project: p.id }), "card",
+            el("div", "two", whose(p, doc), el("span", "m", joined(p.held === "blocked" && "blocked", moved(p)))), el("div", "t", oneLine(p.short)), ...progress(p),
+            p.next ? el("p", "", el("b", "", "Next: "), oneLine(p.steps[p.next - 1].short)) : null)))] : null,
+          tasks.length ? [heading("Single tasks", tasks.length), rows(tasks.map((t) => keyed(t.id, row(out(t.href), oneLine(t.short),
+            joined(whoseWords(t, doc), t.waits_for, t.held === "blocked" && "blocked", t.priority && t.priority + " priority")))))] : null,
+          projects.length || tasks.length ? null : el("div", "card", el("div", "t", all.length ? "Nothing here" : "No unfinished work on the board")),
+          el("p", "m gap", "A copy of the lab's list; this app changes nothing in it."),
+          out("/kanban?status=done", "lnk", "Finished work, on the website")],
+      };
+    },
+
+    project(here) {
+      const page = { title: "Project", tab: "/app/projects", back: "/app/projects" };
+      const entry = held.get(PROJECTS);
+      if (!entry) return { ...page, wait: true, main: waitForIt() };
+      const { doc, now } = entry;
+      const late = doc.stale ? el("div", "say r", doc.stale) : null;
+      if (!doc.projects) return { ...page, main: [late, unmeasured(doc.why)] };
+      const p = doc.projects.find((x) => x.id === here.id);
+      if (!p) {
+        return { ...page, main: [late, el("div", "card", el("div", "t", "Not on the list of unfinished projects"),
+          el("p", "m", "It may be finished, or have another id now.")), way("/app/projects", "btn wide", "All projects")] };
+      }
+      const done = p.steps.filter((s) => s.done);
+      const open = p.steps.filter((s) => !s.done);
+      const step = (s) => keyed(s.n, el("li", s.done ? "dn" : s.n === p.next ? "nx" : "", el("span", "", oneLine(s.short)),
+        el("span", "m", s.done ? "Done" + (s.date ? " " + s.date : "") : s.n === p.next ? "Next" : "Later")));
+      return {
+        ...page, age: doc.last_read && "copied " + stamp(doc.last_read, now), main: [
+          late, whose(p, doc), el("h2", "t top", oneLine(p.short)), p.title ? el("p", "m", oneLine(p.title)) : null,
+          el("div", "card", progress(p), el("p", "m", joined(p.held === "blocked" && "blocked", moved(p)))),
+          p.waits_for ? el("div", "say", el("b", "", "Waits for: "), oneLine(p.waits_for)) : null,
+          open.length ? [heading("Still to do", open.length), el("ol", "steps", open.map(step))] : null,
+          done.length ? el("details", "fold", el("summary", "", "Done (" + done.length + ")"), el("ol", "steps", done.map(step))) : null,
+          rows(row(out(p.href), "The full card", "Notes and results of every step, on the website"))],
+      };
+    },
+
     more() {
       const page = { title: "More", tab: "/app/more" };
       const entry = held.get(HOME);
@@ -1519,6 +1579,25 @@
       main: full(question(), "There is no such page in the app", "The address may be old or cut short.", way("/app", "btn pri", "Go to Now")),
     }),
   };
+
+  // Whose turn it is.  Who may decide requests here is the one the register calls the operator; and
+  // what nobody wrote down is said so: it is not the lab's turn.
+  const TURNS = {
+    operator: (doc) => (doc.can_decide ? ["\u25b2 With you", "warn"] : ["\u25b2 With the operator", "warn"]),
+    lab: () => ["\u25cf With the lab", "ok"],
+    other: () => ["\u25cb Waiting", "unknown"],
+    none: () => ["? Nobody wrote down whose turn it is", "unknown"],
+    parked: () => ["\u25cb Parked", "unknown"],
+    ended: () => ["\u25cb Every step is done; the card is still open", "unknown"],
+  };
+  const turnOf = (x, doc) => (x.held === "parked" ? TURNS.parked : x.next === null ? TURNS.ended : from(TURNS, x.waits_on, TURNS.none))(doc);
+  const whose = (x, doc) => tag(...turnOf(x, doc));
+  const whoseWords = (x, doc) => turnOf(x, doc)[0].slice(2);
+  const moved = (p) => (!p.done ? "no step done yet" : p.idle_days === null ? "not known when it last moved"
+    : p.idle_days === 0 ? "moved today" : p.idle_days === 1 ? "moved yesterday" : "last moved " + p.idle_days + " days ago");
+  const progress = (p) => [picture({ viewBox: "0 0 100 1", preserveAspectRatio: "none", class: "prog" },
+    draw("rect", { x: 0, y: 0, width: (100 * p.done) / p.total, height: 1 })),
+  el("p", "m", p.done + " of " + p.total + " steps done")];
 
   function reading(one, now) {
     const unread = one.state === "unknown" || one.state === "stale";
@@ -1587,6 +1666,7 @@
 
   // ---------------------------------------------------------------- drawing
   let risk = "all"; // the chip chosen on Approvals
+  let work = "all"; // and on Projects
   let arrived = false; // a change of view: draw anew, and move the focus to its title
   let wantTop = 0;
   let drawn = ""; // which screen stands there now

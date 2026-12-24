@@ -1,0 +1,50 @@
+{
+  "schema": "homelabnext.app_projects/1",
+  "why": null,
+  "stale": null,
+  "last_read": "2026-01-05T06:00:00Z",
+  "commit": "0f1e2d3",
+  "can_decide": true,
+  "projects": [
+    {
+      "id": "PRJ-001",
+      "short": "A new example proxy",
+      "title": "Replace the example proxy",
+      "waits_on": "other",
+      "waits_for": "The test machine is free",
+      "held": null,
+      "done": 1,
+      "total": 2,
+      "next": 2,
+      "idle_days": 4,
+      "not_moving": false,
+      "steps": [
+        {
+          "n": 1,
+          "short": "Write the contract",
+          "done": true,
+          "date": "2026-01-01"
+        },
+        {
+          "n": 2,
+          "short": "Test it against the contract",
+          "done": false,
+          "date": null
+        }
+      ],
+      "href": "/kanban?id=PRJ-001"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "C-001",
+      "short": "Renew the example certificate",
+      "title": null,
+      "waits_on": "alex",
+      "waits_for": null,
+      "held": null,
+      "priority": "high",
+      "href": "/kanban?q=C-001"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "schema": "homelabnext.app_projects/1",
+  "why": "This register cannot be shown: kanban.yml is not valid YAML",
+  "stale": null,
+  "last_read": "2026-01-05T06:00:00Z",
+  "commit": "0f1e2d3",
+  "can_decide": true,
+  "projects": null,
+  "tasks": null
+}

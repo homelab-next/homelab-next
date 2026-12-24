@@ -27,12 +27,24 @@ from homelabnext.status.webapp import AppNames
 from tests.suite_policy import require_tool
 
 HOME, REQUESTS, BRIEF = "/app/home.json", "/app/requests.json", "/app/brief.json"
+PROJECTS = "/app/projects.json"
 FLOW = "/app/reading.json?source=dataflow-status&item=flow-a"
 REQUEST = f"/app/request.json?request={RID}"
 AT_FLOW = "/app/reading?source=dataflow-status&item=flow-a"
 AT_REQUEST = f"/app/requests?request={RID}"
+AT_PROJECT = "/app/projects?project=PRJ-001"
 ORIGIN = "https://hub.example.com"
-VIEWS = ["/app", "/app/requests", AT_REQUEST, "/app/lab", AT_FLOW, "/app/more", "/app/brief"]
+VIEWS = [
+    "/app",
+    "/app/requests",
+    AT_REQUEST,
+    "/app/lab",
+    AT_FLOW,
+    "/app/more",
+    "/app/brief",
+    "/app/projects",
+    AT_PROJECT,
+]
 
 in_jsdom = pytest.mark.skipif(
     _jsdom_dir() is None,
@@ -61,7 +73,7 @@ def lab(tmp_path):
 def told(r, *paths, headers=BOTH):
     """The hub's answers, as the driver takes them: the status and the document."""
     out = {}
-    for path in paths or (HOME, REQUESTS, REQUEST, FLOW, BRIEF):
+    for path in paths or (HOME, REQUESTS, REQUEST, FLOW, BRIEF, PROJECTS):
         code, _head, body = r.raw(path, headers)
         out[path] = {"status": code, "doc": json.loads(body)}
     return out
@@ -430,6 +442,89 @@ def test_a_silent_approvals_service_is_not_no_requests(lab):
     assert answers[REQUESTS]["doc"]["why"] in one(answers, url="/app/requests")["view"]
 
 
+# ---------------------------------------------------------------- the unfinished work
+@in_jsdom
+def test_projects_says_whose_turn_it_is_and_what_comes_next(lab):
+    answers = told(lab)
+    seen = one(answers, url="/app/projects")
+    assert seen["h1"] == ["Projects"] == seen["current"] and seen["asked"] == [PROJECTS, HOME]
+    first, trial, backup = seen["cards"][:3]
+    assert first.startswith("\u25b2 With you") and "last moved 28 days ago" in first
+    assert "Move the file share to new disks" in first and "1 of 3 steps done" in first
+    assert "Next: Pick a day when the share may be off" in first
+    assert "Waiting" in trial and "no step done yet" in trial
+    assert "With the lab" in backup and "moved yesterday" in backup
+    high, plain = seen["rows"][:2]
+    assert "Renew the proxy's certificateWith you \u00b7 high priority" in high
+    # nobody wrote it down: said so, and never the lab's turn
+    assert "Nobody wrote down whose turn it is" in plain and "With the lab" not in plain
+    assert seen["buttons"][:3] == ["All 5", "With you 2", "Not moving 1"]
+    assert ["/kanban?status=done", "Finished work, on the website"] in seen["links"]
+    # only a person who may decide is the operator
+    other = one({**answers, **told(lab, PROJECTS, headers=VIEWER)}, url="/app/projects")
+    assert "With you" not in other["view"] and "With the operator" in other["cards"][0]
+
+
+@in_jsdom
+def test_the_chips_show_a_part_and_the_choice_stays(lab):
+    answers = told(lab)
+    yours, still, back = drive(
+        answers, ["click", "=With you 2"], "look", ["click", "=Not moving 1"], "look",
+        ["click", "=Lab"], ["click", "=Projects"], "look", url="/app/projects",
+    )  # fmt: skip
+    assert "Projects1" in yours["headings"] and "Single tasks1" in yours["headings"]
+    assert "With the lab" not in yours["view"]
+    assert "Projects1" in still["headings"] and "Single tasks" not in "".join(still["headings"])
+    assert back["headings"] == still["headings"]
+
+
+@in_jsdom
+def test_a_project_shows_its_steps_and_a_way_to_the_whole_card(lab):
+    answers = told(lab)
+    seen = one(answers, url=AT_PROJECT)
+    assert seen["h1"] == ["Project"] and "Projects" in seen["current"]
+    assert "Move the file share of the example lab" in seen["view"]
+    assert "Pick a day when the share may be offNext" in seen["view"]
+    assert "Copy the data twice and compare itLater" in seen["view"]
+    assert "Copy the settings of share-a and list its foldersDone 2026-08-24" in seen["view"]
+    assert "/kanban?id=PRJ-001" in [h for h, _ in seen["links"]]
+    waits = one(answers, url="/app/projects?project=PRJ-003")
+    assert "Waits for: The test machine is free" in waits["view"]
+    gone = one(answers, url="/app/projects?project=PRJ-999")
+    assert "Not on the list of unfinished projects" in gone["view"]
+
+
+@in_jsdom
+def test_parked_blocked_and_ended_projects_are_nobodys_turn_or_say_why(lab):
+    answers = told(lab)
+    parked, blocked, ended = answers[PROJECTS]["doc"]["projects"]
+    parked["held"], blocked["held"], blocked["waits_on"] = "parked", "blocked", "operator"
+    ended.update(next=None, waits_on=None, idle_days=None)
+    seen = one(answers, url="/app/projects")
+    assert "Parked" in seen["cards"][0] and "With you" not in seen["cards"][0]
+    assert "With you" in seen["cards"][1] and "blocked \u00b7 no step done yet" in seen["cards"][1]
+    assert "Every step is done; the card is still open" in seen["cards"][2]
+    assert "not known when it last moved" in seen["cards"][2]
+    assert "Nobody" not in "".join(seen["cards"][:3]) and "With you 2" in seen["buttons"]
+
+
+@in_jsdom
+def test_an_old_copy_is_loud_and_one_that_cannot_be_read_shows_no_list(lab):
+    answers = told(lab)
+    said = "This snapshot was fetched 3h 0m ago (limit 2 hours): the register may have changed."
+    late = edit(answers, PROJECTS, stale=said)
+    why = "This register cannot be shown: kanban.yml is not valid YAML"
+    lost = edit(answers, PROJECTS, why=why, projects=None, tasks=None)
+    none = edit(answers, PROJECTS, projects=[], tasks=[])
+    for url in ("/app/projects", AT_PROJECT):
+        assert said in one(late, url=url)["view"]
+        seen = one(lost, url=url)
+        assert f"Could not measure{why}" in squeeze(seen["view"]).replace("measure ", "measure")
+        assert seen["cards"] == [] and "PRJ" not in seen["view"].replace(why, "")
+        assert "0" not in seen["view"].replace(why, "")
+    assert "No unfinished work on the board" in one(none, url="/app/projects")["view"]
+
+
 # ---------------------------------------------------------------- whose hub it is, and what it has
 @in_jsdom
 def test_the_app_says_the_hubs_own_words(lab):
@@ -478,7 +573,7 @@ STOPS = {
 
 def all_say(answer):
     out = {}
-    for path in (HOME, REQUESTS, REQUEST, FLOW, BRIEF):
+    for path in (HOME, REQUESTS, REQUEST, FLOW, BRIEF, PROJECTS):
         a = copy.deepcopy(answer)
         if "doc" in a:
             name = path.removeprefix("/app/").split(".")[0]
@@ -818,7 +913,7 @@ NAMES = set(
     re.findall(
         r"\S+",
         """aria-current aria-hidden aria-label aria-pressed class cx cy d height hidden href id open
-        points r rel role rx tabindex type viewbox width x x1 x2 y y1 y2""",
+        points preserveaspectratio r rel role rx tabindex type viewbox width x x1 x2 y y1 y2""",
     )
 )
 
@@ -854,6 +949,7 @@ def test_hostile_strings_in_every_field_are_text(lab, url):
     answers = {k: {**v, "doc": hostile(v["doc"])} for k, v in told(lab).items()}
     for r in answers[REQUESTS]["doc"]["requests"]:
         r["id"] = RID
+    answers[PROJECTS]["doc"]["projects"][0]["id"] = "PRJ-001"
     seen = one(answers, url=url)
     assert squeeze(NASTY.replace("\x07", "")).split(" ")[0] in seen["view"].replace("\x07", "")
     assert "<script>" in seen["view"] and seen["pwned"] is None
@@ -980,7 +1076,7 @@ SHELL = ["/app", "/app/static/app.css", "/app/static/app.js", "/static/icon-192.
 
 
 def test_the_worker_keeps_the_shell_and_answers_nothing_else():
-    data = [HOME, REQUESTS, REQUEST, FLOW, BRIEF]
+    data = [HOME, REQUESTS, REQUEST, FLOW, BRIEF, PROJECTS]
     ask = [(p, "cors") for p in data] + [(p, "navigate") for p in data]
     ask += [("/approvals", "navigate"), ("/", "navigate"), ("/oauth2/sign_in", "navigate"),
             ("/app", "cors"), ("/app/static/app.js?x=1", "no-cors"), ("/app", "navigate", "POST"),

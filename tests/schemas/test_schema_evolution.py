@@ -51,6 +51,7 @@ DRAFTS = {
     # the phone app's data: draft until the owner has decided the ADR-0013 amendment
     "status/app_brief.schema.json",
     "status/app_home.schema.json",
+    "status/app_projects.schema.json",
     "status/app_reading.schema.json",
     "status/app_request.schema.json",
     "status/app_requests.schema.json",

@@ -8,6 +8,7 @@ from __future__ import annotations
 import html
 import json
 import re
+import shutil
 import sys
 import threading
 import urllib.parse
@@ -45,6 +46,7 @@ from homelabnext.status.approvals import ApprovalsSite, grounding_note
 from homelabnext.status.brief import BriefSite
 from homelabnext.status.model import iso, parse_iso
 from homelabnext.status.names import Names
+from homelabnext.status.registers import RegistersSite
 from homelabnext.status.serve import make_server
 
 #: in both groups: sees every page and may decide
@@ -91,7 +93,12 @@ class Rig:
         self.lab.site.waiting = self.approvals.waiting
         self.briefs = tmp_path / "briefs"
         self.brief = BriefSite(self.briefs, clock=clock)
-        parts = {"approvals": self.approvals, "brief": self.brief}
+        self.registers_dir = tmp_path / "registers"
+        self.registers_dir.mkdir(exist_ok=True)
+        shutil.copy(ROOT / "examples" / "registers" / "kanban.yml", self.registers_dir)
+        self.copied()
+        self.registers = RegistersSite(self.registers_dir, clock=clock)
+        parts = {"approvals": self.approvals, "brief": self.brief, "registers": self.registers}
         parts = {k: v for k, v in parts.items() if k not in without}
         self.app = AppSite(self.lab.site, **parts, names=names)
         site = AgentSite(
@@ -114,6 +121,11 @@ class Rig:
     def document(self):
         self.built += 1
         return self.lab.doc(**self.serves)
+
+    def copied(self, ago=600, commit="0f1e2d3c4b5a"):
+        """The hub got its copy of the registers ``ago`` seconds ago."""
+        meta = {"commit": commit, "fetched_at": iso(self.lab.clock.t - ago)}
+        (self.registers_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
 
     def fill(self):
         """A usual day: values with a history, a failure, running work, a silent source."""
@@ -566,6 +578,7 @@ def test_an_answer_that_cannot_be_built_is_said_and_holds_no_figure(rig, route, 
         monkeypatch.setattr(cls, name, broken)
     monkeypatch.setattr(app_module, "_request_row", broken)
     monkeypatch.setattr(AppSite, "_site", broken)
+    monkeypatch.setattr(app_module, "open_work", broken)
     doc = r.get(route, code=500)
     assert doc["why"] == "This page could not be built (ZeroDivisionError)."
     held = {k: v for k, v in doc.items() if k not in ("schema", "why", "can_decide")}

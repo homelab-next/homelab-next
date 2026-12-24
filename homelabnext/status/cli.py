@@ -642,7 +642,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             approvals=approvals,
             maps=maps,
             hud=hud,
-            app=_app_site(hud, approvals, brief, views),
+            app=_app_site(hud, approvals, brief, views, registers),
             app_names=AppNames.of(views),
             tls=tls,
             plain_http=args.plain_http,
@@ -955,14 +955,16 @@ def _hud_site(
     )
 
 
-def _app_site(hud, approvals, brief, views):
+def _app_site(hud, approvals, brief, views, registers=None):
     """The phone app's data, for a hub that has the signed-in home page."""
     if hud is None:
         return None
     from .app import AppSite
     from .webapp import AppNames
 
-    return AppSite(hud, approvals=approvals, brief=brief, names=AppNames.of(views))
+    return AppSite(
+        hud, approvals=approvals, brief=brief, registers=registers, names=AppNames.of(views)
+    )
 
 
 def _positive_int(text: str) -> int:

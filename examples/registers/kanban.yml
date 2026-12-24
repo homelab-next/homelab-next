@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# The example lab's board (docs/registers.md, the hub's page /kanban and the phone app's Projects).  Everything in
+# it is made up.  A multi-step job is a card in `partial` with steps; the rest are single cards.  `short`, `waits_on`
+# and `waits_for` are what a small screen shows: a name in plain words, and whose turn the next step is.
+columns:
+  - {id: blocked, title: Blocked}
+  - {id: todo, title: To do}
+  - {id: progress, title: In progress}
+  - {id: partial, title: Projects}
+cards:
+  - id: PRJ-001
+    title: Move the file share of the example lab to the new disks without losing a file
+    short: Move the file share to new disks
+    column: partial
+    date: "2026-08-20"
+    steps:
+      - {n: 1, text: Copy the settings of <code>share-a</code> and list its folders, status: done, date: "2026-08-24", result: Listed}
+      - {n: 2, text: Pick a day when the share may be off for a few hours, short: Pick a day when the share may be off, waits_on: operator, status: open}
+      - {n: 3, text: Copy the data twice and compare both copies file by file, short: Copy the data twice and compare it, waits_on: lab, status: open}
+  - id: PRJ-002
+    title: A second backup copy of every guest
+    short: Second backup copy for every machine
+    column: partial
+    date: "2026-08-01"
+    steps:
+      - {n: 1, text: Pick the second store, status: done, date: "2026-09-02", result: Picked}
+      - {n: 2, text: Copy every guest once, status: done, date: "2026-09-20", result: All copied}
+      - {n: 3, text: Restore one guest from the second copy and write down how long it took, short: Restore one machine from the copy, waits_on: lab, status: open}
+  - id: PRJ-003
+    title: Trial of the new log viewer
+    short: Trial of the new log viewer
+    column: partial
+    date: "2026-09-18"
+    steps:
+      - {n: 1, text: Install it on a test guest, short: Install it on a test machine, waits_on: other, waits_for: The test machine is free, status: open}
+  - ref: C-001
+    title: Renew the certificate of the example proxy before it ends
+    short: Renew the proxy's certificate
+    column: todo
+    date: "2026-09-01"
+    waits_on: operator
+    tags:
+      - {class: tag-priority-high, text: high}
+  - ref: C-002
+    title: Write down which shelf holds the spare fans
+    column: todo
+    date: "2026-09-10"
+  - ref: C-003
+    title: Label the cables of the second shelf
+    column: done
+    date: "2026-09-05"

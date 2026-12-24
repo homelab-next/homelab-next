@@ -68,7 +68,8 @@
       "items": {
         "enum": [
           "requests",
-          "brief"
+          "brief",
+          "projects"
         ]
       },
       "description": "The parts of the app this hub has. The app draws no way to one that is not listed; a word an app does not know is ignored."

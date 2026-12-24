@@ -27,9 +27,9 @@ const READING = "/app/reading?source=dataflow-status&item=flow-a";
 const REQUEST = "/app/requests?request=" + request;
 const VIEWS = {
   now: "/app", approvals: "/app/requests", request: REQUEST, lab: "/app/lab", reading: READING, more: "/app/more",
-  brief: "/app/brief", "no-such-page": "/app/nothing",
+  projects: "/app/projects", project: "/app/projects?project=PRJ-001", brief: "/app/brief", "no-such-page": "/app/nothing",
 };
-const LARGE = ["now", "approvals", "request", "lab"]; // pictured with text of twice the size too
+const LARGE = ["now", "approvals", "request", "lab", "projects"]; // pictured with text of twice the size too
 const out = { views: {}, states: {}, tags: [], errors: [], pictures: [], failed: {} };
 let where = "";
 
@@ -89,6 +89,9 @@ const fit = () => {
     range.setEnd(heading, word.index + word[0].length);
     if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) cut.push("h1 " + word[0]);
   }
+  // the words of two tabs that touch (a request has its own bar and no tabs)
+  const words = seen.filter((n) => n.matches("#tabs .tab > span:not(.badge)")).map((n) => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect(); });
+  words.slice(1).forEach((r, n) => { if (r.left < words[n].right + 2) cut.push("tab " + (n + 2)); });
   return { cut, page: document.documentElement.scrollWidth, wide: wide.map(name), small: small.map(name), csp: window.csp, pwned: window.pwned ?? null };
 };
 

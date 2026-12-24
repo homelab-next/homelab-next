@@ -60,7 +60,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import yaml
 
@@ -649,6 +649,16 @@ _LOADERS = {
 }
 
 
+class Snapshot(NamedTuple):
+    """The copy of the registers a hub shows.  ``dated``: ``fetched`` is a time that can be read;
+    ``stale``: a sentence, or None while the copy is fresh."""
+
+    commit: str
+    fetched: str
+    dated: bool
+    stale: str | None
+
+
 class RegistersSite:
     """The register routes of ``hnx status serve`` over one directory of register files.
 
@@ -785,10 +795,11 @@ class RegistersSite:
 
     # -- chrome --
 
-    def _snapshot(self) -> str:
+    def snapshot(self) -> Snapshot:
+        """What copy of the registers this is, and in words why it may be out of date."""
         meta, problem = self._meta()
         now = self.clock()
-        commit = meta.get("commit", "")
+        commit = meta.get("commit", "")[:40]
         fetched = meta.get("fetched_at", "")
         age = None
         if fetched:
@@ -799,23 +810,29 @@ class RegistersSite:
                 age = max(0.0, now - ts.timestamp())
             except ValueError:
                 age = None
+        stale = None
+        if age is None:
+            why = problem or "meta.json carries no readable fetched_at"
+            stale = f"the age of this snapshot is unknown ({why}); treat it as out of date."
+        elif age > STALE_AFTER_S:
+            stale = (
+                f"this snapshot was fetched {_human_age(age)} ago (limit "
+                f"{STALE_AFTER_S // 3600} hours): the register may have changed since."
+            )
+        return Snapshot(commit, fetched, age is not None, stale)
+
+    def _snapshot(self) -> str:
+        snap = self.snapshot()
         line = (
-            f"Snapshot of git commit <code>{_e(commit[:40]) or 'unknown'}</code>, fetched "
-            f"<code>{_e(fetched) or 'unknown'}</code>. Read-only: edit the register in its "
+            f"Snapshot of git commit <code>{_e(snap.commit) or 'unknown'}</code>, fetched "
+            f"<code>{_e(snap.fetched) or 'unknown'}</code>. Read-only: edit the register in its "
             "repository."
         )
         out = [f'<p class="muted">{line}</p>']
-        if age is None:
-            why = problem or "meta.json carries no readable fetched_at"
+        if snap.stale:
             out.append(
-                '<div class="pane private"><b class="s fail">STALE?</b> the age of this '
-                f"snapshot is unknown ({_e(why)}); treat it as out of date.</div>"
-            )
-        elif age > STALE_AFTER_S:
-            out.append(
-                '<div class="pane private"><b class="s fail">STALE</b> this snapshot was '
-                f"fetched {_e(_human_age(age))} ago (limit {STALE_AFTER_S // 3600} hours): the "
-                "register may have changed since.</div>"
+                f'<div class="pane private"><b class="s fail">STALE{"" if snap.dated else "?"}</b> '
+                f"{_e(snap.stale)}</div>"
             )
         return "".join(out)
 
@@ -896,6 +913,21 @@ class RegistersSite:
             out.append(_board(route, params, rows, cols, subtitles, projects, now, counts, rfi))
         return "".join(out)
 
+    def open_cards(self) -> list[Mapping[str, Any]]:
+        """The register's own cards that are not done, in the board's order: newest first, the
+        parked ones last.  A notice is no card, and the generated RFI column is not part of the
+        register.  Raises
+        :class:`RegisterError` for a file that cannot be read."""
+        cards = [
+            r.d
+            for r in self._load("/kanban").rows
+            if (_t(r.d.get("column")) or "?") not in ("done", RFI_COLUMN)
+            and r.d.get("kind") != "notice"
+        ]
+        cards.sort(key=_date_key, reverse=True)
+        cards.sort(key=lambda d: bool(d.get("parked")))
+        return cards
+
     def _with_rfi(
         self, rows: Sequence[_Row], titles: Mapping[str, str], now: float
     ) -> tuple[Sequence[_Row], rfi_feed.FeedState | None]:
@@ -933,13 +965,14 @@ class RegistersSite:
             stuck += f"; {parked} parked"
         stale = []
         for d in live:
-            if _is_project(d) and d.get("id"):
+            if _is_project(d):
                 age = _project_idle_days(d, now)
-                if age is None or age >= AGE_WATCH_DAYS:
+                if _not_moving(age):
                     stale.append((age, _t(d.get("id"), 40), _t(d.get("title"), 60)))
         stale.sort(key=lambda t: (t[0] is not None, -(t[0] or 0)))
         links = "; ".join(
-            f'<a href="{_e(_href("/kanban", {}, id=pid))}">{_e(pid)}</a> {_inline(title)}'
+            (f'<a href="{_e(_href("/kanban", {}, id=pid))}">{_e(pid)}</a> ' if pid else "")
+            + _inline(title)
             for _, pid, title in stale[:5]
         )
         projects = sum(1 for d in live if _is_project(d))
@@ -1415,6 +1448,11 @@ def _owner(c: Mapping[str, Any]) -> str:
                 o = _t(t.get("text"), 60).strip().removeprefix("owner:").strip()
                 break
     return o.lower()[:40]
+
+
+def _not_moving(idle: int | None) -> bool:
+    """Whether a project counts as one that does not move: no step closed in a while, or no date."""
+    return idle is None or idle >= AGE_WATCH_DAYS
 
 
 def _project_idle_days(c: Mapping[str, Any], now: float) -> int | None:

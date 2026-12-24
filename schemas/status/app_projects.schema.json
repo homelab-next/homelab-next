@@ -1,0 +1,307 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/app_projects/1.0",
+  "x-draft": "ADR-0013 (amendment proposed): the signed-in hub as data for the phone app; not frozen until the owner has decided the amendment and the app reads it",
+  "title": "Phone app: the unfinished work",
+  "description": "GET /app/projects.json (docs/status.md, \"The hub's data for the phone app\"): the open cards of the kanban register, from the copy and the functions of the page /kanban. Every string is plain text. The cards the page generates from the request feed are not in it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "why",
+    "stale",
+    "last_read",
+    "commit",
+    "can_decide",
+    "projects",
+    "tasks"
+  ],
+  "properties": {
+    "schema": {
+      "const": "homelabnext.app_projects/1"
+    },
+    "why": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Why there is no list, in the hub's words; null when there is one."
+    },
+    "stale": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Why the copy may be out of date; null while it is fresh."
+    },
+    "last_read": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "When the hub's copy was made."
+    },
+    "commit": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "The commit the copy was made from."
+    },
+    "can_decide": {
+      "type": "boolean",
+      "description": "Whether this person may decide requests here: the one waits_on calls the operator."
+    },
+    "projects": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "short",
+          "title",
+          "waits_on",
+          "waits_for",
+          "held",
+          "done",
+          "total",
+          "next",
+          "idle_days",
+          "not_moving",
+          "steps",
+          "href"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The card's id, else its reference, else its place in the list."
+          },
+          "short": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The name for a small screen; a card without one sends its whole title."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "description": "The whole title, where it says more than short."
+          },
+          "waits_on": {
+            "enum": [
+              "operator",
+              "lab",
+              "other",
+              null
+            ],
+            "description": "Whose turn it is; null: nobody wrote it down, which is not the lab's turn."
+          },
+          "waits_for": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "description": "What has to happen first."
+          },
+          "held": {
+            "enum": [
+              "blocked",
+              "parked",
+              null
+            ],
+            "description": "What keeps the card from moving, as the board marks it."
+          },
+          "done": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "n of the first open step; waits_on is about it. null: every step is done."
+          },
+          "idle_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Days since a step was last closed, or since the card's date while none is; null: no date that can be read."
+          },
+          "not_moving": {
+            "type": "boolean",
+            "description": "As the board counts it: no step closed for 14 days, or not known."
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "n",
+                "short",
+                "done",
+                "date"
+              ],
+              "properties": {
+                "n": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "The step's place in this list."
+                },
+                "short": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "done": {
+                  "type": "boolean"
+                },
+                "date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "description": "When it was done; null for an open step and where the register has no date."
+                }
+              }
+            }
+          },
+          "href": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^/kanban(\\?[^\\s\"'<>\\\\]*)?$",
+            "description": "The card on the website."
+          }
+        }
+      }
+    },
+    "tasks": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "short",
+          "title",
+          "waits_on",
+          "waits_for",
+          "held",
+          "priority",
+          "href"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The card's id, else its reference, else its place in the list."
+          },
+          "short": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The name for a small screen; a card without one sends its whole title."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "description": "The whole title, where it says more than short."
+          },
+          "waits_on": {
+            "enum": [
+              "operator",
+              "lab",
+              "other",
+              null
+            ],
+            "description": "Whose turn it is; null: nobody wrote it down, which is not the lab's turn."
+          },
+          "waits_for": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "description": "What has to happen first."
+          },
+          "held": {
+            "enum": [
+              "blocked",
+              "parked",
+              null
+            ],
+            "description": "What keeps the card from moving, as the board marks it."
+          },
+          "priority": {
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low",
+              null
+            ]
+          },
+          "href": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^/kanban(\\?[^\\s\"'<>\\\\]*)?$",
+            "description": "The card on the website."
+          }
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "why": {
+        "type": "null"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "projects": {
+        "type": "array"
+      },
+      "tasks": {
+        "type": "array"
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "projects": {
+        "type": "null"
+      },
+      "tasks": {
+        "type": "null"
+      }
+    }
+  }
+}

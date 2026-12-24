@@ -1,0 +1,5 @@
+{
+  "title": "Renew the example certificate",
+  "column": "todo",
+  "waits_on": "alex"
+}

@@ -593,7 +593,7 @@ change until its ADR is accepted):
 | `registers/cutover_row` | 1.0 | `schemas/registers/cutover_row.schema.json` | draft |
 | `registers/decision_spec` | 1.3 | `schemas/registers/decision_spec.json` | stable |
 | `registers/invariant` | 1.0 | `schemas/registers/invariant.schema.json` | stable |
-| `registers/kanban_item` | 1.0 | `schemas/registers/kanban_item.schema.json` | stable |
+| `registers/kanban_item` | 1.1 | `schemas/registers/kanban_item.schema.json` | stable |
 | `registers/lesson` | 2.2 | `schemas/registers/lesson.schema.json` | stable |
 | `registers/register_event` | 1.3 | `schemas/registers/register_event.schema.json` | stable |
 | `registers/runbook` | 2.3 | `schemas/registers/runbook.schema.json` | stable |
@@ -605,6 +605,7 @@ change until its ADR is accepted):
 | `status/agents` | 1.4 | `schemas/status/agents.schema.json` | stable |
 | `status/app_brief` | 1.0 | `schemas/status/app_brief.schema.json` | draft |
 | `status/app_home` | 1.0 | `schemas/status/app_home.schema.json` | draft |
+| `status/app_projects` | 1.0 | `schemas/status/app_projects.schema.json` | draft |
 | `status/app_reading` | 1.0 | `schemas/status/app_reading.schema.json` | draft |
 | `status/app_request` | 1.0 | `schemas/status/app_request.schema.json` | draft |
 | `status/app_requests` | 1.0 | `schemas/status/app_requests.schema.json` | draft |

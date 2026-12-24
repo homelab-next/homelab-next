@@ -22,7 +22,15 @@ from test_hud import FORGED, NOT_VIEWER, WRONG_SECRET
 from homelabnext.status import appshell, webapp
 from homelabnext.status.maps import assets
 
-PAGES = ("/app", "/app/requests", "/app/reading", "/app/lab", "/app/more", "/app/brief")
+PAGES = (
+    "/app",
+    "/app/requests",
+    "/app/reading",
+    "/app/lab",
+    "/app/more",
+    "/app/brief",
+    "/app/projects",
+)
 WORKER = "/app/sw.js"
 FILES = {
     "/app/static/app.js": "text/javascript; charset=utf-8",
