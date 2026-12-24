@@ -196,9 +196,18 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} slice {{ $labels.slice }} spent {{ $value | printf \"%.0f\" }}% of the last five minutes waiting for memory"
 {% endraw %}
+      # The trend of the last hours goes on falling long after a copy has ended, so it is not enough: the filesystem
+      # must still be falling now, or, for one that fills in steps with hours between them, have been on its way to
+      # empty in the hours before those too.
+{% set fill_avail = 'node_filesystem_avail_bytes{fstype!~`' ~ prometheus_alert_fill_ignore_fstypes ~ '`}' %}
+{% set fill_horizon = prometheus_alert_fill_horizon_hours | int * 3600 %}
       - alert: FilesystemFillPredicted
         expr: >-
-          predict_linear(node_filesystem_avail_bytes{fstype!~`{{ prometheus_alert_fill_ignore_fstypes }}`}[{{ prometheus_alert_fill_lookback }}], {{ prometheus_alert_fill_horizon_hours | int * 3600 }}) < 0
+          predict_linear({{ fill_avail }}[{{ prometheus_alert_fill_lookback }}], {{ fill_horizon }}) < 0
+          and (
+          predict_linear({{ fill_avail }}[{{ prometheus_alert_fill_recent }}], {{ fill_horizon }}) < 0
+          or predict_linear({{ fill_avail }}[{{ prometheus_alert_fill_lookback }}] offset {{ prometheus_alert_fill_lookback }}, {{ fill_horizon }}) < 0
+          )
           and node_filesystem_size_bytes > 0
           and node_filesystem_avail_bytes / node_filesystem_size_bytes < 0.5
         for: 1h

@@ -107,7 +107,7 @@
       # reliability alerts
       - >-
         [prometheus_alert_unit_failed_for, prometheus_alert_critical_unit_failed_for, prometheus_alert_timer_job_failing_for,
-         prometheus_alert_oom_window, prometheus_alert_fill_lookback] | reject('match', prometheus_duration_pattern) | list | length == 0
+         prometheus_alert_oom_window, prometheus_alert_fill_lookback, prometheus_alert_fill_recent] | reject('match', prometheus_duration_pattern) | list | length == 0
       - prometheus_alert_critical_units is match('^[A-Za-z0-9_.@:*+?|()\\\\-]+\Z')
       - prometheus_alert_unit_failed_ignore is match('^[A-Za-z0-9_.@:*+?|()\\\\-]*\Z')
       - prometheus_alert_agent_job_failed_ignore is match('^[A-Za-z0-9_.@:*+?|()\\\\-]*\Z')

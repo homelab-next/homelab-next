@@ -764,8 +764,10 @@ Rendered by default (group `hnx-reliability`) from the host exporter's series; a
 | `CriticalUnitFailed` | critical | the same over `5m` for units matching `prometheus_alert_critical_units` (default `hnx-lake-writer@.+`; a site adds its agents, shippers and model servers) |
 | `TimerJobNotSucceeding` | critical | a oneshot failed for `prometheus_alert_timer_job_failing_for` (1h) while its `.timer` fired inside that window: `avg_over_time(...{state="failed", type="oneshot"}[1h]) > 0.9 and on (instance, name) label_replace(changes(node_systemd_timer_last_trigger_seconds[1h]) >= 1, ...)` |
 | `HostOomKill` | warning | `increase(node_vmstat_oom_kill[10m]) > 0` |
-| `FilesystemFillPredicted` | warning | `predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs\|overlay\|..."}[6h], 24*3600) < 0` and under 50% free, for 1h |
+| `FilesystemFillPredicted` | warning | `predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs\|overlay\|..."}[6h], 24*3600) < 0`, the same over `[75m]` or over the six hours before (`[6h] offset 6h`), and under 50% free, for 1h |
 | `CertExpiringSoon` / `CertExpiryCritical` | warning / critical | with probes: `probe_ssl_earliest_cert_expiry - time()` under 14 d / 3 d (an expired certificate stays critical) |
+
+`FilesystemFillPredicted` asks twice because the six-hour trend goes on falling for hours after a copy has ended. The recent window (`prometheus_alert_fill_recent`) says whether the filesystem is still falling; it is a little longer than an hour so that an hourly step always lies in it. The six hours before find a filesystem that falls in steps hours apart. What the rule cannot tell from a fill: a copy or a daily job that is still running, or that ended less than 75 minutes ago. What it does not find: steps four hours or more apart that empty a filesystem within eight hours. `DiskAlmostFull` catches that one, and a disk that is simply almost full.
 
 The state is averaged over a window rather than held with `for:` because a timer's oneshot flips to `activating` for seconds at every run, which would reset a `for:` clock; a unit stays `failed` until a run succeeds, so "failed for the whole window while the timer fired" is "every run in the window failed". `prometheus_alert_unit_failed_ignore` is a regex of units the warning skips.
 
