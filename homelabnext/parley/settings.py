@@ -59,7 +59,7 @@
                                     # only to the text sent to the voice (see pronunciation.py)
     limits:                         # every key optional
       max_tool_calls: 4             # per turn
-      max_rounds: 3                 # model rounds per turn
+      max_rounds: 3                 # model rounds per turn; the last one has no tools
       tool_timeout_s: 10
       model_first_token_s: 12
       model_turn_s: 30
