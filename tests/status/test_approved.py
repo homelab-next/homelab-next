@@ -229,7 +229,12 @@ def test_an_error_is_no_500_and_the_log_has_its_type_only(tmp_path, monkeypatch,
         with monkeypatch.context() as m:
             m.setattr(approved, name, fail)
             cannot_tell(main(record(tmp_path, NORMAL)))
-        assert capsys.readouterr().err == "hnx status serve: /approved: ValueError\n"
+        # not the whole of stderr: a server of an earlier test may still write its last words there
+        err = capsys.readouterr().err
+        assert "a title of the record" not in err
+        assert [x for x in err.splitlines() if "/approved" in x] == [
+            "hnx status serve: /approved: ValueError"
+        ]
 
 
 # ----- the record is data -----

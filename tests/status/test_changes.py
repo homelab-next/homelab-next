@@ -497,7 +497,12 @@ def test_anything_that_goes_wrong_is_said_and_is_no_500(tmp_path, monkeypatch, c
 
     monkeypatch.setattr(changes, "_runs", broken)
     assert "it cannot say what changed" in page(tmp_path)
-    assert capsys.readouterr().err == "hnx status serve: /changes: ZeroDivisionError\n"
+    # not the whole of stderr: a server of an earlier test may still write its last words there
+    err = capsys.readouterr().err
+    assert "words of a record" not in err
+    assert [x for x in err.splitlines() if "/changes" in x] == [
+        "hnx status serve: /changes: ZeroDivisionError"
+    ]
 
 
 def test_the_warnings_stand_apart_and_the_end_says_what_is_not_listed(tmp_path):
