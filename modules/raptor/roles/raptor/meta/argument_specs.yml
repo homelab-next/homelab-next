@@ -127,7 +127,7 @@ argument_specs:
         default: 300000
       raptor_analysis_timeout_s: &analysis_timeout
         type: int
-        description: Seconds of model time of one analysis run; reaching it ends the run incomplete.
+        description: Seconds one analysis run has for its model calls, from its start; reaching it ends the run incomplete.
         default: 3600
       raptor_targets: &id015
         type: list
@@ -465,7 +465,7 @@ argument_specs:
         default: 300000
       raptor_analysis_timeout_s:
         type: int
-        description: Seconds of model time of one analysis run; reaching it ends the run incomplete.
+        description: Seconds one analysis run has for its model calls, from its start; reaching it ends the run incomplete.
         default: 3600
       raptor_targets:
         type: list
@@ -638,7 +638,7 @@ argument_specs:
         default: 300000
       raptor_analysis_timeout_s:
         type: int
-        description: Seconds of model time of one analysis run; reaching it ends the run incomplete.
+        description: Seconds one analysis run has for its model calls, from its start; reaching it ends the run incomplete.
         default: 3600
       raptor_targets:
         type: list

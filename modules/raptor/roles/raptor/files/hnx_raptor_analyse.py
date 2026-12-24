@@ -1,4 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
+# hnx-script:
+#   id: hnx-raptor-analyse
+#   kind: tool
+#   purpose: The wrapper's steps after a scan (findings, understand, validate, patch), asked of a local model through the site's gateway, with every answer checked against the code.
+#   owner: operator
+#   trigger: [role:raptor, script:hnx-raptor]
+#   inputs: a scan or validate run and finding ids or a repository target, the role's config file (the allowlist, paths and limits) and the gateway env file
+#   outputs: results/<run id>/ (validation.json, patch.json with a diff file that nothing applies, or understanding.json, and summary.json), one line per run in results/index.jsonl
+#   exit:
+#     "0": done
+#     "1": the run ended failed, incomplete (a limit, or no patch) or interrupted
+#     "2": a refusal (not offered, an unknown target or finding, the gateway off, an unconfirmed finding)
+#     "3": run by the wrong user
 """``hnx-raptor findings|understand|validate|patch``: what follows a scan, with a local model.
 
 The role installs this file for the wrapper (``hnx_raptor.py``), which passes itself in as ``w``
@@ -237,13 +250,72 @@ def strip_python(lines: list[str]) -> list[str]:
     return out
 
 
-C_LIKE = re.compile(
-    r"(?P<string>\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)"
-    r"|(?P<comment>//[^\n]*|/\*.*?(?:\*/|\Z))",
-    re.S,
+DQ = r'"(?:\\.|[^"\\\n])*"'
+SQ = r"'(?:\\.|[^'\\\n])*'"
+BLOCK = r"/\*.*?(?:\*/|\Z)"
+SLASHES = r"//[^\n]*"
+#: a regular expression literal of JavaScript, where one can start: its ``/*`` is no comment
+JS_REGEX = (
+    r"(?:(?<=[(,=:\[!&|?{};])|(?<=[(,=:\[!&|?{};] )|^[ \t]*|(?<=return ))"
+    r"/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/"
 )
-C_ENDINGS = (".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".go", ".java", ".js", ".jsx", ".ts",
-             ".tsx", ".mjs", ".cjs", ".rs", ".php", ".kt", ".swift", ".scala")  # fmt: skip
+
+
+def lexer(strings: list[str], comments: list[str]) -> re.Pattern:
+    return re.compile(
+        f"(?P<string>{'|'.join(strings)})|(?P<comment>{'|'.join(comments)})", re.S | re.M
+    )
+
+
+#: (how a file type is read, what its comments start with)
+C = (lexer([DQ, SQ], [SLASHES, BLOCK]), ("//", "/*"))
+JS = (lexer([DQ, SQ, r"`(?:\\.|[^`\\])*`", JS_REGEX], [SLASHES, BLOCK]), ("//", "/*"))
+GO = (lexer([DQ, SQ, r"`[^`]*`"], [SLASHES, BLOCK]), ("//", "/*"))
+RUST = (lexer([DQ, r"'(?:\\[^'\n]+|[^'\\\n])'"], [SLASHES, BLOCK]), ("//", "/*"))
+PHP = (lexer([DQ, SQ], [SLASHES, BLOCK, r"#(?!\[)[^\n]*"]), ("//", "/*", "#"))
+TERRAFORM = (lexer([DQ], [SLASHES, BLOCK, r"#[^\n]*"]), ("//", "/*", "#"))
+SQL = (lexer([DQ, SQ], [r"--[^\n]*", BLOCK]), ("--", "/*"))
+STYLE = (lexer([DQ, SQ, r"url\([^)\n]*\)"], [r"(?<![:\S])//[^\n]*", BLOCK]), ("//", "/*"))
+MARKUP = (
+    lexer([DQ], [r"<!--.*?(?:-->|\Z)", r"\{#.*?(?:#\}|\Z)", BLOCK, r"(?<![:\S])//[^\n]*"]),
+    ("<!--", "{#", "/*", "//"),
+)
+HASH = ("hash", ("#",))
+INI = ("hash", ("#", ";"))
+PLAIN = (None, ())
+TYPES = {
+    **dict.fromkeys(("c", "h", "cc", "cpp", "hpp", "cs", "java", "kt", "swift", "scala"), C),
+    **dict.fromkeys(("js", "jsx", "ts", "tsx", "mjs", "cjs"), JS),
+    **dict.fromkeys(("sh", "bash", "zsh", "yml", "yaml", "toml", "pl", "env"), HASH),
+    **dict.fromkeys(("ini", "cfg", "conf", "service", "timer"), INI),
+    **dict.fromkeys(("tf", "tfvars", "hcl"), TERRAFORM),
+    **dict.fromkeys(("html", "htm", "xml", "svg"), MARKUP),
+    **dict.fromkeys(("css", "scss", "less"), STYLE),
+    "go": GO, "rs": RUST, "php": PHP, "sql": SQL, "json": PLAIN,
+}  # fmt: skip
+
+
+def file_type(path: str, lines: list[str]) -> tuple | None:
+    """How ``path`` is read, or None: there is no rule for its comments, so nothing of it is shown."""
+    name = path.rsplit("/", 1)[-1].lower().removesuffix(".j2")
+    ending = name.rsplit(".", 1)[-1] if "." in name else ""
+    if name.startswith(("dockerfile", "makefile", "containerfile")) or (
+        name.startswith("requirements") and ending == "txt"
+    ):
+        return HASH
+    if not ending and lines and re.match(r"#!.*\b(ba|z)?sh\b", lines[0]):
+        return HASH
+    return TYPES.get(ending)
+
+
+def is_python(path: str, lines: list[str]) -> bool:
+    if path.lower().endswith(".py"):
+        return True
+    return "." not in path.rsplit("/", 1)[-1] and bool(lines) and "python" in lines[0][:80]
+
+
+def spaces(match: re.Match) -> str:
+    return re.sub(r"[^\n]", " ", match[0])
 
 
 def strip_hash(line: str) -> str:
@@ -259,24 +331,49 @@ def strip_hash(line: str) -> str:
     return line
 
 
-def spaces(match: re.Match) -> str:
-    return re.sub(r"[^\n]", " ", match[0])
-
-
-def code_view(path: str, lines: list[str]) -> list[str]:
-    """What the model is shown of a file: the same lines with their comments blanked."""
-    low = path.lower()
-    if low.endswith(".py"):
+def code_view(path: str, lines: list[str]) -> list[str] | None:
+    """What the model is shown of a file: the same lines with their comments blanked. None where
+    that cannot be done, and then nothing of the file is shown and no line of it can be quoted."""
+    if is_python(path, lines):
+        # ast also counts a lone carriage return as a line end, and would blank the wrong lines
+        if re.search(r"\r(?!$)", "\n".join(lines), re.M):
+            return None
         try:
             return [x.rstrip() for x in strip_python(lines)]
-        except (SyntaxError, ValueError, tokenize.TokenError, RecursionError):
-            pass
+        except (
+            SyntaxError,
+            ValueError,
+            tokenize.TokenError,
+            RecursionError,
+            IndexError,
+            MemoryError,
+        ):
+            return None
+    kind = file_type(path, lines)
+    if kind is None:
+        return None
     text = "\n".join(lines)
-    if low.endswith(C_ENDINGS):
-        text = C_LIKE.sub(lambda m: m["string"] if m["string"] else spaces(m), text)
-        return [x.rstrip() for x in text.split("\n")]
-    text = re.sub(r"<!--.*?(?:-->|\Z)|\{#.*?(?:#\}|\Z)", spaces, text, flags=re.S)
-    return [strip_hash(x).rstrip() for x in text.split("\n")]
+    pattern = kind[0]
+    if isinstance(pattern, re.Pattern):
+        text = pattern.sub(lambda m: m["string"] if m["string"] is not None else spaces(m), text)
+    elif pattern == "hash":
+        text = "\n".join(strip_hash(x) for x in text.split("\n"))
+    if path.lower().endswith(".j2"):
+        text = re.sub(r"\{#.*?(?:#\}|\Z)", spaces, text, flags=re.S)
+    return [x.rstrip() for x in text.split("\n")]
+
+
+def hidden_is_comment(path: str, lines: list[str], original: str, shown: str) -> bool:
+    """Is what the model did not see of this line a comment, by the way it starts?"""
+    original = original.rstrip()
+    at = next((i for i, c in enumerate(original) if i >= len(shown) or c != shown[i]), None)
+    if at is None:
+        return True
+    kind = file_type(path, lines)
+    markers = ("#",) if is_python(path, lines) else kind[1] if kind else ()
+    if path.lower().endswith(".j2"):
+        markers += ("{#",)
+    return original[at:].lstrip().startswith(markers)
 
 
 def read_source(repo: str, path: str) -> tuple[bytes, list[str]] | None:
@@ -312,6 +409,8 @@ def context(repo: str, finding: dict, lines: list[str], files: dict) -> dict[str
     the file's head and up to three callers."""
     path, at = finding["file"], finding["line"]
     view = code_view(path, lines)
+    if view is None:
+        return {path: {}}
     entry = files.get(path, {})
     around = [
         i
@@ -324,7 +423,7 @@ def context(repo: str, finding: dict, lines: list[str], files: dict) -> dict[str
     else:
         low, high = at - WINDOW, at + WINDOW
     wanted = set(range(1, 31)) | set(range(max(low, 1), high + 1))
-    shown = {path: {n: view[n - 1] for n in sorted(wanted) if n <= len(view) and view[n - 1]}}
+    shown = {path: {n: view[n - 1] for n in sorted(wanted) if n <= len(view)}}
     callers = 0
     for other, data in sorted(files.items()):
         for call in data.get("call_graph", {}).get("calls", []):
@@ -334,10 +433,11 @@ def context(repo: str, finding: dict, lines: list[str], files: dict) -> dict[str
             if source is None:
                 continue
             theirs, line = code_view(other, source[1]), call["line"]
+            if theirs is None:
+                continue
             block = shown.setdefault(other, {})
             for n in range(max(line - 4, 1), min(line + 4, len(theirs)) + 1):
-                if theirs[n - 1]:
-                    block[n] = theirs[n - 1]
+                block[n] = theirs[n - 1]
             callers += 1
     return shown
 
@@ -398,6 +498,7 @@ class Model:
         self.role, self.tag = limits["model"], tag
         self.budget, self.tokens, self.calls = int(limits["max_tokens"]), 0, 0
         self.deadline = time.monotonic() + limits["timeout_s"]
+        self.cut = 0  # answers cut off at the limit of one call
 
     def ask(self, question: str, data: str, keys: set[str]) -> dict | None:
         """The parsed answer; None where it does not parse. Limit or Gateway otherwise."""
@@ -444,7 +545,12 @@ class Model:
         except (ValueError, LookupError, TypeError, AttributeError):
             choice, text, used = {}, "", None
         self.tokens += used if type(used) is int and used > 0 else (len(user) + len(raw)) // 3
-        if choice.get("finish_reason") == "length" or not isinstance(text, str):
+        if choice.get("finish_reason") == "length":
+            if room < CALL_MAX_TOKENS:
+                raise Limit(f"the token limit of {self.budget}")
+            self.cut += 1
+            return None
+        if not isinstance(text, str):
             return None
         return strict_object(text, keys)
 
@@ -496,6 +602,8 @@ def new_lines(
     if not isinstance(edits, list) or not edits:
         return "the model proposed no change"
     view = code_view(path, lines)
+    if view is None:
+        return "comments of this file type cannot be told"
     spans, size = [], 0
     for edit in edits:
         try:
@@ -510,13 +618,12 @@ def new_lines(
             return "the answer did not parse"
         for offset, text in enumerate(old):
             number = start + offset
-            # within what was shown; a line left out of it has no code and counts as empty
-            if not (min(block) <= number <= min(max(block), len(lines))):
-                return "the edit changes lines that were not shown"
-            if number not in block and view[number - 1]:
+            if number not in block:
                 return "the edit changes lines that were not shown"
             if view[number - 1] != text.rstrip():
                 return "the edit's old lines are not the lines of the file"
+            if not hidden_is_comment(path, lines, lines[number - 1], view[number - 1]):
+                return "the edit changes a line the model saw only in part"
         size += len(old) + len(new)
         spans.append((start, len(old), new))
     spans.sort()
@@ -558,7 +665,7 @@ def parses(path: str, lines: list[str]) -> bool:
         return True
     try:
         ast.parse("\n".join(lines))
-    except (SyntaxError, ValueError, RecursionError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return False
     return True
 
@@ -597,13 +704,23 @@ def validate_step(w, cfg, run: dict, repo: str, work: str, model: Model, out_dir
             source = read_source(repo, finding["file"])
             line = finding["line"]
             first = finding["snippet"].strip().split("\n")[0].strip()
-            if source is None or line > len(source[1]) or first not in source[1][line - 1]:
+            # a path names no commit: without the scanned line there is nothing to compare with
+            unsure = not first and not run["target"].startswith("bundle:")
+            if (
+                source is None
+                or line > len(source[1])
+                or unsure
+                or first not in source[1][line - 1]
+            ):
                 entry |= {"verdict": "undecided", "reason": "the line is not there as scanned"}
             else:
                 shown = context(repo, finding, source[1], files)
                 entry["file_sha256"] = hashlib.sha256(source[0]).hexdigest()
-                if line not in shown[finding["file"]]:
-                    entry |= {"verdict": "undecided", "reason": "the finding is in a comment"}
+                if not shown[finding["file"]].get(line):
+                    why = (
+                        "the finding is in a comment, or comments of this file type cannot be told"
+                    )
+                    entry |= {"verdict": "undecided", "reason": why}
                 else:
                     keys = {"verdict", "evidence_for", "evidence_against", "summary"}
                     entry |= judge(
@@ -675,12 +792,15 @@ def patch_step(w, cfg, run: dict, repo: str, work: str, model: Model, out_dir: s
 
 def understand_step(w, cfg, run: dict, repo: str, work: str, model: Model, out_dir: str) -> None:
     files = inventory(w, cfg, repo, work)
-    seen = []
+    seen, unread = [], 0
     for path, entry in sorted(files.items()):
         source = read_source(repo, path)
         if source is None:
             continue
         view = code_view(path, source[1])
+        if view is None:
+            unread += 1
+            continue
         inputs = [n for n, code in enumerate(view, 1) if INPUT_RE.search(code)]
         functions = sum(i.get("kind") == "function" for i in entry.get("items", []))
         seen.append((path, view, inputs, functions))
@@ -698,9 +818,7 @@ def understand_step(w, cfg, run: dict, repo: str, work: str, model: Model, out_d
             keep = set(range(1, 121))
             for n in inputs[:20]:
                 keep |= set(range(n - 8, n + 9))
-            shown = {
-                path: {n: view[n - 1] for n in sorted(keep) if 0 < n <= len(view) and view[n - 1]}
-            }
+            shown = {path: {n: view[n - 1] for n in sorted(keep) if 0 < n <= len(view)}}
             answer = model.ask(ASK_UNDERSTAND, render(shown), {"purpose", "inputs"})
             if answer is None:
                 described.append({"file": path, "purpose": "", "inputs": [], "parsed": False})
@@ -723,6 +841,7 @@ def understand_step(w, cfg, run: dict, repo: str, work: str, model: Model, out_d
     finally:
         run["counts"] = {
             "files": len(seen),
+            "files_not_shown": unread,
             "functions": sum(x[3] for x in seen),
             "files_with_inputs": len(with_inputs),
             "files_described": sum(d["parsed"] for d in described),
@@ -844,6 +963,8 @@ def assess(w, cfg: dict, cmd: str, run: dict, gateway: tuple, installed: int) ->
             os.makedirs(work, mode=0o700)
             repo = w.check_out(cfg, run["target"], work)
             STEPS[cmd](w, cfg, run, repo, work, model, out_dir)
+            if model.cut:
+                run["gaps"].append(f"{model.cut} answer(s) cut off at the token limit of a call")
             if w.install_time(cfg) != installed:
                 run["gaps"].append("an install ran meanwhile")
             outcome = "incomplete" if run["gaps"] else "succeeded"
@@ -857,6 +978,10 @@ def assess(w, cfg: dict, cmd: str, run: dict, gateway: tuple, installed: int) ->
             run["gaps"].append(str(e))
         except (w.subprocess.SubprocessError, OSError) as e:
             run["gaps"].append(f"{type(e).__name__}: {e}"[:300])
+        except (
+            Exception
+        ) as e:  # our own break is a failed run with a record, not an interrupted one
+            run["gaps"].append(f"the step broke ({type(e).__name__})")
         detail = "; ".join([*run["gaps"], *run["notes"]])
     except BaseException:
         outcome, detail = "interrupted", "stopped before its end"

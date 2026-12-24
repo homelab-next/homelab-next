@@ -10,7 +10,7 @@
 #   outputs: results/<run id>/ (the report tree, summary.json and for a patch a diff file that nothing applies), one line per run in results/index.jsonl, export snapshots (files and listing.jsonl), and for rules fetch the rule cache and its record
 #   exit:
 #     "0": done (a run that ended succeeded, a target that is on the allowlist, the sample's finding found, the rules as recorded, an export written)
-#     "1": the run ended failed, timed-out, interrupted or degraded (not every rule ran, code was left unread that is no known gap, or that cannot be told), the framework could not start or missed the sample's finding, or the rules are not as recorded or could not be fetched whole
+#     "1": the run ended failed, timed-out, interrupted, incomplete (a limit of an analysis) or degraded (not every rule ran, code was left unread that is no known gap, or that cannot be told), the framework could not start or missed the sample's finding, or the rules are not as recorded or could not be fetched whole
 #     "2": a refusal (a target not on the allowlist or not in a known form, a bundle that fails its checks, another run going, an unfinished install, no namespaces to scan in, an unusable config, a snapshot that fails its checks)
 #     "3": run by the wrong user
 """The operator-started wrapper for the RAPTOR self-assessment framework (modules/raptor README).
@@ -489,7 +489,17 @@ def tool_result(state: str, reason: str = "", findings: list[str] | None = None)
     return entry
 
 
-def write_sarif(path: str, tool: str, findings: list[tuple]) -> None:
+def source_line(repo: str, uri: str, line: int) -> str:
+    """The text at a finding, so that a later step can see that the line is still the same."""
+    with contextlib.suppress(OSError):
+        with open(os.path.join(repo, uri), "rb") as f:
+            lines = f.read(CHUNK).split(b"\n")
+        if 0 < line <= len(lines):
+            return lines[line - 1].decode("utf-8", "surrogateescape").strip()[:300]
+    return ""
+
+
+def write_sarif(path: str, repo: str, tool: str, findings: list[tuple]) -> None:
     """A tool's (rule, severity, message, file relative to the repository, line) as SARIF."""
     levels = {"HIGH": "error", "MEDIUM": "warning", "LOW": "note"}
     results = [
@@ -501,7 +511,10 @@ def write_sarif(path: str, tool: str, findings: list[tuple]) -> None:
                 {
                     "physicalLocation": {
                         "artifactLocation": {"uri": uri},
-                        "region": {"startLine": max(line, 1)},
+                        "region": {
+                            "startLine": max(line, 1),
+                            "snippet": {"text": source_line(repo, uri, line)},
+                        },
                     }
                 }
             ],
@@ -564,7 +577,7 @@ def run_bandit(sast: dict, repo: str, env: dict, work: str, out: str, unread: Un
         notes.append(f"{len(read)} of {len(python)} Python files read")
     if not read:  # and no bandit.sarif: an empty one would look clean
         return tool_result("read nothing", "; ".join(notes))
-    write_sarif(os.path.join(out, "bandit.sarif"), "Bandit", found)
+    write_sarif(os.path.join(out, "bandit.sarif"), repo, "Bandit", found)
     totals = data["metrics"]["_totals"]  # bandit's own, LOW included though the SARIF has none
     severities = [s for s in ("HIGH", "MEDIUM", "LOW") for _ in range(int(totals[f"SEVERITY.{s}"]))]
     return tool_result("ran", "; ".join(notes), severities)
@@ -733,7 +746,7 @@ def run_gosec(sast: dict, repo: str, env: dict, work: str, out: str, unread: Unr
             broke = "crashed"
             notes.append(f"{name}: {type(e).__name__}: {e}"[:300])
     if loaded:
-        write_sarif(os.path.join(out, "gosec.sarif"), "gosec", found)
+        write_sarif(os.path.join(out, "gosec.sarif"), repo, "gosec", found)
     state = broke or ("ran" if loaded else nothing)
     return tool_result(state, "; ".join(notes), [f[1] for f in found] if loaded else None)
 

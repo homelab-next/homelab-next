@@ -200,7 +200,8 @@ sudo hnx-raptor understand bundle:<name>@<commit>          # what the code does,
   no proxy and no redirect, labelled TLP:red, so only a local model can serve it.
 - **Repository text is data.** Comments and docstrings are blanked before the model sees a file. A verdict
   stands only with a quoted line of code that the program finds at that file and line among those shown.
-  An answer that does not parse is `undecided`. **It is still a model's opinion**: a string in the code can
+  An answer that does not parse is `undecided`, and so is a finding in a file whose comments cannot be told
+  (no rule for its type, or Python that does not parse): nothing of such a file is shown. **It is still a model's opinion**: a string in the code can
   try to steer it, and a quoted line shows that the line is there, not that the reasoning is right.
 - **A patch is a file** (`report/patch-<id>.diff`), built by the program from the checked edit of the
   finding's file. Nothing applies, commits or sends it. Comments the model did not see can be lost in the
@@ -453,7 +454,7 @@ the allowlist are never in a snapshot.
 - Upstream's LLM modes are not offered (see "Models"). `understand`, `validate` and `patch` are this
   module's own, smaller than upstream's: no hypothesis stages, no exploitability score, no test of a patch.
   Callers are found by function name, so a context can show the wrong caller or miss one. Comments are
-  blanked by language rules; outside Python these are simple ones.
+  blanked by rules per file type; outside Python these are simple ones and an unusual construct can slip by.
 - Upstream says of itself that it is "not polished software" and mostly AI-generated; its
   `requirements.txt` pins versions but not hashes, so the environment is as reproducible as the
   pinned versions are, not byte for byte; the pin is the source commit. The rules are recorded, not pinned.

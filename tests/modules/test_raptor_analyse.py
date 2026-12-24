@@ -410,14 +410,79 @@ def test_a_link_out_of_the_repository_is_not_read(tmp_path):
         ("a.go", 'x := "keep // this" // NOTE\n/* NOTE\nNOTE */ y := 1\n'),
         ("a.js", "const x = `keep /* this */`; /* NOTE */\n"),
         ("a.sh", "echo 'keep # this' # NOTE\n# NOTE\n"),
-        ("a.j2", "keep {# NOTE\nNOTE #}\n<!-- NOTE -->\n"),
-        ("broken.py", "x = (\n# NOTE\nkeep = 1\n"),
+        ("a.php", "$keep = '# this'; # NOTE\n// NOTE\n"),
+        ("main.tf", 'keep = "// this" // NOTE\n/* NOTE */ # NOTE\n'),
+        ("a.sql", "SELECT 'keep -- this' -- NOTE\n"),
+        ("b.go", "keep := `C:\\` // NOTE\n"),
+        ("a.rs", "fn keep<'a>(x: &'a str) {} // don't NOTE\n"),
+        ("a.scss", "keep: url(http://x); // NOTE\n"),
+        ("a.html.j2", "keep {# NOTE\nNOTE #}\n<!-- NOTE -->\n"),
     ],
 )
 def test_comments_are_blanked_and_line_numbers_stay(path, text):
     lines = text.split("\n")
     view = analyse.code_view(path, lines)
     assert len(view) == len(lines) and "NOTE" not in "".join(view) and "keep" in "".join(view)
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        ("broken.py", 'x = (\n"""NOTE"""\n'),
+        ("old.py", 'def f():\r    """NOTE"""\r    return 1\n'),
+        ("README.md", "NOTE\n"),
+        ("a.vue", "// NOTE\n"),
+    ],
+)
+def test_a_file_whose_comments_cannot_be_told_is_not_shown(path, text):
+    assert analyse.code_view(path, text.split("\n")) is None
+
+
+def test_code_that_looks_like_a_comment_stays():
+    line = 'return p.replace(/[/*]/g, "") + other(p)'
+    assert analyse.code_view("a.js", [line, "next()"]) == [line, "next()"]
+    assert analyse.code_view("a.scss", ["background: #fff url(http://x);"]) == [
+        "background: #fff url(http://x);"
+    ]
+
+
+def test_an_edit_keeps_to_what_was_shown():
+    lines = ["x = 1  # why", "", "# block", "", '"""doc', 'more"""']
+    view = analyse.code_view("a.py", lines)
+    block = {1: view[0], 2: view[1]}
+
+    def edit(start, old, new="y = 2"):
+        answer = {"edits": [{"start_line": start, "old": old, "new": [new]}]}
+        return analyse.new_lines(answer, "a.py", lines, block)
+
+    assert edit(1, ["x = 1"])[1] == 1  # the comment on the line is dropped, and counted
+    assert "not shown" in edit(3, [""])
+    assert "not shown" in edit(4, [""])
+    block[6] = view[5]
+    assert "only in part" in edit(6, [""])
+
+
+def test_a_path_scan_without_the_scanned_line_is_not_judged(site):
+    write = site.root / "results" / SCAN / "report" / "scan_x" / "combined.sarif"
+    finding = ids(site)[8]
+    write.write_text(write.read_text().replace(json.dumps(CALL), '""'))
+    assert run("validate", SCAN, finding) == 0
+    assert site.gateway.asked == []
+
+
+def test_a_cut_off_answer_ends_the_run_incomplete(site):
+    site.gateway.finish = "length"
+    site.gateway.answers = [verdict("confirmed", pro=[(8, CALL)])]
+    assert run("validate", SCAN, ids(site)[8]) == 1
+    assert "cut off" in last(site, "validate")[0]["detail"]
+
+
+def test_a_break_of_our_own_is_a_failed_run_with_a_record(site, monkeypatch):
+    finding = ids(site)[8]
+    monkeypatch.setattr(analyse, "context", lambda *a: {}["x"])
+    assert run("validate", SCAN, finding) == 1
+    record = last(site, "validate")[0]
+    assert record["outcome"] == "failed" and "KeyError" in record["detail"]
 
 
 def test_the_request_follows_no_redirect_and_uses_no_proxy(monkeypatch):
@@ -433,11 +498,11 @@ def test_the_request_follows_no_redirect_and_uses_no_proxy(monkeypatch):
         def log_message(self, *args):
             pass
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = ThreadingHTTPServer(("localhost", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    monkeypatch.setenv("http_proxy", "http://proxy.invalid:9")
+    monkeypatch.setenv("http_proxy", f"http://proxy.invalid:{9}")
     try:
-        url = f"http://127.0.0.1:{server.server_address[1]}/v1/chat/completions"
+        url = f"http://localhost:{server.server_address[1]}/v1/chat/completions"
         with pytest.raises(urllib.error.HTTPError):
             analyse.post(url, b"{}", {}, 10)
     finally:
