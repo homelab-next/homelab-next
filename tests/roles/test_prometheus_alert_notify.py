@@ -30,6 +30,7 @@ loopback stand-ins for the metrics service and the notify service.
 
 from __future__ import annotations
 
+import calendar
 import http.server
 import json
 import re
@@ -1700,6 +1701,22 @@ def probe(service):
     )
 
 
+def test_one_planned_stop_covers_the_probe_and_the_gateway_and_is_a_metric(tmp_path, env, servers):
+    textfiles = tmp_path / "textfile"
+    textfiles.mkdir()
+    down = labelled("GatewayBackendDown", severity="critical", backend="scanner", deployment="d-1")
+    metrics, notify = servers(alerts=[probe("scanner"), down]), servers()
+    script = env(metrics, notify, prometheus_alert_hold_textfile_dir=str(textfiles))
+    muted = entry("service:scanner")
+    write_mutes(tmp_path, muted, entry("guest-a", since=-600, until=-5))
+    assert run(script).returncode == 0
+    assert loud(notify) == []
+    said = (textfiles / "hnx_alert_mute.prom").read_text()
+    end = calendar.timegm(time.strptime(muted["until"], "%Y-%m-%dT%H:%M:%SZ"))
+    assert f'\nhnx_alert_mute_until_seconds{{target="service:scanner"}} {end}\n' in said
+    assert "guest-a" not in said and "\nhnx_alerts_muted 2\n" in said
+
+
 def test_a_service_is_muted_by_its_service_label(tmp_path, env, servers):
     metrics, notify = servers(alerts=[probe("scanner"), probe("scanner-two")]), servers()
     script = env(metrics, notify)
@@ -1717,6 +1734,7 @@ def test_a_service_is_muted_by_its_service_label(tmp_path, env, servers):
         ("scanner", {"service": "scanner"}),  # a service is named with the prefix only
         ("service:scanner", {"instance": "service:scanner"}),  # and the prefix means the label only
         ("service:scanner", {"host": "scanner", "instance": "scanner:9100"}),
+        ("scanner", {"backend": "scanner"}),
     ],
 )
 def test_a_service_target_and_a_host_target_do_not_cross(tmp_path, env, servers, target, labels):

@@ -252,12 +252,11 @@ def read_mutes(now):
 
 def mute_names(labels):
     """What a mute's target may name: the host label, the instance, the instance without its port, and
-    service:<the service label>."""
+    service:<the service label>, where an LLM gateway's alert names the service as its `backend`."""
     instance = labels.get("instance", "")
     names = {labels.get("host", ""), instance, re.sub(r":[0-9]{1,5}\Z", "", instance)}
     names = {name for name in names if name and not name.startswith(SERVICE_PREFIX)}
-    service = labels.get("service", "")
-    return names | ({SERVICE_PREFIX + service} if service else set())
+    return names | {SERVICE_PREFIX + labels[k] for k in ("service", "backend") if labels.get(k)}
 
 
 def route_matcher(route):

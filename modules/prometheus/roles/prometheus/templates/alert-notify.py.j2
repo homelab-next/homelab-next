@@ -520,12 +520,11 @@ def is_security(labels):
 
 def mute_names(labels):
     """What a mute's target may name: the host label, the instance, the instance without its port, and
-    service:<the service label>."""
+    service:<the service label>, where an LLM gateway's alert names the service as its `backend`."""
     instance = labels.get("instance", "")
     names = {labels.get("host", ""), instance, re.sub(r":[0-9]{1,5}\Z", "", instance)}
     names = {name for name in names if name and not name.startswith(SERVICE_PREFIX)}
-    service = labels.get("service", "")
-    return names | ({SERVICE_PREFIX + service} if service else set())
+    return names | {SERVICE_PREFIX + labels[k] for k in ("service", "backend") if labels.get(k)}
 
 
 def muted_alerts(labelled, now):
@@ -724,13 +723,18 @@ def record_planned(firing, muted, prev, quiet=None):
 
 
 def write_mute_gauge(count, ok):
+    """The muted alerts and the mutes in force: an agent that reads the metrics can tell planned work."""
     if not HOLD_TEXTFILE_DIR:
         return
+    ends = {e["target"]: int(mute_time(e["until"])) for e in read_mutes(time.time())} if ok else {}
     write_textfile("hnx_alert_mute.prom",
                    "# HELP hnx_alerts_muted Alerts firing but muted as planned work.\n"
                    f"# TYPE hnx_alerts_muted gauge\nhnx_alerts_muted {count}\n"
                    "# HELP hnx_alert_mute_file_ok 0 when the mute file is broken (nothing is muted).\n"
-                   f"# TYPE hnx_alert_mute_file_ok gauge\nhnx_alert_mute_file_ok {int(ok)}\n", "muted count")
+                   f"# TYPE hnx_alert_mute_file_ok gauge\nhnx_alert_mute_file_ok {int(ok)}\n"
+                   "# HELP hnx_alert_mute_until_seconds When the running mute of this host, instance or service:<name> ends.\n"
+                   "# TYPE hnx_alert_mute_until_seconds gauge\n"
+                   + "".join('hnx_alert_mute_until_seconds{target="%s"} %d\n' % (t, end) for t, end in sorted(ends.items())), "muted count")
 
 
 def mute_command(argv):

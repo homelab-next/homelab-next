@@ -383,14 +383,17 @@ ssh "ansible@$METRICS_GUEST" sudo -n /usr/local/libexec/homelabnext/prometheus-a
 - **A target** is one of two things, and one call takes several, each named (a planned stop needs the host and
   the service that is probed there): a host or instance, compared exactly with an alert's `host` label, its
   `instance` label or the instance without its port; or `service:<name>`, compared exactly with the `service`
-  label and with nothing else (a probe's `ProbeDown` names no machine, only its service). No patterns and no
+  label (a probe's `ProbeDown` names no machine, only its service) and with the `backend` label of an LLM gateway's
+  alerts, which name the service there. No patterns and no
   lists: empty, `*`, `service:*` and anything like `host-.*` are refused, and one refused target refuses the
   whole call. An alert that names the guest only in another label (the hypervisor's view of a guest) is not
   muted by the guest's name.
 - **A muted alert is recorded and not paged.** It is listed in `<state dir>/planned-state.json` and by
   `--mutes`, announced once on the alert topic (or the [quiet topic](#the-quiet-topic)) as `planned work on <lab>` at priority 1 (the minimum), and
   counted in later messages. No post, no alert route, no webhook and no alert event carries it. With
-  `prometheus_alert_hold_textfile_dir` set, `hnx_alerts_muted` counts them.
+  `prometheus_alert_hold_textfile_dir` set, `hnx_alerts_muted` counts them and
+  `hnx_alert_mute_until_seconds{target}` says of each running mute when it ends, so an agent that reads the metrics
+  can tell planned work from a fault. The reason and the name of who asked stay in the file.
 - **After the end** an alert that still fires is posted as new, also one that was posted before the mute. A
   held alert keeps its clock: it is posted when its hold has run out, counted from its start. One that was
   posted before the mute and ends during it is posted as resolved.
