@@ -3448,7 +3448,7 @@
         "2": "bad arguments, or the current release could not be read"
       },
       "id": "runtime-release-procs",
-      "inputs": "scan | restart, with --prefix DIR [--current ID] [--proc DIR] [--systemctl CLI] [--exclude UNIT_GLOB]... [--dry-run]; reads /proc/<pid>/{exe,cwd,cmdline,maps,cgroup} and `systemctl show`",
+      "inputs": "scan | restart, with --prefix DIR [--current ID] [--proc DIR] [--systemctl CLI] [--exclude UNIT_GLOB]... [--dry-run]; reads /proc/<pid>/{exe,cwd,cmdline,maps,cgroup,ns/pid} and `systemctl show`",
       "installs_to": "/opt/hnx/bin/hnx-release-procs",
       "kind": "tool",
       "language": "python",
