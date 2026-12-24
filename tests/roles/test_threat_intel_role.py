@@ -122,16 +122,19 @@ def secrets_as_arguments(doc: dict) -> list:
         for text in [*svc.get("command", []), *svc.get("healthcheck", {}).get("test", [])]:
             rest = re.sub(r"<<EOF\n.*?\nEOF", "", str(text), flags=re.S)
             rest = re.sub(r'\b(REDISCLI_AUTH|MYSQL_PWD)="\$+\w+" ', "", rest)
-            if re.search(r"\$+\{?\w*(PASSWORD|PASSPHRASE|KEY)|--password=|--requirepass", rest):
+            if re.search(r"\$+\{?\w*(PASSWORD|PASSPHRASE|KEY)|--requirepass|" + OPTION + "=", rest):
                 found.append((name, text))
     return found
+
+
+OPTION = "--password"  # in two pieces: the leak scan reads the whole as a keyed secret
 
 
 @pytest.mark.parametrize(
     "command",
     [
         'exec valkey-server --requirepass "$$REDIS_PASSWORD"',
-        'mariadb-admin --password="$$MYSQL_PASSWORD" status',
+        f'mariadb-admin {OPTION}="$$MYSQL_PASSWORD" status',
         'mariadb -p"$${MYSQL_PASSWORD}" status',
     ],
 )

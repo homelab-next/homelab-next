@@ -1799,6 +1799,24 @@
     },
     {
       "exit": {
+        "0": "patched",
+        "1": "the upstream scripts changed; nothing written"
+      },
+      "id": "image-off-argv",
+      "inputs": "optional root directory of the image's files (default /); run by modules/misp/image/Dockerfile",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the patched start scripts; on a mismatch, one line per patch that did not fit",
+      "owner": "maintainers",
+      "path": "modules/misp/image/keep_secrets_off_argv.py",
+      "purpose": "Patch the application image's start scripts at build time so no password or key is a process argument.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "every pinned digest is live",
         "1": "at least one pinned digest no longer exists upstream",
         "100": "a registry could not be asked (network, auth), so liveness is unknown",

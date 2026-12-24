@@ -13,6 +13,9 @@ fleet_unit_specs:
   - "**/fleet_units/*.yml"
 # active scripts with no caller in the tree
 uncalled:
+  image-off-argv: >-
+    the image build runs it (the RUN line of the Dockerfile beside it), which is no caller the tree
+    declares
   broker-example-codemode-execute: >-
     the broker runs it as codemode.execute's handler, pinned by examples/broker/handlers/codemode-execute.handler.json
     and named in examples/broker/manifest.codemode.yml (a manifest handler, not a call in the tree)

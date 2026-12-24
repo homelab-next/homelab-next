@@ -41,9 +41,9 @@ RUN set -eu; \
 # The start scripts hand secrets over on stdin or in the environment of one process, never as an
 # argument. A changed upstream script fails the build here (exact match counts), and so does one that
 # no longer parses afterwards or still names the database password on a client's command line.
-COPY set_setting.php keep_secrets_off_argv.py /usr/local/share/misp-off-argv/
+COPY set_setting.php keep_secrets_off_argv.py /usr/local/share/off-argv/
 RUN set -eu; \
-    python3 /usr/local/share/misp-off-argv/keep_secrets_off_argv.py /; \
+    python3 /usr/local/share/off-argv/keep_secrets_off_argv.py /; \
     for f in /entrypoint.sh /entrypoint_nginx.sh /entrypoint_fpm.sh /utilities.sh; do bash -n "$f"; done; \
-    php -l /usr/local/share/misp-off-argv/set_setting.php; \
+    php -l /usr/local/share/off-argv/set_setting.php; \
     ! grep -n -e '-p\$MYSQL_PASSWORD' /entrypoint*.sh /configure_misp.sh /utilities.sh

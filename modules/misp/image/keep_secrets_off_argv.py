@@ -1,5 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
+# hnx-script:
+#   id: image-off-argv
+#   kind: tool
+#   purpose: Patch the application image's start scripts at build time so no password or key is a process argument.
+#   owner: maintainers
+#   trigger: [manual]
+#   inputs: optional root directory of the image's files (default /); run by modules/misp/image/Dockerfile
+#   outputs: the patched start scripts; on a mismatch, one line per patch that did not fit
+#   exit:
+#     "0": patched
+#     "1": the upstream scripts changed; nothing written
 """Patches the upstream image's start scripts so no password or key is a process argument.
 
 Run by the Dockerfile. Each patch names the exact text it replaces and how often that text must be
@@ -11,7 +22,7 @@ Usage: keep_secrets_off_argv.py [root]     (root: where the image's files are, d
 import pathlib
 import sys
 
-SET_SETTING = "/usr/local/share/misp-off-argv/set_setting.php"
+SET_SETTING = "/usr/local/share/off-argv/set_setting.php"
 
 _SET_SETTING_CALL = (
     "sudo -u www-data /var/www/MISP/app/Console/cake Admin setSetting -q "

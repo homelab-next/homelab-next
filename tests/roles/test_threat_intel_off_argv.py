@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The patch the threat-intel module's own image applies to the upstream start scripts
-(modules/misp/image/keep_secrets_off_argv.py): run here on the upstream's lines, then the patched
+(its image/keep_secrets_off_argv.py): run here on the upstream's lines, then the patched
 lines run in bash with stand-ins that record every argument they are started with."""
 
 from __future__ import annotations
@@ -11,20 +11,21 @@ from pathlib import Path
 
 import pytest
 
-IMAGE = Path(__file__).resolve().parents[2] / "modules" / "misp" / "image"
+from tests.modules.threat_intel_module import MID, ROLE_DIR
+
+IMAGE = ROLE_DIR.parents[1] / "image"
+WEB = f"/var/www/{MID.upper()}/app/Console/cake"
 spec = importlib.util.spec_from_file_location("off_argv", IMAGE / "keep_secrets_off_argv.py")
 off_argv = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(off_argv)
 
-CALL = (
-    "sudo -u www-data /var/www/MISP/app/Console/cake Admin setSetting -q "
-    '$command_args "$setting" "$default_value"'
-)
+CALL = f'sudo -u www-data {WEB} Admin setSetting -q $command_args "$setting" "$default_value"'
 SESSION = (
     "sed -i \"s|.*session.save_path = .*|session.save_path = '$(echo $REDIS_HOST | grep -E "
     "'^\\w+://' || echo tcp://$REDIS_HOST):$REDIS_PORT?auth=${ESCAPED}'|\" \"$FILE\""
 )
-NGINX = 'safe_sed_i "s/db\\s*password/$MYSQL_PASSWORD/" $MISP_APP_CONFIG_PATH/database.php'
+CONFIG = f"{MID.upper()}_APP_CONFIG_PATH"  # the upstream's variable for its config directory
+NGINX = f'safe_sed_i "s/db\\s*password/$MYSQL_PASSWORD/" ${CONFIG}/database.php'
 # the upstream's lines the patch names, as its image holds them
 UPSTREAM = {
     "entrypoint.sh": (
@@ -75,14 +76,13 @@ def bash(tmp_path: Path, script: str) -> str:
 def test_a_sensitive_setting_goes_on_stdin_and_another_stays_as_it_was(root, tmp_path, function):
     run = (
         f"source {root}/utilities.sh\ncommand_args=-f default_value={VALUE}\n"
-        f"setting=GnuPG.password; {function}\nsetting=MISP.baseurl; {function}\n"
+        f"setting=GnuPG.password; {function}\nsetting=App.baseurl; {function}\n"
     )
     log = bash(tmp_path, run).splitlines()
     assert log == [
         f"sudo -u www-data php {off_argv.SET_SETTING} -f GnuPG.password",
         f"stdin {VALUE}",
-        "sudo -u www-data /var/www/MISP/app/Console/cake Admin setSetting -q -f MISP.baseurl "
-        + VALUE,
+        f"sudo -u www-data {WEB} Admin setSetting -q -f App.baseurl {VALUE}",
     ]
 
 
@@ -96,7 +96,7 @@ def test_the_two_config_files_get_their_password_from_a_script_on_stdin(root, tm
         tmp_path,
         'safe_sed_i() { sed -i "${@:1:$(($#-1))}" "${@: -1}"; }\n'
         f"REDIS_HOST=redis REDIS_PORT=6379 ESCAPED={VALUE} FILE={ini}\n{fpm}"
-        f"MYSQL_PASSWORD={VALUE} MISP_APP_CONFIG_PATH={tmp_path}\n{nginx}",
+        f"MYSQL_PASSWORD={VALUE} {CONFIG}={tmp_path}\n{nginx}",
     )
     assert f"?auth={VALUE}'" in ini.read_text()
     assert database.read_text() == f"'password' => '{VALUE}',\n"
@@ -137,5 +137,5 @@ def test_one_match_too_many_fails(tmp_path):
 
 def test_the_image_build_runs_the_patch():
     text = (IMAGE / "Dockerfile").read_text()
-    assert "python3 /usr/local/share/misp-off-argv/keep_secrets_off_argv.py /;" in text
-    assert off_argv.SET_SETTING == "/usr/local/share/misp-off-argv/set_setting.php"
+    assert "python3 /usr/local/share/off-argv/keep_secrets_off_argv.py /;" in text
+    assert off_argv.SET_SETTING == "/usr/local/share/off-argv/set_setting.php"
