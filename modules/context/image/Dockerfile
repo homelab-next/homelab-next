@@ -22,9 +22,16 @@ RUN printf '%s\n' \
       > /etc/apt/sources.list.d/debian.sources \
  && apt-get -o Acquire::Check-Valid-Until=false update \
  && apt-get install -y --no-install-recommends git=1:2.47.3-0+deb13u1 \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/dpkg.log /var/cache/ldconfig/aux-cache
 COPY modules/context/image/requirements.txt /tmp/requirements.txt
-RUN python -m pip install --require-hashes --no-deps --only-binary=:all: -r /tmp/requirements.txt && rm /tmp/requirements.txt
+# Two builds of one commit give one image digest (with SOURCE_DATE_EPOCH and rewrite-timestamp). What
+# differed was written at install time: apt's logs and ldconfig's cache above, and pip's byte-code,
+# which is compiled here instead, by hash and not by the source's time, with a fixed hash seed.
+# (compileall fails on the few files a wheel ships for another Python; pip skips those the same way.)
+RUN python -m pip install --require-hashes --no-deps --only-binary=:all: --no-compile -r /tmp/requirements.txt \
+ && rm /tmp/requirements.txt \
+ && { PYTHONHASHSEED=0 python -m compileall -q -q --invalidation-mode unchecked-hash \
+        /usr/local/lib/python3.11/site-packages || true; }
 # the pinned embedding model, fetched and verified file by file (the service checks it again at
 # start); the fetcher is standard library only, so it runs before the code is copied (a code change
 # does not fetch the model again)
