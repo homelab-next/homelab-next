@@ -3,8 +3,9 @@
 
 :func:`triage_host` runs on the host where a container crash-loops.  It lists the host's
 containers (``docker ps -a``), inspects them in one call (``docker inspect``), keeps the ones
-that are restarting now, report ``unhealthy``, or restarted at least ``min_restarts`` times and
-started within the last :data:`RECENT`, reads a bounded tail of each one's log (``docker logs
+that are restarting now or report ``unhealthy``, and those that restarted at least
+``min_restarts`` times and either started within the last :data:`RECENT` or are down with a
+non-zero exit code (given up, whenever that was), reads a bounded tail of each one's log (``docker logs
 --tail``) and hands both to the deterministic classifier
 (:func:`homelabnext.container_triage.diagnose_container`).  A log that cannot be read (a container
 with logging switched off) costs that log only: its verdict comes from inspect alone and the
@@ -43,6 +44,7 @@ SCHEMA = "homelabnext.container-triage.verdict/1"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 MIN_RESTARTS = 3
 # RestartCount counts over the container's whole life; a loop is one that also started lately.
+# The window is for a container that runs now; one that is down with a non-zero exit stays listed.
 # The longer window of the alert this serves (ContainerRestartingRepeatedly: 3 restarts in 3 h).
 RECENT = timedelta(hours=3)
 LOG_LINES = 200
@@ -117,7 +119,8 @@ def _started_lately(state: Mapping[str, Any], now: datetime) -> bool:
 def is_candidate(
     obj: Mapping[str, Any], min_restarts: int = MIN_RESTARTS, now: datetime | None = None
 ) -> bool:
-    """A container worth triaging: restarting now, unhealthy, or restarted often and lately."""
+    """A container worth triaging: restarting now, unhealthy, or restarted often and then either
+    started lately or down with a non-zero exit code (``on-failure:N`` that gave up)."""
     state = obj.get("State") if isinstance(obj.get("State"), Mapping) else {}
     if state.get("Restarting") is True:
         return True
@@ -126,7 +129,11 @@ def is_candidate(
         return True
     count = obj.get("RestartCount")
     often = isinstance(count, int) and not isinstance(count, bool) and count >= min_restarts
-    return often and _started_lately(state, now or datetime.now(UTC))
+    if not often:
+        return False
+    if state.get("Running") is not True and state.get("ExitCode") not in (0, None):
+        return True
+    return _started_lately(state, now or datetime.now(UTC))
 
 
 def read_log_tail(runner: Runner, name: str, lines: int = LOG_LINES) -> str:
@@ -186,7 +193,7 @@ def triage_host(
         try:
             tail, unreadable = read_log_tail(runner, name, log_lines), False
         except CollectError:
-            tail, unreadable = "", True
+            tail, unreadable = None, True  # not read is not the same as empty
         record = {
             "schema": SCHEMA,
             "at": stamp,
