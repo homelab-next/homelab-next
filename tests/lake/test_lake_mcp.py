@@ -216,7 +216,9 @@ def test_list_and_describe_look_only_at_the_allowed_schemas(tmp_path):
     engine = Engine(answer)
     reader = LakeReader(engine, _settings(tmp_path))
     assert reader.list_tables()["tables"] == ["soc.t", "cti.t"]
-    assert engine.sent[-1][0].startswith('SELECT table_schema, table_name FROM "lake_ro".')
+    assert engine.sent[-1][0].startswith(
+        'SELECT table_schema, table_name, table_type FROM "lake_ro".'
+    )
     assert reader.list_tables("cti")["tables"] == ["cti.t"]
     with pytest.raises(QueryRefused):
         reader.list_tables("honeypot")

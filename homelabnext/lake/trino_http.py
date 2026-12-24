@@ -60,6 +60,7 @@ from typing import Any
 
 from homelabnext._http import ResponseTooLarge, read_bounded, safe_urlopen
 
+from .client_errors import EngineUnreachable, QueryTimeout
 from .errors import LakeError, UnknownTable
 
 __all__ = [
@@ -74,6 +75,9 @@ __all__ = [
 ]
 
 INT64 = (-(2**63), 2**63 - 1)
+#: what :meth:`TrinoHTTP.explain_io` puts before a statement (no line break: an error's line
+#: number stays the statement's own)
+EXPLAIN_IO = "EXPLAIN (TYPE IO, FORMAT JSON) "
 #: the prefix of the engine's request headers, and the one a statement's client tags travel in
 HEADER = "X-Trino-"
 CLIENT_TAGS = f"{HEADER}Client-Tags"
@@ -351,7 +355,9 @@ class TrinoHTTP:
             except ResponseTooLarge as exc:
                 raise LakeError(f"Trino reply: {exc}") from None
             except (urllib.error.URLError, OSError) as exc:
-                raise LakeError(f"cannot reach Trino: {type(exc).__name__}: {exc}") from None
+                raise EngineUnreachable(
+                    f"cannot reach Trino: {type(exc).__name__}: {exc}"
+                ) from None
         try:
             doc = json.loads(raw)
         except ValueError:
@@ -373,6 +379,16 @@ class TrinoHTTP:
                 pass
         except (urllib.error.URLError, OSError, ValueError):
             pass
+
+    def explain_io(
+        self, sql: str, args: Sequence[Any] = (), *, deadline: float | None = None
+    ) -> QueryResult:
+        """The engine's IO plan of ``sql`` (one row of JSON text); the statement is not run.
+        With ``args`` the ``EXPLAIN`` stands **outside** the ``EXECUTE IMMEDIATE``: the engine
+        refuses parameters for an ``EXPLAIN`` written inside one."""
+        return self.execute(
+            EXPLAIN_IO + execute_immediate(sql, args), max_rows=1, deadline=deadline
+        )
 
     def execute(
         self,
@@ -434,7 +450,7 @@ class TrinoHTTP:
                 return res
             if until is not None and self._monotonic() > until:
                 self.cancel(nxt)
-                raise LakeError(
+                raise QueryTimeout(
                     f"the statement ran past its {deadline:g} s limit and was cancelled"
                 )
             doc = self._request(nxt, None)

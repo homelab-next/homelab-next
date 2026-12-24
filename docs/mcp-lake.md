@@ -1,12 +1,12 @@
 ---
-summary: "The lake MCP server over HTTP: per-caller table allowlists, what each tool allows, how query is checked, and how a cut-off answer is said."
-summary_of: outline:sha256:e5cc3faaa3b21a36
+summary: "The lake MCP server over HTTP: per-caller table allowlists, what each tool allows, how query is checked, explain, and cut-off answers."
+summary_of: outline:sha256:2c27bf8380111fb4
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The lake MCP server: per-caller table allowlists
 
 `hnx lake mcp --config FILE --http` serves the read-only lake tools (`list_tables`,
-`describe_table`, `query`; see the module docstring of `homelabnext/lake/mcp_tools.py`) over
+`describe_table`, `query`, `explain`; see the module docstring of `homelabnext/lake/mcp_tools.py`) over
 streamable HTTP. Without more, every caller that may reach the port reads every table of the
 settings' `schemas`: the host firewall is the only fence. With **`callers`** each caller reads
 only its own tables, enforced in the server by the caller's OS user, not by a prompt.
@@ -63,6 +63,47 @@ unqualified name, so a CTE that reuses a table's name cannot reach it: a real ta
 
 The engine's own access rules (the reader account, a read-only catalog) remain the control; this
 decides which of the tables the account may read each caller may.
+
+## `explain`: what a query would read
+
+`explain(sql, params)` takes the same single `SELECT` as `query`, refused the same way, and answers
+what the engine's `EXPLAIN (TYPE IO, FORMAT JSON)` says about it, without running it:
+
+```json
+{"catalog": "lake_ro", "tables": [{"table": "soc.events", "rows": 52000000, "bytes": 9100000000,
+  "filters": [{"column": "host", "values": ["= web1.test"]}],
+  "hint": "this reads the whole table; add a condition on time"}]}
+```
+
+Here 52,000,000 is what the scan reads to find the rows of one host, not how many rows match.
+`rows` is the engine's estimate of what a scan reads after whole files are left out; `bytes` is an
+estimate of its size in memory, not in storage. Both are of the scan, never of the result, and are
+`"unknown"` unless `explain_sizes` is on and the engine gives them. `filters` are the value ranges
+the engine limits a scan to. `hint` is there when no time column is bounded and the estimate is
+`large_rows` or more; without a size it is there too, in other words. The time column is the one the
+lake's pinned schema names; for another table, any of its timestamp columns. A `LIMIT` without
+`ORDER BY` may stop before the whole table is read. When `query` runs out of time, its error names
+`explain`.
+
+**Sizes are off by default.** The estimates come from table statistics, which count every row.
+Switch `explain_sizes` on only where the server's account sees every row, so that a size gives
+nothing away. Where the engine puts a row filter on that account (a TLP ceiling below red), a size
+would tell a caller how many rows are there above the ceiling. A column mask hides no row. The
+module's variables are `lake_mcp_explain_sizes` and `lake_mcp_explain_large_rows`. An older release
+refuses a settings file with these keys: before going back to one, unset both variables and deploy.
+
+It never passes the engine's answer on, and it says less than the engine does:
+
+* Every table the statement names must be one `list_tables` shows this caller, also without
+  `callers`. A table that does not exist and a hidden one are refused in the same words (`query`
+  passes a missing table of a readable schema to the engine, which says it does not exist).
+* Columns are those `describe_table` shows; a filter on any other name is left out.
+* A statement that reads a view is not sent to the engine: its plan would name and size the tables
+  behind it. A materialized view is listed as a base table, so it is sent. Whenever a plan holds a
+  table the statement does not name, the answer is a `note` and everything `"unknown"`.
+* An engine error is passed on when it is about the statement's own text (a syntax error, a column
+  or function that cannot be resolved, a type mismatch). A timeout and an engine that cannot be
+  reached are said as such. Of any other, only the engine's error name.
 
 ## A cut-off answer
 

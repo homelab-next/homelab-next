@@ -23,6 +23,10 @@ lake_mcp_http_url_path_pattern: '^/[A-Za-z0-9._~/-]{0,63}\Z'
 lake_mcp_http_settings: >-
   {{ {'listen_host': lake_mcp_http_listen_host, 'listen_port': lake_mcp_http_listen_port | int, 'path': lake_mcp_http_path}
      if lake_mcp_http_enable | bool else {} }}
+# written only when a site changes them, so a release without explain still reads the settings
+lake_mcp_explain_settings: >-
+  {{ ({} if lake_mcp_explain_large_rows | int == 1000000 else {'large_rows': lake_mcp_explain_large_rows | int})
+     | combine({'explain_sizes': true} if lake_mcp_explain_sizes | bool else {}) }}
 lake_mcp_settings:
   endpoint: "{{ lake_mcp_endpoint if lake_mcp_endpoint != '' else lookup('hnx_registry', lake_mcp_lake_query_id, field='url') }}"
   user: "{{ lake_mcp_lake_user }}"

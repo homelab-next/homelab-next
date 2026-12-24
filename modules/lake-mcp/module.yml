@@ -13,7 +13,7 @@ id: lake-mcp
 kind: feature
 title: Read-only lake MCP server
 description: The first-party read-only MCP server over the lake-query slot (list_tables, describe_table,
-  query, one SELECT with bound parameters under row and time limits), signed in to the engine as its own
+  query, one SELECT, and explain, what it would read, with bound parameters under row and time limits), signed in to the engine as its own
   reader and started over SSH stdio by restricted keys whose forced command is the server; optionally also
   served over streamable HTTP (off by default) to the declared clients.
 owner: data-team

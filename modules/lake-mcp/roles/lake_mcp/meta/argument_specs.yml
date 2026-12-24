@@ -68,6 +68,14 @@ argument_specs:
         type: int
         description: The time limit of a statement, seconds (1-300), client-side and the engine's own.
         default: 60
+      lake_mcp_explain_large_rows:
+        type: int
+        description: From this many estimated rows explain says that a query has no condition on time (1 to 10**15).
+        default: 1000000
+      lake_mcp_explain_sizes:
+        type: bool
+        description: Whether explain gives estimated rows and bytes (only where the engine puts no row filter on the reader account).
+        default: false
       lake_mcp_authorized_keys:
         type: list
         elements: str

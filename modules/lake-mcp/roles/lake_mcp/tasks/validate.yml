@@ -13,6 +13,8 @@
       - lake_mcp_ca_ref == '' or lake_mcp_ca_ref is match(lake_mcp_ref_pattern)
       - lake_mcp_max_rows | int >= 1 and lake_mcp_max_rows | int <= 5000
       - lake_mcp_timeout_s | int >= 1 and lake_mcp_timeout_s | int <= 300
+      - lake_mcp_explain_large_rows | int >= 1 and lake_mcp_explain_large_rows | int <= 1000000000000000
+      - lake_mcp_explain_sizes is boolean
       - lake_mcp_user is match(lake_mcp_name_pattern)
       - lake_mcp_group is match(lake_mcp_name_pattern)
       - lake_mcp_ssh_group == '' or lake_mcp_ssh_group is match(lake_mcp_name_pattern)

@@ -97,6 +97,9 @@ def test_validate_passes_for_good_settings(tmp_path):
         {"lake_mcp_max_rows": 0},
         {"lake_mcp_max_rows": 5001},
         {"lake_mcp_timeout_s": 301},
+        {"lake_mcp_explain_large_rows": 0},
+        {"lake_mcp_explain_large_rows": 10**15 + 1},
+        {"lake_mcp_explain_sizes": "maybe"},
         {"lake_mcp_hnx_bin": "bin/hnx"},
         {"lake_mcp_home": "/var/lib/../etc"},
         # a key that brings its own options (or a second key on one line) would escape the forced command
@@ -292,3 +295,15 @@ def test_health_needs_the_network_forms_files_when_it_is_enabled(tmp_path):
     (tmp_path / "etc" / "lake-mcp-http.nft").unlink()
     r = run_role(tmp_path, ROLE, "health", v, env=ENV)
     assert r.returncode != 0 and "lake-mcp-http.nft is missing" in r.stdout
+
+
+def test_the_explain_settings_are_written_only_when_changed(tmp_path):
+    _v, results = converge(tmp_path)
+    assert all(r.returncode == 0 for r in results)
+    text = (tmp_path / "etc" / "lake-mcp.yml").read_text()
+    assert "large_rows" not in text and "explain_sizes" not in text
+    assert load_settings(tmp_path / "etc" / "lake-mcp.yml").explain_sizes is False
+    _v, results = converge(tmp_path, lake_mcp_explain_large_rows=5000, lake_mcp_explain_sizes=True)
+    assert all(r.returncode == 0 for r in results), results[1].stdout
+    s = load_settings(tmp_path / "etc" / "lake-mcp.yml")
+    assert s.large_rows == 5000 and s.explain_sizes is True
