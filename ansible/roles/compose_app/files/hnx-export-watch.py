@@ -284,10 +284,12 @@ def write_atomic(path, text, mode):
     tmp = f"{path}.{os.getpid()}.tmp"  # the report and a load write at the same time
     with contextlib.suppress(FileNotFoundError):
         os.unlink(tmp)
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    # private until it is whole: the reader of the metrics is another user
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        os.fchmod(fh.fileno(), mode)
         fh.write(text)
+        fh.flush()
+        os.fchmod(fh.fileno(), mode)
     os.replace(tmp, path)
 
 
