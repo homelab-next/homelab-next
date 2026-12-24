@@ -261,6 +261,14 @@ argument_specs:
         type: int
         description: "Jobs the hub may send in an hour."
         default: 6
+      status_hub_sender_hold_s:
+        type: int
+        description: "Seconds after a send in which the same item gets no second agent."
+        default: 3600
+      status_hub_sender_action:
+        type: str
+        description: "The broker action the sender asks for."
+        default: agent.job.submit
       status_hub_retention_days: &ret
         type: int
         description: "Days of agent activity kept."

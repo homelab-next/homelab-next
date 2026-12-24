@@ -3,11 +3,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
-from homelabnext.status.dispatch import NO_REPORT_S, job_end
-from homelabnext.status.model import iso, parse_iso
+from homelabnext.registry.model import load
+from homelabnext.status.dispatch import NO_REPORT_S, job_end, lists_only
+from homelabnext.status.model import iso, parse_iso, sources_from_registry
 
+ROOT = Path(__file__).resolve().parents[2]
 NOW = parse_iso("2026-03-01T12:00:00Z")
 SENT = iso(NOW - 600)
 
@@ -66,3 +70,17 @@ def test_a_job_that_ends_well_over_a_reading_that_is_not_ok_is_never_solved(stat
 @pytest.mark.parametrize("kw", [{}, {"jobs": [_job("failed")]}, {"requests": [_ask()]}])
 def test_solved_comes_from_the_reading(kw):
     assert _end("ok", **kw) == "solved"
+
+
+def test_an_item_a_list_only_source_dropped_is_solved():
+    assert _end("gone", list_only=True, jobs=[_job("completed")]) == "solved"
+    assert _end("gone", list_only=True) == "solved"
+    # elsewhere a missing reading proves nothing
+    assert _end("gone", jobs=[_job("completed")]) == "needs-hands"
+    assert _end("fail", list_only=True, jobs=[_job("completed")]) == "needs-hands"
+
+
+def test_which_sources_list_only_what_is_wrong():
+    specs = {s.id: s for s in sources_from_registry(load(ROOT / "examples/services.yml"))}
+    assert lists_only(specs["metrics-alerts"])
+    assert not lists_only(specs["metrics-targets"])

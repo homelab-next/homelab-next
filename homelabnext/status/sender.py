@@ -5,12 +5,16 @@
 It runs as a user of its own and listens on a Unix socket; only the hub's user is answered
 (``SO_PEERCRED``).  A request is ``{item, occurrence, person, note}`` and nothing else: the agent
 and the task come from the hub's own state file and the site data.  Its one power is the broker
-action ``agent.job.submit``; it is a broker caller, never an approval relay, so it cannot approve.
+action it asks for (``agent.job.submit``, or a narrower action of the site's that runs the same
+handler); it is a broker caller, never an approval relay, so it cannot approve.
 
 One job per item and occurrence: the idempotency key is their hash, and a ledger keeps what was
 sent, so a second post (also after a restart) answers with the first job.  A ledger row is written
 before the broker is asked and removed only when the broker surely queued nothing, so an unsure
 send counts against the hourly cap.
+
+One open job per item: the sender cannot see whether a job has ended, so an item that was sent to
+less than the hold time ago gets no second agent under a new occurrence.
 """
 
 from __future__ import annotations
@@ -40,10 +44,19 @@ from .dispatch import MAX_NOTE, REQUEST_KEYS, occurrence_of
 from .hub import PREFIX, effective_state
 from .model import SourceSpec, iso
 
-__all__ = ["DEFAULT_MAX_PER_HOUR", "Sender", "build_task", "serve"]
+__all__ = [
+    "DEFAULT_ACTION",
+    "DEFAULT_HOLD_S",
+    "DEFAULT_MAX_PER_HOUR",
+    "Sender",
+    "build_task",
+    "serve",
+]
 
-ACTION = "agent.job.submit"
+DEFAULT_ACTION = "agent.job.submit"
 DEFAULT_MAX_PER_HOUR = 6
+#: the longest a job may run under the orchestration role's defaults (twice one attempt of 1800 s)
+DEFAULT_HOLD_S = 3600
 MAX_REQUEST_BYTES = 8192
 #: the manifest's and the controller's limit on ``task_description``
 MAX_TASK = 4000
@@ -66,6 +79,7 @@ SAID = {
     "bad-request": "The request was not understood, nothing was sent.",
     "not-allowed": "Only the hub may ask for this, nothing was sent.",
     "unknown-item": "The hub does not know this item any more, nothing was sent.",
+    "recent": "An agent was sent to this a short while ago, nothing was sent.",
     "changed": "This changed, reload the page. Nothing was sent.",
     "not-needed": "This reads OK again, nothing was sent.",
     "no-agent": "No agent is named for this, nothing was sent.",
@@ -194,6 +208,8 @@ class Sender:
         ledger: str | os.PathLike[str],
         broker: Any,
         max_per_hour: int = DEFAULT_MAX_PER_HOUR,
+        hold_s: int = DEFAULT_HOLD_S,
+        action: str = DEFAULT_ACTION,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.specs = {s.id: s for s in specs}
@@ -202,6 +218,8 @@ class Sender:
         self.ledger = Path(ledger)
         self.broker = broker
         self.max_per_hour = max_per_hour
+        self.hold_s = hold_s
+        self.action = action
         self.clock = clock
 
     def _ledger(self) -> StateStore:
@@ -265,6 +283,22 @@ class Sender:
                 sent_by=row["person"],
                 sent_at=iso(row["at"]),
             )
+        # the same item under another occurrence: a job sent for it may still run.  A row with no
+        # run id (an unsure send) holds too.
+        held = [
+            r
+            for k, r in sent.items()
+            if k != key and r["item"] == item and r["at"] > now - self.hold_s
+        ]
+        if held:
+            last = max(held, key=lambda r: r["at"])
+            return _answer(
+                "recent",
+                agent=last["agent"],
+                sent_by=last["person"],
+                sent_at=iso(last["at"]),
+                **({"run_id": last["run_id"]} if last["run_id"] else {}),
+            )
         # an unsure send of the last hour is counted already; an older one counts anew
         counted = row is not None and row["at"] > now - 3600
         if not counted and sum(r["at"] > now - 3600 for r in sent.values()) >= self.max_per_hour:
@@ -311,7 +345,7 @@ class Sender:
             "task_description": task,
         }
         try:
-            result = self.broker.call(ACTION, params)
+            result = self.broker.call(self.action, params)
         except (Denied, InvalidArguments) as exc:
             _log.error("the broker refused the job: %s", getattr(exc, "reason", "invalid"))
             return "refused", None

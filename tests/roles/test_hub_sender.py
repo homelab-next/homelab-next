@@ -45,6 +45,8 @@ def test_the_unit_is_a_user_of_its_own_with_no_secret_and_no_network(tmp_path):
     assert argv[:3] == ["/opt/hnx/bin/hnx", "status", "sender"]
     assert argv[argv.index("--hub-user") + 1] == "hnx-hub"
     assert argv[argv.index("--max-per-hour") + 1] == "6"
+    assert argv[argv.index("--hold-s") + 1] == "3600"
+    assert argv[argv.index("--action") + 1] == "agent.job.submit"
     assert argv[argv.index("--state") + 1] == "/var/lib/hnx-hub/state.json"
     hub = _directives(files["hnx-hub.service"])["SupplementaryGroups"]
     assert hub == ["hnx-broker-clients", "hnx-hub-sender"]
@@ -82,6 +84,9 @@ def test_a_restore_gives_the_sender_its_state_file_back():
     {"status_hub_sender_user": "root"},
     {"status_hub_sender_config_dir": "/etc/hnx-hub"},
     {"status_hub_sender_max_per_hour": 0},
+    {"status_hub_sender_hold_s": 0},
+    {"status_hub_sender_action": "agent.job.send --socket /tmp/x"},
+    {"status_hub_sender_action": "send"},
     {"status_hub_collect": False},
     {"status_hub_views_file": ""},
     {"status_hub_sender_broker_socket": "/run/a b"},

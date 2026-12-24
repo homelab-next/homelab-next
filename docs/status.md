@@ -1840,6 +1840,7 @@ exists, `agent`, `run_id`, `sent_by`, `sent_at`. `homelabnext.status.dispatch.se
 | `code` | `ok` | Meaning |
 |---|---|---|
 | `sent`, `already-sent` | true | the job is queued; a second post answers with the first job |
+| `recent` | false | the item was sent to within the hold time, under another occurrence; `sent_by`, `sent_at` and, when known, `run_id` are that job's |
 | `changed`, `unknown-item`, `not-needed`, `no-agent` | false | the page is old, the item is gone or OK, or its source names no agent |
 | `cap`, `queue-full`, `refused`, `broker-down` | false | nothing was queued |
 | `unconfirmed`, `sender-down` | false | not known; trying again makes no second job |
@@ -1854,16 +1855,25 @@ ledger), at most `status_hub_sender_max_per_hour` (6) an hour. An unsure send co
 **An occurrence** starts when the item leaves OK; an OK spell shorter than three intervals of its
 source does not end it. The hub keeps that time in the state file (`since`).
 
-The sender cannot see whether a job has ended, so "one open job per item" across two occurrences is
-the calling page's part: it offers no button while `job_end` says `working`.
+`since` is lost when a list-only source (one that lists only what fires) drops an item for a short
+time, until the hub has an item store. "OK for three intervals" measures time, not passes, so one OK
+pass followed by a pause of the collector counts as three.
+
+**One open job per item.** The sender cannot see whether a job has ended. An item it sent to less
+than `status_hub_sender_hold_s` (3600) ago gets no second agent, whatever its occurrence (`recent`).
+Set it to the longest one job of the agent may run.
 
 **Coming back** (`homelabnext.status.dispatch.job_end`, not yet shown on a page): from the agent
 reports, one of working, asks for your approval, needs your hands, gave up or failed. Solved only
-when the item's own reading is OK.
+when the item's own reading is OK, or when a list-only source (`dispatch.lists_only`) no longer lists
+it (`reading_state="gone"`).
 
 **Install** (role `status_hub`): `status_hub_sender: true`, with `status_hub_collect` and
 `status_hub_views_file`, and in the broker's manifest a caller for the sender's user whose profile
-is granted `agent.job.submit` and nothing else. The broker host must have the account first. With
+is granted `agent.job.submit` and nothing else. A grant
+cannot limit parameters: to limit the agents, give the site's manifest a second, narrower action with
+the same handler script (its own handler document with `agent_key` as an `enum`), grant only that, and
+name it in `status_hub_sender_action`. The broker host must have the account first. With
 the sender on, the hub's state directory is `2710` and `state.json` `0640` in the sender's group;
 it can read that file and no other. Switching it off stops the unit. A state file that the hub had
 to set aside as corrupt is written anew as `0600`: every request then answers `state-unreadable`

@@ -18,13 +18,14 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from .hub import effective_state, left_ok_at
-from .model import parse_iso
+from .model import SourceSpec, parse_iso
 
 __all__ = [
     "MAX_NOTE",
     "REQUEST_KEYS",
     "UNREACHABLE",
     "job_end",
+    "lists_only",
     "occurrence_of",
     "send",
 ]
@@ -40,6 +41,11 @@ UNREACHABLE = {
     "message": "The service that sends agents did not answer, so it is not known whether one was "
     "sent. Trying again will not send a second one.",
 }
+
+
+def lists_only(spec: SourceSpec) -> bool:
+    """Whether the source lists only what is wrong now, so that an item it dropped has recovered."""
+    return spec.mapping.get("builtin") == "prometheus-alerts"
 
 
 def occurrence_of(record: Mapping[str, Any], interval_s: float, now: float) -> str | None:
@@ -97,6 +103,7 @@ def job_end(
     sent_at: str,
     reading_state: str,
     now: float,
+    list_only: bool = False,
     jobs: Iterable[Mapping[str, Any]] = (),
     sessions: Iterable[Mapping[str, Any]] = (),
     requests: Iterable[Mapping[str, Any]] = (),
@@ -104,14 +111,15 @@ def job_end(
     """How the job ``run_id`` stands: ``solved``, ``working``, ``asks-approval``, ``needs-hands``
     or ``failed``.
 
-    ``reading_state``: the item's effective state now.  ``jobs``: ``agent.job.finished`` data (the
+    ``reading_state``: the item's effective state now, or ``gone`` when the state file holds no
+    record of it any more.  ``list_only``: :func:`lists_only` of its source.  ``jobs``: ``agent.job.finished`` data (the
     orchestration status source).  ``sessions``: rows of
     :func:`.agents.model.derive_sessions` (a job's session id is its run id).  ``requests``: the
     broker's requests that wait for an approver (``actor``, ``created``).
 
-    ``solved`` comes from the reading alone.  ``needs-hands``: the job finished, nothing of this
+    ``solved`` comes from the reading alone: it reads OK, or a list-only source dropped it.  ``needs-hands``: the job finished, nothing of this
     agent waits for approval and the reading is still not OK."""
-    if reading_state == "ok":
+    if reading_state == "ok" or (reading_state == "gone" and list_only):
         return "solved"
     since = parse_iso(sent_at)
     if any(

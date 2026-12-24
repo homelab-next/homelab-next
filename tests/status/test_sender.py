@@ -596,3 +596,126 @@ def test_the_occurrence_of_an_ok_and_of_a_stale_item():
     assert occurrence_of(_record(state="ok"), 60, NOW) is None
     stale = _record(state="ok", expires_at=_at(3))
     assert occurrence_of(stale, 60, NOW) == _at(3)
+
+
+# -- one open job per item ----------------------------------------------------------------------
+
+
+def _hub(tmp: Path, now: float):
+    """The hub itself on the state file, and the sender on the same clock."""
+    clock = [now]
+    hub = StatusHub(SPECS, StateStore(tmp / "state.json"), clock=lambda: clock[0])
+    return hub, clock
+
+
+def _read(hub, clock, at: float, state: str | None):
+    """One poll at ``at``: the item as ``state``, or not listed any more (None)."""
+    clock[0] = at
+    drafts = [Draft(item="disk-full", state=state, summary="s", module="metrics")] if state else []
+    hub.record(SourceResult(source="metrics-alerts", drafts=drafts, duration_s=0))
+
+
+def _tap(tmp: Path, sender: Sender, clock, person="approver-one") -> dict:
+    record = StateStore(tmp / "state.json", read_only=True).items()[f"status/obs/{ITEM}"]
+    occurrence = occurrence_of(record, 60, clock[0])
+    return _post(sender, occurrence=occurrence, person=person)
+
+
+def test_a_dropped_and_listed_again_item_gets_no_second_agent(short, broker):
+    """A list-only source drops what recovers, and ``since`` goes with the record."""
+    _views(short)
+    hub, clock = _hub(short, NOW)
+    sender = _sender(short, broker.path, clock=lambda: clock[0])
+    answers = []
+    for i, state in enumerate(["fail", None, "fail", None, "fail"]):
+        _read(hub, clock, NOW + 60 * i, state)
+        if state:
+            answers.append(_tap(short, sender, clock, person=f"approver-{i}"))
+    assert [a["code"] for a in answers] == ["sent", "recent", "recent"]
+    assert answers[-1] == {
+        "ok": False,
+        "code": "recent",
+        "message": "An agent was sent to this a short while ago, nothing was sent.",
+        "agent": "host-health",
+        "run_id": "run-0",
+        "sent_by": "approver-0",
+        "sent_at": iso(NOW),
+    }
+    assert len(_jobs(short)) == 1
+
+
+def test_a_stale_item_that_then_fails_gets_no_second_agent(short, broker):
+    """Stale after an OK reading names the occurrence by the expiry, the next fail by its time."""
+    _views(short)
+    hub, clock = _hub(short, NOW)
+    sender = _sender(short, broker.path, clock=lambda: clock[0])
+    _read(hub, clock, NOW, "ok")
+    clock[0] = NOW + 600
+    first = _tap(short, sender, clock)
+    _read(hub, clock, NOW + 630, "fail")
+    assert (first["code"], _tap(short, sender, clock)["code"]) == ("sent", "recent")
+    assert len(_jobs(short)) == 1
+
+
+def test_the_hold_ends_and_is_a_setting(short, broker):
+    _views(short)
+    _write_state(short)
+    clock = [NOW]
+    sender = _sender(short, broker.path, clock=lambda: clock[0], hold_s=900)
+    assert _post(sender)["code"] == "sent"
+    later = "2026-03-01T11:30:00Z"
+    _write_state(short, _record(history=[[later, "fail"]], expires_at=iso(NOW + 9000)))
+    clock[0] = NOW + 899
+    assert _post(sender, occurrence=later)["code"] == "recent"
+    clock[0] = NOW + 900
+    assert _post(sender, occurrence=later)["code"] == "sent"
+    assert len(_jobs(short)) == 2
+
+
+def test_an_unsure_send_holds_the_item_and_a_refused_one_does_not(short, ready):
+    later = "2026-03-01T11:30:00Z"
+    (short / "answer").write_text('{"refused": true}')
+    assert _post(ready)["code"] == "refused"
+    (short / "answer").write_text("fail")
+    _write_state(short, _record(history=[[later, "fail"]]))
+    assert _post(ready, occurrence=later)["code"] == "unconfirmed"
+    (short / "answer").unlink()
+    _write_state(short)
+    held = _post(ready)
+    assert (held["code"], "run_id" in held) == ("recent", False)
+    assert not _jobs(short)
+
+
+def test_the_action_asked_for_is_a_setting(short):
+    _write_state(short)
+    _views(short)
+    asked = []
+
+    class Broker:
+        def call(self, action, params):
+            asked.append(action)
+            return {"output": {"run_id": "r"}}
+
+    kw = {"state": short / "state.json", "views": short / "views.yml", "broker": Broker()}
+    for name, more in (("a", {}), ("b", {"action": "agent.job.send"})):
+        sender = Sender(SPECS, ledger=short / f"{name}.json", clock=lambda: NOW, **kw, **more)
+        assert _post(sender)["code"] == "sent"
+    assert asked == ["agent.job.submit", "agent.job.send"]
+
+
+def test_the_command_hands_its_settings_on(short, monkeypatch):
+    from homelabnext.status import cli, sender
+
+    got = []
+    monkeypatch.setattr(sender, "serve", lambda s, path, uid: got.append(s))
+    _views(short)
+    argv = ["sender", "--registry", str(ROOT / "examples/services.yml"), "--hub-user", str(ME)]
+    for name in ("state", "views", "ledger", "socket"):
+        argv += [f"--{name}", str(short / {"views": "views.yml"}.get(name, name))]
+    argv += ["--broker-socket", str(short / "b.sock")]
+    assert cli.main(argv) == 0
+    assert cli.main([*argv, "--hold-s", "46800", "--action", "agent.job.send"]) == 0
+    assert [(s.hold_s, s.action) for s in got] == [
+        (3600, "agent.job.submit"),
+        (46800, "agent.job.send"),
+    ]

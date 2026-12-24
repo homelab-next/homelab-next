@@ -34,10 +34,12 @@
       - status_hub_sender_config_dir != status_hub_config_dir
       - status_hub_sender_broker_socket is match('^/[A-Za-z0-9._/-]+\Z')
       - status_hub_sender_max_per_hour | int > 0
+      - status_hub_sender_hold_s | int > 0
+      - status_hub_sender_action is match('^[a-z][a-z0-9_-]*([.][a-z0-9_-]+)+\Z')
       - status_hub_collect | bool
       - status_hub_views_file | length > 0
     fail_msg: >-
-      status_hub: the sender needs a user of its own (not the hub's), absolute paths, a positive cap per hour, the
+      status_hub: the sender needs a user of its own (not the hub's), absolute paths, a positive cap per hour and hold time, an action name, the
       collector (status_hub_collect) and the lab's views (status_hub_views_file)
   when: status_hub_sender | bool
 

@@ -24,6 +24,7 @@
                      [--mcp-catalog DIR]
     hnx status sender --socket PATH --hub-user NAME --broker-socket PATH --ledger FILE
                       [--state FILE] [--views FILE] [--registry FILE] [--max-per-hour N]
+                      [--hold-s S] [--action NAME]
     hnx status probe-tls --address ADDR [--port N] --host-header NAME --server-cert FILE
                          --server-name NAME [--client-cert FILE --client-key FILE]
     hnx status ingest --agents FILE [--registry FILE] [--bind HOST] [--port N] [--publish-to URL]
@@ -508,6 +509,15 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         type=_positive_int,
         default=None,
         help="jobs the hub may send in an hour (default 6)",
+    )
+    p.add_argument(
+        "--hold-s",
+        type=_positive_int,
+        default=None,
+        help="sender: seconds in which a sent item gets no second agent (default 3600)",
+    )
+    p.add_argument(
+        "--action", default=None, help="sender: the broker action (default agent.job.submit)"
     )
     argv = sys.argv[1:] if argv is None else list(argv)
     if (
@@ -1083,7 +1093,14 @@ def _sender(args, specs, clock: Callable[[], float]) -> int:
     from homelabnext.broker.server import supported
     from homelabnext.state import StateError
 
-    from .sender import BROKER_TIMEOUT_S, DEFAULT_MAX_PER_HOUR, Sender, serve
+    from .sender import (
+        BROKER_TIMEOUT_S,
+        DEFAULT_ACTION,
+        DEFAULT_HOLD_S,
+        DEFAULT_MAX_PER_HOUR,
+        Sender,
+        serve,
+    )
 
     if not supported():
         print("hnx status sender: needs SO_PEERCRED (Linux)", file=sys.stderr)
@@ -1102,6 +1119,8 @@ def _sender(args, specs, clock: Callable[[], float]) -> int:
         ledger=args.ledger,
         broker=BrokerClient(args.broker_socket, timeout_s=BROKER_TIMEOUT_S),
         max_per_hour=args.max_per_hour or DEFAULT_MAX_PER_HOUR,
+        hold_s=args.hold_s or DEFAULT_HOLD_S,
+        action=args.action or DEFAULT_ACTION,
         clock=clock,
     )
     try:
