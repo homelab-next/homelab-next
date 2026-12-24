@@ -42,9 +42,8 @@ MAX_FORM_BYTES = 2048
 LONGEST_S = 7 * 86400
 #: choice to how long it lasts at most, in seconds, and its words
 CHOICES: dict[str, tuple[int, str]] = {
-    "worse": (LONGEST_S, "Until it gets worse or comes back"),
+    "worse": (LONGEST_S, "Until it gets worse or comes back, 7 days at most"),
     "1d": (86400, "For one day"),
-    "7d": (LONGEST_S, "For 7 days"),
 }
 #: mappers whose reading counts what waits for somebody's decision
 REQUEST_BUILTINS = frozenset({"broker-pending", "records-lanes"})
@@ -68,13 +67,17 @@ def colour(state: str) -> str:
     return _COLOURS.get(state, "grey")
 
 
-def security(views: Mapping[str, Any], sid: str, spec: Any) -> bool:
-    """Whether a source reports security alerts: the views' word, and without one, yes for a
-    source of alerts."""
+def security(views: Mapping[str, Any], sid: str, spec: Any, item: str = "") -> bool:
+    """Whether ``item`` of a source is a security alert: the views' word (true, false, or the names
+    of the alerts that are), and without one, yes for a source of alerts.  A name stands for the
+    alert on every machine: ``name``, ``name:label``, and ``name@digest`` when two series share
+    it."""
     said = messages.entry_of(views.get("sources") or {}, sid, spec) or {}
     word = said.get("security")
     if word is None:
         return str(spec.mapping.get("builtin") or "").endswith("-alerts")
+    if isinstance(word, list):
+        return any(item == w or item.startswith((f"{w}:", f"{w}@")) for w in word)
     return bool(word)
 
 
@@ -94,9 +97,9 @@ class Facts:
         self.views, self.ctx = views, ctx
         self.cards = H.items(ctx)
         self.sources = {str(s["id"]): s for s in ctx.sources}
-        self.values = {
-            f"{o.get('source')}/{o.get('module')}/{o.get('item')}": o.get("value") for o in ctx.obs
-        }
+        rows = {f"{o.get('source')}/{o.get('module')}/{o.get('item')}": o for o in ctx.obs}
+        self.values = {key: o.get("value") for key, o in rows.items()}
+        self.summaries = {key: str(o.get("summary") or "") for key, o in rows.items()}
 
     def base(self, member: str) -> str:
         """The reading key or source of a member."""
@@ -124,7 +127,12 @@ class Facts:
         value = float(raw) if isinstance(raw, int | float) and not isinstance(raw, bool) else None
         limit = self.ctx.limits.get(sid) or W.Limit(None)
         step = None
-        if limit.warn is not None and limit.fail is not None and limit.warn != limit.fail:
+        if value is None and (found := W.found_wrong(self.summaries.get(key, ""))) is not None:
+            # a check that counts what is wrong: one more of it is worse
+            return Thing(member, state, r.name, found, 1.0, False, H.LANE.get(state, ""))
+        if limit.unit == "seconds":
+            pass  # an age grows while nothing new happens: no value ends the dismissal
+        elif limit.warn is not None and limit.fail is not None and limit.warn != limit.fail:
             step = abs(limit.fail - limit.warn) / 4
         elif (only := limit.fail if limit.fail is not None else limit.warn) is not None:
             step = abs(only) / 10 or None
@@ -134,10 +142,11 @@ class Facts:
         decisions = ((self.views.get("hud") or {}).get("sections") or {}).get("decisions") or {}
         select = decisions.get("select") or {}
         for member in of:
-            sid = member.split("/", 1)[0]
+            sid, rest = member.split("/", 1)
+            item = "" if rest == "_source" else self.base(member).split("/", 2)[-1]
             spec = self.ctx.specs.get(sid)
             src = self.sources.get(sid)
-            if spec is None or src is None or security(self.views, sid, spec):
+            if spec is None or src is None or security(self.views, sid, spec, item):
                 return False
             if spec.mapping.get("builtin") in REQUEST_BUILTINS:
                 return False

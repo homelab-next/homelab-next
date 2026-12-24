@@ -225,6 +225,8 @@ class HudStore(PersonStore):
         now_episode = episode((phase, episodes))
         if now_episode != episodes:
             self._event(db, key, "system", "returned", t.state, t.title)
+        elif phase == "cleared":  # not over long enough to be a new episode: still to be said
+            self._event(db, key, "system", "back", t.state, t.title)
         elif phase == "open" and was != t.state:
             worse = _ORDER.get(t.state, 1.5) > _ORDER.get(was, 1.5)
             self._event(db, key, "system", "worse" if worse else "better", t.state, t.title)

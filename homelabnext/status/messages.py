@@ -120,7 +120,7 @@ def security_problems(doc: Mapping[str, Any], specs: Sequence[SourceSpec]) -> li
     (``sources.<id>.security``), which have no Dismiss."""
     entries = doc.get("sources") or {}
     return [
-        f"sources {spec.id}: a source of alerts needs security: true or false (with the item store)"
+        f"sources {spec.id}: a source of alerts needs security: true, false or a list of alert names (with the item store)"
         for spec in specs
         if str(spec.mapping.get("builtin") or "").endswith("-alerts")
         and "security" not in (entry_of(entries, spec.id, spec) or {})

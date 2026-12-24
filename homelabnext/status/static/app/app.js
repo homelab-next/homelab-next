@@ -47,7 +47,7 @@
   // Dismiss and Undo are one tap each, posted as the website's own closed forms
   const DISMISS = "/item/dismiss";
   const UNDO = "/item/undo";
-  const CHOICES = [["worse", "Until it gets worse or comes back"], ["1d", "For one day"], ["7d", "For 7 days"]];
+  const CHOICES = [["worse", "Until it gets worse or comes back, 7 days at most"], ["1d", "For one day"]];
   const HOLD_MS = 900;
   const ARM_MS = 5000; // the second press of a keyboard or a screen reader
   const FRESH_MS = OLD_MS; // an older copy of a text is read again before it can be approved

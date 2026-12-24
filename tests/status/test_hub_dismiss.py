@@ -187,7 +187,7 @@ def test_the_step_is_a_quarter_of_the_gap_or_a_tenth_of_the_only_limit(
     assert (thing.step, thing.below) == (step, below)
 
 
-@pytest.mark.parametrize("how, lasts", [("worse", 7 * 86400), ("1d", 86400), ("7d", 7 * 86400)])
+@pytest.mark.parametrize("how, lasts", [("worse", 7 * 86400), ("1d", 86400)])
 def test_a_dismissal_with_a_time_ends_with_it(world, how, lasts):
     world.flow()
     world.dismiss("flow-a", how)
@@ -363,6 +363,78 @@ def test_dismissing_never_says_that_nothing_waits(world, waiting):
         assert calm.endswith("1 dismissed.") and "Nothing else" not in calm
     else:
         assert calm == "Nothing else needs you right now: 1 dismissed."
+
+
+# ---------------------------------------------------------------- a count, an age
+def checked(world, n):
+    return world.read("invariants", d("INV-001", "fail", f"fail: probe = {n} (want eq 0)"))
+
+
+def test_one_more_of_what_a_check_counts_ends_it_and_fewer_do_not(world):
+    checked(world, 4)
+    world.dismiss("INV-001")
+    checked(world, 4)
+    checked(world, 3)
+    assert world.hidden()
+    assert checked(world, 5) == 1 and world.hidden() == []
+
+
+@pytest.mark.parametrize(
+    "text", ["fail: probe = 90 (want max 60)", "fail: probe = 9 (want eq 1)", "3 things wrong"]
+)
+def test_only_a_count_of_what_is_wrong_is_taken_as_a_value(text):
+    assert H.W.found_wrong(text) is None
+
+
+def test_an_age_that_grows_keeps_the_dismissal_and_a_measure_does_not(world):
+    one = spec("probe", mapping={"thresholds": {"warn": 1800, "fail": 3600}})
+    row = {"source": "probe", "module": one.module, "item": "a", "state": "warn", "value": 1900}
+    src = [{"id": "probe", "state": "ok", "last_ok": "2026-01-01T00:00:00Z"}]
+    for unit, step in (("seconds", None), ("count", 450.0)):
+        thing = Facts({}, H.Ctx([row], src, {"probe": one}, {"probe": unit}, T0)).thing(
+            f"probe/{one.module}/a"
+        )
+        assert thing.step == step, unit
+    was = Dismissal("t", ME, "m", "c", False, 1, "warn", 1900.0, None, False, "worse", "", "")
+    assert ended(was, Thing("m", "warn", value=86400.0), 1, "2026-01-01T00:00:00Z") is None
+
+
+@pytest.mark.parametrize("item", ["Sighting", "Sighting:node-a", "Sighting@0123abcd"])
+def test_a_named_alert_has_no_dismiss_and_the_others_keep_theirs(world, item):
+    world.lab.views["sources"] = {ALERTS: {"security": ["Sighting"]}}
+    world.read(ALERTS, d(item, "warn", "found"), d("SightingOld:node-a", "warn", "full"))
+    facts = world.facts()
+    module = next(s for s in world.lab.specs if s.id == ALERTS).module
+    assert not facts.dismissable((f"{ALERTS}/{module}/{item}",))
+    other = f"{ALERTS}/{module}/SightingOld:node-a"
+    assert facts.dismissable((other,))
+    # a folded card with one such member has none
+    assert not facts.dismissable((other, f"{ALERTS}/{module}/{item}"))
+
+
+def test_a_name_added_later_returns_the_dismissals(world):
+    world.lab.views["sources"] = {ALERTS: {"security": False}}
+    world.read(ALERTS, d("Sighting:node-a", "warn", "found"))
+    world.dismiss("Sighting")
+    world.lab.views["sources"] = {ALERTS: {"security": ["Sighting"]}}
+    assert world.hidden() == []
+    assert world.collect() == 1 and world.open_rows() == []
+
+
+def test_a_clear_and_a_second_failure_in_one_episode_are_both_in_the_log(world):
+    world.flow()
+    world.flow("ok", 1)
+    world.flow()
+    with world.store._db() as db:
+        sql = "SELECT action FROM item_events WHERE item_id = ? ORDER BY seq"
+        said = [a for (a,) in db.execute(sql, (item_id(f"{FLOW}/dataflow/flow-a"),))]
+    assert said == ["appeared", "cleared", "back"]
+
+
+def test_the_removed_choice_is_refused(rig):
+    fields = {**dismiss_fields(rig), "how": "7d"}
+    assert post(rig, dismiss.DISMISS, fields)[0] == 400
+    assert not rig.items.read()[1]
 
 
 # ---------------------------------------------------------------- what has no Dismiss
@@ -673,11 +745,11 @@ def test_who_may_only_read_gets_no_form_and_the_signed_out_page_is_unchanged(rig
 def test_the_reading_page_offers_the_three_choices(rig):
     path = f"/hud/list?source={FLOW}&item=flow-a"
     html, _ = page(rig, path)
-    for words in ("Until it gets worse or comes back", "For one day", "For 7 days"):
+    for words in ("Until it gets worse or comes back, 7 days at most", "For one day"):
         assert words in html
     assert "It stays red everywhere else." in html and 'value="worse" checked' in html
     (fields,) = forms(html, dismiss.DISMISS)
-    code, headers, _ = post(rig, dismiss.DISMISS, {**fields, "how": "7d"})
+    code, headers, _ = post(rig, dismiss.DISMISS, {**fields, "how": "1d"})
     assert code == 303 and headers["Location"] == path
     after, _ = page(rig, path)
     assert "Dismissed by operator" in after and forms(after, dismiss.UNDO)
@@ -882,11 +954,11 @@ def test_a_lost_answer_says_what_is_recorded_and_never_sends_again(rig, how):
 @in_jsdom
 def test_the_reading_page_has_the_three_choices_and_sends_the_one_picked(rig):
     answers = told(rig, HOME_JSON, READING)
-    steps = [["click", "=Dismiss"], ["click", "=For 7 days"]]
+    steps = [["click", "=Dismiss"], ["click", "=For one day"]]
     seen = one(answers, *steps, url=AT_FLOW)
-    for words in ("Until it gets worse or comes back", "For one day", "For 7 days"):
+    for words in ("Until it gets worse or comes back, 7 days at most", "For one day"):
         assert words in seen["buttons"]
     reply = {dismiss.DISMISS: OK}
     seen = one({**answers, **reply}, *steps, ["click", "=Dismiss"], ["tick", 100], url=AT_FLOW)
-    assert seen["posted"][0]["fields"]["how"] == "7d"
+    assert seen["posted"][0]["fields"]["how"] == "1d"
     assert seen["posted"][0]["fields"]["back"] == "reading"

@@ -39,7 +39,7 @@ def load_doc(tmp_path, entry):
     return load_views(path, REGISTRY, SPECS)
 
 
-@pytest.mark.parametrize("word", [True, False])
+@pytest.mark.parametrize("word", [True, False, ["RetroSighting"]])
 def test_a_source_says_whether_it_is_security(tmp_path, word):
     doc = load_doc(tmp_path, {"security": word})
     assert messages.security_problems(doc, SPECS) == []
@@ -47,7 +47,14 @@ def test_a_source_says_whether_it_is_security(tmp_path, word):
 
 @pytest.mark.parametrize(
     "entry",
-    [{"security": "yes"}, {}, {"category": "a"}, {"secure": True}],
+    [
+        {"security": "yes"},
+        {},
+        {"category": "a"},
+        {"secure": True},
+        {"security": []},
+        {"security": [1]},
+    ],
 )
 def test_a_wrong_word_stops_the_hub(tmp_path, entry):
     with pytest.raises(ViewsError):

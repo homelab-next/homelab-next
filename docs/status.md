@@ -1912,8 +1912,8 @@ tables in that file. It needs the Approvals page (its sign-in and door) and the 
 the setting there is no button, both routes answer `405` and nothing is stored.
 
 **What it does.** A signed-in approver can take a card off *their own* lists: *Dismiss* on the home
-card (until it gets worse or comes back, seven days at most), or on the page of one reading (that, for one day, or for 7
-days). Nothing else changes: the item keeps its state and colour, other people see it as before, a
+card (until it gets worse or comes back, seven days at most), or on the page of one reading (that, or
+for one day). Nothing else changes: the item keeps its state and colour, other people see it as before, a
 section counts "2 red, 1 dismissed", and the home page lists *Dismissed* with who, when, until what
 and an *Undo*. *Undo* removes only your own. The pages work without a script.
 
@@ -1922,19 +1922,22 @@ and an *Undo*. *Undo* removes only your own. The pages work without a script.
 - its state gets worse (`ok` < `warn` < `fail`), or becomes `stale` or `unknown`; an item that was
   already `stale` or `unknown` when dismissed comes back when its state changes at all;
 - its value moves one step further from good: a quarter of the gap between `warn` and `fail`, or a
-  tenth of the only limit (no limit, or a limit of 0: state only);
+  tenth of the only limit (no limit, or a limit of 0: state only). A check that counts what is wrong
+  (it wants none) has that count as its value, with a step of 1. A value in seconds is an age, which
+  grows while nothing new happens: it has no step (state and time only);
 - the chosen time passes; no dismissal lasts longer than seven days;
 - it is over and comes back: `ok` in three reads in a row. A source that lists only what is wrong
   has no `ok` record, so there it is three reads that worked without the item. A read that failed
   does not count, and a run of the collector without a new read is no read;
-- a folded card gets a new member, or a source it names is now marked `security`.
+- a folded card gets a new member, or what it names is now marked `security`.
 
 The pages work the end out as they are read; the collector writes it once, so a value at the edge
 does not flap. One dismissal brings an item back at most once.
 
 **No Dismiss** on a security alert, a request that waits for a decision, or a source that was never
-connected. A source in `views.yml` says `security: true` or `false`; one of an `*-alerts` mapping
-without the word counts as security. `views check --require-security` (the role runs it when the
+connected. A source in `views.yml` says `security: true`, `false`, or a list of the alert names that
+are security findings (`security: [SomeSighting]`); a source of an `*-alerts` mapping without the
+word counts as security. `views check --require-security` (the role runs it when the
 item store is on) refuses such a source without the word.
 
 **Messages.** A dismissed item sends nothing while every person the hub knows of has dismissed it:
@@ -1946,6 +1949,9 @@ is unchanged.
 **When the store cannot be read**, every item is shown, the page says so, a write answers `503`, and
 the collector's run ends with an error after collecting. The file is in the state export and restore
 (with the person store), and the log of who did what is append-only.
+
+**Open.** There is no retention rule yet: returned dismissals and the log are never removed.
+ADR-0065 asks for one before this part counts as built.
 
 ### The hub's data for the phone app
 
