@@ -53,6 +53,7 @@ CANNOT_SAY = "This page cannot say what is waiting."
 YOU, SESSION, NOBODY = "For you", "For a Claude session", "Nobody has looked yet"
 GROUPS = (YOU, SESSION, NOBODY)
 CLOSE = "A session asks you to close it."
+WAITS_FOR = {"hunt": "This is a hunt idea; the hunt has not run yet."}
 
 
 class _Kind(NamedTuple):
@@ -192,6 +193,7 @@ def _card(item: Mapping[str, Any], *, approvals: bool) -> tuple[str, str]:
         step = _clean(item.get("step"), MAX_SAID) or step
     title = _clean(item["title"], MAX_TITLE) or "An item without a readable title"
     said = _clean(item.get("said"), MAX_SAID) or kind.said
+    waits = f"<p>{WAITS_FOR[item['waits_for']]}</p>" if "waits_for" in item else ""
     links = []
     if approvals and "request" in item:  # the schema allows "req-" and hex digits only
         links.append(f'<a href="/approvals?request={item["request"]}">What was approved</a>')
@@ -204,7 +206,7 @@ def _card(item: Mapping[str, Any], *, approvals: bool) -> tuple[str, str]:
         f'<div class="hcard {kind.look}"><span class="k"><span class="s {kind.look}">{kind.word}'
         f"</span><span>waiting since {_stamp(since)} UTC</span></span>"
         f'<b class="t">{esc(title)}</b><p>{esc(said)}</p>'
-        f"<p><b>Next:</b> {esc(step)}</p>{meta}</div>"
+        f"{waits}<p><b>Next:</b> {esc(step)}</p>{meta}</div>"
     )
 
 
