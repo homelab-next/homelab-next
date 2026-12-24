@@ -1420,6 +1420,25 @@
     },
     {
       "exit": {
+        "0": "every selected target ran its time without a failure (or the change reaches none)",
+        "1": "a target failed",
+        "2": "the targets could not be listed or selected"
+      },
+      "id": "fuzz-targets",
+      "inputs": "the module's _test.go files, `go list` for each target package's dependencies and, with --base, `git diff` from that commit",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "go test's own output, one line per target, and each failing input copied under --artifacts with the command that runs it again",
+      "owner": "maintainers",
+      "path": "tools/fuzz_targets.py",
+      "purpose": "Run the Go module's fuzz targets for a short time each, all of them or those a change reaches, and keep every input one of them fails on.",
+      "status": "active",
+      "trigger": [
+        "ci:fuzz/fuzz"
+      ]
+    },
+    {
+      "exit": {
         "0": "the file was written, with garage_scrub_read_ok 1 or 0"
       },
       "id": "garage-scrub-metrics",

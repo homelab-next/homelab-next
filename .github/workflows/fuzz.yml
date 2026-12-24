@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: Apache-2.0
+name: fuzz
+
+# Random-input tests of the Go code (ADR-0048 decision 1; tools/fuzz_targets.py). `go test` already
+# runs every target's seeds in ci.yml's go job; this workflow is what searches beyond them.
+# A pull request that changes Go code runs the targets the change reaches, 30 seconds each, at most
+# 12 (six minutes of fuzzing). One that changes none of the paths below starts no job here. The
+# nightly run gives every target five minutes; a red night opens (or adds to) one issue, which the
+# next green run closes. An input a target fails on is kept as the artifact `fuzz-inputs`.
+# Not a required check: a `paths` filter would leave a required name waiting forever.
+on:
+  pull_request:
+    paths:
+      - "orchestrator/**"
+      - "tools/fuzz_targets.py"
+      - ".github/workflows/fuzz.yml"
+  schedule:
+    - cron: "47 2 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Action pins below are full commit SHAs; the trailing comment names the release.
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 150 }}
+    env:
+      GOTOOLCHAIN: local  # the setup-go toolchain, never a download a module asks for
+      GOWORK: "off"
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the base commit, to see what a pull request changes
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: orchestrator/go.mod
+          cache: false
+      - name: fuzz
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "$BASE" ]; then
+            python3 tools/fuzz_targets.py --base "$BASE" --seconds 30 --max-targets 12 \
+              --artifacts "$RUNNER_TEMP/fuzz-inputs"
+          else
+            python3 tools/fuzz_targets.py --seconds 300 --artifacts "$RUNNER_TEMP/fuzz-inputs"
+          fi
+      - name: keep the failing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: fuzz-inputs
+          path: ${{ runner.temp }}/fuzz-inputs/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # a pull request shows its own red; a night has nobody watching it
+  report:
+    needs: fuzz
+    if: >-
+      always() && github.event_name != 'pull_request' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write  # open, comment on or close the one issue
+    timeout-minutes: 5
+    steps:
+      # the issue is found by the marker it starts with, among the issues workflows opened, so a
+      # person's issue is never touched. The text names the run, never an input.
+      - name: update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RESULT: ${{ needs.fuzz.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2016
+          numbers=$(gh api graphql --paginate -f owner="${REPO%/*}" -f name="${REPO#*/}" -f query='
+            query($owner: String!, $name: String!, $endCursor: String) {
+              repository(owner: $owner, name: $name) {
+                issues(first: 100, after: $endCursor, states: OPEN, orderBy: {field: CREATED_AT, direction: ASC}) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes { number body author { __typename login } } } } }' \
+            --jq '.data.repository.issues.nodes[]
+              | select(.author.__typename == "Bot" and .author.login == "github-actions")
+              | select(.body | startswith("<!-- hnx:fuzz-nightly -->")) | .number')
+          number=$(head -n1 <<<"$numbers")
+          if [ "$RESULT" = success ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --repo "$REPO" --comment "Green again: $RUN"
+            fi
+          elif [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$REPO" --body "Red again: $RUN"
+          else
+            body=$(printf '%s\nThe nightly random-input tests failed: %s\n\n%s\n' '<!-- hnx:fuzz-nightly -->' "$RUN" \
+              'The log names the target and how to run it locally; a failing input is in the fuzz-inputs artifact.')
+            gh issue create --repo "$REPO" --title "Nightly random-input tests are red" --body "$body"
+          fi

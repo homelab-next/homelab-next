@@ -328,6 +328,16 @@ and an entry that no longer excuses anything fails the lint.
   once (the packaging builds do). Branch protection requires `test-ok`, the
   one stable check name. Locally, `make test` still runs the suite whole.
 
+## Random-input tests (fuzz)
+
+A Go function that takes input from outside the process has a fuzz target beside it
+(`func FuzzX(f *testing.F)`), with seeds in `testdata/fuzz/FuzzX/`, its property stated in words
+and a deliberately wrong reference that the property must fail for (ADR-0048). `go test` runs the
+seeds on every pull request. The `fuzz` workflow (`tools/fuzz_targets.py`) searches beyond them:
+30 seconds for each target a pull request's Go change reaches, five minutes for every target at
+night. It is not a required check. A failing input is kept as the run's `fuzz-inputs` artifact and
+the message names the command that runs it again; commit that input with the fix.
+
 ## Keeping pins current
 
 Every third-party version is pinned exactly where it can be (the exceptions, such as uv,
