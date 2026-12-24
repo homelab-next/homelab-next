@@ -159,3 +159,32 @@
   loop_control:
     label: "{{ item | join(' ') }}"
   changed_when: true
+
+# Debian's lynis package ships a timer of its own, lynis.timer, which audits the host every day beside ours. Nothing reads that
+# run: the audit that counts is hnx-lynis.timer above. So the package's timer is masked, after ours is enabled. A host where it is
+# already masked, or has none, is left alone. The role has no removal path, so removing the control leaves the mask in place.
+- name: Look up whether the package's own lynis timer is enabled
+  ansible.builtin.command:
+    argv: ["{{ lynis_systemctl_cli }}", is-enabled, lynis.timer]
+  register: lynis_package_timer_enabled
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Look up whether the package's own lynis timer is started
+  ansible.builtin.command:
+    argv: ["{{ lynis_systemctl_cli }}", is-active, lynis.timer]
+  register: lynis_package_timer_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Mask the package's own lynis timer and stop it (only the role's own schedule counts)
+  ansible.builtin.command:
+    argv: ["{{ lynis_systemctl_cli }}", mask, --now, lynis.timer]
+  when:
+    - lynis_package_timer_enabled.stdout | default('') | trim not in ['', 'not-found']
+    - >-
+      lynis_package_timer_enabled.stdout | trim != 'masked'
+      or lynis_package_timer_active.stdout | default('') | trim == 'active'
+  changed_when: true
