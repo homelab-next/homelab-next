@@ -23,6 +23,7 @@ from test_approvals_inplace import _jsdom_dir
 from homelabnext.brief import store
 from homelabnext.status import appshell
 from homelabnext.status.model import iso, parse_iso
+from homelabnext.status.webapp import AppNames
 from tests.suite_policy import require_tool
 
 HOME, REQUESTS, BRIEF = "/app/home.json", "/app/requests.json", "/app/brief.json"
@@ -69,7 +70,7 @@ def told(r, *paths, headers=BOTH):
 def scenario(answers, *steps, url="/app", **more):
     """What the driver is given: the built shell and script, the hub's answers and the steps."""
     return {
-        "shell": appshell.cached("app.html").decode(),
+        "shell": appshell.page().decode(),
         "script": appshell.cached("app.js").decode(),
         "url": ORIGIN + url,
         "answers": answers,
@@ -90,9 +91,9 @@ def one(answers, *steps, **kw):
     return drive(answers, *steps, "look", **kw)[-1]
 
 
-def tour(answers, urls, *steps):
+def tour(answers, urls, *steps, **more):
     """What each address shows, the app started anew at every one."""
-    seen = drive(answers, *(x for url in urls for x in (["at", url], *steps, "look")))
+    seen = drive(answers, *(x for url in urls for x in (["at", url], *steps, "look")), **more)
     assert [x["path"] for x in seen] == list(urls)
     return seen
 
@@ -427,6 +428,41 @@ def test_a_silent_approvals_service_is_not_no_requests(lab):
         assert seen["badge"] == "? not known how many wait" or seen["bar"], url
         assert not re.search(r"\b0\b|Nothing waits", seen["view"].split("Watch")[0][:60]), url
     assert answers[REQUESTS]["doc"]["why"] in one(answers, url="/app/requests")["view"]
+
+
+# ---------------------------------------------------------------- whose hub it is, and what it has
+@in_jsdom
+def test_the_app_says_the_hubs_own_words(lab):
+    names = AppNames("Orchard hub", "Orchard", "Turn on the orchard's VPN.")
+    shell = appshell.page(names).decode()
+    answers = told(lab)
+    now, away = drive(
+        answers, "look", ["answers", all_say({"fail": True})], ["tick", 32000], "look", shell=shell
+    )
+    assert now["title"] == "Now \u00b7 Orchard hub"
+    assert away["title"] == "Out of reach \u00b7 Orchard hub"
+    assert "Turn on the orchard's VPN" in away["view"] and "The app shows no old" in away["view"]
+    assert AppNames().reach_hint not in away["view"]
+
+
+@in_jsdom
+@pytest.mark.parametrize("part", appshell.FEATURES)
+def test_no_way_leads_to_a_part_this_hub_does_not_have(lab, part):
+    answers = told(lab)
+    shell = appshell.page(None, [f for f in appshell.FEATURES if f != part]).decode()
+    seen = {k: tour(answers, ["/app", "/app/more"], shell=s) for k, s in
+            (("whole", appshell.page().decode()), ("less", shell))}  # fmt: skip
+
+    def ways(views):
+        return {to for v in views for to, _ in v["links"] if to.startswith("/app/" + part)}
+
+    assert ways(seen["whole"]) and not ways(seen["less"])
+    assert ("Approvals" in str(seen["less"][0]["tabs"])) is (part != "requests")
+    # and nothing is asked for that nobody will show
+    assert (REQUESTS in seen["less"][1]["asked"]) is (part != "requests")
+    old = [f"/app/{part}"] + ([AT_REQUEST] if part == "requests" else [])
+    for seen in tour(answers, old, shell=shell):
+        assert seen["h1"] == ["No such page"] and seen["asked"][-1:] == [HOME]
 
 
 # ---------------------------------------------------------------- no answer: four screens

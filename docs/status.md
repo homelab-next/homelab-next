@@ -507,8 +507,9 @@ manifest link carries `crossorigin="use-credentials"` so the browser sends the s
 pages' Content-Security-Policy adds `manifest-src 'self'`. The icon opens
 [the phone app](#the-phone-app) (`start_url` is `/app`); on a hub without it, the home page. The
 `id` is `/app` on both, so what is installed stays the same app. The public page and written files
-link none of it. Installing on Android makes the browser build a small package through its vendor, so assume the
-app's name, icon and address leave the device; no hub data does.
+link none of it. Its name and the word under its icon are the hub's own (`app` in `views.yml`, see
+[the phone app](#the-phone-app)). Installing on Android makes the browser build a small package
+through its vendor, so assume the app's name, icon and address leave the device; no hub data does.
 
 ## 5. Events and the graph
 
@@ -1708,7 +1709,7 @@ with the type of the error and *Deny* only; the other cards stay.
 
 ### The hub's data for the phone app
 
-Five `GET` routes give the signed-in pages as JSON (`homelabnext.status.app`), each with a schema
+`GET` routes give the signed-in pages as JSON (`homelabnext.status.app`), each with a schema
 in `schemas/status` (`app_<name>.schema.json`, draft). They compute nothing of their own: every
 state, word and count comes from the function the page draws from.
 
@@ -1719,6 +1720,7 @@ state, word and count comes from the function the page draws from.
 | `/app/requests.json` | the requests on the Approvals page, without their text and without a token; `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too |
 | `/app/request.json?request=` | one waiting request in full, with its form token for `POST /approvals/decide` when this person may decide |
 | `/app/brief.json` | the newest daily brief, as stored and in its page's words |
+| `/app/site.json` | what this hub's app is called, what to do when it cannot be reached, `features` (the parts of the app this hub has) and `api`, the version of all these answers |
 
 - **Who.** `/app` is withheld (`403` before any work is done). The two routes about requests follow
   the Approvals page's rule instead: a viewer who may not decide gets `can_decide: false` and no
@@ -1759,6 +1761,13 @@ thing: a person's decision on a request, [sent as the website's own form](#decid
 | `/app/reading?source=&item=` | one reading: what to do, its facts, runbook and trend |
 | `/app/more`, `/app/brief` | the website's wide pages and who is signed in; the daily brief |
 
+- **Whose hub it is.** The code names no lab. `app` in `views.yml` gives `name`, `short_name` (under
+  the icon) and `reach_hint` (what to do when the phone cannot reach the hub); each has a neutral word
+  when it is left out, and a wrong one stops the hub at start with the key. The hub writes them into
+  the app's page, because the phone needs them before and without an answer, together with the parts it
+  has: a hub without the Approvals page or the daily brief gets an app without them, and an old link to one
+  finds no such page. Another name is
+  another page, so the phone loads it like a new version. A refusal (`403`) does not say whose hub it is.
 - **Left out on purpose.** The home page's Control plane cards are not in `home.json` and so not in
   the app: they are on the website, which *More* links.
 - **Who.** All of `/app` is withheld (`403` without the front door), the files too.

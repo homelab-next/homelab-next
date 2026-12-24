@@ -2,8 +2,10 @@
 """The phone app's page: one shell without data, its script, its stylesheet and its service worker
 (docs/status.md, "The phone app").
 
-The files are packaged in ``static/app/`` and hold nothing of the lab; the script asks the five
-routes of :mod:`homelabnext.status.app` for what it shows.  Every address below ``/app`` is
+The files are packaged in ``static/app/`` and hold nothing of the lab; the script asks the
+routes of :mod:`homelabnext.status.app` for what it shows.  Three things the page says of its hub,
+because the phone needs them before and without an answer: the app's names, what to do when the hub
+cannot be reached, and which parts this hub has (:func:`page`).  Every address below ``/app`` is
 withheld (:data:`homelabnext.status.views.APP_ROUTES`), these files included:
 
 ==========================  ======================================================================
@@ -30,7 +32,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import json
+import re
+from collections.abc import Iterable
 from functools import cache
 from pathlib import Path
 
@@ -41,6 +46,8 @@ STATIC = Path(__file__).with_name("static") / "app"
 HOME = "/app"
 PAGES = (HOME, "/app/requests", "/app/reading", "/app/lab", "/app/more", "/app/brief")
 WORKER = "/app/sw.js"
+#: the parts of the app a hub may have or not: the app draws no way to one that is missing
+FEATURES = ("requests", "brief")
 SCRIPT_TYPE = "text/javascript; charset=utf-8"
 #: address -> (file in ``static/app/``, content type)
 FILES = {
@@ -48,6 +55,8 @@ FILES = {
     "/app/static/app.css": ("app.css", "text/css; charset=utf-8"),
 }
 HTML_TYPE = "text/html; charset=utf-8"
+#: where a word of this hub goes in ``app.html``
+_PLACE = re.compile(r"\{\{([a-z_]+)\}\}")
 #: the icon the shell links, kept by the worker with the shell
 _ICON = "/static/icon-192.png"
 
@@ -84,36 +93,48 @@ def _pin(body: bytes) -> str:
     return "sha256-" + base64.b64encode(hashlib.sha256(body).digest()).decode("ascii")
 
 
-def worker() -> bytes:
+def page(names: webapp.AppNames | None = None, features: Iterable[str] = FEATURES) -> bytes:
+    """``app.html`` with this hub's words in it, each escaped."""
+    names = names or webapp.AppNames()
+    said = {**names._asdict(), "features": " ".join(features)}
+    text = cached("app.html").decode("utf-8")
+    # in one pass: a word that looks like another word's place stays a word
+    return _PLACE.sub(lambda m: html.escape(said[m[1]]), text).encode("utf-8")
+
+
+def worker(shell_page: bytes | None = None) -> bytes:
     """``sw.js`` behind two lines: the files of the shell, each with the hash the browser checks
     it against, and a version made from all of them and the worker itself.  Any change is another
-    version, so another store on the phone."""
+    version, so another store on the phone.  ``shell_page``: as :func:`page` gives it."""
     icon = webapp.response(_ICON)
     assert icon is not None
-    shell = {HOME: cached("app.html"), **{at: cached(name) for at, (name, _) in FILES.items()}}
+    shell = {HOME: shell_page or page(), **{at: cached(name) for at, (name, _) in FILES.items()}}
     files = {at: _pin(body) for at, body in {**shell, _ICON: icon[2]}.items()}
     listed, code = json.dumps(files, sort_keys=True), cached("sw.js")
     version = hashlib.sha256(listed.encode("utf-8") + code).hexdigest()[:16]
     return f'const VERSION = "{version}";\nconst FILES = {listed};\n'.encode() + code
 
 
-def response(route: str) -> Response | None:
+def response(
+    route: str, names: webapp.AppNames | None = None, features: Iterable[str] = FEATURES
+) -> Response | None:
     """The answer for an address of the app, else None.  The caller has already judged the request
-    at the front door."""
+    at the front door.  ``names``, ``features``: as :func:`page`."""
     if route == WORKER:
-        return 200, SCRIPT_TYPE, worker(), WORKER_HEADERS
+        return 200, SCRIPT_TYPE, worker(page(names, features)), WORKER_HEADERS
     if route in FILES:
         name, ctype = FILES[route]
         return 200, ctype, cached(name), HEADERS
     if is_page(route):
-        return (200 if route in PAGES else 404), HTML_TYPE, cached("app.html"), HEADERS
+        return (200 if route in PAGES else 404), HTML_TYPE, page(names, features), HEADERS
     return None
 
 
 def _page(title: str, heading: str, said: str, link: str) -> bytes:
-    """A page of the hub's own for a person who opens the app and cannot have it.  Fixed text."""
+    """A page of the hub's own for a person who opens the app and cannot have it.  Fixed text: it
+    does not say whose hub this is."""
     return (
-        f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{title} - Lab hub'
+        f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{title}'
         '</title><meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<style>{_CSS}</style></head><body><main><h1>{heading}</h1><p>{said}</p>"
         f'<p><a href="/">{link}</a></p></main></body></html>'

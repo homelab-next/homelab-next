@@ -234,7 +234,7 @@ def test_the_stand_in_gives_every_day_and_every_silence(edge):
         assert json.loads(get(f"/__edge?set={day}")[1])["mode"] == day
         return json.loads(get("/app/home.json")[1])
 
-    assert get("/app")[1] == appshell.cached("app.html") and home("busy")["requests"] == 3
+    assert get("/app")[1] == appshell.page() and home("busy")["requests"] == 3
     assert get("/app/home.json")[2]["Date"] == "Mon, 21 Sep 2026 14:13:20 GMT"
     assert home("quiet")["requests"] == 0 and home("silent")["requests"] is None
     assert home("unread-work")["running_count"] is None

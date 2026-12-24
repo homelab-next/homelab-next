@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/app_site/1.0",
+  "x-draft": "ADR-0013 (amendment proposed): the signed-in hub as data for the phone app; not frozen until the owner has decided the amendment and the app reads it",
+  "title": "Phone app: this hub",
+  "description": "GET /app/site.json (docs/status.md, \"The hub's data for the phone app\"): what this hub is called, what to say when it cannot be reached, which parts of the app it has, and the version of the answers under /app. It names no person and holds no address and no secret.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "why",
+    "api",
+    "name",
+    "short_name",
+    "reach_hint",
+    "features"
+  ],
+  "properties": {
+    "schema": {
+      "const": "homelabnext.app_site/1"
+    },
+    "why": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Why there is nothing here, in the hub's words; null when there is something."
+    },
+    "api": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "description": "The version of all the answers under /app together."
+    },
+    "name": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "short_name": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 12
+    },
+    "reach_hint": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "features": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "requests",
+          "brief"
+        ]
+      },
+      "description": "The parts of the app this hub has. The app draws no way to one that is not listed; a word an app does not know is ignored."
+    }
+  },
+  "if": {
+    "properties": {
+      "why": {
+        "type": "null"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "api": {
+        "type": "integer"
+      },
+      "name": {
+        "type": "string"
+      },
+      "short_name": {
+        "type": "string"
+      },
+      "reach_hint": {
+        "type": "string"
+      },
+      "features": {
+        "type": "array"
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "api": {
+        "type": "null"
+      },
+      "name": {
+        "type": "null"
+      },
+      "short_name": {
+        "type": "null"
+      },
+      "reach_hint": {
+        "type": "null"
+      },
+      "features": {
+        "type": "null"
+      }
+    }
+  }
+}
