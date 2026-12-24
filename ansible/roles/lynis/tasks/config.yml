@@ -179,12 +179,20 @@
   failed_when: false
   check_mode: false
 
-- name: Mask the package's own lynis timer and stop it (only the role's own schedule counts)
+# The order matters: a running timer whose unit file is masked under it ends "failed (Result: resources)", with `mask --now` too
+# (systemd 257), and a failed unit raises an alarm. So it is stopped and disabled first and masked after that. reset-failed heals a
+# host where the timer is already masked and failed.
+- name: Stop, disable and mask the package's own lynis timer, and clear a failed state (one scheduled audit, not two)
   ansible.builtin.command:
-    argv: ["{{ lynis_systemctl_cli }}", mask, --now, lynis.timer]
-  when:
-    - lynis_package_timer_enabled.stdout | default('') | trim not in ['', 'not-found']
-    - >-
-      lynis_package_timer_enabled.stdout | trim != 'masked'
-      or lynis_package_timer_active.stdout | default('') | trim == 'active'
+    argv: "{{ [lynis_systemctl_cli] + item + ['lynis.timer'] }}"
+  vars:
+    lynis_package_timer_is: "{{ lynis_package_timer_enabled.stdout | default('') | trim }}"
+    lynis_package_timer_runs: "{{ lynis_package_timer_active.stdout | default('') | trim }}"
+    lynis_package_timer_unmasked: "{{ lynis_package_timer_is not in ['', 'not-found', 'masked'] }}"
+  loop: >-
+    {{ ([['disable', '--now'], ['mask']] if lynis_package_timer_unmasked | bool else [])
+       + ([['stop']] if not lynis_package_timer_unmasked | bool and lynis_package_timer_runs == 'active' else [])
+       + ([['reset-failed']] if lynis_package_timer_runs == 'failed' else []) }}
+  loop_control:
+    label: "{{ item | join(' ') }}"
   changed_when: true
