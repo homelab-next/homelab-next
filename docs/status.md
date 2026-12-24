@@ -1036,6 +1036,8 @@ and it acts on nothing: no form, no button, no script.
 - **What was approved** links to `/approvals?request=` when the item carries a request id and the hub
   serves Approvals. **What the investigator found** is `/approved?item=`, the item's `found` as plain
   text; without `found` there is no link.
+- An item with `waits_for: hunt` says "This is a hunt idea; the hunt has not run yet.": approved is the
+  idea, and its hunt comes first.
 - "Nothing is waiting" is said only for a whole record that is not old. A record that is missing,
   written more than one hour ago (`written_at`, not the file's time), written in the future,
   malformed, larger than 4 MiB, not a plain file, or that counts more items than it holds, is "CANNOT

@@ -1,0 +1,15 @@
+{
+  "schema": "homelabnext.approved_items/1",
+  "written_at": "2026-03-03T06:56:00Z",
+  "total": 1,
+  "rest_in_work": true,
+  "items": [
+    {
+      "id": "5a1b2c3d4e5f",
+      "title": "Hunt: a scheduled task that starts from a user's folder",
+      "answer": "none",
+      "waiting_since": "2026-03-03T05:10:00Z",
+      "waits_for": "hunt"
+    }
+  ]
+}

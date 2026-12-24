@@ -31,6 +31,7 @@
         "waiting_since": {"$ref": "#/$defs/time"},
         "said": {"type": "string", "minLength": 1, "maxLength": 400, "description": "What the investigator says about it, a sentence or two."},
         "step": {"type": "string", "minLength": 1, "maxLength": 300, "description": "What a person has to decide, in the investigator's words."},
+        "waits_for": {"enum": ["hunt"], "description": "What has to happen before anything can be built. hunt: the item is an idea to look for in the logs, and nobody has looked yet; the page says so in its own words. A hub from before this field refuses a record that carries it: update the hub first."},
         "request": {"type": "string", "pattern": "^req-[0-9a-f]{16}$(?!\\n)", "description": "The broker request whose approval approved it."},
         "found": {"type": "string", "minLength": 1, "maxLength": 25000, "description": "The investigator's whole finding, plain text."}
       },

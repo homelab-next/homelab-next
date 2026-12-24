@@ -356,3 +356,13 @@ def test_only_its_own_route(tmp_path):
     site = ApprovedSite(tmp_path, clock=READ.timestamp)
     for route in ("/approved/", "/approved/x", "/approvals", "/"):
         assert site.handle(route, "", DOC) is None
+
+
+def test_an_approved_hunt_idea_says_that_its_hunt_has_not_run(tmp_path):
+    said = "This is a hunt idea; the hunt has not run yet."
+    idea = json.loads((EXAMPLES / "approved_items.hunt-idea.json").read_text("utf-8"))
+    assert text(main(record(tmp_path, idea))).count(said) == 1
+    for answer in ({}, {"answer": "none", "next": ..., "said": ..., "step": ..., "found": ...}):
+        assert said in text(main(record(tmp_path, with_item(waits_for="hunt", **answer))))
+        assert said not in text(main(record(tmp_path, with_item(**answer))))
+    assert "CANNOT TELL" in text(main(record(tmp_path, with_item(waits_for="a click"))))
