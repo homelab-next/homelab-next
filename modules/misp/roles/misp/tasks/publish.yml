@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# The second half of a first install: the administrator has the secret's password, so the port is
+# published. The application's container is made anew for it; wait for that start as for the first.
+- name: The port is published from here on
+  ansible.builtin.set_fact:
+    misp_hold_port: false
+
+- name: Build the application spec with its port
+  ansible.builtin.include_tasks: app.yml
+
+- name: Render the port and start the application anew
+  ansible.builtin.include_role:
+    name: compose_app
+  vars:
+    compose_app_name: "{{ misp_app.compose_app_name }}"
+    compose_app_dir: "{{ misp_app.compose_app_dir }}"
+    compose_app_data_dir: "{{ misp_app.compose_app_data_dir }}"
+    compose_app_export_dir: "{{ misp_app.compose_app_export_dir }}"
+    compose_app_owner: "{{ misp_app.compose_app_owner }}"
+    compose_app_group: "{{ misp_app.compose_app_group }}"
+    compose_app_start: "{{ misp_app.compose_app_start }}"
+    compose_app_validate_with_docker: "{{ misp_app.compose_app_validate_with_docker }}"
+    compose_app_spec: "{{ misp_app.compose_app_spec }}"
+    compose_app_secret_env: "{{ misp_secret_env }}"
+    compose_app_bind_roots: ["{{ misp_dir }}", "{{ misp_data_root }}"]
+  no_log: true
+
+- name: Wait for this start to finish
+  ansible.builtin.include_tasks: settle.yml
+
+- name: Start the background workers again
+  ansible.builtin.include_tasks: workers.yml
+
+- name: The first install is finished
+  ansible.builtin.file:
+    path: "{{ misp_data_root }}/admin-password.pending"
+    state: absent

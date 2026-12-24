@@ -57,11 +57,9 @@ def build(image: Image, tmp_path: Path, pending: str = "", php: str = "", **vers
     fake(bindir / "dpkg-query", f"print({listing!r}, end='')\n")
     fake(bindir / "php", f"print('PHP {php} (cli)')\n")
     fake(bindir / "rm", "")  # the script cleans the image's package caches: never this machine's
-    script = (
-        image.text[image.text.index("\nRUN ") + 5 :]
-        .replace("\\\n", " ")
-        .replace("/tmp/", f"{tmp_path}/")
-    )
+    # the first RUN only: an image may have further steps after its upgrade
+    upgrade = image.text[image.text.index("\nRUN ") + 5 :].replace("\\\n", " ").split("\n", 1)[0]
+    script = upgrade.replace("/tmp/", f"{tmp_path}/")
     env = {**image.args, "PATH": f"{bindir}:{os.environ['PATH']}"}
     r = subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True, timeout=60)
     return r, log.read_text().splitlines()

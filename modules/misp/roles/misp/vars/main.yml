@@ -5,7 +5,7 @@ misp_core_tag: "{{ misp_core_image.split('@')[0].rsplit(':', 1)[1] | default('')
 misp_core_digest: "{{ misp_core_image.split('@')[1] | default('') }}"
 # the lab's own image carries the PHP version after the application's: <version>-php<php version>
 misp_core_version_tag: "{{ misp_core_tag.split('-php')[0] }}"
-misp_core_derived_tag_pattern: '^v[0-9]+\.[0-9]+\.[0-9]+-php[0-9]+\.[0-9]+\.[0-9]+\Z'
+misp_core_derived_tag_pattern: '^v[0-9]+\.[0-9]+\.[0-9]+-php[0-9]+\.[0-9]+\.[0-9]+(-r[1-9][0-9]*)?\Z'
 misp_core_upstream_repository: ghcr.io/misp/misp-docker/misp-core
 misp_php_pattern: '^PHP [0-9]+\.[0-9]+\.[0-9]+'
 misp_modules_repository: "{{ misp_modules_image.split('@')[0].rsplit(':', 1)[0] }}"
@@ -78,6 +78,15 @@ misp_api_post_script: |
 misp_set_key_script: |
   set -eu
   exec php -r '$a = ["cake.php", "-working", "/var/www/MISP/app", "user", "change_authkey", getenv("HNX_EMAIL"), getenv("HNX_KEY")]; $_SERVER["argv"] = $argv = $a; $_SERVER["argc"] = $argc = count($a); require "/var/www/MISP/app/Lib/cakephp/lib/Cake/Console/cake.php";' >/dev/null
+# the administrator's password: the address and the password on standard input, one per line. check
+# prints yes or no: whether the account's stored hash is that password's (read with the application's
+# own database settings). set builds the console's arguments inside the interpreter, as for a key.
+misp_check_password_script: |
+  set -eu
+  exec php -r '$in = explode("\n", stream_get_contents(STDIN)); require "/var/www/MISP/app/Config/database.php"; $c = (new DATABASE_CONFIG())->default; $db = new PDO("mysql:host=" . $c["host"] . ";port=" . ($c["port"] ?? 3306) . ";dbname=" . $c["database"], $c["login"], $c["password"]); $q = $db->prepare("SELECT password FROM users WHERE email = ?"); $q->execute([$in[0]]); $h = $q->fetchColumn(); if ($h === false) { fwrite(STDERR, "no such account"); exit(3); } echo password_verify($in[1], $h) ? "yes" : "no";'
+misp_set_password_script: |
+  set -eu
+  exec php -r '$in = explode("\n", stream_get_contents(STDIN)); $a = ["cake.php", "-working", "/var/www/MISP/app", "user", "change_pw", $in[0], $in[1], "--no_password_change"]; $_SERVER["argv"] = $argv = $a; $_SERVER["argc"] = $argc = count($a); require "/var/www/MISP/app/Lib/cakephp/lib/Cake/Console/cake.php";' >/dev/null
 # the application's supervisor: its background workers. supervisorctl talks to the container's own
 # unix socket and reads the credentials the image's entrypoint sets for its own supervisor (the
 # image's fixed defaults, local to the container, never a secret of the lab's) from the environment

@@ -25,7 +25,14 @@
             image: "{{ misp_redis_repository }}"
             tag: "{{ misp_redis_tag }}"
             digest: "{{ misp_redis_digest }}"
-            command: [sh, -c, 'exec valkey-server --requirepass "$REDIS_PASSWORD" --save ""']
+            # the password is fed as a config line on stdin, never as an argument
+            command:
+              - sh
+              - -c
+              - |
+                exec valkey-server - --save "" <<EOF
+                requirepass $REDIS_PASSWORD
+                EOF
             environment:
               TZ: "{{ misp_timezone }}"
             cap_add: [SETUID, SETGID]
@@ -63,7 +70,8 @@
               - "{{ misp_data_root }}/mysql:/var/lib/mysql"
             mem_limit: "{{ misp_db_mem_limit }}"
             healthcheck:
-              test: [CMD-SHELL, 'mariadb-admin --user=misp --password="$MYSQL_PASSWORD" status']
+              # the password in the client's environment, never its argv
+              test: [CMD-SHELL, 'MYSQL_PWD="$MYSQL_PASSWORD" mariadb-admin --user=misp status']
               interval: 15s
               timeout: 5s
               retries: 5
@@ -107,7 +115,8 @@
               DISABLE_IPV6: "true"
               INNODB_BUFFER_POOL_SIZE: "{{ misp_innodb_buffer_pool_size }}"
             cap_add: [AUDIT_WRITE, CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, NET_BIND_SERVICE]
-            ports: ["{{ misp_bind }}:{{ misp_port | int }}:443"]
+            # none on a first install until the administrator's password is set (first_start.yml)
+            ports: "{{ [] if misp_hold_port | default(false) | bool else [misp_bind ~ ':' ~ (misp_port | int) ~ ':443'] }}"
             volumes:
               - "{{ misp_data_root }}/configs:{{ misp_container_configs }}"
               - "{{ misp_data_root }}/logs:{{ misp_container_logs }}"

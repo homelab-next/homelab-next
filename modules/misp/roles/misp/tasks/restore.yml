@@ -92,6 +92,14 @@
       ansible.builtin.command:
         argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", up, -d, --wait, misp-core]
       changed_when: true
+    - name: Wait for the start on the imported database to finish (its schema updates)
+      ansible.builtin.include_tasks: settle.yml
+    # that first start can leave the web tier broken (settle.yml), and the probe cannot see it: the
+    # imported account does not take the lab's key yet. So one restart, always
+    - name: Restart the application once
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", restart, misp-core]
+      changed_when: true
     - name: Settle the application (its start finishes; restarted once when it came up broken)
       ansible.builtin.include_tasks: settle.yml
     - name: Wait for the application to answer
@@ -108,6 +116,8 @@
       failed_when: false
     - name: Start the background workers
       ansible.builtin.include_tasks: workers.yml
+    - name: Set the administrator's password on the imported account
+      ansible.builtin.include_tasks: password.yml
     - name: Set the administrator's and the consumers' API keys on the imported accounts
       ansible.builtin.include_tasks: keys.yml
   tags: [restore]

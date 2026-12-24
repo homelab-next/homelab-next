@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # The upstream application image with its Debian packages upgraded (modules/misp/README.md, "Own image
 # with a newer PHP"): the upstream image is built once per release and keeps the packages of that day,
-# among them a PHP and a web server with published holes. The application, its version, user,
-# entrypoint, command and ports are the upstream's. FROM is the reference the role's default pins
+# among them a PHP and a web server with published holes. Its start scripts are patched so that no
+# password or key is a process argument. The application, its version, user, entrypoint, command and
+# ports are the upstream's. FROM is the reference the role's default pins
 # (tests hold the two together); move them in one change.
 #   docker build --no-cache --provenance=false --sbom=false -t <repository>:<tag> modules/misp/image
+# where <tag> ends in -r<N>, N counting up with every change to this directory.
 FROM ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
 # The lowest versions a build may end with, each the fix the image must carry: the web server's HTTP/2
 # overflow (CVE-2026-123007), PHP (CVE-2026-109618 and later ones) and Brotli (CVE-2026-111497).
@@ -36,3 +38,12 @@ RUN set -eu; \
     dpkg --compare-versions "$have" ge "${PHP_VERSION%%-*}" || { echo "php -v says $have, below ${PHP_VERSION%%-*}"; exit 1; }; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /tmp/pending /tmp/floor
+# The start scripts hand secrets over on stdin or in the environment of one process, never as an
+# argument. A changed upstream script fails the build here (exact match counts), and so does one that
+# no longer parses afterwards or still names the database password on a client's command line.
+COPY set_setting.php keep_secrets_off_argv.py /usr/local/share/off-argv/
+RUN set -eu; \
+    python3 /usr/local/share/off-argv/keep_secrets_off_argv.py /; \
+    for f in /entrypoint.sh /entrypoint_nginx.sh /entrypoint_fpm.sh /utilities.sh; do bash -n "$f"; done; \
+    php -l /usr/local/share/off-argv/set_setting.php; \
+    ! grep -n -e '-p\$MYSQL_PASSWORD' /entrypoint*.sh /configure_misp.sh /utilities.sh

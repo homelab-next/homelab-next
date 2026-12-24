@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Whether this database's administrator may still have the application's default password
+# (misp_hold_port): the database holds no users table yet (a first install), or an earlier first
+# install stopped before it had set the password (the marker it left). Then main renders the
+# application with no published port, sets the password and only then publishes (publish.yml).
+- name: Look for the database's users table
+  ansible.builtin.stat:
+    path: "{{ misp_data_root }}/mysql/misp/users.frm"
+  register: misp_users_table
+
+- name: Look for the marker of an unfinished first install
+  ansible.builtin.stat:
+    path: "{{ misp_data_root }}/admin-password.pending"
+  register: misp_password_pending
+
+- name: Decide whether the port is held back
+  ansible.builtin.set_fact:
+    misp_hold_port: "{{ misp_password_pending.stat.exists or not misp_users_table.stat.exists }}"
+
+- name: Mark the first install as unfinished (before anything starts)
+  ansible.builtin.copy:
+    dest: "{{ misp_data_root }}/admin-password.pending"
+    content: "the administrator's password is not set yet\n"
+    mode: "0600"
+  when: misp_hold_port | bool

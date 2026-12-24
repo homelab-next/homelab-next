@@ -30,7 +30,7 @@ credentials:
   - secret: secret:misp/admin-password
     identity: password
     holder: provider
-    purpose: the administrator's web password (the first account on an empty database; after an import the imported account's own hash is kept)
+    purpose: the administrator's web password; the role sets it on the account on every run that finds it not accepted, after an import too
   - secret: secret:misp/admin-api-key
     identity: token
     holder: granted
