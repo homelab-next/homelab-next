@@ -73,7 +73,7 @@ func TerminalEventTypes(s store.State) ([]string, bool) {
 
 // JobEvent builds agent.job.started or agent.job.failed for j. Its id derives from (type, run id):
 // a run has at most one event of each type, and a resend is a duplicate.
-func JobEvent(source, eventType string, j *store.Job, at time.Time) events.Event {
+func JobEvent(source, eventType string, j *store.Job, at time.Time) (events.Event, error) {
 	d := JobEventData{
 		RunID: j.RunID, AgentKey: j.AgentKey, Attempt: j.Attempts, Priority: j.Priority, Shadow: j.Shadow,
 		LocalAttempts: j.LocalAttempts, CloudFallbackUsed: j.CloudFallbackUsed,
@@ -107,9 +107,18 @@ func JobEvent(source, eventType string, j *store.Job, at time.Time) events.Event
 			d.TotalSeconds = &total
 		}
 	}
-	e := events.New(eventType, source, j.RunID, j.RunID+":"+eventType, at, d)
-	e.CorrelationID = j.RunID
-	return e
+	return jobScopedEvent(source, eventType, j.RunID, at, d)
+}
+
+// jobScopedEvent is the event of type eventType of run runID: subject and correlation id are the
+// run id, and the id derives from (type, run id).
+func jobScopedEvent(source, eventType, runID string, at time.Time, data any) (events.Event, error) {
+	e, err := events.New(eventType, source, runID, runID+":"+eventType, at, data)
+	if err != nil {
+		return events.Event{}, err
+	}
+	e.CorrelationID = runID
+	return e, nil
 }
 
 func nonNegSeconds(d time.Duration) float64 {
@@ -150,13 +159,18 @@ func eventBuilder(source, gatewayTagPrefix string, logf func(format string, args
 		var out []store.OutboxEvent
 		for _, typ := range types {
 			var e events.Event
+			var err error
 			switch {
 			case typ == EventJobFinished:
-				e = JobFinishedEvent(source, gatewayTagPrefix, j, at)
+				e, err = JobFinishedEvent(source, gatewayTagPrefix, j, at)
 			case typ == EventJobFailed && !isSlug(j.AgentKey, 64):
 				continue
 			default:
-				e = JobEvent(source, typ, j, at)
+				e, err = JobEvent(source, typ, j, at)
+			}
+			if err != nil {
+				logf("queue: run=%q cannot build %s: %v", j.RunID, typ, err)
+				continue
 			}
 			body, err := json.Marshal(e)
 			if err != nil {
@@ -279,7 +293,7 @@ const (
 // JobFinishedEvent builds agent.job.finished for the terminal row j. Every value the controller
 // does not fully control is checked against the schema's rule and sent as null (or, for the
 // required profile, ProfileUnregistered) when it does not fit; the row keeps the raw value.
-func JobFinishedEvent(source, gatewayTagPrefix string, j *store.Job, at time.Time) events.Event {
+func JobFinishedEvent(source, gatewayTagPrefix string, j *store.Job, at time.Time) (events.Event, error) {
 	outcome, _ := JobOutcome(j)
 	lane := "real"
 	if j.Shadow {
@@ -334,9 +348,7 @@ func JobFinishedEvent(source, gatewayTagPrefix string, j *store.Job, at time.Tim
 			CacheReadTokens: count(u.CacheReadTokens), APICalls: count(u.APICalls), CostUSD: cost(u.CostUSD),
 		}
 	}
-	e := events.New(EventJobFinished, source, j.RunID, j.RunID+":"+EventJobFinished, at, d)
-	e.CorrelationID = j.RunID
-	return e
+	return jobScopedEvent(source, EventJobFinished, j.RunID, at, d)
 }
 
 // eventProfile is "profile:<agent key>" when the key is a slug short enough for a profile id.

@@ -84,6 +84,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/pathin"
 )
 
 // ErrUnsafe is the default sentinel every refusal wraps: a symbolic link, a hard link, a mount
@@ -199,8 +201,8 @@ func (f FS) relErr(op, rel string, err error) error {
 // split cleans rel (a leading "/" removed, then path.Clean) and returns its components. Root
 // itself, anything that climbs out of it and a NUL byte are refused.
 func (f FS) split(rel string) ([]string, error) {
-	clean := path.Clean(strings.TrimPrefix(rel, "/"))
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.ContainsRune(clean, 0) {
+	clean, ok := pathin.Clean(rel)
+	if !ok {
 		return nil, fmt.Errorf("%s path %q is not a path inside the %s", f.label(), ClipPath(rel), f.label())
 	}
 	return strings.Split(clean, "/"), nil

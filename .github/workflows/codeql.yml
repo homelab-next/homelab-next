@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 name: codeql
 
-# Static analysis of the Python code and of the workflows themselves (the `actions` language
-# catches injection through ${{ }} expressions, unpinned actions and over-broad permissions).
+# Static analysis of the Python code, of the Go code and of the workflows themselves (the `actions`
+# language catches injection through ${{ }} expressions, unpinned actions and over-broad
+# permissions). Python and the workflows are read as source; Go is traced while it is built.
 on:
   push:
     branches: [main]
@@ -31,6 +32,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       docs_only: ${{ steps.lane.outputs.docs_only }}
+      go: ${{ steps.gocode.outputs.go }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -57,6 +59,20 @@ jobs:
           fi
           echo "docs lane: docs_only=$docs_only (base ${base:-none})"
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+      # Go is built and analysed for a pull request or a queue entry only when it changes Go code;
+      # on main and weekly always. Anything but a clean "no change" answer analyses.
+      - name: does the change touch Go code
+        id: gocode
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -uo pipefail
+          go=true
+          if [ -n "$BASE" ] && git diff --quiet --no-renames "$BASE...HEAD" -- \
+              ':(glob)**/*.go' ':(glob)**/go.mod' ':(glob)**/go.sum' .github/workflows/codeql.yml; then
+            go=false
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
 
   analyze:
     needs: lane
@@ -69,19 +85,38 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [python, actions]
+        # one key only: a second one would rename the required checks `analyze (python)` and
+        # `analyze (actions)`
+        language: [python, actions, go]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        if: needs.lane.outputs.docs_only != 'true'
+        if: needs.lane.outputs.docs_only != 'true' && (matrix.language != 'go' || needs.lane.outputs.go != 'false')
         with:
           persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        if: needs.lane.outputs.docs_only != 'true' && matrix.language == 'go' && needs.lane.outputs.go != 'false'
+        with:
+          go-version-file: orchestrator/go.mod
+          cache: false  # a cached package is not compiled, and what is not compiled is not analysed
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
-        if: needs.lane.outputs.docs_only != 'true'
+        if: needs.lane.outputs.docs_only != 'true' && (matrix.language != 'go' || needs.lane.outputs.go != 'false')
         with:
           languages: ${{ matrix.language }}
-          build-mode: none
+          build-mode: ${{ matrix.language == 'go' && 'manual' || 'none' }}
           queries: security-extended
+      - name: build every Go module (what CodeQL reads is what the compiler saw)
+        if: needs.lane.outputs.docs_only != 'true' && matrix.language == 'go' && needs.lane.outputs.go != 'false'
+        env:
+          GOTOOLCHAIN: local  # the setup-go toolchain, never a download a module asks for
+          GOWORK: "off"
+          GOFLAGS: -mod=readonly
+        run: |
+          set -euo pipefail
+          # every module but the linters' own (tools/go.mod holds no code)
+          mods=$(git ls-files -- '*go.mod' ':(exclude,glob)**/tools/go.mod')
+          [ -n "$mods" ]
+          for m in $mods; do (cd "$(dirname "$m")" && go build ./...); done
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
-        if: needs.lane.outputs.docs_only != 'true'
+        if: needs.lane.outputs.docs_only != 'true' && (matrix.language != 'go' || needs.lane.outputs.go != 'false')
         with:
           category: /language:${{ matrix.language }}

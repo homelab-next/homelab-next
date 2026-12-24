@@ -85,7 +85,10 @@ class Spool(StagingSpool):
 def _handler(spool: Spool, key: str) -> type[http.server.BaseHTTPRequestHandler]:
     def process(body: bytes, _headers: Any) -> tuple[int, dict[str, Any]]:
         try:
-            event = json.loads(body)
+            try:
+                event = json.loads(body)
+            except UnicodeDecodeError:  # a byte that is not UTF-8 does not lose the record
+                event = json.loads(body.decode("utf-8", "surrogateescape"))
         except (ValueError, RecursionError):
             return 400, {"error": "not JSON"}
         if not isinstance(event, dict):

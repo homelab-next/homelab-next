@@ -132,3 +132,9 @@ def test_anything_else_is_returned_as_it_is(doc):
 def test_odd_types_in_a_payload_never_raise():
     odd = payload(tool=[1], outcome=7, initiator="x", dlp=3, session_id=None, triggered_by={})
     assert row(odd)["action_outcome"] == "success"
+
+
+def test_a_payloads_malformed_event_id_reaches_the_row_as_it_was_sent():
+    for bad in (" given-1", 42, "x" * 129):
+        assert from_adapter(payload(event_id=bad))["event_id"] == bad
+        assert row(payload(event_id=bad))["uid"].startswith("x-")

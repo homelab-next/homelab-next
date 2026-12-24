@@ -44,6 +44,10 @@ class EventError(ValueError):
 _TYPE = re.compile(r"homelabnext(?:\.[a-z][a-z0-9_]*){2,}", re.ASCII)
 
 
+#: a code point that is half of a surrogate pair: on its own it is not a character
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
 def _events_dir() -> Path:
     return paths.schemas_dir() / "events"
 
@@ -148,9 +152,23 @@ def event_label(event: Mapping[str, Any]) -> tlp.Label:
 def derive_event_id(
     event_type: str, source: str, dedupe_key: str, *, subject: str | None = None
 ) -> str:
-    """A stable id from the event's identity.  Same inputs, same id, on every host and run."""
+    """A stable id from the event's identity.  Same inputs, same id, on every host and run.
+
+    :class:`ValueError` for an empty dedupe key, for a field that is not text and for text that
+    holds a lone surrogate (not Unicode text; the orchestrator refuses the same): no id is made
+    from a repaired or converted input."""
     if not dedupe_key:
         raise ValueError("dedupe_key must be non-empty")
+    for name, value in (
+        ("event_type", event_type),
+        ("source", source),
+        ("dedupe_key", dedupe_key),
+        ("subject", "" if subject is None else subject),
+    ):
+        if not isinstance(value, str):
+            raise ValueError(f"{name} must be text, not {type(value).__name__}")
+        if _SURROGATE.search(value):
+            raise ValueError(f"{name} holds a lone surrogate: it is not Unicode text")
     material = json.dumps(
         [event_type, source, subject or "", dedupe_key], separators=(",", ":"), ensure_ascii=True
     )

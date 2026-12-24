@@ -66,15 +66,35 @@ var svcID = regexp.MustCompile(`^svc:[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`)
 // ValidSource reports whether s is a valid envelope source of the svc: kind.
 func ValidSource(s string) bool { return svcID.MatchString(s) && len(s) <= 128 }
 
+// ErrMalformed wraps every refusal to derive an event id: the identity is not one an id may be
+// made from. Nothing is replaced or dropped to make it one.
+var ErrMalformed = errors.New("malformed event identity")
+
 // DeriveID is the Go side of homelabnext.events.envelope.derive_event_id: "evt-" and the first 32
 // hex characters of the SHA-256 of the JSON array [type, source, subject, dedupeKey], encoded
 // with compact separators and DEL and every non-ASCII character escaped (\uXXXX, a surrogate pair
 // above the BMP), as Python's json.dumps(ensure_ascii=True) writes it. Same inputs, same id, on every
 // host, every resend and in both languages.
-func DeriveID(eventType, source, subject, dedupeKey string) string {
-	sum := sha256.Sum256(asciiJSON([]string{eventType, source, subject, dedupeKey}))
-	return "evt-" + hex.EncodeToString(sum[:])[:32]
+//
+// It refuses (ErrMalformed), as the Python side does, an empty dedupe key and a field that is not
+// valid UTF-8: the encoder would write U+FFFD for each invalid byte, so two different identities
+// would share one id.
+func DeriveID(eventType, source, subject, dedupeKey string) (string, error) {
+	if dedupeKey == "" {
+		return "", fmt.Errorf("%w: the dedupe key is empty", ErrMalformed)
+	}
+	fields := []string{eventType, source, subject, dedupeKey}
+	for i, f := range fields {
+		if !utf8.ValidString(f) {
+			return "", fmt.Errorf("%w: the %s is not valid UTF-8", ErrMalformed, fieldNames[i])
+		}
+	}
+	sum := sha256.Sum256(asciiJSON(fields))
+	return "evt-" + hex.EncodeToString(sum[:])[:32], nil
 }
+
+// fieldNames names DeriveID's four fields, in order, in a refusal.
+var fieldNames = [4]string{"event type", "source", "subject", "dedupe key"}
 
 // asciiJSON encodes v as compact JSON with no HTML escaping (Python does not escape <, > or &)
 // and with DEL and every non-ASCII rune escaped. encoding/json already escapes U+2028 and U+2029 and
@@ -106,20 +126,24 @@ func asciiJSON(v any) []byte {
 
 // New builds an envelope whose id is derived from (type, source, subject, dedupeKey). A nil data,
 // typed nils (a nil map, pointer, slice or interface) included, becomes an empty object: the
-// envelope requires data to be one.
-func New(eventType, source, subject, dedupeKey string, at time.Time, data any) Event {
+// envelope requires data to be one. It refuses what DeriveID refuses.
+func New(eventType, source, subject, dedupeKey string, at time.Time, data any) (Event, error) {
+	id, err := DeriveID(eventType, source, subject, dedupeKey)
+	if err != nil {
+		return Event{}, err
+	}
 	if isNil(data) {
 		data = map[string]any{}
 	}
 	return Event{
 		SpecVersion: "1.0",
-		ID:          DeriveID(eventType, source, subject, dedupeKey),
+		ID:          id,
 		Source:      source,
 		Type:        eventType,
 		Time:        at.UTC().Format(time.RFC3339Nano),
 		Subject:     subject,
 		Data:        data,
-	}
+	}, nil
 }
 
 // isNil reports whether v is nil or a typed nil that would encode as JSON null.

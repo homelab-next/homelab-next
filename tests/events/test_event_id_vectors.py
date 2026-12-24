@@ -43,6 +43,16 @@ INPUTS: list[tuple[str, str, str, str | None, str]] = [
 ]  # fmt: skip
 
 
+#: (name, event type, source, subject, dedupe key, the languages that can be given this input):
+#: what neither side makes an id from. A Go string cannot hold a lone surrogate, so that one is
+#: Python's alone; Go's invalid UTF-8 is its own table test.
+REFUSALS: list[tuple[str, str, str, str, str, list[str]]] = [
+    ("empty-dedupe-key", "t.x", "svc:a", "s", "", ["go", "python"]),
+    ("lone-surrogate-key", "t.x", "svc:a", "s", "k\ud800", ["python"]),
+    ("lone-surrogate-subject", "t.x", "svc:a", "\udfff", "k", ["python"]),
+]
+
+
 def build() -> dict:
     vectors = [
         {
@@ -63,10 +73,21 @@ def build() -> dict:
             "of the SHA-256 of the JSON array [type, source, subject, dedupe_key], written with "
             "compact separators and ensure_ascii (DEL and every non-ASCII character escaped, a "
             "surrogate pair above the BMP). subject null = no subject, hashed as the empty "
-            "string. Lone surrogates are not vectors: a Go string cannot hold one, so the two "
-            "languages cannot be given the same input."
+            "string. refusals: inputs no id is made from, in the languages each names (a Go string "
+            "cannot hold a lone surrogate)."
         ),
         "vectors": vectors,
+        "refusals": [
+            {
+                "name": name,
+                "type": typ,
+                "source": src,
+                "subject": subj,
+                "dedupe_key": key,
+                "languages": languages,
+            }
+            for name, typ, src, subj, key, languages in REFUSALS
+        ],
     }
 
 
@@ -103,6 +124,29 @@ def test_the_vectors_cover_every_escape_class():
     assert any(0xA0 <= ord(c) <= 0xFFFF for c in text), "BMP"
     assert any(ord(c) > 0xFFFF for c in text), "above the BMP"
     assert {"\u2028", "\u2029", "<", "&", ">", '"', "\\"} <= set(text)
+
+
+@pytest.mark.parametrize("name,typ,src,subj,key,languages", REFUSALS, ids=[r[0] for r in REFUSALS])
+def test_derive_event_id_refuses_every_refusal_vector(name, typ, src, subj, key, languages):
+    assert "python" in languages
+    with pytest.raises(ValueError):
+        derive_event_id(typ, src, key, subject=subj)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        (None, "svc:a", "k", None),
+        ("t.x", 7, "k", None),
+        ("t.x", "svc:a", 7, None),
+        ("t.x", "svc:a", b"k", None),
+        ("t.x", "svc:a", "k", 7),
+    ],
+)
+def test_derive_event_id_refuses_what_is_not_text(args):
+    typ, src, key, subj = args
+    with pytest.raises(ValueError):
+        derive_event_id(typ, src, key, subject=subj)
 
 
 def test_no_subject_and_empty_subject_derive_the_same_id():

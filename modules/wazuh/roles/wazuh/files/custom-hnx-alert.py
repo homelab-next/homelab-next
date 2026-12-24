@@ -25,6 +25,7 @@ TLS is always verified, against the trust store the entry script names in ``SSL_
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -133,10 +134,50 @@ def origin(alert: dict) -> dict:
     return out
 
 
-def build(alert: dict, cfg: dict) -> dict:
+#: the form of an alert id (the SIEM's own are "<epoch seconds>.<offset>")
+ALERT_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+#: the form of an id made here; reserved (homelabnext.made_id holds the same rule)
+MADE_ID = re.compile(r"x-[0-9a-f]{40}")
+
+
+def content_id(alert: object, raw: bytes = b"") -> str:
+    """``x-`` and 40 hex digits of the SHA-256 of the alert's canonical JSON (sorted keys, text that
+    is not UTF-8 escaped), or of the file's bytes if it has no canonical form. Never raises."""
+    try:
+        material = json.dumps(
+            alert, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+        ).encode("ascii")
+    except (TypeError, ValueError, RecursionError):
+        material = raw
+    return "x-" + hashlib.sha256(material).hexdigest()[:40]
+
+
+def _as_unicode(value):
+    """``value`` with every lone surrogate written out, so that the intake can take the text."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "backslashreplace").decode("utf-8")
+    if isinstance(value, dict):
+        return {_as_unicode(k): _as_unicode(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_as_unicode(v) for v in value]
+    return value
+
+
+def build(alert: dict, cfg: dict, raw: bytes = b"") -> dict:
+    # an alert always goes. One whose id is missing or malformed gets an id made from its content:
+    # never a repaired or stand-in one, which would give two alerts one event
+    alert_id = alert.get("id")
+    made = not (
+        isinstance(alert_id, str)
+        and ALERT_ID.fullmatch(alert_id)
+        and not MADE_ID.fullmatch(alert_id)
+    )
+    if made:
+        alert_id = content_id(alert, raw)
+    with contextlib.suppress(RecursionError):  # nested past writing out: sent as it is
+        alert = _as_unicode(alert)
     rule = alert.get("rule") or {}
     rid = str(rule.get("id", ""))
-    alert_id = re.sub(r"[^A-Za-z0-9._-]", "-", str(alert.get("id") or rid or "unknown"))[:64]
     source = cfg["source"]
     det = (cfg.get("detections") or {}).get(
         rid
@@ -150,6 +191,8 @@ def build(alert: dict, cfg: dict) -> dict:
         "severity_id": SEVERITY_ID[sev],
         "observed_at": _timestamp(alert.get("timestamp")),
     }
+    if made:
+        data["alert_id_made"] = True
     where = origin(alert)
     if where:
         data["origin"] = where
@@ -324,8 +367,10 @@ def main(argv: list[str]) -> int:
         print(f"hnx-alert: {why}", file=sys.stderr)
         return 2
     try:
-        with open(alert_file, encoding="utf-8") as fh:
-            alert = json.load(fh)
+        with open(alert_file, "rb") as fh:
+            raw = fh.read()
+        # bytes that are not UTF-8 (they come from log lines) stay, as surrogates, to be written out
+        alert = json.loads(raw.decode("utf-8", "surrogateescape"))
         with open(os.path.join(HERE, "hnx-alert.json"), encoding="utf-8") as fh:
             cfg = json.load(fh)
         with open(os.path.join(HERE, "hnx-alert.auth"), encoding="utf-8") as fh:
@@ -333,7 +378,9 @@ def main(argv: list[str]) -> int:
     except (OSError, ValueError) as exc:
         print(f"hnx-alert: cannot read an input ({type(exc).__name__})", file=sys.stderr)
         return 2
-    event = build(alert, cfg)
+    event = build(alert, cfg, raw)
+    if event["data"].get("alert_id_made"):
+        _log(event["id"], "the alert's own id is missing or malformed: made from its content")
     flush(url, auth)
     outcome, logged = deliver(url, auth, event)
     if outcome == "held" or (outcome == "dropped" and not logged):

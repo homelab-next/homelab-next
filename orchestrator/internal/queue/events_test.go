@@ -92,7 +92,7 @@ func doneJob() *store.Job {
 
 func finishedData(t *testing.T, j *store.Job) map[string]any {
 	t.Helper()
-	b, err := json.Marshal(JobFinishedEvent(events.DefaultSource, "hnx/", j, t2.Add(time.Hour)))
+	b, err := json.Marshal(mustEvent(JobFinishedEvent(events.DefaultSource, "hnx/", j, t2.Add(time.Hour))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestJobFinished_NoTextLeaks(t *testing.T) {
 	j := doneJob()
 	j.TaskDescription, j.ResponseBody, j.LocalFailedReason = "SECRET-TASK", "SECRET-ANSWER", "SECRET-REASON"
 	j.TurnExitReason = "local_processing_error(SECRET-ERROR token=abc)"
-	b, _ := json.Marshal(JobFinishedEvent(events.DefaultSource, "", j, t2))
+	b, _ := json.Marshal(mustEvent(JobFinishedEvent(events.DefaultSource, "", j, t2)))
 	for _, s := range []string{"SECRET", "token=abc"} {
 		if strings.Contains(string(b), s) {
 			t.Errorf("the record carries %q: %s", s, b)
@@ -246,9 +246,9 @@ func TestJobFinished_HostileInputsFitTheSchema(t *testing.T) {
 // The started and failed events fit their schemas, and failed carries the class and lineage.
 func TestJobEvents_StartedAndFailedFitTheSchema(t *testing.T) {
 	j := doneJob()
-	assertFits(t, JobEvent(events.DefaultSource, EventJobStarted, j, t1), "agent.job.started")
+	assertFits(t, mustEvent(JobEvent(events.DefaultSource, EventJobStarted, j, t1)), "agent.job.started")
 	j.State, j.FailureClass, j.RetryOfRunID, j.Resubmits = store.StateFailed, store.FailureStall, "parent-1", 1
-	e := JobEvent(events.DefaultSource, EventJobFailed, j, t2)
+	e := mustEvent(JobEvent(events.DefaultSource, EventJobFailed, j, t2))
 	assertFits(t, e, "agent.job.failed")
 	d := e.Data.(JobEventData)
 	if d.Reason != "stall" || d.State != "failed" || d.RetryOfRunID != "parent-1" || d.Resubmits != 1 || *d.RunSeconds != 90 {
@@ -259,11 +259,11 @@ func TestJobEvents_StartedAndFailedFitTheSchema(t *testing.T) {
 func TestJobEvent_ProfileRevisionDrift(t *testing.T) {
 	j := doneJob()
 	j.State, j.RetryOfRunID, j.ParentProfileRevision, j.ProfileRevision = store.StateFailed, "p", "rev-1", "rev-2"
-	if d := JobEvent(events.DefaultSource, EventJobFailed, j, t2).Data.(JobEventData); !d.ProfileRevisionDrift {
+	if d := mustEvent(JobEvent(events.DefaultSource, EventJobFailed, j, t2)).Data.(JobEventData); !d.ProfileRevisionDrift {
 		t.Fatal("drift not reported")
 	}
 	j.ProfileRevision = "rev-1"
-	if d := JobEvent(events.DefaultSource, EventJobFailed, j, t2).Data.(JobEventData); d.ProfileRevisionDrift {
+	if d := mustEvent(JobEvent(events.DefaultSource, EventJobFailed, j, t2)).Data.(JobEventData); d.ProfileRevisionDrift {
 		t.Fatal("drift reported for one revision")
 	}
 }
@@ -443,4 +443,12 @@ func TestSetProfiles_WarnsOnceOfANonSlugAgentKey(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("warned %d times, want once", n)
 	}
+}
+
+// mustEvent is a job's event, for tests whose run id is well-formed.
+func mustEvent(e events.Event, err error) events.Event {
+	if err != nil {
+		panic(err)
+	}
+	return e
 }

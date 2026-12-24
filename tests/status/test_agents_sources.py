@@ -392,6 +392,8 @@ def test_agent_source_without_a_store_is_an_error_for_itself(tmp_path, clock):
 
 
 # ---------------------------------------------------------------- Agentmetry
+map_trail_event = map_agentmetry  # the slot: whichever trail feeds the hub
+drain_trail = drain_agentmetry
 AM_TOOL = {
     "schema_version": "1.1.0",
     "event_id": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
@@ -422,7 +424,7 @@ AM_TOOL = {
 )
 def test_agentmetry_canonical_events_map_to_ours(atype, outcome, kind, ours):
     ev = {**AM_TOOL, "action": {"type": atype, "outcome": outcome}}
-    out = map_agentmetry(ev)
+    out = map_trail_event(ev)
     assert summary_problems(out) == [] and (out["kind"], out["outcome"]) == (kind, ours)
 
 
@@ -516,7 +518,42 @@ def test_a_large_trail_drains_in_one_batch(tmp_path, clock):
     trail = tmp_path / "audit-forward.jsonl"
     trail.write_text("\n".join(_am_lines("bulk", 2000)) + "\n")
     t0 = _time.perf_counter()
-    assert drain_agentmetry(store, trail, "am") == (2000, 0)
+    assert drain_trail(store, trail, "am") == (2000, 0)
     assert _time.perf_counter() - t0 < 5
     assert len(store.events(limit=None)) == 2000
     assert drain_agentmetry(store, trail, "am") == (0, 0)  # the offset is at the end
+
+
+@pytest.mark.parametrize("bad", [None, "", " e-1", "e-1\n", "e 1", "-e", "x" * 126, 42, "e\ud800"])
+def test_a_trail_event_with_a_missing_or_malformed_id_is_kept_under_a_made_one(bad, caplog):
+    out = map_trail_event({**AM_TOOL, "event_id": bad})
+    assert out["event_id"].startswith("am-x-") and summary_problems(out) == []
+    assert "made" in caplog.text
+    assert map_trail_event({**AM_TOOL, "event_id": bad}) == out
+    other = map_trail_event({**AM_TOOL, "event_id": bad, "host_id": "another-host"})
+    assert other["event_id"] != out["event_id"]
+
+
+@pytest.mark.parametrize("bad", [None, "", "a b", " s ", "s" * 129, "s\udcff", 7])
+def test_a_denial_without_a_usable_session_is_kept(bad):
+    ev = {
+        **AM_TOOL,
+        "session_id": bad,
+        "correlation_id": None,
+        "action": {"type": "tool_called", "outcome": "denied"},
+    }
+    out = map_trail_event(ev)
+    assert out["outcome"] == "denied" and out["session_id"].startswith("x-")
+    assert summary_problems(out) == []
+
+
+def test_a_trail_line_with_a_byte_that_is_not_utf8_is_read(tmp_path, clock):
+    trail = tmp_path / "trail.jsonl"
+    line = json.dumps({**AM_TOOL, "note": "MARK"}).encode().replace(b"MARK", b"\xff")
+    trail.write_bytes(line + b"\n")
+    store = ActivityStore(tmp_path / "a.db", clock=clock)
+    assert drain_trail(store, trail, "am") == (1, 0)
+
+
+def test_the_longest_trail_event_id_is_kept_whole():
+    assert map_trail_event({**AM_TOOL, "event_id": "x" * 125})["event_id"] == "am-" + "x" * 125

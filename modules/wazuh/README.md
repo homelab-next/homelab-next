@@ -138,6 +138,12 @@ With `wazuh_alert_forward_url` set, the manager's integration `custom-hnx-alert`
 or above `wazuh_alert_forward_level` (default 12) to that URL as **one CloudEvents event, type
 `homelabnext.alert.created` 1.2** (ADR-0009; `schemas/events/alert.created.schema.json`):
 
+The event id is made from the alert's own `id` (the manager's are `<seconds>.<offset>`). **Every alert is forwarded.** One whose
+id is missing, is not 1 to 64 letters, digits or `._-`, or has the form kept for made ids gets an id made from its content: `x-`
+and 40 hex digits of the SHA-256 of its canonical JSON, so the same alert is the same event and two alerts are two. Its event
+carries `data.alert_id_made: true` and `integrations.log` says so. Text in an alert that is not UTF-8 is written out as
+`\udcxx`.
+
 **Recorded without a page.** `wazuh_alert_forward_rule_ids` (default empty) posts the named rules too,
 although they are below that level: exact rule numbers, no range, no wildcard. Give such a rule a level
 of 8 to 11. The intake then records it as `medium` and, at its default `alert_intake_page_min: high`,

@@ -72,8 +72,10 @@ func acceptanceEvent(source string, j *store.Job, at time.Time) (events.Event, b
 		RunID: j.RunID, AgentKey: j.AgentKey, ProfileRevision: orNull(j.ProfileRevision, isRevision),
 		Shadow: j.Shadow, Mode: rec.Mode, ChecksFailed: failed, Verdict: rec.Verdict, Resubmits: j.Resubmits,
 	}
-	e := events.New(typ, source, j.RunID, j.RunID+":"+typ, at, d)
-	e.CorrelationID = j.RunID
+	e, err := jobScopedEvent(source, typ, j.RunID, at, d)
+	if err != nil {
+		return events.Event{}, false
+	}
 	return e, true
 }
 

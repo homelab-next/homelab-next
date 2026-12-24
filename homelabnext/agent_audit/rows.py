@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 from collections import Counter
@@ -23,10 +24,16 @@ from typing import Any
 
 from homelabnext import tlp as _tlp
 from homelabnext.agent.screen import SECRET_TYPES, Screener
+from homelabnext.made_id import MADE_ID, as_unicode, content_id
 
 from .attack import tag
 
 __all__ = ["RAW_MAX", "canonical_json", "row_from_event", "screened"]
+
+_log = logging.getLogger(__name__)
+
+#: the longest event id a row takes
+EVENT_ID_MAX = 128
 
 #: the table's ``raw_data`` limit in characters (schema ``agent_audit.v1.json``); a longer event
 #: is cut to it, the flat columns above still hold what was asked of it
@@ -200,11 +207,32 @@ def _time(value: Any, now: datetime | None) -> str:
     )
 
 
+#: what no event id holds: control characters and lone surrogates
+_NOT_IN_ID = re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
+
+
+def _usable(given: Any) -> bool:
+    """Whether a sender's ``event_id`` names the row as it is (never trimmed or cut)."""
+    return (
+        isinstance(given, str)
+        and len(given) <= EVENT_ID_MAX
+        and given == given.strip()
+        and not _NOT_IN_ID.search(given)
+        and not MADE_ID.fullmatch(given)
+    )
+
+
 def _uid(event: Mapping[str, Any], canonical: str) -> str:
     given = event.get("event_id")
-    if isinstance(given, str) and 0 < len(given.strip()) <= 128:
-        return given.strip()
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    if given is None or given == "":  # no id: the content names the row
+        if as_unicode(event) != event:  # written out, two events could read alike
+            return content_id(event)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    if _usable(given):
+        return given
+    made = content_id(event)
+    _log.warning("an event's event_id is malformed: its row is %s, made from the content", made)
+    return made
 
 
 def row_from_event(
@@ -215,15 +243,23 @@ def row_from_event(
     event has no readable ``timestamp_utc``.
 
     The row has ``uid`` (the ``event_id``, else the SHA-256 of the canonical JSON, so a resent
-    event without an id is the same row), ``time``, ``tlp``, the flat columns, the ATT&CK columns
-    when the tool is tagged, and ``raw_data``. The uid and the tag are taken from the event as
-    received, every other text from the :func:`screened` one.
+    event without an id is the same row). An ``event_id`` that is there and is not text of at most
+    :data:`EVENT_ID_MAX` characters without surrounding space or control characters does not drop
+    the event and is not repaired: the uid is made from the content (:mod:`homelabnext.made_id`)
+    and ``raw_data`` says ``event_id_made``. Then ``time``, ``tlp``, the flat columns, the ATT&CK
+    columns when the tool is tagged, and ``raw_data``. The uid is taken from the event as
+    received, the tag from it too, every other text from the :func:`screened` one; a lone
+    surrogate is written out.
     """
     if not isinstance(event, Mapping):
         raise TypeError("an agent event is a JSON object")
     label = str(_tlp.parse_stored(tlp))
-    canonical = canonical_json(event)
-    clean = screened(event)
+    text = as_unicode(event)
+    canonical = canonical_json(text)
+    clean = screened(text)
+    given = event.get("event_id")
+    if given not in (None, "") and not _usable(given):
+        clean["event_id_made"] = True
     row: dict[str, Any] = {
         "uid": _uid(event, canonical),
         "time": _time(event.get("timestamp_utc"), now),
@@ -236,7 +272,7 @@ def row_from_event(
     blocked = _dig(event, ("tool_policy", "blocked"))
     if isinstance(blocked, bool):
         row["policy_blocked"] = blocked
-    found = tag(event)
+    found = tag(text)
     if found:
         row["attack_tactic_id"] = found["tactic_id"]
         row["attack_tactic"] = found["tactic"]

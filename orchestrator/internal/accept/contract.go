@@ -19,6 +19,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/pathin"
 )
 
 // Modes of a contract.
@@ -400,7 +402,7 @@ func (ck *Check) validateFinding() error {
 	if ck.Min != nil && ck.Max != nil && *ck.Min > *ck.Max {
 		return errors.New("min is above max")
 	}
-	if ck.PathPrefix != "" && (!pathPattern.MatchString(ck.PathPrefix) || strings.Contains("/"+ck.PathPrefix, "/../") || strings.Contains("/"+ck.PathPrefix, "/./")) {
+	if ck.PathPrefix != "" && (!pathPattern.MatchString(ck.PathPrefix) || pathin.HasDotDot(ck.PathPrefix) || strings.Contains("/"+ck.PathPrefix, "/./")) {
 		return fmt.Errorf("path_prefix %q is not a relative directory prefix ending in /", ck.PathPrefix)
 	}
 	if err := checkKeys(ck.RequiredFrontMatter); err != nil {

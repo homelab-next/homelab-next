@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/fuzzseed"
 )
@@ -23,9 +25,8 @@ import (
 // the hash of that encoding. The seeds include every shared vector of
 // conformance/fixtures/event_id_vectors.json, read in place.
 //
-// The ADR's "refuses what decision 3's vectors refuse" is not here yet: the vectors hold no refusal
-// and DeriveID still derives an id for an empty dedupe key. ADR-0048's implementation plan says why
-// (its note of 2026-11-08 at step 3).
+// DeriveID refuses (ErrMalformed) exactly an empty dedupe key and a field that is not valid UTF-8,
+// which holds the refusals of the shared vectors too.
 
 // decoded is what the encoding of s must decode to.
 type decodedRef func(s string) string
@@ -109,9 +110,22 @@ func deriveIDProperty(want decodedRef, eventType, source, subject, dedupeKey str
 	if py := pythonJSON(norm); string(py) != string(enc) {
 		return fmt.Errorf("asciiJSON(%q) = %s, Python writes %s", in, enc, py)
 	}
-	id := DeriveID(eventType, source, subject, dedupeKey)
-	if again := DeriveID(eventType, source, subject, dedupeKey); again != id {
-		return fmt.Errorf("DeriveID is not deterministic: %s then %s", id, again)
+	malformed := dedupeKey == ""
+	for _, s := range in {
+		malformed = malformed || !utf8.ValidString(s)
+	}
+	id, err := DeriveID(eventType, source, subject, dedupeKey)
+	if malformed {
+		if !errors.Is(err, ErrMalformed) || id != "" {
+			return fmt.Errorf("DeriveID(%q) = %q, %v: a malformed identity is refused, never given an id", in, id, err)
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("DeriveID(%q) refused a well-formed identity: %v", in, err)
+	}
+	if again, err := DeriveID(eventType, source, subject, dedupeKey); err != nil || again != id {
+		return fmt.Errorf("DeriveID is not deterministic: %s then %s (%v)", id, again, err)
 	}
 	sum := sha256.Sum256(enc)
 	if !eventIDShape.MatchString(id) || id != "evt-"+hex.EncodeToString(sum[:])[:32] {
@@ -126,6 +140,8 @@ var deriveIDSeeds = [][]any{
 	{"t.x", "svc:a", "café", "\U0001F600<&>  "},
 	{"t.x", "svc:a", "a\"b\\", "\x7f\x00\x1f\b\f\n\r\t"},
 	{"t.x", "svc:a", "", ""},
+	{"t.x", "svc:a", "s\xff", "k"},
+	{"t.x", "svc:a", "", "k"},
 }
 
 type idVector struct {

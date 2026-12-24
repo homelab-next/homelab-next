@@ -10,16 +10,20 @@ unless the policy says ``unknown: allow``.
 
 from __future__ import annotations
 
-import contextlib
+import dataclasses
 import functools
 import inspect
 import ipaddress
+import logging
 import re
 import socket
 import urllib.parse
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
+
+from homelabnext.made_id import as_unicode, content_id
 
 from .policy import ScopePolicy
 
@@ -81,22 +85,35 @@ class Decision:
             raise ValueError("only a denial becomes a scope.denied event")
         from homelabnext.events import build_event
 
+        # a denial is always recorded: what the schema or the encoding cannot take is written out
+        # and cut, and such an event's id is made from the whole (:mod:`homelabnext.made_id`)
+        target = as_unicode(self.target)[:256] or "(none)"
+        canonical = None if self.canonical is None else as_unicode(self.canonical)[:256]
+        reason = as_unicode(self.reason)[:500]
+        altered = (target, canonical, reason) != (self.target, self.canonical, self.reason)
         data: dict[str, Any] = {
-            "target": self.target,
-            "canonical": self.canonical,
+            "target": target,
+            "canonical": canonical,
             "code": self.code,
-            "reason": self.reason,
+            "reason": reason,
         }
-        if tool:
+        if tool and _TOOL_NAME.fullmatch(tool):
             data["tool"] = tool
+        if altered:
+            data["id_made"] = True
         # Identity = who asked about what, when: two denials at different times are two events.
         stamp = time or ""
+        identity: dict[str, str] = (
+            {"id": content_id([tool, self.target, self.canonical, self.code, stamp])}
+            if altered
+            else {"dedupe_key": f"{tool or ''}|{target}|{self.code}|{stamp}"}
+        )
         return build_event(
             EVENT_TYPE,
             source,
             data,
-            dedupe_key=f"{tool or ''}|{self.target}|{self.code}|{stamp}",
-            subject=self.canonical or None,
+            **identity,
+            subject=canonical or None,
             severity="info",
             time=time,
         )
@@ -107,6 +124,10 @@ class ScopeDenied(Exception):
         self.decision = decision
         super().__init__(f"out of scope: {decision.target}: {decision.reason}")
 
+
+_log = logging.getLogger(__name__)
+#: the denial event's form of a tool name
+_TOOL_NAME = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 
 #: a dotted IPv4 address with one to four parts, each decimal, octal (leading 0) or hex (0x): the
 #: spellings ``inet_aton`` accepts, which a tool handing the reference to the C resolver reaches
@@ -351,6 +372,7 @@ def guarded(
     tool: str | None = None,
     sink: Callable[[dict[str, Any]], Any] | None = None,
     on_deny: str = "return",
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Wrap a writer tool so it runs only for an in-scope target.
 
@@ -376,9 +398,15 @@ def guarded(
             d = guard.in_scope(ref if isinstance(ref, str) else "")
             if d.allow:
                 return fn(*args, **kwargs)
+            if not isinstance(ref, str):  # the record says what was passed
+                d = dataclasses.replace(d, target=repr(ref))
             if sink is not None:
-                with contextlib.suppress(Exception):
-                    sink(d.as_event(tool=name if len(name) <= 64 else None))
+                try:
+                    # its own time, to the microsecond: two denials are two events, two ids
+                    now = clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+                    sink(d.as_event(tool=name, time=now))
+                except Exception:  # a failing sink never turns a denial into a write
+                    _log.exception("the record of a denial by %s was not taken", name)
             if on_deny == "raise":
                 raise ScopeDenied(d)
             return {"ok": False, "denied": d.as_dict()}

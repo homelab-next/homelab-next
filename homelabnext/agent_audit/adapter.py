@@ -99,7 +99,8 @@ def from_adapter(doc: Mapping[str, Any]) -> Mapping[str, Any]:
     initiator = _initiator(doc)
     event: dict[str, Any] = {
         "schema_version": "1.1.0",
-        "event_id": _str(doc.get("event_id")) or str(uuid.uuid4()),
+        # as given: row_from_event names the row for a malformed one, so it is not changed here
+        "event_id": str(uuid.uuid4()) if doc.get("event_id") in (None, "") else doc["event_id"],
         "session_id": _str(doc.get("session_id")),
         "correlation_id": _str(doc.get("correlation_id")),
         "source_topic": f"external/{app}/{kind}",

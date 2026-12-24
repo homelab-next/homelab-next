@@ -191,6 +191,19 @@ def test_an_event_without_an_id_gets_the_content_uid(server):
     assert post(srv, ev)[1]["uid"] == doc["uid"]
 
 
+def test_an_event_with_a_malformed_id_is_kept_under_a_made_one(server):
+    srv, _, _ = server
+    status, doc = post(srv, {**event(1), "event_id": "ev-1\ud800", "note": "\udcff"})
+    assert status == 202 and doc["uid"].startswith("x-")
+    assert post(srv, {**event(2), "event_id": "ev-1\ud800"})[1]["uid"] != doc["uid"]
+
+
+def test_a_byte_that_is_not_utf8_does_not_lose_the_record(server):
+    srv, _, _ = server
+    body = json.dumps({**event(1), "note": "MARK"}).encode().replace(b"MARK", b"\xff")
+    assert post(srv, None, raw=body)[0] == 202
+
+
 def test_a_spool_that_cannot_keep_an_event_is_a_503_not_a_lie(server, monkeypatch):
     srv, spool, _ = server
     monkeypatch.setattr(os, "fsync", lambda fd: (_ for _ in ()).throw(OSError("disk full")))
