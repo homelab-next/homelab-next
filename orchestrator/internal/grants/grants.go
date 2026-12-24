@@ -31,6 +31,7 @@ import (
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/sys/unix"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/pathin"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/pathscope"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
 )
@@ -994,7 +995,7 @@ func underAny(p string, dirs []string) bool {
 		return false
 	}
 	for _, d := range dirs {
-		if p == d || strings.HasPrefix(p, d+"/") {
+		if pathin.Under(p, d) {
 			return true
 		}
 	}

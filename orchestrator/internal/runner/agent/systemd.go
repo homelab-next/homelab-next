@@ -11,6 +11,8 @@ import (
 	"sync"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/pathin"
 )
 
 // The service manager's D-Bus names (org.freedesktop.systemd1(5)).
@@ -241,7 +243,7 @@ func (b *systemdBus) CPU(ctx context.Context, unit string) (uint64, error) {
 		return 0, err
 	}
 	cg, _ := v.Value().(string)
-	if cg == "" || strings.Contains(cg, "..") {
+	if cg == "" || pathin.HasDotDot(cg) {
 		return 0, errors.New("the unit has no cgroup")
 	}
 	return cgroupCPU(b.sysRoot, cg)

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/pathin"
 )
 
 // DefaultCursorTemplate is where an agent's own cursor store lives: {root} is any clean
@@ -51,9 +53,9 @@ func ParseCursorTemplate(t string) (CursorTemplate, error) {
 	switch {
 	case dir == "" || name == "":
 		return CursorTemplate{}, fmt.Errorf("cursor_file_template %q needs a directory and a file name under %s", t, rootPlaceholder)
-	case strings.ContainsAny(name, "{}") || name == "." || name == "..":
+	case strings.ContainsAny(name, "{}") || pathin.IsDots(name):
 		return CursorTemplate{}, fmt.Errorf("cursor_file_template %q: the file name must be plain", t)
-	case filepath.Clean(dir) != dir || !filepath.IsLocal(dir) || strings.Contains(dir, `\`):
+	case filepath.Clean(dir) != dir || filepath.IsAbs(dir) || pathin.Climbs(dir) || strings.Contains(dir, `\`):
 		return CursorTemplate{}, fmt.Errorf("cursor_file_template %q: the directory must be a clean relative path", t)
 	}
 	n := 0

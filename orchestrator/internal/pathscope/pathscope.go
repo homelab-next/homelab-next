@@ -17,6 +17,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/pathin"
 )
 
 // ErrDenied wraps every CheckRead and CheckWrite refusal.
@@ -65,13 +67,11 @@ func scopeEntry(prefix string) (clean string, ok bool) {
 	if trimmed == "" || strings.HasPrefix(trimmed, "/") {
 		return "", false
 	}
-	for _, seg := range strings.Split(trimmed, "/") {
-		if seg == ".." {
-			return "", false
-		}
+	if pathin.HasDotDot(trimmed) {
+		return "", false
 	}
 	clean = path.Clean(trimmed)
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+	if !pathin.Below(clean) {
 		return "", false
 	}
 	return clean, true
@@ -85,7 +85,7 @@ func hasAnyPrefix(p string, prefixes []string) bool {
 		if !ok {
 			continue // never match through an entry that does not plainly name a directory
 		}
-		if p == trimmed || strings.HasPrefix(p, trimmed+"/") {
+		if pathin.Under(p, trimmed) {
 			return true
 		}
 	}
@@ -138,7 +138,7 @@ func checkedPath(p string) (string, error) {
 		return "", fmt.Errorf("%w: %q holds a backslash, a NUL or a control or line-break character", ErrDenied, clipPath(p))
 	}
 	clean := cleanRelPath(p)
-	if clean != ".." && !strings.HasPrefix(clean, "../") && HasHiddenSegment(clean) {
+	if !pathin.Climbs(clean) && HasHiddenSegment(clean) {
 		return "", fmt.Errorf("%w: %q names a hidden file or directory (.git, .env, ...)", ErrDenied, clipPath(p))
 	}
 	return clean, nil
@@ -189,10 +189,8 @@ func validatePrefix(prefix string) error {
 	if strings.HasPrefix(prefix, "/") || strings.HasPrefix(prefix, "~") || strings.ContainsAny(prefix, "\\\x00") {
 		return fmt.Errorf("%w: %q must be a plain relative path", ErrBadPrefix, clipPath(prefix))
 	}
-	for _, seg := range strings.Split(prefix, "/") {
-		if seg == ".." {
-			return fmt.Errorf("%w: %q holds a \"..\" segment", ErrBadPrefix, clipPath(prefix))
-		}
+	if pathin.HasDotDot(prefix) {
+		return fmt.Errorf("%w: %q holds a \"..\" segment", ErrBadPrefix, clipPath(prefix))
 	}
 	if HasHiddenSegment(prefix) {
 		return fmt.Errorf("%w: %q names a hidden file or directory (.git, .env, ...)", ErrBadPrefix, clipPath(prefix))

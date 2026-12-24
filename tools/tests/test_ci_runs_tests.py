@@ -391,6 +391,16 @@ def keyorder_problems(doc) -> list[str]:
     return out
 
 
+CODEQL_IF = (
+    "needs.lane.outputs.docs_only != 'true' && "
+    "(matrix.language != 'go' || needs.lane.outputs.go != 'false')"
+)
+CODEQL_GO_IF = (
+    "needs.lane.outputs.docs_only != 'true' && matrix.language == 'go' && "
+    "needs.lane.outputs.go != 'false'"
+)
+
+
 def lane_problems(doc, *, workflow: str = "ci", job: str = LANE_JOB, first: int = 1) -> list[str]:
     """The docs-only lane's decision: a step that runs the BASE commit's classifier from a
     worktree of the base (never the checkout's own copy), early in ``job``, whose output the
@@ -462,7 +472,16 @@ def lane_problems(doc, *, workflow: str = "ci", job: str = LANE_JOB, first: int 
         if analyze.get("if") or analyze.get("needs") != job:
             out.append("analyze: a matrix job is skipped by its steps, never at job level")
         for st in analyze.get("steps") or []:
-            if st.get("if") != "needs.lane.outputs.docs_only != 'true'":
+            want = {"needs.lane.outputs.docs_only != 'true'"}
+            if workflow == "codeql":
+                # every step also sits out the Go entry of a change without Go; the two steps only
+                # Go needs run for that entry alone
+                want = {CODEQL_IF}
+                if str(st.get("uses", "")).startswith("actions/setup-go@") or st.get("name") == (
+                    "build every Go module (what CodeQL reads is what the compiler saw)"
+                ):
+                    want = {CODEQL_GO_IF}
+            if st.get("if") not in want:
                 out.append(f"analyze: step {st.get('uses')} must skip itself in the lane")
     return out
 
@@ -1046,6 +1065,65 @@ def test_the_lane_step_answers_for_a_queue_entry_and_a_pull_request(
     script = _lane_step(doc)["run"]
     subprocess.run(["bash", "-e", "-c", script], cwd=repo, env=env, check=True)
     assert output.read_text() == f"docs_only={want}\n"
+
+
+def test_codeql_builds_the_go_it_analyses_and_keeps_the_required_names():
+    analyze = _codeql()["jobs"]["analyze"]
+    # one matrix key: a second would rename the required checks "analyze (python)" and (actions)
+    assert analyze["strategy"]["matrix"] == {"language": ["python", "actions", "go"]}
+    uses = [str(s.get("uses", s.get("name", ""))).split("@")[0] for s in analyze["steps"]]
+    init, build = (
+        uses.index("github/codeql-action/init"),
+        next(i for i, s in enumerate(analyze["steps"]) if "go build ./..." in s.get("run", "")),
+    )
+    assert init < build < uses.index("github/codeql-action/analyze")
+    assert "'go' && 'manual' || 'none'" in analyze["steps"][init]["with"]["build-mode"]
+
+
+def test_an_analysis_step_narrowed_to_go_is_caught():
+    doc = copy.deepcopy(_codeql())
+    doc["jobs"]["analyze"]["steps"][-1]["if"] += " && matrix.language == 'go'"
+    assert lane_problems(doc, workflow="codeql")
+
+
+@pytest.mark.parametrize(
+    ("changed", "base", "want"),
+    [
+        ("docs/a.md", True, "false"),
+        ("homelabnext/a.py", True, "false"),
+        ("orchestrator/a.go", True, "true"),
+        ("orchestrator/go.mod", True, "true"),
+        ("orchestrator/go.sum", True, "true"),
+        (".github/workflows/codeql.yml", True, "true"),
+        ("docs/a.md", False, "true"),  # a push to main or the weekly run: no base
+        ("docs/a.md", "0" * 40, "true"),  # a base git cannot read: analyse
+    ],
+)
+def test_go_is_analysed_when_it_changed_and_always_without_a_base(tmp_path, changed, base, want):
+    steps = _codeql()["jobs"]["lane"]["steps"]
+    (step,) = [s for s in steps if s.get("id") == "gocode"]
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"}
+    env |= {f"GIT_{who}_{what}": "t@example.com" for who in ("AUTHOR", "COMMITTER")
+            for what in ("NAME", "EMAIL")}  # fmt: skip
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args: str) -> str:
+        done = subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
+        return done.stdout.decode().strip()
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "base")
+    first = git("rev-parse", "HEAD")
+    (repo / changed).parent.mkdir(parents=True, exist_ok=True)
+    (repo / changed).write_text("x\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "change")
+    output = tmp_path / "output"
+    env["BASE"] = first if base is True else base or ""
+    env["GITHUB_OUTPUT"] = str(output)
+    subprocess.run(["bash", "-e", "-c", step["run"]], cwd=repo, env=env, check=True)
+    assert output.read_text() == f"go={want}\n"
 
 
 def test_a_codeql_matrix_job_skipped_at_job_level_is_caught():

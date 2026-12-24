@@ -28,6 +28,8 @@ import (
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/pathin"
 )
 
 // Scoring: a keyword hit is worth the most, then a path, a quoted span, a system tag and a title
@@ -160,7 +162,7 @@ func (m *MatchDef) check() error {
 	for _, p := range m.Paths {
 		clean := filepath.ToSlash(filepath.Clean(p))
 		if p == "" || len(p) > MaxPathLength || strings.HasPrefix(p, "/") || strings.Contains(p, "\\") || strings.IndexFunc(p, isControl) >= 0 ||
-			clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.TrimSuffix(p, "/") != clean {
+			!pathin.Below(clean) || strings.TrimSuffix(p, "/") != clean {
 			return fmt.Errorf("match: path %q: a clean relative prefix of at most %d characters", clip(p), MaxPathLength)
 		}
 		if seen["p:"+p] {

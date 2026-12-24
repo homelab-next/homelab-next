@@ -5,12 +5,14 @@ package profile
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/grants"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/pathin"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/safefs"
 )
 
@@ -124,7 +126,7 @@ func (f FactsCommand) Validate() error {
 		return fmt.Errorf("argv is empty")
 	}
 	prog := f.Argv[0]
-	if prog == "." || prog == ".." || (!filepath.IsAbs(prog) && strings.ContainsRune(prog, '/')) {
+	if pathin.IsDots(prog) || (!filepath.IsAbs(prog) && strings.ContainsRune(prog, '/')) {
 		return fmt.Errorf("argv[0] %q must be an absolute path or a bare program name", prog)
 	}
 	for _, a := range f.Argv {
@@ -226,13 +228,13 @@ func (e promptEnv) readPromptFile(name string) ([]byte, error) {
 	if e.promptDir == "" {
 		return nil, fmt.Errorf("%q: the controller has no prompt_dir configured", name)
 	}
-	if name == "" || filepath.IsAbs(name) || !filepath.IsLocal(name) {
+	// "." names the folder itself, which safefs refuses as not a path inside it
+	clean := path.Clean(name)
+	if name == "" || filepath.IsAbs(name) || pathin.Climbs(clean) {
 		return nil, fmt.Errorf("%q must be a relative path inside prompt_dir", name)
 	}
-	for _, part := range strings.Split(filepath.ToSlash(name), "/") {
-		if part == ".." {
-			return nil, fmt.Errorf("%q must not contain \"..\"", name)
-		}
+	if pathin.HasDotDot(name) {
+		return nil, fmt.Errorf("%q must not contain \"..\"", name)
 	}
 	return safefs.FS{Root: e.promptDir, Label: "prompt_dir"}.ReadFile(name, maxPromptFileBytes)
 }

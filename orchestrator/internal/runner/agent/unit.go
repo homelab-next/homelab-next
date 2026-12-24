@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/pathin"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
 )
 
@@ -82,7 +83,7 @@ func (u *UnitConfig) normalize() error {
 			return fmt.Errorf("agent runner: unit path %q must be absolute and clean", p)
 		}
 	}
-	if u.InputRoot == u.OutputRoot || strings.HasPrefix(u.InputRoot+"/", u.OutputRoot+"/") || strings.HasPrefix(u.OutputRoot+"/", u.InputRoot+"/") {
+	if pathin.Under(u.InputRoot, u.OutputRoot) || pathin.Under(u.OutputRoot, u.InputRoot) {
 		return errors.New("agent runner: the unit launcher's input and output roots must not nest: a run's uid must never see another run's inputs")
 	}
 	return nil
