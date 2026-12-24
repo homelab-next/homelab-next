@@ -22,6 +22,9 @@
                      [--guests DIR --guests-site SITE [--guests-registry FILE]]
                      [--maps ROOT] [--invariants-results FILE] [--roster FILE]
                      [--mcp-catalog DIR]
+    hnx status sender --socket PATH --hub-user NAME --broker-socket PATH --ledger FILE
+                      [--state FILE] [--views FILE] [--registry FILE] [--max-per-hour N]
+                      [--hold-s S] [--action NAME]
     hnx status probe-tls --address ADDR [--port N] --host-header NAME --server-cert FILE
                          --server-name NAME [--client-cert FILE --client-key FILE]
     hnx status ingest --agents FILE [--registry FILE] [--bind HOST] [--port N] [--publish-to URL]
@@ -161,7 +164,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     sub = ap.add_subparsers(
         dest="cmd",
         required=True,
-        metavar="{sources,catalog,views,collect,render,serve,ingest,probe-tls,rfi-feed}",
+        metavar="{sources,catalog,views,collect,render,serve,ingest,sender,probe-tls,rfi-feed}",
     )
 
     def agents_opt(p, *, required=False):
@@ -489,6 +492,33 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         default=24.0,
         help="keep sent ids this long for de-duplication (at least the bus's duplicate window)",
     )
+    p = sub.add_parser(
+        "sender",
+        help="send an agent to an item for the hub (a Unix socket only the hub's user is "
+        "answered on; docs/status.md, 'Send an agent')",
+    )
+    common(p, views=True, state=True, site=False)
+    p.add_argument("--socket", required=True, help="the socket to listen on")
+    p.add_argument("--hub-user", required=True, help="the one user answered (a name or a uid)")
+    p.add_argument("--broker-socket", required=True, help="the broker's socket")
+    p.add_argument(
+        "--ledger", required=True, help="what was sent (a state file, this service's own)"
+    )
+    p.add_argument(
+        "--max-per-hour",
+        type=_positive_int,
+        default=None,
+        help="jobs the hub may send in an hour (default 6)",
+    )
+    p.add_argument(
+        "--hold-s",
+        type=_positive_int,
+        default=None,
+        help="sender: seconds in which a sent item gets no second agent (default 3600)",
+    )
+    p.add_argument(
+        "--action", default=None, help="sender: the broker action (default agent.job.submit)"
+    )
     argv = sys.argv[1:] if argv is None else list(argv)
     if (
         argv and argv[0] == "rfi-feed"
@@ -558,6 +588,8 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             return 0
         print(ok, file=sys.stderr)  # stdout is the preview alone
         return _preview(args, reg, specs, doc, clock)
+    if args.cmd == "sender":
+        return _sender(args, specs, clock)
     from .agents.config import AgentsConfigError
 
     try:
@@ -1051,6 +1083,55 @@ def _positive_int(text: str) -> int:
     if value < 1:
         raise argparse.ArgumentTypeError(f"{value} is not at least 1")
     return value
+
+
+def _sender(args, specs, clock: Callable[[], float]) -> int:
+    import logging
+    import pwd
+
+    from homelabnext.broker.client import BrokerClient
+    from homelabnext.broker.server import supported
+    from homelabnext.state import StateError
+
+    from .sender import (
+        BROKER_TIMEOUT_S,
+        DEFAULT_ACTION,
+        DEFAULT_HOLD_S,
+        DEFAULT_MAX_PER_HOUR,
+        Sender,
+        serve,
+    )
+
+    if not supported():
+        print("hnx status sender: needs SO_PEERCRED (Linux)", file=sys.stderr)
+        return 2
+    try:
+        user = args.hub_user
+        hub_uid = int(user) if user.isdigit() else pwd.getpwnam(user).pw_uid
+    except KeyError:
+        print(f"hnx status sender: no such user {args.hub_user!r}", file=sys.stderr)
+        return 2
+    logging.basicConfig(level=logging.INFO, format="hnx status sender: %(message)s")
+    sender = Sender(
+        specs,
+        state=args.state,
+        views=args.views,
+        ledger=args.ledger,
+        broker=BrokerClient(args.broker_socket, timeout_s=BROKER_TIMEOUT_S),
+        max_per_hour=args.max_per_hour or DEFAULT_MAX_PER_HOUR,
+        hold_s=args.hold_s or DEFAULT_HOLD_S,
+        action=args.action or DEFAULT_ACTION,
+        clock=clock,
+    )
+    try:
+        with sigterm_ends_at_once():
+            serve(sender, args.socket, hub_uid)
+    except KeyboardInterrupt:
+        pass
+    except (OSError, StateError) as exc:
+        print(f"hnx status sender: {exc}", file=sys.stderr)
+        return 2
+    return 0
 
 
 def _ingest(args, cfg, store, clock: Callable[[], float]) -> int:

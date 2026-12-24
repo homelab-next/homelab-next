@@ -1,6 +1,6 @@
 ---
-summary: 'The status hub, read-only but for a few writes: sources, views, status.json, agents, collector, mTLS edge, Approvals, messages, registers and phone app.'
-summary_of: outline:sha256:99ca394ae99dfca4
+summary: 'The status hub, read-only but for a few writes: sources, views, collector, mTLS edge, Approvals, messages, registers, phone app and sending an agent.'
+summary_of: outline:sha256:e70602d93eb9f591
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -1817,6 +1817,67 @@ A change is told in one loud message that names it, sent by the next collection 
 are `off`). A category that is off for everybody is named on its section of the home page. The page
 has no script and a `GET` writes nothing. The store is one SQLite file in the state directory: the
 state export and restore carry it.
+
+### Send an agent
+
+ADR-0065 decision 6. A person asks that an agent looks at one item that is not OK. The process that
+relays approvals never starts work, so a second small service does: `hnx status sender`, a user of
+its own, on a Unix socket that answers the hub's user alone (`SO_PEERCRED`). The pages do not yet
+show a button; the route that calls it comes with the hub's door for writes.
+
+**Request**, one JSON line, exactly these four strings (at most 8192 bytes):
+
+| Key | Value |
+|---|---|
+| `item` | the reading's key in the state file, `source/module/item` |
+| `occurrence` | `homelabnext.status.dispatch.occurrence_of(record, interval_s, now)`: when the item left OK |
+| `person` | the signed-in person the hub authenticated |
+| `note` | their words, at most 500 characters, may be empty |
+
+**Answer**, one JSON line: `ok`, `code`, `message` (one sentence for the page) and, when a job
+exists, `agent`, `run_id`, `sent_by`, `sent_at`. `homelabnext.status.dispatch.send` does both.
+
+| `code` | `ok` | Meaning |
+|---|---|---|
+| `sent`, `already-sent` | true | the job is queued; a second post answers with the first job |
+| `recent` | false | the item was sent to within the hold time, under another occurrence; `sent_by`, `sent_at` and, when known, `run_id` are that job's |
+| `changed`, `unknown-item`, `not-needed`, `no-agent` | false | the page is old, the item is gone or OK, or its source names no agent |
+| `cap`, `queue-full`, `refused`, `broker-down` | false | nothing was queued |
+| `unconfirmed`, `sender-down` | false | not known; trying again makes no second job |
+| `bad-request`, `not-allowed`, `state-unreadable` | false | nothing was sent |
+
+**The job.** The agent is `words.sources.<source>.agent` of `views.yml`; no request can name one.
+The task holds the item's facts; everything a reading carried from outside stands inside the
+untrusted-data envelope (`homelabnext.agent.envelope`), the person's note outside it, marked as
+theirs. One job per item and occurrence (the idempotency key is their hash, and the sender keeps a
+ledger), at most `status_hub_sender_max_per_hour` (6) an hour. An unsure send counts.
+
+**An occurrence** starts when the item leaves OK; an OK spell shorter than three intervals of its
+source does not end it. The hub keeps that time in the state file (`since`).
+
+`since` is lost when a list-only source (one that lists only what fires) drops an item for a short
+time, until the hub has an item store. "OK for three intervals" measures time, not passes, so one OK
+pass followed by a pause of the collector counts as three.
+
+**One open job per item.** The sender cannot see whether a job has ended. An item it sent to less
+than `status_hub_sender_hold_s` (3600) ago gets no second agent, whatever its occurrence (`recent`).
+Set it longer than a job of these agents takes; where your controller limits one agent's run time, take that limit.
+
+**Coming back** (`homelabnext.status.dispatch.job_end`, not yet shown on a page): from the agent
+reports, one of working, asks for your approval, needs your hands, gave up or failed. Solved only
+when the item's own reading is OK, or when a list-only source (`dispatch.lists_only`) no longer lists
+it (`reading_state="gone"`).
+
+**Install** (role `status_hub`): `status_hub_sender: true`, with `status_hub_collect` and
+`status_hub_views_file`, and in the broker's manifest a caller for the sender's user whose profile
+is granted `agent.job.submit` and nothing else. A grant
+cannot limit parameters: to limit the agents, give the site's manifest a second, narrower action with
+the same handler script (its own handler document with `agent_key` as an `enum`), grant only that, and
+name it in `status_hub_sender_action`. The broker host must have the account first. With
+the sender on, the hub's state directory is `2710` and `state.json` `0640` in the sender's group;
+it can read that file and no other. Switching it off stops the unit. A state file that the hub had
+to set aside as corrupt is written anew as `0600`: every request then answers `state-unreadable`
+until the role is applied again.
 
 ### The hub's data for the phone app
 

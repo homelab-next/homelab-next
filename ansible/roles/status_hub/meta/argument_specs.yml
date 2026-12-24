@@ -241,6 +241,34 @@ argument_specs:
         elements: str
         description: "secret:<name> references the units read at run time (the front door's, the form-token key, the collector's source logins, the push ingest's sender tokens), delivered as HNX_SECRET_<NAME>, to each unit those it reads."
         default: []
+      status_hub_sender:
+        type: bool
+        description: "Send an agent (docs/status.md): run `hnx status sender` as a user of its own. Needs status_hub_collect, status_hub_views_file and a broker manifest naming that user as a caller granted agent.job.submit alone."
+        default: false
+      status_hub_sender_user:
+        type: str
+        description: "The sender's own account and group (never the hub's); the hub joins the group to open the socket."
+        default: hnx-hub-sender
+      status_hub_sender_config_dir:
+        type: path
+        description: "The sender's copies of the registry and the views."
+        default: /etc/hnx-hub-sender
+      status_hub_sender_broker_socket:
+        type: path
+        description: "The broker's socket the sender submits over."
+        default: /run/hnx-broker/broker.sock
+      status_hub_sender_max_per_hour:
+        type: int
+        description: "Jobs the hub may send in an hour."
+        default: 6
+      status_hub_sender_hold_s:
+        type: int
+        description: "Seconds after a send in which the same item gets no second agent."
+        default: 3600
+      status_hub_sender_action:
+        type: str
+        description: "The broker action the sender asks for."
+        default: agent.job.submit
       status_hub_retention_days: &ret
         type: int
         description: "Days of agent activity kept."
@@ -333,6 +361,14 @@ argument_specs:
       status_hub_state_dir: *state
       status_hub_user: *user
       status_hub_group: *group
+      status_hub_sender:
+        type: bool
+        description: "Send an agent: the restored state file goes back to the sender's group."
+        default: false
+      status_hub_sender_user:
+        type: str
+        description: "The sender's group."
+        default: hnx-hub-sender
       status_hub_restore_source:
         type: path
         description: A directory holding a copy of the state directory.

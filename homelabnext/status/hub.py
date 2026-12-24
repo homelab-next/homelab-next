@@ -37,6 +37,8 @@ from .scheduler import SourceResult
 PREFIX = "status"
 _log = logging.getLogger(__name__)
 DEFAULT_HISTORY = 20
+#: ADR-0065 decision 3: a new occurrence starts only after this many passes of the source were OK
+OK_PASSES = 3
 PROBLEM_TITLE, RECOVERY_TITLE = STATUS_ITEM
 
 
@@ -54,6 +56,19 @@ class HubError(ValueError):
 def effective_state(obs: Mapping[str, Any], now: float) -> str:
     """What an observation reads as at ``now``: ``stale`` once past ``expires_at``."""
     return "stale" if now >= parse_iso(obs["expires_at"]) else obs["state"]
+
+
+def left_ok_at(history: Sequence[Sequence[str]], interval_s: float) -> str:
+    """When the episode of the newest entry of ``history`` (``[[time, state], ...]``, newest not
+    OK) began: an OK spell shorter than :data:`OK_PASSES` intervals does not end it."""
+    start = history[-1][0]
+    for i in range(len(history) - 1, 0, -1):
+        since, state = history[i - 1]
+        if state != "ok":
+            start = since
+        elif parse_iso(history[i][0]) - parse_iso(since) >= OK_PASSES * interval_s:
+            break
+    return str(start)
 
 
 class StatusHub:
@@ -111,6 +126,18 @@ class StatusHub:
         if not hist or hist[-1][1] != obs.state:  # history keeps transitions, bounded
             hist.append([iso(now), obs.state])
         new = {"latest": obs.to_dict(), "history": hist[-self.history :]}
+        # "since": when the running episode began, kept here because the history is trimmed
+        since = rec.get("since")
+        if obs.state != "ok":
+            interval_s = self.specs[obs.source].interval_s
+            if since is None:
+                since = left_ok_at(hist, interval_s)
+            elif rec["latest"]["state"] == "ok" and (
+                parse_iso(hist[-1][0]) - parse_iso(hist[-2][0]) >= OK_PASSES * interval_s
+            ):
+                since = hist[-1][0]
+        if since is not None:
+            new["since"] = since
         if obs.flags is not None:
             new["flags"] = list(obs.flags)
         if obs.details:

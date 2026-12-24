@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0
+# "Send an agent" (ADR-0065 decision 6, docs/status.md): `hnx status sender` under a user of its own. It listens on a
+# socket in /run that only its group (itself and the hub) may open, and answers the hub's uid alone. It reads the hub's
+# state file (group-readable, and nothing else of the state directory is) and copies of the registry and the views, and
+# asks the broker for agent.job.submit. The broker's manifest must list its user as a caller with that grant and no other.
+- name: Create the sender's account
+  ansible.builtin.user:
+    name: "{{ status_hub_sender_user }}"
+    group: "{{ status_hub_sender_user }}"
+    groups: ["{{ status_hub_broker_clients_group }}"]
+    append: true
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+
+# an existing file is left as it is (force: false); the collector's writes keep the mode set below
+- name: Start the state file when the hub has none yet
+  ansible.builtin.copy:
+    dest: "{{ status_hub_state_dir }}/state.json"
+    content: '{"schema_version": 1, "data": {}}'
+    force: false
+    owner: "{{ status_hub_user }}"
+    group: "{{ status_hub_sender_user }}"
+    mode: "0640"
+
+- name: Make the state file readable by the sender
+  ansible.builtin.file:
+    path: "{{ status_hub_state_dir }}/state.json"
+    state: file
+    group: "{{ status_hub_sender_user }}"
+    mode: "0640"
+  when: not ansible_check_mode
+
+- name: Create the sender's configuration directory
+  ansible.builtin.file:
+    path: "{{ status_hub_sender_config_dir }}"
+    state: directory
+    owner: root
+    group: "{{ status_hub_sender_user }}"
+    mode: "0750"
+
+- name: Give the sender the registry and the views (the hub's copies, already checked)
+  ansible.builtin.copy:
+    src: "{{ status_hub_config_dir }}/{{ item }}"
+    remote_src: true
+    dest: "{{ status_hub_sender_config_dir }}/{{ item }}"
+    owner: root
+    group: "{{ status_hub_sender_user }}"
+    mode: "0640"
+  loop: [services.yml, views.yml]
+  register: status_hub_sender_config
+  when: not ansible_check_mode
+
+- name: Write the sender's unit
+  ansible.builtin.template:
+    src: hnx-hub-sender.service.j2
+    dest: "{{ status_hub_systemd_dir }}/hnx-hub-sender.service"
+    owner: root
+    group: root
+    mode: "0644"
+  register: status_hub_sender_unit
+
+- name: Enable and start the sender, restarting it when its unit or configuration changed
+  ansible.builtin.systemd_service:
+    name: hnx-hub-sender.service
+    enabled: true
+    daemon_reload: "{{ status_hub_sender_unit is changed }}"
+    state: >-
+      {{ 'restarted' if (status_hub_sender_unit is changed or status_hub_sender_config is changed) else 'started' }}
+  when: status_hub_start | bool and not ansible_check_mode

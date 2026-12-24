@@ -15,6 +15,17 @@
         owner: "{{ status_hub_user }}"
         group: "{{ status_hub_group }}"
         mode: preserve
+    # the sender reads the state file and nothing else (tasks/main.yml); a restored copy has lost that
+    - name: Give the sender its way to the state file back
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: "{{ item.state }}"
+        group: "{{ status_hub_sender_user }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: "{{ status_hub_state_dir }}", state: directory, mode: "2710"}
+        - {path: "{{ status_hub_state_dir }}/state.json", state: file, mode: "0640"}
+      when: status_hub_sender | default(false) | bool
     - name: Start the hub again
       ansible.builtin.systemd_service:
         name: hnx-hub.service
