@@ -204,13 +204,18 @@ def test_the_receiver_sees_neither_the_jobs_state_nor_their_reports():
 
 
 def _cannot_start(text: str) -> bool:
-    """systemd 257 does not start a unit with ``User=``, ``PrivatePIDs=yes``, a runtime or cache
-    directory and more than one command: the second one fails to set up its mounts."""
+    """systemd 257 does not start a unit with ``PrivatePIDs=yes`` and a directory that belongs to
+    ``nobody`` on disk: a state, cache or log directory with ``DynamicUser=yes``, a runtime directory
+    with ``User=nobody``. It maps the owner, and may not make the user namespace for that (226/NAMESPACE).
+    With a user of its own a unit starts, however many commands it has."""
     lines = text.splitlines()
-    return (
-        "PrivatePIDs=yes" in lines
-        and any(x.startswith(("RuntimeDirectory=", "CacheDirectory=")) for x in lines)
-        and sum(x.startswith("Exec") for x in lines) > 1
+
+    def has(*settings: str) -> bool:
+        return any(x.startswith(settings) for x in lines)
+
+    return "PrivatePIDs=yes" in lines and (
+        ("DynamicUser=yes" in lines and has("StateDirectory=", "CacheDirectory=", "LogsDirectory="))
+        or ("User=nobody" in lines and has("RuntimeDirectory="))
     )
 
 
@@ -219,10 +224,26 @@ def test_no_unit_has_the_shape_that_does_not_start(unit):
     assert not _cannot_start("\n".join(_service(unit)))
 
 
-@pytest.mark.parametrize("directory", ["RuntimeDirectory=x", "CacheDirectory=x"])
-def test_that_shape_is_recognised(directory):
-    assert _cannot_start("\n".join([*_service("lake"), directory]))
-    assert not _cannot_start("\n".join([*_service("receiver"), directory]))  # one command
+@pytest.mark.parametrize(
+    ("user", "directory"),
+    [
+        ("DynamicUser=yes", "StateDirectory=x"),
+        ("DynamicUser=yes", "CacheDirectory=x"),
+        ("DynamicUser=yes", "LogsDirectory=x"),
+        ("User=nobody", "RuntimeDirectory=x"),
+    ],
+)
+def test_that_shape_is_recognised(user, directory):
+    unit = _service("lake")
+    assert _cannot_start("\n".join([*unit, user, directory]))
+    assert not _cannot_start("\n".join([*unit, directory]))  # its own user
+    shared = [x for x in unit if x != "PrivatePIDs=yes"]
+    assert not _cannot_start("\n".join([*shared, user, directory]))
+
+
+def test_a_dynamic_user_with_a_runtime_directory_starts():
+    lines = [*_service("lake"), "DynamicUser=yes", "RuntimeDirectory=x"]
+    assert not _cannot_start("\n".join(lines))
 
 
 # ----------------------------------------------------------------------------- lint
