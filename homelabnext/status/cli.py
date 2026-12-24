@@ -588,6 +588,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         return 0
     from .serve import LOOPBACK, DocumentMemo, make_server
     from .tls import TLSConfigError, TLSSettings
+    from .webapp import AppNames
 
     try:
         tls = TLSSettings.from_args(args.tls_cert, args.tls_key, args.client_ca, args.client_name)
@@ -641,7 +642,8 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             approvals=approvals,
             maps=maps,
             hud=hud,
-            app=_app_site(hud, approvals, brief),
+            app=_app_site(hud, approvals, brief, views),
+            app_names=AppNames.of(views),
             tls=tls,
             plain_http=args.plain_http,
             max_per_client=args.max_per_client,
@@ -953,13 +955,14 @@ def _hud_site(
     )
 
 
-def _app_site(hud, approvals, brief):
+def _app_site(hud, approvals, brief, views):
     """The phone app's data, for a hub that has the signed-in home page."""
     if hud is None:
         return None
     from .app import AppSite
+    from .webapp import AppNames
 
-    return AppSite(hud, approvals=approvals, brief=brief)
+    return AppSite(hud, approvals=approvals, brief=brief, names=AppNames.of(views))
 
 
 def _positive_int(text: str) -> int:

@@ -491,6 +491,7 @@ def make_server(
     maps: Any = None,
     hud: Any = None,
     app: Any = None,
+    app_names: webapp.AppNames | None = None,
     releases: Any = None,
     max_connections: int = DEFAULT_MAX_CONNECTIONS,
     max_per_client: int | None = None,
@@ -760,8 +761,12 @@ def make_server(
                     ):
                         return hit
                 # packaged files: no site and no document
-                hit = (appshell.gone if app is None else appshell.response)(route)
-                if hit := hit or webapp.response(route, app=app is not None):
+                if app is None:
+                    hit = appshell.gone(route) or webapp.response(route, names=app_names)
+                else:
+                    hit = appshell.response(route, app.names, app.features)
+                    hit = hit or webapp.response(route, app=True, names=app.names)
+                if hit:
                     if agents.access_log is not None and hit[0] == 200:
                         # a browser asks again with every page it loads: one line an hour
                         agents.access_log.append_throttled(decision.user or "", route.lstrip("/"))

@@ -129,7 +129,7 @@ def test_every_address_is_the_same_page_and_an_unknown_one_is_404(rig, path):
     code, head, body = r.raw(path)
     assert code == (200 if path in PAGES else 404)
     assert head["Content-Type"] == "text/html; charset=utf-8"
-    assert body == r.raw("/app")[2] == (appshell.STATIC / "app.html").read_bytes()
+    assert body == r.raw("/app")[2] == appshell.page()
     code, head, body = r.raw(path, method="HEAD")
     assert body == b"" and int(head["Content-Length"]) > 500
 
@@ -168,7 +168,7 @@ def test_a_file_has_its_type(rig, path, ctype):
 
 
 def test_the_page_holds_nothing_of_the_lab(rig):
-    """The same bytes with a lab full of trouble, for another person, and as the packaged file."""
+    """The same bytes with a lab full of trouble, for another person, and without a site's names."""
     r = rig()
     before = {p: r.raw(p)[2] for p in ("/app", *FILES)}
     r.fill()

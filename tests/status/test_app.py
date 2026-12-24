@@ -70,7 +70,7 @@ def proposal_row(**kw):
 class Rig:
     """The hub with every page the app repeats, over HTTP."""
 
-    def __init__(self, tmp_path, *, agents=True, app=True, door=True):
+    def __init__(self, tmp_path, *, agents=True, app=True, door=True, names=None, without=()):
         self.lab = Lab(tmp_path, history=True)
         self.log_path = tmp_path / "access.jsonl"
         self.broker = FakeBroker()
@@ -91,7 +91,9 @@ class Rig:
         self.lab.site.waiting = self.approvals.waiting
         self.briefs = tmp_path / "briefs"
         self.brief = BriefSite(self.briefs, clock=clock)
-        self.app = AppSite(self.lab.site, approvals=self.approvals, brief=self.brief)
+        parts = {"approvals": self.approvals, "brief": self.brief}
+        parts = {k: v for k, v in parts.items() if k not in without}
+        self.app = AppSite(self.lab.site, **parts, names=names)
         site = AgentSite(
             ActivityStore(tmp_path / "activity.db", clock=clock),
             front_door=front_door(tmp_path) if door else None,
@@ -101,9 +103,9 @@ class Rig:
             self.document,
             agents=site if agents else None,
             hud=self.lab.site,
-            approvals=self.approvals,
-            brief=self.brief,
+            **parts,
             app=self.app if app else None,
+            app_names=names,
         )
         threading.Thread(target=self.srv.serve_forever, args=(0.005,), daemon=True).start()
         host, port = self.srv.server_address[:2]
@@ -217,7 +219,7 @@ def test_a_hub_without_the_app_or_without_a_front_door_has_no_such_route(rig):
         assert r.raw(path_of(route))[0] == 403
 
 
-def test_only_the_five_routes_answer_with_data(rig):
+def test_only_these_routes_answer_with_data(rig):
     r = rig()
     for path in ("/app/", "/app/home", "/app/home.json/", "/app/index.html", "/app/other.json"):
         assert r.raw(path, {})[0] == 403 and r.raw(path)[0] == 404, path
@@ -563,6 +565,7 @@ def test_an_answer_that_cannot_be_built_is_said_and_holds_no_figure(rig, route, 
     for cls, name in ((H.HudSite, "_context"), (BriefSite, "newest")):
         monkeypatch.setattr(cls, name, broken)
     monkeypatch.setattr(app_module, "_request_row", broken)
+    monkeypatch.setattr(AppSite, "_site", broken)
     doc = r.get(route, code=500)
     assert doc["why"] == "This page could not be built (ZeroDivisionError)."
     held = {k: v for k, v in doc.items() if k not in ("schema", "why", "can_decide")}
@@ -879,6 +882,7 @@ def test_a_grounding_check_that_failed_has_no_count(rig, monkeypatch):
 
 def test_the_cli_builds_the_app_only_for_a_hub_with_the_signed_in_home_page(tmp_path):
     lab = Lab(tmp_path)
-    assert cli._app_site(None, object(), object()) is None
-    site = cli._app_site(lab.site, None, None)
+    assert cli._app_site(None, object(), object(), {}) is None
+    site = cli._app_site(lab.site, None, None, {"app": {"name": "Orchard hub"}})
     assert isinstance(site, AppSite) and site.hud is lab.site
+    assert site.names.name == "Orchard hub" and site.features == ()

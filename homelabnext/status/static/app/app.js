@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The phone app of the status hub (docs/status.md, "The phone app").  It asks the hub's five JSON
+// The phone app of the status hub (docs/status.md, "The phone app").  It asks the hub's JSON
 // routes (homelabnext/status/app.py) and draws what they say.  It changes one thing: a person's
 // decision on a request, posted as the website's own closed form to POST /approvals/decide.  No
 // answer of the hub is written anywhere.  Rules it keeps:
@@ -32,7 +32,14 @@
     "/app": "now", "/app/requests": "requests", "/app/reading": "reading", "/app/lab": "lab",
     "/app/more": "more", "/app/brief": "brief",
   };
-  const TABS = [["/app", "Now"], ["/app/requests", "Approvals"], ["/app/lab", "Lab"], ["/app/more", "More"]];
+  // what this hub's page says of it (homelabnext/status/appshell.py, page): text, never markup
+  const ofHub = (name) => document.querySelector('meta[name="' + name + '"]').content;
+  const HUB = ofHub("application-name");
+  const FEATURES = ofHub("hub-features").split(" ");
+  const PARTS = ["requests", "brief"]; // the views a hub may do without
+  const has = (part) => FEATURES.includes(part);
+  const TABS = [["/app", "Now"], ["/app/requests", "Approvals", "requests"], ["/app/lab", "Lab"], ["/app/more", "More"]]
+    .filter(([, , part]) => !part || has(part));
   const DECIDE = "/approvals/decide";
   const HOLD_MS = 900;
   const ARM_MS = 5000; // the second press of a keyboard or a screen reader
@@ -298,6 +305,7 @@
     const query = new URLSearchParams(location.search);
     const one = (name) => (query.getAll(name).length === 1 ? query.get(name) : "");
     const name = from(PLACES, location.pathname, "lost");
+    if (PARTS.includes(name) && !has(name)) return { name: "lost" }; // an old link to a part this hub lacks
     if (name === "requests" && query.has("request")) return { name: "request", id: one("request") };
     if (name === "reading") return { name, source: one("source"), item: one("item") };
     return { name };
@@ -313,7 +321,7 @@
     if (here.name === "request") return held.has(requestData(here.id)) ? [REQUESTS] : [REQUESTS, requestData(here.id)];
     if (here.name === "reading") return [readingData(here.source, here.item), HOME];
     if (here.name === "lab") return [HOME, ...pins.map((p) => readingData(...p))];
-    if (here.name === "more") return [HOME, REQUESTS];
+    if (here.name === "more") return has("requests") ? [HOME, REQUESTS] : [HOME];
     if (here.name === "brief") return [BRIEF, HOME];
     return [HOME];
   }
@@ -1301,7 +1309,7 @@
       const read = lastRead(doc.requests_last_read, now);
       const words = n === null && !said.startsWith(NOT_MEASURED) ? [NOT_MEASURED, el("em", "", said)]
         : [n && said.startsWith(n + " ") ? said.slice(String(n).length + 1) : said, read ? el("em", "", read) : null];
-      const hero = way("/app/requests", "hero" + (n === null ? " dead" : n ? "" : " calm"),
+      const hero = !has("requests") ? null : way("/app/requests", "hero" + (n === null ? " dead" : n ? "" : " calm"),
         el("strong", "", n === null ? "?" : n), " ", el("span", "", words), chevron());
       return { ...page, age: newest(doc.sources, now), main: [hero, doc.lanes.map((l) => lane(l, now))] };
     },
@@ -1448,7 +1456,7 @@
       return {
         ...page, main: [
           doc.why ? homeWhy(entry) : null,
-          rows(row(way("/app/brief"), "Daily brief", "What the lab did, and what waits")),
+          has("brief") ? rows(row(way("/app/brief"), "Daily brief", "What the lab did, and what waits")) : null,
           heading("Better on the website"), el("p", "m gap", "Wide or long pages. You are already signed in there."),
           rows(row(out("/"), "The website's home page", "Everything the hub shows"),
             (doc.website || []).map((p) => row(out(p.href), p.title))),
@@ -1535,7 +1543,7 @@
   }
   const STOPS = {
     away: () => stopScreen(crossed("M14 40a50 50 0 0 1 68 0M28 55a30 30 0 0 1 40 0M48 72h.01", "M18 14l60 68"), "The phone can't reach the lab",
-      "Away from home, the hub works only over the lab's VPN. Turn it on, then try again. The app shows no old figures, because they could look fine when they aren't." + unknown(), again()),
+      ofHub("hub-reach-hint"), el("p", "", "The app shows no old figures, because they could look fine when they aren't." + unknown()), again()),
     out: () => stopScreen(mark(84), "Your sign-in has ended", "Sign in. You come back to the page you were on."
       + (![...drafts.values()].some(typed) ? "" : kept ? " What you typed is kept."
         : " What you typed will be gone after the sign-in: it could not be kept under your name.") + unknown(), signIn()),
@@ -1617,7 +1625,7 @@
     if (!blank) aside = null;
     const anew = arrived || leaves || Boolean(back) || screen !== drawn;
     if (anew) viewBox.replaceChildren(...(back ? back.nodes : []));
-    document.title = (page.stop ? STOP_TITLES[page.stop] : page.title) + " \u00b7 Lab hub";
+    document.title = (page.stop ? STOP_TITLES[page.stop] : page.title) + " \u00b7 " + HUB;
     headBox.hidden = Boolean(page.stop);
     fill(headBox, page.stop ? [] : [
       page.back ? keyed("back", way(page.back, "ico", icon("back"), el("span", "vh", "Back"))) : mark(34),

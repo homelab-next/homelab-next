@@ -1,0 +1,12 @@
+{
+  "schema": "homelabnext.app_site/1",
+  "why": null,
+  "api": 1,
+  "name": "Orchard hub",
+  "short_name": "Orchard",
+  "reach_hint": "Turn on the orchard's VPN, then try again.",
+  "features": [
+    "requests",
+    "brief"
+  ]
+}

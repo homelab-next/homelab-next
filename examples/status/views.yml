@@ -12,6 +12,12 @@
 # through the trusted front door.
 views_version: 1
 
+# what the phone app of this hub is called, and what it says when it cannot reach the hub (docs/status.md, "The phone app")
+app:
+  name: Example lab hub
+  short_name: Example
+  reach_hint: Turn on the example lab's VPN, then try again.
+
 shell:
   title: Northwind status
   main: overview

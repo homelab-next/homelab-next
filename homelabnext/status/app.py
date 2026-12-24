@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The signed-in hub as JSON, for the phone app (docs/status.md, "The hub's data for the phone app").
 
-Five ``GET`` routes under ``/app`` answer what the pages already say.  Nothing is worked out here:
+The ``GET`` routes under ``/app`` answer what the pages already say.  Nothing is worked out here:
 every state, word and count comes from the function the page itself draws from.
 
 =========================  =======================================================================
@@ -10,12 +10,13 @@ every state, word and count comes from the function the page itself draws from.
 ``/app/requests.json``     the requests waiting on the Approvals page, without their text
 ``/app/request.json``      ``?request=``: one of them in full, with its form token for an approver
 ``/app/brief.json``        the newest daily brief, as stored and in the page's words
+``/app/site.json``         what this hub is called, what to say when it cannot be reached, which
+                           parts of the app it has, and the version of these answers
 =========================  =======================================================================
 
 **Who.**  ``/app`` is withheld (:data:`homelabnext.status.views.APP_ROUTES`), so
-:mod:`homelabnext.status.serve` refuses a request (``403``) before anything here runs: the first
-three pages by the viewer group, the two about requests by the Approvals page's own rule
-(:meth:`AppSite.door`).  A viewer who may not decide gets ``can_decide: false`` and no token.
+:mod:`homelabnext.status.serve` refuses a request (``403``) before anything here runs: by the
+viewer group, and the two about requests by the Approvals page's own rule (:meth:`AppSite.door`).  A viewer who may not decide gets ``can_decide: false`` and no token.
 
 **What a phone may rely on.**  A figure that could not be read is ``null``, never ``0``, and a
 sentence beside it says why.  ``last_read`` is when the hub last read the source, not when the
@@ -41,8 +42,10 @@ from . import hud as H
 from . import hud_words as W
 from . import mdsafe
 from .agents.auth import AccessLog, Decision
+from .appshell import FEATURES
 from .model import iso
 from .views import REGISTER_PANELS
+from .webapp import AppNames
 
 __all__ = ["ROUTES", "AppSite"]
 
@@ -51,7 +54,10 @@ READING = "/app/reading.json"
 REQUESTS = "/app/requests.json"
 REQUEST = "/app/request.json"
 BRIEF = "/app/brief.json"
-ROUTES = (HOME, READING, REQUESTS, REQUEST, BRIEF)
+SITE = "/app/site.json"
+ROUTES = (HOME, READING, REQUESTS, REQUEST, BRIEF, SITE)
+#: the version of all these answers together: a phone that knows another one says so
+API = 1
 JSON_TYPE = "application/json"
 
 Response = tuple[int, str, bytes, dict[str, str]]
@@ -67,6 +73,8 @@ WIDE_PAGES = REGISTER_PANELS | {"topology", "dataflow", "changes", "approved"}
 NO_WORK_READ = "Running work could not be measured: no source that reports it has been read."
 WORK_SILENT = "Running work could not be measured: a source that reports it is silent."
 NOT_KNOWN_WHO = "Who decided this, and when, could not be read."
+#: which site of this hub each part of the app needs
+_PART = {"requests": "approvals", "brief": "brief"}
 #: the approval states the broker reports (docs/broker.md)
 APPROVAL_STATES = ("none", "valid", "expired", "consumed", "denied", "invalid")
 
@@ -308,7 +316,7 @@ def _request_row(
 
 # ---------------------------------------------------------------- the site
 class AppSite:
-    """The five routes over the sites whose pages they repeat.  A page this hub does not serve is
+    """The routes over the sites whose pages they repeat.  A page this hub does not serve is
     None; its route then answers ``404`` and says that it is not connected."""
 
     def __init__(
@@ -317,8 +325,12 @@ class AppSite:
         *,
         approvals: A.ApprovalsSite | None = None,
         brief: B.BriefSite | None = None,
+        names: AppNames | None = None,
     ) -> None:
         self.hud, self.approvals, self.brief = hud, approvals, brief
+        self.names = names or AppNames()
+        #: the parts this hub has (:data:`homelabnext.status.appshell.FEATURES`)
+        self.features = tuple(k for k in FEATURES if getattr(self, _PART[k]) is not None)
         self._answered: float | None = None  # when the broker last listed the requests here
 
     def door(self, route: str, client: str | None, headers: Any) -> Decision | None:
@@ -362,6 +374,8 @@ class AppSite:
                 code, said = self._reading(q, document)
             elif route == BRIEF:
                 code, said = self._brief()
+            elif route == SITE:
+                code, said = 200, self._site()
             else:
                 can = self.approvals is not None and self.approvals.may_decide(
                     client, headers, user
@@ -552,6 +566,10 @@ class AppSite:
             "token": self.approvals.token(row["id"], row["digest"], user) if may else None,
         }
 
+    # -- the hub itself ---------------------------------------------------
+    def _site(self) -> dict[str, Any]:
+        return {"why": None, "api": API, **self.names._asdict(), "features": list(self.features)}
+
     # -- the brief --------------------------------------------------------
     def _brief(self) -> Answer:
         if self.brief is None:
@@ -619,4 +637,5 @@ _EMPTY: dict[str, dict[str, Any]] = {
     REQUESTS: {**dict.fromkeys(("why", "last_read", "waiting", "unread", "requests")), "can_decide": False},
     REQUEST: dict.fromkeys(("why", "last_read", "request", "became")),
     BRIEF: dict.fromkeys(("why", "stale", "last_read", "page", "brief")),
+    SITE: dict.fromkeys(("why", "api", "name", "short_name", "reach_hint", "features")),
 }  # fmt: skip
