@@ -217,7 +217,7 @@ def test_the_door_refuses(hub_at, tmp_path, headers, origin, ctype, code, reason
         ({"night_start": "22:00"}, 400, "night hours need"),
         ({"night_start": "22:00", "night_end": "22:00"}, 400, "night hours need"),
         ({"night_start": "25:00", "night_end": "06:00"}, 400, "a night hour is"),
-        ({"token": "1.deadbeef"}, 403, "bad or expired form token"),
+        ({"token": "1.fake0deadbeef"}, 403, "bad or expired form token"),
         ({"token": ""}, 403, "bad or expired form token"),
     ],
 )
