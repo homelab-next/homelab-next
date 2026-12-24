@@ -1169,9 +1169,12 @@ minutes before, 1.0 s now).
     - {id: finding-written, kind: finding, min: 1, max: 1}
     - {id: verdict-line, kind: answer_last_line, in: ["VERDICT: PAGE", "VERDICT: NO PAGE", "VERDICT: COULD NOT MEASURE"]}
     - {id: finding-fields, kind: front_matter, of: finding, required: [name, last_ok, age_h, verdict]}
+    # for a job whose answer is one JSON record:
+    # - {id: finished, kind: answer_field, field: outcome, one_of: [done]}
+    # - {id: wrote-rows, kind: answer_field, field: log_tail, line_matches: ["^wrote [1-9][0-9]* rows$"]}
   ```
 
-  Four kinds. `finding`: the number of files newer than the dispatch directly in the profile's
+  Five kinds. `finding`: the number of files newer than the dispatch directly in the profile's
   findings prefix for the lane (`min`/`max`, or `count` for exactly n), and optionally on each of
   them `required_front_matter` (keys present) and `values` (a key's value is one of a set).
   `answer_last_line`: the last non-empty line of the answer, trailing blanks aside, is exactly one of
@@ -1191,6 +1194,14 @@ minutes before, 1.0 s now).
   text of the job's failure reason (`rejected: <id> (<message>); ...`), never text from the run.
   `system`, `shadow_from` and `path_prefix` are recorded for the reader: the check reads the
   profile's own prefix.
+
+  `answer_field`: the last non-empty line of
+  the answer is one JSON object, and its top-level `field` either holds one of the values of `one_of`
+  (compared as text), or is a string with at least one line that matches one of `line_matches` and no
+  line that matches one of `no_line_matches` (RE2 expressions, unanchored; either list may stand
+  alone). It is for a job whose answer is its runner's record (an outcome word, the tail of the job's
+  log): an answer that is not such a record, or lacks the field, is a fail. A number above zero is
+  written in the expression (`wrote [1-9][0-9]* rows`). It reads no findings.
 
   A check that cannot be measured because of a fault of the environment (no `tree_root`, a profile
   with no findings prefix, an unreadable directory or file) is `unchecked`, never a reject; a

@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -302,6 +303,9 @@ func (ck *Check) evaluate(f findings, last string) (outcome, code, detail string
 			}
 		}
 		return "fail", "answer-line", ""
+	case KindAnswerField:
+		o, c := ck.evalAnswerField(last)
+		return o, c, ""
 	case KindFinding:
 		if !f.applicable {
 			return "unchecked", "findings-unreadable", ""
@@ -320,6 +324,62 @@ func (ck *Check) evaluate(f findings, last string) (outcome, code, detail string
 		o, c := ck.evalConsistency(f, last)
 		return o, c, ""
 	}
+}
+
+// evalAnswerField reads one field of the JSON object on the answer's last line. An answer that is
+// not such a record is a fail, not unchecked: the run did not say what it did.
+func (ck *Check) evalAnswerField(last string) (string, string) {
+	var rec map[string]any
+	dec := json.NewDecoder(strings.NewReader(last))
+	dec.UseNumber()
+	if err := dec.Decode(&rec); err != nil || rec == nil {
+		return "fail", "answer-record"
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return "fail", "answer-record"
+	}
+	v, ok := rec[ck.Field]
+	if !ok || v == nil {
+		return "fail", "missing-field"
+	}
+	if ck.OneOf != nil {
+		switch v.(type) {
+		case string, bool, json.Number:
+		default:
+			return "fail", "value"
+		}
+		for _, want := range ck.OneOf {
+			if want == str(v) {
+				return "pass", ""
+			}
+		}
+		return "fail", "value"
+	}
+	text, ok := v.(string)
+	if !ok {
+		return "fail", "value"
+	}
+	found := ck.lineRe == nil
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if matchesAny(ck.noLineRe, line) {
+			return "fail", "excluded-line"
+		}
+		found = found || matchesAny(ck.lineRe, line)
+	}
+	if !found {
+		return "fail", "no-matching-line"
+	}
+	return "pass", ""
+}
+
+func matchesAny(res []*regexp.Regexp, s string) bool {
+	for _, re := range res {
+		if re.MatchString(s) {
+			return true
+		}
+	}
+	return false
 }
 
 func (ck *Check) evalFinding(f findings) (string, string) {
