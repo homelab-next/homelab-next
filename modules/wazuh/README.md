@@ -214,7 +214,7 @@ files and `local_rules.xml` are not touched. **The native range is 100000 to 119
 own range for a site's custom rules); the Sigma bundle's numbers are 900000 and up. A load is safe by construction
 (checklist D-03): the manager's configuration test (`wazuh-analysisd -t`) runs in the container before
 the restart, the daemons' liveness is checked after it, and a failure of either puts the previous set
-back and restarts it. The role restarts the manager's daemons once per run, only when something
+back and restarts it. A dry run (`--check --diff`) shows the files that would change, and says in one line what it does not look at. The role restarts the manager's daemons once per run, only when something
 changed (the rule set, the integration, the internal options). Things the old lab learned and the role
 keeps: a rule change needs a restart (the configuration test alone is not enough); a `<location>` with
 regular-expression characters needs `type="pcre2"` (an element without it loads clean and never

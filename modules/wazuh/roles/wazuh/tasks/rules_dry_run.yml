@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+# A dry run only. The loader compares what it is given with what the manager holds, and the staging
+# tasks of rules.yml compare the site's files with the last staging, which differs from what the manager
+# holds after a refused load or a run stopped between the two. So this compares the site's own files and
+# the compiled bundles (read on the controller) with the manager's, and names what the real run loads and
+# removes. It is included before the compiled bundles' scratch directory goes away.
+- name: Read the checksums of the files the real run stages
+  ansible.builtin.stat:
+    path: "{{ (wazuh_sigma_scratch.path ~ '/' ~ (item | basename)) if item in wazuh_sigma_wanted else (wazuh_native_dir ~ '/' ~ item) }}"
+    get_checksum: true
+  loop: "{{ wazuh_native_wanted }}"
+  register: wazuh_dry_wanted
+  delegate_to: localhost
+  become: false
+
+- name: Read the checksums of the files the manager holds
+  ansible.builtin.find:
+    paths: ["{{ wazuh_data_root }}/manager/etc/rules", "{{ wazuh_data_root }}/manager/etc/decoders"]
+    patterns: ["hnx-*.xml"]
+    get_checksum: true
+  register: wazuh_dry_held
+
+- name: What the manager would load and remove
+  ansible.builtin.debug:
+    msg: "{{ wazuh_dry_differs }}"
+  vars:
+    # "rules/<name> <checksum>" on both sides; the loader installs <name> as hnx-<name>
+    wazuh_dry_wanted_set: >-
+      {{ wazuh_dry_wanted.results | map(attribute='item')
+         | zip(wazuh_dry_wanted.results | map(attribute='stat.checksum')) | map('join', ' ') | list }}
+    wazuh_dry_held_names: >-
+      {{ wazuh_dry_held.files | map(attribute='path') | map('regex_replace', '^.*/manager/etc/', '')
+         | map('replace', '/hnx-', '/') | list }}
+    wazuh_dry_held_set: >-
+      {{ wazuh_dry_held_names | zip(wazuh_dry_held.files | map(attribute='checksum')) | map('join', ' ') | list }}
+    wazuh_dry_differs: >-
+      {{ (wazuh_dry_wanted_set | difference(wazuh_dry_held_set) | map('regex_replace', ' .*$', '')
+          | map('regex_replace', '^', 'load ') | sort | list)
+         + (wazuh_dry_held_names | difference(wazuh_native_wanted)
+            | map('regex_replace', '^', 'remove ') | sort | list) }}
+  changed_when: true
+  when: wazuh_dry_differs | length > 0

@@ -101,10 +101,19 @@
   when: wazuh_start | bool and not ansible_check_mode
 
 # The manager is up and its directories are filled by the product's init: the rules, the integration
-# and the retention policy go in now, and the manager restarts once when any of them changed.
+# and the retention policy go in now, and the manager restarts once when any of them changed. A dry run
+# takes this include too: it shows the files that would change and leaves out the test, load and restart.
 - name: Load the native rules and the alert integration, test them and restart the manager's daemons
   ansible.builtin.include_tasks: rules.yml
-  when: wazuh_start | bool and not ansible_check_mode
+  when: wazuh_start | bool
+
+- name: Say what a dry run does not look at
+  ansible.builtin.debug:
+    msg: >-
+      not looked at in a dry run: the manager's configuration test, load and restart, the recreation of
+      containers, account passwords in the indexer, the json decoder exclusion that waits for its
+      replacement, the hot index's retention and the shared agent.conf
+  when: wazuh_start | bool and ansible_check_mode
 
 # First install with wazuh_json_decoder_excluded: the exclusion was held back (config.yml) until the site's
 # replacement json decoder was in the manager. It is in now: render it and restart the manager once.

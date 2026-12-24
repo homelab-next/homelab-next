@@ -144,6 +144,10 @@
   loop: "{{ wazuh_sigma_wanted }}"
   register: wazuh_sigma_staged
 
+- name: In a dry run, compare what the manager holds with what the real run stages
+  ansible.builtin.include_tasks: rules_dry_run.yml
+  when: ansible_check_mode
+
 - name: Remove the controller's scratch directory
   ansible.builtin.file:
     path: "{{ wazuh_sigma_scratch.path }}"
@@ -188,3 +192,4 @@
                                     or wazuh_restart_services | default([]) | length > 0) else []) }}
   register: wazuh_rules_run
   changed_when: (wazuh_rules_run.stdout | from_json).changed
+  when: not ansible_check_mode
