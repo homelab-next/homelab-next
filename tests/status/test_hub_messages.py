@@ -1,0 +1,370 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The hub's messages by category (ADR-0065 decision 7): what is sent, to which topic, how loud,
+and what the hub has no sender for."""
+
+from __future__ import annotations
+
+import copy
+import json
+from argparse import Namespace
+
+import pytest
+from status_helpers import T0, spec
+from test_status_views import VIEWS
+
+from homelabnext.notify import Notifier
+from homelabnext.status import cli, hud, load_views, messages
+from homelabnext.status.mapping import Draft
+from homelabnext.status.person_store import PersonStore, Settings
+from homelabnext.status.scheduler import SourceResult
+from homelabnext.status.views import ViewsError, views_problems
+
+ALERTS = {"builtin": "prometheus-alerts"}
+
+
+def site_views(**sources):
+    return {
+        "messages": {
+            "change_category": "alarms",
+            "categories": {
+                "alarms": {"title": "Alarms", "level": "loud"},
+                "checks": {"title": "Checks", "level": "quiet", "topic": "lab-checks"},
+                "cards": {"title": "Cards", "level": "loud", "hub_sends": False},
+            },
+        },
+        "sources": sources
+        or {
+            "alerts": {"category": "alarms"},
+            "jobs": {"category": "checks"},
+            "cards": {"category": "cards"},
+            "heat": {"no_switch": "gpu-temperature"},
+            "ups": {"category": "alarms"},
+        },
+    }
+
+
+SPECS = [
+    spec("alerts", mapping=ALERTS),
+    spec("jobs"),
+    spec("cards"),
+    spec("heat"),
+    spec("ups-a", kind="poll-nut", mapping={"ups": "a"}),
+]
+
+
+class Outbox:
+    def __init__(self):
+        self.sent = []
+        self.down = False
+
+    def send(self, message):
+        if self.down:
+            raise OSError("no route")
+        self.sent.append(message)
+
+
+@pytest.fixture
+def outbox():
+    return Outbox()
+
+
+@pytest.fixture
+def world(make_hub, clock, outbox):
+    """``(read(source, {item: state}), run(people=()) -> messages sent)``."""
+    hub = make_hub(SPECS)
+    notifier = Notifier(outbox, hub.store, clock=clock, namespace="messages")
+    views = site_views()
+
+    def read(sid, items, **flags):
+        drafts = tuple(
+            Draft(item=i, state=s, summary=f"{i} reads {s}", **flags) for i, s in items.items()
+        )
+        hub.record(SourceResult(sid, drafts))
+
+    def run(people=(), views=views):
+        before = len(outbox.sent)
+        messages.send(hub, views, notifier, people)
+        return outbox.sent[before:]
+
+    return read, run
+
+
+# ---------------------------------------------------------------- on a change only
+def test_one_message_in_and_one_when_it_is_over(world):
+    read, run = world
+    read("jobs", {"backup": "ok"})
+    assert run() == []
+    read("jobs", {"backup": "fail"})
+    (m,) = run()
+    assert (m.topic, m.effective_priority) == ("lab-checks", 2)
+    assert m.body == "Checks: jobs, backup: backup reads fail"
+    assert run() == []
+    read("jobs", {"backup": "ok"})
+    (over,) = run()
+    assert over.topic == "lab-checks" and "is over" in over.body
+    assert run() == []
+
+
+def test_an_item_its_source_no_longer_reports_is_over_and_an_unknown_one_is_held(world):
+    read, run = world
+    read("jobs", {"backup": "fail", "drill": "fail"})
+    assert len(run()) == 2
+    read("jobs", {"backup": "unknown", "drill": "fail"})
+    assert run() == []
+    read("jobs", {"backup": "fail"})
+    (m,) = run()
+    assert "no longer reported" in m.body
+
+
+def test_a_stale_source_is_one_message_and_its_items_are_held(world, clock):
+    read, run = world
+    read("jobs", {"backup": "fail"})
+    assert len(run()) == 1
+    clock.advance(10_000)
+    sent = [m for m in run() if "jobs" in m.body]
+    assert [m.topic for m in sent] == ["lab-checks"] and "backup" not in sent[0].body
+
+
+# ---------------------------------------------------------------- off, quiet, loud, night
+@pytest.mark.parametrize("level, priority", [("quiet", 2), ("loud", 4)])
+def test_quiet_is_2_and_loud_is_4(world, level, priority):
+    read, run = world
+    read("jobs", {"backup": "fail"})
+    (m,) = run([Settings(1, {"checks": level})])
+    assert m.effective_priority == priority
+
+
+def test_off_is_not_sent_and_is_sent_once_switched_on_again(world):
+    read, run = world
+    read("jobs", {"backup": "fail"})
+    off = [Settings(1, {"checks": "off"})]
+    assert run(off) == []
+    assert len(run()) == 1
+
+
+def test_what_ends_while_off_is_not_told_later(world):
+    read, run = world
+    read("jobs", {"backup": "fail"})
+    assert len(run()) == 1
+    read("jobs", {"backup": "ok"})
+    assert run([Settings(1, {"checks": "off"})]) == []
+    assert run() == []
+
+
+def test_the_loudest_saved_setting_counts(world):
+    read, run = world
+    read("jobs", {"backup": "fail"})
+    (m,) = run([Settings(1, {"checks": "off"}), Settings(1, {"checks": "loud"})])
+    assert m.effective_priority == 4
+
+
+@pytest.mark.parametrize(
+    "start, end, night",
+    [
+        ("22:00", "06:00", False),
+        ("00:00", "23:59", True),
+        ("", "", False),
+        ("23:00", "22:00", True),
+    ],
+)
+def test_night_hours_turn_loud_into_quiet(start, end, night):
+    person = Settings(1, {}, start, end)
+    got = messages.effective(site_views(), [person], T0)
+    assert got["alarms"] == ("quiet" if night else "loud")
+    assert got["checks"] == "quiet"
+
+
+# ---------------------------------------------------------------- what the hub has no sender for
+def test_the_hub_has_no_sender_for_the_three_alarms(world):
+    """The dead-man and the card temperature as alerts, a card over its temperature as a source's
+    reading, and mains power lost as a UPS on battery and as an alert: nothing is sent."""
+    read, run = world
+    read(
+        "alerts",
+        {
+            "Watchdog": "fail",
+            "GpuTemperatureCritical:node-a": "fail",
+            "UpsOnBattery:alpha": "fail",
+            "UpsLowBattery": "fail",
+        },
+    )
+    read("heat", {"node-a": "fail"})
+    read("cards", {"node-a": "fail"})
+    read("ups-a", {"status": "warn"}, flags=("OB",))
+    assert run() == []
+
+
+def test_the_rest_of_an_alerts_source_and_a_ups_on_line_power_are_sent(world):
+    read, run = world
+    read("alerts", {"DiskFull:node-a": "fail"})
+    read("ups-a", {"status": "fail"}, flags=("OL", "RB"))
+    assert sorted(m.topic for m in run()) == ["hub-alarms", "hub-alarms"]
+
+
+def test_a_source_without_a_category_is_sent_and_said(world, capsys):
+    read, run = world
+    read("jobs", {"backup": "fail"})
+    (m,) = run(views=site_views(alerts={"category": "alarms"}))
+    assert m.topic == "hub-alarms"
+    assert "source 'jobs' has no category" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- a change of settings
+def test_each_change_of_settings_is_one_loud_message(tmp_path, clock, outbox):
+    store = PersonStore(tmp_path / "p.sqlite", clock=clock)
+    assert messages.announce(store, site_views(), outbox) == 0
+    store.save("operator", Settings(0, {"alarms": "off"}), "operator changed: Alarms off.")
+    outbox.down = True
+    with pytest.raises(OSError):
+        messages.announce(store, site_views(), outbox)
+    outbox.down = False
+    assert messages.announce(store, site_views(), outbox) == 1
+    assert messages.announce(store, site_views(), outbox) == 0
+    (m,) = outbox.sent
+    assert (m.topic, m.effective_priority) == ("hub-alarms", 4)
+    assert m.body == "operator changed: Alarms off."
+
+
+# ---------------------------------------------------------------- shadow
+def collect_args(tmp_path, **kw):
+    base = {
+        "views": str(VIEWS),
+        "person_store": str(tmp_path / "p.sqlite"),
+        "messages": "shadow",
+        "messages_shadow": str(tmp_path / "shadow.jsonl"),
+        "notify_ceiling": "red",
+        "notify_topic": None,
+        "notify_pairs_dir": None,
+    }
+    return Namespace(**{**base, **kw})
+
+
+def test_shadow_writes_what_would_be_sent_and_sends_nothing(
+    tmp_path, clock, registry, specs, make_hub, monkeypatch
+):
+    import homelabnext.notify
+
+    def never(*a, **k):
+        raise AssertionError("shadow built a real sender")
+
+    monkeypatch.setattr(homelabnext.notify, "NtfySender", never)
+    hub = make_hub(specs)
+    hub.record(SourceResult("job-runs", (Draft("backup", "fail", "the run failed"),)))
+    PersonStore(tmp_path / "p.sqlite", clock=clock).save(
+        "operator", Settings(0, {"security": "off"}), "operator changed it."
+    )
+    args = collect_args(tmp_path)
+    assert cli._messages(args, registry, specs, hub, clock) == 0
+    rows = [json.loads(x) for x in (tmp_path / "shadow.jsonl").read_text().splitlines()]
+    assert {(r["topic"], r["priority"]) for r in rows} >= {("hub-checks", 2), ("hub-alarms", 4)}
+    assert cli._messages(args, registry, specs, hub, clock) == 0
+    assert len((tmp_path / "shadow.jsonl").read_text().splitlines()) == len(rows)
+
+
+def test_a_failure_to_write_fails_the_run_and_is_tried_again(
+    tmp_path, clock, registry, specs, make_hub
+):
+    hub = make_hub(specs)
+    hub.record(SourceResult("job-runs", (Draft("backup", "fail", "the run failed"),)))
+    args = collect_args(tmp_path, messages_shadow=str(tmp_path / "no" / "such.jsonl"))
+    assert cli._messages(args, registry, specs, hub, clock) == 1
+    args = collect_args(tmp_path)
+    assert cli._messages(args, registry, specs, hub, clock) == 0
+    assert "the run failed" in (tmp_path / "shadow.jsonl").read_text()
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--messages", "shadow"],
+        ["--messages", "shadow", "--views", str(VIEWS)],
+        ["--messages", "on"],
+    ],
+)
+def test_collect_needs_the_views_and_the_shadow_file(tmp_path, flags, capsys):
+    from test_status_views_preview import REGISTRY
+
+    argv = ["collect", "--registry", str(REGISTRY), "--state", str(tmp_path / "s.json"), *flags]
+    assert cli.main(argv) == 2
+    assert "needs --" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- the views check
+def test_the_example_views_give_every_source_a_category(registry, specs):
+    doc = load_views(VIEWS, registry, specs)
+    assert len(doc["messages"]["categories"]) == 9
+    assert messages.problems(doc, specs) == []
+
+
+@pytest.mark.parametrize(
+    "change, problem",
+    [
+        (lambda d: d["sources"].pop("job-runs"), "'job-runs' has no category"),
+        (lambda d: d["sources"].update({"job-runs": {"category": "nope"}}), "is not a category"),
+        (lambda d: d["sources"].update({"gone": {"category": "data"}}), "unknown status source"),
+        (lambda d: d["messages"].update(change_category="cards"), "does not send"),
+        (lambda d: d["messages"].update(change_category="nope"), "is not a category"),
+        (lambda d: d.pop("messages"), "needs the messages block"),
+        (lambda d: d["sources"].update({"job-runs": {}}), "schema: sources/job-runs"),
+        (
+            lambda d: d["sources"].update({"job-runs": {"no_switch": "disk"}}),
+            "schema: sources/job-runs",
+        ),
+    ],
+)
+def test_the_views_check_refuses(registry, specs, change, problem):
+    doc = copy.deepcopy(load_views(VIEWS, registry, specs))
+    change(doc)
+    assert any(problem in p for p in views_problems(doc, registry, specs))
+
+
+def test_a_source_that_is_an_alarm_without_a_switch_needs_no_category(registry, specs):
+    doc = copy.deepcopy(load_views(VIEWS, registry, specs))
+    doc["sources"]["job-runs"] = {"no_switch": "mains-power"}
+    assert views_problems(doc, registry, specs) == []
+
+
+def test_a_source_generated_per_ups_takes_the_templates_category():
+    views = site_views(ups={"category": "alarms"})
+    assert messages.problems(views, [SPECS[-1]]) == []
+
+
+def test_require_messages_fails_a_views_file_without_categories(tmp_path, registry, capsys):
+    import yaml
+    from test_status_views_preview import REGISTRY
+
+    doc = yaml.safe_load(VIEWS.read_text())
+    del doc["messages"], doc["sources"]
+    path = tmp_path / "views.yml"
+    path.write_text(yaml.safe_dump(doc))
+    argv = ["views", "check", str(path), "--registry", str(REGISTRY)]
+    assert cli.main(argv) == 0
+    assert cli.main([*argv, "--require-messages"]) == 1
+    assert "no messages block" in capsys.readouterr().err
+    with pytest.raises(ViewsError):
+        load_views(tmp_path / "views.yml", registry, [spec("nobody")])
+
+
+# ---------------------------------------------------------------- the section says off
+class Off:
+    def __init__(self, *cids):
+        self.cids = set(cids)
+
+    def off(self):
+        return self.cids
+
+
+def test_a_section_says_which_of_its_categories_are_off(registry, specs, clock, make_hub):
+    from homelabnext.status import build_status
+
+    views = load_views(VIEWS, registry, specs)
+    doc = build_status(make_hub(specs).snapshot(), views, registry, specs)
+    site = hud.HudSite(views, specs, clock=clock)
+    plain = site.root("", doc, "operator")[2]
+    assert b"Messages off" not in plain and b"/settings" not in plain
+    site.messages = Off()
+    on = site.root("", doc, "operator")[2].decode()
+    assert "Messages off" not in on and '<a href="/settings">' in on
+    site.messages = Off("alarms")
+    html = site.root("", doc, "operator")[2].decode()
+    assert html.count("Messages off: Alarms.") == 1

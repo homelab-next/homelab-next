@@ -65,6 +65,42 @@ words:
       title: Scheduled jobs
       needs: the records of each host's last job run, delivered to the hub
 
+# the kinds of message the hub sends (docs/status.md, "Messages by category"): the categories are
+# the site's own.  `level`: off, quiet or loud until a person saves another on /settings.  With
+# this block every registered source says below which category its items are.
+messages:
+  change_category: alarms
+  categories:
+    decisions: {title: Decisions, level: loud}
+    alarms: {title: Alarms, level: loud}
+    cards: {title: Graphics card failures, level: loud, hub_sends: false}
+    security: {title: Security alerts, level: loud}
+    hardware: {title: Hardware, level: loud}
+    checks: {title: Backups and checks, level: quiet}
+    data: {title: Data and logs, level: quiet}
+    agents: {title: Agents you sent, level: quiet}
+    brief: {title: Daily brief, level: "off"}
+
+# one category per source; `no_switch` (dead-man, gpu-temperature, mains-power) instead, for a
+# source that is one of the alarms the hub never sends
+sources:
+  agent-push: {category: agents}
+  agent-spool: {category: agents}
+  agentmetry-audit: {category: agents}
+  agentmetry-trail: {category: agents}
+  approvals: {category: decisions}
+  automation-executions: {category: checks}
+  dataflow-status: {category: data}
+  invariants: {category: checks}
+  job-runs: {category: checks}
+  metrics-alerts: {category: alarms}
+  metrics-targets: {category: alarms}
+  notify-health: {category: alarms}
+  orchestrator-queues: {category: agents}
+  orchestrator-runs: {category: agents}
+  proposals: {category: decisions}
+  uptime-monitors: {category: alarms}
+
 hud:
   sections:
     alarms: {select: {sources: [metrics-alerts]}, opens: fleet}

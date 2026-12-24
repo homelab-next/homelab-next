@@ -60,7 +60,7 @@ from homelabnext import paths, tlp
 from homelabnext._yaml import UniqueKeyLoader
 from homelabnext.registry.model import Registry
 
-from . import release, webapp
+from . import messages, release, webapp
 from .model import SEVERITY, STATES, SourceSpec, worst
 
 STATUS_SCHEMA = "homelabnext.status/1"
@@ -185,8 +185,9 @@ AGENT_ROUTES = ("/agents", "/agents/session", "/activity", "/activity.csv", "/ac
 #: pages.  Their ceiling is :data:`PUBLIC_CEILING`, for every viewer
 RELEASED_ROUTES = ("/", "/index.html", "/status.json", *AGENT_ROUTES)
 #: the private tier (the detail pages and the access log) and the broker Approvals page with its
-#: one ``POST``: served only through the trusted front door; this route or below it
-PRIVATE_ROUTES = ("/private", "/approvals")
+#: one ``POST``, and the message settings with theirs: served only through the trusted front door;
+#: this route or below it
+PRIVATE_ROUTES = ("/private", "/approvals", "/settings")
 
 
 def route_ceiling(route: str) -> tlp.Label | None:
@@ -283,6 +284,7 @@ def views_problems(
         out += _unregistered("shell.act_via", doc["shell"]["act_via"], registry)
     out += hud_problems(doc, specs)
     out += words_problems(doc, specs, registry)
+    out += messages.problems(doc, specs)
     problems = ceiling_problems(doc, releases)
     if specs is not None:
         problems += source_label_problems(doc, specs, releases)

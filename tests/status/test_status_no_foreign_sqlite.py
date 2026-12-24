@@ -2,8 +2,8 @@
 """ADR-0040 decision 2: no status code path opens a SQLite file outside its own state directory.
 
 The hub reads another module's telemetry through a status source file, never its database.  The
-only status modules that may touch SQLite are the two that keep the hub's own stores (the agent
-activity store and the HUD history, both under the hub's state directory)."""
+only status modules that may touch SQLite are the three that keep the hub's own stores (the agent
+activity store, the HUD history and the persons' settings, all under the hub's state directory)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 STATUS = ROOT / "homelabnext" / "status"
 #: the hub's own stores, under its own state directory
-OWN_STATE = {"agents/store.py", "hud_history.py"}
+OWN_STATE = {"agents/store.py", "hud_history.py", "person_store.py"}
 #: modules whose import is a database open of another module's store
 FOREIGN = ("sqlite3", "homelabnext._sqlite", "homelabnext.orchestration.store")
 

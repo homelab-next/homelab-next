@@ -1,0 +1,283 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The hub's messages by category (ADR-0065 decision 7).
+
+The site's views name the categories (``messages``) and, per status source, the category of its
+items (``sources``).  :func:`send` tells the shared state-diffed Notifier about every item: one
+message when it goes wrong, one when it is over, on the topic of its category.  A category is
+``off`` (not sent), ``quiet`` (priority 2) or ``loud`` (priority 4); in a person's night hours
+loud is quiet.  A topic is shared by everyone who follows it, so of the settings the persons saved
+the loudest counts: one person's ``off`` never silences another's phone.
+
+**Three alarms are never sent from here** (:data:`NO_SWITCH`): the metrics dead-man, a card over
+its temperature and mains power lost ring without the hub, and the hub has no sender for them: a
+source the views mark ``no_switch``, the alerts of :data:`OWN_SENDER_ALERTS` among the items of an
+alerts source, and a UPS reading on battery.
+
+:class:`ShadowSender` writes a line per message instead of sending it, so that a week of what the
+hub would send can be read beside what rings now.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from datetime import UTC, datetime
+from typing import Any
+
+from homelabnext.notify.core_pairs import STATUS_ITEM
+
+from . import power
+from .model import SourceSpec
+
+LEVELS = ("off", "quiet", "loud")
+PRIORITY = {"quiet": 2, "loud": 4}
+MODES = ("off", "shadow", "on")
+PREFIX = "hub-message"
+PROBLEM_TITLE, RECOVERY_TITLE = STATUS_ITEM
+#: the alarms that have no switch on the hub, by the word a source's ``no_switch`` uses
+NO_SWITCH = {
+    "dead-man": "the metrics dead-man",
+    "gpu-temperature": "a card over its temperature",
+    "mains-power": "mains power lost",
+}
+#: the alert rules of this repository that are one of :data:`NO_SWITCH`
+OWN_SENDER_ALERTS = frozenset(
+    {"Watchdog", "GpuTemperatureCritical", "UpsOnBattery", "UpsLowBattery"}
+)
+_SENTENCE = 300
+
+
+def entry_of(
+    entries: Mapping[str, Mapping[str, Any]], sid: str, spec: SourceSpec | None
+) -> Mapping[str, Any] | None:
+    """The views' entry of a source: by its id, or, for a source generated per UPS, by the
+    template's."""
+    if sid in entries:
+        return entries[sid]
+    if spec is None or not spec.mapping.get("ups"):
+        return None
+    templates = [e for e in entries if sid.startswith(f"{e}-")]
+    return entries[max(templates, key=len)] if templates else None
+
+
+def problems(doc: Mapping[str, Any], specs: Sequence[SourceSpec] | None) -> list[str]:
+    """The cross-checks of ``messages`` and ``sources``: a category a source or a settings change
+    names exists, a source named is registered, and, with a ``messages`` block, every registered
+    source has a category or says which alarm without a switch it is."""
+    block = doc.get("messages")
+    entries = doc.get("sources") or {}
+    if block is None:
+        return ["sources: needs the messages block that names the categories"] if entries else []
+    categories = block["categories"]
+    out = []
+    change = block["change_category"]
+    if change not in categories:
+        out.append(f"messages: change_category {change!r} is not a category")
+    elif not categories[change].get("hub_sends", True):
+        out.append(f"messages: change_category {change!r} is a category the hub does not send")
+    out += [
+        f"sources {sid}: {said['category']!r} is not a category"
+        for sid, said in sorted(entries.items())
+        if "category" in said and said["category"] not in categories
+    ]
+    if specs is None:
+        return out
+    used = set()
+    for spec in specs:
+        said = entry_of(entries, spec.id, spec)
+        if said is None:
+            out.append(f"sources: status source {spec.id!r} has no category")
+        else:
+            used.update(k for k, v in entries.items() if v is said)
+    known = {s.id for s in specs}
+    out += [f"sources {sid}: unknown status source" for sid in sorted(set(entries) - known - used)]
+    return out
+
+
+def switchable(views: Mapping[str, Any]) -> list[str]:
+    """The categories the hub sends for, in the views' order: those of a source of its own."""
+    block = views.get("messages") or {}
+    used = {said.get("category") for said in (views.get("sources") or {}).values()}
+    used.add(block.get("change_category"))
+    return [
+        cid
+        for cid, c in (block.get("categories") or {}).items()
+        if c.get("hub_sends", True) and cid in used
+    ]
+
+
+def _in_night(start: str, end: str, hhmm: str) -> bool:
+    if not start or not end or start == end:
+        return False
+    return start <= hhmm < end if start < end else hhmm >= start or hhmm < end
+
+
+def effective(views: Mapping[str, Any], people: Iterable[Any], now: float) -> dict[str, str]:
+    """Category to the level a message of it goes out with at ``now``: the loudest of what the
+    persons who saved settings have, else the category's default.  ``people``: objects with
+    ``levels``, ``night_start`` and ``night_end`` (UTC ``HH:MM``)."""
+    categories = (views.get("messages") or {}).get("categories") or {}
+    people = list(people)
+    hhmm = datetime.fromtimestamp(now, UTC).strftime("%H:%M")
+    out = {}
+    for cid, c in categories.items():
+        said = []
+        for p in people:
+            level = p.levels.get(cid, c["level"])
+            if level == "loud" and _in_night(p.night_start, p.night_end, hhmm):
+                level = "quiet"
+            said.append(level)
+        out[cid] = max(said or [c["level"]], key=LEVELS.index)
+    return out
+
+
+def topic_of(views: Mapping[str, Any], cid: str) -> str:
+    return views["messages"]["categories"][cid].get("topic") or f"hub-{cid}"
+
+
+class ShadowSender:
+    """Appends each message as one JSON line to ``path`` and sends nothing."""
+
+    def __init__(self, path: str | os.PathLike[str], clock: Callable[[], float]) -> None:
+        self.path = path
+        self.clock = clock
+
+    def send(self, message: Any) -> None:
+        at = datetime.fromtimestamp(self.clock(), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        row = {
+            "at": at,
+            "topic": message.topic,
+            "priority": message.effective_priority,
+            "title": message.title,
+            "body": message.body,
+        }
+        fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8", errors="backslashreplace") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def _own_alarm(spec: SourceSpec | None, item: str) -> bool:
+    if spec is None or spec.mapping.get("builtin") != "prometheus-alerts":
+        return False
+    return item.split(":", 1)[0] in OWN_SENDER_ALERTS
+
+
+def send(
+    hub: Any,
+    views: Mapping[str, Any],
+    notifier: Any,
+    people: Iterable[Any],
+    now: float | None = None,
+) -> list[str]:
+    """Report every item and source to ``notifier``; the keys a message was sent for.  As
+    :meth:`.hub.StatusHub.notify`: a stale source is one message and its items are held, an
+    ``unknown`` reading is not a recovery, and an item its source no longer reports is over."""
+    from homelabnext.notify import Message
+
+    if not views.get("messages"):
+        return []
+    if not notifier.is_registered(PROBLEM_TITLE):
+        notifier.register_pair(PROBLEM_TITLE, RECOVERY_TITLE)
+    now = hub.clock() if now is None else now
+    categories = views["messages"]["categories"]
+    change = views["messages"]["change_category"]
+    entries = views.get("sources") or {}
+    words = (views.get("words") or {}).get("sources") or {}
+    levels = effective(views, people, now)
+    srcs = hub.sources(now)
+    dead = {s["id"] for s in srcs if s["state"] == "stale"}
+    obs = hub.observations(now)
+    on_battery = {
+        (spec.id, row["item"])
+        for spec, _, row in power._ups_rows(hub.specs, obs)
+        if power.power_state(row.get("flags")) in ("on-battery", "low-battery")
+    }
+    rows = [r for r in obs if r["source"] not in dead]
+    rows += [
+        {"source": s["id"], "module": s["module"], "item": "_source", "state": s["state"],
+         "summary": s["error"] or f"source {s['id']} is {s['state']}"}
+        for s in srcs
+    ]  # fmt: skip
+    sent: list[str] = []
+    seen: set[str] = set()
+    uncategorised: set[str] = set()
+    for row in rows:
+        sid, item = row["source"], row["item"]
+        key = f"{PREFIX}/{sid}/{row['module']}/{item}"
+        seen.add(key)
+        spec = hub.specs.get(sid)
+        said = entry_of(entries, sid, spec) or {}
+        if said.get("no_switch") or _own_alarm(spec, item) or (sid, item) in on_battery:
+            continue
+        cid = said.get("category")
+        if cid not in categories:  # never silently never sent
+            uncategorised.add(sid)
+            cid = change
+        category = categories[cid]
+        if not category.get("hub_sends", True):
+            continue
+        if row["state"] == "unknown" and notifier.state_of(key) != "ok":
+            continue  # not measured is not a recovery
+        problem = row["state"] in hub.notify_on
+        if levels[cid] == "off":
+            if not problem:
+                notifier.clear(key)  # over while off: nothing is owed about it later
+            continue
+        title = (words.get(sid) or {}).get("title") or sid
+        thing = title if item == "_source" else f"{title}, {item}"
+        sentence = " ".join(str(row["summary"]).split())[:_SENTENCE]
+        head = f"{category['title']}: {thing}"
+        msg = Message(
+            key=key,
+            title=PROBLEM_TITLE,
+            body=f"{head}: {sentence}" if problem else f"{head} is over: {sentence}",
+            level="warn",
+            priority=PRIORITY[levels[cid]] if problem else None,
+            tags=("status", cid),
+            topic=topic_of(views, cid),
+        )
+        if not problem:
+            msg = Message(key=key, title=PROBLEM_TITLE, body=msg.body, topic=msg.topic)
+        if notifier.report(key, "problem" if problem else "ok", msg):
+            sent.append(key)
+    for sid in sorted(uncategorised):
+        print(f"hnx status messages: source {sid!r} has no category", file=sys.stderr)
+    pre = f"{notifier.namespace}/{PREFIX}/"
+    for nk in sorted(notifier.store.keys()):
+        key = nk[len(notifier.namespace) + 1 :]
+        if not nk.startswith(pre) or key in seen or key.split("/")[1] in dead:
+            continue
+        if notifier.state_of(key) != "ok":
+            body = f"{key[len(PREFIX) + 1 :]} is no longer reported by its source."
+            msg = Message(key=key, title=PROBLEM_TITLE, body=body, tags=("status",))
+            if notifier.report(key, "ok", msg):
+                sent.append(key)
+    return sent
+
+
+def announce(store: Any, views: Mapping[str, Any], sender: Any) -> int:
+    """One loud message per change of settings not yet told, whatever the settings say; how many
+    were sent.  A change is marked told only after its message went."""
+    from homelabnext.notify import Message
+
+    block = views.get("messages")
+    if not block:
+        return 0
+    count = 0
+    for seq, text in store.unannounced():
+        sender.send(
+            Message(
+                key=f"{PREFIX}-settings/{seq}",
+                title="Message settings changed",
+                body=text,
+                level="warn",
+                priority=PRIORITY["loud"],
+                tags=("status", "settings"),
+                topic=topic_of(views, block["change_category"]),
+            )
+        )
+        store.announced(seq)
+        count += 1
+    return count

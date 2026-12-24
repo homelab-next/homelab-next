@@ -131,8 +131,17 @@ argument_specs:
         default: ""
       status_hub_notify_ceiling:
         type: str
-        description: "The notify channel's TLP ceiling (ADR-0033), used with a topic."
+        description: "The notify channel's TLP ceiling (ADR-0033), used with a topic and with messages by category."
         default: red
+      status_hub_messages:
+        type: str
+        description: "Messages by category (hnx status collect --messages): off, shadow (writes what would be sent beside the state file, sends nothing) or on. Needs status_hub_views_file with a messages block, and status_hub_collect."
+        choices: ["off", "shadow", "on"]
+        default: "off"
+      status_hub_person_store:
+        type: path
+        description: "A file under the state directory for each person's message settings (hnx status serve --person-store): serves /settings, which needs the Approvals page. Empty: no page."
+        default: ""
       status_hub_guests_src:
         type: str
         description: "A directory on the controller of guest files (guests/*.yml, flat, with the _nodes.yml, _baselines.yml and _backup_policies.yml beside them) copied to <status_hub_config_dir>/guests: the Topology and Baselines pages and the topology, dataflow and schedule JSON (hnx status serve --guests). Needs status_hub_site_src; empty: none."

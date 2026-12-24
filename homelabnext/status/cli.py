@@ -86,7 +86,7 @@ from homelabnext._mcp_serve import sigterm_ends_at_once
 from homelabnext.notify.ceiling import ceiling_arg
 from homelabnext.registry.model import RegistryError, load
 
-from . import catalog
+from . import catalog, messages
 from .model import parse_iso, sources_from_registry
 from .views import ViewsError, ViewsUnreadable, build_status, load_views
 
@@ -252,6 +252,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         help="also print the document a tier is shown, built from --state (no server): public "
         "is status.json through its release transform, private the whole document",
     )
+    p.add_argument(
+        "--require-messages",
+        action="store_true",
+        help="fail when the views name no message categories (a hub that sends by category)",
+    )
     common(p, state=True)
     p = sub.add_parser("collect", help="one collection pass over the due sources")
     common(p, state=True)
@@ -292,6 +297,20 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         help="with --notify-topic, write the notify pairs held to DIR/status.json for the module "
         "census (an existing directory; the census reads /var/lib/homelabnext/notify-pairs)",
     )
+    p.add_argument("--views", help="views.yml: with --messages, the categories of the messages")
+    p.add_argument(
+        "--messages",
+        choices=messages.MODES,
+        default="off",
+        help="messages by category (needs --views): shadow writes what would be sent to "
+        "--messages-shadow and sends nothing; on sends through the registry's notify service",
+    )
+    p.add_argument(
+        "--messages-shadow", metavar="FILE", help="the file --messages shadow appends to"
+    )
+    p.add_argument(
+        "--person-store", metavar="FILE", help="the settings persons saved on serve's /settings"
+    )
     agents_opt(p)
     p = sub.add_parser("render", help="write the static page and status.json")
     common(p, views=True, state=True)
@@ -308,6 +327,18 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     map_opts(p)
     agents_opt(p)
     p = sub.add_parser("serve", help="serve the page and status.json live (GET only)")
+    p.add_argument(
+        "--person-store",
+        metavar="FILE",
+        help="keep each person's message settings here (SQLite) and serve /settings (needs "
+        "approvals: in --agents and messages: in --views)",
+    )
+    p.add_argument(
+        "--messages",
+        choices=messages.MODES,
+        default="off",
+        help="what collect does with the messages, so /settings says it",
+    )
     common(p, views=True, state=True)
     remote_opts(p, 8099)
     p.add_argument(
@@ -518,6 +549,9 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         except ViewsError as exc:
             print(f"hnx status views: {exc}", file=sys.stderr)
             return 2 if isinstance(exc, ViewsUnreadable) else 1
+        if args.require_messages and not doc.get("messages"):
+            print(f"hnx status views: {args.file} has no messages block", file=sys.stderr)
+            return 1
         ok = f"views: ok ({args.file}: {len(doc['menu'])} menu entries)"
         if args.preview is None:
             print(ok)
@@ -532,13 +566,28 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         print(f"hnx status: {exc}", file=sys.stderr)
         return 2
     if args.cmd == "collect":
-        if args.notify_topic:
+        if args.messages != "off":
+            missing = [
+                flag
+                for flag, value in (
+                    ("--views", args.views),
+                    ("--messages-shadow", args.messages_shadow or args.messages == "on"),
+                )
+                if not value
+            ]
+            if missing:
+                print(
+                    f"hnx status collect: --messages {args.messages} needs {', '.join(missing)}",
+                    file=sys.stderr,
+                )
+                return 2
+        if args.notify_topic or args.messages != "off":
             from homelabnext.notify.ceiling import channel_ceiling
 
             try:  # ADR-0033 decision 6: the channel's ceiling, from its row or the flag
                 args.notify_ceiling = channel_ceiling(args.notify_ceiling, reg)
             except ValueError as exc:
-                print(f"hnx status collect: --notify-topic needs a ceiling: {exc}", file=sys.stderr)
+                print(f"hnx status collect: notifying needs a ceiling: {exc}", file=sys.stderr)
                 return 2
         return _collect(args, reg, specs, clock, store)
     if args.cmd == "ingest":
@@ -617,6 +666,9 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         opens=_opens(views, reg),
         waiting=approvals.waiting if approvals is not None else None,
     )
+    settings = _settings_site(args, views, approvals, clock)
+    if hud is not None:
+        hud.messages = settings
     document = DocumentMemo(
         lambda: _document(args, reg, specs, views, clock, site, approvals=served, maps=maps),
         lambda: _document_inputs(args, store),
@@ -640,6 +692,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             approved=_approved_site(args, clock),
             baselines=_baseline_site(args),
             approvals=approvals,
+            settings=settings,
             maps=maps,
             hud=hud,
             app=_app_site(hud, approvals, brief, views, registers),
@@ -896,6 +949,25 @@ def _approvals_site(cfg, clock: Callable[[], float], views):
     )
 
 
+def _settings_site(args, views, approvals, clock: Callable[[], float]):
+    """The message settings page, with ``--person-store``; without the Approvals page's door or
+    the categories there is none, and that is said."""
+    if not args.person_store:
+        return None
+    if approvals is None or not views.get("messages"):
+        print(
+            "hnx status serve: --person-store: no /settings without approvals: in --agents and "
+            "messages: in --views",
+            file=sys.stderr,
+        )
+        return None
+    from .person_store import PersonStore
+    from .settings_page import SettingsSite
+
+    store = PersonStore(args.person_store, clock=clock)
+    return SettingsSite(approvals, store, views, mode=args.messages)
+
+
 def _names(reg, guests, registers):
     """The plain names of the signed-in pages: hosts from the registry, guests from ``--guests``,
     criteria from the ``--registers`` page (read per page: the register changes under us)."""
@@ -1045,6 +1117,63 @@ def _publisher(args, cfg):
     return bus_publisher(pub, args.publish_source)
 
 
+def _messages(args, reg, specs, hub, clock: Callable[[], float]) -> int:
+    """The messages by category (:mod:`.messages`).  The collection is done and saved already: a
+    failure here is said and makes the run fail, and what was not sent is tried again."""
+    from homelabnext.notify import CeilingSender, Notifier, NtfySender
+    from homelabnext.notify.ceiling import ceiling_from_flag
+    from homelabnext.notify.record import record_in
+    from homelabnext.registry.resolver import Resolver
+
+    from .person_store import PersonStore, StoreError
+
+    try:
+        views = load_views(args.views, reg, specs)
+    except ViewsError as exc:
+        print(f"hnx status collect: messages: {exc}", file=sys.stderr)
+        return 1
+    if not views.get("messages"):
+        print(f"hnx status collect: messages: {args.views} has no messages block", file=sys.stderr)
+        return 1
+    code, people, store = 0, [], None
+    if args.person_store:
+        store = PersonStore(args.person_store, clock=clock)
+        try:
+            people = store.people()
+        except StoreError as exc:  # the defaults ring at least as loud as silence
+            print(f"hnx status collect: message settings: {exc}", file=sys.stderr)
+            code, store = 1, None
+    live = args.messages == "on"
+    inner = (
+        NtfySender(
+            default_topic=messages.topic_of(views, views["messages"]["change_category"]),
+            resolver=Resolver(reg),
+        )
+        if live
+        else messages.ShadowSender(args.messages_shadow, clock)
+    )
+    sender = CeilingSender(inner, ceiling_from_flag(args.notify_ceiling))
+    record = None
+    if live and not args.notify_topic:  # else the notifier above records the same pair
+        record = record_in(args.notify_pairs_dir, "status")
+    notifier = Notifier(
+        sender,
+        hub.store,
+        clock=clock,
+        record=record,
+        namespace="messages" if live else "messages-shadow",
+    )
+    word = "sent" if live else "written, not sent"
+    try:
+        told = messages.announce(store, views, sender) if store is not None else 0
+        sent = messages.send(hub, views, notifier, people)
+    except Exception as exc:
+        print(f"hnx status collect: messages: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+    print(f"messages by category {word}: {len(sent) + told}")
+    return code
+
+
 def _collect(args, reg, specs, clock: Callable[[], float], store=None) -> int:
     from .agents.config import secret_lookup
     from .collectors import CollectContext, UrllibClient, registry_endpoint
@@ -1100,5 +1229,8 @@ def _collect(args, reg, specs, clock: Callable[[], float], store=None) -> int:
         notifier = Notifier(sender, hub.store, clock=clock, record=record)
         sent = hub.notify(notifier)
         print(f"notifications sent: {len(sent)}")
+    code = 0
+    if args.messages != "off":
+        code = _messages(args, reg, specs, hub, clock)
     print(f"collected {len(results)} source(s) into {args.state}")
-    return 0
+    return code
