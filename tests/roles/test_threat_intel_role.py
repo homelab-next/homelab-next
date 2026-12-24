@@ -737,7 +737,11 @@ def test_restore_loads_the_dump_proves_the_counts_before_starting_and_sets_the_k
     )
     start = max(i for i, c in enumerate(calls) if f"up -d --wait {APP}" in c)
     assert stop < load < start
-    assert any("supervisorctl" in c and "start" in c for c in calls[start:])
+    # restarted after the first start on the imported database, before any key is set on it
+    restart = next(i for i, c in enumerate(calls) if i > start and f" restart {APP}" in c)
+    key = next(i for i, c in enumerate(calls) if i > start and "change_authkey" in c)
+    assert restart < key
+    assert any("supervisorctl" in c and "start" in c for c in calls[restart:])
     assert (tmp_path / "keys.log").read_text().splitlines()[0] == "admin@example.internal"
     assert (
         any("change_pw" in c for c in calls[start:]) or (tmp_path / "st" / "password_set").exists()
