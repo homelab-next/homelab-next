@@ -89,6 +89,34 @@
   no_log: true
   when: assemblyline_start | bool and assemblyline_admin_set_from_store | bool
 
+# The key's value goes on stdin, as above. An account an administrator switched off stays off.
+- name: Make the accounts that can only hand in files
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - -f
+      - "{{ assemblyline_dir }}/docker-compose.yml"
+      - exec
+      - -T
+      - -e
+      - HNX_MODE=handin
+      - -e
+      - "HNX_HANDIN_USER={{ item.key }}"
+      - ui
+      - python3
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'hnx-al-configure.py') }}"
+    stdin: "{{ lookup('hnx_secret', item.value) }}"
+  loop: "{{ assemblyline_handin_accounts | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: assemblyline_handin_set
+  changed_when: "'HNX-HANDIN changed' in assemblyline_handin_set.stdout"
+  failed_when: assemblyline_handin_set.rc != 0 or 'HNX-HANDIN ' not in assemblyline_handin_set.stdout
+  no_log: true
+  when: assemblyline_start | bool
+
 - name: Queue the wanted services that are not installed
   ansible.builtin.include_tasks: exec.yml
   vars:

@@ -58,6 +58,9 @@ assemblyline_admin_login_ref: secret:assemblyline/admin-password
 # (for replacing it). false (the default): the value only creates the account on an empty datastore,
 # and a password changed in the web interface stays.
 assemblyline_admin_set_from_store: false
+# accounts that can only hand in files: {account: secret:<name of its API key's value>}. A program signs in with the
+# headers X-USER: <account> and X-APIKEY: folder:<value>; it can start a submission and read no result, file or service setting.
+assemblyline_handin_accounts: {}
 assemblyline_elastic_login_ref: secret:assemblyline/elastic-password
 assemblyline_filestore_login_ref: secret:assemblyline/filestore-password
 assemblyline_service_api_ref: secret:assemblyline/service-api-key
