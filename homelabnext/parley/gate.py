@@ -117,9 +117,8 @@ class Gate:
                 words += n
                 continue
             cut = True
-            room = self.max_words - words
-            if room >= 3:  # the sentence that crosses the limit is cut to what is left
-                kept.append(" ".join(sentence.split()[:room]).rstrip(",;:") + ".")
+            if not kept:  # nothing said yet: the start of a long sentence is better than silence
+                kept.append(" ".join(sentence.split()[: self.max_words]).rstrip(",;:") + ".")
             break
         return GateResult(" ".join(kept), bool(found or dropped or cut))
 

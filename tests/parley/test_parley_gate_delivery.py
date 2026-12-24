@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import time
 
 import pytest
@@ -20,11 +21,14 @@ from parley_fakes import (
     LOOP,
     FakeBroker,
     FakeTts,
+    call_delta,
+    delta,
     fake_mcp,
     fake_model,
     key_file,
     resolver,
     settings,
+    sse,
     text_round,
     tool_json,
     tool_round,
@@ -33,6 +37,7 @@ from parley_fakes import (
 
 from homelabnext import cases_mcp, notevault_mcp
 from homelabnext.parley.agent import NOT_SENT, read_back
+from homelabnext.parley.cancel import Cancel
 from homelabnext.parley.delivery import NOTIFY_BYTES, Delivery, facts, render
 from homelabnext.parley.dispatch import Detail, Dispatcher, StartError, schema_problem
 from homelabnext.parley.gate import ON_SCREEN, Gate, GatedSpeech
@@ -281,6 +286,15 @@ def test_lists_beyond_three_items_and_long_answers_are_cut():
     assert len(Gate().answer(long).text.split()) <= 70
 
 
+def test_an_answer_ends_with_a_whole_sentence_unless_its_first_one_is_too_long():
+    got = Gate(max_words=8).answer("Two points are open. The first of them is to block the sender.")
+    assert got.text == "Two points are open." and got.removed
+    got = Gate(max_words=5).answer(
+        "Two points are open, and the first is to block the sender. Bye."
+    )
+    assert got.text == "Two points are open, and." and got.removed
+
+
 def test_the_gate_holds_for_disguised_values():
     cases = [
         "\uff11\uff19\uff12\uff0e\uff10\uff0e\uff12\uff0e\uff14\uff14",  # full-width digits and dots
@@ -355,6 +369,111 @@ def test_the_read_back_precedes_the_answer_and_is_spoken_first(world):
     first, second = recs(sink)  # the name comes from the list, called by code and logged so
     assert (first["initiator"], first["tool"], second["initiator"], second["tool"]) == (
         "code", "iris_list_cases", "model", "iris_list_case_notes")  # fmt: skip
+
+
+def test_the_case_is_said_while_the_model_still_works_and_only_once(world):
+    rounds = [
+        tool_round("iris_list_case_notes", {"case_id": 15}),
+        text_round("Two notes are open."),
+    ]
+    p, tts, _n, _m, model, _sink = world(rounds)
+    first = threading.Event()
+    speak = tts.speak
+    tts.speak = lambda s: (speak(s), first.set())
+    asked = p._model.chat
+
+    def chat(messages, tools, **kw):  # the second round begins only when the case has been said
+        assert len(model.requests) == 0 or first.wait(5)
+        return asked(messages, tools, **kw)
+
+    p._model.chat = chat
+    ans = p.ask("what is open on case 15")
+    assert tts.sentences[:2] == ["Case 15, one five, Ledger intrusion.", "Two notes are open."]
+    assert ans.text == tts.heard and tts.heard.count("Ledger intrusion") == 1
+
+
+def test_a_slow_voice_costs_the_model_no_time(world):
+    p, tts, _n, _m, model, _sink = world(
+        [tool_round("iris_list_case_notes", {"case_id": 15}), text_round("Two notes are open.")]
+    )
+    answered, voices = threading.Event(), []
+    speak, asked = tts.speak, p._model.chat
+
+    def chat(messages, tools, **kw):
+        reply = asked(messages, tools, **kw)
+        if len(model.requests) == 2:
+            answered.set()
+        return reply
+
+    p._model.chat = chat
+
+    def slow(sentence):
+        voices.append(threading.current_thread())  # before any wait: the test joins them all
+        assert answered.wait(5), "the model waited for the voice"
+        if threading.current_thread() is not threading.main_thread():
+            time.sleep(0.2)  # the answer is ready long before the case has been said
+        speak(sentence)
+
+    tts.speak = slow
+    p.ask("what is open on case 15")
+    for thread in set(voices) - {threading.main_thread()}:
+        thread.join(5)
+    case, answer = "Case 15, one five, Ledger intrusion.", "Two notes are open."
+    assert tts.sentences == [case, answer, ON_SCREEN]
+
+
+def test_speech_that_fails_at_the_read_back_is_told_and_tried_no_more(world):
+    p, tts, *_ = world(
+        [tool_round("iris_list_case_notes", {"case_id": 15}), text_round("Two notes are open.")]
+    )
+    tried = []
+
+    def down_once(sentence):
+        tried.append(sentence)
+        if len(tried) == 1:
+            raise OSError("no speech")
+
+    tts.speak = down_once
+    ans = p.ask("what is open on case 15")
+    assert ans.text.startswith("Case 15, one five, Ledger intrusion. Two notes are open.")
+    assert "Speech is down; the answer is shown as text." in ans.notes and len(tried) == 1
+
+
+def test_the_page_shows_the_case_that_was_said_before_an_unknown_one(world):
+    p, tts, *_ = world(
+        [
+            tool_round("iris_list_case_notes", {"case_id": 15}),
+            tool_round("iris_list_case_notes", {"case_id": 999}),
+        ]
+    )
+    ans = p.ask("compare case 15 and case 999")
+    assert ans.text == "Case 15, one five, Ledger intrusion. I find no case 999." == tts.heard
+
+
+def test_a_barge_in_ends_the_read_back_between_two_cases(world):
+    both = sse(
+        delta(role="assistant", content=""),
+        call_delta(0, "call_1", "iris_list_case_notes", '{"case_id": 15}'),
+        call_delta(1, "call_2", "iris_list_case_notes", '{"case_id": 16}'),
+        {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
+    )
+    p, tts, _n, _m, _l, _s = world([both, text_round("Two notes are open.")])
+    cancel, over = Cancel(), threading.Event()
+    speak = tts.speak
+
+    def interrupted(sentence):
+        speak(sentence)
+        cancel.set()
+        over.set()
+
+    tts.speak = interrupted
+    asked = p._model.chat
+    p._model.chat = lambda m, t, **kw: (
+        (m[-1]["role"] != "tool" or over.wait(5)) and asked(m, t, **kw)
+    )
+    ans = p.ask("compare cases 15 and 16", cancel=cancel)
+    time.sleep(0.1)
+    assert ans.cancelled and tts.sentences == ["Case 15, one five, Ledger intrusion."]
 
 
 def test_the_read_back_is_made_speakable_and_says_each_case_once():
