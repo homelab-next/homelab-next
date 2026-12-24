@@ -183,18 +183,51 @@ is to bring the dependencies along (vendored in the repository); bringing them b
   a network rule to Snyk, which this module does not declare. Removing the module deletes the token
   file; revoke the token at Snyk as well. Switching Snyk off removes the binary, not a token.
 
-## Models: none, and only through the site's gateway
+## After a scan: understand, validate, patch
 
-The module installs **no provider credential**, and by default no gateway key either: no scan of this
-release calls a model, so nothing would use it. With `raptor_gateway_enabled: true` the role writes
-`/etc/hnx-raptor/gateway.env` with exactly two variables: the gateway's base URL
-(`raptor_gateway_base_url`) and **this instance's own gateway key**, read by name from the secret store
-(`raptor_gateway_key_ref`, default `secret:raptor/gateway-key`; the role refuses a reference outside the
-`raptor/` namespace, and the key is a per-principal key in the gateway's own spec, ADR-0045, never the
-gateway's admin key). The file is root's, mode 0600, written in a `no_log` task: the user a scan runs as
-cannot read it. The health hook refuses it if it names anything else, and uses the key once, to ask the
-gateway for its model list (`GET /v1/models`: read-only, no model is called). Switched off again, the
-file is removed. **With the gateway off the guest needs no network rule to it.**
+A scan calls no model. These steps ask the site's gateway and are off unless `raptor_gateway_enabled`.
+
+```text
+sudo -u hnx-raptor hnx-raptor findings <scan run> [text]   # id, level, tool, rule, file:line
+sudo hnx-raptor validate <scan run> <finding id>...        # confirmed, not_confirmed or undecided
+sudo hnx-raptor patch <validate run> <finding id>          # a diff file, for a confirmed finding only
+sudo hnx-raptor understand bundle:<name>@<commit>          # what the code does, where input enters
+```
+
+- **Same walls as a scan.** The command starts as root only to read the gateway key, then is the service
+  user for good. It takes a run id, or a bundle or a path: no host, URL, model or option. It reads the
+  target again, and upstream's inventory runs with no network. The one connection is to the gateway, with
+  no proxy and no redirect, labelled TLP:red, so only a local model can serve it.
+- **Repository text is data.** Comments and docstrings are blanked before the model sees a file. A verdict
+  stands only with a quoted line of code that the program finds at that file and line among those shown.
+  An answer that does not parse is `undecided`. **It is still a model's opinion**: a string in the code can
+  try to steer it, and a quoted line shows that the line is there, not that the reasoning is right.
+- **A patch is a file** (`report/patch-<id>.diff`), built by the program from the checked edit of the
+  finding's file. Nothing applies, commits or sends it. Comments the model did not see can be lost in the
+  replaced lines; `comment_lines_dropped` counts them.
+- **Results** are runs like a scan's (`validation.json`, `patch.json`, `understanding.json`). The screen
+  shows counts, rule ids, file names and line numbers, never code.
+- **Limits** per run: `raptor_max_findings` (10), `raptor_max_files` (12, for `understand`),
+  `raptor_max_model_tokens` (300000), `raptor_analysis_timeout_s` (3600). A run that hits one, or ends
+  without the patch asked for, is `incomplete` (exit 1).
+- **Not offered:** exploits, proofs of concept against anything running, fuzzing, web or agent modes.
+
+Why not upstream's own: `understand` and `validate` run inside a Claude Code session
+(`.claude/commands/understand.md` and `validate.md`, "you are the LLM"), and `patch` is `raptor.py agentic`,
+whose providers take no endpoint of ours (below). Its source inventory (`core/inventory`) is used.
+
+## Models: only through the site's gateway
+
+The module installs **no provider credential**, and by default no gateway key either. With
+`raptor_gateway_enabled: true` the role writes `/etc/hnx-raptor/gateway.env` with exactly two variables: the
+gateway's base URL (`raptor_gateway_base_url`) and **this instance's own gateway key**, read by name from the
+secret store (`raptor_gateway_key_ref`, default `secret:raptor/gateway-key`; the role refuses a reference
+outside the `raptor/` namespace, and the key is a per-principal key in the gateway's own spec, ADR-0045,
+never the gateway's admin key). The file is root's, mode 0600, written in a `no_log` task: the user a scan
+runs as cannot read it. The health hook refuses it if it names anything else, and uses the key once, to ask
+the gateway for its model list (`GET /v1/models`: read-only, no model is called). Switched off again, the
+file is removed. The model is the role `raptor_model_role` (`main-reasoner`), which the key must allow.
+**With the gateway off the guest needs no network rule to it.**
 
 ### Can RAPTOR and Claude Code be pointed at the lab gateway? No, not at this pin
 
@@ -222,11 +255,8 @@ get around it:
    module does not set those variables.
 
 So **models only through the gateway is enforced** (no other credential or endpoint exists on the
-guest), and **LLM-assisted analysis is not offered**: the module delivers the mechanical self-assessment
-(`scan` of a repository with Semgrep and upstream's own checks, `web` against a listed lab-owned host),
-which calls no model. The wrapper passes no credential to a run at all. When the gateway serves an
-Anthropic caller route (or upstream accepts a custom OpenAI-compatible endpoint with a key), a model mode
-is a small, reviewed addition: the env file and its health check are already in place for it.
+guest). Upstream's model modes are not offered; the three steps above ask the gateway themselves. A scan
+(`scan` of a repository, `web` against a listed lab-owned host) calls no model and gets no credential.
 
 ### Web search (SearXNG): this release cannot use one
 
@@ -415,13 +445,15 @@ the allowlist are never in a snapshot.
    that change only, or `raptor_install_proxy`.
 5. Only for the gateway: `raptor_gateway_enabled`, `raptor_gateway_base_url`, the key
    `raptor/gateway-key` in the secret store and a matching caller key in the gateway's spec (a
-   per-principal key, ADR-0045).
+   per-principal key, ADR-0045). For `validate` and the others also: the guest's way out to the gateway's
+   address and port.
 
 ## Known limits
 
-- LLM-assisted modes are not offered: neither Claude Code nor RAPTOR's providers can reach the lab
-  gateway at this pin (see "Models"); only mechanical self-assessment is usable until the gateway serves
-  an Anthropic caller route or upstream accepts a custom OpenAI-compatible endpoint with a key.
+- Upstream's LLM modes are not offered (see "Models"). `understand`, `validate` and `patch` are this
+  module's own, smaller than upstream's: no hypothesis stages, no exploitability score, no test of a patch.
+  Callers are found by function name, so a context can show the wrong caller or miss one. Comments are
+  blanked by language rules; outside Python these are simple ones.
 - Upstream says of itself that it is "not polished software" and mostly AI-generated; its
   `requirements.txt` pins versions but not hashes, so the environment is as reproducible as the
   pinned versions are, not byte for byte; the pin is the source commit. The rules are recorded, not pinned.

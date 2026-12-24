@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The gateway env file, only where the site switched the gateway on: root's, 0600 (no scan uses the key,
-# so the user a scan runs as cannot read it), exactly the gateway URL and key.
+# and the steps that do read it as root before they become the service user), exactly the gateway URL and key.
 # No other provider credential is written anywhere.
 - name: Write the gateway env file (the base URL and this instance's own key)
   ansible.builtin.template:

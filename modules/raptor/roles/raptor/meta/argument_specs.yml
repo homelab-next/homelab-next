@@ -98,7 +98,7 @@ argument_specs:
         default: ''
       raptor_gateway_enabled: &gateway_enabled
         type: bool
-        description: Install the gateway's base URL and this instance's key (nothing in this release uses them).
+        description: "Install the gateway's base URL and this instance's key; only understand, validate and patch use them."
         default: false
       raptor_gateway_key_ref: &id013
         type: str
@@ -109,6 +109,26 @@ argument_specs:
         type: int
         description: Seconds after which a run is stopped and recorded timed-out.
         default: 7200
+      raptor_model_role: &model_role
+        type: str
+        description: The gateway role understand, validate and patch ask; a local one (requests are TLP:red).
+        default: main-reasoner
+      raptor_max_findings: &max_findings
+        type: int
+        description: Findings one validate run judges; more asked ends it incomplete.
+        default: 10
+      raptor_max_files: &max_files
+        type: int
+        description: Files one understand run describes; more that take input ends it incomplete.
+        default: 12
+      raptor_max_model_tokens: &max_model_tokens
+        type: int
+        description: Model tokens of one analysis run; reaching it ends the run incomplete.
+        default: 300000
+      raptor_analysis_timeout_s: &analysis_timeout
+        type: int
+        description: Seconds of model time of one analysis run; reaching it ends the run incomplete.
+        default: 3600
       raptor_targets: &id015
         type: list
         description: 'The allowlist: repo:<absolute path>, repo:<https git url>, bundle:<name> or host:<lab-owned
@@ -183,6 +203,11 @@ argument_specs:
       raptor_gateway_enabled: *gateway_enabled
       raptor_gateway_key_ref: *id013
       raptor_run_timeout_s: *id014
+      raptor_model_role: *model_role
+      raptor_max_findings: *max_findings
+      raptor_max_files: *max_files
+      raptor_max_model_tokens: *max_model_tokens
+      raptor_analysis_timeout_s: *analysis_timeout
       raptor_targets: *id015
       raptor_golang_apt_release: *id022
       raptor_known_gaps: *id018
@@ -218,6 +243,11 @@ argument_specs:
       raptor_gateway_enabled: *gateway_enabled
       raptor_gateway_key_ref: *id013
       raptor_run_timeout_s: *id014
+      raptor_model_role: *model_role
+      raptor_max_findings: *max_findings
+      raptor_max_files: *max_files
+      raptor_max_model_tokens: *max_model_tokens
+      raptor_analysis_timeout_s: *analysis_timeout
       raptor_targets: *id015
       raptor_golang_apt_release: *id022
       raptor_known_gaps: *id018
@@ -252,6 +282,11 @@ argument_specs:
       raptor_gateway_enabled: *gateway_enabled
       raptor_gateway_key_ref: *id013
       raptor_run_timeout_s: *id014
+      raptor_model_role: *model_role
+      raptor_max_findings: *max_findings
+      raptor_max_files: *max_files
+      raptor_max_model_tokens: *max_model_tokens
+      raptor_analysis_timeout_s: *analysis_timeout
       raptor_targets: *id015
       raptor_golang_apt_release: *id022
       raptor_known_gaps: *id018
@@ -286,6 +321,11 @@ argument_specs:
       raptor_gateway_enabled: *gateway_enabled
       raptor_gateway_key_ref: *id013
       raptor_run_timeout_s: *id014
+      raptor_model_role: *model_role
+      raptor_max_findings: *max_findings
+      raptor_max_files: *max_files
+      raptor_max_model_tokens: *max_model_tokens
+      raptor_analysis_timeout_s: *analysis_timeout
       raptor_targets: *id015
       raptor_golang_apt_release: *id022
       raptor_known_gaps: *id018
@@ -396,7 +436,7 @@ argument_specs:
         default: ''
       raptor_gateway_enabled:
         type: bool
-        description: Install the gateway's base URL and this instance's key (nothing in this release uses them).
+        description: "Install the gateway's base URL and this instance's key; only understand, validate and patch use them."
         default: false
       raptor_gateway_key_ref:
         type: str
@@ -407,6 +447,26 @@ argument_specs:
         type: int
         description: Seconds after which a run is stopped and recorded timed-out.
         default: 7200
+      raptor_model_role:
+        type: str
+        description: The gateway role understand, validate and patch ask; a local one (requests are TLP:red).
+        default: main-reasoner
+      raptor_max_findings:
+        type: int
+        description: Findings one validate run judges; more asked ends it incomplete.
+        default: 10
+      raptor_max_files:
+        type: int
+        description: Files one understand run describes; more that take input ends it incomplete.
+        default: 12
+      raptor_max_model_tokens:
+        type: int
+        description: Model tokens of one analysis run; reaching it ends the run incomplete.
+        default: 300000
+      raptor_analysis_timeout_s:
+        type: int
+        description: Seconds of model time of one analysis run; reaching it ends the run incomplete.
+        default: 3600
       raptor_targets:
         type: list
         description: 'The allowlist: repo:<absolute path>, repo:<https git url>, bundle:<name> or host:<lab-owned
@@ -549,7 +609,7 @@ argument_specs:
         default: ''
       raptor_gateway_enabled:
         type: bool
-        description: Install the gateway's base URL and this instance's key (nothing in this release uses them).
+        description: "Install the gateway's base URL and this instance's key; only understand, validate and patch use them."
         default: false
       raptor_gateway_key_ref:
         type: str
@@ -560,6 +620,26 @@ argument_specs:
         type: int
         description: Seconds after which a run is stopped and recorded timed-out.
         default: 7200
+      raptor_model_role:
+        type: str
+        description: The gateway role understand, validate and patch ask; a local one (requests are TLP:red).
+        default: main-reasoner
+      raptor_max_findings:
+        type: int
+        description: Findings one validate run judges; more asked ends it incomplete.
+        default: 10
+      raptor_max_files:
+        type: int
+        description: Files one understand run describes; more that take input ends it incomplete.
+        default: 12
+      raptor_max_model_tokens:
+        type: int
+        description: Model tokens of one analysis run; reaching it ends the run incomplete.
+        default: 300000
+      raptor_analysis_timeout_s:
+        type: int
+        description: Seconds of model time of one analysis run; reaching it ends the run incomplete.
+        default: 3600
       raptor_targets:
         type: list
         description: 'The allowlist: repo:<absolute path>, repo:<https git url>, bundle:<name> or host:<lab-owned

@@ -222,12 +222,20 @@ def test_the_defaults_hold_no_address_no_lab_name_and_nothing_runnable():
     assert not re.search(r"\.(casa|local|lan)\b", code)
     assert not re.search(r"https?://(?!github\.com/gadievron/raptor\.git)", code)
     assert DEFAULTS["raptor_targets"] == []  # empty by default: nothing is runnable
-    assert not [
-        k for k in DEFAULTS if re.search(r"route|model|mode|cost", k)
-    ]  # no model is offered
+    # the model is a role alias of the site's gateway, never a provider, a path or an address
+    assert not [k for k in DEFAULTS if re.search(r"route|cost|provider", k)]
+    assert DEFAULTS["raptor_model_role"] == "main-reasoner"
+    pattern = VARS["raptor_model_role_pattern"]
+    assert re.match(pattern, DEFAULTS["raptor_model_role"])
+    for bad in ("vendor/model", "https://models.example.org", "a b", ""):
+        assert not re.match(pattern, bad), bad
     assert re.fullmatch(VARS["raptor_ref_pattern"], DEFAULTS["raptor_gateway_key_ref"])
     secretish = [
-        k for k in DEFAULTS if re.search(r"pass|token|key|salt", k) and not k.endswith("_ref")
+        k
+        for k in DEFAULTS
+        if re.search(r"pass|token|key|salt", k)
+        and not k.endswith("_ref")
+        and k != "raptor_max_model_tokens"  # a count, not a credential
     ]
     assert secretish == [], secretish
 
@@ -253,6 +261,9 @@ def _render(name: str, **over) -> str:
         "raptor_bundles": "/bundles", "raptor_admin_user": "", "raptor_rule_cache": "/cache",
         "raptor_rule_packs": VARS["raptor_rule_packs"], "raptor_rules_record": "/rules.json",
         "raptor_installing_marker": "/etc/installing", "raptor_known_gaps": [],
+        "raptor_analyse_path": "/lib/analyse.py", "raptor_env_file": "/etc/gateway.env",
+        "raptor_model_role": "main-reasoner", "raptor_max_findings": 10, "raptor_max_files": 12,
+        "raptor_max_model_tokens": 100000, "raptor_analysis_timeout_s": 60,
     }  # fmt: skip
     ctx.update(over)
     return _env().from_string((ROLE / "templates" / name).read_text()).render(**ctx)
@@ -290,9 +301,25 @@ def test_no_provider_key_is_in_the_rendered_configuration_or_the_role():
                 assert "raptor_gateway_enabled | bool" in str(t["when"]), t["name"]
 
 
-def test_the_wrapper_never_reads_the_env_file_and_the_health_check_polices_it():
-    script = SCRIPT.read_text()
+def test_only_the_model_steps_read_the_env_file_and_the_health_check_polices_it():
+    script = SCRIPT.read_text()  # the scans: they never read it
     assert "gateway.env" not in script and "env_file" not in script
+    assert "HNX_GATEWAY_KEY" not in script
+    # the steps after a scan read it as root only, then become the service user for good
+    analyse = SCRIPT.with_name("hnx_raptor_analyse.py").read_text()
+    main = analyse[analyse.index("def main(w") :]
+    assert main.index("os.geteuid() != 0") < main.index("gateway_settings(") < main.index("become(")
+    cfg = json.loads(_render("config.json.j2"))
+    assert cfg["analysis"]["gateway_env"] == "/etc/gateway.env"
+    assert cfg["analysis"]["model"] == "main-reasoner"
+    (copy,) = [
+        t["ansible.builtin.copy"]
+        for t in _tasks("wrapper.yml")
+        if t.get("ansible.builtin.copy", {}).get("src") == "hnx_raptor_analyse.py"
+    ]
+    assert (copy["owner"], copy["mode"]) == ("root", "0644")
+    assert cfg["analyse"] == "/lib/analyse.py"
+    assert "raptor_analyse_path" in (MODULE / "playbooks" / "remove.yml").read_text()
     health = (ROLE / "tasks" / "health.yml").read_text()
     assert "HNX_GATEWAY_BASE_URL=.*|HNX_GATEWAY_KEY=.*" in health and "/v1/models" in health
     assert "chat/completions" not in health  # the probe lists models; it never calls one

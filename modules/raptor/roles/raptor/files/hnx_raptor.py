@@ -6,8 +6,8 @@
 #   purpose: Operator-started wrapper that runs the RAPTOR self-assessment framework only against targets on the site's allowlist (a repository from a path, an address or a git bundle, scanned with no network), runs Bandit and gosec over it too, writes each run's report with a JSON summary record, keeps the cached rules and their checksums, and exports the results as an object tree.
 #   owner: operator
 #   trigger: [role:raptor]
-#   inputs: a target spec (repo:<absolute path>, repo:<https git url>, bundle:<name>@<commit> or host:<lab-owned name>), the role's config file (the allowlist and paths), the bundle folder, the rule cache and its record
-#   outputs: results/<run id>/ (the report tree and summary.json), one line per run in results/index.jsonl, export snapshots (files and listing.jsonl), and for rules fetch the rule cache and its record
+#   inputs: a target spec (repo:<absolute path>, repo:<https git url>, bundle:<name>@<commit> or host:<lab-owned name>) or a run and finding ids, the role's config file (the allowlist, paths and limits), the bundle folder, the rule cache and its record, and for a model step the gateway env file
+#   outputs: results/<run id>/ (the report tree, summary.json and for a patch a diff file that nothing applies), one line per run in results/index.jsonl, export snapshots (files and listing.jsonl), and for rules fetch the rule cache and its record
 #   exit:
 #     "0": done (a run that ended succeeded, a target that is on the allowlist, the sample's finding found, the rules as recorded, an export written)
 #     "1": the run ended failed, timed-out, interrupted or degraded (not every rule ran, code was left unread that is no known gap, or that cannot be told), the framework could not start or missed the sample's finding, or the rules are not as recorded or could not be fetched whole
@@ -22,6 +22,10 @@
     hnx-raptor check <target-spec>   exit 0 if the target is on the allowlist, 2 if not; runs nothing
     hnx-raptor run <target-spec>     run one assessment of an allowlisted target, as the service user
     hnx-raptor runs                  the summary lines of past runs
+    hnx-raptor findings <run> [text] the findings of a scan: id, level, rule, file and line (no code)
+    sudo hnx-raptor understand <target-spec>          what the code does, where input enters
+    sudo hnx-raptor validate <scan run> <finding>...  is each finding real (evidence by file and line)
+    sudo hnx-raptor patch <validate run> <finding>    a proposed change for a confirmed one, as a diff file
     hnx-raptor export <dest>         write an object-tree snapshot of the results directory (any user)
     hnx-raptor restore <snapshot>    check a snapshot, then add its files to the results (never overwrites)
 
@@ -30,9 +34,13 @@ or ``host:<name>``. It is canonicalised and must equal an allowlist entry (a bun
 commit); anything else is refused before any file is written or process started. There is no timer:
 a run exists only because an operator started it. A repository is scanned in a network namespace with
 no interface, so nothing in it can connect anywhere or fetch a rule (README, "No network in a scan").
-The child process gets a minimal environment and **no credential**: the gateway env file is not
-read by the wrapper (README, "Models": no mode of this release can use the gateway). Standard
+A scan's child process gets a minimal environment and **no credential**: a scan calls no model and
+never reads the gateway env file. Standard
 library only: it runs on a guest with no repository checkout.
+
+What follows a scan (``findings``, ``understand``, ``validate``, ``patch``) is in the file beside it
+that the role installs (``hnx_raptor_analyse.py``). Those of them that ask a model start as root,
+read the gateway env file and become the service user; no scan reads it.
 """
 
 from __future__ import annotations
@@ -42,6 +50,7 @@ import datetime
 import fcntl
 import glob
 import hashlib
+import importlib.util
 import json
 import os
 import pwd
@@ -92,6 +101,9 @@ run(sys.argv[1])
 SAMPLE_RULE = "python.lang.security.audit.subprocess-shell-true.subprocess-shell-true"
 SAMPLE_LINE = 6
 
+
+#: what is never offered, whatever an argument says
+NOT_OFFERED = ("exploit", "poc", "fuzz", "web", "agentic", "codeql", "frida", "binary")
 
 #: a tool in one of these did not come to its end; no list of known gaps covers that
 BROKEN = ("crashed", "timed out")
@@ -1147,6 +1159,22 @@ def assess(cfg: dict, target: str, installed: int) -> int:
     return 0 if outcome == "succeeded" else 1
 
 
+def analysis(cfg: dict, cmd: str, args: list[str]) -> int:
+    """The steps after a scan, from the file the role installed for them."""
+    module = sys.modules.get("hnx_raptor_analyse")
+    if module is None:
+        path = cfg.get("analyse") or os.path.join(
+            os.path.dirname(__file__), "hnx_raptor_analyse.py"
+        )
+        spec = importlib.util.spec_from_file_location("hnx_raptor_analyse", path)
+        module = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(module)
+        except OSError as e:
+            raise Refused("the analysis code is not installed: install the module again") from e
+    return module.main(sys.modules[__name__], cfg, cmd, args)
+
+
 def export(cfg: dict, dest: str) -> int:
     src = cfg["results"]
     stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -1251,8 +1279,15 @@ def restore(cfg: dict, snapshot: str) -> int:
 
 
 def main(argv: list[str]) -> int:
+    analyses = ("findings", "understand", "validate", "patch")
     try:
+        if len(argv) > 1 and argv[1] in NOT_OFFERED:
+            raise Refused(
+                f"{argv[1]} is not offered: no exploit, no proof of concept against anything "
+                "running, no fuzzing, no host or URL to aim at"
+            )
         if len(argv) < 2 or argv[1] not in (
+            *analyses,
             "list",
             "probe",
             "selftest",
@@ -1267,6 +1302,8 @@ def main(argv: list[str]) -> int:
             return 2
         cmd, args = argv[1], argv[2:]
         cfg = load_config()
+        if cmd in analyses:
+            return analysis(cfg, cmd, args)
         if cmd == "list":
             if cfg["_allow"]:
                 print("\n".join(cfg["_allow"]))

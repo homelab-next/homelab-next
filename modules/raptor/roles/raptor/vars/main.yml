@@ -49,6 +49,10 @@ raptor_installing_marker: "{{ raptor_config_dir }}/installing"
 # the sample scan of the install and the health hook
 raptor_selftest_timeout_s: 900
 raptor_env_file: "{{ raptor_config_dir }}/gateway.env"
+# the wrapper's code for what follows a scan
+raptor_analyse_path: /usr/local/lib/hnx-raptor/hnx_raptor_analyse.py
+# a gateway role's alias: never a provider's model path or a URL
+raptor_model_role_pattern: '^[a-z0-9][a-z0-9:_-]{0,63}\Z'
 raptor_config_file: "{{ raptor_config_dir }}/config.json"
 # the tools beside upstream's: bin/ (gosec, snyk), codeql/ (the bundle), Bandit's own venv. The
 # version of Bandit is what files/bandit-requirements.txt locks. Downloads are x86_64, install time only.
