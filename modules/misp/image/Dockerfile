@@ -7,7 +7,7 @@
 # (tests hold the two together); move them in one change.
 #   docker build --no-cache --provenance=false --sbom=false -t <repository>:<tag> modules/misp/image
 # where <tag> ends in -r<N>, N counting up with every change to this directory.
-FROM ghcr.io/misp/misp-docker/misp-core:v2.5.44@sha256:0eaa4e423d5cd965b7b76aa5665e81d5c05a35bc46a4ffec2ca52e0cfe627e86
+FROM ghcr.io/misp/misp-docker/misp-core:v2.5.54@sha256:9b03c586f77447a9df5ed05d27824d80480689d2e83a11cc4b06e023d0a7acfd
 # The lowest versions a build may end with, each the fix the image must carry: the web server's HTTP/2
 # overflow (CVE-2026-123007), PHP (CVE-2026-109618 and later ones) and Brotli (CVE-2026-111497).
 ARG NGINX_VERSION=1.26.3-3+deb13u11
