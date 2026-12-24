@@ -6,7 +6,8 @@ items (``sources``).  :func:`send` tells the shared state-diffed Notifier about 
 message when it goes wrong, one when it is over, on the topic of its category.  A category is
 ``off`` (not sent), ``quiet`` (priority 2) or ``loud`` (priority 4); in a person's night hours
 loud is quiet.  A topic is shared by everyone who follows it, so of the settings the persons saved
-the loudest counts: one person's ``off`` never silences another's phone.
+the loudest counts.  Only persons who saved count, as the hub does not know who follows a topic: a
+follower who never saved gets what the others chose.
 
 **Three alarms are never sent from here** (:data:`NO_SWITCH`): the metrics dead-man, a card over
 its temperature and mains power lost ring without the hub, and the hub has no sender for them: a
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -133,6 +135,19 @@ def effective(views: Mapping[str, Any], people: Iterable[Any], now: float) -> di
     return out
 
 
+class _AllLoud:
+    night_start = night_end = ""
+
+    def __init__(self, levels: Mapping[str, str]) -> None:
+        self.levels = levels
+
+
+def all_loud(views: Mapping[str, Any]) -> Any:
+    """The settings to send with when the saved ones cannot be read."""
+    categories = (views.get("messages") or {}).get("categories") or {}
+    return _AllLoud(dict.fromkeys(categories, "loud"))
+
+
 def topic_of(views: Mapping[str, Any], cid: str) -> str:
     return views["messages"]["categories"][cid].get("topic") or f"hub-{cid}"
 
@@ -161,7 +176,19 @@ class ShadowSender:
 def _own_alarm(spec: SourceSpec | None, item: str) -> bool:
     if spec is None or spec.mapping.get("builtin") != "prometheus-alerts":
         return False
-    return item.split(":", 1)[0] in OWN_SENDER_ALERTS
+    # "name:label", and "name@digest" when two series share a name
+    return re.split(r"[:@]", item, maxsplit=1)[0] in OWN_SENDER_ALERTS
+
+
+def forget_others(store: Any, keep: str | None) -> None:
+    """Drop what the messages of a mode that is not running remember (``keep``: the namespace
+    that is).  Left in place, a problem told before messages were switched off would read as
+    already told when the item fails again after they are switched on."""
+    for namespace in ("messages", "messages-shadow"):
+        if namespace == keep:
+            continue
+        for key in [k for k in store.keys() if k.startswith(f"{namespace}/")]:  # noqa: SIM118
+            store.delete(key)
 
 
 def send(

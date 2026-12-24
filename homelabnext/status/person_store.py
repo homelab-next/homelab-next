@@ -18,6 +18,7 @@ from pathlib import Path
 
 BUSY_S = 5.0
 _SCHEMA = """
+BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS notify_people(
   actor TEXT PRIMARY KEY, revision INTEGER NOT NULL, night_start TEXT NOT NULL,
   night_end TEXT NOT NULL, at TEXT NOT NULL);
@@ -27,6 +28,7 @@ CREATE TABLE IF NOT EXISTS notify_levels(
 CREATE TABLE IF NOT EXISTS notify_changes(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor TEXT NOT NULL,
   text TEXT NOT NULL, told_at TEXT);
+COMMIT;
 """
 
 
@@ -60,6 +62,8 @@ class PersonStore:
         try:
             if write:
                 os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT, 0o600))
+            else:
+                self._recover()
             uri = f"{self.path.resolve().as_uri()}?mode={'rw' if write else 'ro'}"
             db = sqlite3.connect(uri, uri=True, timeout=BUSY_S, isolation_level=None)
             try:
@@ -76,6 +80,16 @@ class PersonStore:
                 db.close()
         except (OSError, sqlite3.Error) as exc:
             raise StoreError(f"{type(exc).__name__}: {exc}") from None
+
+    def _recover(self) -> None:
+        """A writer that was killed leaves its journal behind, and a read-only connection cannot
+        roll it back: every read would fail until somebody writes, and nobody writes without
+        reading first.  A connection that may write rolls it back on its first read."""
+        if not Path(f"{self.path}-journal").exists():
+            return
+        uri = f"{self.path.resolve().as_uri()}?mode=rw"
+        with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=BUSY_S)) as db:
+            db.execute("SELECT count(*) FROM sqlite_master").fetchone()
 
     def _exists(self) -> bool:
         try:

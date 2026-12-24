@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import copy
 import json
+import subprocess
+import sys
 from argparse import Namespace
 
 import pytest
@@ -186,6 +188,8 @@ def test_the_hub_has_no_sender_for_the_three_alarms(world):
             "GpuTemperatureCritical:node-a": "fail",
             "UpsOnBattery:alpha": "fail",
             "UpsLowBattery": "fail",
+            "GpuTemperatureCritical@1a2b3c4d": "fail",
+            "UpsOnBattery@5e6f7a8b": "fail",
         },
     )
     read("heat", {"node-a": "fail"})
@@ -368,3 +372,58 @@ def test_a_section_says_which_of_its_categories_are_off(registry, specs, clock, 
     site.messages = Off("alarms")
     html = site.root("", doc, "operator")[2].decode()
     assert html.count("Messages off: Alarms.") == 1
+
+
+# ---------------------------------------------------------------- when something is broken
+def test_an_unreadable_store_sends_every_kind_loud(tmp_path, clock, registry, specs, make_hub):
+    hub = make_hub(specs)
+    hub.record(SourceResult("job-runs", (Draft("backup", "fail", "the run failed"),)))
+    (tmp_path / "p.sqlite").write_bytes(b"not a database, " * 100)
+    assert cli._messages(collect_args(tmp_path), registry, specs, hub, clock) == 1
+    rows = [json.loads(x) for x in (tmp_path / "shadow.jsonl").read_text().splitlines()]
+    assert rows and {r["priority"] for r in rows} == {4}
+
+
+def test_a_change_that_cannot_be_told_does_not_hold_back_an_alert(
+    tmp_path, clock, registry, specs, make_hub, monkeypatch
+):
+    def broken(*a, **k):
+        raise OSError("read-only store")
+
+    monkeypatch.setattr(messages, "announce", broken)
+    PersonStore(tmp_path / "p.sqlite", clock=clock).save("operator", Settings(), "a change")
+    hub = make_hub(specs)
+    hub.record(SourceResult("job-runs", (Draft("backup", "fail", "the run failed"),)))
+    assert cli._messages(collect_args(tmp_path), registry, specs, hub, clock) == 1
+    assert "the run failed" in (tmp_path / "shadow.jsonl").read_text()
+
+
+def test_what_a_mode_that_is_off_remembers_is_dropped(world, make_hub):
+    read, run = world
+    read("jobs", {"backup": "fail"})
+    assert len(run()) == 1
+    hub = make_hub(SPECS)
+    messages.forget_others(hub.store, "messages")
+    assert run() == []
+    messages.forget_others(hub.store, None)
+    assert len(run()) == 1
+
+
+def test_a_store_left_with_a_journal_by_a_killed_writer_still_reads(tmp_path, clock):
+    path = tmp_path / "p.sqlite"
+    store = PersonStore(path, clock=clock)
+    store.save("operator", Settings(0, {"alarms": "off"}), "one")
+    # a writer that dies with its pages spilled to the file leaves the journal to roll back
+    code = (
+        "import os, sqlite3, sys\n"
+        "db = sqlite3.connect(sys.argv[1], isolation_level=None)\n"
+        "db.execute('PRAGMA cache_size=1')\n"
+        "db.execute('BEGIN IMMEDIATE')\n"
+        "db.executemany('INSERT INTO notify_changes(at, actor, text) VALUES (?, ?, ?)',\n"
+        "               [('t', 'a', 'x' * 4000)] * 50)\n"
+        "os._exit(0)\n"
+    )
+    subprocess.run([sys.executable, "-c", code, str(path)], check=True)
+    assert (tmp_path / "p.sqlite-journal").exists()
+    assert store.get("operator").levels == {"alarms": "off"}
+    assert [t for _, t in store.unannounced()] == ["one"]

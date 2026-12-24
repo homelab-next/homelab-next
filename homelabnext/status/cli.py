@@ -1140,9 +1140,9 @@ def _messages(args, reg, specs, hub, clock: Callable[[], float]) -> int:
         store = PersonStore(args.person_store, clock=clock)
         try:
             people = store.people()
-        except StoreError as exc:  # the defaults ring at least as loud as silence
+        except StoreError as exc:  # what anybody chose is unknown: every kind goes out loud
             print(f"hnx status collect: message settings: {exc}", file=sys.stderr)
-            code, store = 1, None
+            code, store, people = 1, None, [messages.all_loud(views)]
     live = args.messages == "on"
     inner = (
         NtfySender(
@@ -1164,13 +1164,18 @@ def _messages(args, reg, specs, hub, clock: Callable[[], float]) -> int:
         namespace="messages" if live else "messages-shadow",
     )
     word = "sent" if live else "written, not sent"
-    try:
-        told = messages.announce(store, views, sender) if store is not None else 0
-        sent = messages.send(hub, views, notifier, people)
-    except Exception as exc:
-        print(f"hnx status collect: messages: {type(exc).__name__}: {exc}", file=sys.stderr)
-        return 1
-    print(f"messages by category {word}: {len(sent) + told}")
+    count = 0
+    # each on its own: a change that cannot be told or marked told never holds back an alert
+    for part in (
+        lambda: messages.announce(store, views, sender) if store is not None else 0,
+        lambda: len(messages.send(hub, views, notifier, people)),
+    ):
+        try:
+            count += part()
+        except Exception as exc:
+            print(f"hnx status collect: messages: {type(exc).__name__}: {exc}", file=sys.stderr)
+            code = 1
+    print(f"messages by category {word}: {count}")
     return code
 
 
@@ -1230,6 +1235,8 @@ def _collect(args, reg, specs, clock: Callable[[], float], store=None) -> int:
         sent = hub.notify(notifier)
         print(f"notifications sent: {len(sent)}")
     code = 0
+    running = {"on": "messages", "shadow": "messages-shadow"}.get(args.messages)
+    messages.forget_others(hub.store, running)
     if args.messages != "off":
         code = _messages(args, reg, specs, hub, clock)
     print(f"collected {len(results)} source(s) into {args.state}")

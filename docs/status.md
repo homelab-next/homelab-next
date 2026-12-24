@@ -1810,7 +1810,9 @@ still says "UPS on battery".)
 **Settings.** With `serve --person-store FILE` (role: `status_hub_person_store`, default empty: off)
 and the Approvals page configured, `/settings` shows each person their own level per category and
 night hours (UTC; loud is quiet in them), and `POST /settings/notify` saves them through the door.
-A topic is shared by everyone who follows it, so of the settings people saved the loudest counts.
+A topic is shared by everyone who follows it, so of the settings people saved the loudest counts. The
+hub does not know who follows a topic: somebody who never saved gets what the others chose. While the
+store cannot be read, the collector sends every kind loud.
 A change is told in one loud message that names it, sent by the next collection (not while messages
 are `off`). A category that is off for everybody is named on its section of the home page. The page
 has no script and a `GET` writes nothing. The store is one SQLite file in the state directory: the
