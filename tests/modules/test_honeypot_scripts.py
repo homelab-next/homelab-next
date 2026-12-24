@@ -821,3 +821,78 @@ def test_a_job_that_is_told_to_stop_ends_at_once_and_fails(tmp_path, name, args)
                     assert p.wait(timeout=20) == 143
             finally:
                 p.kill()
+
+
+#: runs a job whose first connection never comes back to Python, as when a signal arrives between the
+#: last look at it and the wait: a mutex locked twice (unlike a socket's wait, no signal interrupts it)
+NEVER_BACK = """
+import ctypes, runpy, socket, sys
+def connect(*_, **__):
+    print("said before the wait")
+    print("waits", file=sys.stderr, flush=True)
+    mutex, libc = ctypes.create_string_buffer(64), ctypes.CDLL(None)
+    libc.pthread_mutex_lock(mutex)
+    libc.pthread_mutex_lock(mutex)
+socket.create_connection = connect
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [("hnx_honeypot_lake.py", ["land"]), ("hnx_honeypot_report.py", [])],
+)
+def test_a_stop_is_not_lost_while_the_job_waits(tmp_path, name, args):
+    """What it printed before the stop is out, and the end says why."""
+    url = f"http://{LOOPBACK}:9"
+    (tmp_path / "spool").write_text('{"event_type":"http_visit"}\n')
+    p = subprocess.Popen(
+        [sys.executable, "-c", NEVER_BACK, str(FILES / name), *args],
+        env={
+            "PATH": "/usr/bin:/bin",
+            "PYTHONPATH": str(ROOT),
+            "HNX_ENDPOINT_LAKE_QUERY": url,
+            "HNX_ENDPOINT_LAKE_CATALOG": url,
+            "HNX_SECRET_HONEYPOT_LAKE_LOGIN": "x" * 12,
+            "HNX_HP_LAKE_USER": "writer",
+            "HNX_HP_LAKE_CATALOG": "cat",
+            "HNX_HP_SPOOL": str(tmp_path / "spool"),
+            "HNX_HP_STATE_DIR": str(tmp_path),
+            "HNX_HP_REPORT_DIR": str(tmp_path),
+            "HNX_HP_ENRICH": "0",
+        },
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    with p:
+        try:
+            assert select.select([p.stderr], [], [], 30)[0], "it never connected"
+            assert p.stderr.readline() == "waits\n"
+            p.send_signal(signal.SIGTERM)
+            assert p.wait(timeout=20) == 143
+            assert p.stdout.read() == "said before the wait\n"
+            assert p.stderr.read().endswith(": stopped (SIGTERM)\n")
+        finally:
+            p.kill()
+
+
+def test_the_spools_identity_is_never_seen_half_written(tmp_path, monkeypatch):
+    """An end while it is written leaves the one before: an empty one would land all rows again."""
+    spool, state = tmp_path / "spool", tmp_path / "state"
+    spool.write_text(json.dumps(EV) + "\n")
+    lake.land(FakeLake(), spool, state, "c.s.t")
+    with spool.open("a") as fh:
+        fh.write(json.dumps(EV) + "\n")
+
+    def ended(*_):
+        raise SystemExit(143)
+
+    with monkeypatch.context() as m:
+        m.setattr(lake.os, "replace", ended)
+        with pytest.raises(SystemExit):
+            lake.land(FakeLake(), spool, state, "c.s.t")
+    with spool.open("a") as fh:
+        fh.write(json.dumps(EV) + "\n")
+    assert lake.land(FakeLake(), spool, state, "c.s.t")["landed"] == 1

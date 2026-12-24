@@ -1618,6 +1618,7 @@
       "exit": {
         "0": "landed (or nothing new), or the table is fresh, or the schema is as expected",
         "1": "failed (the lake refused, a total parse failure, a stale or empty table; the reason on stderr)",
+        "143": "stopped by SIGTERM",
         "2": "refused before any write (the table is missing or its schema differs from the contract) or a usage error"
       },
       "id": "honeypot-lake",
@@ -1658,7 +1659,8 @@
     {
       "exit": {
         "0": "the report was written (the brief may say the model tier did not answer; the data below it is complete)",
-        "1": "the lake could not be queried or the report could not be written"
+        "1": "the lake could not be queried or the report could not be written",
+        "143": "stopped by SIGTERM"
       },
       "id": "honeypot-report",
       "inputs": "environment HNX_HP_* and HNX_ENDPOINT_LAKE_QUERY (honeypot.env); the lake login and the gateway key in $CREDENTIALS_DIRECTORY (the login also from HNX_SECRET_HONEYPOT_LAKE_LOGIN); runs under the hnx runtime release python",
