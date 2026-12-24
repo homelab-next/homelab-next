@@ -1,6 +1,12 @@
 {
   "schema": "homelabnext.fleet_record/1",
   "as_of": "2027-01-15T08:00:02Z",
+  "read_at": {
+    "board": "2027-01-15T07:40:00Z",
+    "builder": "2027-01-15T08:03:02Z",
+    "jobs": "2027-01-15T08:03:01Z",
+    "queue": "2027-01-15T08:03:02Z"
+  },
   "window_days": 7,
   "closed": {
     "rows": [
@@ -89,7 +95,7 @@
   "ready": {
     "rows": [
       {
-        "kind": "run",
+        "kind": "item",
         "id": "PRJ-012.4",
         "since": "2027-01-02"
       }

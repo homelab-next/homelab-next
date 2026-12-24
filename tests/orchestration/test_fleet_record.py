@@ -19,6 +19,7 @@ from homelabnext.orchestration import fleet_record as fr
 SCHEMA = json.loads(paths.schema_file("status", "fleet_record.schema.json").read_text("utf-8"))
 RUN = "0a1b2c3d4e5f60718293a4b5c6d7e8f"
 NOW = 1_800_000_000.0  # 2027-01-15T08:00:00Z
+READ = {"read_at": "2027-01-15T08:00:00Z"}
 
 
 def job(n, state="done", **over):
@@ -87,6 +88,9 @@ def sources(**over):
         },
     }
     doc["sources"].update(over)
+    for source in doc["sources"].values():
+        if "rows" in source:
+            source.update(READ)
     return doc
 
 
@@ -173,6 +177,57 @@ def test_a_source_that_was_not_read_is_said_and_never_reads_as_nothing(last_good
     assert empty["ready"] == {"rows": [], "not_measured": {}, "cut": 0}
 
 
+def test_the_record_says_when_each_source_was_read():
+    """What gives away a file that a stopped timer or a failing run left behind."""
+    board = {"feeds": ["ready"], "last_good": "2027-01-15T07:40:00Z"}
+    doc = sources(board=board)
+    doc["sources"]["jobs"]["read_at"] = "2027-01-15T07:59:30Z"
+    first = valid(fr.fold(doc))
+    assert first["read_at"] == {
+        "board": "2027-01-15T07:40:00Z",
+        "jobs": "2027-01-15T07:59:30Z",
+        "queue": "2027-01-15T08:00:00Z",
+    }
+    # read again with nothing new: the times differ, and nothing else
+    for name in ("jobs", "queue"):
+        doc["sources"][name]["read_at"] = "2027-01-15T08:10:00Z"
+    again = fr.fold(doc)
+    assert again.pop("read_at") != first.pop("read_at")
+    assert again == first
+
+
+def test_a_time_after_its_source_was_read_is_none():
+    """One absurd start time would move the window, and what ended lately would silently go."""
+    doc = sources()
+    jobs = [job(7, "running", started_at=at) for at in ("2027-03-01T00:00:00Z",)]
+    doc["sources"]["jobs"]["rows"]["in_flight"] += fr.job_rows(jobs)["in_flight"]
+    doc["sources"]["board"]["rows"]["ready"] += [step(20, since="2027-01-16")]
+    doc["sources"]["queue"]["rows"]["blocked"][0]["since"] = "2027-01-15T08:59:00Z"  # skew
+    got = valid(fr.fold(doc))
+    want = fr.fold(sources())
+    assert got["as_of"] == "2027-01-15T08:59:00Z"
+    assert got["runs"] == want["runs"]
+    assert got["closed"] == want["closed"]
+    assert sorted(str(r["since"]) for r in got["in_flight"]["rows"]) == [
+        "2027-01-15T06:00:01Z",
+        "None",
+    ]
+    assert got["ready"]["rows"][0]["since"] is None
+
+
+@pytest.mark.parametrize("run", ["0a1b2c3d4e5f60718293a4b5c6d7e8f0", "nightly.7_b:2", "x" * 128])
+def test_a_run_id_of_the_jobs_event_stays_as_it_is(run):
+    schema = json.loads(
+        paths.schemas_dir().joinpath("events/agent.job.finished.schema.json").read_text()
+    )
+    jsonschema.validate(run, {"$ref": "#/$defs/run_id", "$defs": schema["$defs"]})
+    doc = sources()
+    doc["sources"]["jobs"]["rows"]["in_flight"][0]["id"] = run
+    assert valid(fr.fold(doc))["in_flight"]["rows"][0]["id"] == run
+    doc["sources"]["jobs"]["rows"]["in_flight"][0]["id"] = run[:1] * 129
+    assert valid(fr.fold(doc))["in_flight"]["rows"][0]["id"].startswith("x-")
+
+
 def test_no_source_read_at_all():
     doc = {
         "schema": fr.SOURCES_SCHEMA,
@@ -201,7 +256,7 @@ HOSTILE = (
 def test_a_hostile_text_stays_out_and_its_row_stays_in(text):
     fields = {"id": text, "since": text, "who": text, "state": text, "by": text}
     fields |= {"who_acts": text, "from": text, "to": text, "at": text, "how": text}
-    evil = {"feeds": list(fr.SECTIONS), "rows": {}}
+    evil = {"feeds": list(fr.SECTIONS), "rows": {}, **READ}
     evil["rows"] = {s: [{"kind": "step", **fields, "note": text}] for s in fr.SECTIONS}
     doc = {"schema": fr.SOURCES_SCHEMA, "sources": {"evil": evil}}
     got = valid(fr.fold(doc))
@@ -271,17 +326,23 @@ def test_the_bound_in_bytes():
         {"schema": fr.SOURCES_SCHEMA, "sources": {"a": {"feeds": []}}},
         {
             "schema": fr.SOURCES_SCHEMA,
-            "sources": {"a": {"feeds": ["closed"], "rows": {"ready": []}}},
+            "sources": {"a": {"feeds": ["closed"], "rows": {"ready": []}, **READ}},
         },
         {
             "schema": fr.SOURCES_SCHEMA,
-            "sources": {"a": {"feeds": ["runs"], "rows": {"runs": [{"who": "x"}]}}},
+            "sources": {"a": {"feeds": ["runs"], "rows": {"runs": [{"who": "x"}]}, **READ}},
         },
         {
             "schema": fr.SOURCES_SCHEMA,
-            "sources": {"a": {"feeds": ["closed"], "rows": {"closed": ["x"]}}},
+            "sources": {"a": {"feeds": ["closed"], "rows": {"closed": ["x"]}, **READ}},
         },
         {"schema": fr.SOURCES_SCHEMA, "window_days": 0, "sources": {"a": {"feeds": ["closed"]}}},
+        # read, and it does not say when: its rows would look like the present for good
+        {"schema": fr.SOURCES_SCHEMA, "sources": {"a": {"feeds": ["closed"], "rows": {}}}},
+        {
+            "schema": fr.SOURCES_SCHEMA,
+            "sources": {"a": {"feeds": ["closed"], "rows": {}, "read_at": "2027-01-15"}},
+        },
     ],
 )
 def test_what_is_no_sources_document_is_refused(doc):
@@ -293,7 +354,7 @@ def test_a_record_may_go_by_its_uid():
     uid = "01a15e4e-758c-7314-ba7d-8691599bb269"
     rows = [{"kind": k, "id": uid} for k in ("task", "hold", "card")]
     rows.append({"kind": "step", "id": f"{uid}.2"})
-    doc = {"schema": fr.SOURCES_SCHEMA, "sources": {"a": {"feeds": ["ready"]}}}
+    doc = {"schema": fr.SOURCES_SCHEMA, "sources": {"a": {"feeds": ["ready"], **READ}}}
     doc["sources"]["a"]["rows"] = {"ready": rows}
     got = valid(fr.fold(doc))
     assert sorted(r["id"] for r in got["ready"]["rows"]) == [uid, uid, uid, f"{uid}.2"]

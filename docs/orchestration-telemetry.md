@@ -481,11 +481,16 @@ tasking queue, its builder's ledger) as further *sources*; the module's docstrin
 | `runs` | the ended runs per agent, as counts |
 
 - **The same sources give the same bytes**, in any order. The clock is not read: `as_of` is the newest
-  time in the rows and the window counts back from it. How long something waits is `as_of` minus `since`.
+  time in the rows and the window counts back from it; a row time after its source was read counts as
+  none. How long something waits is `as_of` minus `since`.
 - **Ids, fixed words, agent names and times, nothing else.** A reader that wants the title of
   `PRJ-012.3` asks the board. An id or name of another form is replaced by a short digest and a word
   outside its list by `other`, so a text written into a row's name does not get through, and the row
   still shows.
+- **It says how old it is.** `read_at` has the time each source was read, or last could be. A stopped
+  timer or a failing run leaves the old file behind: when the newest of these times is more than
+  30 minutes ago, a reader must treat the whole record as not current and say so. `as_of` does not
+  tell this, since on a quiet day it is old in a new file too.
 - **Not read is not empty.** A section names each of its sources that could not be read under
   `not_measured`, with the time it was last read. When none was read its `rows` are null.
 - **Bounded**: 300 rows and 64 KiB. The oldest closed work goes first, work in flight last; `cut`

@@ -14,10 +14,12 @@ task or an answer) and writes one *source*. ``fold`` takes the site's sources an
 A sources document::
 
     {"schema": "homelabnext.fleet_record.sources/1", "window_days": 7,
-     "sources": {"jobs":  {"feeds": ["in_flight", "closed", "runs"], "rows": {"in_flight": [...]}},
-                 "queue": {"feeds": ["blocked"], "last_good": "2027-01-15T08:00:00Z"}}}
+     "sources": {"jobs":  {"feeds": ["in_flight", "closed", "runs"], "rows": {"in_flight": [...]},
+                           "read_at": "2027-01-15T08:03:01Z"},
+                 "queue": {"feeds": ["blocked"], "last_good": "2027-01-15T07:53:02Z"}}}
 
-A source with ``rows`` was read; one without was not, and every section it feeds then names it
+A source with ``rows`` was read, and says when (``read_at``; for a copy that another machine
+delivers, the time of the copy). One without was not, and every section it feeds then names it
 under ``not_measured`` with the time it was last read. A section none of whose sources was read has
 ``rows: null``: never an empty list, which would read as "nothing to do". The fields of a row are in
 :data:`SECTIONS`. ``runs`` has none of its own: the fold counts the ended runs of ``closed`` per
@@ -27,9 +29,13 @@ What the fold promises:
 
 * **The same input gives the same bytes**, whatever the order of the rows. The clock is never read:
   ``as_of`` is the newest time in the rows, and the window counts back from it.
+* **Its age can be told.** ``read_at`` has the time of each source, as the sources document gives
+  it. A stopped timer or a failing run leaves the old file, which only these times give away: the
+  schema says from what age on a reader must not take the record for the present.
 * **No free text.** An id has the exact form of its kind, a name is a short slug, every other field
   is a word from a fixed list or a time. An id or a name of another form is replaced by a short
-  digest, a word by ``other``, a time by null: the row stays, the text does not.
+  digest, a word by ``other``, a time by null: the row stays, the text does not. A time more than
+  an hour after its source was read is no time either: it would move the window.
 * **Bounded.** At most :data:`ROWS_MAX` rows and :data:`BYTES_MAX` bytes. The oldest closed work
   goes first, work in flight last, and ``cut`` says how many rows each section lost.
 
@@ -78,7 +84,7 @@ JOBS_MAX = 50_000
 
 #: the form of an id, by the kind of thing it names; a record may go by its uid as well
 IDS = {
-    "run": r"[0-9A-Za-z-]{1,64}",  # a job of the controller
+    "run": r"[A-Za-z0-9._:-]{1,128}",  # a job of the controller, as agent.job.finished has it
     "item": r"[0-9a-f]{12}",  # an approved item of the vault, by the digest of its name and text
     "task": rf"(?:RFI|TASK)-[0-9]{{8}}-[0-9]{{2}}|{UID_PATTERN}",
     "hold": rf"HOLD-[0-9]{{8}}-[0-9]{{2}}|{UID_PATTERN}",
@@ -123,6 +129,7 @@ SECTIONS: dict[str, dict[str, Any]] = {
             "stopped",
             "merge",
             "deploy",
+            "hunt",
             "turn",
         ),
         "since": "time",
@@ -167,7 +174,11 @@ def _time(value: Any) -> str | None:
     return value
 
 
-def _row(section: str, raw: Any) -> dict[str, Any]:
+def _shift(when: str, delta: timedelta) -> str:
+    return (datetime.fromisoformat(when) + delta).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _row(section: str, raw: Any, latest: str) -> dict[str, Any]:
     kind = raw.get("kind") if isinstance(raw, Mapping) else None
     if not isinstance(kind, str) or kind not in IDS:
         raise ValueError(f"a row of {section} names no known kind")
@@ -177,7 +188,8 @@ def _row(section: str, raw: Any) -> dict[str, Any]:
     for name, form in SECTIONS[section].items():
         value = raw.get(name)
         if form == "time":
-            row[name] = _time(value)
+            at = _time(value)
+            row[name] = at if at and at <= latest else None
         elif form == "slug":
             row[name] = (
                 value if isinstance(value, str) and re.fullmatch(_SLUG, value) else _digest(value)
@@ -222,26 +234,30 @@ def fold(
         raise ValueError("window_days is 1 to 366")
     rows: dict[str, list[dict[str, Any]] | None] = dict.fromkeys(CUT_ORDER)
     missing: dict[str, dict[str, str | None]] = {s: {} for s in CUT_ORDER}
+    read_at: dict[str, str | None] = {}
     for name, source in sorted(sources.items()):
         if not re.fullmatch(_SLUG, name) or not isinstance(source, Mapping):
             raise ValueError("a source has a plain name and is an object")
         feeds, given = source.get("feeds"), source.get("rows")
         if not isinstance(feeds, list) or not feeds or any(f not in CUT_ORDER for f in feeds):
             raise ValueError(f"source {name}: feeds lists the sections it fills")
+        read_at[name] = _time(source.get("last_good" if given is None else "read_at"))
         if given is None:
             for section in feeds:
-                missing[section][name] = _time(source.get("last_good"))
+                missing[section][name] = read_at[name]
             continue
         if not isinstance(given, Mapping) or set(given) - (set(feeds) & set(SECTIONS)):
             raise ValueError(f"source {name}: rows is an object of the sections it feeds")
+        if not (at := read_at[name]) or "T" not in at:
+            raise ValueError(f"source {name}: read_at says when it was read")
+        latest = _shift(at, timedelta(hours=1))
         for section in feeds:
             here = rows[section] = rows[section] or []
-            here += [_row(section, r) for r in given.get(section) or []]
+            here += [_row(section, r, latest) for r in given.get(section) or []]
 
     as_of = max((_when(r) for part in rows.values() for r in part or []), default="") or None
     if as_of:
-        start = datetime.fromisoformat(as_of) - timedelta(days=days)
-        oldest = start.strftime("%Y-%m-%dT%H:%M:%SZ")
+        oldest = _shift(as_of, timedelta(days=-days))
 
         def recent(row: Mapping[str, Any]) -> bool:
             return row["at"] is None or row["at"] >= oldest[: len(row["at"])]
@@ -265,7 +281,13 @@ def fold(
         }
         for name, part in rows.items()
     }
-    record = {"schema": SCHEMA, "as_of": as_of, "window_days": days, **parts}
+    record = {
+        "schema": SCHEMA,
+        "as_of": as_of,
+        "read_at": read_at,
+        "window_days": days,
+        **parts,
+    }
     for name in CUT_ORDER:
         part = parts[name]
         while part["rows"] and (

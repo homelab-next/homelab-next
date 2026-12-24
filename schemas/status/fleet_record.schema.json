@@ -9,6 +9,7 @@
   "required": [
     "schema",
     "as_of",
+    "read_at",
     "window_days",
     "in_flight",
     "blocked",
@@ -30,7 +31,26 @@
           "$ref": "#/$defs/time"
         }
       ],
-      "description": "The newest time in the sources, never the clock. Null: there is no row with a time."
+      "description": "The newest time in the rows, never the clock. Null: there is no row with a time. It says nothing about the age of the file: see read_at."
+    },
+    "read_at": {
+      "type": "object",
+      "maxProperties": 20,
+      "propertyNames": {
+        "$ref": "#/$defs/slug"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "null"
+          },
+          {
+            "$ref": "#/$defs/time"
+          }
+        ]
+      },
+      "minProperties": 1,
+      "description": "When each source was read (for a copy that another machine delivers: the time of the copy); for one that could not be read this time, when it last was. The record is made anew on a timer, and a run that fails leaves the old file: a reader MUST treat the whole record as not current when the newest of these times is more than 30 minutes ago, and say so instead of showing its rows as the present."
     },
     "window_days": {
       "type": "integer",
@@ -254,7 +274,7 @@
     },
     "id": {
       "type": "string",
-      "maxLength": 64,
+      "maxLength": 128,
       "description": "In the form of its kind. x- and twelve hex digits: the source gave something else, and only its digest is kept."
     },
     "thing": {
@@ -275,7 +295,7 @@
                     "$ref": "#/$defs/digest"
                   },
                   {
-                    "pattern": "^[0-9A-Za-z-]{1,64}$(?!\\n)"
+                    "pattern": "^[A-Za-z0-9._:-]{1,128}$(?!\\n)"
                   }
                 ]
               }
@@ -515,10 +535,11 @@
             "stopped",
             "merge",
             "deploy",
+            "hunt",
             "turn",
             "other"
           ],
-          "description": "decision: it is not built by itself, somebody decides or builds. hold: the queue holds it. release: approved, not released to the builder. confirmation: finished, to be closed. failed: a build crashed. refused: the builder does not take its file name. stopped: the builder is switched off. merge: its pull request waits to be merged. deploy: merged, not installed yet. turn: the board says whose turn it is."
+          "description": "decision: it is not built by itself, somebody decides or builds. hold: the queue holds it. release: approved, not released to the builder. confirmation: finished, to be closed. failed: a build crashed. refused: the builder does not take its file name. stopped: the builder is switched off. merge: its pull request waits to be merged. deploy: merged, not installed yet. hunt: a hunting idea waits for its hunt. turn: the board says whose turn it is."
         },
         "since": {
           "oneOf": [
