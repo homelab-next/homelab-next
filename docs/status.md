@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only status hub: sources, views, status.json, events, agents, the collector, the mTLS edge hop, Approvals, the registers and the phone app.'
-summary_of: outline:sha256:6053ba0a70358ae6
+summary_of: outline:sha256:80f5064dd20d18c8
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -974,6 +974,86 @@ needs you, then every section with its state as a word: WORKING, STALE, EMPTY, F
 CONNECTED. `/brief/archive` lists every day, newest first, and names a day with no brief. When the
 newest brief ends more than 36 hours ago the page says so. A missing, oversized or malformed file
 is a banner on its page. It is made for a narrow screen: cards, no wide table, no script, no form.
+
+### What changed page
+
+`hnx status serve --applies DIR` adds `/changes`, in the private tier only (the `changes` panel,
+`tlp: red`; role variable `status_hub_applies_dir`): the deployments of the last 24 hours, newest
+first, one card per run, with a link per machine to filter by it. It only reads `DIR`.
+
+The deploy machine delivers two files there, `applies.jsonl` (machines a run changed) and
+`applies.unchanged.jsonl` (machines it did not), one JSON line per run and machine:
+
+| Field | Use |
+|---|---|
+| `id`, `host` | required: lines of one `id` are one run (a command with two playbooks writes each machine twice) |
+| `started`, `finished` | ISO 8601 with an offset; one of the two is required. The latest `finished` counts; a line without one: "did not finish" |
+| `playbooks`, `tags`, `skip_tags`, `start_at` | what ran, in plain words; "parts not recorded" when one cannot be read |
+| `failed` | `true` on any line: failed. Only `false` on every line is OK; else "result not recorded" |
+| `hnx_rev`, `overlay_rev` | 40 hexadecimal digits; `hnx_rev` links to the commit. Otherwise "version not recorded" |
+| `approver` | `seat` ("a Claude session or by hand") or a broker request id (`req-` and 16 hexadecimal digits), linked to Approvals where served |
+
+A machine a run did not change reads "no change" only when the file of changed machines is whole and
+was delivered at or after the run's end; else "what it changed is not known yet". A command of
+several playbooks with fewer lines per machine than playbooks reads "result not recorded" (unless it
+failed or has no end) and never "no change": a later playbook may still change the machine. A run
+left out for its times, when a line of it says it failed, is named in the headline.
+
+A missing, unreadable or cut record, one not delivered for more than one hour and lines that cannot
+be read are said in words, once when both files share it, and the count then says "at least". A run
+that crashed or was stopped before it could write its line cannot be listed; the page says so. The
+record covers only the deploy machine and the machines it is made for: other runs are not on the
+page. No script, no table, no form: it is made for a narrow screen.
+
+To turn it on, in this order:
+
+1. Install a release that has the page. **An older release refuses `panel: changes`** and its
+   views check fails.
+2. Deliver the two files into a folder owned by root, readable by the hub's group, outside
+   `status_hub_state_dir` (for example `/var/lib/hnx-applies`).
+3. Set `status_hub_applies_dir` to that folder and deploy the hub. This alone makes `/changes`
+   answer a signed-in reader.
+4. Add the menu entry to `views.yml`: `{id: changes, title: What changed, panel: changes, group: private, tlp: red}`.
+
+### Approved, not done yet page
+
+`hnx status serve --approved DIR` adds `/approved`, in the private tier only (the `approved` panel,
+`tlp: red`; role variable `status_hub_approved_dir`): the approved items that wait for a person, for
+a session or for the investigator, oldest first in each group, one card per item. It only reads
+`DIR/approved-items.json`, one document of
+[`schemas/status/approved_items.schema.json`](../schemas/status/approved_items.schema.json) (draft),
+and it acts on nothing: no form, no button, no script.
+
+| `answer` | Card | Group |
+|---|---|---|
+| `decide` | YOU DECIDE; next: the item's `step` | For you |
+| `build` | CAN BE BUILT | For a Claude session (For you when `next` is `person`) |
+| `done`, `moot` | ALREADY DONE, NO LONGER NEEDED | For a Claude session, which asks you to close it |
+| `unknown` | NO ANSWER YET: looked and could not find out | For you, or For a Claude session when `next` is `session` |
+| `none` | NO ANSWER YET | Nobody has looked yet |
+
+- **What was approved** links to `/approvals?request=` when the item carries a request id and the hub
+  serves Approvals. **What the investigator found** is `/approved?item=`, the item's `found` as plain
+  text; without `found` there is no link.
+- "Nothing is waiting" is said only for a whole record that is not old. A record that is missing,
+  written more than one hour ago (`written_at`, not the file's time), written in the future,
+  malformed, larger than 4 MiB, not a plain file, or that counts more items than it holds, is "CANNOT
+  TELL". An old or cut one still shows its cards, without the groups' names.
+- Titles, sentences and findings are text of agents and proposals: escaped, one line, capped. The
+  words, groups and colours come from the page.
+- **Whoever writes the record leaves out what may not be shown.** The page cannot know what is
+  missing, so its second line always names what is never listed: items about a person's account or
+  sign-in, and items on hold or not yet sorted. `rest_in_work: false` (an item that may be shown is on
+  hold or not yet sorted) changes the words of an empty list and nothing else.
+
+To turn it on, in this order:
+
+1. Install a release that has the page. **An older release refuses `panel: approved`**.
+2. Deliver the record into a folder the hub's group can read, more often than once an hour; an entry of
+   `status_hub_pulls` can fetch it ("Pulled status files").
+3. Set `status_hub_approved_dir` to that folder and deploy the hub.
+4. Add the menu entry to `views.yml`:
+   `{id: approved, title: "Approved, not done yet", panel: approved, group: private, tlp: red}`.
 
 ### Baselines page
 

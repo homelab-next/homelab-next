@@ -293,6 +293,8 @@ def test_home_names_the_websites_wide_pages_that_this_hub_has(rig):
     r.serves = {"registers": True, "maps": ("topology", "dataflow", "architecture", "links")}
     names = ("Kanban", "Lessons", "Runbooks", "Invariants", "Topology", "Dataflow")
     assert r.get(HOME)["website"] == [{"title": n, "href": f"/{n.lower()}"} for n in names]
+    r.serves = {"changes": True, "approved": True}
+    assert {w["href"] for w in r.get(HOME)["website"]} == {"/changes", "/approved"}
 
 
 def test_a_long_list_is_cut_like_the_pages_and_says_how_many_there_are(rig, monkeypatch):

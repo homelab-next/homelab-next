@@ -1,0 +1,57 @@
+{
+  "schema": "homelabnext.approved_items/1",
+  "written_at": "2026-03-03T06:56:00Z",
+  "total": 5,
+  "rest_in_work": true,
+  "items": [
+    {
+      "id": "0a1b2c3d4e5f",
+      "title": "Keep web-1’s access log for 90 days",
+      "answer": "decide",
+      "next": "person",
+      "waiting_since": "2026-03-01T01:00:00Z",
+      "said": "The disk holds 40 days at today’s rate. It works with a bigger disk or with 30 days.",
+      "step": "You choose: a bigger disk, or 30 days.",
+      "request": "req-0a1b2c3d4e5f6a7b",
+      "found": "ITEM\nKeep the access log of web-1 for 90 days.\n\nMISSING\nThe disk holds 40 days at today’s rate. It works with a bigger disk or with 30 days.\n\nWHO DECIDES WHAT\nYou choose: a bigger disk, or 30 days.\n"
+    },
+    {
+      "id": "1a1b2c3d4e5f",
+      "title": "Visibility request: cloud storage audit log",
+      "answer": "decide",
+      "next": "person",
+      "waiting_since": "2026-03-02T09:20:00Z",
+      "said": "It cannot be built as written: nobody has said which cloud projects count.",
+      "step": "You name the projects.",
+      "request": "req-1a1b2c3d4e5f6a7b",
+      "found": "MISSING\nIt cannot be built as written: nobody has said which cloud projects count.\n"
+    },
+    {
+      "id": "2a1b2c3d4e5f",
+      "title": "Detection rule: new start file in /etc/default",
+      "answer": "build",
+      "next": "session",
+      "waiting_since": "2026-03-02T13:10:00Z",
+      "said": "The log line is there and the rule number is free. Two files, with a test.",
+      "request": "req-2a1b2c3d4e5f6a7b",
+      "found": "WHAT TO BUILD\nThe log line is there and the rule number is free. Two files, with a test.\n"
+    },
+    {
+      "id": "3a1b2c3d4e5f",
+      "title": "Spot check of the backup restore",
+      "answer": "done",
+      "next": "nobody",
+      "waiting_since": "2026-03-02T13:10:00Z",
+      "said": "Done on 28 Feb; the record of the restore is linked in the finding.",
+      "request": "req-3a1b2c3d4e5f6a7b",
+      "found": "ALREADY DONE\nDone on 28 Feb; the record of the restore is linked in the finding.\n"
+    },
+    {
+      "id": "4a1b2c3d4e5f",
+      "title": "Alert when a certificate has 14 days left",
+      "answer": "none",
+      "waiting_since": "2026-03-03T06:00:00Z",
+      "request": "req-4a1b2c3d4e5f6a7b"
+    }
+  ]
+}

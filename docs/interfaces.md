@@ -607,12 +607,13 @@ change until its ADR is accepted):
 | `status/app_reading` | 1.0 | `schemas/status/app_reading.schema.json` | draft |
 | `status/app_request` | 1.0 | `schemas/status/app_request.schema.json` | draft |
 | `status/app_requests` | 1.0 | `schemas/status/app_requests.schema.json` | draft |
+| `status/approved_items` | 1.0 | `schemas/status/approved_items.schema.json` | draft |
 | `status/brief` | 1.0 | `schemas/status/brief.schema.json` | draft |
 | `status/last_run` | 1.0 | `schemas/status/last_run.schema.json` | stable |
 | `status/observation` | 1.0 | `schemas/status/observation.schema.json` | stable |
 | `status/orchestration_export` | 1.2 | `schemas/status/orchestration_export.schema.json` | stable |
 | `status/roster` | 1.0 | `schemas/status/roster.schema.json` | stable |
-| `status/views` | 1.19 | `schemas/status/views.schema.json` | stable |
+| `status/views` | 1.21 | `schemas/status/views.schema.json` | stable |
 | `strategy/doctrine` | 1.1 | `schemas/strategy/doctrine.schema.json` | stable |
 | `strategy/measure` | 2.0 | `schemas/strategy/measure.schema.json` | stable |
 | `strategy/objective` | 2.0 | `schemas/strategy/objective.schema.json` | stable |
