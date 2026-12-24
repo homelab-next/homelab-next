@@ -205,6 +205,7 @@ per file. The unit runs as root with an EMPTY capability set (no DAC override: i
 | `hnx_lake_writer_oldest_pending_age_seconds{table}` | age of the oldest staged batch, from the write hour in its key (at most an hour over, never under); absent when nothing waits |
 | `hnx_lake_writer_oldest_pending_limit_seconds{table}` | that table's bound: `lake_writer_max_oldest_age_s` (default 21600, 6 h) or its entry in `lake_writer_max_oldest_age_overrides` |
 | `hnx_lake_writer_pending_objects{table}`, `..._unparsed_objects{table}` | staged objects, and those whose key carries no write hour (their age cannot be judged: a finding when a bound is set) |
+| `hnx_lake_writer_newest_row_timestamp_seconds{table}` | the latest event time among the rows the writer has committed (a row more than 5 minutes ahead of the clock is not counted); it only moves forward, so `time()` minus it is how old the table's newest row is, without a query of the lake. Absent until the first commit after the writer learned it |
 | `hnx_lake_writer_list_retries_total{table}`, `..._list_lost_seconds_total{table}` | counters like the row ones: the writer's LIST retries and the seconds they cost; a rising rate is a store that stalls more |
 | `hnx_lake_writer_export_list_retries` | LIST retries the last export itself needed |
 | `hnx_lake_table_metadata_ok{table}` | 1: the catalog's current metadata file and the current snapshot's manifest list exist in the object store; 0: one is missing; absent: could not be checked |
