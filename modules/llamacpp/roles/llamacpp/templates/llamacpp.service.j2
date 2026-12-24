@@ -34,6 +34,11 @@ ExecStartPost={{ llamacpp_longcheck_bin }} --url http://{{ llamacpp_bind }}:{{ l
 {% endif %}
 ExecStop=/usr/bin/docker compose -f {{ llamacpp_dir }}/docker-compose.yml stop --timeout 30
 Restart=on-failure
+# A planned stop ends `compose up` with 130, which is not a failure (measured: always 130, also when the container itself
+# left with 0, 143 or was killed at the stop timeout). The second line keeps a container that ends by itself with 130
+# restarting, as before. Every other code, 137 and 143 included, stays a failure.
+SuccessExitStatus=130
+RestartForceExitStatus=130
 RestartSec=30
 TimeoutStartSec={{ llamacpp_start_timeout_s | int }}
 TimeoutStopSec=60

@@ -254,7 +254,9 @@ def _hook_repo(tmp_path):
     (repo / "tools").mkdir(parents=True)
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
     subprocess.run([*git, "init", "-q"], cwd=repo, check=True)
-    (repo / "tools" / "ci-local").write_text('#!/bin/sh\necho ci-local-ran "$@"\n')
+    (repo / "tools" / "ci-local").write_text(
+        '#!/bin/sh\necho ci-local-ran "$@" "${GIT_DIR-no-GIT_DIR}"\n'
+    )
     (repo / "tools" / "ci-local").chmod(0o755)
     subprocess.run([*git, "add", "-A"], cwd=repo, check=True)
     subprocess.run([*git, "commit", "-qm", "c"], cwd=repo, check=True)
@@ -271,10 +273,12 @@ def _hook_repo(tmp_path):
 
 
 def _push(repo, line):
+    env = {**os.environ, "GIT_DIR": str(repo / ".git")}  # as git hands it to a hook
     return subprocess.run(
         [str(repo / ".git" / "hooks" / "pre-push"), "origin", "u"],
         cwd=repo,
         input=line,
+        env=env,
         capture_output=True,
         text=True,
         check=False,
@@ -284,7 +288,7 @@ def _push(repo, line):
 def test_the_hook_runs_ci_local_for_head_skips_deletions_and_refuses_another_commit(tmp_path):
     repo, head = _hook_repo(tmp_path)
     ran = _push(repo, f"refs/heads/x {head} refs/heads/x {'0' * 40}\n")
-    assert ran.returncode == 0 and "ci-local-ran --verify-stamp" in ran.stdout
+    assert ran.returncode == 0 and "ci-local-ran --verify-stamp no-GIT_DIR" in ran.stdout
     deleted = _push(repo, f"(delete) {'0' * 40} refs/heads/x {head}\n")
     assert deleted.returncode == 0 and "ci-local-ran" not in deleted.stdout
     other = _push(repo, f"refs/heads/x {'1' * 40} refs/heads/x {'0' * 40}\n")

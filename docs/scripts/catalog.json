@@ -3123,6 +3123,25 @@
     },
     {
       "exit": {
+        "0": "the selected tests passed, or there was nothing to run here",
+        "1": "a selected test failed",
+        "2": "git could not compare with the base"
+      },
+      "id": "precheck-modules",
+      "inputs": "--base and the working tree (tracked changes and new files); the test files and module.yml files of --repo; the CI variable (when set, nothing runs here)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line naming the files run, or why none or not all; pytest's output",
+      "owner": "maintainers",
+      "path": "tools/precheck_modules.py",
+      "purpose": "Run the tests that name what the change since BASE touched, from every test folder, so a red module or role test shows before the push and not only in CI.",
+      "status": "active",
+      "trigger": [
+        "make:module-tests"
+      ]
+    },
+    {
+      "exit": {
         "0": "clean",
         "1": "at least one finding",
         "2": "misconfiguration (not an overlay, unreadable .sops.yaml or marker)"
@@ -3681,7 +3700,8 @@
       "trigger": [
         "ci:ci/lane",
         "script:pr-guard",
-        "script:ci-local"
+        "script:ci-local",
+        "script:precheck-modules"
       ]
     },
     {

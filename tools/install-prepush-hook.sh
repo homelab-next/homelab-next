@@ -51,6 +51,8 @@ set -euo pipefail
 here=\$(dirname "\$0")
 if [ -x "\$here/pre-push.saved" ]; then "\$here/pre-push.saved" "\$@"; fi
 cd "\$(git rev-parse --show-toplevel)"
+# git hands a hook GIT_DIR and friends: what runs below would reach this repository from anywhere
+unset \$(git rev-parse --local-env-vars)
 # git feeds "<local ref> <local sha> <remote ref> <remote sha>" lines: a deletion has nothing to test,
 # and anything but the checked-out commit is not what ci-local would test (it runs this work tree)
 zero=0000000000000000000000000000000000000000

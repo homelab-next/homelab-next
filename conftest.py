@@ -4,7 +4,18 @@ is marked ``live`` (checklist Q-03, Q-11).  ``tests/suite_policy.py``: per-suite
 silent skips, quarantine with owner and expiry (checklist Q-02).  ``tests/experimental_marker.py``:
 the tests of the components in ``tools/experimental.yml`` are marked ``experimental``.
 ``tests/docs_marker.py``: the test files listed in ``tests/docs_readers.txt`` (they read a docs-lane
-file) are marked ``docs``.  ``tests/tmp_guard.py``: a session that leaves a temporary directory behind fails."""
+file) are marked ``docs``.  ``tests/tmp_guard.py``: a session that leaves a temporary directory behind fails.
+
+A git hook hands ``GIT_DIR``, ``GIT_INDEX_FILE`` and friends to what it starts, and then ``git init`` or
+``git add`` in a test's temporary folder works on the hook's repository.  They are dropped at import."""
+
+import os
+import subprocess
+
+for _name in subprocess.run(
+    ["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True, check=False
+).stdout.split():
+    os.environ.pop(_name, None)
 
 pytest_plugins = [
     "tests.network_guard",
