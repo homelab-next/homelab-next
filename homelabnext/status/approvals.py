@@ -125,7 +125,6 @@ import base64
 import contextlib
 import functools
 import hashlib
-import hmac
 import json
 import os
 import re
@@ -141,7 +140,6 @@ from typing import Any, NamedTuple
 
 from conformance.protocols.broker import BrokerError, Denied, InvalidArguments
 from homelabnext import grounding
-from homelabnext._http import content_length
 from homelabnext.broker import (
     approval_note_max,
     modified_text_digest,
@@ -153,10 +151,15 @@ from homelabnext.broker.state import is_id
 from . import grounding_record, mdsafe
 from .agents.auth import AccessLog, Decision, authorize
 from .agents.config import ApprovalsSettings, FrontDoor
+from .door import DECIDE, SUBJECT_RE, Door, mac, verify
+from .door import TOKEN_TTL_S as TOKEN_TTL_S  # the names this module had before the door
+from .door import origin_tuple as origin_tuple
+from .door import same_origin as same_origin
+from .door import text_response as _text
 from .mdsafe import marked, name_html, name_words, one_line
 from .render import _e, nav_html, shell_html
 from .request_formats import DEFAULT, Formats, header_rest, parse_header, split_review
-from .serve import RefusalLimiter, host_header_name, style_hash
+from .serve import RefusalLimiter, style_hash
 
 #: the built-in format's action and actor, for a site program that reads a text with
 #: :func:`_facts`; they go when the built-in format does
@@ -165,10 +168,8 @@ BRIDGE_ACTION, BRIDGE_ACTOR = DEFAULT.all[0].action, DEFAULT.all[0].actor
 Response = tuple[int, str, bytes, dict[str, str]]
 HTML = "text/html; charset=utf-8"
 PAGE = "/approvals"
-DECIDE = "/approvals/decide"
 #: the grounding check of the waiting cards as JSON: counts and request ids, no text
 RECORD = "/approvals/grounding.json"
-TOKEN_TTL_S = 1800
 #: how long one count of the waiting requests serves the other pages, and how long it may take
 COUNT_TTL_S = 30
 COUNT_TIMEOUT_S = 3.0
@@ -193,9 +194,6 @@ _FLASH = {
     "already-denied": "was already denied",
 }
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-#: an approver subject as ``schemas/broker/approval`` takes it, and as the allowlist names it
-SUBJECT_RE = re.compile(r"[a-z][a-z0-9._-]{0,63}")  # fullmatch: "$" would take a "\n"
-_TOKEN_RE = re.compile(r"^[0-9]{1,12}\.[0-9a-f]{64}$")
 _DECISIONS = {"approve": "approved", "deny": "denied", "modify": "approved with changes"}
 #: the outcome of a decision is not known: the hub's own answer, and the script's words when none came
 UNKNOWN = (
@@ -579,10 +577,6 @@ CSP = (
 #: which the same-origin check rightly refuses; ``same-origin`` sends the real Origin to this host
 #: and still nothing to any other
 _PAGE_HEADERS = {"Content-Security-Policy": CSP, "Referrer-Policy": "same-origin"}
-
-
-def _text(code: int, message: str) -> Response:
-    return code, "text/plain; charset=utf-8", (message + "\n").encode("utf-8"), {}
 
 
 def _age(created: str, now: float) -> str:
@@ -1596,61 +1590,6 @@ def approval_lapsed(row: Mapping[str, Any]) -> bool:
     return row.get("approval_state") == "expired"
 
 
-_DEFAULT_PORTS = {"http": 80, "https": 443}
-
-
-def origin_tuple(value: str | None) -> tuple[str, str, int] | None:
-    """(scheme, host, port) of an http(s) origin or URL, the port made explicit; None for
-    ``null``, other schemes and garbage."""
-    try:
-        parts = urllib.parse.urlsplit((value or "").strip())
-        port = parts.port
-    except ValueError:
-        return None
-    scheme = parts.scheme.lower()
-    if scheme not in _DEFAULT_PORTS or not parts.hostname:
-        return None
-    return scheme, parts.hostname.rstrip(".").lower(), port or _DEFAULT_PORTS[scheme]
-
-
-def _host_port(value: str | None) -> tuple[str, int | None] | None:
-    name = host_header_name(value)
-    if name is None:
-        return None
-    try:
-        return name.lower(), urllib.parse.urlsplit(f"//{value.strip()}").port  # type: ignore[union-attr]
-    except ValueError:
-        return None
-
-
-def same_origin(headers: Any, public_origin: str | None = None) -> tuple[bool, str]:
-    """True when a state-changing request comes from a page of this hub: its ``Origin`` (or,
-    when absent, its ``Referer``) is ``public_origin`` -- scheme, host and port, compared
-    exactly -- or, when no public origin is configured, names the ``Host`` it was sent to, host
-    and port (a ``Host`` without a port matches the origin scheme's default port; the scheme
-    itself cannot be checked behind a TLS-terminating proxy, which is why ``public_origin`` is
-    the better setting).  ``Sec-Fetch-Site``, when sent, must be ``same-origin``.  No header at
-    all is refused (fail closed); so is another port or scheme on the same hostname, which is
-    another origin."""
-    site = headers.get("Sec-Fetch-Site")
-    if site is not None and site.strip().lower() != "same-origin":
-        return False, "cross-site request"
-    origin = headers.get("Origin")
-    if origin is None:
-        origin = headers.get("Referer")
-        if origin is None:
-            return False, "no Origin or Referer"
-    got = origin_tuple(origin)
-    if got is None:
-        return False, "foreign Origin"
-    if public_origin is not None:
-        return (True, "") if got == origin_tuple(public_origin) else (False, "foreign Origin")
-    host = _host_port(headers.get("Host"))
-    if host is None or host[0] != got[1] or (host[1] or _DEFAULT_PORTS[got[0]]) != got[2]:
-        return False, "foreign Origin"
-    return True, ""
-
-
 class ApprovalsSite:
     """``/approvals`` over one broker relay client (``BrokerClient`` or anything with its
     ``pending``, ``audit``, ``approve`` and ``deny`` methods)."""
@@ -1688,6 +1627,8 @@ class ApprovalsSite:
         #: then survive a restart and verify on every hub instance given the same key
         self.persistent_key = key is not None or settings.csrf_key is not None
         self._key = key if key is not None else (settings.csrf_key or os.urandom(32))
+        #: the key of the tokens of the hub's other writes (:mod:`.door`): never ``_key``
+        self._item_key = os.urandom(32)
         self._count_client = count_client if count_client is not None else client
         self._count_lock = threading.Lock()
         #: (asked at, the answer, when the broker last gave one)
@@ -1871,18 +1812,25 @@ class ApprovalsSite:
         return f"{issued}.{self._mac(issued, request_id, digest, user)}"
 
     def _mac(self, issued: int, request_id: str, digest: str, user: str) -> str:
-        msg = "\n".join((str(issued), request_id, digest, self.settings.issuer, user))
-        return hmac.new(self._key, msg.encode("utf-8"), hashlib.sha256).hexdigest()
+        return mac(self._key, issued, request_id, digest, self.settings.issuer, user)
 
     def token_ok(self, token: str, request_id: str, digest: str, user: str) -> bool:
-        if not _TOKEN_RE.match(token):
-            return False
-        issued_s, mac = token.split(".")
-        issued = int(issued_s)
-        now = self.clock()
-        if issued > now + 60 or now - issued > TOKEN_TTL_S:
-            return False
-        return hmac.compare_digest(mac, self._mac(issued, request_id, digest, user))
+        bound = (request_id, digest, self.settings.issuer, user)
+        return verify(self._key, token, self.clock(), *bound)
+
+    def door(self) -> Door:
+        """The door every write of this hub passes (:mod:`.door`): this page's front door,
+        approver group, access log and refusal limit."""
+        return Door(
+            self.front_door,
+            self.settings.approver_groups,
+            self.settings.public_origin,
+            self.settings.issuer,
+            access_log=self.access_log,
+            refusals=self._refusals,
+            item_key=self._item_key,
+            clock=self.clock,
+        )
 
     # ---------------------------------------------------------------- routes
     def handle(
@@ -2596,13 +2544,7 @@ class ApprovalsSite:
     # ---------------------------------------------------------------- the decision
     def refuse(self, client: str | None, headers: Any, code: int, reason: str) -> Response:
         """A decision refused before the form is read (the server's host guard), logged."""
-        user = self._approver(client, headers).user or ""
-        log_it, dropped = self._refusals.take(client or "-")
-        if log_it:
-            self.access_log.append(
-                user, "decide", outcome="refused", reason=reason, suppressed=str(dropped or "")
-            )
-        return _text(code, f"forbidden: {reason}")
+        return self.door().refuse_host(client, headers, "decide", code, reason)
 
     def decide(
         self,
@@ -2612,49 +2554,14 @@ class ApprovalsSite:
         read_body: Callable[[int], bytes],
     ) -> Response:
         """``POST /approvals/decide`` (see the module doc).  ``read_body(n)`` reads ``n`` bytes."""
-        d = self._approver(client, headers)
-        user = d.user or ""
-        log = {"request": None, "decision": None}
-
-        def refuse(code: int, view: str, reason: str) -> Response:
-            log_it, dropped = (True, 0) if d.allowed else self._refusals.take(client or "-")
-            if log_it:
-                self.access_log.append(
-                    user,
-                    view,
-                    outcome="refused",
-                    reason=reason,
-                    suppressed=str(dropped or ""),
-                    **log,
-                )
-            return _text(code, f"refused: {reason}")
-
-        if not d.allowed:
-            return refuse(403, "decide", "not an approver through the front door")
-        subject = self.subject(user)
-        if subject is None:
-            return refuse(403, "decide", "username is not a canonical approver subject")
-        ok, why = same_origin(headers, self.settings.public_origin)
-        if not ok:
-            return refuse(403, "decide", why)
-        ctype = (headers.get("Content-Type") or "").split(";")[0].strip().lower()
-        if ctype != "application/x-www-form-urlencoded":
-            return refuse(415, "decide", "not a form")
-        length = content_length(headers.get("Content-Length"))
-        if length is None:  # absent, or not ASCII digits: refused (and logged), never parsed
-            return refuse(411, "decide", "no Content-Length")
-        if length > MAX_FORM_BYTES:
-            return refuse(413, "decide", "form too large")
-        try:
-            raw = read_body(length).decode("utf-8")
-            form = urllib.parse.parse_qs(raw, keep_blank_values=True, strict_parsing=bool(raw))
-        except (UnicodeDecodeError, ValueError):
-            return refuse(400, "decide", "malformed form")
-        if any(len(v) != 1 for v in form.values()) or not set(form) <= FORM_FIELDS:
-            return refuse(400, "decide", "unexpected or repeated form fields")
-        f = {k: v[0] for k, v in form.items()}
-        if not set(f) >= _REQUIRED:
-            return refuse(400, "decide", "missing form fields")
+        attempt = self.door().attempt(client, headers, request=None, decision=None)
+        user, log, refuse = attempt.user, attempt.log, attempt.refuse
+        f = attempt.form(
+            "decide", read_body, max_bytes=MAX_FORM_BYTES, fields=FORM_FIELDS, required=_REQUIRED
+        )
+        if not isinstance(f, dict):
+            return f
+        subject = user  # the door let it through: a canonical subject, unchanged
         rid, digest, op, note = f["request_id"], f["digest"], f["decision"], f.get("note") or None
         if not is_id(rid):
             return refuse(400, "decide", "malformed request_id")

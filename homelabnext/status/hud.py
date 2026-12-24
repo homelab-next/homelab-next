@@ -39,6 +39,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
 from . import hud_words as W
+from . import messages as msg
 from .hud_history import HudHistory
 from .hud_words import (
     Limit,
@@ -922,6 +923,8 @@ class HudSite:
         self.specs = {s.id: s for s in specs}
         self.clock = clock
         self.docs_base = "docs"  # set by make_server to its own docs_base
+        #: the message settings page (:class:`.settings_page.SettingsSite`), None without it
+        self.messages: Any = None
 
     # -- links ------------------------------------------------------------
     def _menu(self, doc: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
@@ -1114,7 +1117,15 @@ class HudSite:
         ctx = home.ctx
         cards = self.cards(ctx, doc, self._menu(doc))
         now_items, lab_items, inc_items = (home.lanes[x] for x in LANES)
-        rail = "".join(self._chip(g, now_items, lab_items) for g in home.sections)
+        off = self._messages_off()
+        rail = "".join(
+            self._chip(g, now_items, lab_items, off.get(g.id, ())) for g in home.sections
+        )
+        link = (
+            '<p class="muted"><a href="/settings">Message settings</a></p>'
+            if self.messages is not None
+            else ""
+        )
         control = "".join(self._cpc(g) for g in cards) or (
             '<p class="calm">No page of this hub is a card yet.</p>'
         )
@@ -1135,7 +1146,7 @@ class HudSite:
         )
         left = f"<h3>Control plane</h3>{control}<h3>Pinned</h3>{self._pinned(home.pins)}"
         main = (
-            f'<div class="hrail">{rail}</div>'
+            f'<div class="hrail">{rail}</div>{link}'
             f'<div class="hcols"><div>{left}</div><div>{centre}</div><div>{right}</div></div>'
         )
         return main, self._nav(doc, f"reloads every {REFRESH_S} s")
@@ -1219,7 +1230,34 @@ class HudSite:
         )
         return with_you, with_lab
 
-    def _chip(self, g: Group, mine: Sequence[Item], labs: Sequence[Item]) -> str:
+    def _messages_off(self) -> dict[str, list[str]]:
+        """Section id to the titles of the message categories that are off among its sources."""
+        if self.messages is None:
+            return {}
+        off = self.messages.off()
+        categories = (self.views.get("messages") or {}).get("categories") or {}
+        entries = self.views.get("sources") or {}
+        out: dict[str, list[str]] = {}
+        for section, cfg in (self.cfg.get("sections") or {}).items():
+            select = (cfg or {}).get("select") or {}
+            named = set(select.get("sources", ()))
+            modules = set(select.get("modules", ()))
+            used = {
+                (msg.entry_of(entries, sid, spec) or {}).get("category")
+                for sid, spec in self.specs.items()
+                if sid in named or spec.module in modules
+            }
+            if titles := [c["title"] for cid, c in categories.items() if cid in used & off]:
+                out[section] = titles
+        return out
+
+    def _chip(
+        self,
+        g: Group,
+        mine: Sequence[Item],
+        labs: Sequence[Item],
+        off: Sequence[str] = (),
+    ) -> str:
         watches = SECTION_WORDS[g.id][1]
         with_you, with_lab = self.with_whom(g, mine, labs)
         having = [
@@ -1227,6 +1265,8 @@ class HudSite:
         ]
         taken = ", ".join(having)
         has = f'<div class="l">{taken[:1].upper()}{taken[1:]}.</div>' if having else ""
+        if off:
+            has += f'<div class="l">Messages off: {esc(", ".join(off))}.</div>'
         return (
             f'<a class="hchip {g.colour}" href="{esc(g.href)}" '
             f'title="Open the list behind this reading"><h4><span>{esc(g.title)}</span>'

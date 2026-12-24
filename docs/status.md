@@ -1,6 +1,6 @@
 ---
-summary: 'The read-only status hub: sources, views, status.json, events, agents, the collector, the mTLS edge hop, Approvals, the registers and the phone app.'
-summary_of: outline:sha256:80f5064dd20d18c8
+summary: 'The status hub, read-only but for a few writes: sources, views, status.json, agents, collector, mTLS edge, Approvals, messages, registers and phone app.'
+summary_of: outline:sha256:99ca394ae99dfca4
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -8,8 +8,10 @@ summary_of: outline:sha256:80f5064dd20d18c8
 The status hub (`homelabnext.status`, `hnx status`, [ADR-0013](adr/0013-status-hub.md)) is the
 primary UI: a main page and a left-side menu of views over every registered source of status. It
 **observes and never acts**: anything that changes something is a link to the broker or the
-approval path. The one write is the broker [Approvals page](#the-approvals-page-broker-stage-2b),
-which relays a person's approve or deny to the broker and changes nothing in the hub itself. It does not need agents, the broker or an agent dashboard; each of those is an
+approval path. Its writes are a closed list ([ADR-0065](adr/0065-the-hub-gains-four-guarded-writes.md),
+[the door](#the-closed-list-of-writes-and-their-door)): the broker [Approvals page](#the-approvals-page-broker-stage-2b),
+which relays a person's approve or deny to the broker, and each person's own
+[message settings](#messages-by-category). It does not need agents, the broker or an agent dashboard; each of those is an
 optional source or an optional menu entry.
 
 Stage 1 is everything that can be proven without a server: the registry format, the menu, the
@@ -411,7 +413,7 @@ and `render` and `serve` when they load the views, refuse:
 
 The routes themselves carry the ceilings, fixed per tier in code
 (`homelabnext.status.views.route_ceiling`): `/`, `/index.html`, `/status.json` and the agent
-summary pages and exports are released routes (`clear`); `/private/*`, `/approvals` and the
+summary pages and exports are released routes (`clear`); `/private/*`, `/approvals`, `/settings` and the
 withheld pages are `red`. `hnx status serve` answers `404` for any route with no declared
 ceiling, whatever site would offer it, so a page added to a site without a tier is never served;
 a menu entry's `tlp` is a declaration checked against its tier. The summary pages read the
@@ -1249,6 +1251,7 @@ the stream refreshes with a meta refresh, the inspector is a second pane chosen 
 | `/agent-analytics` | counts by outcome, runtime, tool and day (no By model table: the release withdraws `model`) |
 | `/private/sessions`, `/private/session?id=`, `/private/event?id=`, `/private/access-log` | the detail tier and the access log: **private** |
 | `/approvals`, `POST /approvals/decide` | broker requests awaiting an approver, recent decisions, approve and deny: **private**, with an approver group (below) |
+| `/settings`, `POST /settings/notify` | [which kinds of message ring](#messages-by-category): **private**; only an approver changes them |
 
 ### The private tier: Caddy + auth proxy + IdP setup
 
@@ -1631,7 +1634,7 @@ folds one username into another: a username that is not already a canonical appr
 decisions are refused (`403`). Give approvers lower-case usernames. The broker then applies its
 own approver rules (allowlist, no self-approval, no agent approver).
 
-**The hub's only write.** `POST /approvals/decide` (every other `POST` is still `405`) answers, in
+**The write of this page.** `POST /approvals/decide` answers, in
 order: `403` the front door or the approver groups fail; `403` a foreign `Host`/`Origin` (the
 console's DNS-rebinding guard), an `Origin` (else `Referer`) that is not `public_origin` (scheme,
 host and port; without it, not the `Host`'s host and port), or a `Sec-Fetch-Site` other than
@@ -1754,6 +1757,66 @@ A risk badge says it is the filer's own word, and `low` is grey, not green. A te
 says `cut: N of M bytes`. Right-to-left letters are announced: text is shown in stored order. A
 combining mark with no letter before it is marked. A request that cannot be drawn gets its own card
 with the type of the error and *Deny* only; the other cards stay.
+
+### The closed list of writes and their door
+
+`homelabnext.status.door.WRITES` is every `POST` the hub may answer: `/approvals/decide`,
+`/settings/notify`, and `/item/dismiss`, `/item/undo`, `/item/dispatch`, which are listed for
+ADR-0065 and **answer `405` until they are built**. Every other `POST` is `405`, and a test walks
+the routes to hold that. A write passes one door, the same code for each: the host guard, the front
+door and an approver group, a canonical username, the same-origin check, a form body of a bounded
+length with exactly the route's fields, then its form token; one access-log line per attempt, a
+stranger's refusals rate-limited. The token of a write other than a decision is bound to the route,
+the thing, the occurrence the person saw and the person, under a key drawn when the hub starts (never
+the Approvals key), so a form open across a restart is refused and reloaded.
+
+### Messages by category
+
+The views name the kinds of message and, per status source, which kind its items are:
+
+```yaml
+messages:
+  change_category: alarms          # whose topic carries "somebody changed the settings"
+  categories:
+    alarms: {title: Alarms, level: loud}          # off, quiet or loud until a person saves another
+    checks: {title: Backups and checks, level: quiet, topic: lab-checks}   # default topic: hub-checks
+    cards: {title: Graphics card failures, level: loud, hub_sends: false}  # another sender rings
+sources:
+  metrics-alerts: {category: alarms}
+  job-runs: {category: checks}
+  card-temperature: {no_switch: gpu-temperature}   # dead-man, gpu-temperature or mains-power
+```
+
+With a `messages` block, `hnx status views check` refuses a registered source without an entry, an
+unknown source and an unknown category (`--require-messages` also refuses a file without the block:
+the role runs it when messages are on). A file without the block is valid and the hub sends nothing
+by category.
+
+`hnx status collect --messages off|shadow|on --views FILE` (role: `status_hub_messages`, default
+`off`) sends for the hub's own items, on a change only: one message when an item goes `fail` or
+`stale`, one when that is over; a stale source is one message and its items are held. The topic is
+the category's; `quiet` is priority 2, `loud` priority 4, `off` is not sent (switched on again, what
+is still wrong is sent). `shadow` appends each message as a JSON line to `--messages-shadow FILE`
+(the role: `messages-shadow.jsonl` beside the state file; it grows, one line per change) and sends
+nothing, so a week of it can be read beside what rings today. It does not replace
+`--notify-topic`.
+
+**Three alarms have no sender and no switch here**: the metrics dead-man, a card over its
+temperature and mains power lost. The hub never sends a source marked `no_switch`, the alerts
+`Watchdog`, `GpuTemperatureCritical`, `UpsOnBattery` and `UpsLowBattery` among an alerts source's
+items, or a UPS reading on battery. (`--notify-topic`, the older single topic, is unchanged and
+still says "UPS on battery".)
+
+**Settings.** With `serve --person-store FILE` (role: `status_hub_person_store`, default empty: off)
+and the Approvals page configured, `/settings` shows each person their own level per category and
+night hours (UTC; loud is quiet in them), and `POST /settings/notify` saves them through the door.
+A topic is shared by everyone who follows it, so of the settings people saved the loudest counts. The
+hub does not know who follows a topic: somebody who never saved gets what the others chose. While the
+store cannot be read, the collector sends every kind loud.
+A change is told in one loud message that names it, sent by the next collection (not while messages
+are `off`). A category that is off for everybody is named on its section of the home page. The page
+has no script and a `GET` writes nothing. The store is one SQLite file in the state directory: the
+state export and restore carry it.
 
 ### The hub's data for the phone app
 

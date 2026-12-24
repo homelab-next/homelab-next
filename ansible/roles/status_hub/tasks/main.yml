@@ -137,8 +137,10 @@
 
 - name: Check the views against their schema and the registry
   ansible.builtin.command:
-    argv: ["{{ status_hub_hnx_bin }}", status, views, check, "{{ status_hub_config_dir }}/views.yml",
-           --registry, "{{ status_hub_config_dir }}/services.yml"]
+    argv: >-
+      {{ [status_hub_hnx_bin, 'status', 'views', 'check', status_hub_config_dir ~ '/views.yml',
+          '--registry', status_hub_config_dir ~ '/services.yml']
+         + (['--require-messages'] if status_hub_messages != 'off' else []) }}
   changed_when: false
   check_mode: false  # read-only: it runs in --check too
 

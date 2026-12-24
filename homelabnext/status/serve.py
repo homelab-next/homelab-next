@@ -21,9 +21,12 @@ Read-only by construction: the handler answers ``GET`` and ``HEAD`` (every other
 - **private** (:data:`~homelabnext.status.views.PRIVATE_ROUTES`, ``red``): ``/private/*``, front
   door plus the access log; ``/approvals``, front door plus the approver group.
 
-The one write is ``POST /approvals/decide``, and only when the Approvals page is configured
-(:mod:`homelabnext.status.approvals`: front door, approver group, same-origin, a CSRF token and
-the digest the person saw); every other ``POST`` is still ``405``.
+A ``POST`` is answered only on a route of the closed list :data:`homelabnext.status.door.WRITES`
+that a configured page site serves, and every write passes that door (front door, approver group,
+same-origin, a form token): ``/approvals/decide`` with the Approvals page
+(:mod:`homelabnext.status.approvals`, which also binds the digest the person saw) and
+``/settings/notify`` with the message settings (:mod:`homelabnext.status.settings_page`).  Every
+other ``POST`` is ``405``.
 Each request builds the document from the state file only -- it never calls a source -- so a hung
 or blackholed source cannot stall the console (O-07); collection runs elsewhere
 (``hnx status collect``).  ``hnx status serve`` builds it through a :class:`DocumentMemo`: one
@@ -492,6 +495,7 @@ def make_server(
     hud: Any = None,
     app: Any = None,
     app_names: webapp.AppNames | None = None,
+    settings: Any = None,
     releases: Any = None,
     max_connections: int = DEFAULT_MAX_CONNECTIONS,
     max_per_client: int | None = None,
@@ -524,6 +528,9 @@ def make_server(
     other request, and every request when no HUD or no front door is configured, gets the public
     page below, byte for byte.  ``/index.html`` answers by the same grant with
     the HUD's named view.  ``/status.json`` is never either.
+
+    ``settings``: a :class:`homelabnext.status.settings_page.SettingsSite` adds ``/settings`` and
+    its ``POST``.
 
     ``app``: a :class:`homelabnext.status.app.AppSite`: what those pages say as JSON, under
     ``/app`` (a withheld route), and with it the phone app's page and files
@@ -573,6 +580,25 @@ def make_server(
     if hud is not None:
         hud.docs_base = docs_base  # the named view (/hud/panels) links its items like /index.html
 
+    from . import door  # here: the door uses this module's guard and limiter
+
+    #: route to (a refusal before the form is read, the write): only routes of the closed list
+    writers: dict[str, tuple[Callable[..., Any], Callable[..., Any]]] = {}
+    if approvals is not None:
+
+        def decide(client: str | None, headers: Any, read: Callable[[int], bytes]) -> Any:
+            return approvals.decide(document(), client, headers, read)
+
+        writers[door.DECIDE] = (lambda *a: approvals.refuse(*a), decide)
+    if settings is not None:
+
+        def notify(client: str | None, headers: Any, read: Callable[[int], bytes]) -> Any:
+            return settings.write(document, client, headers, read)
+
+        writers[door.NOTIFY] = (lambda *a: settings.refuse(*a), notify)
+    if not set(writers) <= set(door.WRITES):
+        raise ValueError("a write outside the closed list (door.WRITES)")
+
     limiter = RefusalLimiter()
     refusal_log = next(
         (lg for lg in (getattr(s, "access_log", None) for s in (approvals, agents)) if lg), None
@@ -620,8 +646,8 @@ def make_server(
             A browser that reaches the hub at the end of a cross-site redirect chain (the IdP's
             sign-in form, then the front door's callback) sends ``Origin: null`` or the IdP's
             origin on that navigation, and refusing it would refuse every sign-in.  A script's
-            cross-origin fetch is still refused, and the one write, POST /approvals/decide, keeps
-            its own Origin check and its form token."""
+            cross-origin fetch is still refused, and every write (door.WRITES) keeps its own
+            Origin check and its form token."""
             navigation = self.command in ("GET", "HEAD") and (
                 (self.headers.get("Sec-Fetch-Mode") or "").strip().lower() == "navigate"
             )
@@ -797,7 +823,7 @@ def make_server(
                             agents.access_log.append(decision.user or "", route.lstrip("/"))
                         return hit
                 return None
-            sites = [s for s in (approvals, agents) if s is not None]
+            sites = [s for s in (settings, approvals, agents) if s is not None]
             if not sites:
                 return None
             doc = document()
@@ -822,17 +848,18 @@ def make_server(
             )
 
         def do_POST(self) -> None:
-            route = self.path.partition("?")[0]
-            if approvals is None or route != "/approvals/decide":
+            writer = writers.get(self.path.partition("?")[0])
+            if writer is None:
                 self._refuse()
                 return
+            refuse, write = writer
             client = self._client()
             if not host_allowed(self.headers.get("Host"), self.headers.get("Origin"), allowed):
                 # the same DNS-rebinding refusal as every route, and logged like every attempt
-                self._log_refusal(journal=False)  # (the access record is the approvals site's)
-                self._reply(*approvals.refuse(client, self.headers, 403, "host not allowed"))
+                self._log_refusal(journal=False)  # (the access record is the write's own)
+                self._reply(*refuse(client, self.headers, 403, "host not allowed"))
                 return
-            self._reply(*approvals.decide(document(), client, self.headers, self.rfile.read))
+            self._reply(*write(client, self.headers, self.rfile.read))
 
         do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _refuse
 

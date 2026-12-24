@@ -113,6 +113,13 @@ status_hub_last_run_group: root
 # page transitions through the registry's notify service (empty: no paging)
 status_hub_notify_topic: ""
 status_hub_notify_ceiling: red
+# messages by category (docs/status.md, "Messages by category"; needs status_hub_views_file with a messages
+# block): "off"; "shadow" (the collector writes what it would send to <status_hub_state_dir>/messages-shadow.jsonl
+# and sends nothing); "on" (sends through the registry's notify service). Quote the value: a bare off is false.
+status_hub_messages: "off"
+# each person's message settings (SQLite, a file under status_hub_state_dir): serves /settings, which needs the
+# Approvals page. Empty: no page, every category as the views give it
+status_hub_person_store: ""
 # a directory of register files (kanban.yml, lessons.yml, runbooks.yml, invariants.yml) served as pages
 status_hub_registers_dir: ""
 # the folder `hnx brief write` keeps its dated documents in (module daily-brief, readable by the hub's
