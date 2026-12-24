@@ -730,6 +730,19 @@ def test_a_mute_of_one_alert_does_not_silence_the_incident(site):
     assert site.told() == [DROPPED, STILL]
 
 
+def test_a_mute_of_a_service_covers_the_gateways_alert_about_it(site):
+    """The gateway names the service as its backend and no machine: the only label the mute can meet."""
+    down = alert(
+        "GpuLost", host=None, instance=None, backend="model-gpu-a", deployment="reasoner-1"
+    )
+    site.lab.alerts = [down]
+    mute(site, "service:model-gpu-a", 30)
+    site.incidents(29)
+    assert site.told() == [] and site.state["open"] == {}
+    site.incidents(2)
+    assert len(site.told()) == 1 and site.state["open"]
+
+
 def test_a_broken_mute_file_mutes_nothing(site):
     mute(site, "gpu-a", 30)
     path = site.dir / "mutes.json"
