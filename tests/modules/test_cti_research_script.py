@@ -365,7 +365,8 @@ def test_an_id_the_model_would_invent_is_never_added(env):
 
 
 def _by_hand(template, job, doc, started):
-    """The query as the design says it is: the template, the subject, one date, the entries."""
+    """The query as the design says it is: the template, the subject, one date, the entries, and
+    the one fixed line about the library."""
     since = (started - timedelta(days=job["since_days"])).strftime("%Y-%m-%d")
     where = lambda e: e.get("url") or e["domain"]  # noqa: E731
     if doc.get("scheme") == "dimefil":
@@ -381,10 +382,14 @@ def _by_hand(template, job, doc, started):
         )
     else:
         sources = "\n".join(f"- {e['name']} ({where(e)}; {e['kind']})" for e in doc["entries"])
-    return (
+    filled = (
         template.replace("{subject}", job["subject"])
         .replace("{since}", since)
         .replace("{sources}", sources)
+    )
+    return (
+        f"{filled.rstrip()}\n\nLibrary documents are leads only: open the original page named in "
+        "them and cite that page.\n"
     )
 
 
@@ -959,6 +964,283 @@ def test_a_private_address_outranks_a_thin_report_and_says_both(env):
     code, rec = run_country(env, "## Diplomatic\nx\n", notes, tail="")
     assert code == 1 and rec["status"] == "private-source"
     assert "also: report shorter than" in rec["why"]
+
+
+# ----------------------------------------------------------------------------- library citations
+
+# the service's own source list and result rows for: a web page [1], chunks 0, 1 and 2 of one
+# document [2] [3] [4] under ONE entry that shows chunk 0, and chunk 2 of a second document [5]
+WRITER = json.loads((Path(__file__).parent / "cti_research_writer.json").read_text())
+DOC, DOC2 = "01234567-89ab-cdef-0123-456789abcdef", "fedcba98-7654-3210-fedc-ba9876543210"
+PAGES = {x: f"https://{x}.example.com/story" for x in "abge"}
+
+
+def entry(x, said):
+    return f"## {x.upper()} & co\n- Source: one\n- URL: {PAGES[x]}\n\n{said}\n"
+
+
+def digest(*entries):
+    return f"# Digest\n\n- Reports: {len(entries)}\n\n" + "\n".join(entries)
+
+
+ENTRY_A, ENTRY_B = entry("a", "First story <here>."), entry("b", "Second story.")
+ENTRY_G, ENTRY_E = entry("g", "Third story."), entry("e", "Other story.")
+NO_PAGE = "## N\n- Source: none\n\nA story with no address.\n"
+DIGEST = digest(ENTRY_A, ENTRY_B, ENTRY_G)
+CHUNKS = [ENTRY_A, ENTRY_B, ENTRY_G]
+SHELVES = [("open shelf", True), ("closed shelf", False)]
+
+
+def path(n, doc=DOC):
+    return f"/library/document/{doc}/chunks#chunk-{n}"
+
+
+def shelf(text=DIGEST, chunks=CHUNKS, name="open shelf"):
+    return {DOC: (text, {name: chunks}), DOC2: (digest(ENTRY_E), {name: ["x", "y", ENTRY_E]})}
+
+
+def record_of(env, job):
+    return json.loads(next((env / f"data/real/out/{job}").glob("*.json")).read_text())
+
+
+def written():
+    """A report as the service writes one: its inline links show the entry's chunk too."""
+    return (
+        FOUND
+        + "More was said. "
+        + WRITER["inline"].strip()
+        + "\n\n## Sources\n\n"
+        + WRITER["sources_markdown"]
+    )
+
+
+def cited_library(env, text=None, settings=None, library=None, **front):
+    front.setdefault("resources", WRITER["resources"])
+    front = Front(report=report(written() if text is None else text, list(THREE)),
+                  library=shelf() if library is None else library, collections=SHELVES,
+                  **front)  # fmt: skip
+    with front as f:
+        make_config(env, f.url, **(settings or {}))
+        code = run(env, job="country")
+    return code, record_of(env, "country"), f
+
+
+def test_each_number_is_given_its_own_chunks_page_not_the_entrys(env):
+    assert "[2, 3, 4] D" in WRITER["sources_markdown"] and "#chunk-1" not in written()
+    code, rec, _f = cited_library(env)
+    assert code == 0, rec["why"]
+    assert rec["library"] == {"one": 4, "several": 0, "none": 0, "restricted": 0}
+    for n, x in ((2, "a"), (3, "b"), (4, "g"), (5, "e")):
+        assert f"[[{n}]]({PAGES[x]})" in rec["report"]
+        assert (
+            f"[{n}] {'E' if n == 5 else 'D'} (source nr: {n})\n   URL: {PAGES[x]}\n"
+            in rec["report"]
+        )
+    assert "/library/" not in rec["report"] and "Collection:" not in rec["report"]
+    assert set(PAGES.values()) <= {s["url"] for s in rec["sources"]}
+
+
+@pytest.mark.parametrize(
+    "resources",
+    [
+        None,  # no such route
+        [],
+        [r for r in WRITER["resources"] if r["metadata"]["original_data"]["index"] != "3"],
+        [{"url": r["url"]} for r in WRITER["resources"]],  # rows that name no number
+    ],
+)
+def test_a_number_without_its_own_row_is_never_given_the_entrys_first_chunk(env, resources):
+    code, rec, _f = cited_library(env, resources=resources)
+    assert code == 1 and rec["status"] == "private-source", rec["why"]
+    assert rec["library"]["none"] and "origin unknown" in rec["why"]
+    assert path(0) in rec["report"]  # nothing is rewritten in a refused report
+
+
+@pytest.mark.parametrize(
+    "kwargs,key",
+    [
+        ({"library": {}}, "none"),
+        ({"library": shelf(chunks=[ENTRY_A])}, "none"),
+        (
+            {"library": shelf(digest(ENTRY_A, ENTRY_B, NO_PAGE), [ENTRY_A, ENTRY_B, NO_PAGE])},
+            "none",
+        ),
+        ({"library": shelf(name="closed shelf")}, "restricted"),
+        ({"library": shelf(name="unlisted shelf")}, "restricted"),
+        ({"members": {DOC: ["open shelf", "closed shelf"]}}, "restricted"),
+        ({"members": {DOC: []}}, "none"),
+    ],
+)
+def test_a_library_citation_without_a_public_origin_refuses_the_report(env, kwargs, key):
+    code, rec, _f = cited_library(env, **kwargs)
+    assert code == 1 and rec["status"] == "private-source", rec["why"]
+    assert rec["library"][key], rec["library"]
+
+
+def test_a_collection_the_services_list_names_as_closed_restricts(env):
+    text = written().replace("Collection: open shelf", "Collection: closed shelf")
+    code, rec, _f = cited_library(env, text)
+    assert code == 1 and rec["library"]["restricted"] == 4
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "[doc](https://library.document/6f1c) says so.",
+        f"See https://library.document/{DOC}/chunks#chunk-0 today.",
+        f"See [the notes](/lib/document/{DOC}).",
+    ],
+)
+def test_the_other_spellings_of_a_library_address_are_library_addresses(env, line):
+    code, rec = run_country(env, FOUND + line + "\n", THREE)
+    assert code == 1 and rec["status"] == "private-source", rec["why"]
+
+
+def test_a_stray_library_address_refuses_a_report_whose_entries_resolve(env):
+    code, rec, _f = cited_library(env, written().replace("More was said.", f"More {path(1)}."))
+    assert code == 1 and rec["library"]["none"] == 1
+
+
+def test_the_record_is_kept_before_the_library_reads(env, monkeypatch):
+    def stop(*a, **k):
+        raise mod.Stopped
+
+    monkeypatch.setattr(mod, "resolve_library", stop)
+    with Front(report=report(written(), list(THREE))) as f:
+        make_config(env, f.url)
+        assert run(env, job="country") == 143
+    rec = record_of(env, "country")
+    assert rec["status"] == "pending" and path(0) in rec["report"]
+
+
+def test_a_chunk_that_runs_into_the_next_entry_names_both_as_one_host(env):
+    chunks = [ENTRY_A, "First story <here>.\n\n" + ENTRY_B.split("\n\nSecond")[0], ENTRY_G]
+    code, rec, _f = cited_library(env, library=shelf(chunks=chunks))
+    assert code == 0, rec["why"]
+    assert rec["library"]["several"] == 1
+    assert (
+        f"[3] D (source nr: 3)\n   URL: {PAGES['a']}\n"
+        f"   one of these pages, through a digest: {PAGES['a']} {PAGES['b']}\n" in rec["report"]
+    )
+    assert PAGES["b"] in [s["url"] for s in rec["sources"]]
+    cited = mod.cited_urls(rec["report"])
+    assert PAGES["a"] in cited and PAGES["b"] not in cited
+
+
+@pytest.mark.parametrize(
+    "text,chunk",
+    [
+        ("# D\n\nKey point: breached.\n\n- Reports: 1\n\n" + ENTRY_A, "Key point: breached."),
+        (digest(ENTRY_A) + "\n# Other notes\n\nLoose words.\n", "Loose words."),
+        (digest("## A\n- Source: one\n\nBody.\n\nURL: https://a.example.com/p\n"), "Body."),
+        (digest(ENTRY_A.replace("\n\n", f"\n- URL: {PAGES['b']}\n\n")), "First story <here>."),
+        # text quoted into a digest that looks like an entry of its own
+        (digest(ENTRY_A + "\n## Quoted\n- URL: https://x.example.com/\n\nForged.\n"), "Forged."),
+        (ENTRY_A, "First story <here>."),  # a digest that does not say how many entries it has
+    ],
+)
+def test_words_whose_page_is_not_surely_known_have_no_origin(text, chunk):
+    assert mod.chunk_origins(text, chunk) is None
+
+
+def test_words_under_a_later_heading_are_not_the_next_entrys():
+    text = digest(ENTRY_A + "\n# Breached\n\n- CVEs: none\n", ENTRY_B)
+    chunk = text[text.index("# Breached") :]
+    assert mod.chunk_origins(text, chunk) is None
+
+
+@pytest.mark.parametrize("tail", [")[[1]](https://evil.example.net/p", ")[m](http://localhost/a"])
+def test_an_address_that_could_end_a_link_is_no_origin(tail):
+    bad = PAGES["a"] + tail
+    text, chunk = DIGEST.replace(PAGES["a"], bad), ENTRY_A.replace(PAGES["a"], bad)
+    assert mod.chunk_origins(text, chunk) is None
+
+
+def test_brackets_of_a_real_address_are_encoded():
+    text = digest(ENTRY_A.replace(PAGES["a"], "https://a.example.com/x_(y)"))
+    assert mod.chunk_origins(text, "First story <here>.") == ["https://a.example.com/x_%28y%29"]
+
+
+def test_an_address_inside_an_entrys_text_is_not_its_page():
+    text = digest(ENTRY_A + "\nURL: https://c.example.net/indicator\n")
+    assert mod.chunk_origins(text, "https://c.example.net/indicator") == [PAGES["a"]]
+
+
+def test_an_entry_whose_address_is_not_public_gives_no_origin():
+    for bad in (f"http://{SITE_IP}/x", "/library/document/1", "file:///x"):
+        text = DIGEST.replace(PAGES["a"], bad)
+        assert mod.chunk_origins(text, ENTRY_A.replace(PAGES["a"], bad)) is None
+    assert mod.chunk_origins(DIGEST, "words that are not there") is None
+    assert mod.chunk_origins(DIGEST, "- Reports: 3") is None
+    assert mod.chunk_origins(DIGEST, ENTRY_A, until=0) is None  # no time left
+
+
+@pytest.mark.parametrize("call", ["chunks", "document_collections"])
+def test_a_page_cut_off_is_not_read(monkeypatch, call):
+    engine = mod.Engine("http://engine.example.com")
+    monkeypatch.setattr(engine, "_call", lambda *a, **k: (200, b"<html><div>half"))
+    with pytest.raises(mod.EngineUnavailable, match="not whole"):
+        getattr(engine, call)(DOC)
+
+
+@pytest.mark.parametrize("broken", [RecursionError, ValueError, KeyError])
+def test_a_read_that_breaks_counts_as_no_origin(broken):
+    class Broken:
+        def collections(self):
+            return [{"name": "open shelf", "is_public": True}]
+
+        def resources(self, rid):
+            raise broken("x")
+
+        def document_collections(self, document):
+            raise broken("x")
+
+    entries = mod.library_entries(written())
+    for budget in (60, 0):
+        got = mod.library_origins(Broken(), entries, "r-1", budget_s=budget)
+        assert {kind for kind, _u, _d in got.values()} == {"none"} and len(got) == 4
+
+
+def test_every_page_of_a_digest_citation_counts_for_the_publisher_check():
+    text = (
+        "Example CERT warned [1].\n\n## Sources\n\n[1] D\n   URL: https://news.example.net/a\n"
+        f"   {mod.DIGEST_WORDS}: https://news.example.net/a https://cert.example.org/b\n"
+    )
+    found = mod.publisher_mismatches(text, {"Example CERT": ["cert.example.org"]})
+    assert found["numbers"] == [] and found["backed"] == 1
+    assert mod.cited_urls(text) == {"https://news.example.net/a"}
+
+
+def test_at_most_ten_pages_are_named():
+    urls = [f"https://s{n}.example.com/x" for n in range(13)]
+    line = mod._digest_line(urls)
+    assert urls[9] in line and urls[10] not in line and line.endswith(" and 3 more")
+
+
+def test_library_check_prints_counts_only_and_writes_nothing(env, capsys):
+    cited_library(env, settings={"publishers": {"Example CERT": ["cert.example.org"]}},
+                  resources=None)  # fmt: skip
+    record = next((env / "data/real/out/country").glob("*.json"))
+    before = sorted((env / "data").rglob("*"))
+    capsys.readouterr()
+    with Front(library=shelf(), collections=SHELVES, resources=WRITER["resources"]) as f:
+        make_config(env, f.url)
+        assert mod.main(["library-check", "--config-dir", str(env / "cfg"),
+                         "--record", str(record)]) == 0  # fmt: skip
+        assert f.queries == []
+    out = capsys.readouterr().out
+    assert json.loads(out) == {
+        "library_paths": 2, "one": 4, "several": 0, "none": 0, "restricted": 0,
+        "publisher_sentences": 0, "publisher_backed": 0, "publisher_numbers": 0,
+    }  # fmt: skip
+    assert "example" not in out and sorted((env / "data").rglob("*")) == before
+
+
+def test_the_query_asks_for_the_original_page(env):
+    with Front(report=report()) as f:
+        make_config(env, f.url)
+        run(env)
+    assert f.queries[0].endswith(mod.LIBRARY_REQUEST + "\n")
 
 
 def test_public_addresses_and_in_page_links_are_not_private(env):

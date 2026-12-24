@@ -1121,7 +1121,7 @@
       "exit": {
         "0": "the research was judged ok and no alert post failed",
         "1": "the run ended not ok (empty, engine_error, no-result, private-source, timeout, engine_unavailable) or an alert post failed; its record and last-run summary are written",
-        "143": "stopped by SIGTERM (the research is asked to terminate; no record)",
+        "143": "stopped by SIGTERM (the research is asked to terminate; a record only if the report was in hand, status pending, and no last-run summary)",
         "2": "refused before any work (bad arguments, a job table or list that does not validate, a run file the dispatcher's reader refused)"
       },
       "id": "cti-research",

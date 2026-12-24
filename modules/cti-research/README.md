@@ -60,6 +60,23 @@ out of `cti-pipeline`, the hub screens.
   `/library/document/` paths. Any other address in the prose is something the report writes about (an
   indicator, a router, a path) and is not judged, so a private address that is not the site's own, cited
   only in the prose, passes this check.
+- **A citation of the account's own library** (a chunk of one of its documents): the documents are
+  digests of public pages, one entry per page with a `URL:` line. The service's source list has one
+  entry per document with one chunk's address for all of its numbers, so each number's own address is
+  read from the research's result rows (`/research/api/resources/<id>`). The driver reads that chunk
+  and its document with the run's own sign-in and gives the number the address of the entry the chunk
+  lies in; where it lies in several, the source list names them (at most 10) as "one of these pages,
+  through a digest", and the host floor counts the citation as one. No citation number changes. It is
+  all or nothing: with a number whose origin is not wholly known (no row of its own, no chunk, not
+  readable, words outside the entries, more or fewer entries than the digest says it has, an entry
+  without one public address), or a document in any collection not marked public, the report stays as
+  written and is refused `private-source`, with a count of each in `why` and in the record's
+  `library`. A digest without `- URL:` lines (the daily CVE digests and the actor profiles of the
+  library this was built against) is always refused. The record is written, status `pending`, before
+  these reads, which have five minutes. Every query ends with a line asking the service to open the
+  original page and cite that. `library-check --config-dir DIR --record FILE` (run with the job's two
+  credentials) prints what these rules and the publisher check say of a kept record, as counts only,
+  and writes nothing.
 - **A named publisher and its page** (`publisher_mismatch`, a mark, never a failure): the research
   service's model writes the citation numbers and can write a wrong one. `cti_research_publishers` maps a
   name to its domains; a sentence that names one and cites, but nothing on those domains, is counted with
@@ -78,7 +95,8 @@ out of `cti-pipeline`, the hub screens.
 
 ### What goes into a query
 
-Only the template text, the job's subject, one date (`since_days` back) and the source list's entries.
+Only the template text, the job's subject, one date (`since_days` back), the source list's entries and
+one fixed line about the library.
 The driver reads no inventory, services file or host list (a test asserts the query is rebuilt exactly
 from those). Facts in a record are kept only when they are in the report text and in valid form: CVE
 ids, ATT&CK technique ids (`T` and four digits, optionally `.` and three), and DIMEFIL instruments
