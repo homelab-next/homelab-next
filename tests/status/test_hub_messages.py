@@ -194,7 +194,7 @@ def test_the_hub_has_no_sender_for_the_three_alarms(world):
     )
     read("heat", {"node-a": "fail"})
     read("cards", {"node-a": "fail"})
-    read("ups-a", {"status": "warn"}, flags=("OB",))
+    read("ups-a", {"status": "fail"}, flags=("OB", "LB"))
     assert run() == []
 
 
