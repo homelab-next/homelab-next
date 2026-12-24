@@ -181,7 +181,9 @@ def test_the_page_holds_nothing_of_the_lab(rig):
     assert webapp.HEAD in page
     assert not re.search(r"\son\w+=|\sstyle=|<style|javascript:", page)
     assert '<main id="view" tabindex="0">' in page  # what scrolls can be reached by keyboard
-    assert re.findall(r"<script[^>]*>", page) == ['<script src="/app/static/app.js" defer>']
+    assert re.findall(r"<script[^>]*>", page, re.IGNORECASE) == [
+        '<script src="/app/static/app.js" defer>'
+    ]
     assert set(re.findall(r'(?:src|href)="([^"]+)"', page)) <= {
         "/", webapp.MANIFEST_ROUTE, "/static/icon-192.png", "/static/apple-touch-icon.png",
         "/app/static/app.js", "/app/static/app.css"}  # fmt: skip

@@ -120,7 +120,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def reply(self, code: int, headers: dict[str, str], body: bytes = b"") -> None:
         self.send_response_only(code)
         for name, value in headers.items():
-            self.send_header(name, value)
+            self.send_header(name, value.replace("\r", "").replace("\n", ""))
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

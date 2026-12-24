@@ -51,7 +51,7 @@ async function run({ base, headers, scenario, arg }, io) {
     url: base + "/approvals?refresh=30",
     runScripts: "dangerously",
     pretendToBeVisual: true,
-    virtualConsole: new VirtualConsole().sendTo(io.console),
+    virtualConsole: new VirtualConsole().forwardTo(io.console),
     beforeParse(window) {
       const st = window.setTimeout.bind(window);
       window.setTimeout = (f, ms, ...a) => st(f, Math.min(ms || 0, 100), ...a);

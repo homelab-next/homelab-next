@@ -58,7 +58,10 @@ def rated(lab, risk="low", body=PROPOSAL):
     return told(lab)
 
 
-def changed(answers, digest=OTHER_DIGEST, text="Rotate the keys on sensor-2.example.com instead."):
+NEW_TEXT = "Rotate the keys on sensor-2.example.com instead."
+
+
+def changed(answers, digest=OTHER_DIGEST, text=NEW_TEXT):
     """The same request with another text, as the hub would say it."""
     r = answers[REQUEST]["doc"]["request"]
     new = {**r, "digest": digest, "proposal_text": text, "proposal_html": f"<p>{text}</p>"}
@@ -259,7 +262,7 @@ def test_a_409_reads_again_shows_the_new_text_and_approves_nothing(lab):
     answers = with_reply(before, reply, changed(before))
     seen = one(answers, *held_down(), url=AT_REQUEST)
     assert len(seen["posted"]) == 1 and "Nothing was approved or denied" in seen["view"]
-    assert "sensor-2.example.com" in seen["view"] and "What changed" in seen["view"]
+    assert NEW_TEXT in seen["view"] and "What changed" in seen["view"]
 
 
 @in_jsdom
@@ -653,7 +656,7 @@ def test_a_stop_screen_drops_everything_of_the_request(lab, answer):
         assert word not in stopped["outside"], word
     assert stopped["hold"] is None and stopped["fields"] == {} and stopped["bar"] is None
     # back with the newest text, locked again: the end has to be seen once more
-    assert "sensor-2.example.com" in back["view"] and back["hold"]["off"] is True
+    assert NEW_TEXT in back["view"] and back["hold"]["off"] is True
 
 
 # ---------------------------------------------------------------- hostile words, and the worker
