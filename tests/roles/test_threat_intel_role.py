@@ -22,6 +22,7 @@ import io
 import json
 import os
 import pwd
+import re
 import socket
 import subprocess
 import sys
@@ -113,6 +114,31 @@ def compose(tmp_path: Path) -> dict:
     return yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())
 
 
+def secrets_as_arguments(doc: dict) -> list:
+    """The command and health check strings that expand a password anywhere but in a heredoc (a
+    config fed on stdin) or in the environment of the one command."""
+    found = []
+    for name, svc in doc["services"].items():
+        for text in [*svc.get("command", []), *svc.get("healthcheck", {}).get("test", [])]:
+            rest = re.sub(r"<<EOF\n.*?\nEOF", "", str(text), flags=re.S)
+            rest = re.sub(r'\b(REDISCLI_AUTH|MYSQL_PWD)="\$+\w+" ', "", rest)
+            if re.search(r"\$+\{?\w*(PASSWORD|PASSPHRASE|KEY)|--password=|--requirepass", rest):
+                found.append((name, text))
+    return found
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'exec valkey-server --requirepass "$$REDIS_PASSWORD"',
+        'mariadb-admin --password="$$MYSQL_PASSWORD" status',
+        'mariadb -p"$${MYSQL_PASSWORD}" status',
+    ],
+)
+def test_the_argument_check_sees_a_password_handed_over(command):
+    assert secrets_as_arguments({"services": {"s": {"command": ["sh", "-c", command]}}})
+
+
 # ----------------------------------------------------------------------------- render
 
 
@@ -158,6 +184,7 @@ def test_main_renders_four_narrow_containers_with_no_secret_in_the_compose_file(
     handed = [line.split("=")[0] for line in env_file.splitlines()] + list(core_env)
     assert not {"ADMIN_KEY", "ADMIN_PASSWORD"} & set(handed)
     assert "ADMIN_KEY" not in compose_text
+    assert not secrets_as_arguments(doc), "a password reaches a command line"
     assert oct((tmp_path / "data").stat().st_mode & 0o777) == "0o750"
     assert oct((tmp_path / "data" / "export").stat().st_mode & 0o777) == "0o700"
     # the directories the containers mount are created, and never held to an owner or a mode a

@@ -152,6 +152,12 @@ def test_the_dockerfile_builds_on_the_image_the_role_pins(m):
     assert [x.split()[1] for x in text.splitlines() if x.startswith("FROM ")] == [m.upstream]
     # the upstream's user, entrypoint, command, ports and health check are left alone
     words = {x.split()[0] for x in text.splitlines() if x[:1].isalpha()}
+    if m.mid == INTEL:
+        # its own two files, which patch the start scripts (test_misp_off_argv.py)
+        assert [x for x in text.splitlines() if x.startswith("COPY ")] == [
+            "COPY set_setting.php keep_secrets_off_argv.py /usr/local/share/misp-off-argv/"
+        ]
+        words -= {"COPY"}
     assert words == {"FROM", "ARG", "RUN"}
 
 

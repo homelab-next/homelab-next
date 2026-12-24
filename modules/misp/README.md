@@ -86,7 +86,9 @@ Four things the image does that a role has to know, each met by running the pinn
   (`Table bookmarks ... was not found`). The role asks the API with the administrator's key and
   **restarts the application once** when the answer is an internal error (a second start of an
   initialised database, seconds); a start that is already good is left alone, and an application that
-  still answers with an error after the restart fails the run.
+  still answers with an error after the restart fails the run. On a first install the administrator's key is not set
+  yet at that point, so this error does not show; the new container that publishes the port is what
+  clears it there (seen against the pinned images: answering with the key after it).
 - **The entrypoint owns its mounts.** It takes the ownership of the configuration, logs, files and
   key directories (the configuration is mode 0770 for the web server's user). The role only
   **creates** those directories and never holds them to an owner or a mode; holding them to root's
@@ -112,9 +114,10 @@ A restart of the container leaves both as they are. A run of the role (and an im
 secret's value back when someone changed the password or the key by hand. Rotating either is
 changing the secret and running again; the old password or key is then refused.
 
-The entrypoint still passes other values as command arguments at every start: the database password
-(to its database client and `sed`), the cache password, the encryption key and the GnuPG passphrase
-(to the settings console).
+The cache password, the encryption key, the GnuPG passphrase and the database password also reach the
+application's start. The upstream image passes them as command arguments at every start; the module's
+own image ("Own image with a newer PHP") does not. The cache and database health checks and the cache
+server's start take their passwords from the environment or standard input.
 
 ### API keys (consumers)
 
@@ -202,22 +205,24 @@ account: nothing secret is on the host or a command line) and appends each new r
 The upstream image is built once per release and keeps the Debian packages of that day: its PHP is
 older than the fix for CVE-2026-109618, its web server older than the fix for CVE-2026-123007.
 `image/Dockerfile` builds the same upstream image (same reference and digest) with every installed
-Debian package upgraded. The application and its own libraries, user, entrypoint, command and ports
-are the upstream's. Using it is optional: with the upstream pin the role works as before.
+Debian package upgraded and its start scripts patched so that no password or key is a command argument
+(below). The application and its own libraries, user, entrypoint, command and ports are the
+upstream's. Using it is optional; with the upstream pin those values are still passed as arguments.
 
 **Build** (a checkout of this repository, on a machine with the network and the containerd image store):
 
 ```bash
-docker build --no-cache --provenance=false --sbom=false -t localhost/hnx-misp-core:v2.5.44-php8.4.29 modules/misp/image
-docker run --rm --network none --entrypoint php localhost/hnx-misp-core:v2.5.44-php8.4.29 -v
-docker image inspect --format '{{.Id}}' localhost/hnx-misp-core:v2.5.44-php8.4.29      # sha256:<digest>, the pin
-docker save -o hnx-misp-core-v2.5.44-php8.4.29.tar localhost/hnx-misp-core:v2.5.44-php8.4.29
-sha256sum hnx-misp-core-v2.5.44-php8.4.29.tar
+docker build --no-cache --provenance=false --sbom=false -t localhost/hnx-misp-core:v2.5.44-php8.4.29-r1 modules/misp/image
+docker run --rm --network none --entrypoint php localhost/hnx-misp-core:v2.5.44-php8.4.29-r1 -v
+docker image inspect --format '{{.Id}}' localhost/hnx-misp-core:v2.5.44-php8.4.29-r1      # sha256:<digest>, the pin
+docker save -o hnx-misp-core-v2.5.44-php8.4.29-r1.tar localhost/hnx-misp-core:v2.5.44-php8.4.29-r1
+sha256sum hnx-misp-core-v2.5.44-php8.4.29-r1.tar
 ```
 
 The build stops if the archive still offers an installed package something after the upgrade, or if
 nginx, PHP or Brotli end up below the `ARG` versions in the Dockerfile. `--no-cache` matters: a
-cached layer keeps the packages of the earlier build. The tag names the PHP that `php -v` prints.
+cached layer keeps the packages of the earlier build. The tag names the PHP that `php -v` prints, and
+ends in `-r<N>`: count `N` up with every change to `image/`, so one tag never names two contents.
 A rebuild does not give the same digest; the pin is the one you built and saved. Save a rebuild under
 a new archive name (add the date) and keep the old archive: going back needs it.
 
@@ -227,13 +232,21 @@ again; for a fix that must be there, raise its `ARG` first.
 **Pin** (copy the archive to the guest first):
 
 ```yaml
-misp_core_image: localhost/hnx-misp-core:v2.5.44-php8.4.29@sha256:<digest>
-misp_core_image_archive: /var/lib/hnx-images/hnx-misp-core-v2.5.44-php8.4.29.tar
+misp_core_image: localhost/hnx-misp-core:v2.5.44-php8.4.29-r1@sha256:<digest>
+misp_core_image_archive: /var/lib/hnx-images/hnx-misp-core-v2.5.44-php8.4.29-r1.tar
 misp_core_image_archive_sha256: <sha256>
 ```
 
-The role takes the `<version>-php<php version>` tag only from `misp_core_build_repositories`. It loads the
+The role takes the `<version>-php<php version>[-r<N>]` tag only from `misp_core_build_repositories`. It loads the
 archive when the daemon lacks the digest, after checking the sha256.
+
+**What the patch changes** (`image/keep_secrets_off_argv.py`): the start passes the cache password, the
+encryption key, the GnuPG passphrase, a proxy password and the like to the settings console on
+standard input (`image/set_setting.php`), gives the database client its password in `MYSQL_PWD`, writes
+the two passwords into their config files with a `sed` script read from standard input, and stops
+when no cache password is given instead of using the upstream's published default. Each patch names
+the upstream text and how often it must be there: after an upstream change the build fails and names
+what moved.
 
 **Roll out:** converge the module as usual (or run the upgrade playbook with the reference as its
 target). Before it writes the new pin the role compares `php -v` in the application's container with

@@ -5,7 +5,7 @@ misp_core_tag: "{{ misp_core_image.split('@')[0].rsplit(':', 1)[1] | default('')
 misp_core_digest: "{{ misp_core_image.split('@')[1] | default('') }}"
 # the lab's own image carries the PHP version after the application's: <version>-php<php version>
 misp_core_version_tag: "{{ misp_core_tag.split('-php')[0] }}"
-misp_core_derived_tag_pattern: '^v[0-9]+\.[0-9]+\.[0-9]+-php[0-9]+\.[0-9]+\.[0-9]+\Z'
+misp_core_derived_tag_pattern: '^v[0-9]+\.[0-9]+\.[0-9]+-php[0-9]+\.[0-9]+\.[0-9]+(-r[1-9][0-9]*)?\Z'
 misp_core_upstream_repository: ghcr.io/misp/misp-docker/misp-core
 misp_php_pattern: '^PHP [0-9]+\.[0-9]+\.[0-9]+'
 misp_modules_repository: "{{ misp_modules_image.split('@')[0].rsplit(':', 1)[0] }}"
