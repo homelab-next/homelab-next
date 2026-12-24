@@ -10,7 +10,9 @@ build: built
 - **Amended:** 2026-11-06 (decision 4, the username claim; decision 3, the note on public
   routes); 2026-11-13 (decision 2, the second factor: a passkey or a client certificate, never a
   one-time code, by the operator; reserved usernames); 2026-11-25 (decision 2, a per-row PKCE
-  exemption for a confidential client whose product sends no PKCE parameters)
+  exemption for a confidential client whose product sends no PKCE parameters); 2026-12-24
+  (decision 3, by the operator: a signed-out request that says it is not a page load gets the
+  401 itself)
 - **Related:** ADR-0017 (the broker's approval gate, approvers by SSO issuer and subject);
   ADR-0027 (modules, the product-name lint); ADR-0030 (agents act only through the broker);
   [architecture](../architecture.md) (layer 4); [idp](../systems/idp.md);
@@ -102,10 +104,15 @@ one IdP product.
 3. **Forward auth goes through an auth proxy** (registry capability `auth-proxy`; the default is
    oauth2-proxy) next to the edge, for every app with no OIDC login of its own. The generated
    `hnx_forward_auth` Caddy snippet proxies the auth proxy's `/oauth2/*` paths under each site,
-   asks its `/oauth2/auth` check about every other request, copies the identity headers on a
-   2xx and redirects a 401 to `/oauth2/sign_in` (the return target `rd` query-escaped, so a
-   query with `&` comes back whole). A public `auth: idp` service with no auth proxy in the
-   registry fails generation rather than being published without a login.
+   asks its `/oauth2/auth` check about every other request and copies the identity headers on a
+   2xx. On a 401 it redirects a page load to `/oauth2/sign_in` (the return target `rd`
+   query-escaped, so a query with `&` comes back whole). A request that says it is not a page
+   load (`Sec-Fetch-Mode` names something other than `navigate`: a script's `fetch`, an image, a
+   WebSocket) gets the `401` itself, with one line of text and `Cache-Control: no-store`, because
+   a browser reports a redirect to another host to a script only as a network error. A request
+   with no such header, or an empty one, is redirected as before. A public `auth: idp` service
+   with no auth proxy in the registry fails generation rather than being published without a
+   login.
    *Note (2026-11-06):* the registry refuses any row with a `public_hostname` whose `auth` is
    missing, `none` or `mtls` (`a public route needs auth`, as for a module's rows): a public
    site is `auth: idp` (forward auth) or `auth: own` (the app's own login), since the edge

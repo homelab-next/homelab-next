@@ -15,7 +15,9 @@ build: built
   the trusted front door: the owning profile's own consolidation pass, through platform code, so
   detail content, including any secret the redaction missed, now reaches a model; approval
   payloads are dropped; see ADR-0050 decision 3)
-- **Amended-by:** ADR-0017, ADR-0033, ADR-0050
+- **Amended:** 2026-12-24 by ADR-0065 (decision 1: four more writes, each behind the Approvals
+  page's own door; not built yet)
+- **Amended-by:** ADR-0017, ADR-0033, ADR-0050, ADR-0065
 - **Related:** ADR-0017, ADR-0033, ADR-0002, ADR-0003, ADR-0009, ADR-0010, `schemas/status/`, `schemas/platform/service.json` (2.1), [status hub guide](../status.md)
 
 ## Context
@@ -38,7 +40,8 @@ work.
    buttons post to `POST /approvals/decide`, the hub's only write, behind the front door, the
    approver group, a same-origin check, a CSRF token and the digest the person saw. The hub holds
    no broker state and decides nothing: it relays the person's decision, and the broker judges it
-   again.
+   again. *Four more writes (ADR-0065, accepted 2026-12-24, not built yet):* dismiss, undo, send an
+   agent and notification settings. Until they ship, the decide route is the only write.
 
    *The root page answers by grant (amended 2026-12-19).* `GET /` serves one of two pages. A request that passes the trusted front door and holds a viewer group (stage 1b decision 3) is granted `red` (ADR-0033 decision 8) and receives the HUD: the same status data, unreleased, arranged as what needs the person now, with every figure written in words. The view is access-logged, at most one line per person per page per hour, because the HUD reloads itself; refusals and decisions are always logged. Every other request receives the public page, the document through its release transform, exactly as before; it is not refused and not redirected. `/status.json` remains the public view for every viewer, signed in or not. Without a configured HUD or front door, `/` is the public page for everyone. The HUD's further pages live under `/hud`, a withheld route.
 

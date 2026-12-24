@@ -1,14 +1,16 @@
 ---
 summary: The hub gains four guarded writes (dismiss, undo, send an agent, notification settings) behind the Approvals door; all else stays read-only.
 summary_of: outline:sha256:cd9d49a3dad71622
+build: none
 ---
 # ADR-0065: The hub gains four guarded writes: dismiss, undo, send an agent, notification settings
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-24, by the operator)
 - **Date:** 2026-12-23
 - **Related:** ADR-0013 (the hub, read-only but for the Approvals page), ADR-0017 (the approval
   relay), ADR-0034, ADR-0054, ADR-0061, [status hub guide](../status.md), [broker](../broker.md)
 - **Depends-on:** ADR-0013, ADR-0017, ADR-0030
+- **Amends:** ADR-0013
 
 ## Context
 
@@ -17,8 +19,7 @@ The hub is read-only. Its one write is `POST /approvals/decide`, the relay of a 
 item off their list when they have seen it, to send an agent to look at it, and to choose which
 kinds of message ring. Each is a write, and a status page that can change things is a target, so
 ADR-0013 rejected "a console that can act". This ADR opens that door by a fixed amount and no
-further. When it is accepted it amends ADR-0013 decision 1; the **Amends** and **Amended-by** header
-pair and the **Amended:** line are added then, not before.
+further. It amends ADR-0013 decision 1.
 
 Three facts shape it. The hub recomputes every state on each pass and remembers nothing about a
 person's view. The hub's user is an approval relay, and the broker refuses a peer that is both a
@@ -173,8 +174,8 @@ are off, and set night hours. Approve an agent's "ignore this alert" on the Appr
 dismissed item stays red. An agent's word never turns an item green. Three alarms ring whatever the
 settings say. Every limit and end date here is yours to change, and none blocks you.
 
-*Your answers (2026-12-24).* All six questions were answered as advised. The record stays a proposal
-until you accept it.
+*Your answers (2026-12-24).* All six questions were answered as advised, and you accepted the
+record the same day. Accepted does not mean built: none of the four buttons exists yet.
 
 | Question | Answer |
 |---|---|
