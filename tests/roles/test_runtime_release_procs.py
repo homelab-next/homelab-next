@@ -54,7 +54,11 @@ import json, os, sys
 a = sys.argv[1:]
 open(LOG, "a").write("systemctl " + " ".join(a) + "\n")
 types = json.load(open(TYPES))
-if a[0] == "show":
+if a[0] == "show" and a[1] == "--property=PrivatePIDs":
+    print("ControlGroup=" + types.get("_groups", {}).get(a[-1], "/system.slice/" + a[-1]))
+    if a[-1] in types.get("_private", {}):  # an older systemd prints nothing
+        print("PrivatePIDs=" + types["_private"][a[-1]])
+elif a[0] == "show":
     print("Type=" + types.get(a[-1], "simple"))
     print("TriggeredBy=" + " ".join(types.get("_timers", {}).get(a[-1], [])))
 elif a[0] == "restart":
@@ -255,6 +259,71 @@ def test_a_process_in_another_pid_namespace_is_a_container_not_this_hosts_unit(h
     _, doc, _ = host.run("scan")
     assert "hnx-inside.service" not in [s["unit"] for s in doc["restart"]]
     assert 130 in [p["pid"] for p in doc["interactive"]]
+
+
+def _namespaced(host, pid: int, cgroup: str, private: str | None = "yes"):
+    """A process in another PID namespace; ``private`` is what systemd answers for its group's unit."""
+    ours = host.proc / "self" / "ns"
+    if not ours.is_dir():
+        ours.mkdir(parents=True)
+        (ours / "pid").symlink_to("pid:[1]")
+        (host.proc / "self" / "cgroup").write_text("0::/user.slice/user-0.slice/session-1.scope\n")
+    if private is not None:
+        units = [p for p in cgroup.split("/") if p.endswith((".service", ".scope"))]
+        host.types.setdefault("_private", {}).update(dict.fromkeys(units, private))
+    host.process(pid, OLD, cgroup)
+    (host.proc / str(pid) / "ns").mkdir()
+    (host.proc / str(pid) / "ns" / "pid").symlink_to("pid:[2]")
+
+
+def test_a_service_with_its_own_pid_namespace_is_restarted(host):
+    """``PrivatePIDs=yes``: the hardened services, which a replaced release must reach too."""
+    _namespaced(host, 140, "/system.slice/hnx-hardened.service")
+    code, dry, err = host.run("restart", "--dry-run")
+    assert code == 0, err
+    units = ["hnx-bridge.service", "hnx-hardened.service"]
+    assert [s["unit"] for s in dry["restart"]] == units and host.restarts() == []
+    code, doc, err = host.run("restart")
+    assert code == 0, err
+    assert doc["restarted"] == units == host.restarts() and doc["still_stale"] == []
+    assert [p["pid"] for p in doc["interactive"]] == [p["pid"] for p in dry["interactive"]] == [104]
+
+
+def test_it_fails_when_such_a_service_stays_on_the_old_release(host):
+    _namespaced(host, 140, "/system.slice/hnx-hardened.service")
+    host.moves.pop("hnx-hardened.service")  # the restart changes nothing
+    host._write()
+    code, doc, _ = host.run("restart")
+    assert code == 1 and doc["still_stale"] == ["hnx-hardened.service"]
+
+
+AT = "\x40"  # written so no unit name here reads as a mail address
+CONTAINERS = {
+    "docker": "/system.slice/docker-0a1b.scope",
+    "podman quadlet": "/system.slice/web.service/libpod-payload-0a1b",
+    "nspawn": f"/machine.slice/systemd-nspawn{AT}box.service/payload",
+    "a unit inside nspawn": f"/machine.slice/systemd-nspawn{AT}box.service/payload/system.slice/x.service",
+    "lxc": "/lxc.payload.web/system.slice/hnx-bridge.service",
+    "a numbered container": "/lxc/101/ns/system.slice/hnx-hub.service",
+    "a user manager's unit": f"/user.slice/user-1000.slice/user{AT}1000.service/app.slice/a.service",
+}
+
+
+@pytest.mark.parametrize("cgroup", CONTAINERS.values(), ids=CONTAINERS)
+def test_a_container_and_a_users_unit_are_left_alone(host, cgroup):
+    # even if systemd said yes for every unit on the way: the group decides first
+    _namespaced(host, 141, cgroup)
+    code, doc, _ = host.run("restart")
+    assert code == 0 and host.restarts() == ["hnx-bridge.service"]
+    assert 141 in [p["pid"] for p in doc["interactive"]]
+
+
+@pytest.mark.parametrize("answer", ["no", None], ids=["a runtime in a service", "an older systemd"])
+def test_another_namespace_without_private_pids_is_left_alone(host, answer):
+    _namespaced(host, 142, "/system.slice/runner.service", private=answer)
+    code, doc, _ = host.run("restart")
+    assert code == 0 and host.restarts() == ["hnx-bridge.service"]
+    assert 142 in [p["pid"] for p in doc["interactive"]]
 
 
 def test_the_service_the_scan_itself_runs_in_is_never_restarted(host):

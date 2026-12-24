@@ -6,7 +6,7 @@
 #   purpose: Find the processes that still run from a runtime release other than the current one, restart the services among them, and say which releases a live process still uses.
 #   owner: platform
 #   trigger: [role:hnx_runtime]
-#   inputs: "scan | restart, with --prefix DIR [--current ID] [--proc DIR] [--systemctl CLI] [--exclude UNIT_GLOB]... [--dry-run]; reads /proc/<pid>/{exe,cwd,cmdline,maps,cgroup} and `systemctl show`"
+#   inputs: "scan | restart, with --prefix DIR [--current ID] [--proc DIR] [--systemctl CLI] [--exclude UNIT_GLOB]... [--dry-run]; reads /proc/<pid>/{exe,cwd,cmdline,maps,cgroup,ns/pid} and `systemctl show`"
 #   outputs: one JSON document on stdout
 #   installs_to: /opt/hnx/bin/hnx-release-procs
 #   exit:
@@ -35,6 +35,16 @@ control group it runs in:
 ``interactive``  anything not in a system service's control group (a login session's scope, a
                  user manager's unit, a container's scope or PID namespace): never signalled,
                  reported
+
+A process in another PID namespace is a container's, with one exception: its control group ends at
+a unit (``.../<name>.service``), and systemd says that unit has ``PrivatePIDs=yes`` (systemd 257; an
+older one has no such property and nothing changes) and that this very group is the unit's
+``ControlGroup``.  The first is the unit's own declaration that systemd made the namespace; the
+second keeps out a guest's unit of the same name (``/lxc.payload.*/system.slice/<name>.service``).
+Docker runs a container in a scope, a podman quadlet in ``libpod-payload-*`` below the unit, nspawn
+in ``payload`` below it.
+"The unit's main process or its child is in the namespace" was not taken: a runtime's main process
+can be the container's own.
 
 ``scan`` prints the groups, the current release and ``in_use`` (every release a live process
 uses, the current one included: the role keeps those when it prunes).  ``restart`` restarts the
@@ -99,8 +109,8 @@ def releases_of(proc: str, pid: str, pattern: re.Pattern[bytes]) -> set[str]:
 
 def unit_of(proc: str, pid: str) -> tuple[str, str]:
     """``("service", <unit>)`` for a process in a system service's control group, else
-    ``("other", <the control group, or what is known of it>)``."""
-    # another PID namespace is a container: its units are not this host's systemd's
+    ``("other", <the control group, or what is known of it>)``; ``("private", <the control group>)``
+    for another PID namespace in a unit's own control group, which only systemd can tell apart."""
     ours, theirs = link(os.path.join(proc, "self/ns/pid")), link(os.path.join(proc, pid, "ns/pid"))
     foreign = bool(ours and theirs and ours != theirs)
     group = ""
@@ -108,14 +118,18 @@ def unit_of(proc: str, pid: str) -> tuple[str, str]:
         hierarchy, _, path = line.split(":", 2) if line.count(":") >= 2 else ("", "", "")
         if hierarchy == "0" or not group:
             group = path
-    parts = [] if foreign else [p for p in group.split("/") if p]
-    for part in parts:
+    parts = [p for p in group.split("/") if p]
+    for n, part in enumerate(parts, 1):
         if USER_MANAGER.fullmatch(part):
             break  # a user manager's units are that user's, not the system's to restart
         if part.endswith(".scope"):
             break
         if UNIT.fullmatch(part):
-            return "service", part
+            if not foreign:
+                return "service", part
+            if n == len(parts):
+                return "private", group
+            break  # a group below the unit: a container's payload, or what runs inside it
     return "other", group or "unknown"
 
 
@@ -142,6 +156,28 @@ def unit_kind(systemctl: str, unit: str) -> tuple[str, bool]:
     return (props.get("Type") or "unknown") if r.returncode == 0 else "unknown", timed
 
 
+def private_pids(systemctl: str, group: str) -> bool:
+    """Whether ``group`` is the control group of a unit of this host that systemd gives its own PID
+    namespace (``PrivatePIDs=``, systemd 257).  No answer, or no such property, is no."""
+    try:
+        r = subprocess.run(
+            [
+                systemctl,
+                "show",
+                "--property=PrivatePIDs",
+                "--property=ControlGroup",
+                group.rsplit("/", 1)[-1],
+            ],
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    said = r.stdout.splitlines()
+    return r.returncode == 0 and "PrivatePIDs=yes" in said and f"ControlGroup={group}" in said
+
+
 def scan(prefix: str, current: str, proc: str, systemctl: str, exclude: list[str]) -> dict:
     releases = os.path.join(os.path.realpath(prefix), "releases")
     pattern = re.compile(re.escape(releases.encode()) + rb"/([A-Za-z0-9._-]{1,64})/")
@@ -150,6 +186,7 @@ def scan(prefix: str, current: str, proc: str, systemctl: str, exclude: list[str
     in_use: set[str] = set()
     services: dict[str, dict] = {}
     interactive = []
+    private: dict[str, bool] = {}
     try:
         pids = sorted((p for p in os.listdir(proc) if p.isdigit()), key=int)
     except OSError as e:
@@ -163,6 +200,12 @@ def scan(prefix: str, current: str, proc: str, systemctl: str, exclude: list[str
         if not stale:
             continue
         kind, where = unit_of(proc, pid)
+        if kind == "private":
+            if where not in private:  # by group: a guest's unit and the host's can share a name
+                private[where] = private_pids(systemctl, where)
+            kind, where = (
+                ("service", where.rsplit("/", 1)[-1]) if private[where] else ("other", where)
+            )
         entry = {"pid": int(pid), "command": name_of(proc, pid), "releases": stale}
         if kind == "service":
             svc = services.setdefault(where, {"unit": where, "releases": set(), "pids": []})
