@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# PrivatePIDs= is new in systemd 257; an older one only warns and starts the unit without it.
+- name: Ask systemd for its version
+  ansible.builtin.command:
+    argv: ["{{ cti_pipeline_systemctl_cli }}", --version]
+  register: cti_pipeline_systemd
+  changed_when: false
+  check_mode: false
+
+- name: It can give each job a process view of its own
+  ansible.builtin.assert:
+    that: >-
+      (cti_pipeline_systemd.stdout | regex_search('^systemd ([0-9]+)', '\\1')
+       | default(['0'], true) | first | int) >= 257
+    fail_msg: >-
+      cti-pipeline: the job units need systemd 257 or later (PrivatePIDs=); this host answers
+      "{{ cti_pipeline_systemd.stdout_lines | first | default('nothing') }}"

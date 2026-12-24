@@ -64,6 +64,7 @@ def test_the_defaults_hold_no_address_and_no_lab_name_and_the_policy_is_conserva
 def test_the_unit_runs_as_its_own_user_with_the_secrets_in_a_root_only_file():
     unit = (ROLE / "templates" / "alert-intake.service.j2").read_text()
     assert "User={{ alert_intake_user }}" in unit and "NoNewPrivileges=yes" in unit
+    assert "PrivateUsers=yes" in unit.splitlines()  # a wall to other units of its account
     assert "CapabilityBoundingSet=\n" in unit
     cfg = (ROLE / "tasks" / "config.yml").read_text()
     logins = cfg[cfg.index("Write the secrets for the unit") :]

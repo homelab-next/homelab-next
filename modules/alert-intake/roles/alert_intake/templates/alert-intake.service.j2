@@ -31,6 +31,9 @@ ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 ProtectProc=invisible
+# a wall to the other units of its account, both ways: neither opens the other's files or environment.
+# Not PrivatePIDs=: systemd would then not wait for the answer to an alert at a stop
+PrivateUsers=yes
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes

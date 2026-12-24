@@ -15,6 +15,8 @@
   timeout_start_sec: 600
   # exit 1 is "ran, has findings" (the census pages them itself); 2 and 100 still fail the unit
   success_exit_status: [1]
+  # its criteria may run as the same user: neither opens the other's files or environment
+  private_users: true
   read_write_paths:
     - /var/lib/hnx-modules/source-census/state
   pages_directly: false

@@ -127,7 +127,8 @@ def test_the_template_unit_is_the_dispatchers_interface_and_hardened(site):
     )
     assert {"Type=oneshot", "User=hnx-intel-shadow", "Slice=hnx-cti_pipeline-worker.slice"} <= lines
     assert {"NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes", "CapabilityBoundingSet=",
-            "SystemCallFilter=@system-service", "PrivateTmp=yes", "UMask=0077"} <= lines  # fmt: skip
+            "SystemCallFilter=@system-service", "PrivateTmp=yes", "UMask=0077",
+            "PrivatePIDs=yes"} <= lines  # fmt: skip
     assert "[Install]" not in unit and not any(x.startswith("ReadWritePaths=") for x in lines)
 
 

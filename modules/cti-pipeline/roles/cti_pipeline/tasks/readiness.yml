@@ -50,6 +50,8 @@
       ansible.builtin.assert:
         that: cti_pipeline_systemd_stat.stat.isdir | default(false)
         fail_msg: "cti-pipeline: the host does not run systemd (the jobs are units)"
+    - name: The service manager is new enough for the units
+      ansible.builtin.include_tasks: systemd.yml
     - name: Look for the dispatcher's user and run-file group (the orchestration role creates them)
       ansible.builtin.getent:
         database: "{{ item.db }}"

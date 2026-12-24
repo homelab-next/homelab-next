@@ -21,4 +21,6 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
+# a wall to the other units of its account, both ways: neither opens the other's files or environment
+PrivateUsers=yes
 ReadWritePaths={{ source_census_state_dir }}
