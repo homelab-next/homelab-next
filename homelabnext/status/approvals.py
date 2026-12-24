@@ -89,7 +89,7 @@ note being typed.  Only a browser without the script reloads (the ``meta`` is in
 them to the same viewers, and :mod:`.grounding_record` keeps them after the card is gone.  A card
 is recorded only if it was waiting when the page or the JSON was read.
 
-**The validator's response.**  When the bridge's header declares ``response marker: <hex>``, the text
+**The validator's response.**  When the text's header declares ``response marker: <hex>``, the text
 under the line carrying that marker is the proposal-validator's response (:func:`split_review`): the
 card shows it above the proposal, and the edit box and *Approve with changes* never include it.  The
 marker is random per filing, so text inside a proposal cannot pose as the validator.
@@ -105,14 +105,14 @@ from the record's verdict (in shadow: would follow; for a caller the policy does
 that; once approved, nothing) and the reasons in words.  A program's request the broker judged is
 coloured, filtered and sorted by its tier (``auto`` low, ``auto_notify`` medium,
 ``needs_approval`` high, ``operator_only`` critical), its tag says "high, by the broker", and
-what it calls itself is one small line.  For an action in :data:`APPLIES_CHANGES` the broker judged only the filing of a
-proposal: the line says so, gives no reasons, and the rating stays the filer's own word, as its tag
+what it calls itself is one small line.  For an action that files a text (a request format names it)
+the broker judged only the filing of a proposal: the line says so, gives no reasons, and the rating stays the filer's own word, as its tag
 says.  A score that cannot be read leaves a program's request ``unrated``.  Where the
 gate judged no waiting request, the board looks as it would without the gate.  A program's request,
 judged or not read, gets no *Approve with changes*, says why, and the POST refuses one (``409``).
 
 **Approve with changes.**  A card whose proposal has text carries an *Edit before approving* box
-(a ``<details>`` holding a ``<textarea>`` of the proposal body, never the bridge's header, and a note);
+(a ``<details>`` holding a ``<textarea>`` of the proposal body, never its header, and a note);
 its form posts ``decision=modify`` with ``modified_text`` (UTF-8, bounded, no control characters; line
 ends normalised to ``\\n``) and ``modified_param`` (the request param it replaces, which must be the
 card's own proposal param).  The hub sends the text and its sha256 to the broker, which binds the
@@ -155,7 +155,12 @@ from .agents.auth import AccessLog, Decision, authorize
 from .agents.config import ApprovalsSettings, FrontDoor
 from .mdsafe import marked, name_html, name_words, one_line
 from .render import _e, nav_html, shell_html
+from .request_formats import DEFAULT, Formats, header_rest, parse_header, split_review
 from .serve import RefusalLimiter, host_header_name, style_hash
+
+#: the built-in format's action and actor, for a site program that reads a text with
+#: :func:`_facts`; they go when the built-in format does
+BRIDGE_ACTION, BRIDGE_ACTOR = DEFAULT.all[0].action, DEFAULT.all[0].actor
 
 Response = tuple[int, str, bytes, dict[str, str]]
 HTML = "text/html; charset=utf-8"
@@ -643,9 +648,6 @@ _ATTRIBUTE_WORDS = {
 }  # fmt: skip
 NOT_JUDGED = "The broker did not score this request."
 NOT_READ = "The broker's score for this request could not be read."
-#: the actions whose program takes the approver's changed text: the vault bridge applies it.  Any
-#: other program gets the params as they were filed (ADR-0054 decision 13)
-APPLIES_CHANGES = frozenset({"vault.gate"})
 NO_CHANGES = (
     "this request takes no changes: its program would get the params as they were filed; "
     "approve or deny it"
@@ -671,10 +673,6 @@ NO_EDIT_UNREAD = "No editing here: it is not known whether a change would be use
 #: the params a request's text may stand in, in the order they are asked: never chosen by a
 #: text's length or its lines, so a short harmless one cannot stand in front of the real one
 _TEXT_PARAMS = ("content", "body", "text", "proposal", "note")
-#: who files the vault bridge's requests, as the broker records it.  Only then does a text's
-#: bridge header, and the validator's answer under its marker, count; from anyone else it is text
-BRIDGE_ACTION = "vault.gate"
-BRIDGE_ACTOR = "profile:vault"
 #: more parameters than this are not drawn, and such a request is not approved here
 MAX_PARAMS = 500
 
@@ -700,63 +698,7 @@ def kind_words(kind: str) -> str:
     return kind if re.fullmatch(r"[\w.-]+", kind, re.ASCII) else f"type: {kind}"
 
 
-_BRIDGE_FIRST = "Hermes vault proposal"
-_RULE_RE = re.compile(r"^-{20,}\s*$")
-_HDR_RE = re.compile(r"^([a-z][a-z ]{0,30}):[ \t]*(.*)$")
-_HDR_KEYS = {"file": 200, "title": 300, "agent": 80, "type": 60, "validator verdict": 60,
-             "response marker": 32}  # fmt: skip
-#: the marker the bridge's header declares (random per filing, so a proposal's own text cannot forge
-#: the line that opens the validator's response)
-_KEY_RE = re.compile(r"^([a-z][a-z0-9 ]{0,30}):")
-_MARKER_RE = re.compile(r"^[0-9a-f]{16,32}$")
-REVIEW_LINE = "===== proposal-validator response {marker} ====="
 _DATE_NAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-(.*)$")
-
-
-def parse_bridge(text: str) -> tuple[dict[str, str] | None, str]:
-    """``(header, body)`` of a vault.gate ``content`` param: the bridge's header block (its first line,
-    ``key: value`` lines, a rule of dashes) and the proposal text after it; ``(None, text)`` for
-    anything else.  ``approve = ...`` and any unknown line are skipped, so header versions 1 and 2
-    both parse.  The header ends at its first rule, whatever the text below it says.  A header
-    that says a key twice is not read at all.  Display only."""
-    lines = text.replace("\r\n", "\n").split("\n")
-    if not lines[0].startswith(_BRIDGE_FIRST):
-        return None, text
-    hdr: dict[str, str] = {}
-    said: set[str] = set()
-    for i, ln in enumerate(lines[1:60], 1):
-        if _RULE_RE.match(ln):
-            rest = lines[i + 1 :]
-            if rest and not rest[0].strip(" \r"):
-                rest = rest[1:]
-            return hdr, "\n".join(rest)
-        if k := _KEY_RE.match(ln):
-            if k.group(1).strip() in said:
-                break
-            said.add(k.group(1).strip())
-        m = _HDR_RE.match(ln)
-        if m and m.group(1).strip() in _HDR_KEYS:
-            key = m.group(1).strip()
-            hdr[key] = " ".join(m.group(2).split())[: _HDR_KEYS[key]]
-    return None, text
-
-
-def split_review(hdr: Mapping[str, str] | None, body: str) -> tuple[str, str]:
-    """``(proposal text, validator response)`` of a bridge body.  The bridge may append the
-    proposal-validator's response after the proposal, under one line that carries the marker its
-    header declared (``response marker: <hex>``); the marker is random per filing, so text inside
-    the proposal cannot pose as the validator.  No declared marker, or no such line: the body is all
-    proposal and the response is "".  Display only."""
-    marker = (hdr or {}).get("response marker", "")
-    if not _MARKER_RE.match(marker):
-        return body, ""
-    lines = body.split("\n")
-    want = REVIEW_LINE.format(marker=marker)
-    for i, ln in enumerate(lines):
-        if ln.strip() == want:
-            text = "\n".join(lines[:i]).rstrip("\n")
-            return (text + "\n" if text else ""), "\n".join(lines[i + 1 :]).strip("\n")
-    return body, ""
 
 
 def _humanize(slug: str) -> str:
@@ -775,7 +717,7 @@ def _humanize(slug: str) -> str:
 
 
 def _slug_of(name: str, agent: str) -> str:
-    """What the vault file name ``YYYY-MM-DD-<agent>-<slug>.md`` says besides the date and ``agent``.
+    """What the file name ``YYYY-MM-DD-<agent>-<slug>.md`` says besides the date and ``agent``.
     With no agent known, or another one in the name, all of it: agent names hold hyphens, so where
     one ends in a file name cannot be told, and a guess would name the wrong author."""
     base = name.rsplit("/", 1)[-1].removesuffix(".md")
@@ -827,11 +769,11 @@ _UNGROUNDED = {
 }
 
 
-def verdict_shown(verdict: str, grounded: str, bridge: bool = True) -> tuple[str, str]:
-    """``(class, label)`` of the verdict as page and phone app say it.  Only the bridge brings a
-    validator's answer.  A validated verdict is green only when :func:`grounding_of` the card's
+def verdict_shown(verdict: str, grounded: str, read: Any = True) -> tuple[str, str]:
+    """``(class, label)`` of the verdict as page and phone app say it.  ``read``: the format that
+    read the request; without one there is no validator's answer.  A validated verdict is green only when :func:`grounding_of` the card's
     answer found everything; else it is amber and says why."""
-    if not bridge:
+    if not read:
         return "", "no validator answer"
     cls, label = verdict_words(verdict)
     if cls in ("vd-ok", "vd-caveat") and grounded != "grounded":
@@ -839,13 +781,14 @@ def verdict_shown(verdict: str, grounded: str, bridge: bool = True) -> tuple[str
     return cls, label
 
 
-def verdict_badge(verdict: str, grounded: str = "none", bridge: bool = True) -> str:
+def verdict_badge(verdict: str, grounded: str = "none", read: Any = True) -> str:
     """The verdict badge; an unknown or missing value is a dashed grey look."""
-    cls, label = verdict_shown(verdict, grounded, bridge)
+    cls, label = verdict_shown(verdict, grounded, read)
+    who = _e(getattr(read, "reviewer", "reviewer"))
     if cls:
-        return f'<span class="bd {cls}" title="proposal-validator verdict">{_e(label)}</span>'
+        return f'<span class="bd {cls}" title="{who} verdict">{_e(label)}</span>'
     return (
-        f'<span class="unval" title="no recognised proposal-validator verdict; advisory only, '
+        f'<span class="unval" title="no recognised {who} verdict; advisory only, '
         f'the request is decidable as normal">{marked(label)}</span>'
     )
 
@@ -861,9 +804,9 @@ def _grounding_check(review: str, evidence: str) -> grounding.Result:
     return grounding.check(review, evidence)
 
 
-#: the note the bridge leaves where it cut a long text: what was cut is not measured
+#: the note a filing program leaves where it cut a long text: what was cut is not measured
 _CUT = "[TRUNCATED at "
-#: a leading front matter block: the vault server writes one onto the verdict note.  Only
+#: a leading front matter block: the program that keeps the notes writes one onto the verdict note.  Only
 #: ``key:`` lines and their continuations, so a response that opens with a rule line and prose is
 #: measured whole.  ``[ \t]`` without ``+``: with it the match backtracks exponentially
 _FRONT_RE = re.compile(
@@ -924,7 +867,7 @@ def _not_measured(reason: str) -> Measured:
 
 def measure_response(review: str, evidence: str | None) -> Measured:
     """The grounding check of a validator response against the proposal text.  Never raises.  A
-    text the bridge cut is not measured where the cut could change the answer: a cut response
+    text its filer cut is not measured where the cut could change the answer: a cut response
     cannot be ``grounded`` (or cite nothing), and a cut proposal cannot show that a value is
     missing.  The server's lines of a front matter block that opens the response are not checked."""
     evidence = evidence or ""
@@ -1133,17 +1076,13 @@ def id_of(r: Mapping[str, Any]) -> str:
     return rid if is_id(rid) else ""
 
 
-def _applies_changes(action: Any) -> bool:
-    return isinstance(action, str) and action in APPLIES_CHANGES
-
-
 def rated(r: Mapping[str, Any], f: Mapping[str, Any], j: Judged) -> tuple[dict[str, Any], Judged]:
     """:func:`_facts` of ``r`` with the level the board goes by, and the judgement as this request's
     card says it: what page and phone app both show.  ``claimed`` keeps what the request calls
     itself and ``risk_by`` says whose level ``risk`` is: the ``broker``'s for a program it judged,
     the ``request``'s own for a proposal (the broker judged only its filing) and where no gate
     judged, ``unknown`` (unrated) where the score could not be read."""
-    claimed, proposal = f["risk"], _applies_changes(r.get("action"))
+    claimed, proposal = f["risk"], f["files_a_text"]
     by, risk = "request", claimed
     if j.state == "judged":
         if proposal:
@@ -1156,33 +1095,33 @@ def rated(r: Mapping[str, Any], f: Mapping[str, Any], j: Judged) -> tuple[dict[s
     return {**f, "claimed": claimed, "risk": risk, "risk_by": by}, j
 
 
-def takes_changes(action: Any, j: Judged) -> bool:
+def takes_changes(f: Mapping[str, Any], j: Judged) -> bool:
     """Whether "Approve with changes" may be offered: not when the changed text might be dropped
     because the program gets the params as filed."""
-    return j.state == "none" or _applies_changes(action)
+    return j.state == "none" or bool(f["applies_changes"])
 
 
-def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
+def _facts(r: Mapping[str, Any], formats: Formats = DEFAULT) -> dict[str, Any]:
     """What colour coding and the card header use, read from the request the broker carries: the
-    bridge's header block (``title``/``agent``/``type``/``file``/``validator verdict``) of a vault
-    proposal -- for requests filed before the header carried them, the title from the front matter or
-    the file name and the agent from the front matter only -- else the action, actor and a ``risk``
-    param.  Display only -- nothing here reaches the decision."""
+    header block (``title``/``agent``/``type``/``file``/``validator verdict``) of a text one of the
+    hub's request formats reads -- where the header does not carry them, the title from the front
+    matter or the file name and the agent from the front matter only -- else the action, actor and a
+    ``risk`` param.  Display only -- nothing here reaches the decision."""
     raw = r.get("params", {})
     raw = raw if isinstance(raw, Mapping) else {}
-    bridge = r.get("action") == BRIDGE_ACTION and r.get("actor") == BRIDGE_ACTOR
+    fmt = formats.of_request(r)
     primary: tuple[str, str] | None = next(
         ((k, raw[k]) for k in _TEXT_PARAMS if isinstance(raw.get(k), str)), None
     )
     hdr: dict[str, str] | None = None
     review = ""
     unread = False
-    if bridge and primary:
-        unread = primary[1].startswith(_BRIDGE_FIRST)
-        h, body = parse_bridge(primary[1])
+    if fmt and primary:
+        unread = primary[1].startswith(fmt.first_line)
+        h, body = parse_header(fmt, primary[1])
         if h is not None:
             unread = False
-            body, review = split_review(h, body)
+            body, review = split_review(fmt, h, body)
             hdr, primary = h, (primary[0], body)
     fm: dict[str, str] = {}
     if primary:
@@ -1198,8 +1137,8 @@ def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
         "",
     )
     fname = ""
-    # who asks is what the broker recorded; only the bridge speaks for another agent
-    agent = fm.get("agent", "").strip() if bridge else str(r.get("actor") or "")
+    # who asks is what the broker recorded; only a program with a format speaks for another agent
+    agent = fm.get("agent", "").strip() if fmt else str(r.get("actor") or "")
     title = fm.get("title") or next(
         (str(raw[k]) for k in ("title", "name") if isinstance(raw.get(k), str) and raw[k]), ""
     )
@@ -1222,17 +1161,19 @@ def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
         "verdict": (hdr or {}).get("validator verdict", ""),
         "review": review,
         "body": primary,
-        "bridge": bridge,
+        "format": fmt,
+        "files_a_text": formats.files_texts(r.get("action")),
+        "applies_changes": formats.applies_changes(r),
         "unread_header": unread,
     }
 
 
-def _read(r: Mapping[str, Any]) -> dict[str, Any]:
+def _read(r: Mapping[str, Any], formats: Formats) -> dict[str, Any]:
     """:func:`_facts`, or for a row it cannot read, facts that say which error: the page stays."""
     try:
         if isinstance(r, _NotARow):
             raise TypeError("not an object")
-        return _facts(r)
+        return _facts(r, formats)
     except Exception as exc:
         print(f"hnx status serve: approvals row: {type(exc).__name__}", file=sys.stderr)
         return {
@@ -1246,7 +1187,9 @@ def _read(r: Mapping[str, Any]) -> dict[str, Any]:
             "verdict": "",
             "review": "",
             "body": None,
-            "bridge": False,
+            "format": None,
+            "files_a_text": formats.files_texts(r.get("action")),
+            "applies_changes": formats.applies_changes(r),
             "unread_header": False,
             "error": type(exc).__name__,
         }
@@ -1263,9 +1206,9 @@ def undrawable_why(error: str) -> str:
     return ""
 
 
-def cannot_approve(r: Mapping[str, Any]) -> str:
+def cannot_approve(r: Mapping[str, Any], formats: Formats) -> str:
     """Why the card of ``r`` offers no Approve, or "": part of it is not shown, or not drawn."""
-    f = _read(r)
+    f = _read(r, formats)
     if "error" in f:
         return undrawable(f["error"])
     try:
@@ -1279,7 +1222,7 @@ class Texts(NamedTuple):
     """The texts of a request a person reads before deciding, as they came."""
 
     review: str  # the validator's response, or ""
-    proposal: tuple[str, str] | None  # (param, the text without the bridge's header)
+    proposal: tuple[str, str] | None  # (param, the text without its header)
     others: list[tuple[str, str]]  # every other param of several lines
     params: str  # with no proposal text: every param, as JSON
     compact: bool = False  # that JSON is on one line: too deep or too large to lay out
@@ -1335,21 +1278,6 @@ LONG_VALUE = 200
 ALSO_HEADING = "Also part of this request"
 #: the broker's stand-in for a secret argument (docs/broker.md, ``hmac-sha256:<hex>``)
 _KEYED_RE = re.compile(r"hmac-sha256:[0-9a-f]{64}")
-#: the bridge's own sentences, whole: these lines carry nothing of the request
-_BRIDGE_SENTENCES = frozenset(
-    {
-        "Hermes vault proposal (filed by the bridge)",
-        "Hermes vault proposal (bridge header v2)",
-        "header: 2",
-        "header: 3",
-        "approve = file moves to human/approved/, deny = human/denied/ (a completion-request "
-        "also sweeps its related items); approve with changes applies your edit of the text below",
-        "approve = file moves to human/approved/, deny = human/denied/; reply by re-proposing, "
-        "there is no edit",
-    }
-)
-_BRIDGE_NAMED_RE = re.compile(r"Hermes vault proposal \(filed by [a-z]+(?:_[a-z]+)*_bridge\.py\)")
-_FIGURE_RE = re.compile(r"(sha256|bytes): +([0-9a-f]+)")
 
 
 class Also(NamedTuple):
@@ -1358,7 +1286,7 @@ class Also(NamedTuple):
     name: str
     value: str  # a text as it is; anything else as JSON
     is_json: bool
-    header_lines: bool = False  # lines of the bridge's header in that param
+    header_lines: bool = False  # lines of the text's header in that param
 
 
 def _also(name: str, value: Any) -> Also:
@@ -1395,60 +1323,21 @@ def _also_line(e: Also) -> str:
     return f'<div class="xp">{of}{name_html(e.name)}: {hidden}{whole}</div>'
 
 
-def _spoken_of(rest: str, marker: str) -> list[bytes]:
-    """The texts a header's ``sha256`` and ``bytes`` may speak of: what stands under its rule,
-    without the validator's answer (the bridge takes the line breaks before that one away)."""
-    texts = [rest]
-    if _MARKER_RE.match(marker):
-        head, found, _ = rest.partition("\n" + REVIEW_LINE.format(marker=marker))
-        if found:
-            texts = [head.rstrip("\n\r") + "\n" * n for n in range(5)]
-    texts += [t.removeprefix("\n") for t in texts]
-    return [t.encode("utf-8", "replace") for t in texts]
-
-
-def _header_rest(text: str, f: Mapping[str, Any]) -> str:
-    """The lines of a bridge header that say something the card does not.  Left out: the bridge's
-    own sentences, ``sha256``, ``bytes`` and the marker when they fit the text they speak of, and
-    a line whose value stands on the card as written."""
-    lines = text.split("\n")
-    end = next(i for i, ln in enumerate(lines) if _RULE_RE.match(ln.removesuffix("\r")))
-    hdr = parse_bridge(text)[0] or {}
-    marker = hdr.get("response marker", "")
-    spoken = _spoken_of("\n".join(lines[end + 1 :]), marker)
-    fits = {
-        "sha256": {hashlib.sha256(t).hexdigest() for t in spoken},
-        "bytes": {str(len(t)) for t in spoken},
-    }
-    rest = []
-    for i, ln in enumerate(lines[:end]):
-        ln = ln.removesuffix("\r")
-        if not ln.strip(" ") or ln in _BRIDGE_SENTENCES:
-            continue
-        if i == 0 and _BRIDGE_NAMED_RE.fullmatch(ln):
-            continue
-        if (m := _FIGURE_RE.fullmatch(ln)) and m.group(2) in fits[m.group(1)]:
-            continue
-        if _MARKER_RE.match(marker) and f.get("review") and ln == f"response marker: {marker}":
-            continue
-        m = _HDR_RE.match(ln)
-        key = m.group(1).strip() if m else ""
-        if m and key in _HDR_KEYS and key != "response marker":
-            said = m.group(2).strip()
-            if key == "validator verdict":
-                drawn = verdict_words(str(f.get("verdict", "")))[1].replace("-", " ")
-                if not said or drawn == said.lower().replace("-", " ").replace("_", " "):
-                    continue
-            elif not said or said == f.get({"type": "kind"}.get(key, key)):
-                continue
-        rest.append(ln)
-    return "\n".join(rest)
+#: the header keys whose value stands on the card, and as which fact
+_ON_CARD = {"title": "title", "agent": "agent", "type": "kind", "file": "file"}
 
 
 def _header_entry(name: str, text: str, f: Mapping[str, Any]) -> Also | None:
-    if not f.get("bridge") or parse_bridge(text)[0] is None:
+    fmt = f.get("format")
+    if not fmt or parse_header(fmt, text)[0] is None:
         return None
-    rest = _header_rest(text, f)
+    rest = header_rest(
+        fmt,
+        text,
+        shown={k: str(f.get(v) or "") for k, v in _ON_CARD.items()},
+        drawn_verdict=verdict_words(str(f.get("verdict", "")))[1].replace("-", " "),
+        answered=bool(f.get("review")),
+    )
     return Also(name, rest, False, True) if rest else None
 
 
@@ -1481,13 +1370,13 @@ def _proposal_html(name: str, text: str, draw: Callable[[str], str]) -> str:
 
 
 RTL_WORDS = "Right-to-left letters here are shown in stored order, so they read reversed."
-UNREAD_REASON = "the bridge header of this text cannot be read"
+UNREAD_REASON = "the header of this text cannot be read"
 UNREAD_WORDS = (
-    "The bridge header of this text cannot be read: no verdict and no answer is taken from it. "
+    "The header of this text cannot be read: no verdict and no answer is taken from it. "
     "All its lines stand in the text below."
 )
-#: the note the bridge ends a text with where it cut it
-_CUT_RE = re.compile(r"\[TRUNCATED at (\d{1,12}) bytes: (\d{1,12}) in the vault file\]\s*\Z")
+#: that note at the end of a text: how much of it is here, and of how much
+_CUT_RE = re.compile(r"\[TRUNCATED at (\d{1,12}) bytes: (\d{1,12}) in the [a-z ]{1,40}\]\s*\Z")
 
 
 def _right_to_left(r: Mapping[str, Any]) -> bool:
@@ -1501,7 +1390,7 @@ def _right_to_left(r: Mapping[str, Any]) -> bool:
 
 def _cut_words(f: Mapping[str, Any]) -> str:
     body = f.get("body")
-    m = _CUT_RE.search(body[1][-200:]) if f.get("bridge") and body else None
+    m = _CUT_RE.search(body[1][-200:]) if f.get("format") and body else None
     if not m:
         return ""
     return f'<p class="muted cut">cut: {int(m[1]):,} of {int(m[2]):,} bytes</p>'
@@ -1587,12 +1476,12 @@ def lock_words(f: Mapping[str, Any], unshown: list[str]) -> str:
 
 def request_content(r: Mapping[str, Any], f: Mapping[str, Any]) -> tuple[str, list[str]]:
     """``(the card's text of the request, the names it does not show)``; ``f``: :func:`_facts`."""
-    # the proposal text (the bridge's header block already stripped) is the card's main content,
+    # the proposal text (its header block already stripped) is the card's main content,
     # drawn by ``mdsafe.literal``: every character stands where it was written, markup only
     # styles it, and the unstyled text stays one click away.  A request with no text body (a plain
     # action) shows its params as JSON instead, so a person still sees what they approve.
     # Display only: the digest the form carries is the broker's, over the params as filed.
-    # The validator's response, when the bridge sent one, sits above the proposal it is about:
+    # The reviewer's answer, when the filing program sent one, sits above the proposal it is about:
     # the person reads the reasoning behind the verdict badge before the text they decide on
     review, primary, others, params, compact = request_texts(r, f)
     grounded = grounding_of(review, primary[1] if primary else None)
@@ -1604,8 +1493,8 @@ def request_content(r: Mapping[str, Any], f: Mapping[str, Any]) -> tuple[str, li
     answer = draw(review) if review else ""
     review_html = (
         f'<details class="review {pane}" open>'
-        '<summary class="muted">proposal-validator response '
-        f"{verdict_badge(f.get('verdict', ''), grounded)} (advisory; not part of the proposal; "
+        f'<summary class="muted">{_e(f["format"].reviewer)} response '
+        f"{verdict_badge(f.get('verdict', ''), grounded, f['format'])} (advisory; not part of the proposal; "
         "model: not recorded)</summary>"
         f'<div class="body">{answer}</div></details>'
         if review
@@ -1777,11 +1666,14 @@ class ApprovalsSite:
         count_client: Any = None,
         score_client: Any = None,
         timer: Callable[[], float] = time.monotonic,
+        formats: Formats = DEFAULT,
     ) -> None:
         """``count_client``: the client :meth:`waiting` asks, when it is not ``client`` (one that
         gives up sooner).  ``score_client``: likewise for the records of the broker's scores;
-        ``timer`` measures the time one load spends on them."""
+        ``timer`` measures the time one load spends on them.  ``formats``: how this hub reads the
+        texts filed for a decision."""
         self.client = client
+        self.formats = formats
         self.settings = settings
         self.front_door = front_door
         self.clock = clock
@@ -1827,6 +1719,10 @@ class ApprovalsSite:
         return cls(
             BrokerClient(settings.socket, timeout_s=settings.timeout_s), settings, front_door, **kw
         )
+
+    def read(self, r: Mapping[str, Any]) -> dict[str, Any]:
+        """The facts of ``r`` as this hub's formats read it (:func:`_read`)."""
+        return _read(r, self.formats)
 
     # ---------------------------------------------------------------- the count
     def waiting(self) -> int | None:
@@ -2075,7 +1971,7 @@ class ApprovalsSite:
         measured: list[dict] = []
         silent = 0
         for r in pending:
-            f = _read(r)
+            f = self.read(r)
             review = f.get("review") or ""
             if not review.strip():
                 silent += 1
@@ -2264,7 +2160,7 @@ class ApprovalsSite:
         decided, scores = decided or {}, scores or {}
         items = []
         for r in rows:
-            f, j = rated(r, _read(r), scores.get(id_of(r), UNREAD))
+            f, j = rated(r, self.read(r), scores.get(id_of(r), UNREAD))
             age = _age_s(str(r.get("created", "")), now)
             items.append({"row": r, "f": f, "j": j, "age": age, "armed": approval_valid(r)})
         # where the gate judged any waiting request, the others say that it did not judge them
@@ -2429,7 +2325,7 @@ class ApprovalsSite:
         decided: Mapping[str, Mapping[str, Any]] | None = None,
         some: bool = False,
     ) -> str:
-        f, j = said if said is not None else rated(r, _read(r), UNJUDGED)
+        f, j = said if said is not None else rated(r, self.read(r), UNJUDGED)
         if "error" not in f:
             try:
                 return self._card(r, user, now, can_decide, (f, j), age, expand, decided, some)
@@ -2529,7 +2425,7 @@ class ApprovalsSite:
             + verdict_badge(
                 f.get("verdict", ""),
                 grounding_of(review, primary[1] if primary else None),
-                f["bridge"],
+                f["format"],
             )
             + grounding_note(review, primary[1] if primary else None)
             + sev
@@ -2578,7 +2474,7 @@ class ApprovalsSite:
                 )
                 + "</div></form>"
             )
-            if takes_changes(r.get("action"), j):
+            if takes_changes(f, j):
                 out.append("" if unshown else self._edit_form(rid, hidden, primary))
             elif editable(primary):
                 why = NO_EDIT_JUDGED if j.state == "judged" else NO_EDIT_UNREAD
@@ -2613,7 +2509,7 @@ class ApprovalsSite:
 
     @staticmethod
     def _edit_form(rid: str, hidden: str, primary: tuple[str, str] | None) -> str:
-        """The *Edit before approving* box: the proposal body (the bridge's header block already
+        """The *Edit before approving* box: the proposal body (its header block already
         stripped) in a ``<textarea>`` inside a native ``<details>``, a note, and "Approve with
         changes".  None for a text that is not :func:`editable`: there is nothing to edit, or
         editing would be refused."""
@@ -2625,7 +2521,7 @@ class ApprovalsSite:
             f'</summary><form class="edit" method="post" action="{DECIDE}">{hidden}'
             '<input type="hidden" name="decision" value="modify">'
             f'<input type="hidden" name="modified_param" value="{_e(name)}">'
-            '<label class="muted">Proposal text (plain text; the bridge header is not shown and '
+            '<label class="muted">Proposal text (plain text; its header is not shown and '
             f'is kept)<textarea name="modified_text" rows="14" maxlength="{MAX_MODIFIED}" '
             f'spellcheck="false">\n{_e(body)}</textarea></label>'
             f'<input type="text" name="note" maxlength="{MAX_NOTE}" '
@@ -2841,15 +2737,16 @@ class ApprovalsSite:
                 return refuse(409, op, "not awaiting approval")
             if row.get("digest") != digest:
                 return refuse(409, op, "digest mismatch: the request is not what was shown")
-            if bop == "approve" and (why := cannot_approve(row)):
+            if bop == "approve" and (why := cannot_approve(row, self.formats)):
                 return refuse(409, op, f"{why}; nothing was filed")
             if op == "modify":
-                if not _applies_changes(row.get("action")):  # the bridge's: no score needed
+                facts = _facts(row, self.formats)
+                if not facts["applies_changes"]:  # else no score is needed
                     j = self.judgements(pending.values(), first=rid).get(rid, UNREAD)
-                    if not takes_changes(row.get("action"), j):
+                    if not takes_changes(facts, j):
                         why = NO_CHANGES if j.state == "judged" else CHANGES_UNKNOWN
                         return refuse(409, op, why)
-                primary = _facts(row)["body"]
+                primary = facts["body"]
                 if primary is None or primary[0] != param:
                     return refuse(400, op, "modified_param is not this request's proposal text")
                 if text == primary[1].replace("\r\n", "\n"):

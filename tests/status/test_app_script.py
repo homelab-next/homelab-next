@@ -367,8 +367,8 @@ def test_a_proposals_filing_is_technical_and_a_programs_action_is_in_sight(lab):
 
     card, fold = seen()
     assert "Actionvault.gateTargetsvc:queue" in fold and "Action" not in card
-    # a program's request, whatever kind its own text says it is
-    card, fold = seen(action="service.restart", kind="proposal")
+    # a program's request, whatever kind its own text says it is and however its action is called
+    card, fold = seen(action="service.restart", kind="proposal", files_a_text=False)
     assert "Actionservice.restartTargetsvc:queue" in card and "Action" not in fold
     # what a person unfolded stays so through the next round
     again = one(answers, ["open", "Technical text"], ["tick", 65000], url=AT_REQUEST)

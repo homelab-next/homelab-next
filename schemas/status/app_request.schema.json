@@ -288,6 +288,8 @@
         "approval_state",
         "can_decide",
         "action",
+        "files_a_text",
+        "reviewer",
         "actor",
         "target",
         "file",
@@ -371,6 +373,15 @@
         },
         "action": {
           "type": "string"
+        },
+        "files_a_text": {
+          "type": "boolean",
+          "description": "Whether the action files a text for a decision (request_formats in views.yml): the app then says the action and target only under Technical text."
+        },
+        "reviewer": {
+          "type": ["string", "null"],
+          "maxLength": 41,
+          "description": "Who the answer below the text (review_html) is from; null where no format reads the request."
         },
         "actor": {
           "type": "string"

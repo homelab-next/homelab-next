@@ -38,6 +38,8 @@
     "approval_state": "none",
     "can_decide": false,
     "action": "service.restart",
+    "files_a_text": false,
+    "reviewer": null,
     "actor": "profile:triage",
     "target": "svc:queue",
     "file": null,

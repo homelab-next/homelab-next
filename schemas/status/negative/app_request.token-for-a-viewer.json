@@ -43,6 +43,8 @@
     "approval_state": "none",
     "can_decide": false,
     "action": "vault.gate",
+    "files_a_text": true,
+    "reviewer": "proposal-validator",
     "actor": "profile:vault",
     "target": null,
     "file": "2026-12-01-j7-lead-rotate.md",

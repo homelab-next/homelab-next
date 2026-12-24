@@ -14,8 +14,10 @@ from test_approvals_board import _card, _get, _vget, _vrow, board  # noqa: F401
 
 from homelabnext import grounding
 from homelabnext.status import approvals
-from homelabnext.status.approvals import REVIEW_LINE, grounding_note
+from homelabnext.status.approvals import grounding_note
+from homelabnext.status.request_formats import BUILT_IN
 
+FMT = BUILT_IN[0]
 MARKER = "0123456789abcdef"
 PROPOSAL = (
     "---\ntype: proposal\nagent: j7-lead\ntitle: Rotate keys\n---\n"
@@ -40,7 +42,7 @@ def _content(review, body=PROPOSAL, verdict="VALIDATED"):
         + "\n\n"
         + body
         + "\n"
-        + REVIEW_LINE.format(marker=MARKER)
+        + FMT.review_line.format(marker=MARKER)
         + "\n"
         + review
     )
@@ -317,7 +319,7 @@ def test_an_unclosed_block_of_indented_lines_returns_at_once():
 )
 def test_a_validated_verdict_is_green_only_with_everything_found(review, cls, said):
     outcome = approvals.grounding_of(review or "x" * 30_000, PROPOSAL)
-    assert approvals.verdict_badge("VALIDATED", outcome) == (
+    assert approvals.verdict_badge("VALIDATED", outcome, FMT) == (
         f'<span class="bd {cls}" title="proposal-validator verdict">{said}</span>'
     )
     assert "vd-ok" not in approvals.verdict_badge("VALIDATED")
