@@ -3128,13 +3128,13 @@
         "2": "git could not compare with the base"
       },
       "id": "precheck-modules",
-      "inputs": "--base and the working tree (tracked changes and new files); the selection rules of tools/test_selection.py; the CI variable (when set, nothing runs here)",
+      "inputs": "--base and the working tree (tracked changes and new files); the test files and module.yml files of --repo; the CI variable (when set, nothing runs here)",
       "kind": "tool",
       "language": "python",
       "outputs": "one line naming the files run, or why none or not all; pytest's output",
       "owner": "maintainers",
       "path": "tools/precheck_modules.py",
-      "purpose": "Run the tests of tests/modules that the change since BASE can affect, so a red module test shows before the push and not only in CI.",
+      "purpose": "Run the tests that name what the change since BASE touched, from every test folder, so a red module or role test shows before the push and not only in CI.",
       "status": "active",
       "trigger": [
         "make:module-tests"

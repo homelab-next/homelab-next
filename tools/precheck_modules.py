@@ -3,34 +3,46 @@
 # hnx-script:
 #   id: precheck-modules
 #   kind: tool
-#   purpose: Run the tests of tests/modules that the change since BASE can affect, so a red module test shows before the push and not only in CI.
+#   purpose: Run the tests that name what the change since BASE touched, from every test folder, so a red module or role test shows before the push and not only in CI.
 #   owner: maintainers
 #   trigger: [make:module-tests]
-#   inputs: --base and the working tree (tracked changes and new files); the selection rules of tools/test_selection.py; the CI variable (when set, nothing runs here)
+#   inputs: --base and the working tree (tracked changes and new files); the test files and module.yml files of --repo; the CI variable (when set, nothing runs here)
 #   outputs: one line naming the files run, or why none or not all; pytest's output
 #   exit:
 #     "0": the selected tests passed, or there was nothing to run here
 #     "1": a selected test failed
 #     "2": git could not compare with the base
-"""The module tests of `make precheck`: CI's own rules (tools/test_selection.py) decide what a
-changed role or module can affect, and only those files of ``tests/modules`` run.  Shared code
-does not run them all here (measured: about five minutes on 16 cores); CI does that."""
+"""The module and role tests of `make precheck`: the DIRECT tests of what changed, from every test
+folder.  CI's selection (tools/test_selection.py) is wide on purpose and stays CI's.
+
+A test file runs when it is itself changed, or, for a changed module or role, when
+
+* its name starts with ``test_<module or role>``, or with ``test_<adapter>`` of a slot the module provides;
+* its text names the module or role: ``modules/<name>``, ``roles/<name>`` (also as ``"modules" / "<name>"``;
+  the bare word is not enough, many are everyday words);
+* its text names a template, script or task file that only this role or module has (``a-script``,
+  ``some_tasks``).
+
+The ``static`` rules run in ``static-tests`` anyway and are deselected here.
+"""
 
 from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_selection  # the one copy of the rules
 
 ROOT = Path(__file__).resolve().parents[1]
-DIRECTORY = "tests/modules"
 #: CI's test jobs' markers (the Makefile's PYTEST_ARGS)
 MARKERS = "not live and not experimental and not static and not perf"
+FLOOR = "tools/tests/test_coverage_floor.py::test_this_repo_meets_the_floor"
 
 
 def changed(root: Path, base: str) -> list[str]:
@@ -43,32 +55,68 @@ def changed(root: Path, base: str) -> list[str]:
     return sorted(out)
 
 
-def shared(path: str) -> bool:
-    """Code every module may use. Not: a role, a module, a test file, a document, or a test
-    suite's own helpers."""
-    if test_selection.place(path) is not None:
-        return False
-    parts = path.split("/")
-    return not (parts[0] == "tests" and len(parts) > 2 and parts[1] != "modules")
+def _word(word: str) -> str:
+    return rf"(?<![A-Za-z0-9_-]){re.escape(word)}(?![A-Za-z0-9_-])"
+
+
+def own_files(tree: test_selection.Tree, directories: set[str]) -> set[str]:
+    """The names of the templates, scripts and task files that only one of ``directories`` has:
+    ``main`` or ``docker-compose`` say nothing about which role a test means."""
+    owners: dict[str, set[str]] = {}
+    for path in tree.files:
+        subject = test_selection.subject_of(path)
+        if subject and {"templates", "files", "tasks"} & set(path.split("/")):
+            name = re.sub(r"\.(py|sh|ya?ml|json)$", "", path.rsplit("/", 1)[1].removesuffix(".j2"))
+            owners.setdefault(name, set()).add(subject[-1][1])
+    return {
+        name
+        for name, where in owners.items()
+        if len(where) == 1
+        and len(name) >= 8
+        and re.search("[-_]", name)
+        and not name.startswith("_")  # __init__
+        and any(f"{d}/".startswith(f"{m}/") for d in where for m in directories)
+    }
+
+
+def adapters(tree: test_selection.Tree, directories: set[str]) -> set[str]:
+    """``inference_server`` of ``adapter: a.b.inference_server:make`` in a module's module.yml: the
+    tests of a slot's providers are named for it, never for a product."""
+    found: set[str] = set()
+    for directory in directories:
+        text = tree.text(f"{directory}/module.yml")
+        found.update(re.findall(r"adapter:\s*[\w.]*?(\w+):\w+", text))
+    return found
 
 
 def plan(tree: test_selection.Tree, paths: list[str]) -> tuple[list[str], str]:
     """``(the test files to run, the line that says which and why)``."""
-    files = [
-        p
-        for p in tree.files
-        if p.rsplit("/", 1)[0] == DIRECTORY
-        and test_selection.is_test_file(p)
-        and (tree.root / p).is_file()
-    ]
-    because = next((p for p in paths if shared(p)), None)
-    rest = f"; {because} is shared: CI runs the rest" if because else ""
-    touched = [p for p in paths if (test_selection.place(p) or ("", []))[0] in ("subject", "test")]
-    if not touched:
-        return [], f"no role, module or test changed{rest}"
-    selection = test_selection.select(tree, touched, shards=1, keyorder=1, parts=1)
-    run = [p for p in files if p not in selection.ignore]
-    return run, f"{len(run)} of {len(files)} files of {DIRECTORY}{rest}"
+    tests = [p for p in tree.files if test_selection.is_test_file(p) and (tree.root / p).is_file()]
+    directories: set[str] = set()
+    rest = []
+    for path in paths:
+        subject = test_selection.subject_of(path)
+        if subject:
+            directories.update(directory for _, directory in subject)
+        elif not test_selection.is_test_file(path):
+            rest.append(path)
+    run = {p for p in tests if p in paths}
+    if directories:
+        names = {d.rsplit("/", 1)[1] for d in directories}
+        stems = names | adapters(tree, directories)
+        stem = re.compile(rf"test_(?:{'|'.join(map(re.escape, sorted(stems)))})(?:_|\.py)")
+        either = "|".join(map(re.escape, sorted(names)))
+        said = [
+            rf"(?:modules|roles)(?:/|[\"']\s*[/,]\s*[\"'])(?:{either})(?![A-Za-z0-9_-])",
+            *map(_word, sorted(own_files(tree, directories))),
+        ]
+        text = re.compile("|".join(said))
+        run |= {p for p in tests if stem.match(p.rsplit("/", 1)[1]) or text.search(tree.text(p))}
+    more = f"; {rest[0]} is neither: CI runs what that can affect" if rest else ""
+    if not directories and not run:
+        return [], f"no role, module or test changed{more}"
+    what = ", ".join(sorted({d.rsplit("/", 1)[1] for d in directories})) or "the changed tests"
+    return sorted(run), f"{len(run)} test file(s) that name {what}; CI runs the rest{more}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -100,7 +148,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "auto",
                "-m", MARKERS, *run]  # fmt: skip
+    if "tools/tests/test_coverage_floor.py" in run:  # the whole suite again: CI's coverage job
+        command += ["--deselect", FLOOR]
+    start = time.monotonic()
     code = subprocess.run(command, cwd=root, check=False).returncode
+    print(f"module-tests: {len(run)} file(s) took {time.monotonic() - start:.0f}s")
     # 5: every collected test was deselected by the markers
     return 0 if code in (0, 5) else 1
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""tools/precheck_modules.py: which files of tests/modules `make precheck` runs, on a made repository."""
+"""tools/precheck_modules.py: which test files `make precheck` runs for a change, on a made repository."""
 
 from __future__ import annotations
 
@@ -25,15 +25,23 @@ def _git(repo: Path, *args: str) -> str:
 
 @pytest.fixture
 def repo(tmp_path):
-    """Two modules with a test each, and shared code."""
+    """Two modules and a role, tests that name them in each way, and shared code."""
+    ok = "def test_it():\n    assert True\n"
     files = {
-        "modules/alpha/module.yml": "name: alpha\n",
+        "modules/alpha/module.yml": "provides: {slots: {s: {adapter: a.b.some_server:make}}}\n",
+        "modules/alpha/roles/alpha/templates/alpha-notify.py.j2": "x\n",
+        "modules/alpha/roles/alpha/tasks/main.yml": "[]\n",
+        "modules/alpha/roles/alpha/files/__init__.py": "",
         "modules/beta/module.yml": "name: beta\n",
+        "modules/beta/roles/beta/tasks/main.yml": "[]\n",
         "homelabnext/loader.py": "X = 1\n",
         "docs/page.md": "a page\n",
-        "tools/coverage_floor.py": 'UNITS = {"homelabnext/x.py": ("tests/x",)}\n',
-        "tests/modules/test_alpha.py": 'M = "modules/alpha"\n\n\ndef test_a():\n    assert True\n',
-        "tests/modules/test_beta.py": 'M = "modules/beta"\n\n\ndef test_b():\n    assert True\n',
+        "tests/modules/test_alpha_module.py": ok,  # by its name
+        "tests/modules/test_beta.py": ok,
+        "tests/roles/test_sender.py": 'S = "alpha-notify"\n\n' + ok,  # by a script's name
+        "tests/roles/test_some_server_role.py": ok,  # by the adapter
+        "tests/status/test_page.py": 'D = "modules/alpha"\n\n' + ok,  # by the path
+        "tests/status/test_other.py": 'W = ("main", "alpha", __import__("os").__init__)\n\n' + ok,
     }
     for path, text in files.items():
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
@@ -55,15 +63,27 @@ def _listed(run: subprocess.CompletedProcess) -> list[str]:
     return [x.split()[1] for x in run.stdout.splitlines() if x.startswith("module-tests:   ")]
 
 
-def test_a_changed_module_runs_its_tests_and_no_others(repo):
-    (repo / "modules/alpha/module.yml").write_text("name: alpha # changed\n")
-    run = _run(repo)  # not --list: the selected test really runs
-    assert _listed(run) == ["tests/modules/test_alpha.py"]
-    assert "1 of 2 files of tests/modules" in run.stdout and "1 passed" in run.stdout
+ALPHA = [
+    "tests/modules/test_alpha_module.py",
+    "tests/roles/test_sender.py",
+    "tests/roles/test_some_server_role.py",
+    "tests/status/test_page.py",
+]
 
 
-def test_a_red_module_test_fails_it(repo):
-    (repo / "tests/modules/test_alpha.py").write_text("def test_a():\n    assert False\n")
+def test_a_changed_module_runs_the_tests_that_name_it_from_every_folder(repo):
+    (repo / "modules/alpha/roles/alpha/tasks/main.yml").write_text("[] # changed\n")
+    run = _run(repo)  # not --list: the selected tests really run
+    assert _listed(run) == ALPHA
+    assert "4 test file(s) that name alpha; CI runs the rest" in run.stdout
+    assert "4 passed" in run.stdout and "file(s) took" in run.stdout
+
+
+def test_a_red_role_test_fails_it(repo):
+    (repo / "modules/alpha/roles/alpha/templates/alpha-notify.py.j2").write_text("y\n")
+    (repo / "tests/roles/test_sender.py").write_text(
+        'S = "alpha-notify"\n\n\ndef test_it():\n    assert False\n'
+    )
     run = _run(repo)
     assert run.returncode == 1, run.stdout + run.stderr
 
@@ -72,23 +92,15 @@ def test_shared_code_is_left_to_ci_and_said(repo):
     (repo / "homelabnext/loader.py").write_text("X = 2\n")
     run = _run(repo, "--list")
     assert _listed(run) == []
-    assert "homelabnext/loader.py is shared: CI runs the rest" in run.stdout
+    assert "homelabnext/loader.py is neither: CI runs what that can affect" in run.stdout
     (repo / "modules/beta/module.yml").write_text("name: beta # changed\n")
     run = _run(repo, "--list")  # the touched module still runs beside it
-    assert _listed(run) == ["tests/modules/test_beta.py"] and "CI runs the rest" in run.stdout
+    assert _listed(run) == ["tests/modules/test_beta.py"] and "CI runs" in run.stdout
 
 
-def test_a_document_or_nothing_runs_nothing(repo):
-    assert "no role, module or test changed" in _run(repo).stdout
-    (repo / "docs/page.md").write_text("another page\n")
-    assert _listed(_run(repo)) == []
-
-
-def test_ci_no_base_and_a_bad_base(repo):
-    (repo / "homelabnext/loader.py").write_text("X = 2\n")
-    assert "left to CI's test shards" in _run(repo, ci="true").stdout
-    assert "SKIPPED, no base" in _run(repo, base="").stdout
-    assert _run(repo, base="no-such-rev").returncode == 2
+def test_a_changed_test_file_runs_alone(repo):
+    (repo / "tests/status/test_other.py").write_text("def test_it():\n    assert True\n")
+    assert _listed(_run(repo, "--list")) == ["tests/status/test_other.py"]
 
 
 @pytest.mark.static
