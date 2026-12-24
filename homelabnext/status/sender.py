@@ -55,7 +55,7 @@ __all__ = [
 
 DEFAULT_ACTION = "agent.job.submit"
 DEFAULT_MAX_PER_HOUR = 6
-#: the longest a job may run under the orchestration role's defaults (twice one attempt of 1800 s)
+#: an hour; a site sets it longer than a job of its agents takes
 DEFAULT_HOLD_S = 3600
 MAX_REQUEST_BYTES = 8192
 #: the manifest's and the controller's limit on ``task_description``

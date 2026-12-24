@@ -1861,7 +1861,7 @@ pass followed by a pause of the collector counts as three.
 
 **One open job per item.** The sender cannot see whether a job has ended. An item it sent to less
 than `status_hub_sender_hold_s` (3600) ago gets no second agent, whatever its occurrence (`recent`).
-Set it to the longest one job of the agent may run.
+Set it longer than a job of these agents takes; where your controller limits one agent's run time, take that limit.
 
 **Coming back** (`homelabnext.status.dispatch.job_end`, not yet shown on a page): from the agent
 reports, one of working, asks for your approval, needs your hands, gave up or failed. Solved only

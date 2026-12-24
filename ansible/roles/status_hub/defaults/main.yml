@@ -75,7 +75,7 @@ status_hub_sender_config_dir: /etc/hnx-hub-sender
 status_hub_sender_broker_socket: /run/hnx-broker/broker.sock
 status_hub_sender_max_per_hour: 6
 # An item that was sent to less than this ago gets no second agent, also when it recovered in between:
-# set it to the longest one job of the agent may run on your controller.
+# set it longer than a job of these agents takes; where your controller limits one agent's run time, take that limit.
 status_hub_sender_hold_s: 3600
 # The broker action the sender asks for. A site can name a narrower action of its own that runs the same
 # handler, so that the sender's grant says which agents it may send.
