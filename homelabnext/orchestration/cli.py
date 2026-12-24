@@ -14,8 +14,11 @@
     hnx orchestration import --db FILE EXPORT.jsonl|-
     hnx orchestration verdict notify --config FILE [--no-notify] [--now T]
     hnx orchestration mcp --config FILE [--check]
+    hnx orchestration fleet-record jobs --db FILE --out FILE [--days N]
+    hnx orchestration fleet-record fold --sources FILE --out FILE
 
-``mcp`` is the read-only orchestrator-status MCP server (:mod:`homelabnext.orchestration_mcp`:
+``fleet-record`` is who works on what, what is blocked and what was handed over, as one bounded file
+(:mod:`.fleet_record`; it reads the controller's own database, not the store).  ``mcp`` is the read-only orchestrator-status MCP server (:mod:`homelabnext.orchestration_mcp`:
 it reads the controller's job API, not the store).  ``consume`` drains ``homelabnext.agent.job.finished`` from the bus (``HNX_ENDPOINT_EVENTS``) into
 the store, one pass (a timer runs it); ``ingest`` stores events from a JSON-lines file (one event
 per line: a backfill, or a replay of the controller's outbox).  Both count a record that finished
@@ -579,6 +582,10 @@ def main(argv: Sequence[str] | None = None, *, clock: Callable[[], float] = time
         from homelabnext.orchestration_mcp import main as mcp_main
 
         return mcp_main(list(argv or []))
+    if list(argv or [])[:1] == ["fleet-record"]:  # a file folded from the site's own records
+        from .fleet_record import main as fleet_record_main
+
+        return fleet_record_main(list(argv or [])[1:])
     a = _parser().parse_args(argv)
     try:
         sources = a.source or [

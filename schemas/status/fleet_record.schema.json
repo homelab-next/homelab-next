@@ -1,0 +1,757 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/fleet_record/1.0",
+  "x-draft": "ADR-0035 (proposed), its first step: the record as one file; not frozen until it has run for real",
+  "title": "The fleet record",
+  "description": "Who works on what, what is blocked, what was handed over and what ended, folded by code from what the site's programs already record (docs/orchestration-telemetry.md, \"The fleet record\"). Ids, fixed words, names of agents and times only. The same sources give the same bytes. Whoever writes the sources leaves out what may not be shown; the record cannot tell that anything was left out.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "as_of",
+    "read_at",
+    "window_days",
+    "in_flight",
+    "blocked",
+    "ready",
+    "handed_over",
+    "closed",
+    "runs"
+  ],
+  "properties": {
+    "schema": {
+      "const": "homelabnext.fleet_record/1"
+    },
+    "as_of": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/time"
+        }
+      ],
+      "description": "The newest time in the rows, never the clock. Null: there is no row with a time. It says nothing about the age of the file: see read_at."
+    },
+    "read_at": {
+      "type": "object",
+      "maxProperties": 20,
+      "propertyNames": {
+        "$ref": "#/$defs/slug"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "null"
+          },
+          {
+            "$ref": "#/$defs/time"
+          }
+        ]
+      },
+      "minProperties": 1,
+      "description": "When each source was read (for a copy that another machine delivers: the time of the copy); for one that could not be read this time, when it last was. The record is made anew on a timer, and a run that fails leaves the old file: a reader MUST treat the whole record as not current when the newest of these times is more than 30 minutes ago, and say so instead of showing its rows as the present."
+    },
+    "window_days": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 366,
+      "description": "closed, runs and pages go back this many days from as_of. What is still open is listed whatever its age."
+    },
+    "in_flight": {
+      "description": "Who works on what, the longest first.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rows",
+        "not_measured",
+        "cut"
+      ],
+      "properties": {
+        "rows": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "maxItems": 300,
+              "items": {
+                "$ref": "#/$defs/in_flight"
+              }
+            }
+          ]
+        },
+        "not_measured": {
+          "$ref": "#/$defs/not_measured"
+        },
+        "cut": {
+          "$ref": "#/$defs/cut"
+        }
+      }
+    },
+    "blocked": {
+      "description": "What cannot go on, why, since when and who has to act, the longest first.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rows",
+        "not_measured",
+        "cut"
+      ],
+      "properties": {
+        "rows": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "maxItems": 300,
+              "items": {
+                "$ref": "#/$defs/blocked"
+              }
+            }
+          ]
+        },
+        "not_measured": {
+          "$ref": "#/$defs/not_measured"
+        },
+        "cut": {
+          "$ref": "#/$defs/cut"
+        }
+      }
+    },
+    "ready": {
+      "description": "Open steps with nothing in the way that nobody has taken up, the oldest first.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rows",
+        "not_measured",
+        "cut"
+      ],
+      "properties": {
+        "rows": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "maxItems": 300,
+              "items": {
+                "$ref": "#/$defs/ready"
+              }
+            }
+          ]
+        },
+        "not_measured": {
+          "$ref": "#/$defs/not_measured"
+        },
+        "cut": {
+          "$ref": "#/$defs/cut"
+        }
+      }
+    },
+    "handed_over": {
+      "description": "From whom to whom, the newest first.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rows",
+        "not_measured",
+        "cut"
+      ],
+      "properties": {
+        "rows": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "maxItems": 300,
+              "items": {
+                "$ref": "#/$defs/handed_over"
+              }
+            }
+          ]
+        },
+        "not_measured": {
+          "$ref": "#/$defs/not_measured"
+        },
+        "cut": {
+          "$ref": "#/$defs/cut"
+        }
+      }
+    },
+    "closed": {
+      "description": "What ended, the newest first. A run that ended well is only counted, in runs.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rows",
+        "not_measured",
+        "cut"
+      ],
+      "properties": {
+        "rows": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "maxItems": 300,
+              "items": {
+                "$ref": "#/$defs/closed"
+              }
+            }
+          ]
+        },
+        "not_measured": {
+          "$ref": "#/$defs/not_measured"
+        },
+        "cut": {
+          "$ref": "#/$defs/cut"
+        }
+      }
+    },
+    "runs": {
+      "description": "The ended runs per agent, the newest first.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rows",
+        "not_measured",
+        "cut"
+      ],
+      "properties": {
+        "rows": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "maxItems": 300,
+              "items": {
+                "$ref": "#/$defs/runs"
+              }
+            }
+          ]
+        },
+        "not_measured": {
+          "$ref": "#/$defs/not_measured"
+        },
+        "cut": {
+          "$ref": "#/$defs/cut"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "time": {
+      "type": "string",
+      "pattern": "^[12][0-9]{3}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)?$(?!\\n)",
+      "description": "UTC. A plain date where the source knows only the day."
+    },
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$(?!\\n)"
+    },
+    "kind": {
+      "enum": [
+        "run",
+        "item",
+        "task",
+        "hold",
+        "card",
+        "step"
+      ],
+      "description": "run: a job of the controller. item: an approved item of the vault. task, hold: the tasking queue. card, step: the board."
+    },
+    "id": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "In the form of its kind. x- and twelve hex digits: the source gave something else, and only its digest is kept."
+    },
+    "thing": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "run"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "id": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/digest"
+                  },
+                  {
+                    "pattern": "^[A-Za-z0-9._:-]{1,128}$(?!\\n)"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "item"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "id": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/digest"
+                  },
+                  {
+                    "pattern": "^[0-9a-f]{12}$(?!\\n)"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "task"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "id": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/digest"
+                  },
+                  {
+                    "$ref": "#/$defs/uid"
+                  },
+                  {
+                    "pattern": "^(?:RFI|TASK)-[0-9]{8}-[0-9]{2}$(?!\\n)"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "hold"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "id": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/digest"
+                  },
+                  {
+                    "$ref": "#/$defs/uid"
+                  },
+                  {
+                    "pattern": "^HOLD-[0-9]{8}-[0-9]{2}$(?!\\n)"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "card"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "id": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/digest"
+                  },
+                  {
+                    "$ref": "#/$defs/uid"
+                  },
+                  {
+                    "pattern": "^[A-Z]{1,8}-[0-9]{1,6}$(?!\\n)"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "step"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "id": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/digest"
+                  },
+                  {
+                    "pattern": "^(?:[A-Z]{1,8}-[0-9]{1,6}|[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\\.[0-9]{1,3}$(?!\\n)"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "not_measured": {
+      "type": "object",
+      "maxProperties": 20,
+      "propertyNames": {
+        "$ref": "#/$defs/slug"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "null"
+          },
+          {
+            "$ref": "#/$defs/time"
+          }
+        ]
+      },
+      "description": "The sources of this section that could not be read, each with the time it was last read. Not empty: the rows are not all there is."
+    },
+    "cut": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Rows left out because the record is full."
+    },
+    "in_flight": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id",
+        "who",
+        "since",
+        "state"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/kind"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "who": {
+          "$ref": "#/$defs/slug"
+        },
+        "since": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/time"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "admitted",
+            "running",
+            "awaiting_inference",
+            "seen",
+            "triaged",
+            "dispatched",
+            "built",
+            "pr-open",
+            "merged",
+            "live",
+            "verified",
+            "moot",
+            "in-progress",
+            "other"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/thing"
+        }
+      ]
+    },
+    "blocked": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id",
+        "by",
+        "since",
+        "who_acts"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/kind"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "by": {
+          "enum": [
+            "decision",
+            "hold",
+            "release",
+            "confirmation",
+            "failed",
+            "refused",
+            "stopped",
+            "merge",
+            "deploy",
+            "hunt",
+            "turn",
+            "other"
+          ],
+          "description": "decision: it is not built by itself, somebody decides or builds. hold: the queue holds it. release: approved, not released to the builder. confirmation: finished, to be closed. failed: a build crashed. refused: the builder does not take its file name. stopped: the builder is switched off. merge: its pull request waits to be merged. deploy: merged, not installed yet. hunt: a hunting idea waits for its hunt. turn: the board says whose turn it is."
+        },
+        "since": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/time"
+            }
+          ]
+        },
+        "who_acts": {
+          "$ref": "#/$defs/actor"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/thing"
+        }
+      ]
+    },
+    "ready": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id",
+        "since"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/kind"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "since": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/time"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/thing"
+        }
+      ]
+    },
+    "handed_over": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id",
+        "from",
+        "to",
+        "at",
+        "how"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/kind"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "from": {
+          "$ref": "#/$defs/slug"
+        },
+        "to": {
+          "$ref": "#/$defs/actor"
+        },
+        "at": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/time"
+            }
+          ]
+        },
+        "how": {
+          "enum": [
+            "page",
+            "filed",
+            "decide",
+            "build",
+            "done",
+            "moot",
+            "unknown",
+            "other"
+          ],
+          "description": "page: a run's verdict. filed: a task in the queue. The others: an investigator's verdict on an item."
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/thing"
+        }
+      ]
+    },
+    "closed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id",
+        "who",
+        "at",
+        "how"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/kind"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "who": {
+          "$ref": "#/$defs/slug"
+        },
+        "at": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/time"
+            }
+          ]
+        },
+        "how": {
+          "enum": [
+            "done",
+            "rejected",
+            "failed",
+            "killed",
+            "cancelled",
+            "moot",
+            "other"
+          ],
+          "description": "rejected: the run ended, its acceptance contract refused the result."
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/thing"
+        }
+      ]
+    },
+    "runs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "who",
+        "done",
+        "rejected",
+        "failed",
+        "last"
+      ],
+      "properties": {
+        "who": {
+          "$ref": "#/$defs/slug"
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rejected": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "failed, killed or cancelled"
+        },
+        "last": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/time"
+            }
+          ]
+        }
+      }
+    },
+    "uid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$(?!\\n)",
+      "description": "A record's uid (ADR-0019)."
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^x-[0-9a-f]{12}$(?!\\n)"
+    },
+    "actor": {
+      "enum": [
+        "person",
+        "session",
+        "agent",
+        "other"
+      ],
+      "description": "Who acts next: a person, a coding session, an agent that goes on by itself, or somebody or something else."
+    }
+  }
+}

@@ -1,6 +1,6 @@
 ---
-summary: 'Orchestration telemetry: the job finished event contract, privacy rule, data flow, turn sources, hub page, export, paging on a verdict, recommendations.'
-summary_of: outline:sha256:68c0b358004a6a67
+summary: 'Orchestration telemetry: the job finished event contract, privacy rule, data flow, turn sources, hub page, export, the fleet record, paging, recommendations.'
+summary_of: outline:sha256:4eed0096fd0257e1
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Orchestration telemetry
@@ -452,6 +452,51 @@ verdicts: a verdict is a finding, not a fault of this command), `2` bad settings
 controller could not be read or a page could not be delivered. The text of an answer is data, never
 an instruction: a line in a tool's output that reads `VERDICT: NO PAGE` can suppress a page, so a
 condition that must page whatever an agent says also needs a rule in the metrics store's own alerts.
+
+## The fleet record
+
+`hnx orchestration fleet-record` writes one file that says who works on what, what is blocked, what
+was handed over and what ended. It is the first step of
+[ADR-0035](adr/0035-coordinator-memory-is-a-folded-ledger.md) (still proposed): a file folded anew
+on each run, not yet a memory scope of a coordinator, so it has no cursors, tiers or rollups. It is
+neither the telemetry store nor an agent's memory, and nothing acts on it.
+
+```
+hnx orchestration fleet-record jobs --db controller.db --out jobs.json
+hnx orchestration fleet-record fold --sources sources.json --out fleet-record.json
+```
+
+`jobs` reads the controller's `jobs` table read-only, as the user that owns it and while the
+controller runs: ids, states, times and the acceptance verdict, never a task or an answer. A site adds what else it records (its board, its
+tasking queue, its builder's ledger) as further *sources*; the module's docstring has the form.
+`fold` turns the sources into the record, schema `schemas/status/fleet_record.schema.json` (draft):
+
+| Section | A row says |
+|---|---|
+| `in_flight` | who works on what, since when, in which state |
+| `blocked` | what cannot go on, by what, since when, and who acts: `person`, `session`, `agent` or `other` |
+| `ready` | an open step with nothing in the way that nobody has taken up |
+| `handed_over` | from whom, to whom, what, when: a run that pages, a filed task, an investigator's verdict |
+| `closed` | what ended in the window; a run only when it was rejected, failed or was stopped |
+| `runs` | the ended runs per agent, as counts |
+
+- **The same sources give the same bytes**, in any order. The clock is not read: `as_of` is the newest
+  time in the rows and the window counts back from it; a row time after its source was read counts as
+  none. How long something waits is `as_of` minus `since`.
+- **Ids, fixed words, agent names and times, nothing else.** A reader that wants the title of
+  `PRJ-012.3` asks the board. An id or name of another form is replaced by a short digest and a word
+  outside its list by `other`, so a text written into a row's name does not get through, and the row
+  still shows.
+- **It says how old it is.** `read_at` has the time each source was read, or last could be. A stopped
+  timer or a failing run leaves the old file behind: when the newest of these times is more than
+  30 minutes ago, a reader must treat the whole record as not current and say so. `as_of` does not
+  tell this, since on a quiet day it is old in a new file too.
+- **Not read is not empty.** A section names each of its sources that could not be read under
+  `not_measured`, with the time it was last read. When none was read its `rows` are null.
+- **Bounded**: 300 rows and 64 KiB. The oldest closed work goes first, work in flight last; `cut`
+  counts what went.
+- **What may not be shown is left out by whoever writes the sources**, before the fold. The record
+  cannot tell, and so cannot hint, that something is missing.
 
 ## What the recommendation engine will consume
 
