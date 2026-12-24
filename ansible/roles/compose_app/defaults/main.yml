@@ -84,3 +84,16 @@ compose_app_export_low_priority: false
 compose_app_export_last_run_dir: /var/lib/homelabnext/last-run
 compose_app_export_last_run_group: root
 compose_app_export_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+# The export watch (tasks/export_watch.yml): the exports this host is expected to hold, each {name, dir,
+# job_list (the manifest hnx-export-run is given)} with an optional load: true or {mode, every_days, timeout_s, memory, cpus} for a PostgreSQL export
+# (mode load, the default, restores it into a throwaway database; mode read only reads the archive through: nothing is written).
+# Mode read expects rows in the archive for every table counted at dump time, so it does not fit a database with partitioned
+# parents or extension-owned tables (the archive holds no rows under their names: they read as missing).
+compose_app_export_watch_list: []
+compose_app_export_watch_guest: "{{ inventory_hostname_short }}"
+compose_app_export_watch_script: /usr/local/libexec/homelabnext/hnx-export-watch
+compose_app_export_watch_config: /etc/hnx/export-watch.json
+compose_app_export_watch_state_dir: /var/lib/homelabnext/export-watch
+compose_app_export_watch_textfile_dir: /var/lib/homelabnext-textfile
+compose_app_export_watch_report_calendar: "*-*-* *:07:00 UTC"
+compose_app_export_watch_load_calendar: "*-*-* 12:30:00 UTC"

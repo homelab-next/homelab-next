@@ -33,7 +33,10 @@ Two more job kinds need no container: ``sqlite`` copies every file a glob matche
 online backup API (a consistent snapshot of a live database, read-only on the source), and checks
 the copy (``PRAGMA integrity_check`` is ``ok`` and it holds a table); ``tree`` writes a gzip tar of a
 directory, minus the listed exclusions, and checks it reads back.  A glob that matches nothing or a
-tree that is empty is a failure, not an empty success.
+tree that is empty is a failure, not an empty success.  A tree job may narrow itself with ``include`` (patterns for
+the names at the top of the tree; nothing else is kept) and may say ``may_be_empty: true`` for a folder that is written
+while it is read: a missing or empty folder and files that vanish during the copy are then a ``note`` in the manifest,
+and the last copy stays.
 
 A ``tree`` job can also quiesce the source before it tars it (products whose live files are no
 database: the object store's metadata database, the dataflow engine's stored flow and repositories).
@@ -233,8 +236,16 @@ def load_manifest(path):
             safe_source(job.get("glob"))
         elif kind == "tree":
             safe_source(job.get("path"))
-            if not all(isinstance(x, str) and x for x in job.get("exclude", [])):
-                raise Refused(f"job {name!r}: exclude is a list of patterns")
+            for key in ("exclude", "include"):
+                patterns = job.get(key, [])
+                if not isinstance(patterns, list) or not all(
+                    isinstance(x, str) and x for x in patterns
+                ):
+                    raise Refused(f"job {name!r}: {key} is a list of patterns")
+            if job.get("include") == []:
+                raise Refused(f"job {name!r}: an empty include list would keep everything")
+            if job.get("may_be_empty") not in (None, False, True):
+                raise Refused(f"job {name!r}: may_be_empty is a bool")
             if "pre_exec" in job:
                 pre = job["pre_exec"]
                 if (
@@ -478,12 +489,44 @@ def run_snapshot(doc, job, root, clock, sleep):
     return new[0]
 
 
-def tree_job(job, out, doc, info, clock, sleep):
+def add_live(tar, path, arc, keep, gone, spool):
+    """tar.add for a folder that is written while it is read: what vanishes is counted in ``gone``, and a
+    file that grows or shrinks is stored as long as it was when read."""
+    try:
+        info = tar.gettarinfo(path, arc)
+        if info is None or keep(info) is None:
+            return
+        if info.isreg():
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+            with (
+                os.fdopen(fd, "rb") as src,
+                tempfile.SpooledTemporaryFile(1 << 22, dir=spool) as held,
+            ):
+                shutil.copyfileobj(src, held)
+                info.size = held.tell()
+                held.seek(0)
+                tar.addfile(info, held)
+            return
+        tar.addfile(info)
+        names = sorted(os.listdir(path)) if info.isdir() else []
+    except FileNotFoundError:
+        gone.append(arc)
+        return
+    for name in names:
+        add_live(tar, os.path.join(path, name), f"{arc}/{name}", keep, gone, spool)
+
+
+def tree_job(job, out, doc, info, clock, sleep, notes=None):
     root, exclude = job["path"].rstrip("/"), job.get("exclude", [])
+    include, live = job.get("include"), bool(job.get("may_be_empty"))
+    notes = [] if notes is None else notes
     pre_exec, stop_service = job.get("pre_exec"), bool(job.get("stop_service"))
 
     def keep(info):
         rel = info.name.split("/", 1)[1] if "/" in info.name else ""
+        # an include list names what is kept at the top of the tree: whatever else appears there stays out
+        if include and rel and not any(fnmatch.fnmatch(rel.split("/")[0], pat) for pat in include):
+            return None
         if any(
             fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch(os.path.basename(rel), pat)
             for pat in exclude
@@ -497,6 +540,8 @@ def tree_job(job, out, doc, info, clock, sleep):
         os.unlink(tmp)
 
     def _tar_it(made):
+        if live and not os.path.lexists(root):
+            return
         if not os.path.isdir(root):  # after pre_exec: a product's first snapshot makes the folder
             raise RuntimeError(f"{job['service']}: {root} is not a directory")
         src = made or root
@@ -509,7 +554,17 @@ def tree_job(job, out, doc, info, clock, sleep):
             src = folders[-1]
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as tar:
-            tar.add(src, arcname="tree", filter=keep)
+            if include:
+                unmatched = [p for p in include if not fnmatch.filter(os.listdir(src), p)]
+                if unmatched:
+                    notes.append(f"nothing matches the include name(s) {', '.join(unmatched)}")
+            if not live:
+                tar.add(src, arcname="tree", filter=keep)
+                return
+            gone = []
+            add_live(tar, src, "tree", keep, gone, out)
+            if gone:
+                notes.append(f"{len(gone)} file(s) vanished while they were copied")
 
     if stop_service:
         # the service MUST be brought back whatever happens, so the tar sits in try/finally
@@ -522,17 +577,23 @@ def tree_job(job, out, doc, info, clock, sleep):
         # the pre_exec runs with the service UP so it is a snapshot the product writes itself
         _tar_it(run_snapshot(doc, job, root, clock, sleep) if pre_exec else None)
 
-    with tarfile.open(tmp, "r:gz") as tar:
-        members = sum(1 for m in tar if m.isfile())
+    members = 0
+    if os.path.exists(tmp):
+        with tarfile.open(tmp, "r:gz") as tar:
+            members = sum(1 for m in tar if m.isfile())
     if members == 0:
-        os.unlink(tmp)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+        if live:
+            notes.append("the folder is missing or holds no file: nothing was copied")
+            return []
         raise RuntimeError(f"{job['service']}: {root} holds no file to keep")
     os.replace(tmp, os.path.join(out, name))
     info[name] = principal(os.lstat(root))
     return [name]
 
 
-def run_job(doc, job, stage, info, clock, sleep):
+def run_job(doc, job, stage, info, clock, sleep, notes=None):
     """Dump one job into the stage; info collects {file: owner, group, mode} where the source has them."""
     service, engine = job["service"], job["engine"]
     out = os.path.join(stage, service)
@@ -541,7 +602,7 @@ def run_job(doc, job, stage, info, clock, sleep):
     if engine == "sqlite":
         return sqlite_job(job, out, info)
     if engine == "tree":
-        return tree_job(job, out, doc, info, clock, sleep)
+        return tree_job(job, out, doc, info, clock, sleep, notes)
     if engine == "postgres":
         listing = compose_text(
             doc,
@@ -724,6 +785,8 @@ def atomic_write(export_fd, name, text, mode=0o600):
 def write_listing(export_fd, doc, results):
     lines = []
     for service in sorted(results):
+        if not results[service]["files"]:
+            continue
         sfd = _subdir(service, export_fd)
         try:
             for name in sorted(os.listdir(sfd)):
@@ -795,12 +858,30 @@ def main(argv=None, clock=time.monotonic, sleep=time.sleep):
     try:
         for job in doc["jobs"]:
             try:
-                info = {}
-                files = run_job(doc, job, stage, info, clock, sleep)
+                info, notes = {}, []
+                files = run_job(doc, job, stage, info, clock, sleep, notes)
                 dumps = describe(doc, job, stage, files, info)
             except (RuntimeError, OSError, sqlite3.Error, tarfile.TarError) as exc:
                 failed.append(job["service"])
                 print(f"hnx-export-run: {job['service']}: FAILED: {exc}", file=sys.stderr)
+                continue
+            if notes and not files:
+                # nothing to copy now: the last copy, if any, stays; said in the manifest, not a failure
+                kept = []
+                if stat.S_ISDIR(_lstat_in(job["service"], export_fd)):
+                    sfd = _subdir(job["service"], export_fd)
+                    try:
+                        kept = sorted(os.listdir(sfd))
+                    finally:
+                        os.close(sfd)
+                results[job["service"]] = {
+                    "engine": job["engine"],
+                    "files": kept,
+                    "note": "; ".join(notes),
+                }
+                if kept:  # the last copy ages: an emptied folder must not read as today's for ever
+                    results[job["service"]]["stale"] = True
+                print(f"hnx-export-run: {job['service']}: {results[job['service']]['note']}")
                 continue
             try:
                 publish(export_fd, stage, job["service"])
@@ -810,6 +891,9 @@ def main(argv=None, clock=time.monotonic, sleep=time.sleep):
                 print(f"hnx-export-run: {job['service']}: FAILED: {exc}", file=sys.stderr)
                 continue
             results[job["service"]] = {"engine": job["engine"], "files": files, "dumps": dumps}
+            if notes:
+                results[job["service"]]["note"] = "; ".join(notes)
+                print(f"hnx-export-run: {job['service']}: {results[job['service']]['note']}")
             print(f"hnx-export-run: {job['service']}: {len(files)} dump(s) verified")
         if results:
             # a failed service keeps its last good dump, so it stays in the listing

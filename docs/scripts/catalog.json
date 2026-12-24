@@ -894,6 +894,30 @@
     },
     {
       "exit": {
+        "0": "the report was written; a load verified, or none was due",
+        "1": "the script itself broke (a traceback)",
+        "2": "bad arguments or an unreadable config",
+        "3": "a load was due and could not be tried (not measured)",
+        "4": "a load failed"
+      },
+      "id": "compose-app-export-watch",
+      "inputs": "the config the role renders (--config), each export's root-owned job list, its manifest.json and dumps",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-export-watch",
+      "kind": "job",
+      "language": "python",
+      "outputs": "a node-exporter textfile (hnx_export_*), the state file with the last load of each export; a throwaway container and folder, both removed",
+      "owner": "platform",
+      "path": "ansible/roles/compose_app/files/hnx-export-watch.py",
+      "purpose": "Say how old each expected application export of a host is, and load one PostgreSQL export into a throwaway database without network to prove it restores (ADR-0008 decision 2).",
+      "status": "active",
+      "trigger": [
+        "role:compose_app",
+        "timer:compose_app/export-watch-load",
+        "timer:compose_app/export-watch-report"
+      ]
+    },
+    {
+      "exit": {
         "0": "stopped, or --healthcheck answered",
         "1": "--healthcheck did not get 200"
       },
@@ -2297,6 +2321,8 @@
         "timer:cape/cape-results",
         "timer:clamav/scan",
         "timer:compose_app/export",
+        "timer:compose_app/export-watch-load",
+        "timer:compose_app/export-watch-report",
         "timer:context/reindex",
         "timer:daily_brief/daily-brief-run",
         "timer:drift_check/hnx-drift-check",

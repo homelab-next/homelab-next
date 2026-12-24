@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: Apache-2.0
+# Watches the exports of a host (ADR-0008 decision 2): an hourly report of each expected export's age as a
+# node-exporter textfile, and a daily load of one PostgreSQL export into a throwaway database without
+# network (hnx-export-watch).  Use with include_role tasks_from: export_watch; it touches no application.
+- name: Refuse a watch list the script would not read
+  ansible.builtin.assert:
+    that:
+      - compose_app_export_watch_list | length > 0
+      - compose_app_export_watch_guest is match('^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}\\Z')
+      - compose_app_export_watch_list | map(attribute='name') | unique | list | length == compose_app_export_watch_list | length
+      - compose_app_export_watch_list | selectattr('name', 'match', '^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\\Z') | list | length == compose_app_export_watch_list | length
+      - compose_app_export_watch_list | selectattr('dir', 'match', '^/[A-Za-z0-9._/-]+\\Z') | list | length == compose_app_export_watch_list | length
+      - compose_app_export_watch_list | selectattr('job_list', 'match', '^/[A-Za-z0-9._/-]+\\Z') | list | length == compose_app_export_watch_list | length
+    fail_msg: "compose_app_export_watch_list: entries of {name (unique, plain), dir (absolute), job_list (absolute), load (optional)}"
+
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ compose_app_root_owner }}"
+    group: "{{ compose_app_root_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ compose_app_export_watch_script | dirname }}", mode: "0755"}
+    - {path: "{{ compose_app_export_watch_config | dirname }}", mode: "0755"}
+    - {path: "{{ compose_app_export_watch_state_dir }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Look for the textfile directory
+  ansible.builtin.stat:
+    path: "{{ compose_app_export_watch_textfile_dir }}"
+  register: compose_app_export_watch_textfile
+
+- name: Refuse a host whose node exporter reads no textfile (nobody would see the report)
+  ansible.builtin.assert:
+    that: compose_app_export_watch_textfile.stat.isdir | default(false)
+    fail_msg: >-
+      {{ compose_app_export_watch_textfile_dir }} does not exist: turn the node exporter's textfile collector on
+      (node_exporter_textfile_dir) before the export watch
+
+- name: Install the watch script
+  ansible.builtin.copy:
+    src: hnx-export-watch.py
+    dest: "{{ compose_app_export_watch_script }}"
+    owner: "{{ compose_app_root_owner }}"
+    group: "{{ compose_app_root_group }}"
+    mode: "0755"
+
+- name: Write the watch config
+  ansible.builtin.copy:
+    content: >-
+      {{ {'guest': compose_app_export_watch_guest, 'exports': compose_app_export_watch_list,
+          'textfile': compose_app_export_watch_textfile_dir ~ '/hnx_exports.prom',
+          'state': compose_app_export_watch_state_dir ~ '/state.json',
+          'scratch': compose_app_export_watch_state_dir ~ '/scratch'} | to_nice_json }}
+    dest: "{{ compose_app_export_watch_config }}"
+    owner: "{{ compose_app_root_owner }}"
+    group: "{{ compose_app_root_group }}"
+    mode: "0600"
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ compose_app_export_last_run_dir }}"
+    last_run_group: "{{ compose_app_export_last_run_group }}"
+    last_run_writer: "{{ compose_app_export_last_run_writer }}"
+
+- name: Which of the two jobs this host runs
+  ansible.builtin.set_fact:
+    compose_app_export_watch_jobs: >-
+      {{ ['report'] + (['load'] if compose_app_export_watch_list | selectattr('load', 'defined') | selectattr('load') | list | length > 0 else []) }}
+
+- name: Write the service units
+  ansible.builtin.template:
+    src: "export-watch-{{ item }}.service.j2"
+    # spelled out: homelab-next reads a role's unit families from its dest
+    dest: "{{ compose_app_unit_dir }}/hnx-export-watch-{{ item }}.service"
+    owner: "{{ compose_app_root_owner }}"
+    group: "{{ compose_app_root_group }}"
+    mode: "0644"
+  loop: "{{ compose_app_export_watch_jobs }}"
+  register: compose_app_export_watch_services
+
+- name: Write the timer units
+  ansible.builtin.template:
+    src: "export-watch-{{ item }}.timer.j2"
+    # spelled out: homelab-next reads a role's unit families from its dest
+    dest: "{{ compose_app_unit_dir }}/hnx-export-watch-{{ item }}.timer"
+    owner: "{{ compose_app_root_owner }}"
+    group: "{{ compose_app_root_group }}"
+    mode: "0644"
+  loop: "{{ compose_app_export_watch_jobs }}"
+  register: compose_app_export_watch_timers
+
+- name: Reload systemd (units changed)
+  ansible.builtin.command:
+    argv: ["{{ compose_app_systemctl_cli }}", daemon-reload]
+  when: compose_app_export_watch_services is changed or compose_app_export_watch_timers is changed
+  changed_when: true
+
+- name: Ask whether each timer is enabled
+  ansible.builtin.command:
+    argv: ["{{ compose_app_systemctl_cli }}", is-enabled, "hnx-export-watch-{{ item }}.timer"]
+  loop: "{{ compose_app_export_watch_jobs }}"
+  register: compose_app_export_watch_enabled
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Enable and start the timers
+  ansible.builtin.command:
+    argv: ["{{ compose_app_systemctl_cli }}", enable, --now, "hnx-export-watch-{{ item.item }}.timer"]
+  loop: "{{ compose_app_export_watch_enabled.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: compose_app_export_watch_services is changed or compose_app_export_watch_timers is changed or item.stdout | default('') | trim != 'enabled'
+  changed_when: true
