@@ -353,7 +353,9 @@ def _supported() -> bool:
 @pytest.mark.skipif(
     not _supported(), reason="SO_PEERCRED: the broker socket authenticates peers on Linux only"
 )
-def test_approve_with_changes_through_a_real_broker_socket(tmp_path, clock, registry):
+def test_approve_with_changes_through_a_real_broker_socket(
+    tmp_path, clock, registry, short_sock_dir
+):
     from homelabnext.broker.service import BrokerService
 
     src = ROOT / "examples" / "broker"
@@ -369,7 +371,7 @@ def test_approve_with_changes_through_a_real_broker_socket(tmp_path, clock, regi
     svc = BrokerService.from_manifest(dst / "manifest.yml", state, data_root=tmp_path / "data")
     rid = svc.submit("profile:triage", "memory.write", {"name": "k.md", "content": HEADER + BODY})
     original = svc.state.get_request(rid)["request"]
-    sock = tmp_path / "run" / "b.sock"
+    sock = short_sock_dir / "b.sock"
     proc = subprocess.Popen(
         [sys.executable, "-m", "homelabnext.cli", "broker", "serve", "--manifest",
          str(dst / "manifest.yml"), "--state", str(state), "--socket", str(sock),

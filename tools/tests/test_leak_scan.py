@@ -473,14 +473,14 @@ def _socket(path: Path):
     return s
 
 
-def test_special_files_are_reported_never_opened(tmp_path: Path):
+def test_special_files_are_reported_never_opened(short_sock_dir: Path):
     import os
 
-    os.mkfifo(tmp_path / "pipe")  # a read of it would block the scan forever
-    sock = _socket(tmp_path / "app.sock")
+    os.mkfifo(short_sock_dir / "pipe")  # a read of it would block the scan forever
+    sock = _socket(short_sock_dir / "app.sock")
     try:
         r = subprocess.run(
-            [sys.executable, str(SCAN), "--groups", "secret", "--walk", str(tmp_path)],
+            [sys.executable, str(SCAN), "--groups", "secret", "--walk", str(short_sock_dir)],
             capture_output=True,
             text=True,
             timeout=30,

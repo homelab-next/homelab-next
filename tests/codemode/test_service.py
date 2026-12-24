@@ -12,6 +12,7 @@ import json
 import os
 import socket
 import stat
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -123,6 +124,12 @@ class World:
             ex.close()
         for srv in self.servers:
             srv.close()
+
+
+@pytest.fixture
+def tmp_path(short_sock_dir):
+    """The sockets here are under ``tmp_path``, and a Unix socket's path is limited."""
+    return short_sock_dir
 
 
 @pytest.fixture
@@ -472,7 +479,8 @@ def test_the_broker_client_class_is_the_one_the_runner_service_uses(world):
 
 
 @pytest.mark.static
-def test_the_runner_suite_passes_over_the_service_socket():
+def test_the_runner_suite_passes_over_the_service_socket(short_sock_dir, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(short_sock_dir))  # where the subject's sockets go
     from homelabnext.conform.runner import run_capability
 
     run = run_capability("codemode-runner", "codemode-runner-service", ROOT)

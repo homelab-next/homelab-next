@@ -22,6 +22,7 @@ stand-in systemctl that plays a oneshot job unit whose first step is the real re
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
@@ -541,7 +542,8 @@ def plant(runs: Path, kind: str) -> None:
         import socket
 
         s = socket.socket(socket.AF_UNIX)
-        s.bind(str(path))
+        with contextlib.chdir(path.parent):  # a relative name: sun_path is limited
+            s.bind(path.name)
     elif kind == "writable":
         path.write_text(json.dumps(run_doc(task=SECRET)))
         path.chmod(0o662)

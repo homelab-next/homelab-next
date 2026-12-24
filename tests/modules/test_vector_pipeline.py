@@ -25,7 +25,6 @@ import os
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from datetime import UTC, datetime
@@ -572,10 +571,9 @@ def test_a_missing_table_is_an_error_not_an_empty_table(tmp_path):
 
 # ---------------------------------------------------------------- the daemon, over real sockets
 @pytest.fixture
-def run_dir():
+def run_dir(short_sock_dir):
     # not under tmp_path: a unix socket's path is limited
-    with tempfile.TemporaryDirectory(prefix="hnxv") as d:
-        yield Path(d)
+    return short_sock_dir
 
 
 def _serve(tmp_path, run_dir):

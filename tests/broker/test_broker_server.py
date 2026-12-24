@@ -75,6 +75,12 @@ def _service(tmp_path: Path, **changes) -> BrokerService:
 
 
 @pytest.fixture
+def tmp_path(short_sock_dir):
+    """The sockets here are under ``tmp_path``, and a Unix socket's path is limited."""
+    return short_sock_dir
+
+
+@pytest.fixture
 def broker(tmp_path, monkeypatch):
     """A running server on ``<tmp>/run/broker.sock`` and a way to speak as another uid."""
     monkeypatch.setenv("HNX_BROKER_SECRET_DEMO_API_TOKEN", "fake-socket-token")

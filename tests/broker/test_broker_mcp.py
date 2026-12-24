@@ -41,6 +41,12 @@ BROKER_TOOLS = {
 
 
 @pytest.fixture
+def tmp_path(short_sock_dir):
+    """The sockets here are under ``tmp_path``, and a Unix socket's path is limited."""
+    return short_sock_dir
+
+
+@pytest.fixture
 def running(tmp_path, monkeypatch):
     monkeypatch.setenv("HNX_BROKER_SECRET_DEMO_API_TOKEN", "fake-mcp-token")
     srv = BrokerServer(_service(tmp_path), tmp_path / "run" / "broker.sock").start()

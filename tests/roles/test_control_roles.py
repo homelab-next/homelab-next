@@ -9,6 +9,7 @@ refusal is shown failing on a bad input and passing on a good one."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
@@ -2622,7 +2623,8 @@ def _first(tmp_path):
     # A socket only: a FIFO hung the old scanner with no timeout (tools/tests covers it, bounded)
     etc = leak_tree(tmp_path)
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.bind(str(etc / "app" / "app.sock"))
+    with contextlib.chdir(etc / "app"):  # a relative name: sun_path is limited
+        sock.bind("app.sock")
     sock.close()  # the socket file stays behind, as an app's does
     (etc / "venv").mkdir()  # pruned by a plain leak_scan, scanned under --walk
     (etc / "venv" / "creds").write_text(PEM)

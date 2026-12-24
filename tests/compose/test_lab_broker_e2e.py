@@ -64,7 +64,7 @@ def _free_port() -> int:
 
 
 @pytest.fixture
-def lab(tmp_path, e2e, monkeypatch):
+def lab(tmp_path, short_sock_dir, e2e, monkeypatch):
     """A broker (in process, peers mapped by role) and a hub (a subprocess) on a real socket."""
     pytest.importorskip("mcp")
     src = ROOT / "examples" / "broker"
@@ -77,7 +77,7 @@ def lab(tmp_path, e2e, monkeypatch):
     monkeypatch.setenv("HNX_BROKER_SECRET_DEMO_API_TOKEN", "fake-demo-token-e2e")
     svc = BrokerService.from_manifest(dst / "manifest.yml", tmp_path / "state",
                                       data_root=tmp_path / "data")  # fmt: skip
-    sock = tmp_path / "run" / "broker.sock"
+    sock = short_sock_dir / "broker.sock"
     srv = BrokerServer(svc, sock)
 
     def by_role(conn):

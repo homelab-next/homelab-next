@@ -9,11 +9,9 @@ from __future__ import annotations
 import json
 import os
 import pwd
-import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 from pathlib import Path
 
@@ -31,11 +29,9 @@ ENV = {"HNX_BROKER_ACTION": "demo.run", "HNX_BROKER_REQUEST_ID": "req-1"}
 
 
 @pytest.fixture
-def sockets():
+def sockets(short_sock_dir):
     """A socket directory short enough for ``sun_path`` (pytest's tmp_path is not)."""
-    path = Path(tempfile.mkdtemp(prefix="hnx-s-"))
-    yield path
-    shutil.rmtree(path)
+    return short_sock_dir
 
 
 class Unit:

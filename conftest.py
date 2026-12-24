@@ -5,6 +5,7 @@ silent skips, quarantine with owner and expiry (checklist Q-02).  ``tests/experi
 the tests of the components in ``tools/experimental.yml`` are marked ``experimental``.
 ``tests/docs_marker.py``: the test files listed in ``tests/docs_readers.txt`` (they read a docs-lane
 file) are marked ``docs``.  ``tests/tmp_guard.py``: a session that leaves a temporary directory behind fails.
+``tests/short_sock.py``: the ``short_sock_dir`` fixture, a folder short enough for a Unix socket.
 
 A git hook hands ``GIT_DIR``, ``GIT_INDEX_FILE`` and friends to what it starts, and then ``git init`` or
 ``git add`` in a test's temporary folder works on the hook's repository.  They are dropped at import."""
@@ -23,4 +24,5 @@ pytest_plugins = [
     "tests.experimental_marker",
     "tests.docs_marker",
     "tests.tmp_guard",
+    "tests.short_sock",
 ]

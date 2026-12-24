@@ -205,10 +205,10 @@ def pwd_names():
 
 
 @pytest.mark.requires_tool("socat")
-def test_the_relay_delivers_an_answer_slower_than_socats_own_half_second(tmp_path):
+def test_the_relay_delivers_an_answer_slower_than_socats_own_half_second(short_sock_dir):
     """The client half-closes after its request. The forced command's `-t` keeps the relay up for the
     answer; without it (the negative case) the same slow answer is lost."""
-    path = str(tmp_path / "s")
+    path = str(short_sock_dir / "s")
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(path)
     server.listen(2)

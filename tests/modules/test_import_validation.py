@@ -154,14 +154,14 @@ def test_a_symlinked_root_is_refused(tmp_path):
         ic.read_tree(tmp_path / "root", m)
 
 
-def test_special_files_and_hard_links_are_named(tmp_path):
-    m = _tree(tmp_path / "t", FILES)
-    os.mkfifo(tmp_path / "t" / "fifo")
+def test_special_files_and_hard_links_are_named(short_sock_dir):
+    m = _tree(short_sock_dir / "t", FILES)
+    os.mkfifo(short_sock_dir / "t" / "fifo")
     s = socket.socket(socket.AF_UNIX)
     try:
-        s.bind(str(tmp_path / "t" / "sock"))
-        os.link(tmp_path / "t" / "a.txt", tmp_path / "hard")
-        problems = ic.check_tree(tmp_path / "t", m)
+        s.bind(str(short_sock_dir / "t" / "sock"))
+        os.link(short_sock_dir / "t" / "a.txt", short_sock_dir / "hard")
+        problems = ic.check_tree(short_sock_dir / "t", m)
     finally:
         s.close()
     assert "'fifo' is a special file" in problems
