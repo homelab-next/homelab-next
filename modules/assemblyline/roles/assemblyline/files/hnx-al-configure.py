@@ -184,13 +184,23 @@ elif mode == "cape":
                 "ub": {"x64": [], "x86": []},
             }
         want = True
+        # one copy of the service for each analysis machine: a further copy only waits for a machine, and its file
+        # is given up at the service's time limit (800 s, about three analyses). What no copy takes waits in the queue
+        copies = max(1, len(images))
     else:
         want = False
-    if delta.get("enabled") == want and delta.get("config") == config:
+        copies = delta.get("licence_count")
+    if (
+        delta.get("enabled") == want
+        and delta.get("config") == config
+        and delta.get("licence_count") == copies
+    ):
         print("HNX-CAPE unchanged %s" % ("enabled" if want else "disabled"))
     else:
         delta["config"] = config
         delta["enabled"] = want
+        if copies is not None:
+            delta["licence_count"] = copies
         ds.service_delta.save("CAPE", ds.service_delta.model_class(delta))
         # what the UI sends after a change: the scaler restarts the service, which reads its settings only at start
         from assemblyline.odm.messages.changes import Operation

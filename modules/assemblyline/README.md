@@ -95,6 +95,8 @@ assemblyline_cape_backend:
   windows_x64_images: [cape-win1]   # the 64-bit Windows analysis machines (each name also a tag of that machine in CAPE)
 ```
 
+The service runs as many copies as machines are listed: a further copy would only wait for a machine until the
+service's time limit gives its file up, while a file in the queue waits as long as it takes.
 Without `windows_x64_images` the service accepts no machine (its allowed list is empty) and every
 file comes back with "Requested Image Does Not Exist". A machine is picked when its name holds one of
 the names, and the service asks CAPE for that name as a tag; the cape module tags its machine with its

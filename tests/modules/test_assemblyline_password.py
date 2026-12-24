@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The appliance's configuration script in password and hand-in mode, against stand-in AssemblyLine
+"""The appliance's configuration script in password, hand-in and CAPE mode, against stand-in AssemblyLine
 libraries, and the role tasks that run it."""
 
 from __future__ import annotations
@@ -32,6 +32,14 @@ class _Rows:
 class _Store:
     user = _Rows()
     apikey = _Rows("key:")
+    service_delta = _Rows("service:")
+    service_delta.model_class = dict
+class _Any:
+    host = port = "x"
+    def __getattr__(self, name):
+        return self
+def get_config():
+    return _Any()
 def get_datastore():
     return _Store()
 """
@@ -54,7 +62,7 @@ def get_apikey_id(key, user):
 """
 
 
-def run(tmp_path: Path, stdin: str, user: str = "admin", mode: str = "password"):
+def run(tmp_path: Path, stdin: str, user: str = "admin", mode: str = "password", backend: str = ""):
     common = tmp_path / "assemblyline" / "common"
     common.mkdir(parents=True, exist_ok=True)
     (common / "__init__.py").write_text("")
@@ -67,6 +75,19 @@ def run(tmp_path: Path, stdin: str, user: str = "admin", mode: str = "password")
         p.write_text("")
     (models / "user.py").write_text(MODELS)
     (models / "apikey.py").write_text(MODELS)
+    for name, text in (
+        ("odm/messages/changes.py", "class Operation:\n    Modified = 'modified'\n"),
+        (
+            "remote/datatypes/events.py",
+            "class EventSender:\n    def __init__(self, *a, **k): pass\n"
+            "    def send(self, name, what): print('sent', name, what['operation'])\n",
+        ),
+    ):
+        f = tmp_path / "assemblyline" / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        for d in f.relative_to(tmp_path).parents[:-1]:
+            (tmp_path / d / "__init__.py").touch()
     db = tmp_path / "db.json"
     if not db.exists():
         db.write_text(
@@ -79,6 +100,8 @@ def run(tmp_path: Path, stdin: str, user: str = "admin", mode: str = "password")
         HNX_MODE=mode,
         HNX_ADMIN_USER=user,
         HNX_HANDIN_USER=user,
+        HNX_CAPE_BACKEND=backend,
+        HNX_CAPE_TOKEN="capetokenexample05",
     )
     r = subprocess.run(
         [sys.executable, "-c", SCRIPT], input=stdin, capture_output=True, text=True, env=env
@@ -179,3 +202,23 @@ def test_the_hand_in_task_passes_the_value_on_stdin_only_and_none_is_made_by_def
     assert not any("hnx_secret" in str(a) for a in cmd["argv"])
     defaults = yaml.safe_load((ROLE / "defaults" / "main.yml").read_text())
     assert defaults["assemblyline_handin_accounts"] == {}
+
+
+@pytest.mark.parametrize("images, copies", [([], 1), (["win-1"], 1), (["win-1", "win-2"], 2)])
+def test_cape_runs_one_copy_for_each_machine(tmp_path, images, copies):
+    (tmp_path / "db.json").write_text(json.dumps({"service:CAPE": {"enabled": False}}))
+    backend = json.dumps({"host": "cape.example.org", "port": 8000, "images": images})
+    r, db = run(tmp_path, "", mode="cape", backend=backend)
+    assert r.returncode == 0 and r.stdout.split("\n")[:2] == [
+        "sent CAPE modified",
+        "HNX-CAPE enabled",
+    ], r.stderr
+    assert db["service:CAPE"]["licence_count"] == copies and db["service:CAPE"]["enabled"] is True
+    r, again = run(tmp_path, "", mode="cape", backend=backend)
+    assert r.stdout.strip() == "HNX-CAPE unchanged enabled" and again == db
+    db["service:CAPE"]["licence_count"] = 0
+    (tmp_path / "db.json").write_text(json.dumps(db))
+    r, back = run(tmp_path, "", mode="cape", backend=backend)
+    assert "HNX-CAPE enabled" in r.stdout and back == again
+    r, off = run(tmp_path, "", mode="cape")
+    assert "HNX-CAPE disabled" in r.stdout and off["service:CAPE"]["enabled"] is False
