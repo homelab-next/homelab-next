@@ -77,6 +77,15 @@ start a triage agent at once ([docs/stackstorm.md](../../docs/stackstorm.md), D0
 - **The events intake needs** a publisher entry `{name: alert-intake, token: secret:<the same>, types:
   [homelabnext.ops.alert.firing], sources: [svc:alert-intake]}`.
 
+## Metrics
+
+With **`alert_intake_textfile_dir`** set (the node exporter's text folder; off by default) the service writes
+`hnx_alert_intake_entered_timestamp_seconds{alert="<id>"}`: when each alert of severity `high` or above (the SIEM's
+level 12 and up) that it made in the case store in the last 30 days entered it, from its own state. Ids and times only;
+a repeat and a canary are not listed. The file is written after each event and every 10 minutes
+(`hnx_alert_intake_metrics_timestamp_seconds`). The state keeps the newest 5000 events, so after a storm old entries
+leave the file early; the metrics server still holds what it has scraped.
+
 ## What a person sees on the alert
 
 `alert_details` (one function in the script) is the whole set, in names no case store owns: `time` (UTC), `host`, `user`, `ip`,

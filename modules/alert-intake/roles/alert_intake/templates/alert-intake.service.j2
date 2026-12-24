@@ -44,6 +44,9 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6
 ReadWritePaths={{ alert_intake_state_dir }}
+{% if alert_intake_textfile_dir != '' %}
+ReadWritePaths={{ alert_intake_textfile_dir }}/{{ alert_intake_textfile_name }}
+{% endif %}
 MemoryMax=512M
 
 [Install]
