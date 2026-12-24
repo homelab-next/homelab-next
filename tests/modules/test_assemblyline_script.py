@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import importlib.util
 import json
 import os
 import stat
@@ -191,6 +192,33 @@ def test_handoff_refuses_bytes_that_do_not_hash_to_their_name(box):
     assert "does not hash" in r.stderr
     assert not (tmp / "rsync.log").exists()
     assert not Path(cfg["state_file"]).exists()
+
+
+def test_copy_out_stage_is_owner_only_from_its_first_file(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("hnx_al_export", SCRIPT)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "1abcDEF.json").write_text("{}\n")
+    modes = []
+    write_bytes = Path.write_bytes
+
+    def watched(path, data):
+        modes.append(stat.S_IMODE(path.parent.parent.stat().st_mode))  # the stage
+        return write_bytes(path, data)
+
+    monkeypatch.setattr(Path, "write_bytes", watched)
+    export = tmp_path / "export"  # missing: made as a parent, with the umask's mode
+    old = os.umask(0o022)
+    try:
+        script.cmd_copy_out({"results_dir": str(tmp_path / "results"), "export_dir": str(export)})
+    finally:
+        os.umask(old)
+    assert modes and modes[0] & 0o077 == 0, oct(modes[0])
+    (snap,) = export.iterdir()
+    assert stat.S_IMODE(snap.stat().st_mode) == 0o700
+    assert stat.S_IMODE((snap / "results").stat().st_mode) == 0o755
+    assert stat.S_IMODE(export.stat().st_mode) == 0o755
 
 
 def test_copy_out_lists_every_summary_with_its_size_and_sha256_and_restore_checks_it(box):

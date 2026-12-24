@@ -253,7 +253,8 @@ def cmd_copy_out(cfg: dict) -> int:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     dest = Path(cfg["export_dir"]) / stamp
     stage = Path(cfg["export_dir"]) / f".{stamp}.partial"
-    (stage / "results").mkdir(parents=True)
+    stage.mkdir(mode=0o700, parents=True)  # owner-only before the first summary is copied in
+    (stage / "results").mkdir()
     rows = []
     for path in sorted(src.glob("*.json")):
         if path.is_symlink() or not path.is_file():
