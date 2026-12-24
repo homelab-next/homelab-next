@@ -626,19 +626,6 @@ def _kind_class(kind: str) -> str:
     return "kind-act"
 
 
-#: the lab's agent names (the charters under the hermes agents role), longest prefix wins when an old
-#: proposal's file name ``YYYY-MM-DD-<agent>-<slug>.md`` has to be split; agent names hold hyphens
-_ROSTER = (
-    "actor-analyst", "adversary-emulation", "alertmanager-reader", "aoc-range-builder",
-    "asset-bom-curator", "backup-outcome-monitor", "baseline-analyst", "cloud-identity-agent",
-    "concierge", "crypto-zt-debt-agent", "detection-engineering", "dns-network-monitor",
-    "exploit-research", "honeypot-analyst", "identity-posture-agent", "j1-lead", "j3-lead",
-    "j5-lead", "j6-lead", "j66-patch-manager", "j7-lead", "j8-lead", "malware-analyst",
-    "media-monitor", "pipeline-health-analyst", "pm-agent", "power-health-monitor",
-    "proposal-validator", "raptor-code-auditor", "rfi-manager", "tax-advisor", "threat-hunt-agent",
-    "yardi-helpdesk",
-)  # fmt: skip
-_ROSTER_BY_LEN = tuple(sorted(_ROSTER, key=len, reverse=True))
 _BRIDGE_FIRST = "Hermes vault proposal"
 _RULE_RE = re.compile(r"^-{20,}\s*$")
 _HDR_RE = re.compile(r"^([a-z][a-z ]{0,30}):[ \t]*(.*)$")
@@ -713,20 +700,16 @@ def _humanize(slug: str) -> str:
     return (out[:1].upper() + out[1:])[:200]
 
 
-def split_name(name: str, known_agent: str = "") -> tuple[str, str]:
-    """``(agent, slug)`` of a vault file name ``YYYY-MM-DD-<agent>-<slug>.md``: the known agent
-    (the note's own front matter) when it prefixes the name, else the longest roster name, else the
-    first token; an empty agent field (``2026-11-12--slug.md``) gives no agent."""
+def _slug_of(name: str, agent: str) -> str:
+    """What the vault file name ``YYYY-MM-DD-<agent>-<slug>.md`` says besides the date and ``agent``.
+    With no agent known, or another one in the name, all of it: agent names hold hyphens, so where
+    one ends in a file name cannot be told, and a guess would name the wrong author."""
     base = name.rsplit("/", 1)[-1].removesuffix(".md")
     m = _DATE_NAME_RE.match(base)
-    rest = m.group(1) if m else base
-    if rest.startswith("-"):
-        return "", rest.lstrip("-")
-    for cand in ([known_agent] if known_agent else []) + list(_ROSTER_BY_LEN):
-        if cand and (rest == cand or rest.startswith(cand + "-")):
-            return cand, rest[len(cand) :].lstrip("-")
-    first, _, slug = rest.partition("-")
-    return first, slug
+    rest = (m.group(1) if m else base).lstrip("-")
+    if agent and (rest == agent or rest.startswith(agent + "-")):
+        rest = rest[len(agent) :].lstrip("-")
+    return rest
 
 
 #: validator verdicts the hub colours (the vocabulary of the proposal-validator); anything else is
@@ -953,9 +936,9 @@ def grounding_note(review: str, evidence: str | None) -> str:
 def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
     """What colour coding and the card header use, read from the request the broker carries: the
     bridge's header block (``title``/``agent``/``type``/``file``/``validator verdict``) of a vault
-    proposal -- derived from the file name and the proposal's own front matter for requests filed
-    before the header carried them -- else the action, actor and a ``risk`` param.  Display only --
-    nothing here reaches the decision."""
+    proposal -- for requests filed before the header carried them, the title from the front matter or
+    the file name and the agent from the front matter only -- else the action, actor and a ``risk``
+    param.  Display only -- nothing here reaches the decision."""
     raw = r.get("params", {})
     raw = raw if isinstance(raw, Mapping) else {}
     bridge = r.get("action") == BRIDGE_ACTION and r.get("actor") == BRIDGE_ACTOR
@@ -993,9 +976,8 @@ def _facts(r: Mapping[str, Any]) -> dict[str, Any]:
     )
     if hdr is not None:
         fname = hdr.get("file", "").rsplit("/", 1)[-1]
-        derived_agent, slug = split_name(fname, agent) if fname else ("", "")
-        agent = hdr.get("agent") or agent or derived_agent
-        title = hdr.get("title") or fm.get("title") or (_humanize(slug) if slug else "")
+        agent = hdr.get("agent") or agent
+        title = hdr.get("title") or fm.get("title") or _humanize(_slug_of(fname, agent))
         kind = hdr.get("type") or fm.get("subtype") or fm.get("type") or "proposal"
     else:
         kind = fm.get("type") or str(r.get("action") or "request")

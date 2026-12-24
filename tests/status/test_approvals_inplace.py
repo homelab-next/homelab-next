@@ -161,12 +161,12 @@ def test_hostile_text_in_the_state_line_stays_inert(served, broker):
 def test_an_approved_card_says_who_when_and_what_next_with_no_buttons(served, broker):
     broker.rows[0].update(approved=True, approval_state="valid")
     broker.audit_rows.append(
-        {"at": iso(T0 - 120), "operation": "approve", "outcome": "ok", "caller": "sso:matt",
+        {"at": iso(T0 - 120), "operation": "approve", "outcome": "ok", "caller": "sso:robin",
          "action": "service.restart", "request_id": RID}
     )  # fmt: skip
     base, _ = served()
     html = _strip_script(_fetch(base))
-    assert "Approved by <b>sso:matt</b> 2m ago - waiting for the bridge to apply it." in html
+    assert "Approved by <b>sso:robin</b> 2m ago - waiting for the bridge to apply it." in html
     assert "<form" not in html and "disabled" not in html and "<button" not in html
     assert 'data-needs="0"' in html
 
@@ -174,12 +174,12 @@ def test_an_approved_card_says_who_when_and_what_next_with_no_buttons(served, br
 def test_an_approved_with_changes_card_says_so(served, broker):
     broker.rows[0].update(approved=True, approval_state="valid")
     broker.audit_rows.append(
-        {"at": iso(T0 - 30), "operation": "approve", "outcome": "ok", "caller": "sso:matt",
+        {"at": iso(T0 - 30), "operation": "approve", "outcome": "ok", "caller": "sso:robin",
          "action": "service.restart", "request_id": RID, "modified_digest": DIGEST}
     )  # fmt: skip
     base, _ = served()
     html = _fetch(base)
-    assert "Approved with changes by <b>sso:matt</b> 30s ago" in html
+    assert "Approved with changes by <b>sso:robin</b> 30s ago" in html
     assert "approve (with changes)" in html  # and in the recent decisions
 
 
@@ -199,15 +199,15 @@ def test_a_viewer_sees_a_plain_words_line_not_buttons(served, broker):
 def test_a_request_that_is_gone_says_what_became_of_it(served, broker):
     broker.rows = []
     broker.audit_rows.append(
-        {"at": iso(T0 - 600), "operation": "approve", "outcome": "ok", "caller": "sso:matt",
+        {"at": iso(T0 - 600), "operation": "approve", "outcome": "ok", "caller": "sso:robin",
          "action": "service.restart", "request_id": RID}
     )  # fmt: skip
     base, _ = served()
     status, _, body = request(base, f"/approvals?request={RID}", headers=APPROVER)
-    assert status == 200 and "Approved by <b>sso:matt</b> 10m ago. Applied" in body.decode()
+    assert status == 200 and "Approved by <b>sso:robin</b> 10m ago. Applied" in body.decode()
     broker.audit_rows[:] = [{**broker.audit_rows[0], "operation": "deny"}]
     html = request(base, f"/approvals?request={RID}", headers=APPROVER)[2].decode()
-    assert "Denied by <b>sso:matt</b> 10m ago. It will not be applied." in html
+    assert "Denied by <b>sso:robin</b> 10m ago. It will not be applied." in html
 
 
 def test_the_needs_count_counts_only_what_needs_a_decision(served, broker):
