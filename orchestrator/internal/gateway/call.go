@@ -49,6 +49,7 @@ type call struct {
 	usage      tokenUsage
 	ttft       *time.Duration
 	fallbacks  int
+	lengthStop string // the record's length_stop
 	tlp        *TLPRecord
 	mark       *answerMark // when the reply began to be complete (watermark.go)
 }
@@ -630,7 +631,7 @@ func (s *Server) record(cl *call) {
 		InputTokens: cl.usage.input, OutputTokens: cl.usage.output,
 		CacheReadTokens: cl.usage.cacheRead, CostUSD: cost,
 		DurationMS: s.now().Sub(cl.start).Milliseconds(), Fallbacks: cl.fallbacks,
-		MaskedCredentials: cl.masked, UsageEstimated: cl.usage.estimated, TLP: cl.tlp, Count: 1,
+		MaskedCredentials: cl.masked, UsageEstimated: cl.usage.estimated, LengthStop: cl.lengthStop, TLP: cl.tlp, Count: 1,
 	}
 	if cl.usage.cacheRead != nil {
 		hit := *cl.usage.cacheRead > 0

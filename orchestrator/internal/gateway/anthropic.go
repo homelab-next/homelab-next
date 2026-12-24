@@ -195,5 +195,6 @@ func (s *Server) relayAnthropicReply(w http.ResponseWriter, data []byte, cl *cal
 			"message": map[string]any{"role": "assistant", "content": text.String()}}},
 		"usage": openAIUsageObject(u),
 	})
-	return result{answered: true, status: http.StatusOK, usage: u}
+	return result{answered: true, status: http.StatusOK, usage: u,
+		lengthStop: lengthStop(finishReason(m.StopReason), strings.TrimSpace(text.String()) != "")}
 }

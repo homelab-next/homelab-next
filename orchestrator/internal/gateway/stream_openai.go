@@ -17,6 +17,8 @@ type openAIStream struct {
 	contentBytes int
 	content      bool         // some choice carried content, a tool call, reasoning or the like
 	finish       string       // the last finish_reason
+	answered     bool         // some choice carried answer text or a tool call (not reasoning alone)
+	cut          bool         // some choice stopped at its output limit
 	open         map[int]bool // choices seen and not yet finished
 	failed       bool         // the last chunk reports an error
 }
@@ -49,6 +51,8 @@ func (st *openAIStream) chunk(data string) (out []byte, keep, ok bool) {
 			st.content = st.content || (k != "role" && filled(v))
 		}
 		st.content = st.content || filled(c.Text)
+		st.answered = st.answered || hasAnswer(c.Delta) || filled(c.Text)
+		st.cut = st.cut || c.Finish == "length"
 		switch c.Finish {
 		case "":
 			if st.open == nil {
@@ -122,5 +126,9 @@ func (s *Server) relayOpenAIStream(w http.ResponseWriter, resp *http.Response, c
 	if !st.haveUsage {
 		u = estimateUsage(cl, st.contentBytes)
 	}
-	return r.end(why, gone || at.callerGone(), u)
+	res := r.end(why, gone || at.callerGone(), u)
+	if st.cut {
+		res.lengthStop = lengthStop("length", st.answered)
+	}
+	return res
 }

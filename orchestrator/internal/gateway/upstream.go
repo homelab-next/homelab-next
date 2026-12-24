@@ -68,6 +68,7 @@ type result struct {
 	emptyStream bool   // a stream failed before anything of it reached the caller
 	hungUp      bool   // the caller left a begun stream before any of it was sent: usage is the charge
 	broken      string // why a stream failed after part of it reached the caller
+	lengthStop  string // the usage record's length_stop
 }
 
 func failed(format string, a ...any) result { return result{reason: fmt.Sprintf(format, a...)} }
@@ -274,7 +275,8 @@ func relayOpenAIReply(w http.ResponseWriter, data []byte, cl *call) result {
 	}
 	cl.markServed(w)
 	writeParts(w, http.StatusOK, replaceValues(data, vals["model"], open, "model", mustJSON(cl.alias))...)
-	return result{answered: true, status: http.StatusOK, usage: u}
+	return result{answered: true, status: http.StatusOK, usage: u,
+		lengthStop: replyLengthStop(last(data, vals["choices"]))}
 }
 
 // relayDecisionReply returns a decision backend's reply unchanged (it names no model: there is
@@ -315,6 +317,77 @@ func replyContentBytes(raw json.RawMessage) int {
 		n += len(c.Message.Content)
 	}
 	return n
+}
+
+// lengthStop is the usage record's length_stop for a reply that ended with finish: "" unless it
+// stopped at its output limit. answered: the reply carried answer text or a tool call.
+func lengthStop(finish string, answered bool) string {
+	switch {
+	case finish != "length":
+		return ""
+	case answered:
+		return LengthStopPartial
+	}
+	return LengthStopEmpty
+}
+
+// answerFields are the fields of a message or a delta that are an answer to the caller.
+// Reasoning is not one.
+var answerFields = []string{"content", "tool_calls", "function_call", "refusal", "audio"}
+
+// hasAnswer: m carries answer text or a tool call.
+func hasAnswer(m map[string]json.RawMessage) bool {
+	for _, f := range answerFields {
+		if isAnswer(m[f]) {
+			return true
+		}
+	}
+	return false
+}
+
+// isAnswer: an answer field's value says something. A string of white space alone does not. The
+// value is read where it lies, never decoded: a reply can be large (relayOpenAIReply).
+func isAnswer(raw json.RawMessage) bool {
+	if len(raw) < 2 || raw[0] != '"' {
+		return filled(raw)
+	}
+	for i := 1; i < len(raw)-1; i++ {
+		switch {
+		case raw[i] == ' ':
+		case raw[i] == '\\' && (raw[i+1] == 'n' || raw[i+1] == 'r' || raw[i+1] == 't'):
+			i++
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// replyLengthStop is lengthStop of a whole reply's choices: empty only when no choice answered.
+func replyLengthStop(choices json.RawMessage) string {
+	if len(choices) == 0 || choices[0] != '[' {
+		return ""
+	}
+	finish, answered := "", false
+	for i := skipSpace(choices, 1); i < len(choices) && choices[i] != ']'; {
+		end := scanValue(choices, i)
+		choice := choices[i:end]
+		if vals, _, ok := topLevel(choice, "finish_reason", "message"); ok {
+			if string(last(choice, vals["finish_reason"])) == `"length"` {
+				finish = "length"
+			}
+			message := last(choice, vals["message"])
+			if fields, _, ok := topLevel(message, answerFields...); ok {
+				for _, f := range answerFields {
+					answered = answered || isAnswer(last(message, fields[f]))
+				}
+			}
+		}
+		if i = skipSpace(choices, end); i < len(choices) && choices[i] == ',' {
+			i = skipSpace(choices, i+1)
+		}
+	}
+	return lengthStop(finish, answered)
 }
 
 // estimateUsage is the usage counted for a reply that reported none (ADR-0038 d4 and R16): input estimated
