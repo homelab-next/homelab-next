@@ -28,17 +28,20 @@
   const HOME = "/app/home.json";
   const REQUESTS = "/app/requests.json";
   const BRIEF = "/app/brief.json";
+  const PROJECTS = "/app/projects.json";
   const PLACES = {
     "/app": "now", "/app/requests": "requests", "/app/reading": "reading", "/app/lab": "lab",
     "/app/more": "more", "/app/brief": "brief",
+    "/app/projects": "projects", "/app/hubs": "hubs",
   };
   // what this hub's page says of it (homelabnext/status/appshell.py, page): text, never markup
   const ofHub = (name) => document.querySelector('meta[name="' + name + '"]').content;
   const HUB = ofHub("application-name");
   const FEATURES = ofHub("hub-features").split(" ");
-  const PARTS = ["requests", "brief"]; // the views a hub may do without
+  const PARTS = ["requests", "brief", "projects"]; // the views a hub may do without
   const has = (part) => FEATURES.includes(part);
-  const TABS = [["/app", "Now"], ["/app/requests", "Approvals", "requests"], ["/app/lab", "Lab"], ["/app/more", "More"]]
+  const TABS = [["/app", "Now"], ["/app/requests", "Approvals", "requests"], ["/app/lab", "Lab"],
+    ["/app/projects", "Projects", "projects"], ["/app/more", "More"]]
     .filter(([, , part]) => !part || has(part));
   const DECIDE = "/approvals/decide";
   const HOLD_MS = 900;
@@ -66,7 +69,7 @@
   const ATTRS = new Set([
     "class", "href", "rel", "type", "role", "tabindex", "hidden", "aria-hidden", "aria-current", "aria-pressed", "aria-label",
     "viewBox", "width", "height", "d", "points", "cx", "cy", "r", "x", "y", "x1", "x2", "y1", "y2", "rx",
-    "id", "for", "maxlength", "rows", "spellcheck", "disabled", "aria-describedby", "open",
+    "id", "for", "maxlength", "rows", "spellcheck", "disabled", "aria-describedby", "open", "preserveAspectRatio",
   ]);
   const ACTS = new WeakMap(); // a button -> what it does
   const KEYS = new WeakMap(); // a node that stands for one thing -> that thing's id
@@ -251,6 +254,7 @@
     "/app": "M4 13h4l3-8 4 14 3-6h3",
     "/app/requests": "M5 12l5 5L20 7",
     "/app/lab": "M4 6h5l6 12h5M4 18h5",
+    "/app/projects": "M4 6l2 2 3-4M13 6h7M4 17l2 2 3-4M13 17h7",
     "/app/more": "M5 12h.01M12 12h.01M19 12h.01",
     back: "M15 5l-7 7 7 7",
   };
@@ -307,6 +311,8 @@
     const name = from(PLACES, location.pathname, "lost");
     if (PARTS.includes(name) && !has(name)) return { name: "lost" }; // an old link to a part this hub lacks
     if (name === "requests" && query.has("request")) return { name: "request", id: one("request") };
+    if (name === "projects" && query.has("project")) return { name: "project", id: one("project") };
+    if (name === "projects" && query.has("decision")) return { name: "decision", id: one("decision") };
     if (name === "reading") return { name, source: one("source"), item: one("item") };
     return { name };
   }
@@ -323,6 +329,7 @@
     if (here.name === "lab") return [HOME, ...pins.map((p) => readingData(...p))];
     if (here.name === "more") return has("requests") ? [HOME, REQUESTS] : [HOME];
     if (here.name === "brief") return [BRIEF, HOME];
+    if (["projects", "project", "decision"].includes(here.name)) return [PROJECTS, HOME];
     return [HOME];
   }
 
@@ -1455,6 +1462,106 @@
       };
     },
 
+    projects() {
+      const page = { title: "Projects", tab: "/app/projects" };
+      const entry = held.get(PROJECTS);
+      if (!entry) return { ...page, wait: true, main: waitForIt() };
+      const { doc, now } = entry;
+      const late = doc.stale ? el("div", "say r", doc.stale) : null;
+      if (!doc.projects) return { ...page, main: [late, unmeasured(doc.why)] };
+      const undecided = (doc.decisions || []).filter((d) => d.open);
+      const all = [...doc.projects, ...doc.tasks, ...undecided];
+      const keeps = {
+        all: () => true, turn: (x) => (x.waits_on === "operator" && x.held !== "parked") || x.status === "proposed",
+        rest: (x) => Boolean(x.not_moving), decisions: (x) => undecided.includes(x),
+      };
+      const labels = { all: "All", turn: TURNS.operator(doc)[0].slice(2), rest: "Not moving", decisions: "Decisions" };
+      if (!doc.decisions && !doc.decisions_why) delete labels.decisions; // this hub is given no list of them
+      if (!Object.hasOwn(labels, work)) work = "all";
+      // where decisions count and could not be read, what was counted is the least there is
+      const short = (k) => doc.decisions_why && k !== "rest";
+      const count = (k) => (k === "decisions" && short(k) ? "?" : all.filter(keeps[k]).length + (short(k) ? "+" : ""));
+      const chip = (k) => keyed(k, set(button("", () => { work = k; show(); }, labels[k] + " " + count(k)), { "aria-pressed": String(work === k) }));
+      const projects = doc.projects.filter(keeps[work]);
+      const tasks = doc.tasks.filter(keeps[work]);
+      const decisions = undecided.filter(keeps[work]);
+      const unread = short(work);
+      const unsaid = work === "turn" ? [...doc.projects, ...doc.tasks].filter((x) => x.held !== "parked" && x.next !== null && !x.waits_on).length : 0;
+      const past = doc.decisions && work === "decisions" ? doc.decisions.length - undecided.length : 0;
+      return {
+        ...page, age: doc.last_read && "copied " + stamp(doc.last_read, now), main: [
+          late, set(el("div", "chips", Object.keys(labels).map(chip)), { role: "group", "aria-label": "Filter the work" }),
+          unread ? el("div", "say r", el("b", "", "The decisions could not be read: "), doc.decisions_why) : null,
+          unsaid ? el("div", "say", unsaid + (unsaid === 1 ? " other card does" : " other cards do") + " not say whose turn it is. They are under All.") : null,
+          projects.length ? [heading("Projects", projects.length), projects.map((p) => keyed(p.id, way(address("/app/projects", { project: p.id }), "card",
+            el("div", "two", whose(p, doc), el("span", "m", joined(p.held === "blocked" && "blocked", moved(p)))), el("div", "t", oneLine(p.short)), ...progress(p.done, p.total, "steps done"),
+            p.next ? el("p", "", el("b", "", "Next: "), oneLine(p.steps[p.next - 1].short)) : null)))] : null,
+          tasks.length ? [heading("Single tasks", tasks.length), rows(tasks.map((t) => keyed(t.id, row(out(t.href), oneLine(t.short),
+            joined(whoseWords(t, doc), t.waits_for, t.held === "blocked" && "blocked", t.priority && t.priority + " priority")))))] : null,
+          decisions.length ? [heading("Decisions", decisions.length), decisionRows(decisions, doc)] : null,
+          past ? el("p", "m gap", past + (past === 1 ? " other is" : " others are") + " built, need nothing built, or were replaced or turned down.") : null,
+          projects.length || tasks.length || decisions.length || unread ? null : el("div", "card", el("div", "t", all.length ? "Nothing here" : "No unfinished work on the board")),
+          el("p", "m gap", "A copy of the lab's list; this app changes nothing in it."),
+          out("/kanban?status=done", "lnk", "Finished work, on the website")],
+      };
+    },
+
+    project(here) {
+      const page = { title: "Project", tab: "/app/projects", back: "/app/projects" };
+      const entry = held.get(PROJECTS);
+      if (!entry) return { ...page, wait: true, main: waitForIt() };
+      const { doc, now } = entry;
+      const late = doc.stale ? el("div", "say r", doc.stale) : null;
+      if (!doc.projects) return { ...page, main: [late, unmeasured(doc.why)] };
+      const p = doc.projects.find((x) => x.id === here.id);
+      if (!p) {
+        return { ...page, main: [late, el("div", "card", el("div", "t", "Not on the list of unfinished projects"),
+          el("p", "m", "It may be finished, or have another id now.")), way("/app/projects", "btn wide", "All projects")] };
+      }
+      const done = p.steps.filter((s) => s.done);
+      const open = p.steps.filter((s) => !s.done);
+      const rests = (doc.decisions || []).filter((d) => p.decisions.includes(d.number));
+      const step = (s) => keyed(s.n, el("li", s.done ? "dn" : s.n === p.next ? "nx" : "", el("span", "", oneLine(s.short)),
+        el("span", "m", s.done ? "Done" + (s.date ? " " + s.date : "") : s.n === p.next ? "Next" : "Later")));
+      return {
+        ...page, age: doc.last_read && "copied " + stamp(doc.last_read, now), main: [
+          late, whose(p, doc), el("h2", "t top", oneLine(p.short)), p.title ? el("p", "m", oneLine(p.title)) : null,
+          el("div", "card", progress(p.done, p.total, "steps done"), el("p", "m", joined(p.held === "blocked" && "blocked", moved(p)))),
+          p.waits_for ? el("div", "say", el("b", "", "Waits for: "), oneLine(p.waits_for)) : null,
+          open.length ? [heading("Still to do", open.length), el("ol", "steps", open.map(step))] : null,
+          done.length ? el("details", "fold", el("summary", "", "Done (" + done.length + ")"), el("ol", "steps", done.map(step))) : null,
+          rests.length ? [heading("Decisions it names", rests.length), decisionRows(rests, doc)] : null,
+          p.decisions.length && doc.decisions_why ? [heading("Decisions it names", p.decisions.length), unmeasured(doc.decisions_why)] : null,
+          rows(row(out(p.href), "The full card", "Notes and results of every step, on the website"))],
+      };
+    },
+
+    decision(here) {
+      const page = { title: "Decision", tab: "/app/projects", back: "/app/projects" };
+      const entry = held.get(PROJECTS);
+      if (!entry) return { ...page, wait: true, main: waitForIt() };
+      const { doc, now } = entry;
+      const late = doc.stale ? el("div", "say r", doc.stale) : null;
+      if (!doc.decisions) return { ...page, main: [late, unmeasured(doc.decisions_why || doc.why || "This hub is given no list of decisions.")] };
+      const d = doc.decisions.find((x) => x.id === here.id);
+      if (!d) {
+        return { ...page, main: [late, el("div", "card", el("div", "t", "Not on the list of decisions"),
+          el("p", "m", "It may have another number now, or its review may have ended.")), way("/app/projects", "btn wide", "All projects")] };
+      }
+      const named = (doc.projects || []).filter((p) => p.decisions.includes(d.number));
+      return {
+        ...page, age: doc.last_read && "copied " + stamp(doc.last_read, now), main: [
+          late, tag(...buildOf(d, doc)), el("h2", "t top", oneLine(d.title)),
+          el("p", "m", joined("Decision " + d.number, d.status && d.status + (d.date ? " " + d.date : ""), d.pull_request && "in review, not in the lab's files yet")),
+          d.summary ? el("p", "gap", oneLine(d.summary)) : null,
+          d.build_total ? el("div", "card", progress(d.build_done, d.build_total, "parts built"), d.build_as_of ? el("p", "m", "counted " + d.build_as_of) : null) : null,
+          d.status_text ? el("p", "m gap", "Its page says: " + oneLine(d.status_text)) : null,
+          named.length ? [heading("Projects that name it", named.length), rows(named.map((p) => keyed(p.id, row(way(address("/app/projects", { project: p.id })), oneLine(p.short), whoseWords(p, doc)))))] : null,
+          doc.projects ? null : [heading("Projects that name it"), unmeasured(doc.why)],
+          d.href ? rows(row(out(d.href), "The whole decision", "Its page on the web")) : null],
+      };
+    },
+
     more() {
       const page = { title: "More", tab: "/app/more" };
       const entry = held.get(HOME);
@@ -1466,13 +1573,33 @@
       return {
         ...page, main: [
           doc.why ? homeWhy(entry) : null,
-          has("brief") ? rows(row(way("/app/brief"), "Daily brief", "What the lab did, and what waits")) : null,
+          rows(has("brief") ? row(way("/app/brief"), "Daily brief", "What the lab did, and what waits") : null,
+            row(way("/app/hubs"), "Hubs", oneLine(HUB) + ", the one you are looking at")),
           heading("Better on the website"), el("p", "m gap", "Wide or long pages. You are already signed in there."),
           rows(row(out("/"), "The website's home page", "Everything the hub shows"),
             (doc.website || []).map((p) => row(out(p.href), p.title))),
           doc.user ? [heading("Signed in"), el("div", "card", el("dl", "", el("dt", "", "As"), el("dd", "", doc.user),
             may ? [el("dt", "", "May"), el("dd", "", may)] : null))] : null,
         ],
+      };
+    },
+
+    hubs() {
+      const page = { title: "Hubs", tab: "/app/more", back: "/app/more" };
+      const entry = held.get(HOME);
+      const user = entry && entry.doc.user;
+      const named = squares(CODE + "#" + new URLSearchParams({ v: 1, name: HUB }));
+      const lines = named || squares(CODE); // a name that does not fit stays out of it
+      return {
+        ...page, main: [
+          el("div", "card", el("div", "t", oneLine(HUB)), el("dl", "", el("dt", "", "Address"), el("dd", "", location.host),
+            user ? [el("dt", "", "Signed in"), el("dd", "", user)] : null)),
+          el("p", "m gap", "This page comes from this hub, so there is nothing to connect here. Another hub has its own address."),
+          heading("Another phone"),
+          lines ? el("details", "fold", el("summary", "", "Show the code"), el("div", "card code", codePicture(lines)),
+            el("p", "", "Point the other phone's camera at it. It opens this hub, where that person signs in."),
+            el("p", "m", "The code holds this hub's address" + (named ? " and name" : "") + ". It holds no password, and a photo of it lets nobody in."))
+            : el("p", "", "The address is too long for a code. Type it on the other phone.")],
       };
     },
 
@@ -1519,6 +1646,130 @@
       main: full(question(), "There is no such page in the app", "The address may be old or cut short.", way("/app", "btn pri", "Go to Now")),
     }),
   };
+
+  // Whose turn it is.  Who may decide requests here is the one the register calls the operator; and
+  // what nobody wrote down is said so: it is not the lab's turn.
+  const TURNS = {
+    operator: (doc) => (doc.can_decide ? ["\u25b2 With you", "warn"] : ["\u25b2 With the operator", "warn"]),
+    lab: () => ["\u25cf With the lab", "ok"],
+    other: () => ["\u25cb Waiting", "unknown"],
+    none: () => ["? Nobody wrote down whose turn it is", "unknown"],
+    parked: () => ["\u25cb Parked", "unknown"],
+    ended: () => ["\u25cb Every step is done; the card is still open", "unknown"],
+  };
+  const turnOf = (x, doc) => (x.held === "parked" ? TURNS.parked : x.next === null ? TURNS.ended : from(TURNS, x.waits_on, TURNS.none))(doc);
+  const whose = (x, doc) => tag(...turnOf(x, doc));
+  const whoseWords = (x, doc) => turnOf(x, doc)[0].slice(2);
+  const moved = (p) => (!p.done ? "no step done yet" : p.idle_days === null ? "not known when it last moved"
+    : p.idle_days === 0 ? "moved today" : p.idle_days === 1 ? "moved yesterday" : "last moved " + p.idle_days + " days ago");
+  const progress = (done, total, what) => [picture({ viewBox: "0 0 100 1", preserveAspectRatio: "none", class: "prog" },
+    draw("rect", { x: 0, y: 0, width: (100 * Math.min(done, total)) / total, height: 1 })),
+  el("p", "m", done + " of " + total + " " + what)];
+
+  // A code for another phone's camera (ISO/IEC 18004): bytes, correction level M, sizes 1 to 6.
+  // It holds what anybody may read, the address and (if it fits) the hub's name, and never anything of a sign-in.
+  const CODE = location.origin + "/app";
+  const SIZES = [[16, 10, 1], [28, 16, 1], [44, 26, 1], [32, 18, 2], [43, 24, 2], [27, 16, 4]]; // per block data and check bytes; blocks
+  const MASKS = [(y, x) => (y + x) % 2, (y) => y % 2, (y, x) => x % 3, (y, x) => (y + x) % 3, (y, x) => ((y >> 1) + Math.floor(x / 3)) % 2,
+    (y, x) => ((y * x) % 2) + ((y * x) % 3), (y, x) => (((y * x) % 2) + ((y * x) % 3)) % 2, (y, x) => (((y + x) % 2) + ((y * x) % 3)) % 2];
+
+  /** The bytes of the text with their check bytes, in the order in which the code holds them. */
+  function checked(said, [data, checks, blocks]) {
+    const power = [1]; // of 2, in the field of 256 elements that the standard uses
+    while (power.length < 255) power.push((power.at(-1) << 1) ^ (power.at(-1) > 127 ? 0x11d : 0));
+    const log = new Map(power.map((v, n) => [v, n]));
+    const times = (a, b) => (a && b ? power[(log.get(a) + log.get(b)) % 255] : 0);
+    let by = [1];
+    for (let n = 0; n < checks; n += 1) by = [...by, 0].map((v, k) => v ^ (k ? times(by[k - 1], power[n]) : 0));
+    const halves = [4, said.length >> 4, said.length & 15, ...said.flatMap((b) => [b >> 4, b & 15]), 0];
+    const bytes = Array.from({ length: halves.length / 2 }, (_, n) => (halves[2 * n] << 4) | halves[2 * n + 1]);
+    for (let n = 0; bytes.length < data * blocks; n += 1) bytes.push(n % 2 ? 17 : 236);
+    const parts = Array.from({ length: blocks }, (_, n) => bytes.slice(n * data, (n + 1) * data));
+    const rests = parts.map((part) => {
+      const left = [...part, ...Array(checks).fill(0)];
+      for (let n = 0; n < data; n += 1) { const lead = left[n]; by.forEach((v, k) => { left[n + k] ^= times(v, lead); }); }
+      return left.slice(data);
+    });
+    const woven = (lists) => lists[0].flatMap((_, k) => lists.map((list) => list[k]));
+    return [...woven(parts), ...woven(rests)];
+  }
+
+  /** How hard a camera finds these squares, by the standard's four rules. */
+  function burden(lines) {
+    const wide = lines.length;
+    let sum = 0;
+    for (const list of [...lines, ...lines.map((_, x) => lines.map((line) => line[x]))]) {
+      const text = list.map(Number).join("");
+      for (const run of text.match(/0{5,}|1{5,}/g) || []) sum += run.length - 2;
+      sum += 40 * (text.match(/(?=00001011101|10111010000)/g) || []).length;
+    }
+    for (let y = 1; y < wide; y += 1) for (let x = 1; x < wide; x += 1) {
+      if (lines[y][x] === lines[y - 1][x] && lines[y][x] === lines[y][x - 1] && lines[y][x] === lines[y - 1][x - 1]) sum += 3;
+    }
+    const dark = lines.flat().filter(Boolean).length / (wide * wide);
+    return sum + 10 * Math.floor(Math.abs(dark * 20 - 10));
+  }
+
+  /** The lines of squares (true: dark) of a code that says `text`, or null when it does not fit. */
+  function squares(text) {
+    const said = [...new TextEncoder().encode(text)];
+    const size = 1 + SIZES.findIndex(([data, , blocks]) => said.length + 2 <= data * blocks);
+    if (!size) return null;
+    const wide = 17 + 4 * size;
+    const frame = Array.from({ length: wide }, () => Array(wide).fill(null)); // null: free for the text
+    const put = (y, x, dark) => { if (y >= 0 && x >= 0 && y < wide && x < wide) frame[y][x] = Boolean(dark); };
+    for (let n = 8; n < wide - 8; n += 1) { put(6, n, n % 2 === 0); put(n, 6, n % 2 === 0); }
+    const ring = (y0, x0, reach, light) => {
+      for (let y = -reach; y <= reach; y += 1) for (let x = -reach; x <= reach; x += 1) put(y0 + y, x0 + x, !light.includes(Math.max(Math.abs(y), Math.abs(x))));
+    };
+    for (const [y, x] of [[3, 3], [3, wide - 4], [wide - 4, 3]]) ring(y, x, 4, [2, 4]);
+    if (size > 1) ring(wide - 7, wide - 7, 2, [1]);
+    const label = (mask) => { // correction level and mask, twice, with check bits of their own
+      let rest = mask << 10;
+      for (let n = 14; n > 9; n -= 1) if (rest >> n & 1) rest ^= 0x537 << (n - 10);
+      const bits = ((mask << 10) | rest) ^ 0x5412;
+      for (let n = 0; n < 15; n += 1) {
+        const dark = bits >> n & 1;
+        put(n < 6 ? n : n < 8 ? n + 1 : 8, n < 8 ? 8 : n === 8 ? 7 : 14 - n, dark);
+        put(n < 8 ? 8 : wide - 15 + n, n < 8 ? wide - 1 - n : 8, dark);
+      }
+      put(wide - 8, 8, true);
+    };
+    label(0);
+    const free = [];
+    for (let x = wide - 1, up = true; x > 0; x -= 2, up = !up) {
+      if (x === 6) x -= 1;
+      for (let n = 0; n < wide; n += 1) for (const at of [x, x - 1]) if (frame[up ? wide - 1 - n : n][at] === null) free.push([up ? wide - 1 - n : n, at]);
+    }
+    const bytes = checked(said, SIZES[size - 1]);
+    const bits = free.map((_, n) => (bytes[n >> 3] || 0) >> (7 - (n % 8)) & 1);
+    const all = MASKS.map((flips, mask) => {
+      free.forEach(([y, x], n) => put(y, x, bits[n] ^ (flips(y, x) === 0)));
+      label(mask);
+      return frame.map((line) => [...line]);
+    });
+    const sums = all.map(burden);
+    return all[sums.indexOf(Math.min(...sums))];
+  }
+
+  function codePicture(lines) {
+    const edge = 4; // the light margin a camera needs
+    const wide = lines.length + 2 * edge;
+    const dark = lines.flatMap((line, y) => line.map((on, x) => (on ? "M" + (x + edge) + " " + (y + edge) + "h1v1h-1z" : ""))).join("");
+    return set(picture({ viewBox: "0 0 " + wide + " " + wide }, draw("path", { d: dark })), { "aria-hidden": "false", role: "img", "aria-label": "Code with the address of this hub" });
+  }
+
+  /** Where a decision stands.  Accepted does not say built, and what nobody wrote down is said so. */
+  const BUILT = {
+    none: ["\u25cb Accepted, nothing built yet", "unknown"], partly: ["\u25b2 Accepted, built in part", "warn"],
+    built: ["\u25cf Built", "ok"], not_needed: ["\u25cf Accepted, nothing to build", "ok"],
+    unsaid: ["? Accepted; nobody wrote down if it is built", "unknown"],
+  };
+  const ENDED = { superseded: ["\u25cb Replaced by a later one", "unknown"], rejected: ["\u25cb Turned down", "unknown"] };
+  const buildOf = (d, doc) => (d.status === "proposed" ? [doc.can_decide ? "\u25b2 Waits for your yes" : "\u25b2 Waits for the operator's yes", "warn"]
+    : d.status === "accepted" ? from(BUILT, d.build, BUILT.unsaid) : from(ENDED, d.status, ["? Its status cannot be read", "unknown"]));
+  const decisionRows = (list, doc) => rows(list.map((d) => keyed(d.id, row(way(address("/app/projects", { decision: d.id })), oneLine(d.title),
+    joined(buildOf(d, doc)[0].slice(2), d.build_total && d.build_done + " of " + d.build_total + " parts", d.pull_request && "in review")))));
 
   function reading(one, now) {
     const unread = one.state === "unknown" || one.state === "stale";
@@ -1587,6 +1838,7 @@
 
   // ---------------------------------------------------------------- drawing
   let risk = "all"; // the chip chosen on Approvals
+  let work = "all"; // and on Projects
   let arrived = false; // a change of view: draw anew, and move the focus to its title
   let wantTop = 0;
   let drawn = ""; // which screen stands there now

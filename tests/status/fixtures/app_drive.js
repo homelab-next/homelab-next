@@ -149,6 +149,7 @@ function look() {
     status: [...d.querySelectorAll("[role=status]")].map(words), open: d.querySelectorAll("#view details[open]").length,
     svg: d.querySelectorAll("#view svg.spark polyline").length, pwned: win.pwned === undefined ? null : win.pwned,
     asked: asked.map((a) => a[0]), how: asked.map((a) => ({ ...a[1], signal: undefined })),
+    code: [...d.querySelectorAll("#view .code path")].map((n) => [n.getAttribute("d"), n.ownerSVGElement.getAttribute("viewBox"), n.ownerSVGElement.getAttribute("role")]),
     timers: timers.size, kept, registered: win.registered, unregistered: Boolean(win.unregistered), dropped: [...win.dropped],
     folds: [...d.querySelectorAll("#view details:not(.exact)")].map((n) => [words(n.querySelector("summary")), words(n)]),
     lines: [...d.querySelectorAll("#view table tr")].map((n) => [...n.cells].map(words)),

@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import datetime as dt
 import fnmatch
+import functools
 import html
 import json
 import re
@@ -60,7 +61,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import yaml
 
@@ -82,7 +83,10 @@ CSP = (
 )
 _PAGE_HEADERS = {"Content-Security-Policy": CSP}
 ROUTES = ("/kanban", "/lessons", "/runbooks", "/invariants")
+#: the design decisions as ``hnx registers adr`` writes them: no page, read by the phone app
+DECISIONS = "decisions"
 FILES = {
+    DECISIONS: "adr.json",
     "/kanban": "kanban.yml",
     "/lessons": "lessons.yml",
     "/runbooks": "runbooks.yml",
@@ -641,12 +645,46 @@ def _scope_of(d: Mapping[str, Any], rules: _ScopeRules) -> tuple[str, str]:
     return rules.fallback, "fallback (no rule matched)"
 
 
+@functools.cache
+def _decisions_schema():
+    import jsonschema
+
+    from homelabnext import paths
+
+    schema = json.loads(paths.schema_file("registers", "adr_index.schema.json").read_text("utf-8"))
+    return jsonschema.Draft202012Validator(schema)
+
+
+def _load_decisions(path: Path) -> _Loaded:
+    try:
+        doc = json.loads(_read_bounded(path, MAX_FILE_BYTES))
+    except (ValueError, RecursionError):
+        raise RegisterError(f"{path.name} is not valid JSON") from None
+    if isinstance(doc, Mapping) and doc.get("error"):  # what is delivered when it could not be made
+        raise RegisterError(f"the list was not made: {_t(doc['error'], 300)}")
+    if next(_decisions_schema().iter_errors(doc), None) is not None:
+        raise RegisterError(f"{path.name} does not follow its schema")
+    return _Loaded(tuple(_Row(d, "") for d in doc["decisions"]), {"pages": doc.get("pages")})
+
+
 _LOADERS = {
+    DECISIONS: _load_decisions,
     "/kanban": _load_kanban,
     "/lessons": _load_lessons,
     "/runbooks": _load_runbooks,
     "/invariants": _load_invariants,
 }
+
+
+class Snapshot(NamedTuple):
+    """The copy of the registers a hub shows.  ``fetched``: the time as the file says it; ``at``: the
+    same in UTC, or None where it cannot be read; ``stale``: a sentence, or None while the copy is
+    fresh."""
+
+    commit: str
+    fetched: str
+    at: str | None
+    stale: str | None
 
 
 class RegistersSite:
@@ -659,7 +697,7 @@ class RegistersSite:
 
     def __init__(self, root: str | Path, *, clock: Callable[[], float]):
         self.root, self.clock = Path(root), clock
-        self._locks = {r: threading.Lock() for r in ROUTES}
+        self._locks = {r: threading.Lock() for r in FILES}
         self._cache: dict[str, tuple[tuple, _Loaded | RegisterError]] = {}
         self.parses = 0
         self.scope_runs = 0  # how many times records were sorted into scopes (a test counter)
@@ -785,37 +823,45 @@ class RegistersSite:
 
     # -- chrome --
 
-    def _snapshot(self) -> str:
+    def snapshot(self) -> Snapshot:
+        """What copy of the registers this is, and in words why it may be out of date."""
         meta, problem = self._meta()
         now = self.clock()
-        commit = meta.get("commit", "")
+        commit = meta.get("commit", "")[:40]
         fetched = meta.get("fetched_at", "")
-        age = None
+        age = at = None
         if fetched:
             try:
                 ts = dt.datetime.fromisoformat(fetched.replace("Z", "+00:00"))
                 if ts.tzinfo is None:
                     ts = ts.replace(tzinfo=dt.UTC)
                 age = max(0.0, now - ts.timestamp())
-            except ValueError:
-                age = None
+                at = ts.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            except (ValueError, OverflowError):
+                age = at = None
+        stale = None
+        if age is None:
+            why = problem or "meta.json carries no readable fetched_at"
+            stale = f"the age of this snapshot is unknown ({why}); treat it as out of date."
+        elif age > STALE_AFTER_S:
+            stale = (
+                f"this snapshot was fetched {_human_age(age)} ago (limit "
+                f"{STALE_AFTER_S // 3600} hours): the register may have changed since."
+            )
+        return Snapshot(commit, fetched, at, stale)
+
+    def _snapshot(self) -> str:
+        snap = self.snapshot()
         line = (
-            f"Snapshot of git commit <code>{_e(commit[:40]) or 'unknown'}</code>, fetched "
-            f"<code>{_e(fetched) or 'unknown'}</code>. Read-only: edit the register in its "
+            f"Snapshot of git commit <code>{_e(snap.commit) or 'unknown'}</code>, fetched "
+            f"<code>{_e(snap.fetched) or 'unknown'}</code>. Read-only: edit the register in its "
             "repository."
         )
         out = [f'<p class="muted">{line}</p>']
-        if age is None:
-            why = problem or "meta.json carries no readable fetched_at"
+        if snap.stale:
             out.append(
-                '<div class="pane private"><b class="s fail">STALE?</b> the age of this '
-                f"snapshot is unknown ({_e(why)}); treat it as out of date.</div>"
-            )
-        elif age > STALE_AFTER_S:
-            out.append(
-                '<div class="pane private"><b class="s fail">STALE</b> this snapshot was '
-                f"fetched {_e(_human_age(age))} ago (limit {STALE_AFTER_S // 3600} hours): the "
-                "register may have changed since.</div>"
+                f'<div class="pane private"><b class="s fail">STALE{"" if snap.at else "?"}</b> '
+                f"{_e(snap.stale)}</div>"
             )
         return "".join(out)
 
@@ -896,6 +942,30 @@ class RegistersSite:
             out.append(_board(route, params, rows, cols, subtitles, projects, now, counts, rfi))
         return "".join(out)
 
+    def decisions(self) -> tuple[list[Mapping[str, Any]], Mapping[str, str]] | None:
+        """The design decisions of the snapshot and where their pages are; None: this hub is given
+        no such list.  Raises :class:`RegisterError` for one that cannot be read."""
+        path = self.root / FILES[DECISIONS]
+        if not path.exists() and not path.is_symlink():  # a link to nowhere is a list that is lost
+            return None
+        loaded = self._load(DECISIONS)
+        return [r.d for r in loaded.rows], loaded.extra["pages"] or {}
+
+    def open_cards(self) -> list[Mapping[str, Any]]:
+        """The register's own cards that are not done, in the board's order: newest first, the
+        parked ones last.  A notice is no card, and the generated RFI column is not part of the
+        register.  Raises
+        :class:`RegisterError` for a file that cannot be read."""
+        cards = [
+            r.d
+            for r in self._load("/kanban").rows
+            if (_t(r.d.get("column")) or "?") not in ("done", RFI_COLUMN)
+            and r.d.get("kind") != "notice"
+        ]
+        cards.sort(key=_date_key, reverse=True)
+        cards.sort(key=lambda d: bool(d.get("parked")))
+        return cards
+
     def _with_rfi(
         self, rows: Sequence[_Row], titles: Mapping[str, str], now: float
     ) -> tuple[Sequence[_Row], rfi_feed.FeedState | None]:
@@ -933,13 +1003,14 @@ class RegistersSite:
             stuck += f"; {parked} parked"
         stale = []
         for d in live:
-            if _is_project(d) and d.get("id"):
+            if _is_project(d):
                 age = _project_idle_days(d, now)
-                if age is None or age >= AGE_WATCH_DAYS:
+                if _not_moving(age):
                     stale.append((age, _t(d.get("id"), 40), _t(d.get("title"), 60)))
         stale.sort(key=lambda t: (t[0] is not None, -(t[0] or 0)))
         links = "; ".join(
-            f'<a href="{_e(_href("/kanban", {}, id=pid))}">{_e(pid)}</a> {_inline(title)}'
+            (f'<a href="{_e(_href("/kanban", {}, id=pid))}">{_e(pid)}</a> ' if pid else "")
+            + _inline(title)
             for _, pid, title in stale[:5]
         )
         projects = sum(1 for d in live if _is_project(d))
@@ -1399,7 +1470,9 @@ _TAG_CLASS = {
 
 
 def _steps_of(c: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    return [s for s in _list(c.get("steps")) if isinstance(s, Mapping)]
+    """The steps of a card.  One that is only a text counts, as open: dropped, it would leave a
+    project that looks finished."""
+    return [s if isinstance(s, Mapping) else {"text": _t(s)} for s in _list(c.get("steps"))]
 
 
 def _is_project(c: Mapping[str, Any]) -> bool:
@@ -1415,6 +1488,11 @@ def _owner(c: Mapping[str, Any]) -> str:
                 o = _t(t.get("text"), 60).strip().removeprefix("owner:").strip()
                 break
     return o.lower()[:40]
+
+
+def _not_moving(idle: int | None) -> bool:
+    """Whether a project counts as one that does not move: no step closed in a while, or no date."""
+    return idle is None or idle >= AGE_WATCH_DAYS
 
 
 def _project_idle_days(c: Mapping[str, Any], now: float) -> int | None:

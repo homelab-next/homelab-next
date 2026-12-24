@@ -44,10 +44,19 @@ from .render import _CSS
 
 STATIC = Path(__file__).with_name("static") / "app"
 HOME = "/app"
-PAGES = (HOME, "/app/requests", "/app/reading", "/app/lab", "/app/more", "/app/brief")
+PAGES = (
+    HOME,
+    "/app/requests",
+    "/app/reading",
+    "/app/lab",
+    "/app/more",
+    "/app/brief",
+    "/app/projects",
+    "/app/hubs",
+)
 WORKER = "/app/sw.js"
 #: the parts of the app a hub may have or not: the app draws no way to one that is missing
-FEATURES = ("requests", "brief")
+FEATURES = ("requests", "brief", "projects")
 SCRIPT_TYPE = "text/javascript; charset=utf-8"
 #: address -> (file in ``static/app/``, content type)
 FILES = {

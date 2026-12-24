@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/registers/kanban_item/1.0",
+  "$id": "https://schemas.example.internal/homelabnext/registers/kanban_item/1.1",
   "title": "Kanban item",
-  "description": "One board card. Columns: rfi (generated), blocked, todo, progress, partial; done archives. A multi-step project is one card in 'partial' with id PRJ-NNN and steps[]. Work-queue step cards carry id PRJ-NNN.M and live in blocked/todo/progress. Cross-card rules (unique ids, step cards reference an open step, an all-done project cannot sit in partial) are enforced by tools/schema_check.py check_kanban_board.",
+  "description": "One board card. Columns: rfi (generated), blocked, todo, progress, partial; done archives. A multi-step project is one card in 'partial' with id PRJ-NNN and steps[]. Work-queue step cards carry id PRJ-NNN.M and live in blocked/todo/progress. Cross-card rules (unique ids, step cards reference an open step, an all-done project cannot sit in partial) are enforced by tools/schema_check.py check_kanban_board. 1.1 adds what a small screen shows: short, waits_on and waits_for, on the card and on a step.",
   "type": "object",
   "properties": {
     "id": {
@@ -13,6 +13,26 @@
       "type": "string",
       "minLength": 3,
       "maxLength": 200
+    },
+    "short": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 60,
+      "description": "The title for a small screen: plain words, no address and no code."
+    },
+    "waits_on": {
+      "enum": [
+        "operator",
+        "lab",
+        "other"
+      ],
+      "description": "Whose turn it is. On the next open step of a project, or on a card without steps."
+    },
+    "waits_for": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 90,
+      "description": "With waits_on other: what has to happen first, in plain words."
     },
     "column": {
       "enum": [
@@ -42,6 +62,26 @@
           "text": {
             "type": "string",
             "minLength": 3
+          },
+          "short": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 90,
+            "description": "The text for a small screen: plain words, no address and no code."
+          },
+          "waits_on": {
+            "enum": [
+              "operator",
+              "lab",
+              "other"
+            ],
+            "description": "Whose turn it is. On the next open step of a project, or on a card without steps."
+          },
+          "waits_for": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 90,
+            "description": "With waits_on other: what has to happen first, in plain words."
           },
           "status": {
             "enum": [

@@ -10,6 +10,9 @@ every state, word and count comes from the function the page itself draws from.
 ``/app/requests.json``     the requests waiting on the Approvals page, without their text
 ``/app/request.json``      ``?request=``: one of them in full, with its form token for an approver
 ``/app/brief.json``        the newest daily brief, as stored and in the page's words
+``/app/projects.json``     the unfinished work of the kanban register: projects with their steps,
+                           single tasks, whose turn it is, and how old the hub's copy is; and the
+                           design decisions, with what is built
 ``/app/site.json``         what this hub is called, what to say when it cannot be reached, which
                            parts of the app it has, and the version of these answers
 =========================  =======================================================================
@@ -41,11 +44,13 @@ from . import brief as B
 from . import hud as H
 from . import hud_words as W
 from . import mdsafe
+from . import registers as R
 from .agents.auth import AccessLog, Decision
 from .appshell import FEATURES
 from .model import iso
 from .views import REGISTER_PANELS
 from .webapp import AppNames
+from .worklist import decisions, open_work
 
 __all__ = ["ROUTES", "AppSite"]
 
@@ -54,8 +59,9 @@ READING = "/app/reading.json"
 REQUESTS = "/app/requests.json"
 REQUEST = "/app/request.json"
 BRIEF = "/app/brief.json"
+PROJECTS = "/app/projects.json"
 SITE = "/app/site.json"
-ROUTES = (HOME, READING, REQUESTS, REQUEST, BRIEF, SITE)
+ROUTES = (HOME, READING, REQUESTS, REQUEST, BRIEF, PROJECTS, SITE)
 #: the version of all these answers together: a phone that knows another one says so
 API = 1
 JSON_TYPE = "application/json"
@@ -74,7 +80,7 @@ NO_WORK_READ = "Running work could not be measured: no source that reports it ha
 WORK_SILENT = "Running work could not be measured: a source that reports it is silent."
 NOT_KNOWN_WHO = "Who decided this, and when, could not be read."
 #: which site of this hub each part of the app needs
-_PART = {"requests": "approvals", "brief": "brief"}
+_PART = {"requests": "approvals", "brief": "brief", "projects": "registers"}
 #: the approval states the broker reports (docs/broker.md)
 APPROVAL_STATES = ("none", "valid", "expired", "consumed", "denied", "invalid")
 
@@ -344,9 +350,11 @@ class AppSite:
         *,
         approvals: A.ApprovalsSite | None = None,
         brief: B.BriefSite | None = None,
+        registers: R.RegistersSite | None = None,
         names: AppNames | None = None,
     ) -> None:
         self.hud, self.approvals, self.brief = hud, approvals, brief
+        self.registers = registers
         self.names = names or AppNames()
         #: the parts this hub has (:data:`homelabnext.status.appshell.FEATURES`)
         self.features = tuple(k for k in FEATURES if getattr(self, _PART[k]) is not None)
@@ -399,7 +407,9 @@ class AppSite:
                 can = self.approvals is not None and self.approvals.may_decide(
                     client, headers, user
                 )
-                if route == REQUESTS:
+                if route == PROJECTS:
+                    code, said = self._projects(can)
+                elif route == REQUESTS:
                     code, said = self._requests(can)
                 else:
                     code, said = self._request(rid, user, can)
@@ -597,6 +607,24 @@ class AppSite:
             "token": self.approvals.token(row["id"], row["digest"], user) if may else None,
         }
 
+    # -- the unfinished work ----------------------------------------------
+    def _projects(self, can: bool) -> Answer:
+        if self.registers is None:
+            return 404, {**_EMPTY[PROJECTS], "why": NOT_CONNECTED}
+        snap = self.registers.snapshot()
+        said = {
+            **_EMPTY[PROJECTS],
+            "stale": snap.stale and snap.stale[0].upper() + snap.stale[1:],
+            "last_read": snap.at,
+            "commit": _or_none(snap.commit),
+            "can_decide": can,
+            **decisions(self.registers),
+        }
+        try:
+            return 200, {**said, **open_work(self.registers)}
+        except R.RegisterError as exc:  # as the page says it, and no list, not an empty one
+            return 200, {**said, "why": f"This register cannot be shown: {exc}"}
+
     # -- the hub itself ---------------------------------------------------
     def _site(self) -> dict[str, Any]:
         return {"why": None, "api": API, **self.names._asdict(), "features": list(self.features)}
@@ -668,5 +696,12 @@ _EMPTY: dict[str, dict[str, Any]] = {
     REQUESTS: {**dict.fromkeys(("why", "last_read", "waiting", "unread", "requests")), "can_decide": False},
     REQUEST: dict.fromkeys(("why", "last_read", "request", "became")),
     BRIEF: dict.fromkeys(("why", "stale", "last_read", "page", "brief")),
+    PROJECTS: {
+        **dict.fromkeys(
+            ("why", "stale", "last_read", "commit", "projects", "tasks", "decisions",
+             "decisions_why")
+        ),
+        "can_decide": False,
+    },
     SITE: dict.fromkeys(("why", "api", "name", "short_name", "reach_hint", "features")),
 }  # fmt: skip

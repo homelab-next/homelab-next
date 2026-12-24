@@ -42,7 +42,8 @@ span { unicode-bidi: isolate; }
 #tabs { padding-bottom: env(safe-area-inset-bottom, 0); }
 .tab {
   flex: 1 1 0; min-width: min-content; min-height: 58px; padding: 9px 2px 8px; position: relative;
-  display: grid; justify-items: center; align-content: start; gap: 3px; font-size: .8125rem; color: var(--mut);
+  display: grid; justify-items: center; align-content: start; gap: 3px; color: var(--mut);
+  font-size: min(.8125rem, 5.2vw); /* five words side by side, however large the text is set */
 }
 .tab[aria-current] { color: var(--teal); }
 .tab[aria-current]::before { content: ""; position: absolute; top: 0; width: 32px; height: 3px; border-radius: 0 0 3px 3px; background: var(--teal); }
@@ -101,6 +102,7 @@ h3 { font-size: 1rem; margin: 18px 0 6px; }
 .card > .m { margin-top: 6px; }
 a.card:active, a.row:active { background: var(--up); }
 .rows { background: var(--pan); border-radius: 16px; overflow: hidden; }
+.rows + .rows { margin-top: 12px; }
 .row { display: flex; gap: 12px; align-items: center; padding: 12px 16px; min-height: 52px; border-bottom: 1px solid var(--line); }
 .row:last-child, .ln:last-child { border: 0; }
 .row > span:first-child { flex: 1 1 9rem; }
@@ -185,6 +187,20 @@ a.pin { margin: 0 0 10px; }
 .ln li.unk::before, .ln li.stale::before { border: 4px dotted var(--unk); }
 .ln li .m { display: block; }
 .fold { margin-top: 14px; }
+
+/* the unfinished work: whose turn it is, how far it is, its steps */
+.two { display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: space-between; align-items: baseline; }
+.code { background: #fff; padding: 0; overflow: hidden; }
+.code svg { display: block; width: 100%; max-width: 320px; margin: 0 auto; fill: #000; shape-rendering: crispEdges; }
+.prog { display: block; width: 100%; height: 6px; margin: 8px 0 0; border-radius: 3px; background: #3a3a44; fill: var(--teal); }
+.card > .prog + .m { margin-top: 4px; }
+.steps { list-style: none; margin: 0; padding: 0; }
+.steps li { border-left: 4px solid var(--unk); padding: 0 0 14px 14px; margin-left: 6px; }
+.steps li.nx { border-color: var(--teal); }
+.steps li.dn { border-color: var(--ok); }
+.steps .m { display: block; }
+/* a finished step may have no short name: its beginning; the whole of it is on the website */
+.steps .dn > span:first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .fold summary { cursor: pointer; min-height: 44px; padding: 10px 0; color: var(--link); }
 
 /* a request: what the validator said, then its text as the hub rendered it */

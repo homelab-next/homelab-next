@@ -1743,6 +1743,7 @@ state, word and count comes from the function the page draws from.
 | `/app/requests.json` | the requests on the Approvals page, without their text and without a token; `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too; each request with `broker`, the card's [score line](#the-approvals-page-broker-stage-2b) and reasons, `score` null with the sentence in `said` when there is none, and `risk` as the board rates it |
 | `/app/request.json?request=` | one waiting request in full, with its form token for `POST /approvals/decide` when this person may decide |
 | `/app/brief.json` | the newest daily brief, as stored and in its page's words |
+| `/app/projects.json` | the open cards of the kanban register: projects with their steps, single tasks, whose turn it is, and how old the hub's copy is; and the design decisions, with what is built |
 | `/app/site.json` | what this hub's app is called, what to do when it cannot be reached, `features` (the parts of the app this hub has) and `api`, the version of all these answers |
 
 - **Who.** `/app` is withheld (`403` before any work is done). The two routes about requests follow
@@ -1764,6 +1765,23 @@ state, word and count comes from the function the page draws from.
   `not_shown_why` is the card's reason, `text_param` the parameter the proposal text is, and `notes`
   the card's other lines about the request (cut by the bridge, right-to-left letters, an unreadable
   header, compact JSON, a secret the lab keeps back).
+- **The unfinished work.** `projects.json` reads the copy that `/kanban` reads, and its counts and
+  ages come from that page's functions. What waits for the operator is first and what is parked last;
+  single tasks go by priority. `held` says whether the board has a card as `blocked` or `parked`; a parked
+  one is nobody's turn on the screen. A card may carry `short`, a name for a small screen, and the
+  next open step (or a card without steps) `waits_on` (`operator`, `lab`, `other`) with `waits_for`.
+  Without a short name the whole title is sent; without `waits_on` it is `null`, which is not the lab's
+  turn, and the screen says beside its count of what waits for the reader how many cards name nobody. A
+  step that is only a text counts, as open. `can_decide` says whether the reader is the operator meant. An old copy has a sentence in
+  `stale`; a register that cannot be read gives `why` and no list, never an empty one. The cards the
+  board makes from the request feed are not in it.
+- **The design decisions.** `decisions` is the list `adr.json` of the same copy, as `hnx registers adr` writes
+  it ([registers](registers.md)), whole: the open ones first, those that wait for a yes before the others.
+  **Accepted does not say built**: `open` is false only for a decision that is replaced, turned down, or
+  accepted with a `build` of `built` or `not_needed`; one that nobody wrote a `build` for stays open and says so.
+  A list that cannot be read, or that was delivered with an `error`, gives `decisions_why` and no list; a hub
+  that is given no `adr.json` says nothing of decisions. `pages` in the file (`main`, `pull`) is where their
+  pages are; without it there is no link. A project's `decisions` are the numbers (`ADR-0001`) its card names.
 - **Text.** Every string is plain text, for the app to insert as text. Only a field whose name ends
   in `_html` holds HTML, made by the hub's own renderer (`homelabnext.status.mdsafe`).
 - **Access log.** Polling is one line an hour per person and route; opening one request is a line
@@ -1782,14 +1800,16 @@ thing: a person's decision on a request, [sent as the website's own form](#decid
 | `/app/requests`, `/app/requests?request=` | the requests, and one in full, with its decision and a link to it on `/approvals` |
 | `/app/lab` | pins, lines, running jobs, every section, and when each source was last read |
 | `/app/reading?source=&item=` | one reading: what to do, its facts, runbook and trend |
+| `/app/projects`, `/app/projects?project=`, `/app/projects?decision=` | the unfinished work by whose turn it is, one project with its steps, one design decision with what is built |
 | `/app/more`, `/app/brief` | the website's wide pages and who is signed in; the daily brief |
+| `/app/hubs` | this hub's name, its address and who is signed in, with a code another phone's camera can read: the address of the app and, if it fits, the hub's name (`#v=1&name=`), nothing of a sign-in |
 
 - **Whose hub it is.** The code names no lab. `app` in `views.yml` gives `name`, `short_name` (under
   the icon) and `reach_hint` (what to do when the phone cannot reach the hub); each has a neutral word
   when it is left out, and a wrong one stops the hub at start with the key. The hub writes them into
   the app's page, because the phone needs them before and without an answer, together with the parts it
-  has: a hub without the Approvals page or the daily brief gets an app without them, and an old link to one
-  finds no such page. Another name is
+  has: a hub without the Approvals page, the daily brief or the registers gets an app without that part, and an
+  old link to it finds no such page. Another name is
   another page, so the phone loads it like a new version. A refusal (`403`) does not say whose hub it is.
 - **Left out on purpose.** The home page's Control plane cards are not in `home.json` and so not in
   the app: they are on the website, which *More* links.

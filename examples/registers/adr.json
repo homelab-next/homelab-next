@@ -1,0 +1,71 @@
+{
+  "schema": "homelabnext.adr_index/1",
+  "decisions": [
+    {
+      "number": 1,
+      "file": "0001-every-machine-has-a-second-backup.md",
+      "title": "Every machine has a second backup",
+      "summary": "A machine counts as saved only when two stores hold a copy.",
+      "status": "accepted",
+      "status_text": "accepted (by the owner, 2026-08-01)",
+      "date": "2026-08-01",
+      "build": "partly",
+      "build_done": 2,
+      "build_total": 3,
+      "build_as_of": "2026-09-20",
+      "related": [],
+      "pull_request": null
+    },
+    {
+      "number": 2,
+      "file": "0002-guests-get-a-network-of-their-own.md",
+      "title": "Guests get a network of their own",
+      "summary": "Guest devices never share a network with the lab.",
+      "status": "accepted",
+      "status_text": "accepted (by the owner, 2026-07-11)",
+      "date": "2026-07-11",
+      "build": null,
+      "build_done": null,
+      "build_total": null,
+      "build_as_of": null,
+      "related": [],
+      "pull_request": null
+    },
+    {
+      "number": 3,
+      "file": "0003-one-sign-in-for-every-page.md",
+      "title": "One sign-in for every page",
+      "summary": "Every page of the lab asks the same login server.",
+      "status": "accepted",
+      "status_text": "accepted (by the owner, 2026-06-02)",
+      "date": "2026-06-02",
+      "build": "built",
+      "build_done": null,
+      "build_total": null,
+      "build_as_of": null,
+      "related": [],
+      "pull_request": null
+    },
+    {
+      "number": 4,
+      "file": "0004-an-undo-for-a-day.md",
+      "title": "An undo for a day",
+      "summary": "What a person dismisses in the hub can be brought back for a day.",
+      "status": "proposed",
+      "status_text": "proposed",
+      "date": "2026-09-19",
+      "build": null,
+      "build_done": null,
+      "build_total": null,
+      "build_as_of": null,
+      "related": [
+        3
+      ],
+      "pull_request": 12
+    }
+  ],
+  "pages": {
+    "main": "https://code.example.com/example-lab/decisions/",
+    "pull": "https://code.example.com/example-lab/reviews/"
+  }
+}

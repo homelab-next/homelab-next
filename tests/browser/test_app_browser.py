@@ -46,7 +46,20 @@ SMOKE = Path(__file__).with_name("app_smoke.mjs")
 LONG = "https://node-a.example/" + "a-long-path-without-a-blank/" * 6
 WIDE = f"<table><tr>{'<td>' + LONG + '</td>'}{'<td>cell</td>' * 9}</tr></table><pre>{LONG}</pre>"
 #: words of the synthetic lab: none of them may be found in what the browser keeps
-LAB_WORDS = ("flow-a", "INV-001", "31000", "sensor-1.example.com", "operator", RID, DIGEST)
+PERSON = "robin-example"  # who is signed in
+LAB_WORDS = (
+    "flow-a",
+    "INV-001",
+    "31000",
+    "sensor-1.example.com",
+    PERSON,
+    "PRJ-001",
+    "file share",
+    "second backup",
+    RID,
+    DIGEST,
+)
+SIGNED = {**BOTH, "X-Auth-Request-Preferred-Username": PERSON}
 
 
 #: a day of the deciding steps: the risk of the request, and how long its text is
@@ -141,7 +154,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if how == "slow":
             time.sleep(2)
         passed = ("Host", "Origin", "Referer", "Sec-Fetch-Site", "Content-Type", "Accept")
-        headers = {**BOTH, **{k: self.headers[k] for k in passed if self.headers.get(k)}}
+        headers = {**SIGNED, **{k: self.headers[k] for k in passed if self.headers.get(k)}}
         conn = http.client.HTTPConnection(*edge.rig.srv.server_address[:2], timeout=20)
         conn.request("POST", self.path, body=body, headers=headers)
         answer = conn.getresponse()
@@ -180,9 +193,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if data and edge.mode in ("401", "redirect"):
             code = 401 if edge.mode == "401" else 302
             return self.reply(code, {} if code == 401 else {"Location": "/oauth2/sign_in"})
-        headers = {**BOTH, "X-Auth-Request-Groups": ""} if data and edge.mode == "403" else BOTH
+        headers = {**SIGNED, "X-Auth-Request-Groups": ""} if data and edge.mode == "403" else SIGNED
         if edge.mode == "viewer":
-            headers = VIEWER
+            headers = {**SIGNED, **{k: v for k, v in VIEWER.items() if k.endswith("-Groups")}}
         hub = edge.bare if edge.mode == "app-taken-off" else edge.rig
         conn = http.client.HTTPConnection(*hub.srv.server_address[:2], timeout=20)
         conn.request("GET", self.path, headers=headers)
@@ -324,7 +337,7 @@ def test_the_stand_in_gives_every_day_and_every_silence(edge):
 #: (``rendered`` in app.js): it blocks these two there, and nothing of them reaches the page
 BLOCKED = "Applying inline style violates the following Content Security Policy directive"
 BLOCKED_KINDS = {"style-src-attr inline", "style-src-elem inline"}
-VIEWS = 8
+VIEWS = 12
 DECIDE_VIEWS = 7  # at each width; four more are pictured by the deciding steps at 400
 LAB, READING = "/app/lab", "/app/reading"
 

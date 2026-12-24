@@ -20,6 +20,25 @@
       "items": {
         "$ref": "#/$defs/decision"
       }
+    },
+    "pages": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "main": {
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^https://[^\\s\"'<>\\\\?#]+/$(?!\\n)",
+          "description": "A page of main is at this address with its file name."
+        },
+        "pull": {
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^https://[^\\s\"'<>\\\\?#]+/$(?!\\n)",
+          "description": "A page in review is at this address with the pull request's number."
+        }
+      },
+      "description": "Where a person can read the pages. Added by whoever delivers the list; without it there is no link."
     }
   },
   "$defs": {

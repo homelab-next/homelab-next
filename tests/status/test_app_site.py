@@ -14,7 +14,7 @@ import yaml
 from test_app import Rig
 
 from homelabnext.status import appshell, cli, serve, webapp
-from homelabnext.status.app import BRIEF, NOT_CONNECTED, REQUESTS, SITE
+from homelabnext.status.app import BRIEF, NOT_CONNECTED, PROJECTS, REQUESTS, SITE
 from homelabnext.status.webapp import AppNames
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,10 +46,13 @@ def test_without_words_of_its_own_the_hub_names_no_lab(rig):
     r = rig()
     doc = r.get(SITE)
     assert {k: doc[k] for k in AppNames._fields} == AppNames()._asdict()
-    assert (doc["why"], doc["api"], doc["features"]) == (None, 1, ["requests", "brief"])
+    assert (doc["why"], doc["api"], doc["features"]) == (None, 1, ["requests", "brief", "projects"])
     page = said(r.raw("/app")[2])
     assert page["title"] == page["application-name"] == "Lab hub"
-    assert page["apple-mobile-web-app-title"] == "Hub" and page["hub-features"] == "requests brief"
+    assert (
+        page["apple-mobile-web-app-title"] == "Hub"
+        and page["hub-features"] == "requests brief projects"
+    )
 
 
 def test_the_hubs_words_stand_in_the_page_the_manifest_and_the_answer(rig):
@@ -82,7 +85,11 @@ def test_a_word_is_never_markup_and_never_a_place_for_another(rig):
 
 @pytest.mark.parametrize(
     ("without", "features", "route"),
-    [(("approvals",), ["brief"], REQUESTS), (("brief",), ["requests"], BRIEF)],
+    [
+        (("approvals",), ["brief", "projects"], REQUESTS),
+        (("brief",), ["requests", "projects"], BRIEF),
+        (("registers",), ["requests", "brief"], PROJECTS),
+    ],
 )
 def test_a_part_this_hub_does_not_have_is_not_listed(rig, without, features, route):
     r = rig(without=without)
