@@ -59,6 +59,8 @@
   loop: "{{ ['agents'] if status_hub_views_file | length > 0 else ['agents', 'views'] }}"
   register: status_hub_config
 
+# validate: the installed release's own checker judges the new file before it replaces the live one. A views.yml that names a
+# panel or key this release does not know stops the run and leaves the file as it is (the hub would refuse it at its next start).
 - name: Install the lab's own views (replacing the built-in menu)
   ansible.builtin.copy:
     src: "{{ status_hub_views_file }}"
@@ -66,6 +68,7 @@
     owner: root
     group: "{{ status_hub_group }}"
     mode: "0640"
+    validate: "{{ status_hub_hnx_bin }} status views check %s --registry {{ status_hub_config_dir }}/services.yml"
   register: status_hub_views_installed
   when: status_hub_views_file | length > 0
 
