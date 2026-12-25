@@ -55,6 +55,7 @@ Harder:
 - A rule-set bump has to start the settle period again. That cost is the point: no new version silently moves from alert to block.
 - Access-log correlation needs a shared request id across edge, filter and backend. The edge already sets one; the filter must propagate it.
 - The client address must be handed on by the edge (as a trusted-proxy header the filter reads, trusted only when the connection comes from the edge's own network). Without it every filter log line names the edge's address instead of the real client, and the alert stream loses its most useful axis against agentic traffic.
+- Decision 8 means a filter that is down lets every request through. **Once any rule is in block mode, filter-down becomes a security alert, not only an availability one** — an attacker who can crash the filter has switched it off. The virtual patch of an exploited hole must therefore not be the only protection in front of a service; it is the fast tool during the window while the vendor fix lands, layered with the service's own hardening, not in place of it. A house that locks everybody out because one filter died would be the worse trade, which is why Decision 8 keeps the bypass — but the alert that follows it is treated as a security event once anything blocks.
 
 Maintain:
 - A per-site detection-to-block promotion ledger (what fires, how often, false-positive verdict).
