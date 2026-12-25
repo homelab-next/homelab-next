@@ -288,6 +288,18 @@ def test_run_as_root_the_restore_reads_as_root_and_writes_as_the_results_owner(
     assert stat.S_IMODE((results / "r1" / "summary.json").stat().st_mode) == 0o644
 
 
+def test_an_export_folder_is_owner_only_under_an_open_umask(site, tmp_path):
+    seed_results(site)
+    dest = tmp_path / "e2"
+    before = os.umask(0o022)
+    try:
+        assert raptor.main(["hnx-raptor", "export", str(dest)]) == 0
+    finally:
+        os.umask(before)
+    (snap,) = list(dest.iterdir())
+    assert stat.S_IMODE(snap.stat().st_mode) == 0o700  # the stage, renamed
+
+
 def test_export_and_restore_refuse_a_tampered_snapshot(site, tmp_path):
     seed_results(site)
     dest = tmp_path / "e1"

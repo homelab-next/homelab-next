@@ -1202,7 +1202,8 @@ def export(cfg: dict, dest: str) -> int:
     os.makedirs(dest, exist_ok=True)
     stage = final + ".partial"
     shutil.rmtree(stage, ignore_errors=True)
-    os.makedirs(os.path.join(stage, "files"))
+    os.mkdir(stage, 0o700)  # owner-only from the start; it keeps the mode as the snapshot
+    os.mkdir(os.path.join(stage, "files"))
     rows, skipped, unreadable = [], 0, []
     for base, dirs, names in os.walk(
         src, followlinks=False, onerror=lambda e: unreadable.append(e.filename)

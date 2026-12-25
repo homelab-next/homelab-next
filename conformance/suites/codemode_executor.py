@@ -712,9 +712,10 @@ def _(ex):
             assert got == ERROR_REASON, f"the program read reason {got!r}, not {ERROR_REASON!r}"
             _error(_run(ex, escaped[lang], b, language=lang), "broker", "an escaping error reply")
         # an endpoint nothing answers on: a socket held bound but not listening for the run, so
-        # the port cannot be taken by anything else meanwhile
+        # the port cannot be taken by anything else meanwhile.  On a number of its own: a declared
+        # one the stand-in broker has just served may still be held
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as held:
-            held.bind(_bind(ex))
+            held.bind((_bind(ex)[0], 0))
             host, port = held.getsockname()[:2]
             box = _Gone(BrokerEndpoint(host, port, secrets.token_hex(16)))
             res = _run(ex, unreachable[lang], box, language=lang)

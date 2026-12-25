@@ -314,7 +314,8 @@ a loopback address unless `allow_plaintext=True` (the same rule as `TrinoLake`).
 **Every reader signs in to the engine** (ADR-0033 decision 6: the row filters of
 `lake-access.json` are keyed on the session user, so a user named by a bare header would make
 every ceiling honour-system).  `credential` is a secret reference (`secret:<name>`, never a
-value), delivered in `HNX_SECRET_<NAME>` (`homelabnext.registry.model.secret_env_name`):
+value), delivered in `HNX_SECRET_<NAME>` (`homelabnext.registry.model.secret_env_name`)
+or handed over as `password_reader` by a caller that reads it from a file:
 the reader's password in the engine's per-reader password file.  The engine client sends it as
 HTTP Basic for the reader's login (`homelabnext.lake.trino_http.engine_login`;
 `reader_secret` is the conventional name).  `catalog_credential` is a second secret

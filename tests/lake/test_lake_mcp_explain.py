@@ -173,7 +173,6 @@ def real_client(tmp_path, **options):
 
 @pytest.fixture(autouse=True)
 def _explain_io_is_the_clients_own(tmp_path, monkeypatch):
-    monkeypatch.setenv("HNX_SECRET_LAKE_MCP_READER_PASSWORD", "")
     monkeypatch.setattr(Engine, "explain_io", type(real_client(tmp_path)).explain_io, raising=False)
 
 

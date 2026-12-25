@@ -55,15 +55,14 @@ class _Engine:
     def __init__(self, live: Mapping[str, Any], password: str, deadline: float, usage: type):
         from homelabnext.conform.adapters._env import AdapterConfigError
         from homelabnext.conform.adapters.lake import make_clients
-        from homelabnext.registry.model import secret_env_name
 
-        os.environ[secret_env_name(CREDENTIAL_REF)] = password
         try:
             engine, _catalog = make_clients(
                 domain=live["domain"],
                 warehouse=live["warehouse"],
                 user=live.get("user", "analyzer:blue"),
                 credential=CREDENTIAL_REF,
+                password_reader=lambda: password,
                 ca_file=live.get("ca_file"),
             )
         except (AdapterConfigError, LakeError, LookupError, ValueError) as exc:

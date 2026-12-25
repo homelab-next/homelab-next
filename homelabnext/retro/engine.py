@@ -8,7 +8,6 @@ cancelled by the client and raises :class:`~homelabnext.lake.errors.LakeError`.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from typing import Any
 
@@ -44,23 +43,22 @@ class Engine:
 
 def open_engine(live: Mapping[str, Any], *, deadline_s: float) -> Engine:
     """The engine client for the job: ``live`` is the settings' ``lake`` section; its
-    ``credential_file`` is read here (owner-only, 0600) and the password is kept in the process
-    environment under :data:`CREDENTIAL_REF`, never in an argument."""
+    ``credential_file`` is read here (owner-only, 0600) and the password is handed to the client
+    inside this process, never on a command line or in the environment."""
     from homelabnext.conform.adapters._env import AdapterConfigError
     from homelabnext.conform.adapters.lake import make_clients
-    from homelabnext.registry.model import secret_env_name
 
     try:
         password = read_secret_file(live["credential_file"], "lake.credential_file")
     except SecretFileError as exc:
         raise RetroError(str(exc)) from None
-    os.environ[secret_env_name(CREDENTIAL_REF)] = password
     try:
         client, _catalog = make_clients(
             domain=live["domain"],
             warehouse=live["warehouse"],
             user=live.get("user", DEFAULT_USER),
             credential=CREDENTIAL_REF,
+            password_reader=lambda: password,
             ca_file=live.get("ca_file"),
         )
     except (AdapterConfigError, LakeError, LookupError, ValueError) as exc:
