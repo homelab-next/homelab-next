@@ -6,10 +6,10 @@
   "min_lines": 5
  },
  "summary": {
-  "clones": 54,
-  "duplicated_lines": 922,
-  "total_lines": 311256,
-  "duplicated_percent": 0.3
+  "clones": 56,
+  "duplicated_lines": 967,
+  "total_lines": 337185,
+  "duplicated_percent": 0.29
  },
  "increases": [
   {
@@ -41,6 +41,11 @@
    "reason": "artex-cc ships one self-contained file to its guest, without the homelabnext wheel: the MCP SDK plumbing of homelabnext/mcp/server.py is repeated, not imported",
    "from": 821,
    "to": 922
+  },
+  {
+   "reason": "raptor, ghidra and technitium restores each carry the same short as_owner helper: each script is a single stdlib-only file installed on its own guest and cannot import a shared one",
+   "from": 922,
+   "to": 967
   }
  ],
  "clones": {
@@ -54,6 +59,21 @@
    ],
    "fingerprints": [
     "092244c05f"
+   ]
+  },
+  "0559195126892179": {
+   "tokens": 106,
+   "lines": 16,
+   "count": 1,
+   "files": [
+    "modules/ghidra/roles/ghidra/files/hnx_ghidra_analyze.py",
+    "modules/technitium/roles/technitium/files/technitium_ctl.py"
+   ],
+   "fingerprints": [
+    "008e2358de",
+    "05dd6603d0",
+    "0e2da1b4b3",
+    "13cb392f4f"
    ]
   },
   "090a0ca506a53791": {
@@ -353,6 +373,21 @@
    ],
    "fingerprints": [
     "010ff94c5f"
+   ]
+  },
+  "93ced2a04e9528ed": {
+   "tokens": 93,
+   "lines": 13,
+   "count": 1,
+   "files": [
+    "modules/ghidra/roles/ghidra/files/hnx_ghidra_analyze.py",
+    "modules/raptor/roles/raptor/files/hnx_raptor.py"
+   ],
+   "fingerprints": [
+    "008e2358de",
+    "05dd6603d0",
+    "0e2da1b4b3",
+    "13cb392f4f"
    ]
   },
   "9ea72866093e09af": {
