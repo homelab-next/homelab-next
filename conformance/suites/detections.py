@@ -14,7 +14,7 @@ SUITE = Suite(
     "detections",
     "detection engine: shipped must-fire fixtures fire, must-not-fire fixtures stay silent",
     "conformance.protocols.detections:DetectionTarget",
-    version="1.0.0",
+    version="1.0.1",
 )
 
 

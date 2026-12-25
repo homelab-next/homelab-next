@@ -784,7 +784,9 @@
           "tlp-ceiling",
           "turn-records"
         ],
-        "schemas": {}
+        "schemas": {
+          "agent/report_result": 1
+        }
       },
       "patches": [
         {
@@ -1072,6 +1074,25 @@
             "homelabnext.workflows.validate"
           ],
           "date": "2026-12-19",
+          "retroactive": []
+        },
+        {
+          "patch": 1,
+          "suite_digest": "722db04b74918698216fabfa1adbb5fe50209a123741a33430dad9c047a9417b",
+          "closure": [
+            "conformance.fakes.inference_target",
+            "conformance.fakes.openai_server",
+            "conformance.protocols",
+            "conformance.protocols.inference",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.inference",
+            "homelabnext",
+            "homelabnext.status",
+            "homelabnext.status.model",
+            "homelabnext.tlp"
+          ],
+          "date": "2026-12-25",
           "retroactive": []
         }
       ]

@@ -127,14 +127,20 @@ class CheckSpec:
     until: str | None = None
     #: ``{"should": "1.0", "must": "1.3"}``: the severity each minor holds it at, when raised
     severity_since: Mapping[str, str] | None = None
+    #: why the check binds every version of its major whatever its ``since`` (a security fix,
+    #: ADR-0041 decision 11)
+    retroactive: str | None = None
 
     def live_at(self, version: str) -> bool:
         """True when the check runs at contract ``version``: ``since`` is at most it, and
-        ``until``, if any, is above it."""
+        ``until``, if any, is above it.  A ``retroactive`` check runs at every minor of the major
+        of its ``since``."""
         from .versions import parse
 
         v = parse(version)
-        return parse(self.since) <= v and (self.until is None or v < parse(self.until))
+        since = parse(self.since)
+        arrived = since <= v or (bool(self.retroactive) and since[0] == v[0])
+        return arrived and (self.until is None or v < parse(self.until))
 
     def severity_at(self, version: str) -> str:
         """The severity the check has at contract ``version``: the entry of ``severity_since``
@@ -185,6 +191,7 @@ class Suite:
         since: str = "1.0",
         until: str | None = None,
         severity_since: Mapping[str, str] | None = None,
+        retroactive: str | None = None,
     ) -> Callable[[Callable[[Any], Any]], Callable[[Any], Any]]:
         from .versions import parse
 
@@ -195,6 +202,8 @@ class Suite:
         if id in self._specs:
             raise ValueError(f"duplicate check id {id!r} in suite {self.name!r}")
         parse(since, contract=True)
+        if retroactive is not None and not retroactive.strip():
+            raise ValueError(f"check {id!r}: retroactive needs a reason")
         if until is not None and parse(until, contract=True) <= parse(since):
             raise ValueError(f"check {id!r}: until {until!r} must be above since {since!r}")
         if severity_since is not None:
@@ -216,7 +225,16 @@ class Suite:
 
         def deco(fn: Callable[[Any], Any]) -> Callable[[Any], Any]:
             self._specs[id] = CheckSpec(
-                id, summary, severity, tuple(requires), fn, skippable, since, until, severity_since
+                id,
+                summary,
+                severity,
+                tuple(requires),
+                fn,
+                skippable,
+                since,
+                until,
+                severity_since,
+                retroactive,
             )
             return fn
 

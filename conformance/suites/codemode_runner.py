@@ -41,8 +41,16 @@ SUITE = Suite(
     "the codemode.execute handler: schema results, denials as values, a journal of every call, "
     "pause on submit, resume without replay, the broker's cap",
     "conformance.protocols.codemode_runner:CodemodeRunner",
-    version="1.0.0",
+    version="1.0.1",
 )
+
+#: the schemas the contract exchanges, by ``$id`` name and major (ADR-0041 decision 8)
+SCHEMAS = {
+    "agent/report_result": 1,
+    "codemode/execution_request": 1,
+    "codemode/execution_result": 1,
+    "codemode/journal_step": 1,
+}
 
 TOKENS = ["codemode-tokens"]
 ARGS = {"name": ArgSpec("str")}

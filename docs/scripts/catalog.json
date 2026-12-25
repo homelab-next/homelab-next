@@ -976,6 +976,25 @@
     },
     {
       "exit": {
+        "0": "every suite agrees with its lock",
+        "1": "a change is refused, or something could not be read",
+        "2": "the base commit cannot be used"
+      },
+      "id": "contract-check",
+      "inputs": "conformance/ (suites, protocols, fakes, versions/), schemas/, CHANGELOG.md, the module manifests; the base commit's locks (--base)",
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per problem (the suite, what changed, the bump it needs) and a summary",
+      "owner": "maintainers",
+      "path": "tools/contract_check.py",
+      "purpose": "Fail when a suite's contract changes without the version, patch record and lock that say so (ADR-0041 decision 9).",
+      "status": "active",
+      "trigger": [
+        "make:gates"
+      ]
+    },
+    {
+      "exit": {
         "0": "clean",
         "1": "a seam has no contract test",
         "2": "usage error or an unresolvable range"

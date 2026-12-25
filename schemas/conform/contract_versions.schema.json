@@ -50,6 +50,11 @@
           "uniqueItems": true,
           "items": {"type": "string", "minLength": 1},
           "description": "Ids of the checks this patch added that bind every version of the major."
+        },
+        "retroactive_checks": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/check"},
+          "description": "The surface entries of those checks that the newest entry's surface does not hold."
         }
       }
     },
@@ -61,26 +66,7 @@
       "properties": {
         "checks": {
           "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["id", "severity", "summary", "requires", "skippable", "since", "until", "severity_since"],
-            "properties": {
-              "id": {"type": "string", "minLength": 1},
-              "severity": {"enum": ["must", "should"]},
-              "summary": {"type": "string"},
-              "requires": {"type": "array", "items": {"type": "string"}},
-              "skippable": {"type": "boolean"},
-              "since": {"$ref": "#/$defs/version"},
-              "until": {"oneOf": [{"$ref": "#/$defs/version"}, {"type": "null"}]},
-              "severity_since": {
-                "oneOf": [
-                  {"type": "null"},
-                  {"type": "object", "additionalProperties": {"$ref": "#/$defs/version"}}
-                ]
-              }
-            }
-          }
+          "items": {"$ref": "#/$defs/check"}
         },
         "members": {
           "type": "array",
@@ -148,6 +134,26 @@
           "type": "object",
           "description": "Schemas the contract exchanges: the $id name (for example platform/guest) to its major.",
           "additionalProperties": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "severity", "summary", "requires", "skippable", "since", "until", "severity_since"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "severity": {"enum": ["must", "should"]},
+        "summary": {"type": "string"},
+        "requires": {"type": "array", "items": {"type": "string"}},
+        "skippable": {"type": "boolean"},
+        "since": {"$ref": "#/$defs/version"},
+        "until": {"oneOf": [{"$ref": "#/$defs/version"}, {"type": "null"}]},
+        "severity_since": {
+          "oneOf": [
+            {"type": "null"},
+            {"type": "object", "additionalProperties": {"$ref": "#/$defs/version"}}
+          ]
         }
       }
     },

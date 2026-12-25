@@ -425,7 +425,9 @@
           }
         ],
         "features": [],
-        "schemas": {}
+        "schemas": {
+          "agent/report_result": 1
+        }
       },
       "patches": [
         {
@@ -727,6 +729,24 @@
             "homelabnext.workflows.validate"
           ],
           "date": "2026-12-19",
+          "retroactive": []
+        },
+        {
+          "patch": 1,
+          "suite_digest": "d3af86897097192cf90bb1b3344c1abdfc5517be571c3d1dde65e738d3ffd2c9",
+          "closure": [
+            "conformance.fakes.code_executor",
+            "conformance.protocols",
+            "conformance.protocols.codemode_executor",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.codemode_executor",
+            "homelabnext",
+            "homelabnext.codemode",
+            "homelabnext.codemode.model",
+            "homelabnext.codemode.render"
+          ],
+          "date": "2026-12-25",
           "retroactive": []
         }
       ]

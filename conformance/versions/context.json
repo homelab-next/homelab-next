@@ -685,6 +685,23 @@
           ],
           "date": "2026-12-19",
           "retroactive": []
+        },
+        {
+          "patch": 1,
+          "suite_digest": "03cb7c0ec3c146073d6a1f893b7f4caeb3ac0e26e5545c7bb458f0151c462069",
+          "closure": [
+            "conformance.fakes.context_store",
+            "conformance.protocols",
+            "conformance.protocols.context",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.context",
+            "homelabnext",
+            "homelabnext.context",
+            "homelabnext.context.model"
+          ],
+          "date": "2026-12-25",
+          "retroactive": []
         }
       ]
     }
