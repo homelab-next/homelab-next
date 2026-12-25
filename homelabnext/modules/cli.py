@@ -111,6 +111,9 @@ keyring, each fallback a note.  With ``--json`` the notes also go to stderr.  Th
 is the draft ``examples/modules/slots.yml``.  A path given on the command line must exist.
 
 Exit: 0 clean, 1 problems, 2 usage or an input that cannot be read, 100 an internal error.
+``hnx modules remove ID --base REV | --ci-base [--run --record FILE]``
+    the removal of a module the site no longer selects (:mod:`homelabnext.modules.remove`,
+    docs/modules/remove.md): the plan, or with ``--run`` the steps.
 """
 
 from __future__ import annotations
@@ -501,6 +504,11 @@ def _parser() -> argparse.ArgumentParser:
         "--ci-base", action="store_true", help="pick the base like tools/schema_check.py --ci-base"
     )
     g.add_argument("--json", action="store_true")
+    from homelabnext.modules import remove
+
+    remove.add_arguments(
+        sub.add_parser("remove", help="remove a module the site no longer selects (plan, or --run)")
+    )
     return ap
 
 
@@ -837,6 +845,10 @@ def _run(args: argparse.Namespace) -> int:
         return _swap_check(args)
     if args.cmd == "swap-gate":
         return _swap_gate(args)
+    if args.cmd == "remove":
+        from homelabnext.modules import remove
+
+        return remove.main(args)
     if args.cmd == "tlp-backfill":
         return _tlp_backfill(args)
     if args.cmd == "patch-build":

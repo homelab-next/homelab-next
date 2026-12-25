@@ -911,6 +911,26 @@ def module_reader(tree: Tree, budget: Budget | None = None) -> ModuleReader:
     return ModuleReader(tree, budget)
 
 
+def _timer_unit_problems(mid: str, doc: Doc, mod_dir: Path) -> tuple[list[str], list[str]]:
+    """A ``timer:`` job's ``unit`` is a timer its role names (a unit file, a template or a task).
+    Where the role builds names the evaluator cannot resolve, a note instead of a problem."""
+    out: list[str] = []
+    notes: list[str] = []
+    for job in doc.get("contributes", {}).get("scheduler_jobs", []):
+        if "unit" not in job:
+            continue
+        role = job["timer"].removeprefix("timer:").split("/", 1)[0]
+        names, unread = mounts.timer_names(mid, mod_dir, role)
+        if job["unit"] in names:
+            continue
+        said = f"{job['timer']}: unit {job['unit']} is not a timer role:{role} names"
+        if unread:
+            notes.append(f"{mid}: {said}, but some of its names cannot be resolved")
+        else:
+            out.append(said)
+    return out, notes
+
+
 def _record_problems(doc: Doc, mod_dir: Path, load) -> list[str]:
     """Each contributed file of a :data:`VALIDATED_KINDS` kind validates against its record type;
     files the rules index into have the shape they index."""
@@ -2051,6 +2071,9 @@ def check(
                 problems += [
                     Problem(n, p) for p in mr.staging_proof_problems(m, _staging_proof_allowed())
                 ]
+            said, unsure = _timer_unit_problems(n, m, d)
+            problems += [Problem(n, p) for p in said]
+            notes += unsure
             excused = state_debt.excused(n)
             if excused is not None:
                 problems += [Problem(n, p) for p in mr.state_problems(m, d, load, *excused[:3])]

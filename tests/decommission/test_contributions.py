@@ -145,18 +145,21 @@ def test_a_declared_kind_not_looked_at_is_not_proven_and_fails_strict(repo, tmp_
     assert main([*args, "--json"]) == 1
     doc = json.loads(capsys.readouterr().out)
     assert doc["verdict"] == "UNRESOLVED"
-    assert doc["not_proven"] == ["firewall_rules", "secrets"]
+    assert doc["not_proven"] == ["rows", "firewall_rules", "secrets"]
     assert main(args) == 1
-    assert "not proven: firewall_rules, secrets\nverdict:" in capsys.readouterr().out
+    assert "not proven: rows, firewall_rules, secrets\nverdict:" in capsys.readouterr().out
 
 
 def test_a_full_census_of_a_clean_removal_passes_strict(repo, tmp_path, capsys):
-    path = _inventory(tmp_path, labelled=EMPTY, rows=[])
+    path = _inventory(tmp_path, labelled=EMPTY)
+    registry = tmp_path / "services.yml"
+    registry.write_text("services: {}\n")
     doc = json.loads(path.read_text())
     doc["volumes"] = [{"host": "data", "unused_anonymous": 0, "unread": [], "found": []}]
     doc["notify_pairs"] = []
     path.write_text(json.dumps(doc))
-    code, got, verdict, _ = _run(capsys, repo, "--running", str(path), "--strict")
+    args = ("--running", str(path), "--services", str(registry), "--strict")
+    code, got, verdict, _ = _run(capsys, repo, *args)
     assert (code, verdict) == (0, "CLEAN")
     # skipped, but never declared by any manifest
     assert got["dashboards"]["status"] == got["alert_rules"]["status"] == "SKIP"
@@ -299,11 +302,11 @@ def test_the_plane_is_a_module_plane_not_a_guest_plane():
     assert not MODULE_PLANES & set(PLANES)
 
 
-def _audit(kind: str, inventory: dict, secrets=None, ids=(), **subject):
+def _audit(kind: str, inventory: dict, secrets=None, ids=(), services=None, **subject):
     """One kind's result for a hand-made module ``store`` that declares it."""
     s = contributions.Subject("store", "0" * 40, declared={kind: 1}, **subject)
     doc = {"schema_version": "1.0", **inventory}
-    report = contributions.audit(s, doc, secrets, ids)
+    report = contributions.audit(s, doc, secrets, ids, services)
     (result,) = [r for r in report.results if r.plane == kind]
     return result, kind in report.not_proven
 
@@ -380,7 +383,7 @@ def test_a_role_timer_whose_unit_cannot_be_told_is_not_proven(repo):
 
 
 def test_a_providers_row_that_still_answers_is_review():
-    result, _ = _audit("rows", {"rows": ["samples"]}, shared_rows={"samples"})
+    result, _ = _audit("rows", {}, services=["samples"], shared_rows={"samples"})
     assert result.status == "REVIEW"
 
 
@@ -388,3 +391,8 @@ def test_a_declared_pair_with_no_module_still_counts():
     pairs = {"notify_pairs": [{"problem": "Store: down", "recovery": "Store: up"}]}
     result, _ = _audit("notify_pairs", pairs, notify={"Store: down"})
     assert result.status == "REMNANT"
+
+
+def test_a_timer_with_a_unit_is_looked_for_by_that_name():
+    result, _ = _audit("units", {"units": []}, units={"feed-pull"})
+    assert result.status.name == "CLEAN"

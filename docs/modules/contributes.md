@@ -18,7 +18,7 @@ The core builds each registry from every selected module's entries; **the core k
 | `services` | `platform/service` rows; host names a module host role | hand-kept rows; health, metrics, front-door routes, DNS, topology, dataflow derive from them |
 | `status_sources` | `status:<id>` declared on the module's own rows; the list and the rows' sources are equal | collector lists |
 | `notify_pairs` | inline `{problem, recovery}`: **the notifier's only source** (code stops registering pairs) | a title-keyed dictionary |
-| `scheduler_jobs` | a `fleet_units` spec file, or `timer:<own role>/<name>` | per-feature scheduler blocks |
+| `scheduler_jobs` | a `fleet_units` spec file, or `timer:<own role>/<name>` with `unit`, the timer it installs | per-feature scheduler blocks |
 | `lake_tables` | a `platform/lake_table` record file (draft 1.0); the core's OCSF tables get the same records | the lake-maintenance list |
 | `preflight` | `{role, hook: readiness\|health}` | a preflight monolith with product branches |
 | `mcp_servers` | a `platform/mcp_server` record | per-runtime client configs |

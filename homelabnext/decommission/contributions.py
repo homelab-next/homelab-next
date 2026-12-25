@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from homelabnext.gitbase import ci_base_from_env
 from homelabnext.modules import loader as ld
 from homelabnext.modules import mounts
 from homelabnext.modules import rules as mr
@@ -37,9 +38,12 @@ __all__ = [
     "ModuleReport",
     "Subject",
     "audit",
+    "base_inputs",
     "module_ids_at",
     "read_inventory",
+    "read_services",
     "read_snapshot_secrets",
+    "service_rows",
     "subject_at",
 ]
 
@@ -59,7 +63,6 @@ KINDS = (
 
 #: why a kind the census does not hold has nothing to read it (ADR-0040 build table, step 10)
 _NOT_GATHERED = {
-    "rows": "the census does not gather service rows by name",
     "sso_clients": "not gathered: a read adapter exists, but no role runs it yet",
     "dns_records": "not gathered: a read adapter exists, but no role runs it yet",
     "firewall_rules": "not gathered: there is no read adapter yet",
@@ -90,7 +93,7 @@ class Subject:
     keep: set[tuple[str, str]] = field(default_factory=set)  # identifiers with on_remove: keep
     #: per kind of :data:`KINDS` the manifest says the module makes: how many entries say so
     declared: dict[str, int] = field(default_factory=dict)
-    #: ``timer:<role>/<name>`` jobs -> the unit names the role may give it (the manifest names none)
+    #: ``timer:<role>/<name>`` jobs with no ``unit`` -> the names the role may give the timer
     timers: dict[str, set[str]] = field(default_factory=dict)
     #: a provider's service row keys: a successor may run under the same names
     shared_rows: set[str] = field(default_factory=set)
@@ -177,7 +180,9 @@ def subject_at(repo: Path, base: str, mid: str, places: Iterable[str]) -> Subjec
         else:
             out.rows = rows
         for job in doc.get("contributes", {}).get("scheduler_jobs", []):
-            if "timer" in job:
+            if "unit" in job:
+                out.units.add(str(job["unit"]).removeprefix("hnx-"))
+            elif "timer" in job:
                 role, _, name = str(job["timer"]).removeprefix("timer:").partition("/")
                 out.timers[job["timer"]] = {name, f"{role.replace('_', '-')}-{name}"}
         out.notify = {str(p["problem"]) for p in doc.get("contributes", {}).get("notify_pairs", [])}
@@ -226,6 +231,25 @@ def module_ids_at(repo: Path, sha: str, places: Iterable[str]) -> set[str]:
     return {name for place in places for name in se.base_dirs(repo, sha, place)}
 
 
+def base_inputs(
+    root: Path, overlay: Path | None, *, examples: bool, base: str | None, ci_base: bool
+) -> tuple[Path, list[str], str, ld.Tree]:
+    """What names a module at a base: the repository whose commit is the base (the overlay's, if
+    one is given), where its modules lie there, the base revision and the modules of the tree."""
+    repo = overlay or root
+    places = ["lab/modules"] if overlay else ["modules"]
+    if examples and not overlay:
+        places.append("examples/modules")
+    if ci_base:
+        base, why = ci_base_from_env(repo)
+        if base is None:
+            raise ValueError(f"no base: {why}")
+    tree, _ = ld.discover(
+        root / "modules", root / "examples" / "modules" if examples else None, overlay
+    )
+    return repo, places, str(base), tree
+
+
 def read_inventory(path: str | Path) -> dict[str, Any]:
     """The census file, read with the loader's bounds and held to its schema."""
     doc = ld.load_input(path)
@@ -233,6 +257,20 @@ def read_inventory(path: str | Path) -> dict[str, Any]:
     if errs:
         raise ValueError(_shown(f"inventory {path}: schema: {errs[0]}"))
     return doc
+
+
+def service_rows(doc: Any, where: str) -> Mapping[str, Any]:
+    """The rows of a registry document (``services``: name -> row)."""
+    rows = doc.get("services") if isinstance(doc, Mapping) else None
+    if not isinstance(rows, Mapping) or not all(
+        isinstance(k, str) and isinstance(v, Mapping) for k, v in rows.items()
+    ):
+        raise ValueError(f"registry {where}: services is not a mapping of row name to row")
+    return rows
+
+
+def read_services(path: str | Path) -> Mapping[str, Any]:
+    return service_rows(ld.load_input(path), str(path))
 
 
 def read_snapshot_secrets(path: str | Path) -> list[str] | str | None:
@@ -475,11 +513,19 @@ def _kind(
     inventory: Mapping[str, Any] | None,
     snapshot: Any,
     ids: set[str],
+    services: Iterable[str] | None,
 ) -> Result:
     if kind in _NO_READER:
         return Result(kind, Status.SKIP, "no reader yet: no label carrier and no census read")
     if kind == "secrets":
         return _secrets(s, inventory, snapshot)
+    if kind == "rows":
+        # the site's registry is the truth for service rows, not a host
+        if services is None:
+            return Result(kind, Status.SKIP, "no registry file (--services)")
+        res = _plain_kind(s, kind, list(services), lambda n: ld._bound_to(kind, n, ids))
+        res.detail = res.detail.replace("in the census", "in the site's registry")
+        return res
     if inventory is None:
         return Result(kind, Status.SKIP, "no census file (--running)")
     if kind == "volumes":
@@ -518,11 +564,12 @@ def audit(
     inventory: Mapping[str, Any] | None,
     secret_names: list[str] | str | None,
     ids: Iterable[str],
+    services: Iterable[str] | None = None,
 ) -> ModuleReport:
     """One result per kind of :data:`KINDS` for ``subject``; ``ids`` are the module ids a bound
-    name may belong to."""
+    name may belong to, ``services`` the row names of the site's registry."""
     ids = {*ids, subject.id}
-    results = [_kind(subject, k, inventory, secret_names, ids) for k in KINDS]
+    results = [_kind(subject, k, inventory, secret_names, ids, services) for k in KINDS]
     for r in results:
         n = subject.declared.get(r.plane)
         if n and (r.status is Status.SKIP or r.partial):

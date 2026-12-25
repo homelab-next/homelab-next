@@ -1870,6 +1870,12 @@
               "maxLength": 128,
               "pattern": "^timer:[a-z][a-z0-9_]*/[a-z][a-z0-9]*(?:-[a-z0-9]+)*$(?!\\n)",
               "description": "A timer of one of the module's OWN roles (timer:<role>/<name>)."
+            },
+            "unit": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^hnx-[a-z0-9]+(?:-[a-z0-9]+)*$(?!\\n)",
+              "description": "The systemd timer's name without .timer, as the role installs it."
             }
           }
         }

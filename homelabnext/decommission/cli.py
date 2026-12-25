@@ -47,6 +47,7 @@ def _parser() -> argparse.ArgumentParser:
     which.add_argument("--base", help="the commit whose manifest says what the module was")
     which.add_argument("--ci-base", action="store_true", help="pick the base as CI does")
     mod.add_argument("--running", help="the census (platform/module_inventory)")
+    mod.add_argument("--services", help="the site's registry: the truth for service rows")
     mod.add_argument("--site", help="the site selection; needed for --control")
     mod.add_argument("--overlay", help="a private overlay: the base is its commit (lab/modules/)")
     mod.add_argument("--examples", action="store_true", help="also the example modules")
@@ -94,7 +95,6 @@ def _module_usage(args: argparse.Namespace) -> str | None:
 
 
 def _module_check(args: argparse.Namespace) -> int:
-    from homelabnext.gitbase import ci_base_from_env
     from homelabnext.modules import loader as ld
     from homelabnext.modules.census import NAME_RE
 
@@ -106,18 +106,8 @@ def _module_check(args: argparse.Namespace) -> int:
     here = Path(__file__).resolve().parents[2]
     root = Path(args.root[0]).resolve() if args.root else here
     overlay = Path(args.overlay).resolve() if args.overlay else None
-    repo = overlay or root
-    places = ["lab/modules"] if overlay else ["modules"]
-    if args.examples and not overlay:
-        places.append("examples/modules")
-    base = args.base
-    if args.ci_base:
-        base, why = ci_base_from_env(repo)
-        if base is None:
-            raise ValueError(f"no base: {why}")
-
-    tree, _ = ld.discover(
-        root / "modules", root / "examples" / "modules" if args.examples else None, overlay
+    repo, places, base, tree = mc.base_inputs(
+        root, overlay, examples=args.examples, base=args.base, ci_base=args.ci_base
     )
     site_path = args.site
     if site_path is None and overlay and (overlay / "lab" / "modules.yml").is_file():
@@ -139,11 +129,16 @@ def _module_check(args: argparse.Namespace) -> int:
     inventory = mc.read_inventory(args.running) if args.running else None
     secrets = mc.read_snapshot_secrets(args.snapshot) if args.snapshot else None
 
+    services = args.services
+    if services is None and overlay and (overlay / "lab" / "services.yml").is_file():
+        services = overlay / "lab" / "services.yml"
+    rows = list(mc.read_services(services)) if services else None
+
     if args.control:
         if args.control not in selected:
             raise ValueError(f"--control {args.control}: the site does not select it")
         live = mc.subject_at(repo, base, args.control, places)
-        ctl = mc.audit(live, inventory, secrets, ids | {live.id})
+        ctl = mc.audit(live, inventory, secrets, ids | {live.id}, rows)
         if not ctl.remnants:
             if ctl.measured == 0:
                 print(
@@ -157,7 +152,7 @@ def _module_check(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 1
-    report = mc.audit(subject, inventory, secrets, ids)
+    report = mc.audit(subject, inventory, secrets, ids, rows)
     if subject.id in selected:
         report.results.insert(
             0, Result("selection", Status.INFO, "the site still selects this module")
@@ -199,11 +194,19 @@ def main(argv: list[str] | None = None) -> int:
             said = "".join(c if c.isprintable() else "?" for c in str(exc)[:600])
             print(f"hnx decommission: {said}", file=sys.stderr)
             return 2
-    given = (args.base, args.ci_base, args.running, args.site, args.overlay, args.examples)
+    given = (
+        args.base,
+        args.ci_base,
+        args.running,
+        args.services,
+        args.site,
+        args.overlay,
+        args.examples,
+    )
     if any(given):
         print(
-            "hnx decommission: --base, --ci-base, --running, --site, --overlay and --examples "
-            "go with --module",
+            "hnx decommission: --base, --ci-base, --running, --services, --site, --overlay and "
+            "--examples go with --module",
             file=sys.stderr,
         )
         return 2

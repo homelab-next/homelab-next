@@ -119,7 +119,7 @@ Modules leave objects outside their own directory, and `--module` is the audit f
 
 ```
 hnx decommission check --module ntfy --base main --running inventory.json \
-    [--snapshot state.json] [--site site.yml --control OTHER_ID] [--examples | --overlay DIR]
+    [--services services.yml] [--snapshot state.json] [--site site.yml --control OTHER_ID] [--examples | --overlay DIR]
 ```
 
 - The module's names and identifiers come from its manifest **at the base commit**, so it may
@@ -128,12 +128,14 @@ hnx decommission check --module ntfy --base main --running inventory.json \
   `--ci-base` picks it as CI does.
 - `--running` is the census (`platform/module_inventory`, from `hnx modules gather`). From
   `--snapshot` only secret names are read.
+- `--services` is the site's registry (the overlay's `lab/services.yml` by default with
+  `--overlay`). It, not a host, says which service rows exist.
 - Statuses and exit codes are those above. Each kind has one result and says how many it looked
   at. `CLEAN` is said only when everything the manifest declares of a kind was looked at: a kind
   nobody gathered, in whole or in part, is `SKIP` with the reason.
 - In part, for example: a declared path outside what the census lists (it lists the folders in
   the data root, and below them only mounts, binds and volumes), and a `timer:<role>/<name>`
-  job, whose unit name the manifest does not give (`<name>` or `<role>-<name>` running is a
+  job with no `unit`, so the manifest does not name its timer (`<name>` or `<role>-<name>` running is a
   remnant). Template units (`hnx-<name>@`) are not in the census at all.
 - When the base manifest says the module makes objects of a skipped kind, the line says so and
   the kind is listed after the results as `not proven` (`not_proven` in `--json`). A service row
@@ -146,7 +148,7 @@ hnx decommission check --module ntfy --base main --running inventory.json \
 
 | Kind | It is the module's when | Read today |
 |---|---|---|
-| `units`, `agents`, `mcp_servers`, `rows`, `tables` | its name is bound to the id, or the base manifest declares it (a provider's declared row name that still answers is `REVIEW`: a successor may run under it) | the census; `rows` are not gathered by name |
+| `units`, `agents`, `mcp_servers`, `tables`, `rows` | its name is bound to the id, or the base manifest declares it (a provider's declared row name that still answers is `REVIEW`: a successor may run under it) | the census; `rows` the site's registry |
 | `sso_clients`, `dns_records`, `firewall_rules` | its label is the id | the SSO and DNS adapters exist but no role runs them; firewall rules have no adapter |
 | `secrets` | its label is the id, or it is under `secret:<id>/` | no adapter; a snapshot name under `secret:<id>/` counts, but a snapshot alone never makes the kind `CLEAN` |
 | `volumes` | it lies in the module's data root, is in its compose project, or has a name the manifest declares | the census; always `REVIEW`, never `REMNANT` |

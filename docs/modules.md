@@ -117,6 +117,10 @@ config:    {<key>: {type, description, default, values, overlay}}
 lifecycle: {install, upgrade, backup, restore, remove: {playbook, export_first, discard_reason, audit}}
 ```
 
+A `scheduler_jobs` timer may name its `unit`, the systemd timer without `.timer`; `hnx modules
+check` refuses a name the role does not give it, and the [decommission audit](decommission.md)
+looks for it.
+
 Defaults, so the common case is short: `lifecycle.upgrade` is `install` (roles are idempotent),
 a host role's `exposure` is `internal` and its `count` 1, an agent's `lanes.production` is `real`,
 `product.display` is `name`, `egress` is `none` when absent, and `purpose` is optional on every
@@ -214,6 +218,7 @@ on one of these pages.
 | [the apply path](modules/apply.md) | From a selection to Ansible; Running it in an overlay |
 | [what the census gathers](modules/census.md) | What the census gathers |
 | [how a swap works](modules/swap-flow.md) | How a swap works, end to end; Swap record 1.2 (draft: `platform/module_swap` 1.0) |
+| [removing a module](modules/remove.md) | `hnx modules remove`: steps, record file, approvals, when it is finished |
 | [the product-name lint](modules/name-lint.md) | The product-name lint (rule 1) |
 | [record changes, migration and follow-ups](modules/follow-ups.md) | Prerequisite record changes; Migration path (no code moves in this draft); Contract follow-ups (per slot); The follow-ups: each one's status; Follow-up ADRs; Open questions |
 

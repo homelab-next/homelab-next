@@ -39,7 +39,7 @@ import yaml
 from homelabnext._yaml import BudgetedLoader, ExpansionRefused, expanded_cost
 from homelabnext.modules.limits import DATA_ROOT
 
-__all__ = ["Found", "data_roots", "declared", "judge", "scan"]
+__all__ = ["Found", "data_roots", "declared", "judge", "scan", "timer_names"]
 
 #: an unresolvable expression and a path nothing names are two kinds of problem
 UNRESOLVED = "cannot be resolved"
@@ -797,7 +797,8 @@ class _Scan:
 
     # the role
 
-    def run(self, role_dir: Path) -> None:
+    def load_role(self, role_dir: Path) -> tuple[list, list[tuple[str, dict]]]:
+        """The role's documents and tasks, its names defined for the evaluator."""
         self.role = _Role(self.module)
         docs: list[tuple[str, str, Any]] = []
         for part in ("defaults", "vars", "tasks", "handlers"):
@@ -831,6 +832,10 @@ class _Scan:
         ):
             if name not in self.role.scope:
                 self.role.define(name, value)
+        return docs, tasks
+
+    def run(self, role_dir: Path) -> None:
+        docs, tasks = self.load_role(role_dir)
         for part, file, doc in docs:
             if part in ("defaults", "vars"):
                 for node in _walk(doc):
@@ -993,6 +998,68 @@ def scan(module: str, mod_dir: Path) -> tuple[list[Found], list[str], int]:
         if not _exempt(f.path, roots):
             first.setdefault(f.path, f)
     return list(first.values()), sorted(s.problems), len(roles)
+
+
+def _strings(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    for child in (
+        value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    ):
+        yield from _strings(child)
+
+
+def timer_names(module: str, mod_dir: Path, role: str) -> tuple[set[str], bool]:
+    """The timers (names without ``.timer``) a role names: its unit files and templates, the
+    ``.timer`` strings of its defaults, vars and tasks, and the names its systemd tasks render;
+    and whether some such text cannot be resolved.  A ``state: absent`` task installs nothing."""
+    s = _Scan(module, mod_dir)
+    role_dir = mod_dir / "roles" / role
+    docs, tasks = s.load_role(role_dir)
+    names = {
+        p.name.removesuffix(".j2").removesuffix(".timer")
+        for p in role_dir.rglob("*")
+        if p.name.removesuffix(".j2").endswith(".timer")
+    }
+    unread = bool(s.problems)
+
+    def add(text: str, bindings: list[dict]) -> set[str]:
+        nonlocal unread
+        out: set[str] = set()
+        for local in bindings:
+            try:
+                out |= {_text(v) for v in _template(text, s.role, local)}
+            except (Unresolved, RecursionError):
+                unread = True
+        names.update(
+            posixpath.basename(v).removesuffix(".timer") for v in out if v.endswith(".timer")
+        )
+        return out
+
+    for part, _, doc in docs:
+        if part in ("defaults", "vars"):
+            for text in _strings(doc):
+                if ".timer" in text:
+                    add(text, [{}])
+    for _, task in tasks:
+        # every mapping is walked, so a module's arguments are seen on their own too
+        if any((_params(v) or {}).get("state") == "absent" for v in (task, *task.values())):
+            continue
+        try:
+            bindings = _bind(task, s.role)
+        except (Unresolved, RecursionError):
+            bindings = [{}]
+        # a block's own tasks are walked on their own
+        own = {k: v for k, v in task.items() if k not in ("block", "rescue", "always")}
+        for text in _strings(own):
+            # "name.{{ item }}" renders a unit pair from one line
+            if ".timer" in text or ".{{" in text:
+                add(text, bindings)
+        unit = _module_action(task, "systemd", "systemd_service", "service")
+        name = unit.get("name") if isinstance(unit, dict) else None
+        if isinstance(name, str) and "{{" in name and not add(name, bindings):
+            unread = True
+    return names, unread
 
 
 def _declared(module: str, path: str) -> list[str]:

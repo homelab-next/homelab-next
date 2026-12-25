@@ -758,7 +758,12 @@ def _defs() -> dict[str, Any]:
                             "timer:[a-z][a-z0-9_]*/" + SLUG,
                             "A timer of one of the module's OWN roles (timer:<role>/<name>).",
                             128,
-                        )
+                        ),
+                        "unit": pat(
+                            r"hnx-[a-z0-9]+(?:-[a-z0-9]+)*",
+                            "The systemd timer's name without .timer, as the role installs it.",
+                            128,
+                        ),
                     },
                     ["timer"],
                 ),

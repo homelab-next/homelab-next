@@ -2,8 +2,8 @@
 summary: Modules declare their state class, never touch another module's storage, label and collect what they create, and are replaced by one gated protocol.
 summary_of: outline:sha256:4e8e72e0301c8f94
 build: partly
-build_done: 7
-build_total: 14
+build_done: 8
+build_total: 15
 ---
 # ADR-0040: Make modules replaceable by construction
 
@@ -428,7 +428,8 @@ line above is unchanged.
 | 9 Label carriers | Partly built. `homelabnext/modules/labels.py` names the carriers and reserved labels, the loader refuses an authored label, and the realm generator and the egress ruleset stamp theirs. Nothing writes the DNS ownership marker or the secret metadata key; dashboards and alert rules wait for a first provider |
 | 10 Census of labelled kinds | Partly built. `hnx modules check --running` judges labelled SSO clients, DNS records, firewall rules and secrets, and there are read adapters for the IdP and DNS providers (`modules/*/census/`). No role runs an adapter, and firewall and secrets have none |
 | 11 The `contributions` plane | Built. `hnx decommission check --module ID` (`homelabnext/decommission/contributions.py`) takes the module's manifest from the base commit and reads the census and the snapshot's secret names. It has nothing to read for firewall rules and secrets (no adapter), the SSO and DNS adapters are run by no role, and dashboards and alert rules have no carrier: those kinds are `SKIP`. Data left in volumes is `REVIEW`. Docs: docs/decommission.md |
-| 12, 14, 15 `hnx modules remove` and `replace` | Not built. `hnx modules` has check, render, gather, providers, catalog-tables, review-tier, swap-check, tlp-backfill, patch-build and swap-gate (`homelabnext/modules/cli.py`). Parts to reuse are in `homelabnext/modules/swap.py` and `homelabnext/swap/flip.py` |
+| 12 `hnx modules remove` | Built (`homelabnext/modules/remove.py`, docs/modules/remove.md). It writes reconcile lists and deletes nothing. A removal of a module that declares firewall rules, secrets, SSO clients or DNS records ends open until step 10 reads them. Tombstones are recorded, not yet enforced |
+| 14, 15 `hnx modules replace` | Not built. Parts to reuse are in `homelabnext/modules/swap.py` and `homelabnext/swap/flip.py` |
 | 13 Identifier lint | Built. `tools/product_name_lint.py --identifiers` runs in `make gates`, with its reviewed list in `tools/identifier_names.allow.yml`, counted by the allowlist ratchet. The overlay's own job is not in this repository |
 | 16 Views and rebuilds | Not built. A dataset can declare `view_of`, `rebuild_from` and `recovery: rebuild`; no module declares a view and no swap waits for a rebuild |
 
