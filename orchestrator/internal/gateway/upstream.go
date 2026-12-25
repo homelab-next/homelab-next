@@ -69,6 +69,7 @@ type result struct {
 	hungUp      bool   // the caller left a begun stream before any of it was sent: usage is the charge
 	broken      string // why a stream failed after part of it reached the caller
 	lengthStop  string // the usage record's length_stop
+	budget      *int   // the thinking budget the attempt was sent with (budget.go)
 }
 
 func failed(format string, a ...any) result { return result{reason: fmt.Sprintf(format, a...)} }
@@ -100,10 +101,12 @@ func (a *attemptTimer) stop() {
 // attempt sends the call to one deployment.
 func (s *Server) attempt(w http.ResponseWriter, r *http.Request, cl *call, d *Deployment) (res result) {
 	var (
-		path string
-		body []byte
-		err  *apiError
+		path   string
+		body   []byte
+		err    *apiError
+		budget *int
 	)
+	defer func() { res.budget = budget }()
 	switch {
 	case d.Protocol == "anthropic":
 		path = "/v1/messages"
@@ -117,7 +120,11 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, cl *call, d *De
 	case cl.kind == "decision":
 		path, body, err = "/v1/systemone", withModel(cl.body, d.Model, false), nil
 	default:
-		path, body, err = "/v1/chat/completions", withModel(cl.body, d.Model, cl.stream), nil
+		in := cl.body
+		if budget = cl.thinkingBudget(d); budget != nil {
+			in = withThinkingBudget(in, *budget)
+		}
+		path, body, err = "/v1/chat/completions", withModel(in, d.Model, cl.stream), nil
 	}
 	if err != nil {
 		// this deployment cannot take the request; another one may (design review 4)

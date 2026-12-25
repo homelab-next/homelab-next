@@ -57,8 +57,12 @@ type UsageRecord struct {
 	// what the caller got of it: LengthStopEmpty, no answer text and no tool call (the whole
 	// limit went into reasoning), or LengthStopPartial. A word, never the text. Absent from every
 	// other record.
-	LengthStop string     `json:"length_stop,omitempty"`
-	TLP        *TLPRecord `json:"tlp"`
+	LengthStop string `json:"length_stop,omitempty"`
+	// ThinkingBudgetTokens is the thinking budget sent with the request that answered (budget.go):
+	// the key's, or the caller's smaller one. Absent when none was set. It does not say the budget
+	// ended the reasoning: the engine's reply does not tell.
+	ThinkingBudgetTokens *int       `json:"thinking_budget_tokens,omitempty"`
+	TLP                  *TLPRecord `json:"tlp"`
 	// Count is how many decisions the record stands for: 1, or for an aggregated refusal the
 	// identical refusals within its second (AppendRefusal: every field but ts, turn_id and
 	// duration_ms is the same).

@@ -195,6 +195,10 @@ func validateDeployment(p *problems, r *Role, i int, d *Deployment) {
 	if d.Protocol == "anthropic" && r.Kind == "decision" {
 		p.add("%s: a decision role cannot be served by an anthropic deployment", w)
 	}
+	// a provider may answer 400 to a field it does not know
+	if d.ThinkingBudget && (d.Locality != "local" || d.Protocol != "openai") {
+		p.add("%s: thinking_budget is for a local openai deployment only", w)
+	}
 	if d.Locality == "cloud" && !r.LeavesLab {
 		p.add("%s: a cloud deployment on a role with leaves_lab false", w)
 	}
@@ -341,6 +345,9 @@ func (c *Config) validateKey(p *problems, w string, k *Key) {
 			}
 		}
 	}
+	if b := k.ThinkingBudgetTokens; b != nil {
+		c.validateThinkingBudget(p, w, k, *b)
+	}
 	if l := k.Limits; l != nil {
 		if l.WindowS <= 0 {
 			p.add("%s: limits.window_s must be > 0", w)
@@ -348,6 +355,34 @@ func (c *Config) validateKey(p *problems, w string, k *Key) {
 		checkCount(p, w+": limits.max_requests", l.MaxRequests)
 		checkCount(p, w+": limits.max_tokens", l.MaxTokens)
 	}
+}
+
+// validateThinkingBudget: a budget is at least 1 and, on every role where it would be sent,
+// below the role's max_context_tokens when that is declared (the config states no output limit).
+func (c *Config) validateThinkingBudget(p *problems, w string, k *Key, budget int) {
+	if budget < 1 {
+		p.add("%s: thinking_budget_tokens: %d must be a positive integer", w, budget)
+		return
+	}
+	for _, name := range k.Roles {
+		r := c.Roles[name]
+		if r == nil || r.Kind != "chat" || !hasThinkingBudget(r) || r.MaxContextTokens == nil {
+			continue
+		}
+		if budget >= *r.MaxContextTokens {
+			p.add("%s: thinking_budget_tokens: %d must be below role %s's max_context_tokens %d",
+				w, budget, name, *r.MaxContextTokens)
+		}
+	}
+}
+
+func hasThinkingBudget(r *Role) bool {
+	for _, d := range nonNil(r) {
+		if d.ThinkingBudget {
+			return true
+		}
+	}
+	return false
 }
 
 func sortedKeys[V any](m map[string]V) []string {

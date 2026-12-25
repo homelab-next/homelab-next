@@ -67,6 +67,9 @@ type Deployment struct {
 	// MaxContextTokens is the context window this backend serves, when the site declares it: a
 	// request that may not fit goes to another deployment first (fit.go). Absent (0): not declared.
 	MaxContextTokens int `json:"max_context_tokens,omitempty"`
+	// ThinkingBudget says this backend's engine reads thinking_budget_tokens (llama-server does).
+	// Absent (false): it is never sent the field by the gateway (budget.go).
+	ThinkingBudget bool `json:"thinking_budget,omitempty"`
 
 	inflight  atomic.Int64 // requests being attempted on it now (least-in-flight balancing)
 	restUntil atomic.Int64 // until when (unix ns) it rests for an empty stream (stream.go)
@@ -96,6 +99,9 @@ type Key struct {
 	TLPCeiling string     `json:"tlp_ceiling"`
 	Roles      []string   `json:"roles"`
 	Limits     *KeyLimits `json:"limits"`
+	// ThinkingBudgetTokens is the most reasoning tokens one chat answer to this key may take on a
+	// deployment with thinking_budget (budget.go). Absent (nil): the request is left as sent.
+	ThinkingBudgetTokens *int `json:"thinking_budget_tokens,omitempty"`
 
 	ceiling Label
 	roleSet map[string]bool
@@ -189,7 +195,7 @@ func missingFields(data []byte, t reflect.Type, path string, probs *[]string) er
 			// encoding/json reads a null into a non-pointer field as no change (false, "", a nil
 			// slice), so a null where the contract has no null would pass as a zero value: only
 			// a pointer field may be null
-			if raw, ok := obj[name]; ok && f.Type.Kind() != reflect.Pointer &&
+			if raw, ok := obj[name]; ok && (f.Type.Kind() != reflect.Pointer || opts == "omitempty") &&
 				bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 				*probs = append(*probs, fmt.Sprintf("%s.%s: null is not allowed", path, name))
 				continue

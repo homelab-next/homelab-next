@@ -204,6 +204,21 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   at all (an Anthropic translation refusal, or a URL part for a local deployment) is skipped
   without being called; when no deployment was called, that refusal (400, usually
   `unsupported_parameter`) is the answer, recorded with `deployment` null.
+- **A thinking budget per caller.** A reasoning model may think until the engine's own output limit
+  and answer nothing. A key may carry `thinking_budget_tokens` (a positive whole number, below the
+  `max_context_tokens` of each role it applies to, where declared; the config states no output
+  limit), and a local OpenAI deployment `thinking_budget: true` to say its engine reads the field
+  (in the spec: `keys[].thinking_budget_tokens`, `backends.<svc>.thinking_budget`). On a chat call
+  where both hold, the request is sent with `thinking_budget_tokens`: the key's number, or the
+  caller's own when smaller (`0` included). `reasoning_budget_tokens`, which llama-server prefers,
+  is read the same way and not forwarded. Anything else is as sent, and a cloud deployment never
+  gets the field. llama-server ends the reasoning at the budget and writes the answer; it needs a
+  chat template with thinking tags, and its reply does not say that the budget ended it. Set the
+  number above the caller's longest good answer (reasoning and text), so that it cuts only runaways.
+  The request's number also wins over llama-server's `--reasoning-budget`: do not mark a backend that
+  is started with a lower one, or a budgeted key raises it.
+  The admin key has none. A gateway older than this field refuses a config that carries it: upgrade
+  the image first.
 - **A request that may not fit is sent elsewhere first.** Deployments of one role may serve different context
   windows. A deployment that declares its own (`max_context_tokens`; the spec's
   `backends.<svc>.context_tokens`) is passed over when the request needs more: the input estimated as
@@ -308,7 +323,7 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   `model_role`, `served_role`, `deployment`, token counts, `cache_read_tokens`/`cache_hit` null
   when upstream reports none, `cost_usd` (null when the call did not succeed), `ttft_ms`,
   `duration_ms`, `fallbacks`, `masked_credentials` (how many credential values were masked in one call's body, never a value; on a record with `count` above 1 it is the number for each refusal, and on an `aggregated_overflow` record it is the first refusal's), the TLP verdict, `count` and `aggregated_overflow`; and, on a call the upstream
-  refused or whose stream failed, `upstream_error`, above; and, on a chat call that stopped at its output limit (`finish_reason` `length`), `length_stop`: `empty` when the caller got no answer text and no tool call, so the whole limit went into reasoning, else `partial`). Names, numbers and fixed words only, never prompt or reply text. The admin and telemetry keys are recorded as `@admin` and `@telemetry`.
+  refused or whose stream failed, `upstream_error`, above; and, on a chat call that stopped at its output limit (`finish_reason` `length`), `length_stop`: `empty` when the caller got no answer text and no tool call, so the whole limit went into reasoning, else `partial`; and, on a call sent with a thinking budget, `thinking_budget_tokens`, the number sent: it does not say that the reasoning reached it). Names, numbers and fixed words only, never prompt or reply text. The admin and telemetry keys are recorded as `@admin` and `@telemetry`.
   - `count` is 1, except on a refusal at admission (scope, TLP, limits): identical refusals, those
     that agree on every field but `ts`, `turn_id`, `duration_ms` and `count` (so the key, tag,
     roles, status, error code and the whole TLP verdict), are merged into at most one record per

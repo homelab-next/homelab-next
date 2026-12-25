@@ -625,6 +625,74 @@ def test_a_window_that_is_not_a_whole_number_of_tokens_is_refused(tmp_path, wind
     assert "context_tokens" in "\n".join(e.value.problems)
 
 
+# --- a key's thinking budget --------------------------------------------------------------------
+
+
+def _budget_over(budget=4000, switch=True, backends=("svc:infer-a",)):
+    doc = copy.deepcopy(spec_doc())
+    for b in backends:
+        doc["backends"][b]["thinking_budget"] = switch
+    if budget is not None:
+        doc["keys"][0]["thinking_budget_tokens"] = budget
+    return {"backends": doc["backends"], "keys": doc["keys"]}
+
+
+def test_a_thinking_budget_is_rendered_on_its_key_and_backend_only_and_audited(tmp_path):
+    spec = make_spec(tmp_path, **_budget_over())
+    doc = json.loads(gw.render_file(spec)["gateway/gateway.json"])
+    assert validator("platform", "gateway_config.schema.json").is_valid(doc)
+    budgets = {k["alias"]: k.get("thinking_budget_tokens") for k in doc["keys"]}
+    assert budgets == {"cloud-tool": None, "local-agent": 4000}
+    switched = {
+        d["backend"]: d.get("thinking_budget")
+        for r in doc["roles"].values()
+        for d in r["deployments"]
+    }
+    assert switched["infer-a"] is True
+    assert all(v is None for k, v in switched.items() if k != "infer-a")
+    loaded = gw.load_spec(spec)
+    assert not gw._neutral_spec_problems(doc, loaded)
+    for k in doc["keys"]:
+        k.pop("thinking_budget_tokens", None)
+    for d in [d for r in doc["roles"].values() for d in r["deployments"]]:
+        d.pop("thinking_budget", None)
+    found = "\n".join(gw._neutral_spec_problems(doc, loaded))
+    assert "key local-agent: thinking_budget_tokens must be 4000" in found
+    assert "thinking_budget must be true" in found
+
+
+def test_a_spec_without_a_thinking_budget_renders_without_the_fields(tmp_path):
+    plain = gw.render_file(make_spec(tmp_path))["gateway/gateway.json"]
+    assert "thinking_budget" not in plain
+
+
+@pytest.mark.parametrize(
+    "over, want",
+    [
+        (_budget_over(budget=0), "at least 1"),
+        (_budget_over(budget=-5), "at least 1"),
+        (_budget_over(budget="4000"), "at least 1"),
+        (_budget_over(budget=1.5), "at least 1"),
+        (_budget_over(budget=True), "at least 1"),
+        (_budget_over(switch="yes"), "thinking_budget must be true or false"),
+        (_budget_over(switch=False), "would never be sent"),
+        (_budget_over(backends=("svc:cloud",)), "thinking_budget is for a local backend"),
+    ],
+)
+def test_a_thinking_budget_that_cannot_work_is_refused(tmp_path, over, want):
+    with pytest.raises(gw.GatewaySpecError) as e:
+        gw.render_file(make_spec(tmp_path, **over))
+    assert want in "\n".join(e.value.problems)
+
+
+def test_a_thinking_budget_is_below_the_role_s_context(tmp_path):
+    roles = copy.deepcopy(ROLES)
+    roles["roles"]["agent-local"]["max_context_tokens"] = 4000
+    with pytest.raises(gw.GatewaySpecError) as e:
+        gw.render_file(make_spec(tmp_path, roles=roles, **_budget_over(budget=4000)))
+    assert "must be below mdl:agent-local's max_context_tokens 4000" in "\n".join(e.value.problems)
+
+
 # --- one secret, one credential ------------------------------------------------------------------
 
 
