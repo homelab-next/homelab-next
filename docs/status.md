@@ -2137,7 +2137,10 @@ The app is only stricter.
 - **Approve is press and hold, 0.9 s.** A tap does nothing. With a keyboard or a screen reader:
   press twice within 5 seconds. A finger that leaves the button, a second finger, the phone locking
   or the app losing focus cancels the hold.  For 3 s after the text on the screen changed there is
-  no hold. Who leaves before that notice stood there for 3 s finds it, and the wait, again.
+  no hold. Only time in which that text is on the screen counts, without a break: after the app was
+  out of sight, behind a screen without an answer, left, or switched to or from the box to edit in,
+  the 3 s start anew, and who reopens the request finds the notice again. What one person read does
+  not count for another who signs in under an open request.
 - **From the top, whatever the risk.** Approve and Deny stand at the bottom of the screen from the
   moment a request opens, and nobody has to scroll for them. The line above them says what is about to
   be approved: the risk in words ("High risk.", "Risk not rated."), whose word a medium or lower one is

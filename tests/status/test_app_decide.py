@@ -976,6 +976,102 @@ def test_a_change_that_was_left_unseen_keeps_no_text_behind_a_stop_screen(lab):
     assert "The earlier text is not kept here" in seen["view"] and "Gone: " not in seen["view"]
 
 
+# An approval needs the changed text to have stood before this person, in this view, for 3 s.
+AWAY = {url: {"status": 502, "text": "x"} for url in (HOME, REQUESTS, REQUEST)}
+# what takes a changed text off the screen before it stood there long enough, and brings it back
+TAKEN = {
+    "hidden": (["hide"], ["tick", 60000], ["show"]),
+    "hidden and shown twice": (["hide"], ["show"], ["tick", 2900], ["hide"], ["show"]),
+    "a clock put forward": (["jump", {"wall": 30000}], ["blur"]),
+    "from the browser's own store": (["tick", 2900], ["pageshow"]),
+    "behind a stop screen": (["answers", AWAY], ["hide"], ["show"], ["tick", 20000],
+                             ["answers", "new"], ["click", "Try again"]),
+    "edited and back": (["click", "=Edit"], ["tick", 2900], ["click", "=Cancel"]),
+}  # fmt: skip
+
+
+@in_jsdom
+@pytest.mark.parametrize("risk", ["high", "low"])
+@pytest.mark.parametrize("how", TAKEN)
+def test_the_wait_counts_only_while_the_changed_text_is_on_the_screen(lab, how, risk):
+    before = with_reply(rated(lab, risk), {"fail": True})
+    new = changed(before)
+    away = [["answers", new] if step == ["answers", "new"] else step for step in TAKEN[how]]
+    soon, still, later = drive(
+        before, ["answers", new], ["tick", 30000], *away, *held_down(), "look",
+        ["tick", 1000], *held_down(), "look", ["tick", 300], "look",
+        url=AT_REQUEST, endAt=LONG_TEXT,
+    )  # fmt: skip
+    for early in (soon, still):
+        assert "This request changed since you read it" in early["view"] and early["posted"] == []
+        assert early["hold"]["off"] is True and SWAPPED in early["bar"]
+    assert later["posted"] == [] and later["hold"]["off"] is False
+
+
+@in_jsdom
+@pytest.mark.parametrize("risk", ["high", "low"])
+def test_a_change_that_came_while_nobody_looked_waits_for_the_first_look(lab, risk):
+    before = with_reply(rated(lab, risk), {"fail": True})
+    new = changed(before)
+    slow = {url: {**new[url], "late": 1000} for url in (REQUESTS, REQUEST)}
+    soon, later = drive(
+        before, ["answers", slow], ["tick", 30500], "hide", ["tick", 60000], ["answers", new],
+        "show", *held_down(), "look", ["tick", 2100], "look", url=AT_REQUEST, endAt=LONG_TEXT,
+    )  # fmt: skip
+    assert "This request changed since you read it" in soon["view"] and soon["posted"] == []
+    assert soon["hold"]["off"] is True and SWAPPED in soon["bar"]
+    assert later["hold"]["off"] is False
+
+
+@in_jsdom
+def test_a_text_that_stood_long_enough_opens_at_once_after_a_look_elsewhere(lab):
+    before = with_reply(rated(lab, "high"), {"fail": True})
+    seen = one(
+        before, ["answers", changed(before)], ["tick", 30000], ["tick", 3000], "hide",
+        ["tick", 60000], "show", url=AT_REQUEST, endAt=LONG_TEXT,
+    )  # fmt: skip
+    assert seen["hold"]["off"] is False and SWAPPED not in seen["bar"]
+
+
+@in_jsdom
+def test_an_edit_of_a_text_that_just_changed_shows_the_notice_and_waits_too(lab):
+    before = with_reply(rated(lab, "high"), {"fail": True})
+    title = before[REQUEST]["doc"]["request"]["title"]
+    typed, opened, back, again = drive(
+        before, ["answers", changed(before)], ["tick", 30000], ["tick", 2000], ["click", "=Edit"],
+        ["type", ["edit", "another text"]], ["tick", 2900], *held_down(WITH_CHANGES)[:1], "look",
+        ["tick", 100], "up", "look", ["click", "=Cancel"], "look",
+        ["click", "=Back"], ["click", title], "look", url=AT_REQUEST, endAt=LONG_TEXT,
+    )  # fmt: skip
+    assert "This request changed since you read it" in typed["view"]
+    assert typed["hold"]["off"] is True and SWAPPED in typed["bar"]
+    assert opened["hold"]["off"] is False and opened["posted"] == []
+    # the notice stood there, over the box: seen, on this view and on the next
+    assert back["hold"]["off"] is False and again["hold"]["off"] is False
+    assert "This request changed" not in again["view"]
+
+
+@in_jsdom
+def test_what_one_person_read_does_not_count_for_the_next(lab):
+    before = drawn_as(rated(lab, "high"), DROPPED, "Delete /srv//old now.")
+    other = edit(before, HOME, user="someone.else")
+    read, same, taken, reading, done = drive(
+        with_reply(before, {"fail": True}),
+        ["click", "=Deny"], ["tick", 100], ["click", "=Go back"],  # now the app knows the name
+        ["scroll", SEEN], "look", "hide", "show", "pageshow", "look",
+        "hide", ["answers", other], "show", "pageshow", *held_down(), "look",
+        ["scroll", SEEN], "look", ["tick", 2100], "look",
+        url=AT_REQUEST, exactAt=LONG_TEXT, endAt=LONG_TEXT + 1,
+    )  # fmt: skip
+    assert read["hold"]["off"] is False and same["hold"]["off"] is False
+    assert taken["posted"] == [] and taken["hold"]["off"] is True and UNREAD in taken["bar"]
+    assert taken["about"].endswith(MORE) and taken["scroll"] == 0
+    # read to its end now, by the one who is here, and before them for three seconds
+    assert reading["hold"]["off"] is True and "Approve opens in a moment." in reading["bar"]
+    assert "just changed" not in reading["bar"]
+    assert done["hold"]["off"] is False
+
+
 @in_jsdom
 def test_no_hold_for_three_seconds_after_the_text_was_swapped(lab):
     before = rated(lab)

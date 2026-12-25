@@ -54,8 +54,7 @@
   const ARM_MS = 5000; // the second press of a keyboard or a screen reader
   const FRESH_MS = OLD_MS; // an older copy of a text is read again before it can be approved
   const MAX_REASON = 500;
-  const SWAP_MS = 3000; // after the text on the screen changed, no hold: a finger may be coming down
-  const READ_MS = 3000; // a notice this long on a view counts as seen when the view is left
+  const READ_MS = 3000; // this long before the person, a notice was seen and a changed text may be approved
   const TAP_MS = 600; // a button that files by one press takes none this long after it appeared
   // What the hub's page marks (mdsafe.unseen): control, format, private and half characters, blanks
   // other than the plain space, separators, fillers and variation selectors, and a combining mark
@@ -473,7 +472,7 @@
   }
 
   // ---------------------------------------------------------------- deciding
-  // the request on the screen: { id, digest, mode, seen, read, changed, swapped, before }
+  // the request on the screen: { id, digest, mode, seen, read, changed, wait, before }
   let form = null; // `seen`: the end was on the screen; `read`: the ends of which exact texts were
   // `since`: when which button that files a denial appeared
   let hold = null; // a finger on Approve: { node, key, op, pointer, timer }
@@ -489,9 +488,29 @@
   let kept = false; // all that was typed is in the tab's store, under a name
   const notices = new Map(); // request id -> { title, said, nameless, since }: what became of typing or a press
 
-  // request id -> { digest, lines, lost, since }: another text came onto the screen, and nobody had
-  // its notice before them for READ_MS yet.  It outlives the view: who comes back is told, and waits
+  // An approval needs the present text to have stood before this person, in this view, for READ_MS
+  // when it changed under them.  `form.wait` is what still has to stand there: { since }, the
+  // monotonic time from which it did without a break, or null while it is out of sight.
+  // `changes`: request id -> { digest, lines, lost, since }, the waits for another text.  They
+  // outlive the view: who left too early and comes back is told, and waits, again.
   const changes = new Map();
+  let wakes = null; // the timer that opens Approve
+  const stood = (w) => w.since !== null && performance.now() - w.since >= READ_MS;
+  /** The text goes off the screen, or stands in another view: a wait that is over is over, any other starts anew. */
+  function startAnew() {
+    if (form && form.wait && stood(form.wait)) form.wait = null;
+    for (const [id, w] of changes) if (stood(w)) changes.delete(id);
+    for (const w of [...changes.values(), form && form.wait]) if (w) w.since = null;
+  }
+  /** After each drawing: whether a person has the text of the request before them now. */
+  function watch(there) {
+    clearTimeout(wakes);
+    if (!there || document.hidden) startAnew();
+    else if (form.wait && !stood(form.wait)) {
+      if (form.wait.since === null) form.wait.since = performance.now();
+      wakes = setTimeout(show, READ_MS - (performance.now() - form.wait.since));
+    }
+  }
 
   const draftKey = (id, digest) => id + " " + digest;
   function draftOf(id, digest) {
@@ -564,6 +583,7 @@
         release(); // what a finger is on is not what it was
         disarm();
         if (form && at === draftKey(form.id, form.digest)) { // what was opened meanwhile stays open
+          startAnew();
           form.mode = form.mode || drafts.get(at).mode;
           drafts.get(at).mode = form.mode;
         }
@@ -580,7 +600,15 @@
       const id = key.split(" ")[0];
       notices.set(id, { title: titleOf(id), said: "What you had typed was not kept: the lab had not said who was signed in when you typed it." });
     }
-    if (me && me !== user) changes.clear(); // the other one had read no earlier text
+    if (me && me !== user) { // what the other one had before them counts for nobody else
+      changes.clear();
+      release();
+      disarm();
+      if (form) {
+        Object.assign(form, { seen: false, read: new Set(), changed: null, wait: { since: null } });
+        toTop = true;
+      }
+    }
     if (me ? me !== user : unsaid.length) {
       drafts.clear();
       if (form) form.mode = "";
@@ -779,7 +807,7 @@
       if (left && left.digest !== r.digest) left = null;
       form = {
         id: here.id, digest: r.digest, mode: (drafts.get(draftKey(here.id, r.digest)) || {}).mode || "",
-        seen: false, read: new Set(), changed: null, swapped: null, before: null,
+        seen: false, read: new Set(), changed: null, wait: null, before: null,
         since: null,
       };
     } else if (form.digest !== r.digest) {
@@ -793,12 +821,11 @@
       form.changed = left || { digest: r.digest, lines: differs && differs.lines, lost: false, since: null };
       form.changed.lost = form.changed.lost || lost;
       changes.set(here.id, form.changed);
-      Object.assign(form, { mode: "", seen: false, read: new Set(), swapped: clocks() });
+      Object.assign(form, { mode: "", seen: false, read: new Set(), wait: form.changed });
       disarm();
       release();
       if (sent && sent.phase === "done") sends.delete(here.id);
       toTop = true;
-      setTimeout(show, SWAP_MS);
     }
     draftOf(here.id, r.digest); // remembers which text this was
     form.before = r;
@@ -812,7 +839,7 @@
   }
 
   const isFresh = (entry) => !entry.stale && ageOf({ at: entry.read }) < FRESH_MS;
-  const swapped = () => Boolean(form.swapped) && ageOf({ at: form.swapped }) < SWAP_MS;
+  const swapped = () => Boolean(form.wait) && !stood(form.wait);
   const sameText = (a, b) => a.replace(/\r\n?/g, "\n") === b.replace(/\r\n?/g, "\n");
   const canEdit = (r) => !lacking(r) && typeof r.modified_param === "string" && typeof r.proposal_text === "string";
 
@@ -846,6 +873,7 @@
     disarm();
     release();
     notices.delete(form.id);
+    startAnew();
     form.mode = mode;
     draftOf(form.id, form.digest).mode = mode;
     toTop = mode === "edit";
@@ -882,9 +910,8 @@
       if (!box) return;
       if (op === "deny" ? box.value !== d.note : !sameText(box.value, d.edit)) {
         claims += 1; // drawn again, from what would be sent
-        if (op === "modify") form.swapped = clocks();
+        if (op === "modify") form.wait = { since: null };
         nothingSent(r.id, titleOf(r.id), "the box did not show what would have been sent. It is drawn again: read it, then send.");
-        setTimeout(show, SWAP_MS);
         return;
       }
     }
@@ -1168,7 +1195,7 @@
     const why = !isFresh(entry) ? "Reading the newest text from the lab\u2026"
       : unread(r).length ? "Parts of this text are not shown above. "
         + (form.mode === "edit" ? "Cancel, then read" : "Read") + " the exact text to approve."
-        : swapped() ? "The text has just changed. Approve opens in a moment." : "";
+        : swapped() ? (form.changed ? "The text has just changed. " : "") + "Approve opens in a moment." : "";
     if (form.mode === "deny") {
       // a button that files stands where a press was: a second quick one must not file, also not
       // after it changed its meaning.  Without a name there is no box for a reason, and a denial
@@ -1209,7 +1236,6 @@
   function changedNote(r) {
     if (!form || !form.changed) return null;
     const { lines, lost } = form.changed;
-    if (!document.hidden) form.changed.since = form.changed.since || clocks();
     return [set(el("div", "say", el("b", "", r.approval_state === "valid" ? "" : "Nothing was approved or denied. "),
       "This request changed since you read it. Read it again.",
       lost ? " What you had typed about the earlier text was not kept." : ""), { role: "status" }),
@@ -1575,7 +1601,8 @@
   const homeWhy = (entry) => (entry.doc.why ? unmeasured(entry.doc.why) : null);
 
   // ---------------------------------------------------------------- the views
-  // Each gives { title, main, wait?, age?, back?, tab?, bar? }.  `wait`: there is no answer yet.
+  // Each gives { title, main, wait?, age?, back?, tab?, bar?, there? }.  `wait`: there is no answer
+  // yet; `there`: a request's text, whole, as it would be approved.
   const VIEWS = {
     now() {
       const page = { title: "Now", tab: "/app" };
@@ -1650,9 +1677,10 @@
         // every other text goes out with the change: it stands here as on the request's own view
         const further = [noteLines(r), alsoPart(r), otherTexts(r),
           exactTexts(r).filter((x) => x.label !== "Exact text").map(exactFold)];
+        const boxless = unnamed();
         return {
-          ...page, title: "Edit, then approve", bar, main: unnamed() ? further : [
-            el("p", "m gap", "You approve exactly the text in this box. The agent sees that you changed it."),
+          ...page, title: "Edit, then approve", bar, there: !boxless, main: boxless ? further : [
+            changedNote(r), el("p", "m gap", "You approve exactly the text in this box. The agent sees that you changed it."),
             set(el("label", "", "Proposal text"), { for: "edit" }),
             field("textarea", "edit", d.edit === null ? r.proposal_text : d.edit, { rows: "14", spellcheck: "false" }),
             unseen(d.edit === null ? r.proposal_text : d.edit), further],
@@ -1669,7 +1697,7 @@
       const filed = r.files_a_text;
       const title = el("h2", "t top", oneLine(r.title));
       return {
-        ...page, bar,
+        ...page, bar, there: true,
         main: [
           changedNote(r),
           approved ? el("p", "st waits", "Waiting for the lab to apply it") : null,
@@ -2207,6 +2235,7 @@
       viewBox.scrollTop = 0;
       toTop = false;
     }
+    watch(Boolean(page.there));
     readEnd();
   }
 
@@ -2220,12 +2249,11 @@
 
   // ---------------------------------------------------------------- moving about
   function arrive(position) {
-    for (const notes of [notices, changes]) { // the view is left: what stood on it long enough was seen
-      for (const [id, n] of notes) {
-        if (n.since && ageOf({ at: n.since }) >= READ_MS) notes.delete(id);
-        else n.since = null;
-      }
+    for (const [id, n] of notices) { // the view is left: what stood on it long enough was seen
+      if (n.since && ageOf({ at: n.since }) >= READ_MS) notices.delete(id);
+      else n.since = null;
     }
+    startAnew();
     disarm();
     release();
     if (asked && !asked.fresh) asked = null; // the step is left
@@ -2271,7 +2299,8 @@
   });
   /** Out of sight, or back: a finger no longer counts and no copy of a text is fresh. */
   function interrupted() {
-    for (const n of [...notices.values(), ...changes.values()]) n.since = null; // out of sight is not read
+    for (const n of notices.values()) n.since = null; // out of sight is not read
+    startAnew();
     doubt();
     release();
     disarm();
