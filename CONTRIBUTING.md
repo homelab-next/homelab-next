@@ -101,7 +101,8 @@ ends with `precheck: OK in Ns`, or `precheck: FAILED in Ns: <targets>` naming ea
 (each target's output is grouped above). The base is the merge base with `origin/main` (fetch
 first); `BASE=<rev>` overrides it, and with no `origin/main` the ratchets are skipped and it says
 so. Outside CI a machine takes one run per 16 CPUs at a time (at least one; `PRECHECK_SLOTS=N` sets
-another number, `0` does not wait), and the others wait and say so. Where that is more than one, each
+another number, `0` does not wait), and the others wait and say so. A machine with less than 12 GB of
+memory refuses (exit 3) unless you say `PRECHECK_SMALL_MACHINE=1`: when memory runs out the kernel ends other programs too. Where that is more than one, each
 run takes its share of the CPUs, both as `make`'s job count and as `PYTEST_XDIST_AUTO_NUM_WORKERS`
 (what `pytest -n auto` starts); `PRECHECK_JOBS` or a `PYTEST_XDIST_AUTO_NUM_WORKERS` of your own
 wins. `tools/install-prepush-hook.sh` installs a git pre-push hook that asks for a `tools/ci-local --fast` verdict

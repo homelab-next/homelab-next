@@ -3151,10 +3151,11 @@
       "exit": {
         "0": "every gate passed",
         "1": "some gate failed (the targets are named)",
-        "2": "the base could not be decided in CI, or PRECHECK_PART names no part"
+        "2": "the base could not be decided in CI, or PRECHECK_PART names no part",
+        "3": "this machine has too little memory for the checks (PRECHECK_SMALL_MACHINE=1 runs them all the same); nothing was run"
       },
       "id": "precheck",
-      "inputs": "PY, PRECHECK_JOBS, PRECHECK_SLOTS, PRECHECK_SLOT_DIR, PRECHECK_PART, PYTEST_XDIST_AUTO_NUM_WORKERS, BASE, HNX_PR_BASE, HNX_PUSH_BEFORE; the working tree",
+      "inputs": "PY, PRECHECK_JOBS, PRECHECK_SLOTS, PRECHECK_SMALL_MACHINE, PRECHECK_SLOT_DIR, PRECHECK_PART, PYTEST_XDIST_AUTO_NUM_WORKERS, BASE, HNX_PR_BASE, HNX_PUSH_BEFORE; the working tree",
       "kind": "tool",
       "language": "shell",
       "outputs": "each gate's output, grouped per make target; the failed targets and the elapsed time",
