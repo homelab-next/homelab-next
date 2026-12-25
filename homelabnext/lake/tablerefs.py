@@ -75,15 +75,19 @@ def _tokens(sql: str) -> Iterator[_Tok]:
         elif sql.startswith("/*", i):
             end = sql.find("*/", i + 2)
             if end < 0:
-                raise QueryRefused("an unterminated comment")
+                raise QueryRefused("an unterminated comment", kind="unparsed")
             i = end + 2
         elif ch in ("'", '"'):
             if ch == '"' and sql[max(i - 2, 0) : i].lower() == "u&":
-                raise QueryRefused("a unicode-escaped identifier is not accepted here")
+                raise QueryRefused(
+                    "a unicode-escaped identifier is not accepted here", kind="unparsed"
+                )
             j, parts = i + 1, []
             while True:
                 if j >= n:
-                    raise QueryRefused("an unterminated quoted literal or identifier")
+                    raise QueryRefused(
+                        "an unterminated quoted literal or identifier", kind="unparsed"
+                    )
                 if sql[j] == ch:
                     if j + 1 < n and sql[j + 1] == ch:
                         parts.append(ch)
@@ -100,7 +104,7 @@ def _tokens(sql: str) -> Iterator[_Tok]:
         elif ch.isdigit() or (ch == "." and i + 1 < n and sql[i + 1].isdigit()):
             m = _NUMBER.match(sql, i)
             if m is None or (m.end() < n and (sql[m.end()].isalpha() or sql[m.end()] == "_")):
-                raise QueryRefused("a number that is followed by letters")
+                raise QueryRefused("a number that is followed by letters", kind="unparsed")
             yield _Tok("lit", m.group())
             i = m.end()
         elif ch == ":":
@@ -120,7 +124,9 @@ def _tokens(sql: str) -> Iterator[_Tok]:
             yield _Tok("op", ch)
             i += 1
         else:
-            raise QueryRefused("a character this server does not read in a statement")
+            raise QueryRefused(
+                "a character this server does not read in a statement", kind="unparsed"
+            )
 
 
 @dataclass
@@ -189,9 +195,9 @@ def referenced_tables(sql: str) -> list[Relation]:
             stack.append(inner)
         elif tok.kind == "punct" and tok.text == ")":
             if len(stack) == 1:
-                raise QueryRefused("unbalanced parentheses")
+                raise QueryRefused("unbalanced parentheses", kind="unparsed")
             if stack.pop().expect:
-                raise QueryRefused("a relation was expected after FROM or JOIN")
+                raise QueryRefused("a relation was expected after FROM or JOIN", kind="unparsed")
             stack[-1].expect = False
         elif frame.expect:
             if word == "LATERAL":
@@ -211,24 +217,25 @@ def referenced_tables(sql: str) -> list[Relation]:
                 call = i + 1 < len(toks) and toks[i + 1].kind == "punct" and toks[i + 1].text == "("
                 if call:
                     if not (len(parts) == 1 and tok.kind == "word" and word == "UNNEST"):
-                        raise QueryRefused("a table function is not accepted here")
+                        raise QueryRefused("a table function is not accepted here", kind="unparsed")
                 else:
                     names = [p.text.lower() for p in parts]
                     if len(names) == 1:
                         if names[0] not in ctes:
                             raise QueryRefused(
                                 f"table {names[0][:64]!r} is not named schema.table (and is not "
-                                "a WITH name)"
+                                "a WITH name)",
+                                kind="unqualified_table",
                             )
                     elif len(names) == 2:
                         found.append(Relation(None, names[0], names[1]))
                     elif len(names) == 3:
                         found.append(Relation(names[0], names[1], names[2]))
                     else:
-                        raise QueryRefused("a table name has at most three parts")
+                        raise QueryRefused("a table name has at most three parts", kind="unparsed")
                 frame.expect = False
             else:
-                raise QueryRefused("a relation was expected after FROM or JOIN")
+                raise QueryRefused("a relation was expected after FROM or JOIN", kind="unparsed")
         elif word == "TABLE":  # the query form TABLE schema.name reads a relation too
             frame.expect = True
         elif word == "FROM":
@@ -243,7 +250,7 @@ def referenced_tables(sql: str) -> list[Relation]:
             frame.expect = True
         i += 1
     if len(stack) != 1:
-        raise QueryRefused("unbalanced parentheses")
+        raise QueryRefused("unbalanced parentheses", kind="unparsed")
     if stack[0].expect:
-        raise QueryRefused("a relation was expected after FROM or JOIN")
+        raise QueryRefused("a relation was expected after FROM or JOIN", kind="unparsed")
     return found

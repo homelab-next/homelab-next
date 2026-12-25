@@ -58,6 +58,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .calllog import tagged
 from .client_errors import EngineUnreachable, QueryTimeout
 from .errors import LakeError
 from .explain import HINT, HINT_UNSIZED, UNKNOWN, Scan, filters, limited, read_plan
@@ -525,7 +526,9 @@ class LakeReader:
         if schema in (None, ""):
             return visible
         if schema not in visible:
-            raise QueryRefused(f"schema {str(schema)[:64]!r} is not one of {list(visible)}")
+            raise QueryRefused(
+                f"schema {str(schema)[:64]!r} is not one of {list(visible)}", "table_not_allowed"
+            )
         return (schema,)
 
     def list_tables(self, schema: str | None = None, allow: Allow | None = None) -> dict[str, Any]:
@@ -584,21 +587,27 @@ class LakeReader:
         name = str(table).strip()
         schema, _, bare = name.rpartition(".")
         if not _IDENT.fullmatch(bare) or (schema and not _IDENT.fullmatch(schema)):
-            raise QueryRefused("a table is schema.table (plain lower-case names)")
+            raise QueryRefused("a table is schema.table (plain lower-case names)", "bad_table_name")
         if allow is not None and schema and not allow.permits(schema, bare):
             raise QueryRefused(
-                f"no table {name[:128]!r} in {list(self._visible(allow))} that you may read"
+                f"no table {name[:128]!r} in {list(self._visible(allow))} that you may read",
+                "table_not_allowed",
             )
         wanted = self._schemas(schema or None, allow)
         if not wanted:
-            raise QueryRefused(f"no table {name[:128]!r} that you may read")
+            raise QueryRefused(f"no table {name[:128]!r} that you may read", "table_not_allowed")
         res = self._column_rows([bare], wanted, 2000)
         rows = [r for r in res.rows if allow is None or allow.permits(r["table_schema"], bare)]
         found = sorted({r["table_schema"] for r in rows})
         if not found:
-            raise QueryRefused(f"no table {name[:128]!r} in {list(wanted)} that you may read")
+            raise QueryRefused(
+                f"no table {name[:128]!r} in {list(wanted)} that you may read",
+                "table_not_allowed",
+            )
         if len(found) > 1:
-            raise QueryRefused(f"{bare!r} is in several schemas {found}: name it schema.table")
+            raise QueryRefused(
+                f"{bare!r} is in several schemas {found}: name it schema.table", "ambiguous_table"
+            )
         return {
             "table": f"{found[0]}.{bare}",
             "columns": [
@@ -617,10 +626,14 @@ class LakeReader:
         names) must be a table of the settings' catalog that the caller's list covers."""
         for rel in referenced_tables(text):
             if rel.catalog not in (None, self.settings.catalog):
-                raise QueryRefused(f"catalog {rel.catalog[:64]!r} is not the one you may read")
+                raise QueryRefused(
+                    f"catalog {rel.catalog[:64]!r} is not the one you may read",
+                    "table_not_allowed",
+                )
             if rel.schema not in self.settings.schemas or not allow.permits(rel.schema, rel.table):
                 raise QueryRefused(
-                    f"table {rel.schema[:64]}.{rel.table[:64]} is not one you may read"
+                    f"table {rel.schema[:64]}.{rel.table[:64]} is not one you may read",
+                    "table_not_allowed",
                 )
 
     def _bind(
@@ -628,15 +641,19 @@ class LakeReader:
     ) -> tuple[dict[str, Any], str, list[Any]]:
         """``params`` checked and bound to ``text`` (``query`` and ``explain``)."""
         if params is not None and not isinstance(params, Mapping):
-            raise QueryRefused("params is an object {name: value}")
+            raise QueryRefused("params is an object {name: value}", "params")
         for k, v in (params or {}).items():
             if not isinstance(v, _PARAM_TYPES) or (
                 isinstance(v, list) and not all(isinstance(x, _PARAM_TYPES[:-1]) for x in v)
             ):
                 raise QueryRefused(
-                    f"parameter {str(k)[:64]!r}: a string, number, boolean, null or list"
+                    f"parameter {str(k)[:64]!r}: a string, number, boolean, null or list",
+                    "params",
                 )
-        values = check_params(text, params)
+        try:
+            values = check_params(text, params)
+        except LakeError as exc:  # a missing or unused name: the caller's mistake
+            raise tagged(exc, ("refused", "params")) from None
         bound, args = to_qmark(text, values)
         return values, bound, args
 
@@ -652,7 +669,9 @@ class LakeReader:
             self._check_tables(text, allow)
         cap = self.settings.max_rows if max_rows is None else max_rows
         if type(cap) is not int or not 1 <= cap <= self.settings.max_rows:
-            raise QueryRefused(f"max_rows is an integer from 1 to {self.settings.max_rows}")
+            raise QueryRefused(
+                f"max_rows is an integer from 1 to {self.settings.max_rows}", "limit"
+            )
         values, bound, args = self._bind(text, params)
         try:
             res = self._rows(bound, args, cap)
@@ -660,10 +679,11 @@ class LakeReader:
             timed_out = getattr(exc, "error_name", "") == "EXCEEDED_TIME_LIMIT"
             if not (timed_out or isinstance(exc, QueryTimeout)):
                 raise
-            raise LakeError(
+            advised = LakeError(
                 f"{exc}. Before you try again, call explain with the same sql and params to see "
                 "what this query reads."
-            ) from None
+            )
+            raise tagged(advised, exc) from None
         names = [c.get("name") for c in res.columns]
         answer = {
             "columns": names,
@@ -712,7 +732,10 @@ class LakeReader:
             kinds = {(r["table_schema"], r["table_name"]): r.get("table_type") for r in rows}
         for schema, table in named:
             if (schema, table) not in kinds:  # not there, or hidden: the same words for both
-                raise QueryRefused(f"table {schema[:64]}.{table[:64]} is not one you may read")
+                raise QueryRefused(
+                    f"table {schema[:64]}.{table[:64]} is not one you may read",
+                    "table_not_allowed",
+                )
         # a view is never explained: the plan would name the tables behind it
         if any(kinds[n] != "BASE TABLE" for n in named):
             return self._unsaid(named)
@@ -757,13 +780,14 @@ class LakeReader:
         except LakeError as exc:
             kind = getattr(exc, "error_name", "")
             if isinstance(exc, QueryTimeout) or kind == "EXCEEDED_TIME_LIMIT":
-                raise LakeError(f"explain ran out of time (the limit is {limit:g} s)") from None
+                late = LakeError(f"explain ran out of time (the limit is {limit:g} s)")
+                raise tagged(late, exc) from None
             if isinstance(exc, EngineUnreachable):
-                raise LakeError("the query engine could not be reached") from None
+                raise tagged(LakeError("the query engine could not be reached"), exc) from None
             if kind in _SAID_BY_EXPLAIN:
                 raise
             why = f" (the engine says {kind})" if re.fullmatch(r"[A-Z_]{1,64}", kind) else ""
-            raise LakeError(f"the query could not be explained{why}") from None
+            raise tagged(LakeError(f"the query could not be explained{why}"), exc) from None
         return read_plan(res.rows)
 
     def _unsaid(self, named: Sequence[tuple[str, str]]) -> dict[str, Any]:

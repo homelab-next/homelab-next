@@ -60,6 +60,7 @@ from typing import Any
 
 from homelabnext._http import ResponseTooLarge, read_bounded, safe_urlopen
 
+from .calllog import tagged
 from .client_errors import EngineUnreachable, QueryTimeout
 from .errors import LakeError, UnknownTable
 
@@ -82,6 +83,8 @@ EXPLAIN_IO = "EXPLAIN (TYPE IO, FORMAT JSON) "
 HEADER = "X-Trino-"
 CLIENT_TAGS = f"{HEADER}Client-Tags"
 _TAG = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+#: how the server logs a value that has no SQL literal (calllog): the caller's mistake, never sent
+_BAD_PARAM = ("refused", "params")
 #: a session property name and value (``X-Trino-Session`` is a comma-separated ``name=value`` list)
 _SESSION_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}(?:\.[a-z][a-z0-9_]{0,63})?")
 _SESSION_VALUE = re.compile(r"[A-Za-z0-9._:-]{1,64}")
@@ -114,7 +117,7 @@ def literal(v: Any) -> str:
         return "TRUE" if v else "FALSE"
     if isinstance(v, int):
         if not INT64[0] <= v <= INT64[1]:
-            raise LakeError(f"integer parameter {v} does not fit in BIGINT")
+            raise tagged(LakeError(f"integer parameter {v} does not fit in BIGINT"), _BAD_PARAM)
         return f"BIGINT '{v}'"
     if isinstance(v, float):
         if math.isnan(v):
@@ -124,7 +127,7 @@ def literal(v: Any) -> str:
         return f"DOUBLE '{v!r}'"
     if isinstance(v, Decimal):
         if not v.is_finite():
-            raise LakeError("a non-finite Decimal has no SQL literal")
+            raise tagged(LakeError("a non-finite Decimal has no SQL literal"), _BAD_PARAM)
         return f"DECIMAL '{v}'"
     if isinstance(v, str):
         return "'" + v.replace("'", "''") + "'"
@@ -139,7 +142,9 @@ def literal(v: Any) -> str:
         return "ROW(" + ", ".join(literal(x) for x in v) + ")"
     if isinstance(v, list | tuple):
         return "ARRAY[" + ", ".join(literal(x) for x in v) + "]"
-    raise LakeError(f"no SQL literal for a parameter of type {type(v).__name__}")
+    raise tagged(
+        LakeError(f"no SQL literal for a parameter of type {type(v).__name__}"), _BAD_PARAM
+    )
 
 
 def execute_immediate(sql: str, args: Sequence[Any]) -> str:
