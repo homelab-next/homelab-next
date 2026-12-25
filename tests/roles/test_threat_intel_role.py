@@ -1240,9 +1240,13 @@ def test_the_helper_refuses_a_path_that_is_not_absolute_and_canonical(tmp_path, 
 
 def test_restore_extracts_the_attachments_after_the_counts_are_proved(tmp_path):
     tar, sha = _tar(tmp_path, GOOD_TAR)
+    _st(tmp_path, "not_owned", "")  # extracted as root
     r = _restore(tmp_path, after=SOURCE_COUNTS, restore_files_tar=tar, restore_files_sha256=sha)
     assert r.returncode == 0, r.stdout + r.stderr
     assert (tmp_path / "data" / "files" / "1313" / "5699623").read_bytes() == b"sample one"
+    calls = _calls(tmp_path)  # and given to the application's user before it starts on them
+    fix = next(i for i, c in enumerate(calls) if c.startswith("run ") and "chown -R -h 33:0" in c)
+    assert fix < max(i for i, c in enumerate(calls) if f"up -d --wait {APP} {WEB}" in c)
 
 
 def test_restore_refuses_a_files_tarball_that_is_not_the_pinned_one(tmp_path):

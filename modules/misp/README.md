@@ -34,7 +34,9 @@ upgrade hook refuses an older target).
 
 - `misp-nginx`, the web server, published on `misp_bind:misp_port` (the guest's own address, never
   all interfaces) and nowhere else. It runs as uid 101 with no capability, serves the static files
-  from its own image and passes PHP to the application over FastCGI;
+  from its own image and passes PHP to the application over FastCGI. The image is upstream's own build,
+  also beside an own `misp-core` image: `docker run --rm --entrypoint nginx <pin> -v` says which nginx
+  it brings;
 - `misp-core`, the application (PHP-FPM on port 9002 and the supervisor that runs its background
   workers), as uid 33, group 0 (no published port);
 - `misp-modules`, the enrichment and import/export modules service (no published port);
@@ -176,7 +178,7 @@ A list that is on also shows a warning on matching values in the platform's own 
 | `backup` | the backup manifest naming the data root (and so the last export) |
 | `restore` | see "Importing the old instance" |
 | `feeds_resync` | queues `fetchFromAllFeeds` and `cacheFeeds/all` through the API as the administrator; the platform's workers do the fetching |
-| `upgrade` | refuses a target not pinned by tag and digest, of another repository, or **older than the running version** (for the application, its web server and the modules service; the application from v2.5.53 on, the web server at its version), then records the bump; the playbook exports first |
+| `upgrade` | refuses a target not pinned by tag and digest, of another repository, or **older than the running version** (for the application, its web server and the modules service; the application from v2.5.53 on, the web server at its version), then records the bump; the playbook exports first, unless the application on disk already is the target (the same command again, or a new image of the web server or the modules service only: neither touches the database) |
 
 `export` stops the application for the length of the dump (minutes for a database of this size) and
 reports `changed` on every run.
@@ -301,7 +303,8 @@ ansible-playbook -i <inventory> modules/misp/playbooks/upgrade.yml \
 Give only the targets: the current pins come from the inventory, and a pin given with `-e` as well is
 refused. A run that does not go through the rendered `modules.yml` also needs
 `-e hnx_module_slice=<the role's slice>` when the containers run in one (it stops and says so). `--check`
-shows what would change; it takes no export and stops nothing.
+shows which files would change; it pulls no image, takes no export, stops nothing, and leaves the owner
+step out (looking at the owners needs the new image).
 
 **Before it:** free disk for two more compressed dumps, the images, and the migration's own working
 space in the database. A site with its own image builds and copies the v2.5.54 one first, sets
@@ -317,12 +320,16 @@ readable to the web server's group and starts the new project; the application m
 was upgraded to, before any later converge: the role refuses a version older than v2.5.53.
 
 **Downtime.** The application is away while the dump is written, and again from the ownership step
-until it has started. v2.5.44 and v2.5.54 share one database schema version (159): no long table
-migration on this step, only one short data update (allowedlist to warninglist). On a test instance
-with a few events the whole playbook took about four minutes, the new application printing its ready
-line about two minutes after its container started; the dump of a large database takes as long as it
-takes and has not been timed here. `up` gives the application four hours to become healthy (more when
-`misp_ready_timeout` is larger), for a later version that does migrate large tables.
+until it has started. v2.5.44 and v2.5.54 share one database schema version (159): the big tables
+(attributes, objects, correlations) are not rewritten. Ten small migrations run from a list of their
+own. They rebuild small tables (`tags`, `taxii_servers`, `roles` and the like), merge tags whose names
+differ only in upper and lower case, and turn the allowedlist, the old templates and the event
+discussions into their successors, whose old tables are dropped. On a test instance with a few events
+the whole playbook took about four minutes: away for some ten seconds for the dump, and for two and a
+half minutes for the new start, most of it the application's own update of galaxies and warninglists.
+The dump of a large database takes as long as it takes: the last run of the `export` hook shows it.
+`up` gives the application four hours to become healthy (more when `misp_ready_timeout` is larger),
+for a later version that does migrate large tables.
 
 **If it fails,** run the same command again. Once the compose file names the target image (or a newer
 version) the playbook takes **no** export (a half-migrated database must not replace the way back),
@@ -335,8 +342,10 @@ still migrating is left running. It stops instead when the container is older th
 export, then holds one compressed dump of its own. No run of the role removes it: the operator does,
 once the new version has been accepted.
 
-**The way back.** The migrated schema cannot go back, so going back is a fresh install of the old
-version from the export the upgrade took, and everything written since is lost:
+**The way back.** The migrated schema cannot go back. The old version does start on the migrated
+database and its `health` passes, but every search fails (the `allowedlist` table is gone), so that is
+no way back. It is a fresh install of the old version from the export the upgrade took, and everything
+written since is lost:
 
 1. keep `export/pre-upgrade-2.5.44-<time>/` (dump, `manifest.json`, `listing.jsonl`) and the data root;
 2. `docker compose -f <misp_dir>/docker-compose.yml down`, then move the data root aside (keep it);
