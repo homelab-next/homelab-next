@@ -40,6 +40,8 @@ def test_a_scenario_sees_nothing_of_the_one_before_it(served, driver):
     assert driver.ask(good) == before
     again = json.loads(driver.ask(given(base, "fault", "leaves")))
     assert again["out"] == {"found": 0} and "ran on" not in again["stderr"]
+    # a timer that is about to run is waited for, not called left over
+    assert json.loads(driver.ask(given(base, "fault", "soon")))["stderr"] == ""
     assert driver.proc is first  # all in the one process
     driver.close()  # it ends with its input
     assert first.returncode == 0 and driver.proc is None
