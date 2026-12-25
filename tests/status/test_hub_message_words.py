@@ -821,6 +821,29 @@ def test_a_thing_on_a_known_address_is_named_as_on_its_host(make_hub, clock):
     assert m.body == "sda, sdb, sdc on host-b and 3 more. Open the hub."
 
 
+def test_a_thing_that_is_only_a_known_address_has_the_host_s_name(make_hub, clock):
+    world = things(make_hub, clock)
+    world.names = Names(hosts={ADDRESS: "host-b"})
+    ids = [f"{ADDRESS}:9100", "vm/7", "vm/8", "vm/9", "vm/10", "vm/11"]
+    world.read("disks", *[Draft(item, "fail", "failed") for item in ids])
+    (m,) = world.run()
+    assert m.body == "host-b, vm 10, vm 11 and 3 more. Open the hub."
+
+
+def test_two_sources_that_copy_one_guest_name_it_once(make_hub, clock):
+    mapping = {"builtin": "backup-snapshot-age", "module": "backups"}
+    specs = [spec(sid, mapping=mapping) for sid in ("copies-a", "copies-b")]
+    site = views(**{s.id: {"category": "checks"} for s in specs})
+    names = Names(guests={130 + n: f"guest-{n}" for n in range(8) if n != 3})
+    world = World(make_hub(specs), clock, site, names)
+    for s in specs:
+        drafts = [Draft(f"vm/{130 + n}", "fail", "3d, over the 2d limit") for n in range(8)]
+        world.read(s.id, *drafts)
+    (m,) = world.run()
+    assert m.title.startswith("8 machines")
+    assert m.body == "guest-0, guest-1, guest-2 and 5 more. Open the hub."
+
+
 def test_another_module_s_card_is_not_named_by_titles(make_hub, clock):
     """A check's title says what should hold: listed, it reads as if all were well."""
     items = [f"N-0{n}" for n in range(6)]

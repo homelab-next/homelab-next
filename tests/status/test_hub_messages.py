@@ -384,6 +384,42 @@ def test_a_cut_that_fails_keeps_every_line_and_is_said_once(tmp_path, clock, mon
     assert capsys.readouterr().err.count("cannot shorten") == 1
 
 
+@pytest.mark.parametrize(
+    "mode, uid, gid, cut",
+    [(0o600, 0, 1, True), (0o640, 0, 1, False), (0o600, 1, 0, False)],
+    ids=["a group without a right", "a group with a right", "another owner"],
+)
+def test_a_shadow_record_of_another_owner_or_group(
+    tmp_path, clock, monkeypatch, mode, uid, gid, cut
+):
+    """The new file is this process's, with the directory's group; ``chown`` is never called
+    (the collector's unit kills the process that does)."""
+    path = tmp_path / "shadow.jsonl"
+    send = record(path, clock, monkeypatch)
+    send(0)
+    path.chmod(mode)
+    real = os.stat
+
+    def other(target, *a, **k):
+        got = real(target, *a, **k)
+        if os.fspath(target) != os.path.realpath(path):
+            return got
+        fields = list(got)
+        fields[4], fields[5] = got.st_uid + uid, got.st_gid + gid
+        return os.stat_result(fields)
+
+    def chown(*a, **k):
+        raise AssertionError("chown called")
+
+    monkeypatch.setattr(os, "stat", other)
+    for name in ("chown", "fchown", "lchown"):
+        monkeypatch.setattr(os, name, chown)
+    for n in range(1, 30):
+        send(n)
+    assert (len(titles(path)) < 30) is cut
+    assert titles(path)[-1] == "m29"
+
+
 def test_a_failure_to_write_fails_the_run_and_is_tried_again(
     tmp_path, clock, registry, specs, make_hub
 ):

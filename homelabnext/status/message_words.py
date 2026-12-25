@@ -233,7 +233,11 @@ def _label(ctx: H.Ctx, sid: str, item: str) -> str:
         return str((ctx.source_words(sid).get("items") or {}).get(item) or "")
     named = ctx.names.text(item)  # an address as the host's name
     said = ctx.item_title(sid, item)
-    return said if said and said != named else _thing(ctx, sid, named)
+    if said and said != named:
+        return said
+    # an item that is nothing but a known address has the host's name
+    host = named if named != item and _HOST.fullmatch(named) else ""
+    return _thing(ctx, sid, named) or host
 
 
 def _listed(names: Sequence[str], more: int) -> str:
@@ -249,15 +253,22 @@ def _listed(names: Sequence[str], more: int) -> str:
 def _things(ctx: H.Ctx, card: H.Item) -> str:
     """The first things of a folded card of readings, three or as many as fit in the body with
     the number of the others; empty when one of them has no name a phone may show."""
+    of: Sequence[str] = card.of
+    if card.key.endswith("/_same"):  # its title counts things, and two sources can say one twice
+        one: dict[str, str] = {}
+        for key in of:
+            sid, _module, item = key.split("/", 2)
+            one.setdefault(ctx.item_title(sid, item) or item, key)
+        of = tuple(one.values())
     names = []
-    for key in card.of[:3]:
+    for key in of[:3]:
         sid, _module, item = key.split("/", 2)
         name = _label(ctx, sid, item)
         if not name or _LOCATION.search(name) or not _plain(name, (key,)):
             return ""
         names.append(name)
     for shown in range(len(names), 0, -1):
-        said = _listed(names[:shown], len(card.of) - shown)
+        said = _listed(names[:shown], len(of) - shown)
         if len(clean(said)) <= SENTENCE_MAX:
             return said
     return ""

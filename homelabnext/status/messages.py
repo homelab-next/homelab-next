@@ -189,8 +189,10 @@ SHADOW_MAX_BYTES = 4 * 1024 * 1024
 
 def _keep_newest(path: str | os.PathLike[str], limit: int) -> None:
     """Replace a file longer than ``limit`` bytes by its newest whole lines, at most half of
-    that and never without the last.  The new file is written beside it with the old one's owner
-    and mode and renamed over it, so a reader sees one of the two whole.  One writer at a time
+    that and never without the last.  The new file is written beside it with the old one's mode
+    and renamed over it, so a reader sees one of the two whole.  Where it would not be the same
+    owner's, nothing is cut (:class:`OSError`).  No ``chown``: the collector's unit kills the
+    process that calls it (``SystemCallFilter=~@privileged``).  One writer at a time
     (the collector's unit is a oneshot): a line another appends during the cut is lost."""
     path = os.path.realpath(path)  # a link stays a link
     old = os.stat(path)
@@ -206,8 +208,9 @@ def _keep_newest(path: str | os.PathLike[str], limit: int) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             made = os.fstat(f.fileno())
-            if (made.st_uid, made.st_gid) != (old.st_uid, old.st_gid):
-                os.fchown(f.fileno(), old.st_uid, old.st_gid)  # refused: the file stays as it is
+            # another group (a setgid directory) matters only where the group has a right
+            if made.st_uid != old.st_uid or (made.st_gid != old.st_gid and old.st_mode & 0o070):
+                raise PermissionError("the new file would have another owner or group")
             os.fchmod(f.fileno(), stat.S_IMODE(old.st_mode))
             f.write(data[start:])
             f.flush()
