@@ -36,14 +36,14 @@ honeypot_forms:
   key: '^[A-Za-z0-9._~+/=:-]{8,512}\Z'
 honeypot_owner_group: root
 # the environment every script run by a hook (not a unit) is given: the endpoint overrides and the
-# login in the names the platform's lake client reads. The login is a secret: every task that uses
-# this carries no_log.
+# names the platform's lake client reads. No secret is in it: the login is a file in the directory
+# CREDENTIALS_DIRECTORY names (tasks/login_place.yml).
 honeypot_script_env:
   HNX_HP_SPOOL: "{{ honeypot_spool_file }}"
   HNX_HP_STATE_DIR: "{{ honeypot_state_dir }}"
   HNX_ENDPOINT_LAKE_QUERY: "{{ honeypot_effective_lake_url | default('') }}"
   HNX_ENDPOINT_LAKE_CATALOG: "{{ honeypot_effective_lake_url | default('') }}"
-  HNX_SECRET_HONEYPOT_LAKE_LOGIN: "{{ lookup('hnx_secret', honeypot_lake_login_ref) }}"
+  CREDENTIALS_DIRECTORY: "{{ (honeypot_hook_login | default({})).path | default('') }}"
   HNX_HP_LAKE_USER: "{{ honeypot_lake_user }}"
   HNX_HP_LAKE_CA_FILE: "{{ honeypot_ca_file if honeypot_lake_ca_ref != '' else '' }}"
   HNX_HP_LAKE_CATALOG: "{{ honeypot_lake_catalog }}"

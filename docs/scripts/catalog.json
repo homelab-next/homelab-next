@@ -1688,7 +1688,7 @@
         "2": "refused before any write (the table is missing or its schema differs from the contract) or a usage error"
       },
       "id": "honeypot-lake",
-      "inputs": "land | freshness MAX_AGE_HOURS | ensure-table | schema-check; environment HNX_HP_* and HNX_ENDPOINT_LAKE_QUERY (honeypot.env); the lake login in the credential lake-login (the role's hooks give it as HNX_SECRET_HONEYPOT_LAKE_LOGIN); runs under the hnx runtime release python",
+      "inputs": "land | freshness MAX_AGE_HOURS | ensure-table | schema-check; environment HNX_HP_* and HNX_ENDPOINT_LAKE_QUERY (honeypot.env); the lake login in the credential lake-login (a unit's, or the file a role hook puts in the directory CREDENTIALS_DIRECTORY names); runs under the hnx runtime release python",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-honeypot-lake",
       "kind": "job",
       "language": "python",

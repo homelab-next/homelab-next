@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# For a hook that runs the lake script: the login the secret store holds now, in a directory of its
+# own that only root can enter. The script reads it as it reads a unit's credential
+# (CREDENTIALS_DIRECTORY, honeypot_script_env); login_remove.yml takes it away again. The caller
+# runs both around its tasks (block/always).
+- name: Make a directory for the hook's lake login (root's alone)
+  ansible.builtin.tempfile:
+    state: directory
+    path: "{{ honeypot_auth_dir }}"
+    prefix: hook-
+  register: honeypot_hook_login
+  changed_when: false
+  tags: [health, upgrade]
+
+- name: Put the lake login there
+  ansible.builtin.copy:
+    content: "{{ lookup('hnx_secret', honeypot_lake_login_ref) }}\n"
+    dest: "{{ honeypot_hook_login.path }}/lake-login"
+    owner: "{{ honeypot_owner }}"
+    group: "{{ honeypot_owner_group }}"
+    mode: "0600"
+  no_log: true
+  changed_when: false
+  tags: [health, upgrade]
