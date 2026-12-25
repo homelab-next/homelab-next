@@ -458,6 +458,76 @@ def test_the_template_draft_keys_on_the_most_specific_observable_or_says_none():
     assert "Approve turning the detection draft" not in text and "```json" not in text
 
 
+# ----------------------------------------------------------------------------- scanner rows
+def scanned(*rows):
+    """A hunted case of one flaw id whose scanner table answers ``rows``: (place, package, hits)."""
+    case, _ = planned_case(found=[bp.Observable("cve", "CVE-2026-0001", "cves")])
+    plain_run = answers(hits=0)
+
+    def run(sql):
+        if 'FROM "lake"."soc"."vulnerability_finding"' in sql and "AS hits" in sql:
+            return [
+                {"place": w, "package_name": p, "hits": n, "first_seen": NOW, "last_seen": NOW}
+                for w, p, n in rows
+            ]
+        return plain_run(sql)
+
+    bp.run_hunts(case, run, catalog="lake", namespace="soc", now=NOW, days=30, errors=(Exception,))
+    return bp.judge(case)
+
+
+def test_the_scanner_table_is_counted_by_place_and_package():
+    obs = bp.Observable("cve", "CVE-2026-0001", "cves")
+    kw = {"catalog": "lake", "namespace": "soc", "since": NOW - timedelta(days=1), "until": NOW}
+    sql = bp.hunt_sql(obs, "vulnerability_finding", ("cve_uid",), "equals_ci", **kw)
+    assert (
+        "\"image\" = 'rootfs'" in sql and '"package_name"' in sql and sql.endswith("GROUP BY 4, 5")
+    )
+    other = bp.hunt_sql(obs, "detection_finding", ("finding_title",), "contains", **kw)
+    assert "GROUP BY" not in other and "package_name" not in other
+
+
+def test_header_files_are_listed_and_are_no_hit():
+    case = scanned(
+        ("image", "linux-libc-dev", 12),
+        ("image", "linux-headers-6.1.0-9-amd64", 2),
+        ("machine", "linux-libc-dev", 1),
+    )
+    assert (case.hits, case.header_hits) == (0, 15)
+    assert "hunt_followup" not in case.outcomes
+    assert "15 row(s) of kernel header files only" in case.hunts[0].line()
+    assert any(
+        "(1 on a host, 14 elsewhere): they do not show which kernel runs" in n for n in case.notes
+    )
+
+
+def test_a_hosts_installed_kernel_is_a_hit_and_what_runs_is_not_measured_here():
+    case = scanned(
+        ("machine", "linux-image-6.1.0-9-amd64", 1),
+        ("machine", "linux-headers-6.1.0-9-amd64", 1),
+        ("image", "linux-libc-dev", 4),
+    )
+    assert (case.hits, case.header_hits, case.verdict) == (2, 4, "inconclusive")
+    assert "machine linux-image-6.1.0-9-amd64 1" in case.hunts[0].line()
+    note = bp.render_proposal(case, lead(), now=NOW)
+    assert "Running kernel: not measured here." in note
+    assert "2 hit(s)" in note
+
+
+def test_a_kernel_case_with_no_measurement_says_so_and_never_says_it_runs_it():
+    case = scanned(("image", "linux-libc-dev", 4))
+    assert case.kernel and case.hits == 0
+    assert any(n.startswith("running kernel: not measured here") for n in case.notes)
+
+
+def test_an_ordinary_package_is_a_hit_wherever_it_is():
+    case = scanned(("image", "openssl", 3), ("machine", "curl", 1), ("not said", "", 2))
+    assert (case.hits, case.header_hits) == (6, 0)
+    assert "image openssl 3, machine curl 1" in case.hunts[0].line()
+    assert not case.kernel
+    assert not any("kernel" in n for n in case.notes)
+
+
 # ----------------------------------------------------------------------------- the CLI
 class Usage(Exception):
     pass
