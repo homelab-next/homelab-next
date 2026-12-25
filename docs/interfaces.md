@@ -492,7 +492,7 @@ schemas/<dir>/examples/<name>.<n>.json     at least one valid example per schema
 schemas/<dir>/negative/<name>.<n>.json     at least one example that MUST be rejected
 ```
 
-Directories: <!-- hnx:gen:fact:schema-dirs -->`agent`, `broker`, `codemode`, `conform`, `events`, `ids`, `ocsf`, `platform`, `records`, `registers`, `runner`, `status`, `strategy`, `workflows`<!-- /hnx:gen -->. A schema may also be named
+Directories: <!-- hnx:gen:fact:schema-dirs -->`agent`, `broker`, `codemode`, `conform`, `events`, `exercise`, `ids`, `ocsf`, `platform`, `records`, `registers`, `runner`, `status`, `strategy`, `workflows`<!-- /hnx:gen -->. A schema may also be named
 `<name>.json` (`model_roles`, `decision_spec`, `service`) or `<class>.v1.json` (the OCSF subsets);
 `tests/schemas/test_schema_contracts.py` pins the exact set.
 JSON Schema draft 2020-12. Each schema file declares `title`, `description` and `$id`. Registers
@@ -550,6 +550,7 @@ change until its ADR is accepted):
 | `events/status.observed` | 1.2 | `schemas/events/status.observed.schema.json` | stable |
 | `events/swap.step` | 1.3 | `schemas/events/swap.step.schema.json` | stable |
 | `events/task.queued` | 1.2 | `schemas/events/task.queued.schema.json` | stable |
+| `exercise/chain` | 1.0 | `schemas/exercise/chain.schema.json` | stable |
 | `ids/common` | 1.0 | `schemas/ids/common.schema.json` | stable |
 | `ids/logical-id` | 1.0 | `schemas/ids/logical-id.schema.json` | stable |
 | `ocsf/authentication` | 1.1 | `schemas/ocsf/authentication.v1.json` | stable |

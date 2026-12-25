@@ -477,8 +477,9 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.range.cli").main(a),
     ),
     "exercise": (
-        "the attack-the-lab loop: check-targets (who would pass the target guard), check (one "
-        "harmless technique on a listed test guest), report",
+        "the attack-the-lab loop: check-targets (who would pass the target guard), run (one "
+        "reviewed chain on range guests), check (one harmless technique on a listed test guest), "
+        "report",
         lambda a: importlib.import_module("homelabnext.exercise.cli").main(a),
     ),
     "governance": (

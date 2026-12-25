@@ -1,6 +1,6 @@
 ---
 summary: A person-started emulation chain runs only on tagged, isolated range guests behind a guard with no override; each step is scored and each miss is a proposal.
-summary_of: outline:sha256:c0bcd812ae0ef47a
+summary_of: outline:sha256:67196a4ed4d9246e
 build: partly
 ---
 # ADR-0064: Run an emulation chain only on tagged range guests, score each step, and propose a rule for each miss
@@ -70,6 +70,19 @@ gets a draft rule. A run naming `db-a` (tag `prod`) with `range-a` is refused wh
 - Until alerts carry an exercise mark, a run's alerts reach triage as real ones; the run posts a
   notice at start and end.
 - The chain allow list and the protected tag list are code to maintain.
+
+### Build state
+
+| Part | State |
+|---|---|
+| Target guard (decisions 2, 3) | built |
+| Chain file and allow list (decision 4) | built |
+| `hnx exercise run` (decisions 1, 3, 4, 5) | built; tried only against a fake server |
+| Start and end notice | not built |
+| Lake tables `purple.exercise_run`, `purple.exercise_step` (decision 7) | not built |
+| Score from the lake, propose, rule (decisions 6, 9, 10) | not built (the verdict function exists) |
+| Risk scorer's `exercise-target` (decision 8) | not built |
+| First real chain | not run |
 
 ## Alternatives
 
