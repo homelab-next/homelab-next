@@ -267,6 +267,11 @@ What it does not do, and does not hide:
   could not be run ends the run with 100, and no case is recorded for a lead that was not fully
   judged. A lead newer than the defence graph's build waits for the next build.
 
+A hit in `vulnerability_finding` says where it is (the host or an image) and which package. Kernel
+header files (`linux-libc-dev`, and header or build packages inside an image) are listed and never
+counted: a container uses its host's kernel. The planner does not read which kernel a host runs, so
+a kernel case says "running kernel: not measured here".
+
 `hnx lake blue-planner run --config FILE [--dry-run] [--out DIR] [--lead ID] [--limit N]`;
 `hnx lake blue-planner fresh --config FILE` is the lab check (the newest completed run is younger
 than `max_age_hours`, 14). Settings: the header of `blue_planner_cli.py` and

@@ -220,6 +220,18 @@ DEFAULT_HUNTS: dict[str, tuple[tuple[str, tuple[str, ...], str], ...]] = {
 }
 _HOWS = ("equals", "equals_ci", "contains", "suffix", "member")
 
+#: the lake table whose rows are what a scanner found installed, on a host or in an image
+_SCAN_TABLE = "vulnerability_finding"
+#: the kernel's headers for user space: never a sign of an installed kernel, wherever they are
+_USER_HEADERS = "linux-libc-dev"
+#: header and build packages: inside a container image they run nothing (it uses its host's kernel)
+_HEADERS = re.compile(r"(linux-(libc-dev|headers|kbuild)|kernel-(headers|devel))($|-)")
+_KERNEL = re.compile(
+    r"(linux|kernel)($|-(image|modules|headers|kbuild|libc-dev|base|source|tools|core|devel)($|-))"
+)
+#: how many (where, package) pairs a result cell names before it only counts the rest
+_NAMED_PACKAGES = 6
+
 
 class PlannerError(DefenceGraphError):
     """The settings or a lead do not allow a case."""
@@ -462,6 +474,18 @@ class Hunt:
     first_seen: datetime | None = None
     last_seen: datetime | None = None
     error: str = ""
+    #: scanner rows that are only kernel header files: listed, never a hit
+    header_hits: int = 0
+    #: what the scanner's hits are: (machine | image | not said, package, rows)
+    packages: list[tuple[str, str, int]] = field(default_factory=list)
+
+    def found(self) -> str:
+        """Where the counted scanner rows are, the largest first."""
+        ranked = sorted(self.packages, key=lambda p: (-p[2], p[0], p[1]))
+        named = [f"{w} {clean(p, 60).translate(_CELL)} {n}" for w, p, n in ranked[:_NAMED_PACKAGES]]
+        if len(ranked) > _NAMED_PACKAGES:
+            named.append(f"{len(ranked) - _NAMED_PACKAGES} more package(s)")
+        return ", ".join(named)
 
     def line(self) -> str:
         if self.status == "ok":
@@ -470,7 +494,13 @@ class Hunt:
                 if self.hits and self.first_seen and self.last_seen
                 else ""
             )
-            return f"{self.hits} hit(s){seen}"
+            what = f": {self.found()}" if self.packages else ""
+            headers = (
+                f"; not counted: {self.header_hits} row(s) of kernel header files only"
+                if self.header_hits
+                else ""
+            )
+            return f"{self.hits} hit(s){seen}{what}{headers}"
         return f"NOT RUN ({self.status}): {self.error or 'no reason recorded'}"
 
 
@@ -550,13 +580,23 @@ def hunt_sql(
     until: datetime,
     time_column: str = "time",
 ) -> str:
-    """One SELECT that counts the rows of ``table`` in the window that carry the observable."""
+    """One SELECT that counts the rows of ``table`` in the window that carry the observable.  The
+    scanner's table is counted per place (the host or an image) and package: the same flaw id in a
+    header file of an image and in a host's installed package is not the same finding."""
     t = _col(time_column)
     where = " OR ".join(_predicate(c, how, obs.value) for c in columns)
+    select, group = "", ""
+    if table == _SCAN_TABLE:
+        image, package = _col("image"), _col("package_name")
+        select = (
+            f", CASE WHEN {image} = 'rootfs' THEN 'machine' WHEN coalesce({image}, '') = '' "
+            f"THEN 'not said' ELSE 'image' END AS place, {package} AS package_name"
+        )
+        group = " GROUP BY 4, 5"
     return (
-        f"SELECT count(*) AS hits, min({t}) AS first_seen, max({t}) AS last_seen "
+        f"SELECT count(*) AS hits, min({t}) AS first_seen, max({t}) AS last_seen{select} "
         f"FROM {_from(catalog, namespace, table)} "
-        f"WHERE {t} >= {literal(since)} AND {t} < {literal(until)} AND ({where})"
+        f"WHERE {t} >= {literal(since)} AND {t} < {literal(until)} AND ({where}){group}"
     )
 
 
@@ -780,6 +820,17 @@ class Case:
         return sum(h.hits for h in self.hunts if h.status == "ok")
 
     @property
+    def header_hits(self) -> int:
+        return sum(h.header_hits for h in self.hunts if h.status == "ok")
+
+    @property
+    def kernel(self) -> bool:
+        """Is the operating system's kernel what this case is about?"""
+        return any(e.get("product") == "linux-kernel" for e in self.exposure) or any(
+            h.header_hits or any(_KERNEL.match(p) for _, p, _ in h.packages) for h in self.hunts
+        )
+
+    @property
     def version_unknown(self) -> list[dict[str, Any]]:
         """The affected services on a host whose running version nobody recorded."""
         return [
@@ -860,6 +911,16 @@ def judge(case: Case, *, hunts_over: int = 0) -> Case:
         case.notes.append(
             f"{len(case.version_unknown)} affected service(s) have no version recorded: whether "
             "they run a fixed version cannot be answered from the graph"
+        )
+    if case.kernel:
+        case.notes.append(
+            "running kernel: not measured here. A scanner row says what is installed or which files "
+            "an image holds, not which kernel a host runs"
+        )
+    if case.header_hits:
+        case.notes.append(
+            f"{case.header_hits} scanner row(s) are kernel header files only: an image finding of the "
+            "lowest urgency, not a host that runs the flawed kernel and not a hunt hit"
         )
     if case.hits:
         outcomes.insert(0, "hunt_followup")
@@ -994,6 +1055,11 @@ def render_proposal(
             )
     else:
         out.append(f"Affected asset(s) per the defence graph: {', '.join(case.assets)}.")
+    if case.kernel:
+        out += [
+            "",
+            "Running kernel: not measured here. Compare it with the fixed version of its series.",
+        ]
     if lead.get("exposure_fix"):
         out += [
             "",
@@ -1112,6 +1178,27 @@ def digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _count(h: Hunt, rows: Sequence[Mapping[str, Any]]) -> None:
+    """The hunt's answer on the hunt: one row, or for the scanner's table one per place and package.
+    A row that does not say its place or package is a hit: nothing is left out unread."""
+    h.status, h.hits, h.header_hits, h.packages = "ok", 0, 0, []
+    counted: list[Mapping[str, Any]] = []
+    for row in rows:
+        n = int(row.get("hits") or 0)
+        if not n:
+            continue
+        place, package = str(row.get("place") or ""), str(row.get("package_name") or "")
+        if package == _USER_HEADERS or (place == "image" and _HEADERS.match(package)):
+            h.header_hits += n
+            continue
+        h.hits += n
+        counted.append(row)
+        if package:
+            h.packages.append((place or "not said", package, n))
+    h.first_seen = min((r["first_seen"] for r in counted if r.get("first_seen")), default=None)
+    h.last_seen = max((r["last_seen"] for r in counted if r.get("last_seen")), default=None)
+
+
 def run_hunts(
     case: Case,
     run: Callable[[str], list[dict[str, Any]]],
@@ -1149,9 +1236,7 @@ def run_hunts(
         except errors as exc:
             h.status, h.error = "failed", f"{type(exc).__name__}: {clean(exc, 160)}"
             continue
-        row = rows[0] if rows else {}
-        h.status, h.hits = "ok", int(row.get("hits") or 0)
-        h.first_seen, h.last_seen = row.get("first_seen"), row.get("last_seen")
+        _count(h, rows)
     empty = sorted(t for t, w in case.windows.items() if not w.get("error") and not w.get("n"))
     if empty:
         case.notes.append(
