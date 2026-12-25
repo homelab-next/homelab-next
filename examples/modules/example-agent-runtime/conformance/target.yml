@@ -5,6 +5,7 @@
 name: example-agent-runtime
 capabilities:
   agent-runner:
+    versions: ["1.0"]
     adapter: conformance.fakes.agent_runner_launcher:make
     config:
       body: [/usr/local/bin/adatum-runtime-body]

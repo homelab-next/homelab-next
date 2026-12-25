@@ -6,6 +6,7 @@
 name: lab-in-a-box
 capabilities:
   object-store:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.s3:make_object_store
     config: {domain: example.internal, bucket_prefix: auto}
     features: [metadata]

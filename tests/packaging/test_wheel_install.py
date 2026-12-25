@@ -19,7 +19,7 @@ import pytest
 from pkgbuild import build, export_tree, git
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA_TREES = ("schemas", "profiles", "examples")
+DATA_TREES = ("schemas", "profiles", "examples", "conformance/versions")
 NOT_PACKAGED = ("examples/private-overlay/",)  # setup.py NOT_PACKAGED: templates, not data
 
 # one shard builds this module's artefacts once (tests/suite_policy.py, shard_by_module)
@@ -74,6 +74,7 @@ def test_wheel_ships_package_data_and_entry_point(wheel_dir, tmp_path):
     )
     assert "x10_conformance = homelabnext.conform.plugins.x10_conformance:register" in eps
     assert "hnx = homelabnext.cli:main" in eps
+    assert "homelabnext/_data/conformance/versions/secrets.json" in names
     assert "conformance/protocols/broker.py" in names  # imported by the broker and st2 bridge
     assert not any(n.startswith(("tests/", "schemas/", "compose/")) for n in names)
     assert not any(
@@ -162,6 +163,17 @@ def test_installed_wheel_never_sees_the_source_tree(installed, tmp_path):
     assert site in where.parents, where
     assert root == site / "homelabnext" / "_data"
     assert ROOT not in root.parents
+
+
+def test_installed_wheel_reads_the_version_locks(installed, tmp_path):
+    """Without them no report could satisfy a cutover (ADR-0041 decision 7)."""
+    py, _ = installed
+    code = "from homelabnext.modules import claims; print(sorted(claims.lock_of('secrets')))"
+    run = subprocess.run(
+        [str(py), "-I", "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=60
+    )
+    assert run.returncode == 0, run.stderr
+    assert "'1.0'" in run.stdout
 
 
 def test_installed_runtime_imports_the_shipped_contracts(installed, tmp_path):

@@ -65,6 +65,7 @@ provides:
   slots:
     idp:
       adapter: homelabnext.conform.adapters.keycloak:make
+      contract_versions: ["1.0"]
       conformance:
         target: conformance/target.yml
       migration: {formats: [json], export: role:keycloak, import: role:keycloak}

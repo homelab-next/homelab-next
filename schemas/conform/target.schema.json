@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/conform/target/1.0",
+  "$id": "https://schemas.example.internal/homelabnext/conform/target/1.1",
   "title": "Conformance target file",
   "description": "Which implementation of each capability a conformance suite runs against (homelabnext/conform/target.py, docs/conformance.md). Read by load_target from conformance/targets/, $HNX_CONFORM_TARGETS or a path; a key this schema does not name is refused, never ignored. Endpoints come from the registry resolver inside the adapter, never from this file.",
   "type": "object",
@@ -26,7 +26,8 @@
         "adapter": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$(?!\\n)", "description": "package.module:factory, called as factory(**config)"},
         "config": {"type": "object", "description": "keyword arguments of the factory; never a raw URL"},
         "features": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
-        "waive": {"type": "object", "description": "SHOULD check id -> the reason it is waived", "additionalProperties": {"type": "string", "minLength": 1}}
+        "waive": {"type": "object", "description": "SHOULD check id -> the reason it is waived", "additionalProperties": {"type": "string", "minLength": 1}},
+        "versions": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$(?!\\n)"}, "description": "the contract versions (MAJOR.MINOR) the implementation claims: at most one per major, the highest it meets (ADR-0041 decision 4)"}
       },
       "oneOf": [
         {"required": ["adapter"], "not": {"anyOf": [{"required": ["builtin"]}, {"required": ["fake"]}]}},

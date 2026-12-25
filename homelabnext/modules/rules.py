@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from homelabnext import paths, tlp
+from homelabnext.modules import claims
 from homelabnext.modules.authority import (
     AUTHORITY_SLOTS,
     GRANTED_UPSTREAMS,
@@ -369,6 +370,35 @@ def _runner_target_problems(target: Path, load) -> list[str]:
     return []
 
 
+def _claim_problems(slot: str, entry: Doc, mod_dir: Path, load) -> list[str]:
+    """A declared ``contract_versions`` is its conformance target's ``versions``
+    (ADR-0041 decision 4).  An entry that declares none is not judged."""
+    where = f"provides.slots.{slot}.contract_versions"
+    if "conformance" not in entry:
+        return [f"{where}: a claim needs a conformance target"]
+    try:
+        doc = load(mod_dir / entry["conformance"]["target"])
+    except Exception:  # the file rules report an unreadable or missing target
+        return []
+    cap = claims.capability_of(slot)
+    target = entry["conformance"]["target"]
+    if not isinstance(doc, dict):
+        return [f"{target}: the document is not a mapping"]
+    bindings = doc.get("capabilities")
+    if not isinstance(bindings, dict):
+        return [f"{target}: capabilities is not a mapping"]
+    binding = bindings.get(cap)
+    if not isinstance(binding, dict):
+        return [f"{where}: its conformance target binds no {cap}"]
+    listed = binding.get("versions", [])
+    if not isinstance(listed, list) or not all(isinstance(v, str) for v in listed):
+        return [f"{target}: capabilities.{cap}.versions is not a list of strings like ['1.0']"]
+    claimed = sorted(entry["contract_versions"])
+    if claimed != sorted(listed):
+        return [f"{where}: {claimed} differs from its conformance target's versions {listed}"]
+    return []
+
+
 def module_problems(
     doc: Doc,
     mod_dir: Path,
@@ -687,6 +717,8 @@ def module_problems(
             desc.get("export_formats", [])
         ):
             out.append(f"provides.slots.{slot}: migration formats are the slot's export formats")
+        if "contract_versions" in e:
+            out += _claim_problems(slot, e, mod_dir, load)
         if slot == "agent-runtime" and "conformance" in e:
             out += _runner_target_problems(mod_dir / e["conformance"]["target"], load)
     # edge, idp or remote-admin shared_config, root or opt-out units and broker, idp or remote-admin upstreams
@@ -1281,6 +1313,7 @@ def site_problems(
     registry: Mapping[str, str] | None = None,
     non_primary: Collection[str] = frozenset(),
     today: dt.date | None = None,
+    own: Collection[str] = frozenset(),
 ) -> list[str]:
     """Rules a site's selection must meet.  ``rows`` (module id -> its contributed service rows):
     public routes need grants.public_routes, upstreams follow the fallback, and an upstream that
@@ -1299,7 +1332,9 @@ def site_problems(
     never an instance, a provider or an egress target.  A **planned** slot (:func:`planned`) is
     not served: a required core slot it names owes no provider (:func:`planned_warnings` says
     so), but it satisfies nothing; ``today`` (a deploy's date) refuses one whose review has
-    passed (:func:`planned_problems`)."""
+    passed (:func:`planned_problems`).  ``own`` names the
+    site's own modules (:func:`homelabnext.modules.claims.selection`).
+    """
     # first: a selected module that failed validation stops the rest, not this
     out = lab_namespace_problems(site, mods if known is None else known)
     try:
@@ -1354,6 +1389,8 @@ def site_problems(
     for cap, how in empty.items():
         if how == "pass-through":
             out += _pass_through_problems(cap, ch, sel, slots, set(inc), set(plans))
+    version_problems, _, absent = claims.selection(site, sel, own=own)
+    out += version_problems
     for m in sel.values():
         for r in m["requires"].get("capabilities", []):
             if r["cap"] not in served and r["cap"][4:] in plans:
@@ -1429,7 +1466,8 @@ def site_problems(
                 m["id"], []
             ):
                 out.append(f"{m['id']}: service {name} is public without grants.public_routes")
-            out += _upstream_problems(m, name, row, ch, slots, grants, served)
+            usable = served - {"cap:" + s for s in absent.get(m["id"], ())}
+            out += _upstream_problems(m, name, row, ch, slots, grants, usable)
         for u in sorted(privileged_units.get(m["id"], set())):
             if u not in grants.get("units", {}).get(m["id"], []):
                 out.append(

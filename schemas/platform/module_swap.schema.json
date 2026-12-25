@@ -402,6 +402,10 @@
             },
             "formats": {
               "$ref": "#/$defs/check"
+            },
+            "version": {
+              "description": "present, as fails, only when the incoming provider does not claim the contract version the module asks for (ADR-0041 decision 7)",
+              "const": "fails"
             }
           }
         },

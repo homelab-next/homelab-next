@@ -26,10 +26,13 @@ with the newest patch record.  It refuses:
 * a mutant that survives its check at an older minor of the live major;
 * a removed version whose removal conditions (decision 6) do not hold, as far as the tree can say;
 * with ``--base``, any lock entry or patch record at the base that is changed or missing, except
-  a status that moves forward.
+  a status that moves forward;
+* an in-tree target binding (other than a built-in) without ``versions``, or a claim of a version
+  that is not in the lock or is removed, or of two minors of one major;
+* an in-tree module slot with a conformance target and no ``contract_versions`` (the module loader
+  holds the two equal).
 
-Not yet: in-tree targets without ``versions`` or claiming an unknown one (the claims do not exist
-yet), a patch record on each older major during an overlap, a mutant deleted by the same change,
+Not yet: a patch record on each older major during an overlap, a mutant deleted by the same change,
 and a note for a bump larger than needed.
 
 Usage: ``python tools/contract_check.py [--root DIR] [--base REF]``
@@ -384,6 +387,71 @@ def suite_problems(cap: str, root: Path, schema_majors: dict[str, int], today: d
     return out
 
 
+# -------------------------------------------------------------------------------- claims
+
+#: the in-tree target files and module manifests (ADR-0041 decision 4)
+TARGET_GLOBS = (
+    "conformance/targets/*.y*ml",
+    "compose/*/targets/*.y*ml",
+    "modules/**/conformance/target.yml",
+    "examples/modules/**/conformance/target.yml",
+)
+MANIFEST_GLOBS = ("modules/**/module.yml", "examples/modules/**/module.yml")
+
+
+def _yaml_of(path: Path) -> Any:
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueKeyStrDateLoader)
+
+
+def _version_problems(root: Path, cap: str, versions: list[str]) -> list[str]:
+    path = root / surface.LOCK_DIR / f"{cap}.json"
+    held = json.loads(path.read_text(encoding="utf-8"))["versions"] if path.is_file() else {}
+    out = [
+        f"claims {v}, which the lock does not hold or holds as removed"
+        for v in versions
+        if v not in held or held[v]["status"] == "removed"
+    ]
+    if len({parse(v)[0] for v in versions}) != len(versions):
+        out.append("claims two minors of one major (the highest one covers the others)")
+    return out
+
+
+def _target_problems(root: Path, path: Path) -> list[str]:
+    out: list[str] = []
+    for cap, spec in _yaml_of(path)["capabilities"].items():
+        builtin = "builtin" in spec or "fake" in spec
+        if "versions" in spec:
+            out += [f"{cap}: {p}" for p in _version_problems(root, cap, spec["versions"])]
+        elif not builtin:
+            out.append(f"{cap}: the binding claims no `versions`")
+    return out
+
+
+def _manifest_problems(path: Path) -> list[str]:
+    slots = (_yaml_of(path).get("provides") or {}).get("slots") or {}
+    return [
+        f"provides.slots.{slot}: a conformance target and no `contract_versions`"
+        for slot, entry in slots.items()
+        if "conformance" in entry and "contract_versions" not in entry
+    ]
+
+
+def claim_problems(root: Path) -> list[str]:
+    """The claims of the tree's own targets and modules.  A site's files are not read here."""
+    out: list[str] = []
+    for globs, judge in (
+        (TARGET_GLOBS, lambda p: _target_problems(root, p)),
+        (MANIFEST_GLOBS, _manifest_problems),
+    ):
+        for path in sorted({p for g in globs for p in root.glob(g)}):
+            rel = path.relative_to(root).as_posix()
+            try:
+                out += [f"{rel}: {p}" for p in judge(path)]
+            except Exception as exc:  # what cannot be read is an error, never a pass
+                out.append(f"{rel}: cannot be checked: {type(exc).__name__}: {exc}")
+    return out
+
+
 # ------------------------------------------------------------------------- against the base
 
 
@@ -461,6 +529,7 @@ def check(
     caps = list(capabilities if capabilities is not None else names(True))
     today = today or datetime.now(UTC).date()
     out = history_problems(root, base) if base else []
+    out += claim_problems(root)
     try:
         schema_majors = live_schema_majors(root)
     except (OSError, ValueError) as exc:

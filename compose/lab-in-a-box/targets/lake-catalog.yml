@@ -8,5 +8,6 @@
 name: lab-in-a-box
 capabilities:
   lake-catalog:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.lake:make_lake
     config: {domain: example.internal, namespace: auto, trino_catalog: iceberg}

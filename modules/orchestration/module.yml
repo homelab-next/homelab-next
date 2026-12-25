@@ -87,6 +87,7 @@ provides:
     orchestration:
       adapter: homelabnext.conform.adapters.orchestrator:make
       features: [admission, fault-injection]
+      contract_versions: ["1.0"]
       conformance:
         target: conformance/target.yml
       migration: {formats: [jsonl], export: role:orchestration, import: role:orchestration}

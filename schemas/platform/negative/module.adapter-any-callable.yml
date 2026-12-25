@@ -55,6 +55,8 @@ provides:
       adapter: subprocess:Popen
       features:
       - metadata
+      contract_versions:
+      - '1.0'
       conformance:
         target: conformance/target.yml
       migration:

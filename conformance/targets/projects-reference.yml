@@ -5,4 +5,5 @@
 name: projects-reference
 capabilities:
   projects:
+    versions: ["1.0"]
     adapter: homelabnext.projects:reference_subject

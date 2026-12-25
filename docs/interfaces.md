@@ -527,7 +527,7 @@ change until its ADR is accepted):
 | `codemode/token` | 1.0 | `schemas/codemode/token.schema.json` | draft |
 | `conform/capabilities` | 1.0 | `schemas/conform/capabilities.schema.json` | stable |
 | `conform/contract_versions` | 1.0 | `schemas/conform/contract_versions.schema.json` | draft |
-| `conform/target` | 1.0 | `schemas/conform/target.schema.json` | stable |
+| `conform/target` | 1.1 | `schemas/conform/target.schema.json` | stable |
 | `events/agent.activity` | 1.2 | `schemas/events/agent.activity.schema.json` | stable |
 | `events/agent.handoff.requested` | 1.2 | `schemas/events/agent.handoff.requested.schema.json` | draft |
 | `events/agent.job.accepted` | 1.0 | `schemas/events/agent.job.accepted.schema.json` | stable |

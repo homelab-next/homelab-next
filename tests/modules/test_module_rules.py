@@ -224,3 +224,46 @@ def test_an_agent_runtime_providers_target_runs_under_the_reference_launcher(ada
         if "reference launcher" in p
     ]
     assert bool(probs) is refused, probs
+
+
+def _claim(binding, claimed=("1.0",), slot="object-store", cap="object-store"):
+    entry = {"contract_versions": list(claimed), "conformance": {"target": "t.yml"}}
+    return mr._claim_problems(slot, entry, ROOT, lambda _: {"capabilities": {cap: binding}})
+
+
+def test_a_claim_equal_to_its_targets_versions_passes():
+    assert _claim({"versions": ["1.0"]}) == []
+    assert _claim({"versions": ["1.0"]}, slot="agent-runtime", cap="agent-runner") == []
+
+
+@pytest.mark.parametrize(
+    ("binding", "cap"),
+    [({"versions": ["1.1"]}, "object-store"), ({}, "object-store"), ({}, "secrets")],
+)
+def test_a_claim_that_differs_from_its_target_is_refused(binding, cap):
+    (problem,) = _claim(binding, cap=cap)
+    assert problem.startswith("provides.slots.object-store.contract_versions: ")
+
+
+@pytest.mark.parametrize(
+    ("document", "said"),
+    [
+        ([], "t.yml: the document is not a mapping"),
+        ({"capabilities": 1}, "t.yml: capabilities is not a mapping"),
+        ({"capabilities": {"object-store": {"versions": 1}}}, "capabilities.object-store.versions"),
+        (
+            {"capabilities": {"object-store": {"versions": [1.0, "1.0"]}}},
+            "capabilities.object-store.versions",
+        ),
+    ],
+)
+def test_a_target_the_claim_cannot_be_read_from_names_file_and_field(document, said):
+    entry = {"contract_versions": ["1.0"], "conformance": {"target": "t.yml"}}
+    (problem,) = mr._claim_problems("object-store", entry, ROOT, lambda _: document)
+    assert problem.startswith("t.yml: ") and said in problem
+
+
+def test_a_claim_without_a_target_is_refused():
+    assert mr._claim_problems("object-store", {"contract_versions": ["1.0"]}, ROOT, None) == [
+        "provides.slots.object-store.contract_versions: a claim needs a conformance target"
+    ]

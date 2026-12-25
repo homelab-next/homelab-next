@@ -23,6 +23,7 @@
 name: gateway
 capabilities:
   inference:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.llm_gateway:make
     features: [streaming, gateway, turn-records, anthropic-messages]
     config:

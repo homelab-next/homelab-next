@@ -482,3 +482,35 @@ def test_the_privileged_suites_closures_are_operator_tier(cap):
     ]
     files.append(f"{surface.LOCK_DIR}/{cap}.json")
     assert [f for f in files if not allowlist_ratchet.human_tier(owners, f)] == []
+
+
+def _target(tree, binding: str) -> list[str]:
+    tree.write("conformance/targets/t.yml", f"capabilities:\n  fx: {binding}\n")
+    return tree.check()
+
+
+def test_a_target_binding_without_versions_is_refused(tree):
+    _one(_target(tree, "{adapter: a.b:make}"), "conformance/targets/t.yml", "no `versions`")
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        '{adapter: a.b:make, versions: ["1.0"]}',
+        "{builtin: broken}",
+        "{builtin: 'broken:some-mutant'}",
+        "{builtin: fake}",
+        "{fake: true}",
+    ],
+)
+def test_a_claimed_or_built_in_binding_passes(tree, binding):
+    assert _target(tree, binding) == []
+
+
+def test_a_claim_of_a_version_the_lock_does_not_hold_is_refused(tree):
+    _one(_target(tree, '{adapter: a.b:make, versions: ["1.1"]}'), "claims 1.1", "lock")
+
+
+def test_a_module_slot_with_a_target_and_no_claim_is_refused(tree):
+    tree.write("modules/m/module.yml", "provides:\n  slots:\n    fx: {conformance: {target: t}}\n")
+    _one(tree.check(), "modules/m/module.yml", "no `contract_versions`")

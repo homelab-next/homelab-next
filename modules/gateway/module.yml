@@ -66,6 +66,7 @@ provides:
     inference:
       adapter: homelabnext.conform.adapters.llm_gateway:make
       features: [streaming, gateway, turn-records, anthropic-messages]
+      contract_versions: ["1.0"]
       conformance:
         target: conformance/target.yml
 egress:

@@ -59,6 +59,7 @@ provides:
   slots:
     projects:
       adapter: homelabnext.conform.adapters.openproject:make
+      contract_versions: ["1.0"]
       conformance:
         target: conformance/target.yml
       migration: {formats: [object-tree], export: role:openproject, import: role:openproject}

@@ -171,7 +171,27 @@ capabilities:
     config: {namespace: conformance}       # keyword arguments; never a raw URL
     features: [metadata]
     waive: {list-unicode-keys: "backend normalises keys"}   # SHOULD checks only
+    versions: ["1.0"]                      # contract versions claimed
 ```
+
+`versions` lists at most one minor per major, the highest the implementation meets
+([ADR-0041](adr/0041-capability-contracts-are-versioned.md) decision 4). The harness does not read
+it yet. The targets and modules in this repository must declare it (`tools/contract_check.py`); a
+site's own files may leave it out. `hnx modules check --site ... --reports report.json` warns about
+a required version no report proves ([how a swap works](modules/swap-flow.md)).
+
+**Contract version claims** ([ADR-0041](adr/0041-capability-contracts-are-versioned.md) decision 7).
+A swap's re-check holds the incoming provider's claim (`contract_versions`) against the version each
+dependant asks for: an unmet requirement blocks (`checks.version: fails`), an unmet preference falls
+back. The cutover gate takes conformance reports (`reports=`) and refuses a required version that no
+report proves: the report ran the incoming provider's adapter at that minor or a higher one, its
+`suite_digest` is a patch record of the version's lock, and it passed every MUST check. A report
+made before reports carried a version is "not judged" and proves nothing. A provider with no claim
+is read as `1.0`; a `provisional` one claims nothing. An unmet requirement is refused for this
+repository's modules and a warning where the site's own are involved (its module asks, or its
+provider declares no claim; behind a `provisional` provider it is "not judged"). A site's claim of a
+version no lock holds is a warning too. The wheel carries the locks. Two providers behind one shared adapter cannot be told apart
+by a report.
 
 A target file is validated against `schemas/conform/target.schema.json` before it is used, and
 `capabilities.yml` against `schemas/conform/capabilities.schema.json`: a key either schema does not

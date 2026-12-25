@@ -58,8 +58,8 @@ import yaml
 from homelabnext import _paths, paths, tlp
 from homelabnext._schema_text import safe_message
 from homelabnext._yaml import UniqueKeyLoader
+from homelabnext.modules import claims, labels, mounts, storage, supply
 from homelabnext.modules import guest_hosts as gh
-from homelabnext.modules import labels, mounts, storage, supply
 from homelabnext.modules import patches as pt
 from homelabnext.modules import registry_rows as rr
 from homelabnext.modules import rules as mr
@@ -2037,6 +2037,7 @@ def check(
     guests: gh.Guests | None = None,
     lab_registry: Any = None,
     today: dt.date | None = None,
+    reports: list[Any] | None = None,
 ) -> Report:
     """Every rule of "What the loader checks" over ``tree``; with ``site`` the site rules and
     the supply chain, with ``inventory`` the runtime half of the two-way check.
@@ -2058,8 +2059,14 @@ def check(
 
     ``today`` (a ``datetime.date``: the date ``hnx modules check --deploy`` is judged on): a
     planned slot whose ``review_by`` is before it is a problem.  Without it no date is read; each
-    planned slot is a warning either way (:func:`~homelabnext.modules.rules.planned_warnings`)."""
+    planned slot is a warning either way (:func:`~homelabnext.modules.rules.planned_warnings`).
+
+    ``reports`` (conformance reports, ``--reports``): a claimed contract version a selected module
+    requires and no report proves is a warning.  An overlay provider that declares no claim, or
+    whose target's features differ from its entry's, is a warning too; in this repository's
+    modules differing features are a problem (:mod:`homelabnext.modules.claims`)."""
     problems: list[Problem] = []
+    claim_warnings: list[str] = []
     notes: list[str] = []
     core = core or CoreNames()
     load = module_reader(tree, budget)
@@ -2130,6 +2137,12 @@ def check(
                 Problem(n, f"a contributed record the rules cannot read ({exc.__class__.__name__})")
             )
             continue
+        differ = claims.feature_problems(m, d, load)
+        if tree.origin[n] == "overlay":
+            claim_warnings += [f"{n}: {p}" for p in differ] + claims.assumed_warnings(m)
+            claim_warnings += claims.claim_warnings(m)
+        else:
+            problems += [Problem(n, p) for p in differ]
         valid[n] = m
     if len(valid) < len(tree.mods):
         notes.append(
@@ -2181,16 +2194,16 @@ def check(
             notes.append(
                 "no inventory of what runs: the runtime half of the two-way check did not run"
             )
-        return Report(sorted(set(problems)), notes)
+        return Report(sorted(set(problems)), notes, warnings=claim_warnings)
     if site is None:
         notes.append(
             "no site selection: the site rules, the supply chain and the runtime check did not run"
         )
-        return Report(sorted(set(problems)), notes)
+        return Report(sorted(set(problems)), notes, warnings=claim_warnings)
     errs = _errors(_schema("platform", "module_selection.schema.json"), site)
     if errs:
         problems += [Problem("site", f"schema: {e}") for e in errs]
-        return Report(sorted(set(problems)), notes)
+        return Report(sorted(set(problems)), notes, warnings=claim_warnings)
     site, unresolved = gh.resolve(site, guests)
     problems += [Problem("site", p) for p in unresolved]
     problems += [Problem("site", p) for p in gh.address_problems(site)]
@@ -2201,16 +2214,20 @@ def check(
             site, valid, dict(slots), rows=ins.rows, units=ins.units,
             privileged_units=ins.privileged_units, roles=dict(roles), known=dict(tree.mods),
             registry=dict(core.rows) if core.rows_known else None, non_primary=core.non_primary,
-            today=today,
+            today=today, own={n for n in valid if tree.origin[n] == "overlay"},
         )
     ]  # fmt: skip
-    warnings = mr.planned_warnings(site, slots)
+    warnings = claim_warnings + mr.planned_warnings(site, slots)
     problems += _instance_problems(site, core)
     try:
         sel = mr.selected(site, valid)
     except KeyError:
         return Report(sorted(set(problems)), notes, warnings=warnings)  # site_problems said
     problems += [Problem("site", p) for p in gh.placement_problems(site, sel, guests)]
+    own = {n for n in valid if tree.origin[n] == "overlay"}
+    warnings += claims.selection(site, sel, own=own)[1]
+    if reports is not None:
+        warnings += claims.unevidenced(site, sel, reports)
     from homelabnext.modules.limits import headroom_problems
 
     problems += [Problem("site", p) for p in headroom_problems(site, sel, vtree.dirs)]

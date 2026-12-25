@@ -9,5 +9,6 @@
 name: context-module
 capabilities:
   context:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.context_service:make
     features: [semantic]

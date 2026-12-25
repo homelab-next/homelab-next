@@ -392,6 +392,13 @@ def _parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="the deploy's check: the overlay's own inputs only, never the examples",
             )
+            p.add_argument(
+                "--reports",
+                type=Path,
+                action="append",
+                help="a conformance report (repeatable): a required contract version no report "
+                "proves is a warning",
+            )
         else:
             p.add_argument(
                 "--network",
@@ -993,6 +1000,9 @@ def _run(args: argparse.Namespace) -> int:
             "render needs a site selection (--site, or --overlay with lab/modules.yml)"
         )
     running = getattr(args, "running", None)
+    reports = getattr(args, "reports", None)
+    for path in reports or []:
+        _given(path, "--reports")
     for what, doc in (("slot registry", slots), ("role table", roles)):
         if not isinstance(doc, dict):
             raise ld.LoaderError(f"the {what} is not a mapping")
@@ -1015,6 +1025,9 @@ def _run(args: argparse.Namespace) -> int:
         guests=guests,
         lab_registry=lab_registry,
         today=_judged_on() if deploy else None,
+        reports=None
+        if reports is None
+        else [_read(p, "conformance report", budget) for p in reports],
     )
     impl_problems: list[ld.Problem] = []
     if site is not None and not any(

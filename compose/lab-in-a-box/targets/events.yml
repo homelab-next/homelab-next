@@ -5,6 +5,7 @@
 name: lab-events
 capabilities:
   events:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.nats_jetstream:make
     config:
       # its own account on the lab's server (config/nats/nats.conf), password from

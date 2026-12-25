@@ -80,7 +80,7 @@ x10_conformance = "homelabnext.conform.plugins.x10_conformance:register"
 Homepage = "https://github.com/homelab-next/homelab-next"
 Issues = "https://github.com/homelab-next/homelab-next/issues"
 
-# schemas/, profiles/ and examples/ stay at the repository root (single source of truth) and are
+# schemas/, profiles/, examples/ and conformance/versions/ stay at the repository root (single source of truth) and are
 # copied into the wheel as homelabnext/_data/ by the build_py hook in setup.py; MANIFEST.in puts
 # them in the sdist.  Runtime lookup: homelabnext/paths.py.
 

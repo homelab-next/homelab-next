@@ -51,6 +51,7 @@ provides:
         - {format: openai-compatible, version: v1}
       adapter: homelabnext.conform.adapters.inference_server:make
       features: [streaming]
+      contract_versions: ["1.0"]
       conformance:
         target: conformance/target.yml
 egress: none
