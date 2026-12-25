@@ -42,6 +42,7 @@ from homelabnext.state import StateError, StateStore
 
 from .dispatch import MAX_NOTE, REQUEST_KEYS, occurrence_of
 from .hub import PREFIX, effective_state
+from .hud_store import item_id
 from .model import SourceSpec, iso
 
 __all__ = [
@@ -67,7 +68,11 @@ LEDGER_MODE = 0o640
 _log = logging.getLogger(__name__)
 
 _AGENT = re.compile(r"[a-z][a-z0-9-]{0,63}")
-_OCCURRENCE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+#: the time the item left OK, or ``<item id>.<episode>`` from a hub with an item store
+_EPISODE = r"[0-9a-f]{16}\.[0-9]{1,12}"
+_OCCURRENCE = re.compile(
+    rf"[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}T[0-9]{{2}}:[0-9]{{2}}:[0-9]{{2}}Z|{_EPISODE}"
+)
 _PERSON = re.compile(r"[^\x00-\x1f\x7f<>{}%\ud800-\udfff]{1,128}")
 _ITEM = re.compile(r"[^\x00-\x1f\x7f\ud800-\udfff]{1,512}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]+")
@@ -271,7 +276,12 @@ class Sender:
             return _answer("state-unreadable")
         if since is None:
             return _answer("not-needed")
-        if since != occurrence:
+        # An episode is the hub's word: its item store says it, and this user cannot read that.
+        # Checked here: it names this item, and the item is not OK.
+        if re.fullmatch(_EPISODE, occurrence):
+            if occurrence.partition(".")[0] != item_id(item):
+                return _answer("changed")
+        elif since != occurrence:
             return _answer("changed")
         agent = words.get("agent")
         if not isinstance(agent, str) or not _AGENT.fullmatch(agent):

@@ -438,13 +438,9 @@ class AppSite:
             if route in (HOME, READING) and self.hud is not None:
                 actor = self.hud.actor(client, headers, user)
             if route == HOME:
-                code, said = self._home(
-                    document, user, self._sending(client, headers, user), actor
-                )
+                code, said = self._home(document, user, self._sending(client, headers, user), actor)
             elif route == READING:
-                code, said = self._reading(
-                    q, document, self._sending(client, headers, user), actor
-                )
+                code, said = self._reading(q, document, self._sending(client, headers, user), actor)
             elif route == BRIEF:
                 code, said = self._brief()
             elif route == SITE:

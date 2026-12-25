@@ -22,7 +22,7 @@ import re
 import secrets
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import door, messages
@@ -77,7 +77,7 @@ def security(views: Mapping[str, Any], sid: str, spec: Any, item: str = "") -> b
     if word is None:
         return str(spec.mapping.get("builtin") or "").endswith("-alerts")
     if isinstance(word, list):
-        return any(item == w or item.startswith((f"{w}:", f"{w}@")) for w in word)
+        return any(W.names(w, item) for w in word)
     return bool(word)
 
 
@@ -155,6 +155,17 @@ class Facts:
             if member.endswith("/_source") and H.never_read(src):
                 return False
         return bool(of)
+
+    def beside(self, of: Sequence[str]) -> list[Thing]:
+        """What a folded card of ``of`` would also hold had no agent been sent to it: the
+        collector, which knows of no send, folds those in."""
+        if len(of) < 2 or self.ctx.sent is None:
+            return []
+        out: set[str] = set()
+        for card in H.items(replace(self.ctx, sent=None)):
+            if set(of).intersection(members(card)):
+                out.update(members(card))
+        return [t for m in sorted(out - set(of)) if (t := self.thing(m)) is not None]
 
     def reading_card(self, key: str) -> tuple[str, tuple[str, ...]] | None:
         """``(card id, members)`` of the Dismiss on the page of one reading; None when the reading
@@ -247,7 +258,8 @@ def _live(
     over = {
         d.tap
         for d in rows
-        if ended(d, facts.thing(d.member), episode(items.get(item_id(d.member))), now)
+        if not d.beside
+        and ended(d, facts.thing(d.member), episode(items.get(item_id(d.member))), now)
     }
     return [d for d in rows if d.tap not in over]
 
@@ -258,7 +270,7 @@ def view(store: HudStore, facts: Facts, actor: str) -> Shown:
     except StoreError as exc:
         print(f"hnx status: dismissals: {exc}", file=sys.stderr)
         return Shown(error=True)
-    mine = [d for d in rows if d.actor == actor]
+    mine = [d for d in rows if d.actor == actor and not d.beside]
     covered = {d.member: d for d in _live(facts, items, mine, stamp(store.clock()))}
     shown = Shown(episodes=items, covered=covered)
     hidden = {
@@ -273,6 +285,8 @@ def _judge(facts: Facts, now: str) -> Callable[..., dict[str, str]]:
         over: dict[str, str] = {}
         taps: dict[str, list[Dismissal]] = {}
         for d in rows:
+            if d.beside:
+                continue
             taps.setdefault(d.tap, []).append(d)
             number = episode(items.get(item_id(d.member)))
             if why := ended(d, facts.thing(d.member), number, now):
@@ -320,7 +334,7 @@ def muted(store: HudStore, facts: Facts) -> set[str]:
     items, rows = store.read()
     live = _live(facts, items, rows, stamp(store.clock()))
     by: dict[str, set[str]] = {}
-    for d in live:
+    for d in (d for d in live if not d.beside):
         by.setdefault(d.actor, set()).add(d.member)
     known = store.followers() | set(by)
     if not by:
@@ -481,7 +495,8 @@ class DismissSite:
         of, key = found
         items, rows = self.store.read()
         now = self.store.clock()
-        live = _live(facts, items, [d for d in rows if d.actor == user], stamp(now))
+        mine = [d for d in rows if d.actor == user and not d.beside]
+        live = _live(facts, items, mine, stamp(now))
         covered = {d.member: d for d in live}
         shown = Shown(episodes=items, covered=covered)
         if not facts.dismissable(of):
@@ -504,6 +519,7 @@ class DismissSite:
             how=how,
             until=stamp(now + CHOICES[how][0]),
             tap=secrets.token_hex(8),
+            beside=facts.beside(of),
         )
         self.approvals.access_log.append(user, VIEW_DISMISS, outcome="ok", item=handle.card)
         return self._back(headers, "dismissed", handle.card, key)

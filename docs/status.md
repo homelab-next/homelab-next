@@ -1,6 +1,6 @@
 ---
-summary: 'The status hub, read-only but for a few writes: sources, views, collector, mTLS edge, Approvals, messages, registers, phone app and sending an agent.'
-summary_of: outline:sha256:e70602d93eb9f591
+summary: 'The status hub, read-only but for a few writes: sources, views, collector, mTLS edge, Approvals, messages, registers, phone app, sending an agent and Dismiss.'
+summary_of: outline:sha256:29c4461cc6dff1ec
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -808,7 +808,7 @@ of this source are, said when a declared backup is missing there ("no backup cop
 second store"). Views 1.18 adds who takes what is red. `words.seats` gives each seat of the lab its words,
 and a source's `seat` names one. A check of the invariants register with `route: seat` belongs to its own
 `seat`, else to the one named `seat`. `waits` lists what of a source is the person's all the same:
-`name` (an alert on whatever machine it fires, or one of the parts a failed check lists, such as a
+`name` (an alert on whatever machine it fires and every series of it: `name:label`, `name@digest`; or one of the parts a failed check lists, such as a
 silent log source), `waits_for: owner`, `step` (what the person has to do) and `written` (the day of the
 entry). A check that lists parts of both makes two cards. A `name` that matches nothing is not
 reported: a part that is well is not listed either, and in a list too long for its line ("and 9 more") a
@@ -1851,7 +1851,7 @@ taken for this item; which job filed an earlier one is not known.
 | Key | Value |
 |---|---|
 | `item` | the reading's key in the state file, `source/module/item` |
-| `occurrence` | `homelabnext.status.dispatch.occurrence_of(record, interval_s, now)`: when the item left OK |
+| `occurrence` | `homelabnext.status.dispatch.occurrence_of`: when the item left OK, or `<item id>.<episode>` from a hub with an item store |
 | `person` | the signed-in person the hub authenticated |
 | `note` | their words, at most 500 characters, may be empty |
 
@@ -1874,12 +1874,20 @@ untrusted-data envelope (`homelabnext.agent.envelope`), the person's note outsid
 theirs. One job per item and occurrence (the idempotency key is their hash, and the sender keeps a
 ledger), at most `status_hub_sender_max_per_hour` (6) an hour. An unsure send counts.
 
-**An occurrence** starts when the item leaves OK; an OK spell shorter than three intervals of its
-source does not end it. The hub keeps that time in the state file (`since`).
+**An occurrence** starts when the item leaves OK. **With the item store** (`status_hub_item_store`,
+"Dismiss and Undo") it is `<item id>.<episode>`, and a new episode begins only after three reads of
+the source that worked in which the item was OK or not listed. The hub works it out, refuses a page
+of an older episode itself and hands it to the sender in the request. The sender's user gets no right
+on the store: it checks that the id is this item's and that the item is not OK, and takes the episode
+on the hub's word (the hold time and the hourly limit still bind it). A store that cannot be read
+gives no button.
 
-`since` is lost when a list-only source (one that lists only what fires) drops an item for a short
-time, until the hub has an item store. "OK for three intervals" measures time, not passes, so one OK
-pass followed by a pause of the collector counts as three.
+**Without the store** it is the time the item left OK, which the hub keeps in the state file
+(`since`); an OK spell shorter than three intervals of its source does not end it. `since` is lost
+when a list-only source (one that lists only what fires) drops an item for a short time, and "OK for
+three intervals" measures time, not passes, so one OK pass followed by a pause of the collector
+counts as three. Turning the store on or off changes the form once: what was sent before is then
+taken for an earlier occurrence.
 
 **One open job per item.** The sender cannot see whether a job has ended. An item it sent to less
 than `status_hub_sender_hold_s` (3600) ago gets no second agent, whatever its occurrence (`recent`).
@@ -1930,6 +1938,11 @@ and an *Undo*. *Undo* removes only your own. The pages work without a script.
   has no `ok` record, so there it is three reads that worked without the item. A read that failed
   does not count, and a run of the collector without a new read is no read;
 - a folded card gets a new member, or what it names is now marked `security`.
+
+**With "Send an agent".** A dismissed item an agent is on stays off your lists; its own page says
+what became of the agent, beside *Undo*, also when the agent asks or gives up. A reading that stood
+apart from a folded card because an agent was on it is not dismissed with that card: when it is back
+in the card, the card shows again until you dismiss it anew.
 
 The pages work the end out as they are read; the collector writes it once, so a value at the edge
 does not flap. One dismissal brings an item back at most once.

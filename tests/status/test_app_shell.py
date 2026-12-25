@@ -260,9 +260,9 @@ def test_the_script_has_no_way_to_run_text_or_draw_it_as_html(name):
         assert code.count(f'"{address}"') == (1 if app else 0), address
     named = re.findall(r'"(/(?:approvals/|item/|settings/)[^"]*)"', code)
     assert sorted(named) == (sorted(addresses) if app else [])
-    # the write is called for the decision and the send by name, and by Dismiss and Undo's press
-    assert re.findall(r"\bwrite\((\w+),", code) == (["DECIDE", "DISPATCH", "url"] if app else [])
-    assert set(re.findall(r"\bpress\((\w+),", code)) == ({"url", "DISMISS", "UNDO"} if app else set())
+    # every caller of the write names its address: all four, and no other call of it
+    callers = re.findall(r"\bwrite\((\w+),", code)
+    assert sorted(callers) == (["DECIDE", "DISMISS", "DISPATCH", "UNDO"] if app else [])
     assert ("sessionStorage" in code) == app
     if app:
         kept = re.findall(r"sessionStorage\.(\w+)", code)

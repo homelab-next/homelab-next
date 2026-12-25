@@ -1060,3 +1060,17 @@ def test_the_hud_panel_links_lead_to_the_named_view(tmp_path, served):
     home = request(base, "/", headers=AUTHORIZED)[2].decode("utf-8")
     assert 'href="/hud/panels#view-' in home and 'href="/index.html#view-' not in home
     assert "/hud/panels" in lab.root() and "/index.html#view-" not in lab.root()
+
+
+def test_two_series_of_one_waiting_alert(lab):
+    """A name of ``waits`` is the alert on every machine, also where the series are told apart by
+    a digest."""
+    step = {"waits_for": "owner", "step": "Change the disk.", "written": "2026-01-01"}
+    lab.views["words"] = {"sources": {"metrics-alerts": {"waits": [{"name": "DiskFull", **step}]}}}
+    names = ("DiskFull@0a1b2c3d", "DiskFull:node-a@4e5f6a7b", "DiskFullSoon@0a1b2c3d")
+    lab.rec("metrics-alerts", *(d(n, "fail", "a disk is full") for n in names))
+    ctx = lab.ctx()
+    waiting = {row["item"] for row in ctx.obs if ctx.waiting_for_person(row)[0]}
+    assert waiting == set(names[:2])
+    mine = [c for c in H.items(ctx) if c.do == "Change the disk."]
+    assert sum(len(c.of) for c in mine) == 2

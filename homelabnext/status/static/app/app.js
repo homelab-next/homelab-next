@@ -1381,7 +1381,7 @@
   async function postMark(url, fields) {
     try {
       return await patient(async (signal) => {
-        const answer = await write(url, fields, signal);
+        const answer = await (url === UNDO ? write(UNDO, fields, signal) : write(DISMISS, fields, signal));
         const status = answer.status;
         if (answer.type === "opaqueredirect" || status === 401) return { out: true };
         const text = await answer.text();

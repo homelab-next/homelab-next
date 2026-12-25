@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS dismissals(
   item_id TEXT NOT NULL, member TEXT NOT NULL, card TEXT NOT NULL, folded INTEGER NOT NULL,
   occurrence INTEGER NOT NULL, state TEXT NOT NULL, value REAL, step REAL,
   below INTEGER NOT NULL, how TEXT NOT NULL, until TEXT NOT NULL, at TEXT NOT NULL,
-  returned_at TEXT, returned_why TEXT);
+  returned_at TEXT, returned_why TEXT, beside INTEGER NOT NULL DEFAULT 0);
 CREATE UNIQUE INDEX IF NOT EXISTS dismissals_open ON dismissals(actor, item_id)
   WHERE returned_at IS NULL;
 COMMIT;
@@ -94,6 +94,9 @@ class Dismissal:
     how: str
     until: str
     at: str
+    #: not dismissed: a reading that stood beside the folded card because an agent was sent to it.
+    #: It only keeps its return to the card from counting as a new member.
+    beside: bool = False
 
 
 def episode(row: tuple[str, int] | None) -> int:
@@ -153,10 +156,10 @@ class HudStore(PersonStore):
     def _open(db: Any) -> list[Dismissal]:
         rows = db.execute(
             "SELECT tap, actor, member, card, folded, occurrence, state, value, step, below, how, "
-            "until, at FROM dismissals WHERE returned_at IS NULL ORDER BY seq"
+            "until, at, beside FROM dismissals WHERE returned_at IS NULL ORDER BY seq"
         )
         return [
-            Dismissal(*r[:4], bool(r[4]), *r[5:9], bool(r[9]), *r[10:])  # type: ignore[call-arg]
+            Dismissal(*r[:4], bool(r[4]), *r[5:9], bool(r[9]), *r[10:13], bool(r[13]))  # type: ignore[call-arg]
             for r in rows
         ]
 
@@ -287,7 +290,7 @@ class HudStore(PersonStore):
             open_rows = self._open(db)
             over = judge(self._items(db), open_rows)
             for tap, why in over.items():
-                for d in (d for d in open_rows if d.tap == tap):
+                for d in (d for d in open_rows if d.tap == tap and not d.beside):
                     self._event(db, d.member, "system", "dismissal-returned", d.state, d.actor, why)
                 db.execute(
                     "UPDATE dismissals SET returned_at = ?, returned_why = ? "
@@ -306,9 +309,11 @@ class HudStore(PersonStore):
         how: str,
         until: str,
         tap: str,
+        beside: Sequence[Thing] = (),
     ) -> None:
         """Dismiss the card ``card``, which stands for ``things``, for ``actor``.  An open row of
-        the person's for one of them is replaced."""
+        the person's for one of them is replaced.  ``beside``: see :class:`Dismissal`; a person's
+        own open row for one of those stays."""
         with self._db(write=True) as db:
             for t in things:
                 now_episode = self._bad(db, t, marks.get(t.member.split("/", 1)[0], ""))
@@ -327,6 +332,17 @@ class HudStore(PersonStore):
                     ),
                 )  # fmt: skip
                 self._event(db, t.member, actor, "dismissed", t.state, t.title, until or how)
+            for t in beside:
+                db.execute(
+                    "INSERT OR IGNORE INTO dismissals(tap, actor, item_id, member, card, folded, "
+                    "occurrence, state, value, step, below, how, until, at, beside) "
+                    "VALUES (?, ?, ?, ?, ?, 1, ?, ?, NULL, NULL, 0, ?, ?, ?, 1)",
+                    (
+                        tap, actor, item_id(t.member), t.member, card,
+                        self._bad(db, t, marks.get(t.member.split("/", 1)[0], "")),
+                        t.state, how, until, self._now(),
+                    ),
+                )  # fmt: skip
 
     def undo(self, actor: str, members: Iterable[str], card: str) -> int:
         """Delete the person's own open dismissals that cover one of ``members`` or were made on
@@ -334,10 +350,10 @@ class HudStore(PersonStore):
         wanted = set(members)
         with self._db(write=True) as db:
             mine = [d for d in self._open(db) if d.actor == actor]
-            taps = {d.tap for d in mine if d.member in wanted or d.card == card}
+            taps = {d.tap for d in mine if not d.beside and (d.member in wanted or d.card == card)}
             count = 0
             for d in mine:
-                if d.tap in taps:
+                if d.tap in taps and not d.beside:
                     self._event(db, d.member, actor, "undone", d.state, actor)
                     count += 1
             for tap in taps:

@@ -45,6 +45,7 @@ SEND_TIMEOUT_S = 50.0
 #: the states of a send that put the item back on the person's list
 BACK_WITH_YOU = frozenset({"asks-approval", "needs-hands", "failed", "report-unreadable"})
 UNREADABLE = "What was already sent cannot be read, so no agent can be sent from here."
+NO_EPISODE = "The hub's item store cannot be read, so no agent can be sent from here."
 _END_WORDS = {
     "asks-approval": "{agent} has asked for an approval since then. Its request says what for.",
     "needs-hands": "{agent}: it needs your hands.",
@@ -85,7 +86,8 @@ def said_of(code: str) -> str:
 class SendSite:
     """Over the Approvals site's door.  ``socket``: the sender's; ``state``: the hub's state file;
     ``ledger``: the sender's; ``words``: ``words.sources`` of the views file; ``jobs`` and
-    ``sessions``: the agent reports this hub reads, each None when it reads none."""
+    ``sessions``: the agent reports this hub reads, each None when it reads none.  ``episodes``:
+    the items of the hub's item store, None without one."""
 
     def __init__(
         self,
@@ -99,6 +101,7 @@ class SendSite:
         max_per_hour: int,
         jobs: Callable[[], Sequence[Mapping[str, Any]]] | None = None,
         sessions: Callable[[float], Sequence[Mapping[str, Any]]] | None = None,
+        episodes: Callable[[], Mapping[str, tuple[str, int]]] | None = None,
     ) -> None:
         self.approvals = approvals
         self.specs = {s.id: s for s in specs}
@@ -109,6 +112,7 @@ class SendSite:
         self.max_per_hour = max_per_hour
         self.jobs = jobs
         self.sessions = sessions
+        self.episodes = episodes
         self._requests: tuple[float, list[Mapping[str, Any]] | None] = (float("-inf"), None)
 
     def ready(self) -> bool:
@@ -179,7 +183,14 @@ class SendSite:
         if data is None:
             return None
         record = data.get(f"{PREFIX}/obs/{key}")
-        occurrence = dispatch.occurrence_of(record, spec.interval_s, now) if record else None
+        items = None
+        if self.episodes is not None:
+            items = once("the item store", self.episodes, False)
+        occurrence = None
+        if record and items is not False:
+            occurrence = dispatch.occurrence_of(
+                record, spec.interval_s, now, key=key, episodes=items
+            )
         agent = str((self.words.get(source) or {}).get("agent") or "")
         rows = once("the sender's ledger", self._ledger_rows, None)
         if rows is None:
@@ -192,6 +203,14 @@ class SendSite:
             else None
         )
         mine = [r for r in rows if r.get("item") == key]
+        if items is False and record and effective_state(record["latest"], now) != "ok":
+            # which episode this is cannot be said: nothing is offered
+            if not mine:
+                return Sent("unreadable", agent, NO_EPISODE) if ready and agent else None
+            last = max(mine, key=lambda r: r["at"])
+            who = str(last["agent"])
+            words = f"{who} was sent. What became of it cannot be read now."
+            return Sent("report-unreadable", who, words)
         if not mine:
             return offer
         row = max(mine, key=lambda r: r["at"])
@@ -275,6 +294,31 @@ class SendSite:
         return self.approvals.door().item_token(door.DISPATCH, key, occurrence, user)
 
     # ---------------------------------------------------------------- POST /item/dispatch
+    def _stale(self, key: str, occurrence: str) -> Mapping[str, Any] | None:
+        """With an item store the hub, not the sender, says whether a page's episode is the one
+        the item is in now: the answer that keeps it from the sender, else None."""
+        if self.episodes is None:
+            return None  # the occurrence is a time, and the sender checks it itself
+        spec = self.specs.get(key.partition("/")[0])
+        try:
+            record = StateStore(self.state, read_only=True).items().get(f"{PREFIX}/obs/{key}")
+            if spec is None or not record:
+                return None  # the sender says what it is
+            now = self.approvals.clock()
+            current = dispatch.occurrence_of(
+                record, spec.interval_s, now, key=key, episodes=self.episodes()
+            )
+        except Exception as exc:
+            print(
+                f"hnx status serve: send an agent: the occurrence cannot be read "
+                f"({type(exc).__name__})",
+                file=sys.stderr,
+            )
+            return {"ok": False, "code": "state-unreadable"}
+        if current is None or current == occurrence:
+            return None
+        return {"ok": False, "code": "changed"}
+
     def refuse(self, client: str | None, headers: Any, code: int, reason: str) -> door.Response:
         return self.approvals.door().refuse_host(client, headers, VIEW, code, reason)
 
@@ -293,7 +337,7 @@ class SendSite:
             return attempt.refuse(403, VIEW, door.STALE_FORM)
         if len(note) > dispatch.MAX_NOTE:
             return attempt.refuse(400, VIEW, f"a note has at most {dispatch.MAX_NOTE} characters")
-        answer = dispatch.send(
+        answer = self._stale(key, occurrence) or dispatch.send(
             self.socket, key, occurrence, attempt.user, note, timeout_s=SEND_TIMEOUT_S
         )
         code = str(answer.get("code"))

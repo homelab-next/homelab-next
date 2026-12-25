@@ -763,7 +763,9 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     )
     try:
         orchestration = _orchestration_site(args, clock)
-        sender = _send_site(args, specs, views, approvals, orchestration, site)
+        sender = _send_site(
+            args, specs, views, approvals, orchestration, site, hud and hud.dismissals
+        )
         if hud is not None:
             hud.sender = sender
         srv = make_server(
@@ -1060,7 +1062,7 @@ def _settings_site(args, views, approvals, clock: Callable[[], float]):
     return SettingsSite(approvals, store, views, mode=args.messages)
 
 
-def _send_site(args, specs, views, approvals, orchestration, agents):
+def _send_site(args, specs, views, approvals, orchestration, agents, dismissals=None):
     """ "Send an agent", with ``--sender-socket``; without the Approvals page's door or the
     sender's ledger there is none, and that is said."""
     if not args.sender_socket:
@@ -1084,6 +1086,8 @@ def _send_site(args, specs, views, approvals, orchestration, agents):
         max_per_hour=args.sender_max_per_hour,
         jobs=orchestration.store.jobs if orchestration is not None else None,
         sessions=agents.store.sessions if agents is not None else None,
+        # with the item store, its episodes name the occurrence a send is for
+        episodes=(lambda: dismissals.store.read()[0]) if dismissals is not None else None,
     )
 
 

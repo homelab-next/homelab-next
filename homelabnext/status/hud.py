@@ -353,7 +353,7 @@ class Ctx:
         for ("and 3 more") counts as one of the others."""
         waits = self.source_words(str(row.get("source", ""))).get("waits") or []
         item, said = str(row.get("item", "")), str(row.get("summary", ""))
-        if own := [w for w in waits if item == w["name"] or item.startswith(w["name"] + ":")]:
+        if own := [w for w in waits if W.names(w["name"], item)]:
             return own, ""
         listed = said.rpartition(": ")[2]
         more = re.search(r" and ([0-9]+ more)$", listed)
