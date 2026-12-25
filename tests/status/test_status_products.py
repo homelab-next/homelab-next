@@ -732,8 +732,7 @@ def test_an_https_edge_endpoint_needs_no_opt_in():
 def test_the_registry_rule_asks_what_the_collector_asks(monkeypatch):
     """Which mapping reads the alerts is said once: :func:`products.reads_alerts`."""
     monkeypatch.setattr(products, "ALERTS_BUILTIN", "other-alerts")
-    src = {
-        "kind": "poll-prometheus",
+    src = GOOD["metrics"] | {
         "target": {"path": "/api/v1/alerts"},
         "mapping": {"builtin": "other-alerts", "module": "metrics"},
     }
