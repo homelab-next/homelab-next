@@ -11,10 +11,14 @@
 #
 # Environment:
 #   PY              the interpreter (default python3)
-#   PRECHECK_JOBS   make's job count (default: the CPU count)
+#   PRECHECK_JOBS   make's job count (default: the CPU count, or this run's share of it)
 #   PRECHECK_SLOTS  how many runs this machine takes at a time (default: one per 16 CPUs, at least
-#                   one; 0: do not wait). A run uses every CPU, and two at once push gates over their
-#                   time limits. The others wait in the kernel's queue; CI never waits.
+#                   one; 0: do not wait). The others wait in the kernel's queue; CI never waits. With
+#                   more than one, each run takes its share, the CPU count divided by the slots (at
+#                   least 1), as make's job count and as PYTEST_XDIST_AUTO_NUM_WORKERS (what
+#                   `pytest -n auto` starts): runs that each use every CPU push gates over their time
+#                   limits. Not in CI, not when PRECHECK_JOBS is given; a
+#                   PYTEST_XDIST_AUTO_NUM_WORKERS the caller set is kept.
 #   PRECHECK_SLOT_DIR  where the lock files are (default: ~/.cache/homelab-next/precheck)
 #   PRECHECK_PART   all (default: everything), or gates: everything but static-tests and invariants,
 #                   which CI runs as jobs of their own (precheck-parts)
@@ -28,7 +32,7 @@
 #   purpose: Run every static gate (lint, schemas, docs facts, catalogs, ratchets, leak and hygiene scans, invariants' fast criteria, the static pytest rules) in one parallel make run and name what failed.
 #   owner: maintainers
 #   trigger: [make:precheck]
-#   inputs: PY, PRECHECK_JOBS, PRECHECK_SLOTS, PRECHECK_SLOT_DIR, PRECHECK_PART, BASE, HNX_PR_BASE, HNX_PUSH_BEFORE; the working tree
+#   inputs: PY, PRECHECK_JOBS, PRECHECK_SLOTS, PRECHECK_SLOT_DIR, PRECHECK_PART, PYTEST_XDIST_AUTO_NUM_WORKERS, BASE, HNX_PR_BASE, HNX_PUSH_BEFORE; the working tree
 #   outputs: each gate's output, grouped per make target; the failed targets and the elapsed time
 #   exit:
 #     "0": every gate passed
@@ -49,9 +53,15 @@ if [ -n "$pydir" ] && [ -x "$pydir/python3" ] && [ "$(command -v python3)" != "$
   export PATH="$pydir:$PATH"
 fi
 cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-jobs=${PRECHECK_JOBS:-$cpus}
 slots=${PRECHECK_SLOTS:-$((cpus < 32 ? 1 : cpus / 16))}
 [[ "$slots" =~ ^[0-9]+$ ]] || { echo "precheck: PRECHECK_SLOTS is not a number" >&2; exit 2; }
+jobs=${PRECHECK_JOBS:-$cpus}
+# a run that shares the machine takes its share; a nested run keeps what it was given
+if [ -z "${CI:-}${HNX_PR_BASE:-}${HNX_PUSH_BEFORE:-}${PRECHECK_SLOT_HELD:-}${PRECHECK_JOBS:-}" ] &&
+  [ "$slots" -gt 1 ]; then
+  jobs=$((cpus < slots ? 1 : cpus / slots))
+  export PYTEST_XDIST_AUTO_NUM_WORKERS="${PYTEST_XDIST_AUTO_NUM_WORKERS:-$jobs}"
+fi
 
 # CI's jobs together run all of precheck-run (tests/gates/test_precheck_parts.py)
 case "${PRECHECK_PART:-all}" in
