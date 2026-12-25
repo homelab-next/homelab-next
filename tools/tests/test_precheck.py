@@ -5,9 +5,11 @@ nightly workflow."""
 
 from __future__ import annotations
 
+import fcntl
 import os
 import re
 import shutil
+import signal
 import subprocess
 from pathlib import Path
 
@@ -50,13 +52,25 @@ def _precheck_repo(tmp_path: Path, makefile: str) -> Path:
     return repo
 
 
+#: what a precheck that runs these tests (module-tests) or CI leaves in the environment; make hands
+#: its command line's BASE on in MAKEFLAGS
+OUTER = (
+    "BASE",
+    "HNX_PR_BASE",
+    "HNX_PUSH_BEFORE",
+    "MAKEFLAGS",
+    "MAKEOVERRIDES",
+    "MFLAGS",
+    "MAKELEVEL",
+)
+
+
 def _run_precheck(repo: Path, **env: str) -> subprocess.CompletedProcess:
-    clean = {k: v for k, v in os.environ.items() if k not in ("BASE", "HNX_PR_BASE")}
-    clean.pop("HNX_PUSH_BEFORE", None)
+    clean = {k: v for k, v in os.environ.items() if k not in OUTER}
     return subprocess.run(
         ["bash", str(repo / "tools" / "precheck.sh")],
         cwd=repo,
-        env={**clean, "PRECHECK_JOBS": "2", **env},
+        env={**clean, "PRECHECK_JOBS": "2", "PRECHECK_SLOTS": "0", **env},
         capture_output=True,
         text=True,
         check=False,
@@ -83,6 +97,79 @@ def test_precheck_runs_every_target_and_names_the_failed_ones(tmp_path):
     assert re.search(r"precheck: FAILED in \d+s: bad\s*$", r.stdout, re.M), r.stdout
     # no origin/main and no CI event: the ratchets get no base, and it says so
     assert "no base (no origin/main)" in r.stdout and "BASE=[]" in r.stdout
+
+
+def _slot_env(tmp_path: Path, **env: str) -> dict[str, str]:
+    """A machine of one slot of its own, outside CI and outside a precheck that runs these tests."""
+    drop = (*OUTER, "CI", "PRECHECK_SLOT_HELD")
+    clean = {k: v for k, v in os.environ.items() if k not in drop}
+    one = {"PRECHECK_JOBS": "2", "PRECHECK_SLOTS": "1", "PRECHECK_SLOT_DIR": str(tmp_path / "s")}
+    return {**clean, **one, **env}
+
+
+def test_a_second_precheck_on_the_machine_waits_for_the_first(tmp_path):
+    repo = _precheck_repo(tmp_path, FAKE.replace("good bad also", "good also"))
+    (tmp_path / "s").mkdir()
+    with (tmp_path / "s" / "1.lock").open("w") as first:
+        fcntl.flock(first, fcntl.LOCK_EX)
+        second = subprocess.Popen(
+            ["bash", str(repo / "tools" / "precheck.sh")],
+            cwd=repo,
+            env=_slot_env(tmp_path),
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        assert second.stdout is not None
+        said = [second.stdout.readline(), second.stdout.readline()]
+        assert "waiting for a turn" in said[1], said
+        assert second.poll() is None
+        fcntl.flock(first, fcntl.LOCK_UN)
+    rest, _ = second.communicate(timeout=60)
+    assert second.returncode == 0 and "good ran" in rest and "precheck: OK" in rest, rest
+
+
+@pytest.mark.parametrize(
+    "env", [{"CI": "true"}, {"PRECHECK_SLOT_HELD": "1"}, {"PRECHECK_SLOTS": "0"}]
+)
+def test_ci_a_nested_run_and_no_slots_never_wait(tmp_path, env):
+    repo = _precheck_repo(tmp_path, FAKE.replace("good bad also", "good also"))
+    (tmp_path / "s").mkdir()
+    with (tmp_path / "s" / "1.lock").open("w") as first:
+        fcntl.flock(first, fcntl.LOCK_EX)
+        r = subprocess.run(
+            ["bash", str(repo / "tools" / "precheck.sh")],
+            cwd=repo,
+            env=_slot_env(tmp_path, **env),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    assert r.returncode == 0 and "waiting" not in r.stdout, r.stdout + r.stderr
+
+
+def test_what_a_run_leaves_behind_does_not_keep_its_slot(tmp_path):
+    """A gate that leaves a process running must not hold the next run up."""
+    repo = _precheck_repo(tmp_path, "precheck-run:\n\t@sleep 30 >/dev/null 2>&1 & echo $$! > pid\n")
+    env = _slot_env(tmp_path)
+    left: list[int] = []
+    try:
+        for _ in range(2):
+            r = subprocess.run(
+                ["bash", str(repo / "tools" / "precheck.sh")],
+                cwd=repo,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=20,
+            )
+            assert r.returncode == 0 and "waiting" not in r.stdout, r.stdout + r.stderr
+            left.append(int((repo / "pid").read_text()))
+            os.kill(left[-1], 0)  # still there
+    finally:
+        for pid in left:
+            os.kill(pid, signal.SIGKILL)
 
 
 def test_precheck_passes_when_every_target_passes_and_hands_make_the_base(tmp_path):

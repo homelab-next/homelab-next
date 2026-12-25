@@ -12,6 +12,10 @@
 # Environment:
 #   PY              the interpreter (default python3)
 #   PRECHECK_JOBS   make's job count (default: the CPU count)
+#   PRECHECK_SLOTS  how many runs this machine takes at a time (default: one per 16 CPUs, at least
+#                   one; 0: do not wait). A run uses every CPU, and two at once push gates over their
+#                   time limits. The others wait in the kernel's queue; CI never waits.
+#   PRECHECK_SLOT_DIR  where the lock files are (default: ~/.cache/homelab-next/precheck)
 #   PRECHECK_PART   all (default: everything), or gates: everything but static-tests and invariants,
 #                   which CI runs as jobs of their own (precheck-parts)
 #   BASE            the commit the ratchets compare with; when unset, CI's event base
@@ -24,7 +28,7 @@
 #   purpose: Run every static gate (lint, schemas, docs facts, catalogs, ratchets, leak and hygiene scans, invariants' fast criteria, the static pytest rules) in one parallel make run and name what failed.
 #   owner: maintainers
 #   trigger: [make:precheck]
-#   inputs: PY, PRECHECK_JOBS, PRECHECK_PART, BASE, HNX_PR_BASE, HNX_PUSH_BEFORE; the working tree
+#   inputs: PY, PRECHECK_JOBS, PRECHECK_SLOTS, PRECHECK_SLOT_DIR, PRECHECK_PART, BASE, HNX_PR_BASE, HNX_PUSH_BEFORE; the working tree
 #   outputs: each gate's output, grouped per make target; the failed targets and the elapsed time
 #   exit:
 #     "0": every gate passed
@@ -44,7 +48,10 @@ pydir=$(cd "$pydir" 2>/dev/null && pwd) || pydir=
 if [ -n "$pydir" ] && [ -x "$pydir/python3" ] && [ "$(command -v python3)" != "$pydir/python3" ]; then
   export PATH="$pydir:$PATH"
 fi
-jobs=${PRECHECK_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
+cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+jobs=${PRECHECK_JOBS:-$cpus}
+slots=${PRECHECK_SLOTS:-$((cpus < 32 ? 1 : cpus / 16))}
+[[ "$slots" =~ ^[0-9]+$ ]] || { echo "precheck: PRECHECK_SLOTS is not a number" >&2; exit 2; }
 
 # CI's jobs together run all of precheck-run (tests/gates/test_precheck_parts.py)
 case "${PRECHECK_PART:-all}" in
@@ -68,11 +75,29 @@ else
   echo "precheck: no base (no origin/main): the ratchets are skipped; $jobs jobs"
 fi
 
+# PRECHECK_SLOT_HELD: a run started by a gate of this run (the tests of this file) never waits for it
+slot_dir=${PRECHECK_SLOT_DIR:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/homelab-next/precheck}
+if [ -z "${CI:-}${PRECHECK_SLOT_HELD:-}" ] && [ "$slots" -gt 0 ] && command -v flock >/dev/null &&
+  mkdir -p "$slot_dir" 2>/dev/null && [ -w "$slot_dir" ]; then
+  i=1
+  how=(-n)
+  while :; do
+    exec 9>"$slot_dir/$i.lock"
+    flock "${how[@]}" 9 && break
+    i=$((i + 1))
+    [ "$i" -le "$slots" ] && continue
+    i=1
+    [ "${how[0]}" = -w ] || echo "precheck: this machine is busy with $slots other run(s); waiting for a turn (PRECHECK_SLOTS=0 does not wait)"
+    how=(-w 5)
+  done
+  export PRECHECK_SLOT_HELD=1
+fi
+
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 start=$(date +%s)
 make -k -j"$jobs" --output-sync=target --no-print-directory "${goal[@]}" PY="$PY" \
-  ${base:+BASE="$base"} 2>&1 | tee "$log"
+  ${base:+BASE="$base"} 2>&1 9>&- | tee "$log"
 rc=${PIPESTATUS[0]}
 took=$(($(date +%s) - start))
 
