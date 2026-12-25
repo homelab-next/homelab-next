@@ -3815,14 +3815,32 @@
         "0": "always (a sender problem never fails the scan; the reason is on stderr)"
       },
       "id": "trivy-intake-send",
-      "inputs": "the root-only configuration file (url= and key=), the scan's reports (rootfs.json, images/*.json) and its last-run status under the role's state directory",
+      "inputs": "the root-only configuration file (url= and key=), the scan's reports (rootfs.json, running-kernel.json, images/*.json) and its last-run status under the role's state directory",
       "installs_to": "/usr/local/libexec/homelabnext/trivy-intake-send",
       "kind": "job",
       "language": "python",
       "outputs": "one HTTPS POST (gzip JSON, X-API-Key) to the receiver and one journal line; no file is written",
       "owner": "platform",
       "path": "ansible/roles/trivy/files/trivy-intake-send.py",
-      "purpose": "After the nightly Trivy scan, post the host's whole scan (the root filesystem and every container image) as one snapshot to the vulnerability-intake receiver; never fail the scan, and do nothing when no configuration file exists.",
+      "purpose": "After the nightly Trivy scan, post the host's whole scan (the root filesystem, the running kernel and every container image) as one snapshot to the vulnerability-intake receiver; never fail the scan, and do nothing when no configuration file exists.",
+      "status": "active",
+      "trigger": [
+        "role:trivy"
+      ]
+    },
+    {
+      "exit": {
+        "0": "always (a problem here never fails the scan; the report or its absence says so)"
+      },
+      "id": "trivy-running-kernel",
+      "inputs": "the running kernel (uname), /etc/os-release, dpkg's list of installed linux-image packages, and the vulnerability database the scan just used (never updated here)",
+      "installs_to": "/usr/local/libexec/homelabnext/trivy-running-kernel",
+      "kind": "job",
+      "language": "python",
+      "outputs": "running-kernel.json under the role's state directory (a Trivy report with RunningKernel, the package and version that was scanned, or NotScanned with the reason) and one journal line",
+      "owner": "platform",
+      "path": "ansible/roles/trivy/files/trivy-running-kernel.py",
+      "purpose": "After the nightly Trivy scan, report the flaws of the kernel that runs, which the root filesystem scan never names on Debian, from the same database; never fail the scan.",
       "status": "active",
       "trigger": [
         "role:trivy"

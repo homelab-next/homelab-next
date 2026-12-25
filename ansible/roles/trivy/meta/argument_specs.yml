@@ -31,7 +31,7 @@ argument_specs:
           aarch64: f09233ab6d8cd95cf11182f90e87a05f2d0962154201b1fef8345fbb23048ee5
       trivy_max_findings: &max
         type: int
-        description: "The health hook fails with more findings than this."
+        description: "The health hook fails with more findings than this (root filesystem, running kernel and images together)."
         default: 0
       trivy_sbom: &sbom
         type: bool

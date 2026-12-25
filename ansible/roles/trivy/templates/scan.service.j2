@@ -20,6 +20,9 @@ Nice=10
 IOSchedulingClass=idle
 # what is new, gone or changed in the installed packages since the last scan, as "sbom-delta {json}" journal lines
 ExecStartPost=-{{ trivy_delta_script }} --state {{ trivy_state_dir }}
+# the flaws of the kernel that runs, which the root filesystem scan never names on Debian; no download, and its own
+# failure never reaches last-run: the sender lists the kernel as not scanned
+ExecStartPost=-{{ trivy_kernel_script }} --state {{ trivy_state_dir }} --trivy {{ trivy_cli }} --severity {{ trivy_severity_list | join(',') }} --timeout {{ trivy_timeout }}
 {% if trivy_intake_url != '' %}
 # the scan's whole result to the vulnerability-intake receiver; the - prefix and the sender itself keep a sender problem from failing the scan
 ExecStartPost=-{{ trivy_intake_script }} --config {{ trivy_intake_config }} --state {{ trivy_state_dir }}
