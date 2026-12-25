@@ -1,10 +1,11 @@
 ---
 summary: Parsers are fuzzed, Go gets CodeQL, cross-language rules share vectors, allowlists grow only by label, security changes get a second model.
 summary_of: outline:sha256:d352356126acf331
+build: partly
 ---
 # ADR-0048: Verification does not rest on one reviewer
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-25)
 - **Date:** 2026-11-07
 - **Related:** ADR-0005 (swap conformance), ADR-0011 decision 3 (the leak layers), ADR-0026 (the Go
   module `orchestrator/`), ADR-0027 (the product-name lint and its baseline), ADR-0028 (one source;
