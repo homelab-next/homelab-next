@@ -326,9 +326,12 @@ with the target quiescent (right after the restore, before people use it). The s
    `..`, a backslash or a link is refused; only `repos/` and the avatars, attachments, packages,
    signing keys and custom directories of `data/` are taken: the SSH host keys, configuration and
    logs are the role's), written into a stage directory, the database rebuilt from `gitea-db.sql`
-   into a new SQLite file (`PRAGMA integrity_check`), the stage given to the container's user, and
-   each live path **renamed** to `*.before-restore.<UTC stamp>` (never deleted) and replaced by
-   rename. A failure undoes the renames made.
+   into a new SQLite file (`PRAGMA integrity_check`), and each live path **renamed** to
+   `*.before-restore.<UTC stamp>` (never deleted) and replaced by rename. A failure, an
+   interrupt or a request to stop (SIGINT, SIGTERM, SIGHUP) during the swap undoes the renames made;
+   a killed process or a power loss leaves the stage and the `before-restore` names for the operator. The script runs as root, which opens the dump and builds
+   the database outside `data/`; everything inside `data/` is read, written and renamed as the
+   container's user, who must own it.
 3. *Verifying before the service starts*: the restored database file against the manifest (row
    counts and a per-table content fingerprint: accounts including their password hashes, repository
    rows, public keys, access tokens) and **every repository against `repos.tsv`** (the refs digest

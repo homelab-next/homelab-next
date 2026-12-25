@@ -251,3 +251,140 @@ def test_discard_refuses_foreign_names_and_links(tmp_path):
     (base / "hnx-20261121T000004Z").symlink_to(victim)
     refused(tool.discard, str(base), "hnx-20261121T000004Z")
     assert keep.exists() and (victim / "cell.guid").exists()
+
+
+# ------------------------------------------- the backups folder is the service account's
+
+
+def _backups(tmp_path) -> tuple[Path, Path]:
+    root = tmp_path / "var" / "lib" / "x"
+    d = make_backup(root / "export" / "backups")
+    return root, d
+
+
+def _victim(tmp_path) -> Path:
+    """A backup directory outside the backups folder."""
+    return make_backup(tmp_path / "var" / "lib" / "other")
+
+
+def _snapshot(d: Path) -> dict:
+    return {
+        p.relative_to(d).as_posix(): (p.lstat().st_mode, p.read_bytes() if p.is_file() else None)
+        for p in d.rglob("*")
+    }
+
+
+def _as_root(monkeypatch, locked: Path | None = None):
+    """The run sees root; the identity it switches to is recorded.  ``locked``: while it is the
+    owner that folder really cannot be entered, as the data root on a guest."""
+    who = {"uid": 0, "gid": 0}
+    owned = []
+
+    def seteuid(uid):
+        who.update(uid=uid)
+        if locked is not None:
+            locked.chmod(0o000 if uid else 0o755)
+
+    monkeypatch.setattr(os, "geteuid", lambda: who["uid"])
+    monkeypatch.setattr(os, "getegid", lambda: who["gid"])
+    monkeypatch.setattr(os, "seteuid", seteuid)
+    monkeypatch.setattr(os, "setegid", lambda gid: who.update(gid=gid))
+    monkeypatch.setattr(os, "setgroups", lambda groups: None)
+    monkeypatch.setattr(os, "fchown", lambda fd, uid, gid: owned.append((uid, gid, who["uid"])))
+    return who, owned
+
+
+@pytest.mark.parametrize("name", [tool.MANIFEST, tool.LISTING])
+def test_a_link_planted_at_a_name_the_seal_writes_is_refused(tmp_path, name):
+    _, d = _backups(tmp_path)
+    target = tmp_path / "outside"
+    (d / name).symlink_to(target)
+    with pytest.raises(SystemExit):
+        seal(d)
+    assert not target.exists()
+
+
+def test_a_backup_swapped_for_a_link_while_it_is_sealed_gets_nothing_written_through_it(
+    tmp_path, monkeypatch
+):
+    _, d = _backups(tmp_path)
+    victim = _victim(tmp_path)
+    before = _snapshot(victim)
+    real = tool.rows_of
+
+    def swap(root, skip=()):
+        rows = real(root, skip)
+        if not d.is_symlink():
+            d.rename(d.with_name("moved"))
+            d.symlink_to(victim)
+        return rows
+
+    monkeypatch.setattr(tool, "rows_of", swap)
+    seal(d)  # it seals the directory it opened, wherever that was moved to
+    assert _snapshot(victim) == before
+    assert (d.with_name("moved") / tool.MANIFEST).is_file()
+
+
+def test_run_as_root_the_seal_reads_and_writes_as_the_backups_owner(tmp_path, monkeypatch):
+    _, d = _backups(tmp_path)
+    owner = d.stat()
+    who, owned = _as_root(monkeypatch)
+    seen = []
+    real = os.open
+
+    def opening(path, flags, *args, **kwargs):
+        if (
+            not str(path).startswith("/")
+            and Path.cwd().is_relative_to(d)
+            and flags & os.O_PATH == 0
+        ):
+            seen.append((str(path), who["uid"], who["gid"]))
+        return real(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", opening)
+    seal(d)
+    names = {row[0].removeprefix("./") for row in seen}
+    assert {tool.MANIFEST, tool.LISTING, "cell.guid"} <= names
+    assert [row for row in seen if row[1:] != (owner.st_uid, owner.st_gid)] == []
+    assert who == {"uid": 0, "gid": 0}
+    # both files are root's again, changed on the open files once root is back
+    assert owned == [(0, 0, 0), (0, 0, 0)]
+    assert [oct((d / n).stat().st_mode & 0o777) for n in (tool.MANIFEST, tool.LISTING)] == [
+        "0o600"
+    ] * 2
+
+
+def test_the_owner_needs_no_right_on_the_data_root(tmp_path, monkeypatch):
+    root, d = _backups(tmp_path)
+    _as_root(monkeypatch, locked=root)
+    here = os.getcwd()
+    try:
+        seal(d)
+    finally:
+        root.chmod(0o755)
+    assert os.getcwd() == here
+    assert tool.check(str(d))["counts_after"] == COUNTS
+
+
+@pytest.mark.parametrize("what", ["prune", "discard"])
+def test_a_backups_folder_swapped_at_the_removal_loses_nothing_outside_it(
+    tmp_path, monkeypatch, what
+):
+    _, d = _backups(tmp_path)
+    newer = make_backup(d.parent, "hnx-20261122T000000Z")
+    victim = _victim(tmp_path)
+    if what == "prune":
+        seal(d)
+        seal(newer)
+    before = _snapshot(victim.parent)
+    real = tool.shutil.rmtree
+
+    def swap(path, *a, **k):
+        d.parent.rename(d.parent.with_name("moved"))
+        d.parent.symlink_to(victim.parent)
+        real(path, *a, **k)
+
+    monkeypatch.setattr(tool.shutil, "rmtree", swap)
+    tool.prune(str(d.parent), 1) if what == "prune" else tool.discard(str(d.parent), d.name)
+    assert _snapshot(victim.parent) == before
+    assert not (d.parent.with_name("moved") / d.name).exists()

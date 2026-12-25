@@ -6,9 +6,12 @@ is there, takes only what it may, and refuses every path, member and state it mu
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
+import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
@@ -534,3 +537,235 @@ def test_a_dump_whose_sql_uses_unistr_is_read(tmp_path):
     assert helper.dbcounts({"zip": str(z)}) == helper.dbcounts(
         {"zip": str(make_dump(tmp_path / "b.zip"))}
     )
+
+
+# --------------------------------------------------- the data directory is the container user's
+
+STAMP = "20261116T120000Z"
+SIDE = ("-wal", "-shm", "-journal")
+WRITTEN = [
+    ".restore-stage",
+    f"{P}.db",
+    *(f"{P}.db{s}" for s in SIDE),
+    *(f"{P}.db{s}.before-restore.{STAMP}" for s in ("", *SIDE)),
+    "git",
+    "git/repositories",
+    f"git/repositories.before-restore.{STAMP}",
+    *restore.DATA_DIRS,
+    *(f"{d}.before-restore.{STAMP}" for d in restore.DATA_DIRS),
+]
+
+
+def _tree(root: Path) -> dict:
+    """Every name below ``root``: kind, mode, owner and content."""
+    out = {}
+    for cur, dirs, files in os.walk(root):
+        for name in (*dirs, *files):
+            p = Path(cur, name)
+            st = p.lstat()
+            link = stat.S_ISLNK(st.st_mode)
+            content = (
+                os.readlink(p) if link else p.read_bytes() if stat.S_ISREG(st.st_mode) else None
+            )
+            out[p.relative_to(root).as_posix()] = (st.st_mode, st.st_uid, st.st_gid, content)
+    return out
+
+
+def _occupied(data: Path) -> None:
+    """A live instance: a database with a sidecar, repositories and a data directory."""
+    (data / "git" / "repositories" / "old.git").mkdir(parents=True)
+    (data / "git" / "repositories" / "old.git" / "HEAD").write_text("ref: old\n")
+    (data / "avatars").mkdir()
+    (data / "avatars" / "old.png").write_text("old")
+    (data / f"{P}.db").write_text("old database")
+    (data / f"{P}.db-wal").write_text("old wal")
+
+
+@pytest.mark.parametrize("name", WRITTEN)
+@pytest.mark.parametrize("to", ["file", "directory"])
+def test_a_link_planted_at_a_written_name_is_refused_or_not_followed(tmp_path, data, name, to):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("keep")
+    (data / name).parent.mkdir(exist_ok=True)
+    (data / name).symlink_to(outside if to == "directory" else outside / "keep")
+    before = _tree(outside)
+    with contextlib.suppress(restore.RestoreError, OSError):  # refused
+        restore.restore(cfg(data, make_dump(tmp_path / "d.zip")))
+    assert _tree(outside) == before
+
+
+def _as_root(monkeypatch, data, *, lock_the_data_root=False):
+    """The run sees root; the identity it switches to is recorded.  ``lock_the_data_root``: while
+    it is the owner, the folder above ``data`` really cannot be entered, as on a guest."""
+    who = {"uid": 0, "gid": 0}
+
+    def seteuid(uid):
+        who.update(uid=uid)
+        if lock_the_data_root:
+            data.parent.chmod(0o000 if uid else 0o755)
+
+    monkeypatch.setattr(os, "geteuid", lambda: who["uid"])
+    monkeypatch.setattr(os, "getegid", lambda: who["gid"])
+    monkeypatch.setattr(os, "seteuid", seteuid)
+    monkeypatch.setattr(os, "setegid", lambda gid: who.update(gid=gid))
+    monkeypatch.setattr(os, "setgroups", lambda groups: None)
+    return who
+
+
+def test_run_as_root_every_write_in_the_data_directory_is_made_as_its_owner(
+    tmp_path, data, monkeypatch
+):
+    _occupied(data)
+    z = make_dump(tmp_path / "d.zip")
+    owner = data.stat()
+    who = _as_root(monkeypatch, data)
+    work = str(tmp_path / "work")
+    os.mkdir(work)
+    monkeypatch.setattr("tempfile.tempdir", work)
+    seen = []
+    real = {n: getattr(os, n) for n in ("open", "mkdir", "rename", "rmdir", "chmod", "lchown")}
+
+    def inside(path) -> bool:
+        path = str(path)
+        if not path.startswith("/"):
+            return Path.cwd().is_relative_to(data)
+        return path.startswith(str(data) + os.sep)
+
+    def watch(name, writes):
+        def call(path, *args, **kwargs):
+            if inside(path) and writes(args):
+                seen.append((name, str(path), who["uid"], who["gid"]))
+            return real[name](path, *args, **kwargs)
+
+        monkeypatch.setattr(os, name, call)
+
+    for name in ("mkdir", "rename", "rmdir", "chmod", "lchown"):
+        watch(name, lambda args: True)
+    watch("open", lambda args: bool(args[0] & (os.O_WRONLY | os.O_RDWR | os.O_CREAT)))
+    restore.restore(cfg(data, z))
+    assert {row[0] for row in seen} >= {"open", "mkdir", "rename", "rmdir"}
+    wrong = [row for row in seen if row[2:] != (owner.st_uid, owner.st_gid)]
+    assert wrong == []
+    assert who == {"uid": 0, "gid": 0}
+
+
+def test_the_owner_needs_no_right_on_the_data_root(tmp_path, data, monkeypatch):
+    """The data root is root's alone on a guest: nothing may be named from above ``data``."""
+    _occupied(data)
+    z = make_dump(tmp_path / "d.zip")
+    _as_root(monkeypatch, data, lock_the_data_root=True)
+    here = os.getcwd()
+    try:
+        out = restore.restore(cfg(data, z))
+    finally:
+        data.parent.chmod(0o755)
+    assert os.getcwd() == here
+    assert str(data / f"{P}.db.before-restore.{STAMP}") in out["aside"] and out["leftover"] == []
+    assert helper.dbcounts({"db": str(data / f"{P}.db")})["counts"] == out["counts"]
+
+
+def test_run_as_root_a_data_directory_of_another_user_is_refused(tmp_path, data, monkeypatch):
+    z = make_dump(tmp_path / "d.zip")
+    _as_root(monkeypatch, data)
+    with pytest.raises(restore.RestoreError, match="does not belong"):
+        restore.restore(cfg(data, z, uid=os.getuid() + 1))
+    assert list(data.iterdir()) == []
+
+
+@pytest.mark.parametrize("after", [False, True], ids=["before-the-rename", "after-the-rename"])
+def test_a_swap_that_is_cut_off_at_any_step_is_undone(tmp_path, data, monkeypatch, after):
+    _occupied(data)
+    z = make_dump(tmp_path / "d.zip")
+    before = _tree(data)
+    real = os.rename
+    for step in range(1, 30):
+        calls = []
+
+        def cut(src, dst, step=step, calls=calls):
+            calls.append(src)
+            if len(calls) == step and not after:
+                raise KeyboardInterrupt
+            real(src, dst)
+            if len(calls) == step:
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr(os, "rename", cut)
+        try:
+            restore.restore(cfg(data, z))
+        except KeyboardInterrupt:
+            assert _tree(data) == before, f"cut at rename {step}"
+        else:
+            break
+    assert step > 6  # every rename of the swap was a cut point
+
+
+def test_a_restore_leaves_the_owners_and_modes_it_always_left(tmp_path, data):
+    old = os.umask(0o022)
+    try:
+        restore.restore(cfg(data, make_dump(tmp_path / "d.zip")))
+    finally:
+        os.umask(old)
+    got = {k: (stat.S_IMODE(m), u, g) for k, (m, u, g, _) in _tree(data).items()}
+    me = (os.getuid(), os.getgid())
+    assert got[f"{P}.db"] == (0o644, *me)
+    assert got["avatars/a.png"] == (0o600, *me)
+    assert got["git"] == (0o750, *me)
+    assert got["git/repositories"] == (0o755, *me)
+    assert got["git/repositories/labs/alpha.git"] == (0o750, *me)
+
+
+def test_an_end_after_the_swap_leaves_the_restored_instance_whole(tmp_path, data, monkeypatch):
+    _occupied(data)
+    z = make_dump(tmp_path / "d.zip")
+    real = os.rmdir
+    for step in range(1, 30):
+        calls = []
+
+        def cut(path, *a, step=step, calls=calls, **k):
+            real(path, *a, **k)
+            calls.append(path)
+            if len(calls) == step:
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr(os, "rmdir", cut)
+        stamp = f"2026111{step:02d}T1200"
+        try:
+            restore.restore(cfg(data, z, stamp=stamp))
+        except KeyboardInterrupt:
+            assert helper.dbcounts({"db": str(data / f"{P}.db")})["counts"]["repos"] == 2
+            assert (data / "git" / "repositories" / "labs" / "alpha.git" / "HEAD").is_file()
+            shutil.rmtree(data / restore.STAGE, ignore_errors=True)
+        else:
+            break
+    assert step > 1
+
+
+#: the script as the role runs it, told to stop right after its first rename
+_STOPPED = """
+import os, runpy, signal, sys
+real, how = os.rename, int(sys.argv[2])
+def rename(src, dst):
+    real(src, dst)
+    os.rename = real
+    os.kill(os.getpid(), how)
+os.rename = rename
+sys.argv = [sys.argv[1]]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+@pytest.mark.parametrize("how", [signal.SIGTERM, signal.SIGHUP])
+def test_a_run_that_is_told_to_stop_during_the_swap_undoes_it(data, tmp_path, how):
+    _occupied(data)
+    z = make_dump(tmp_path / "d.zip")
+    before = _tree(data)
+    r = subprocess.run(
+        [sys.executable, "-B", "-c", _STOPPED, str(RESTORE_PATH), str(int(how))],
+        input=json.dumps(cfg(data, z)),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert r.returncode == 128 + how, r.stdout + r.stderr
+    assert _tree(data) == before

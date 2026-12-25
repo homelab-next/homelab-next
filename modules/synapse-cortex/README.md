@@ -105,7 +105,9 @@ The node count of **every form** is read from the service before and after the b
 then **sealed**: `hnx-manifest.json` (the two counts, the version, the image, the mode) and
 `hnx-listing.jsonl` (every file's size and sha256). It is sealed only if the two counts are equal and
 not empty: a backup taken while the graph was changing, or of an empty graph, is refused (stop the
-writers, or use `offline`, and take it again). The oldest sealed backups beyond
+writers, or use `offline`, and take it again). The backups directory is the container account's:
+the seal reads and writes inside the backup as that account and then gives its two files to root.
+The oldest sealed backups beyond
 `synapse_cortex_export_keep` (default 2) are then removed, by name pattern, from the backups
 directory only; an unsealed (interrupted) directory is never touched.
 
