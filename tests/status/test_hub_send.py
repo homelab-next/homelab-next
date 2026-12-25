@@ -9,10 +9,8 @@ import html
 import json
 import os
 import re
-import shutil
 import socket
 import sys
-import tempfile
 import threading
 import urllib.parse
 from pathlib import Path
@@ -224,10 +222,9 @@ class Rig:
 
 
 @pytest.fixture
-def short():
-    path = Path(tempfile.mkdtemp(dir="/tmp", prefix="hs-"))
-    yield path
-    shutil.rmtree(path)
+def short(short_sock_dir):
+    """A short folder: a Unix socket's path holds 108 bytes."""
+    return short_sock_dir
 
 
 @pytest.fixture

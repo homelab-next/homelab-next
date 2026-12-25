@@ -655,8 +655,11 @@ def test_a_settled_refusal_of_the_pending_step_is_what_resumes_replay(tmp_path, 
 
 
 def _flooded(executor, flooders):
-    """Wrap ``executor.run`` so ``flooders`` threads keep opening (and holding) connections to
-    the run's relay while the program runs."""
+    """Wrap ``executor.run`` so ``flooders`` threads each hold one silent connection to the
+    run's relay while the program runs, and open the next when the relay closes it.  That is
+    enough to take every slot and have the oldest evicted for each newcomer, and it never fills
+    the listen backlog (16): a full backlog drops the program's SYN, whose retransmits back off
+    (1, 2, 4 ... s) past the run's wall limit."""
     import socket as _socket
     import threading
     import time
@@ -664,16 +667,18 @@ def _flooded(executor, flooders):
     orig, stop = executor.run, threading.Event()
 
     def flood(host, port):
-        held = []
         while not stop.is_set():
             try:
-                held.append(_socket.create_connection((host, port)))
-                if len(held) > 8:
-                    held.pop(0).close()
+                with _socket.create_connection((host, port), timeout=1) as s:
+                    s.settimeout(0.05)
+                    while not stop.is_set():
+                        try:
+                            if not s.recv(1):
+                                break  # the relay closed it
+                        except TimeoutError:
+                            continue
             except OSError:
                 time.sleep(0.001)
-        for s in held:
-            s.close()
 
     def run(code, *, broker, **kw):
         threads = [
@@ -710,6 +715,13 @@ def test_an_evicted_connection_is_never_served(tmp_path, executor, monkeypatch, 
             return serve(self, conn, state)
 
         monkeypatch.setattr(R._Relay, "_serve", slowly)
+    evictions, evict = [], R._Relay._evict
+
+    def counted_evict(self):
+        evictions.append(1)
+        return evict(self)
+
+    monkeypatch.setattr(R._Relay, "_evict", counted_evict)
     ran, cmds = _counted("cm.a")
     b, _runner = _fake(tmp_path, executor, cmds)
     orig = _flooded(executor, 12)
@@ -727,7 +739,11 @@ def test_an_evicted_connection_is_never_served(tmp_path, executor, monkeypatch, 
         res = _run(b, code, wall_s=60)
     finally:
         executor.run = orig
-    value = res.get("value") or []
+    # a run cut off (the wall limit, a sandbox error) told the program nothing: no verdict
+    assert res["status"] == "ok", f"the program did not finish: {res}"
+    assert evictions, "no connection was evicted: the flood did not reach the relay's limit"
+    value = res["value"]
+    assert len(value) == n
     told_failed = [str(i) for i, v in enumerate(value) if str(v).startswith("ERR")]
     assert not set(told_failed) & set(ran["cm.a"]), (
         f"calls {sorted(set(told_failed) & set(ran['cm.a']))} ran while the program was told "
