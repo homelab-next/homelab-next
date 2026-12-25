@@ -87,7 +87,6 @@ def test_the_template_classifies_the_repository_s_names():
         "tailscale/deploy-key": "external",
         "llm-gateway/master-key": "token",
         "llm-gateway/key-chat-ui": "token",
-        "llm-gateway/database-url": "external",
         "mcp/github-token": "external",
         "mcp/ssh-key": "external",
         "mcp/kubeconfig": "external",

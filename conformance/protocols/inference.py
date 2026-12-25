@@ -11,7 +11,7 @@ Subject = :class:`homelabnext.conform.adapters.openai_compat.OpenAICompat`-shape
 The embeddings checks call ``embed_model`` when the subject has one (an embedding role of the
 target's own, set in its config), else the model the chat checks call.
 
-A model *gateway* in front of the backends (LiteLLM; docs/llm-gateway.md) declares the
+A model *gateway* in front of the backends (docs/llm-gateway.md) declares the
 feature ``gateway`` and adds :class:`GatewayClient`'s three methods, so the suite can prove what
 the gateway is for: a bad key is a clean 401, a configured limit is a 429, and ``/v1/models`` is
 exactly the declared role aliases.
@@ -21,7 +21,7 @@ A gateway whose keys are scoped by TLP ceiling (ADR-0033 decisions 10 and 11) de
 ceiling is above the ceiling of a role whose prompts leave the lab is refused that role (a 401 or
 403 on the chat, never a reply) while it is still served on a role it may call.  The per-request
 half of the rule (a request's own label) is the caller's (:func:`homelabnext.registry.model_tlp.admit`):
-a gateway with no admission code of its own (LiteLLM) cannot read it.
+a gateway with no admission code of its own cannot read it.
 
 A gateway that applies that rule itself to the label a request carries in the ``X-HNX-TLP`` header
 (ADR-0038 decisions 5 and 7, the lab's own gateway) declares the feature ``tlp-admit`` and adds

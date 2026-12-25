@@ -174,11 +174,11 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
 4. **The gateway spec** (the file `gateway_spec` names; the generator's format, `docs/llm-gateway.md`) and
    the role table `model_roles.json` it names: roles with ordered bindings (local first, the cloud binding
    last with `leaves_lab: true`; an optional `priority >= 1` on every binding of a role ranks them,
-   equal priorities are load-balanced, by LiteLLM and by this own gateway alike), the backends (`svc:<registry row>: {locality: local}`; a cloud one
+   equal priorities are load-balanced), the backends (`svc:<registry row>: {locality: local}`; a cloud one
    `{locality: cloud, provider: anthropic, api_key: secret:gateway/upstream-cloud}`), `master_key`,
    `telemetry_reader`, and **one `keys:` entry per caller** with its roles, `data_tier`, `tlp_ceiling` and
-   limits. The spec requires a `database_url:` reference the own gateway never reads (a LiteLLM leftover of
-   the spec format): name any `secret:` reference, it is not resolved.
+   limits. A `database_url:` in an older spec is
+   accepted and not used.
 5. **The secrets**, by name, in the secret store: `gateway/master-key` and one `gateway/key-<caller>` per
    caller (each a random token of 32 bytes or more, e.g. `sk-` and 64 hex), `gateway/key-telemetry-reader`
    (read-only), and `gateway/upstream-cloud` (the provider's console: an API key with a spend limit).

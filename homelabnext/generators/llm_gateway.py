@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Render LLM gateway configuration (the LiteLLM proxy) from the model-role table.
+"""Render the config of this project's LLM gateway (ADR-0038) from the model-role table.
 
 One source of truth (ADR-0007): the role table (``schemas/platform/model_roles.json``) names every
 role, its bindings and limits; the agent profiles name which role each agent calls and whether its
@@ -7,16 +7,13 @@ data may leave the lab (``data_tier``).  A small *gateway spec* adds only what t
 and the role table does not say: where each ``svc:`` backend is and whether it is local or cloud,
 which secret holds each key, and any extra non-agent keys.  From those three this module renders:
 
-* ``litellm/config.yaml``  - the proxy ``model_list`` (one entry per binding, ``model_name`` = the
-  role), role fallbacks, per-deployment request/token limits, master key and database by
-  environment reference only;
-* ``litellm/keys.json``    - the virtual keys to create (``/key/generate`` bodies; LiteLLM keeps
-  keys in Postgres, not in the config file), each naming the environment variable holding the
-  key, never the key, and each tagged ``metadata["hnx-managed"]`` so provisioning can delete the
-  keys of profiles later removed from the spec.
+* ``gateway/gateway.json``    - the product-neutral gateway config (schema
+  ``platform/gateway_config``): each role's deployments, fallbacks, limits and TLP ceiling, and
+  each key, with secrets only as environment variable names;
+* ``gateway/.hnx-generated``  - the marker beside it, holding its sha256.
 
-LiteLLM is the only gateway (ADR-0022).  Bifrost was evaluated and its renderer removed on
-2026-10-31; a spec with a ``bifrost:`` block is refused like any other unknown key.
+A spec's ``database_url`` is accepted and not used (the gateway has no database).  A spec with a
+key the generator does not know is refused.
 
 Rules enforced at render time (a violation raises :class:`GatewaySpecError`, nothing is written):
 
@@ -28,7 +25,7 @@ Rules enforced at render time (a violation raises :class:`GatewaySpecError`, not
   orchestrator's session-level decision, not the gateway's.
 * Every secret is a ``secret:<name>`` reference, delivered in ``HNX_SECRET_<NAME>`` (the same
   mapping as the registry); a literal value is refused.  No two client credentials (keys, the
-  master key, the database URL) share a reference or a resulting variable, and none is a
+  master key, the telemetry reader's) share a reference or a resulting variable, and none is a
   backend's upstream key.
 * Every backend a role binds is declared in the spec, and every declared value is one line.
   ``serving: <serving spec>`` declares the store-served ones from the serving plan
@@ -41,8 +38,7 @@ Rules enforced at render time (a violation raises :class:`GatewaySpecError`, not
 
 :func:`audit` re-checks the *rendered* files (``hnx gen gateway --check`` runs it on what is on
 disk), so a hand edit that adds a cloud fallback to a local-only role fails the check even though
-the generator would never write it; it also fails a key in ``keys.json`` without the
-``hnx-managed`` tag or with a duplicate alias, since provisioning prunes by that tag.  With a
+the generator would never write it.  With a
 ``controller:`` block (the orchestration controller's config and the ``HERMES_HOME`` of each of
 its backends) ``--check`` also holds the controller's backend list to the spec and the role table
 (:func:`homelabnext.generators.agent_homes.controller_problems`): every backend ``name`` is a
@@ -54,7 +50,7 @@ address and no engine model id (invariant A-14).
 ``conformance:`` block (honoured only with the flag, refused without it) points every cloud
 deployment at the fake inference server (``cloud_base_url``, a host under the lab's service
 domain) instead of its provider's API, and ``--conformance-host`` (loopback only) moves every
-deployment's host to the machine the suite runs on.  The render writes only ``gateway/``, its
+deployment's host to the machine the suite runs on.  Its
 ``gateway.json`` carries ``"conformance_only": true`` (the gateway refuses to start on it outside
 its conformance mode on loopback), and its audit requires exactly that, where a lab render's
 audit refuses it.
@@ -69,7 +65,7 @@ import ipaddress
 import json
 import re
 import sys
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -107,16 +103,9 @@ SLUG_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 ROLE_LIMIT_KEYS = ("max_requests", "max_tokens", "max_cost", "cost_per_1k_tokens")
 HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\Z")
 LOCALITIES = ("local", "cloud")
-#: the ``metadata`` tag on every key this generator declares: provisioning deletes a tagged key
-#: whose alias the spec no longer declares, and never touches an untagged one
-MANAGED = "hnx-managed"
-#: the telemetry reader (docs/orchestration-telemetry.md): its key's alias, the one route it may
-#: call, LiteLLM's view-only admin role, and the model name that blocks every model
+#: the telemetry reader's key name (docs/orchestration-telemetry.md): no other key may take it
 READER_ALIAS = "telemetry-reader"
-READER_ROUTES = ("/spend/logs/v2",)
-READER_ROLE = "proxy_admin_viewer"
-NO_MODELS = "no-default-models"
-#: cloud providers the renderer knows how to name (the LiteLLM model prefix)
+#: cloud providers a spec may name
 CLOUD_PROVIDERS = ("anthropic", "openai", "gemini", "mistral")
 #: API domains of hosted model providers: no service domain or local host may sit under one, so a
 #: spec that names one as the lab's ``domain`` cannot make a cloud API look internal
@@ -223,15 +212,13 @@ class Spec:
     backends: dict[str, Backend]
     keys: list[Key]
     master_key: str
-    database_url: str
     local_only: dict[str, str] = field(default_factory=dict)  # role -> why
     agent_roles: dict[str, str] = field(default_factory=dict)  # role -> first profile using it
     #: the lab's internal service domain (``<svc_label>.<domain>``): a local host must be under it
     service_domain: str = "svc.example.internal"
     #: hosts that resolved through a registry service in a non-cloud zone
     registry_hosts: frozenset[str] = frozenset()
-    #: this gateway's identity: the value of every key's ``metadata["hnx-managed"]`` tag, which
-    #: provisioning prunes by (unnamed: keys are tagged ``true`` and never pruned)
+    #: this gateway's name, written to ``gateway.json``
     name: str = ""
     #: the orchestration controller whose backends sit behind this gateway (``--check`` holds its
     #: backend list and homes to the spec); None when the spec has no ``controller:`` block
@@ -245,11 +232,6 @@ class Spec:
     raw_roles: dict[str, Any] = field(default_factory=dict)
     #: the test-only render's options (``--conformance``), or None for a lab render
     conformance: Conformance | None = None
-
-    @property
-    def reader_user(self) -> str:
-        """The LiteLLM user that owns the telemetry reader's key."""
-        return f"hnx-{READER_ALIAS}-{self.name}" if self.name else f"hnx-{READER_ALIAS}"
 
 
 def internal_host(spec: Spec, host: str) -> bool:
@@ -314,23 +296,9 @@ def _whole(value: Any) -> int | None:
     return int(value) if value >= 1 else None
 
 
-def per_minute(count: int, window_s: int) -> int | None:
-    """``count`` per ``window_s`` as a per-minute limit that is never looser, or ``None``.
-
-    LiteLLM counts every rpm/tpm limit over one sliding 60 s window.  ``count`` per ``k`` minutes
-    becomes ``floor(count / k)`` per minute: any ``k``-minute span then holds at most ``count``
-    (rounding down only tightens).  A window that is not a whole number of minutes cannot be
-    expressed that way (90 s: two sliding minutes fit in it), nor can a share below one a minute
-    (1 per hour is not "1 a minute"), so those are ``None`` and the spec is refused."""
-    if window_s % 60:
-        return None
-    share = count // (window_s // 60)
-    return share if share >= 1 else None
-
-
 def limit_problems(where: str, raw: Any, *, allowed: Iterable[str]) -> list[str]:
-    """Problems with a ``limits`` mapping (a role's or a key's); empty when both gateways can
-    enforce it exactly as declared or tighter.  A zero or missing count never means unlimited."""
+    """Problems with a ``limits`` mapping (a role's or a key's); empty when the gateway can
+    enforce it as declared.  A zero or missing count never means unlimited."""
     allowed = tuple(allowed)
     if not isinstance(raw, Mapping) or set(raw) - set(allowed):
         return [f"{where}: limits takes {', '.join(allowed)}"]
@@ -346,12 +314,6 @@ def limit_problems(where: str, raw: Any, *, allowed: Iterable[str]) -> list[str]
                 f"{where}: limits.{k} must be a whole number, at least 1 ({raw[k]!r} is not; "
                 "0 would read as unlimited, so it is refused)"
             )
-        elif per_minute(n, w) is None:
-            problems.append(
-                f"{where}: limits.{k} {n} per {w}s cannot be a per-minute limit (LiteLLM's only "
-                "window) without loosening it: use a window of whole minutes with at least one "
-                "call per minute"
-            )
     if "max_cost" in raw and (
         isinstance(raw["max_cost"], bool)
         or not isinstance(raw["max_cost"], int | float)
@@ -361,27 +323,6 @@ def limit_problems(where: str, raw: Any, *, allowed: Iterable[str]) -> list[str]
     if not counts and "max_cost" not in raw:
         problems.append(f"{where}: limits needs max_requests, max_tokens or max_cost")
     return problems
-
-
-def _deployment_share_problems(rname: str, role: Any) -> list[str]:
-    """A role's limit is the role's, not each binding's.  LiteLLM enforces rpm/tpm and
-    ``max_budget`` per deployment (one per binding), and its pre-call checks move an over-limit
-    request onto the next deployment, so a role with ``n`` bindings gets ``1/n`` of the per-minute
-    share on each (rounded down: never looser).  A share that rounds to nothing is refused."""
-    n = len(role.bindings)
-    out: list[str] = []
-    for k in ("max_requests", "max_tokens"):
-        count = role.limits.get(k)
-        if not count or n < 2:
-            continue
-        share = per_minute(int(count), int(role.limits["window_s"]))
-        if share is not None and share // n < 1:
-            out.append(
-                f"mdl:{rname}: limits.{k} {count:g} per {role.limits['window_s']:g}s is {share} a "
-                f"minute, which cannot be split over its {n} bindings (the proxy limits each "
-                "deployment) without loosening it: raise the count or bind fewer backends"
-            )
-    return out
 
 
 def _limits(where: str, raw: Any, problems: list[str]) -> dict[str, Any]:
@@ -498,9 +439,7 @@ def spec_from_dict(
     }  # fmt: skip
     spec_name = doc.get("name", "")
     if spec_name != "" and not (isinstance(spec_name, str) and SLUG_RE.match(spec_name)):
-        problems.append(
-            f"name {spec_name!r} must be a lower-case slug (it tags this gateway's keys)"
-        )
+        problems.append(f"name {spec_name!r} must be a lower-case slug (it names this gateway)")
         spec_name = ""
     for k in sorted(set(doc) - known):
         problems.append(f"unknown key {k!r}")
@@ -670,7 +609,7 @@ def spec_from_dict(
             found = limit_problems(
                 f"mdl:{rname}", role.limits, allowed=("window_s", *ROLE_LIMIT_KEYS)
             )
-            problems += found or _deployment_share_problems(rname, role)
+            problems += found
         for b in role.bindings:
             if b.backend not in backends:
                 problems.append(
@@ -764,7 +703,8 @@ def spec_from_dict(
             problems.append(f"mdl:{rn} is used but not in the role table")
 
     master_key = _secret("master_key", doc.get("master_key"), problems)
-    database_url = _secret("database_url", doc.get("database_url"), problems)
+    if doc.get("database_url") is not None:  # not used; still never a literal value
+        _secret("database_url", doc["database_url"], problems)
     reader = None
     raw_reader = doc.get("telemetry_reader")
     if raw_reader is not None:
@@ -782,7 +722,7 @@ def spec_from_dict(
     others: dict[str, str] = {}
     if reader is not None:
         others["telemetry_reader.key"] = reader
-    problems += _secret_collisions(keys, master_key, database_url, backends, others)
+    problems += _secret_collisions(keys, master_key, backends, others)
     test_only = _conformance(
         doc.get("conformance"), conformance, conformance_host, service_domain, problems
     )
@@ -801,7 +741,6 @@ def spec_from_dict(
         backends=backends,
         keys=keys,
         master_key=master_key,
-        database_url=database_url,
         local_only=local_only,
         agent_roles=agent_roles,
         service_domain=service_domain,
@@ -927,17 +866,16 @@ def _served_backends(
 def _secret_collisions(
     keys: list[Key],
     master_key: str,
-    database_url: str,
     backends: Mapping[str, Backend],
     others: Mapping[str, str] | None = None,
 ) -> list[str]:
-    """Every client credential is its own secret.  Two keys (or a key and the master key or the
-    database URL) sharing a ``secret:`` reference, or two distinct references that map to the same
+    """Every client credential is its own secret.  Two keys (or a key and the master key)
+    sharing a ``secret:`` reference, or two distinct references that map to the same
     ``HNX_SECRET_*`` variable (``key-private`` and ``key.private``), would make one value both a
     local-only key and a cloud-allowed one.  A client credential may not be a backend's upstream
     key either; backends may share an upstream key among themselves."""
     owners = [(f"key {k.name}", k.secret) for k in keys]
-    owners += [("master_key", master_key), ("database_url", database_url)]
+    owners.append(("master_key", master_key))
     owners += list((others or {}).items())
     owners = [(who, ref) for who, ref in owners if ref != "secret:invalid"]
     problems: list[str] = []
@@ -1130,165 +1068,10 @@ def tlp_problems(spec: Spec) -> list[str]:
     return problems
 
 
-# ---------------------------------------------------------------------------- rendering
-def _env_ref_litellm(secret: str) -> str:
-    return f"os.environ/{secret_env_name(secret)}"
-
-
-def _per_minute(count: float, window_s: float, deployments: int = 1) -> int:
-    """The validated per-minute form of a limit (:func:`per_minute`; the loader refused the rest),
-    split evenly over ``deployments`` and rounded down."""
-    share = per_minute(int(count), int(window_s))
-    if share is None or share // deployments < 1:  # unreachable after load_spec: never looser
-        raise GatewaySpecError(
-            f"{count:g} per {window_s:g}s has no per-minute form over {deployments} deployment(s)"
-        )
-    return share // deployments
-
-
-def _duration(window_s: float) -> str:
-    """A whole-second window as LiteLLM's duration string (``60`` -> ``1m``)."""
-    s = int(window_s)
-    if s != window_s or s < 1:
-        raise GatewaySpecError(f"window {window_s!r} is not a whole number of seconds")
-    for unit, n in (("d", 86400), ("h", 3600), ("m", 60)):
-        if s % n == 0:
-            return f"{s // n}{unit}"
-    return f"{s}s"
-
-
 def _fallback_targets(spec: Spec, role: str) -> list[str]:
     """The roles a request for ``role`` may fall back to.  The render-time rule already refused
     every forbidden chain, so this is the role table's chain as is."""
     return chain(spec.table, role)[1:]
-
-
-def render_litellm(spec: Spec) -> tuple[str, str]:
-    model_list: list[dict[str, Any]] = []
-    notes: list[str] = []
-    for rname, role in sorted(spec.table.roles.items()):
-        if role.kind == "decision":
-            # LiteLLM cannot route POST /v1/systemone: a decision role exists only in the lab's own gateway
-            notes.append(
-                f"mdl:{rname}: a decision role is served by the lab's own gateway only; not rendered here"
-            )
-            continue
-        lim = role.limits
-        # the proxy limits each deployment: each gets 1/n of the role's.  n counts every binding,
-        # failover or balanced: LiteLLM enforces rpm/tpm/max_budget per deployment, so a balanced
-        # group (equal priority) spends its share on each member and the sum over the n
-        # deployments is the role's limit, never looser; a failover chain is the same arithmetic.
-        n = len(role.bindings)
-        for i, b in enumerate(role.bindings):
-            be = spec.backends[b.backend]
-            params: dict[str, Any] = {}
-            if be.locality == "cloud":
-                params["model"] = f"{be.provider}/{b.model_id}"
-            else:
-                params["model"] = f"openai/{b.model_id}"
-                params["api_base"] = f"{be.base_url}/v1"
-            params["api_key"] = _env_ref_litellm(be.api_key) if be.api_key else "no-key"
-            # an explicit priority (>= 1, set on every binding of the role: the table refuses a
-            # half-set role) is the order, so equal priorities share one order and LiteLLM's
-            # simple-shuffle balances across them; without one the order is the position
-            params["order"] = b.priority if b.priority >= 1 else i + 1
-            if lim.get("max_requests"):
-                params["rpm"] = _per_minute(lim["max_requests"], lim["window_s"], n)
-            if lim.get("max_tokens"):
-                params["tpm"] = _per_minute(lim["max_tokens"], lim["window_s"], n)
-            if lim.get("max_cost"):
-                params["max_budget"] = lim["max_cost"] / n
-                params["budget_duration"] = _duration(lim["window_s"])
-            info: dict[str, Any] = {"id": f"{rname}-{i + 1}"}
-            if role.kind == "embedding":
-                info["mode"] = "embedding"
-            if role.max_context_tokens:
-                info["max_input_tokens"] = role.max_context_tokens
-            if lim.get("cost_per_1k_tokens") is not None:
-                per_token = lim["cost_per_1k_tokens"] / 1000
-                info["input_cost_per_token"] = per_token
-                info["output_cost_per_token"] = per_token
-            model_list.append({"model_name": rname, "litellm_params": params, "model_info": info})
-        if lim and lim.get("window_s") != 60 and (lim.get("max_requests") or lim.get("max_tokens")):
-            notes.append(
-                f"mdl:{rname}: limits are per {lim['window_s']:g}s; LiteLLM counts per minute, "
-                "so rpm/tpm are the per-minute share rounded down (never looser)"
-            )
-        if n > 1 and lim:
-            notes.append(
-                f"mdl:{rname}: the proxy limits each deployment, so each of its {n} gets 1/{n} of "
-                "the role's rpm/tpm (rounded down) and max_budget: the sum is never looser"
-            )
-    fallbacks = [
-        {rname: _fallback_targets(spec, rname)}
-        for rname in sorted(spec.table.roles)
-        if spec.table.roles[rname].kind != "decision" and _fallback_targets(spec, rname)
-    ]
-    router: dict[str, Any] = {
-        "routing_strategy": "simple-shuffle",
-        # enforces per-deployment rpm/tpm (429 "No deployments available") and context limits
-        "enable_pre_call_checks": True,
-    }
-    if fallbacks:
-        router["fallbacks"] = fallbacks
-    doc = {
-        "model_list": model_list,
-        "router_settings": router,
-        "litellm_settings": {"drop_params": True},
-        "general_settings": {
-            "master_key": _env_ref_litellm(spec.master_key),
-            # keys, budgets and spend live in Postgres: without it a wrong key answers
-            # "No connected db" instead of 401 (the failure this lab exists to rule out)
-            "database_url": _env_ref_litellm(spec.database_url),
-        },
-    }
-    body = yaml.safe_dump(doc, sort_keys=False, default_flow_style=False, width=100)
-    head = "# SPDX-License-Identifier: Apache-2.0\n" + "".join(f"# note: {n}\n" for n in notes)
-    keys = [
-        {
-            "key_alias": k.name,
-            "key_env": secret_env_name(k.secret),
-            # an empty list reads as ALL models in LiteLLM: a key that reaches only decision
-            # roles (which it cannot route) is given the no-model guard instead
-            "models": sorted(r for r in _allowed(spec, k) if spec.table.roles[r].kind != "decision")
-            or [NO_MODELS],
-            "metadata": {
-                "owner": k.owner or k.name,
-                "data_tier": k.data_tier,
-                "tlp_ceiling": str(k.tlp_ceiling),
-                MANAGED: spec.name or True,
-            },
-            **(
-                {"rpm_limit": _per_minute(k.max_requests, k.window_s)}
-                if k.max_requests and k.window_s
-                else {}
-            ),
-            **(
-                {"tpm_limit": _per_minute(k.max_tokens, k.window_s)}
-                if k.max_tokens and k.window_s
-                else {}
-            ),
-        }
-        for k in sorted(spec.keys, key=lambda k: k.name)
-    ]
-    doc_keys: dict[str, Any] = {"managed_by": spec.name} if spec.name else {}
-    if spec.telemetry_reader is not None:
-        # a view-only admin that may call no model, owning one key restricted to the spend-log
-        # route (docs/llm-gateway.md)
-        doc_keys["users"] = [
-            {"user_id": spec.reader_user, "user_role": READER_ROLE, "models": [NO_MODELS]}
-        ]
-        keys.append(
-            {
-                "key_alias": READER_ALIAS,
-                "key_env": secret_env_name(spec.telemetry_reader),
-                "user_id": spec.reader_user,
-                "models": [NO_MODELS],
-                "allowed_routes": list(READER_ROUTES),
-                "metadata": {"owner": "telemetry", MANAGED: spec.name or True},
-            }
-        )
-    return head + body, json.dumps(doc_keys | {"keys": keys}, indent=2) + "\n"
 
 
 def _allowed(spec: Spec, key: Key) -> set[str]:
@@ -1305,7 +1088,7 @@ def leaves_lab_roles(spec: Spec) -> set[str]:
 
 def neutral_refusals(spec: Spec) -> list[str]:
     """What in ``spec`` the gateway config contract (ADR-0038) cannot express; empty when
-    :func:`render_neutral` can render it.  The LiteLLM files do not depend on this."""
+    :func:`render_neutral` can render it."""
     problems: list[str] = []
     for rname, role in sorted(spec.table.roles.items()):
         for i, b in enumerate(role.bindings):
@@ -1347,13 +1130,14 @@ def _count(value: Any) -> int | None:
 
 def render_neutral(spec: Spec) -> str:
     """``gateway/gateway.json``: the product-neutral gateway config of ADR-0038 (schema
-    ``platform/gateway_config``), from the same spec :func:`render_litellm` renders.
+    ``platform/gateway_config``).
 
     Each role's TLP ceiling is :func:`role_ceilings`' and ``leaves_lab`` is
     :func:`leaves_lab_roles`' (what ``model_tlp.admit`` reads); deployments are the bindings in
-    order (with ``priority`` when the role sets it: equal priority is one balanced tier); ``fallbacks`` is :func:`_fallback_targets` and a key's ``roles`` :func:`_allowed`, as
-    LiteLLM gets them; limits are the declared ones, whole (one budget per role, never split per
-    deployment); every credential is the environment name its ``secret:`` reference maps to.
+    order (with ``priority`` when the role sets it: equal priority is one balanced tier);
+    ``fallbacks`` is :func:`_fallback_targets` and a key's ``roles`` :func:`_allowed`; limits are
+    the declared ones, whole (one budget per role); every credential is the environment name its
+    ``secret:`` reference maps to.
     Raises :class:`GatewaySpecError` with :func:`neutral_refusals` when the contract cannot
     express the spec."""
     refused = neutral_refusals(spec)
@@ -1458,8 +1242,8 @@ def _base_url(spec: Spec, be: Backend) -> str:
 
 
 def _neutral_marker(spec: Spec, digest: str, neutral: str) -> str:
-    """The generated-by marker beside ``gateway.json`` (which cannot carry one): the same header
-    line as ``litellm/config.yaml`` (same digest), then the file's own sha256."""
+    """The generated-by marker beside ``gateway.json`` (which cannot carry one): the header line
+    with the render's digest, then the file's own sha256."""
     file_digest = hashlib.sha256(neutral.encode()).hexdigest()
     test_only = (
         "# conformance_only: a test-only render (render --conformance) for a conformance run\n"
@@ -1479,45 +1263,13 @@ def _neutral_marker(spec: Spec, digest: str, neutral: str) -> str:
 def render(spec: Spec) -> dict[str, str]:
     """``{relative path: text}`` for the gateway; deterministic for a given spec.
 
-    ``litellm/`` is always rendered.  ``gateway/gateway.json`` (and its marker) is rendered for
-    every spec the gateway config contract can express; for one it cannot, the LiteLLM files are
-    still written and ``litellm/config.yaml`` carries a ``# note:`` line per reason
-    (:func:`neutral_refusals`), so a LiteLLM-only spec keeps working until the cutover.  The
-    test-only render (``spec.conformance``) writes ``gateway/`` alone: LiteLLM has no
-    conformance mode, and no lab gateway may read what it writes."""
-    if spec.conformance is not None:
-        return _render_conformance(spec)
-    config, keys = render_litellm(spec)
-    refused = neutral_refusals(spec)
-    if refused:  # after the SPDX line, with the proxy config's other notes
-        notes = "".join(f"# note: {NEUTRAL} is not rendered: {p}\n" for p in refused)
-        config = config.replace("\n", "\n" + notes, 1)
-    files = {
-        "litellm/config.yaml": config,
-        "litellm/keys.json": keys,
-    }
-    if not refused:
-        files[NEUTRAL] = render_neutral(spec)
-    digest = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:16]
-    files["litellm/config.yaml"] = (
-        HEADER.format(spec=Path(spec.source).name, digest=digest) + config
-    )
-    if NEUTRAL in files:
-        files[NEUTRAL_MARKER] = _neutral_marker(spec, digest, files[NEUTRAL])
-    problems = audit(files, spec)
-    if problems:  # the renderer itself must never produce what the audit refuses
-        raise GatewaySpecError("rendered gateway config fails its own audit", problems)
-    return dict(sorted(files.items()))
-
-
-def _render_conformance(spec: Spec) -> dict[str, str]:
-    """``gateway/`` of the test-only render (``render --conformance``): the neutral config with
-    ``conformance_only`` and its marker; refused when the contract cannot express the spec."""
+    Raises :class:`GatewaySpecError` when the gateway config contract cannot express the spec
+    (:func:`neutral_refusals`)."""
     neutral = render_neutral(spec)
     digest = hashlib.sha256(json.dumps({NEUTRAL: neutral}).encode()).hexdigest()[:16]
-    files = {NEUTRAL: neutral, NEUTRAL_MARKER: _neutral_marker(spec, digest, neutral)}
+    files = {NEUTRAL_MARKER: _neutral_marker(spec, digest, neutral), NEUTRAL: neutral}
     problems = audit(files, spec)
-    if problems:
+    if problems:  # the renderer itself must never produce what the audit refuses
         raise GatewaySpecError("rendered gateway config fails its own audit", problems)
     return files
 
@@ -1543,10 +1295,10 @@ def _local_hosts(spec: Spec) -> set[str]:
 def audit(files: Mapping[str, str], spec: Spec) -> list[str]:
     """Check rendered (or on-disk) gateway files against the locality rule; empty = clean.
 
-    Locality is read from the files themselves, not from the spec: a LiteLLM deployment is local
-    only when it is ``openai/`` on an ``api_base`` whose host is a declared local backend that is
-    really internal (:func:`internal_host`).  Anything else - a cloud prefix, an unknown host, a
-    deployment without an ``api_base``, a backend that only calls itself local - counts as cloud.
+    Locality is read from the files themselves, not from the spec: a deployment is local only
+    when :func:`_neutral_local` reads it so, on a declared local backend that is really internal
+    (:func:`internal_host`).  Anything else - an unknown host, a backend that only calls itself
+    local - counts as cloud.
     """
     problems: list[str] = [
         f"backend svc:{b.name} is declared local but {b.host} is neither a registry service nor "
@@ -1558,15 +1310,6 @@ def audit(files: Mapping[str, str], spec: Spec) -> list[str]:
     strict = dict(spec.local_only)
     for role, pid in spec.agent_roles.items():
         strict.setdefault(role, f"used by {pid}")
-    lt = files.get("litellm/config.yaml")
-    if lt is not None:
-        problems += [f"litellm/config.yaml: {p}" for p in _audit_litellm(lt, hosts, strict)]
-    kj = files.get("litellm/keys.json")
-    if kj is not None:
-        found = _audit_keys(kj, spec.name)
-        if lt is not None:
-            found += _audit_key_ceilings(kj, lt, hosts, spec)
-        problems += [f"litellm/keys.json: {p}" for p in found]
     nj = files.get(NEUTRAL)
     if nj is not None:
         problems += [f"{NEUTRAL}: {p}" for p in _audit_neutral(nj, hosts, strict, spec)]
@@ -1853,147 +1596,6 @@ def _audit_neutral_marker(marker: str, neutral: str) -> list[str]:
     return []
 
 
-def _audit_key_ceilings(keys_text: str, config_text: str, hosts: set[str], spec: Spec) -> list[str]:
-    """No key reaches a model with a cloud deployment (read from the rendered config, as the
-    locality audit reads it) whose TLP ceiling is below the key's ``metadata.tlp_ceiling``
-    (ADR-0033 decision 11): a model it lists, an alias target, or a fallback of either
-    (:func:`_reachable`).  A key's ceiling is read as data, so a missing or edited one is red;
-    a model's is the spec's, never above clear when the file deploys it to the cloud while the
-    spec reads it as local."""
-    try:
-        keys = (json.loads(keys_text) or {}).get("keys")
-        doc = yaml.safe_load(config_text) or {}
-    except (ValueError, yaml.YAMLError, AttributeError):
-        return []  # the key and locality audits already report an unreadable file
-    cloud = {
-        str(d.get("model_name"))
-        for d in doc.get("model_list") or []
-        if not _local_deployment(d, hosts)
-    }
-    falls = _fallbacks(doc)
-    problems: list[str] = []
-    for k in keys if isinstance(keys, list) else []:
-        if not isinstance(k, Mapping) or k.get("key_alias") == READER_ALIAS:
-            continue
-        sender = tlp.read((k.get("metadata") or {}).get("tlp_ceiling"))
-        for m in _reachable(k, falls):
-            if m not in cloud:
-                continue
-            ceiling = spec.ceilings.get(str(m), module_rules.CLOUD_CEILING)
-            if ceiling is tlp.Label.RED:  # the spec reads it as local; the file deploys it out
-                ceiling = module_rules.CLOUD_CEILING
-            if sender > ceiling:
-                problems.append(
-                    f"key {k.get('key_alias')} (metadata.tlp_ceiling read as {sender}) reaches "
-                    f"{m}, which has a cloud deployment at TLP ceiling {ceiling}"
-                )
-    return problems
-
-
-def _reachable(key: Mapping[str, Any], falls: list[tuple[str, str | None, str]]) -> list[str]:
-    """The models a key's request can be served by: the ones it lists, the targets of its
-    ``aliases``, and every fallback (and default fallback) from any of them, transitively."""
-    aliases = key.get("aliases") if isinstance(key.get("aliases"), Mapping) else {}
-    todo = [str(m) for m in [*(key.get("models") or []), *aliases.values()]]
-    seen: list[str] = []
-    while todo:
-        m = todo.pop(0)
-        if m in seen:
-            continue
-        seen.append(m)
-        todo += [t for _, src, t in falls if src is None or src == m]
-    return seen
-
-
-def _audit_keys(text: str, name: str = "") -> list[str]:
-    """Every key is tagged ``hnx-managed`` with this gateway's ``name`` (what provisioning prunes
-    by; ``true`` for an unnamed spec), ``managed_by`` says the same, and aliases are unique."""
-    try:
-        doc = json.loads(text)
-    except ValueError:
-        doc = None
-    keys = doc.get("keys") if isinstance(doc, dict) else None
-    if not isinstance(keys, list):
-        return ["not a JSON object with a keys list"]
-    problems, seen = [], set()
-    want: Any = name or True
-    if doc.get("managed_by", "") != name:
-        problems.append(f"managed_by is {doc.get('managed_by')!r}, the spec's name is {name!r}")
-    for k in keys:
-        alias = k.get("key_alias") if isinstance(k, Mapping) else None
-        if not alias:
-            problems.append("a key has no key_alias")
-            continue
-        if alias in seen:
-            problems.append(f"key {alias} is declared twice")
-        seen.add(alias)
-        tag = (k.get("metadata") or {}).get(MANAGED)
-        if tag != want or type(tag) is not type(want):
-            problems.append(
-                f"key {alias} is not tagged metadata.{MANAGED}={want!r}: provisioning would "
-                "never delete it once its profile is removed"
-            )
-    return problems + grant_problems(doc)
-
-
-#: key fields that widen what a key may do beyond its declared models, which no generated key
-#: carries: LiteLLM's key_type rewrites allowed_routes after the body is read (llm_api,
-#: management), a team turns off the user's model block, and permissions open spend routes
-_WIDENING = ("key_type", "team_id", "permissions")
-_ALL_MODELS = ("all-proxy-models", "*")
-_READER_FIELDS = {"key_alias", "key_env", "user_id", "models", "allowed_routes", "metadata"}
-
-
-def grant_problems(doc: Any) -> list[str]:
-    """What in a keys file would grant more than the gateway spec declares (empty = nothing).
-    :func:`provision_litellm` refuses a file with any, so a hand-edited or stale file cannot
-    create an admin or an unrestricted key on the proxy."""
-    if not isinstance(doc, Mapping):
-        return ["not a JSON object"]
-    keys = doc.get("keys") if isinstance(doc.get("keys"), list) else []
-    problems: list[str] = []
-    users = doc.get("users", [])
-    good_users = set()
-    for u in users if isinstance(users, list) else [None]:
-        if not (
-            isinstance(u, Mapping)
-            and set(u) == {"user_id", "user_role", "models"}
-            and isinstance(u["user_id"], str)
-            and u["user_role"] == READER_ROLE
-            and u["models"] == [NO_MODELS]
-        ):
-            problems.append(
-                f"users: each user is the telemetry reader ({READER_ROLE}, models "
-                f"[{NO_MODELS!r}]), got {u!r}"
-            )
-            continue
-        good_users.add(u["user_id"])
-    for k in keys:
-        if not isinstance(k, Mapping):
-            continue
-        alias = k.get("key_alias")
-        for name in _WIDENING:
-            if name in k:
-                problems.append(f"key {alias}: {name} widens what the key may do")
-        models = k.get("models")
-        if isinstance(models, list) and any(m in _ALL_MODELS for m in models):
-            problems.append(f"key {alias}: models names every model")
-        reader = alias == READER_ALIAS or "user_id" in k or "allowed_routes" in k
-        if reader and not (
-            alias == READER_ALIAS
-            and set(k) == _READER_FIELDS
-            and k["allowed_routes"] == list(READER_ROUTES)
-            and k["models"] == [NO_MODELS]
-            and k["user_id"] in good_users
-        ):
-            problems.append(
-                f"key {alias}: only the telemetry reader has a user or allowed_routes; it has "
-                f"exactly {sorted(_READER_FIELDS)}, routes {list(READER_ROUTES)}, models "
-                f"[{NO_MODELS!r}] and a user of users"
-            )
-    return problems
-
-
 def _host(url: Any) -> str:
     try:
         return (urlsplit(str(url)).hostname or "").lower()
@@ -2001,275 +1603,11 @@ def _host(url: Any) -> str:
         return ""
 
 
-def _local_deployment(entry: Any, hosts: set[str]) -> bool:
-    """A ``model_list`` entry is local only when it is ``openai/`` on a declared local host."""
-    p = (entry.get("litellm_params") if isinstance(entry, Mapping) else None) or {}
-    return str(p.get("model", "")).startswith("openai/") and _host(p.get("api_base")) in hosts
-
-
-def _audit_litellm(text: str, hosts: set[str], strict: Mapping[str, str]) -> list[str]:
-    try:
-        doc = yaml.safe_load(text) or {}
-    except yaml.YAMLError as exc:
-        return [f"not YAML ({exc})"]
-    local: dict[str, bool] = {}
-    for d in doc.get("model_list") or []:
-        name = str(d.get("model_name"))
-        local[name] = local.get(name, True) and _local_deployment(d, hosts)
-    problems = [
-        f"local-only/agent role {r} ({why}) has a cloud deployment"
-        for r, why in sorted(strict.items())
-        if r in local and not local[r]
-    ]
-    for key, src, t in _fallbacks(doc):
-        if local.get(t, False):
-            continue
-        if src is None:
-            if strict:
-                problems.append(
-                    f"default_fallbacks names non-local {t}, which applies to every role"
-                )
-        elif src in strict:
-            problems.append(f"{key}: {src} ({strict[src]}) falls back to non-local {t}")
-    return problems
-
-
-#: the proxy config's per-role fallback lists (``{role: [targets]}`` entries)
-_FALLBACK_KEYS = ("fallbacks", "context_window_fallbacks", "content_policy_fallbacks")
-
-
-def _fallbacks(doc: Any) -> list[tuple[str, str | None, str]]:
-    """``(key, source role, target)`` for every fallback the rendered proxy config declares, in
-    its router and proxy settings; a ``default_fallbacks`` target has no source (``None``: it
-    applies to every role)."""
-    out: list[tuple[str, str | None, str]] = []
-    if not isinstance(doc, Mapping):
-        return out
-    for name in ("router_settings", "litellm_settings"):
-        sec = doc.get(name) if isinstance(doc.get(name), Mapping) else {}
-        for key in _FALLBACK_KEYS:
-            for entry in sec.get(key) or []:
-                for src, targets in (entry if isinstance(entry, Mapping) else {}).items():
-                    out += [(key, str(src), str(t)) for t in targets or []]
-        out += [("default_fallbacks", None, str(t)) for t in sec.get("default_fallbacks") or []]
-    return out
-
-
-# ---------------------------------------------------------------------------- provisioning
-#: ``/key/list`` page size (LiteLLM's maximum)
-_PAGE = 100
-
-
-def provision_litellm(
-    keys_doc: Mapping[str, Any],
-    base_url: str,
-    master_key: str,
-    *,
-    environ: Mapping[str, str],
-    allow_plaintext: bool = False,
-    prune: bool = True,
-    dry_run: bool = False,
-    emit: Callable[[str], None] | None = None,
-) -> list[str]:
-    """Create, update or rotate every key of ``litellm/keys.json`` on a running LiteLLM proxy.
-
-    LiteLLM keeps virtual keys in Postgres, so they cannot be in ``config.yaml``; this is the
-    deploy step that puts them there.  Each key value comes from the environment variable the
-    file names.  Keys are found by ``key_alias`` (``/key/list``), because LiteLLM's ``key`` field
-    on ``/key/update`` names the *existing* key, not a new value:
-
-    * the alias holds this value (LiteLLM stores the sha256 of an ``sk-`` key as its ``token``):
-      the key is updated in place by its token;
-    * the alias holds another value (the secret was rotated): the old key is deleted by token,
-      so it stops working, and the new value is created;
-    * the alias is unknown: the key is created.
-
-    Then (``prune``, the default) every key on the proxy whose ``metadata["hnx-managed"]`` equals
-    this file's ``managed_by`` (the gateway spec's ``name``) and whose alias the file no longer
-    declares is deleted: a profile removed from the spec must not leave a working key behind.
-    Keys tagged by another gateway spec, or not at all, are never touched; a file without
-    ``managed_by`` (an unnamed spec) prunes nothing, and one that declares no keys refuses to.
-    Untagged keys whose alias the file does not declare are listed (a key made before the tag
-    existed has to be deleted by hand once).  ``dry_run`` sends no write and says what would
-    change.  Each line is passed to ``emit`` as it happens, so a failure part-way still shows
-    what was done.
-
-    Idempotent.  Returns one line per key.
-    """
-    import urllib.error
-    import urllib.parse
-    import urllib.request
-
-    from homelabnext._http import check_plaintext, safe_urlopen
-
-    check_plaintext(base_url, credentials=True, allow_plaintext=allow_plaintext)
-    declared_keys = keys_doc.get("keys") if isinstance(keys_doc, Mapping) else None
-    if not isinstance(declared_keys, list) or not all(
-        isinstance(k, Mapping) and k.get("key_alias") for k in declared_keys
-    ):
-        raise GatewaySpecError(
-            "keys file: not an object with a list of keys, each with a key_alias"
-        )
-    granted = grant_problems(keys_doc)
-    if granted:
-        raise GatewaySpecError("keys file grants more than a gateway spec declares", granted)
-    identity = keys_doc.get("managed_by")
-    out: list[str] = []
-
-    def say(line: str) -> None:
-        out.append(line)
-        if emit is not None:
-            emit(line)
-
-    def call(path: str, body: dict | None = None) -> tuple[int, str]:
-        req = urllib.request.Request(
-            base_url.rstrip("/") + path,
-            data=None if body is None else json.dumps(body).encode(),
-            method="GET" if body is None else "POST",
-            headers={"Authorization": f"Bearer {master_key}", "Content-Type": "application/json"},
-        )
-        try:
-            with safe_urlopen(req, timeout=30) as resp:
-                return resp.status, resp.read(1 << 20).decode("utf-8", "replace")
-        except urllib.error.HTTPError as exc:
-            return exc.code, exc.read(4096).decode("utf-8", "replace")
-
-    def ok(alias: str, what: str, status: int, text: str, kind: str = "key") -> None:
-        if status != 200:
-            raise GatewaySpecError(f"{kind} {alias}: {what}: HTTP {status}: {text[:200]}")
-
-    def write(alias: str, path: str, body: dict, kind: str = "key") -> None:
-        if not dry_run:
-            ok(alias, path, *call(path, body), kind=kind)
-
-    def tokens_of(alias: str) -> list[str]:
-        q = urllib.parse.urlencode({"key_alias": alias, "return_full_object": "true"})
-        status, text = call(f"/key/list?{q}")
-        ok(alias, "/key/list", status, text)
-        try:
-            listed = json.loads(text).get("keys") or []
-        except (ValueError, AttributeError):
-            raise GatewaySpecError(f"key {alias}: /key/list: not a key list") from None
-        found = []
-        for item in listed:  # tokens, or full objects with return_full_object
-            if isinstance(item, Mapping):
-                if item.get("key_alias") not in (None, alias):
-                    continue  # a substring match from an older proxy: not this key
-                item = item.get("token")
-            if isinstance(item, str) and item:
-                found.append(item)
-        return found
-
-    would = "would be " if dry_run else ""
-    users = keys_doc.get("users", [])
-    if not isinstance(users, list) or not all(
-        isinstance(u, Mapping) and isinstance(u.get("user_id"), str) and u["user_id"] for u in users
-    ):
-        raise GatewaySpecError("keys file: users must be a list of objects with a user_id")
-    for u in users:
-        uid = u["user_id"]
-        q = urllib.parse.urlencode({"user_id": uid})
-        status, text = call(f"/user/info?{q}")
-        fields = {kk: v for kk, v in u.items() if kk != "user_id"}
-        if status == 404:  # LiteLLM answers an unknown user_id with 404
-            # auto_create_key false: /user/new would otherwise mint a key nothing declares
-            write(uid, "/user/new", {"user_id": uid, **fields, "auto_create_key": False}, "user")
-            verb = "created"
-        else:
-            ok(uid, "/user/info", status, text, kind="user")
-            write(uid, "/user/update", {"user_id": uid, **fields}, "user")
-            verb = "updated"
-        say(f"user {uid}: {would}{verb} ({u.get('user_role')})")
-    for k in declared_keys:
-        alias = k["key_alias"]
-        value = environ.get(k["key_env"], "")
-        if not value:
-            raise GatewaySpecError(f"key {alias}: {k['key_env']} is not set")
-        params = {kk: v for kk, v in k.items() if kk != "key_env"}
-        digest = hashlib.sha256(value.encode()).hexdigest()  # LiteLLM's token for this value
-        existing = tokens_of(alias)
-        stale = [t for t in existing if t != digest]
-        if stale:  # rotated (or duplicated): the old value must stop working before the new one
-            write(alias, "/key/delete", {"keys": stale})
-        if digest in existing:
-            write(alias, "/key/update", params | {"key": digest})
-            verb = "rotated" if stale else "updated"
-        else:
-            write(alias, "/key/generate", params | {"key": value})
-            verb = "rotated" if stale else "created"
-        grant = (
-            f"routes {', '.join(k['allowed_routes'])}"
-            if k.get("allowed_routes")
-            else ", ".join(k["models"])
-        )
-        say(f"key {alias}: {would}{verb} ({grant})")
-    if not prune:
-        return out
-    declared = {k["key_alias"] for k in declared_keys}
-    if not declared:
-        say("prune refused: the keys file declares no keys (a wrong or empty file must not delete)")
-        return out
-    if not isinstance(identity, str) or not identity:
-        say("prune skipped: the keys file has no managed_by (give the gateway spec a name)")
-        return out
-    mine, untagged = _listed_keys(call, ok, identity)
-    for alias, tokens in sorted(mine.items()):
-        if alias not in declared:
-            write(alias, "/key/delete", {"keys": sorted(tokens)})
-            say(f"key {alias}: {would}deleted (no longer declared by {identity})")
-    left = sorted(a for a in untagged if a not in declared)
-    if left:
-        say(
-            f"{len(left)} untagged key(s) whose alias this file does not declare were left alone "
-            f"(delete by hand if they belonged to a removed profile): {', '.join(left)}"
-        )
-    return out
-
-
-def _listed_keys(call: Any, ok: Any, identity: str) -> tuple[dict[str, set[str]], set[str]]:
-    """Over every ``/key/list`` page: alias -> tokens of the keys tagged with ``identity``, and
-    the aliases of keys carrying no :data:`MANAGED` tag at all."""
-    import urllib.parse
-
-    mine: dict[str, set[str]] = {}
-    untagged: set[str] = set()
-    page, pages = 1, 1
-    while page <= pages:
-        q = urllib.parse.urlencode({"return_full_object": "true", "page": page, "size": _PAGE})
-        status, text = call(f"/key/list?{q}")
-        ok("*", "/key/list", status, text)
-        try:
-            doc = json.loads(text)
-            listed = doc.get("keys") or []
-            pages = int(doc.get("total_pages") or 1)
-        except (ValueError, AttributeError, TypeError):
-            raise GatewaySpecError("/key/list: not a key list") from None
-        for item in listed:
-            if not isinstance(item, Mapping):
-                continue  # a bare token carries no metadata: not provably anyone's
-            meta = item.get("metadata")
-            if isinstance(meta, str):  # some versions return the JSON column as text
-                try:
-                    meta = json.loads(meta)
-                except ValueError:
-                    meta = None
-            meta = meta if isinstance(meta, Mapping) else {}
-            token, alias = item.get("token"), item.get("key_alias")
-            if not (token and alias):
-                continue
-            if meta.get(MANAGED) == identity:
-                mine.setdefault(str(alias), set()).add(str(token))
-            elif MANAGED not in meta:
-                untagged.add(str(alias))
-        page += 1
-    return mine, untagged
-
-
 # ---------------------------------------------------------------------------- CLI
 def main(argv: Iterable[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="hnx gen gateway",
-        description="Render LiteLLM gateway config from the model-role table",
+        description="Render the LLM gateway config from the model-role table",
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
     rd = sub.add_parser("render", help="render SPEC into OUT_DIR (or --check for drift + audit)")
@@ -2279,7 +1617,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     rd.add_argument(
         "--conformance",
         action="store_true",
-        help="the test-only render: gateway/ alone, conformance_only, cloud deployments on the "
+        help="the test-only render: conformance_only, cloud deployments on the "
         "spec's conformance.cloud_base_url (ADR-0038 decision 7)",
     )
     rd.add_argument(
@@ -2296,45 +1634,9 @@ def main(argv: Iterable[str] | None = None) -> int:
     )
     hm = sub.add_parser("homes", help=agent_homes.HOMES_HELP, description=agent_homes.HOMES_HELP)
     agent_homes.add_arguments(hm)
-    pv = sub.add_parser("provision", help="create the virtual keys of litellm/keys.json")
-    pv.add_argument("keys")
-    pv.add_argument("--endpoint-env", default="HNX_ENDPOINT_LLM_GATEWAY")
-    pv.add_argument("--master-key-env", default=secret_env_name("secret:llm-gateway/master-key"))
-    pv.add_argument(
-        "--allow-plaintext", action="store_true", help="send the master key over http (lab only)"
-    )
-    pv.add_argument(
-        "--keep-undeclared",
-        action="store_true",
-        help=f"do not delete this gateway's {MANAGED} keys whose alias the file no longer declares",
-    )
-    pv.add_argument("--dry-run", action="store_true", help="send no write; print what would change")
     args = ap.parse_args(list(argv) if argv is not None else None)
     if args.cmd == "homes":
         return agent_homes.run(args)
-    if args.cmd == "provision":
-        import os
-
-        url, master = os.environ.get(args.endpoint_env), os.environ.get(args.master_key_env)
-        if not url or not master:
-            print(f"gateway: set {args.endpoint_env} and {args.master_key_env}", file=sys.stderr)
-            return 2
-        try:
-            doc = json.loads(Path(args.keys).read_text(encoding="utf-8"))
-            provision_litellm(
-                doc,
-                url,
-                master,
-                environ=os.environ,
-                allow_plaintext=args.allow_plaintext,
-                prune=not args.keep_undeclared,
-                dry_run=args.dry_run,
-                emit=lambda line: print(line, flush=True),
-            )
-        except (OSError, ValueError) as exc:
-            print(f"gateway: {exc}", file=sys.stderr)
-            return 1
-        return 0
     try:
         spec = load_spec(
             args.spec,
@@ -2351,12 +1653,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         print(f"gateway: cannot read spec: {exc}", file=sys.stderr)
         return 2
     out = Path(args.out_dir)
-    refused = [] if NEUTRAL in files else neutral_refusals(spec)
-    for p in refused:
-        print(f"gateway: {NEUTRAL} not rendered: {p}", file=sys.stderr)
     if args.check:
         problems = check_tree(out, files)
-        problems += [f"stale: {rel} (no longer rendered)" for rel in _stale_neutral(out, files)]
         on_disk = {
             rel: (out / rel).read_text(encoding="utf-8") for rel in files if (out / rel).is_file()
         }
@@ -2370,23 +1668,9 @@ def main(argv: Iterable[str] | None = None) -> int:
         print(f"gateway: {len(files)} files match {args.spec} and pass the locality audit{also}")
         return 0
     res = write_tree(out, files)
-    for rel in _stale_neutral(out, files):  # never leave a config the gateway would still read
-        (out / rel).unlink()
-        res.pruned.append(rel)
     pruned = f", pruned {len(res.pruned)}" if res.pruned else ""
     print(f"gateway: wrote {len(res.written)}, unchanged {len(res.unchanged)}{pruned} in {out}")
     return 0
-
-
-def _stale_neutral(out: Path, files: Mapping[str, str]) -> list[str]:
-    """``gateway/gateway.json`` and its marker on disk when this render no longer produces them
-    (the spec stopped being expressible).  The JSON file carries no marker of its own, so
-    :func:`~homelabnext.generators.core.write_tree` cannot prune it.  ``gateway/gateway.json`` in
-    this generator's output directory is the gateway's config whether or not its marker survived:
-    a gateway would still read it, so it is stale (and removed) without one."""
-    if NEUTRAL in files:
-        return []
-    return [rel for rel in (NEUTRAL, NEUTRAL_MARKER) if (out / rel).is_file()]
 
 
 if __name__ == "__main__":

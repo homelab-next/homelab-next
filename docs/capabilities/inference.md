@@ -40,7 +40,7 @@ Subject = `homelabnext.conform.adapters.openai_compat.OpenAICompat`-shaped clien
 The embeddings checks call `embed_model` when the subject has one (an embedding role of the
 target's own, set in its config), else the model the chat checks call.
 
-A model *gateway* in front of the backends (LiteLLM; docs/llm-gateway.md) declares the
+A model *gateway* in front of the backends (docs/llm-gateway.md) declares the
 feature `gateway` and adds `GatewayClient`'s three methods, so the suite can prove what
 the gateway is for: a bad key is a clean 401, a configured limit is a 429, and `/v1/models` is
 exactly the declared role aliases.
@@ -50,7 +50,7 @@ A gateway whose keys are scoped by TLP ceiling (ADR-0033 decisions 10 and 11) de
 ceiling is above the ceiling of a role whose prompts leave the lab is refused that role (a 401 or
 403 on the chat, never a reply) while it is still served on a role it may call.  The per-request
 half of the rule (a request's own label) is the caller's (`homelabnext.registry.model_tlp.admit`):
-a gateway with no admission code of its own (LiteLLM) cannot read it.
+a gateway with no admission code of its own cannot read it.
 
 A gateway that applies that rule itself to the label a request carries in the `X-HNX-TLP` header
 (ADR-0038 decisions 5 and 7, the lab's own gateway) declares the feature `tlp-admit` and adds
@@ -979,7 +979,7 @@ Each is a deliberately broken fake (`hnx conform run inference --target broken:<
 
 #### [`homelabnext.conform.adapters.llm_gateway:make`](../../homelabnext/conform/adapters/llm_gateway.py)
 
-The `inference` contract through an LLM gateway (the LiteLLM proxy), stdlib HTTP.
+The `inference` contract through an LLM gateway, stdlib HTTP.
 
 - Target file: [`compose/lab-in-a-box/targets/inference-gateway.yml`](../../compose/lab-in-a-box/targets/inference-gateway.yml) (target `lab-inference-gateway`)
 - Factory: `make(*, roles: str, key: str='secret:llm-gateway/master-key', throttle_key: str | None=None, throttle_model: str | None=None, throttle_requests: int | None=None, over_ceiling_key: str | None=None, over_ceiling_model: str | None=None, over_ceiling_served: str | None=None, model: str | None=None, capability: str='llm-gateway', timeout: float=30.0, allow_plaintext: bool=False, embed_model: str | None=None, tlp_sender_key: str | None=None, tlp_model: str | None=None, tlp_local_model: str | None=None, failover_model: str | None=None, failover_served: str | None=None, telemetry_key: str | None=None, turn_model: str | None=None) -> GatewayTarget`
@@ -988,7 +988,7 @@ The `inference` contract through an LLM gateway (the LiteLLM proxy), stdlib HTTP
 
 <details><summary>Full adapter notes</summary>
 
-The `inference` contract through an LLM gateway (the LiteLLM proxy), stdlib HTTP.
+The `inference` contract through an LLM gateway, stdlib HTTP.
 
 `make(**config)` returns a `GatewayTarget`: the library's own
 `~homelabnext.conform.adapters.openai_compat.OpenAICompat` client on the gateway endpoint
@@ -1031,7 +1031,7 @@ swap (ADR-0022 names the documented exit) is a target file plus this suite (docs
 
 #### [`homelabnext.conform.adapters.llm_gateway:make`](../../homelabnext/conform/adapters/llm_gateway.py)
 
-The `inference` contract through an LLM gateway (the LiteLLM proxy), stdlib HTTP.
+The `inference` contract through an LLM gateway, stdlib HTTP.
 
 - Target file: [`compose/lab-in-a-box/targets/inference-own-gateway.yml`](../../compose/lab-in-a-box/targets/inference-own-gateway.yml) (target `lab-inference-own-gateway`)
 - Factory: `make(*, roles: str, key: str='secret:llm-gateway/master-key', throttle_key: str | None=None, throttle_model: str | None=None, throttle_requests: int | None=None, over_ceiling_key: str | None=None, over_ceiling_model: str | None=None, over_ceiling_served: str | None=None, model: str | None=None, capability: str='llm-gateway', timeout: float=30.0, allow_plaintext: bool=False, embed_model: str | None=None, tlp_sender_key: str | None=None, tlp_model: str | None=None, tlp_local_model: str | None=None, failover_model: str | None=None, failover_served: str | None=None, telemetry_key: str | None=None, turn_model: str | None=None) -> GatewayTarget`
@@ -1040,7 +1040,7 @@ The `inference` contract through an LLM gateway (the LiteLLM proxy), stdlib HTTP
 
 <details><summary>Full adapter notes</summary>
 
-The `inference` contract through an LLM gateway (the LiteLLM proxy), stdlib HTTP.
+The `inference` contract through an LLM gateway, stdlib HTTP.
 
 `make(**config)` returns a `GatewayTarget`: the library's own
 `~homelabnext.conform.adapters.openai_compat.OpenAICompat` client on the gateway endpoint

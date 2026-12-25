@@ -104,7 +104,7 @@ class Rule:
     length: int = 32  # password
     nbytes: int = 32  # token, hex
     how: str = ""  # external: where the value comes from
-    prefix: str = ""  # token: a fixed start some software requires (LiteLLM keys: sk-)
+    prefix: str = ""  # token: a fixed start some software requires (some client keys: sk-)
 
     def generate(self) -> str:
         if self.kind == "password":

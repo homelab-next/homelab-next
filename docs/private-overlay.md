@@ -277,7 +277,7 @@ deploy's vault password is a workflow variable).
 | Kind | Value |
 |---|---|
 | `password` | letters, digits, `-` and `_` (20 to 128 characters) |
-| `token` | URL-safe base64 of N random bytes, with an optional fixed `prefix` (LiteLLM keys start with `sk-`) |
+| `token` | URL-safe base64 of N random bytes, with an optional fixed `prefix` (some client keys start with `sk-`) |
 | `hex` | N random bytes as hex |
 | `external` | issued elsewhere (a Tailscale auth key, an API key, a database URL, a private key): never generated. `--ask` prompts for each one that is missing, `--from-file NAME=FILE` reads one from a file (multi-line values); otherwise it is listed with its `how` |
 | `unclassified` | no rule matches: listed by `plan`, never generated. A value made up for a key another system issues would only fail later, and a later run could not replace it. Add a rule |
