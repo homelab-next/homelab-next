@@ -1,9 +1,9 @@
 # schemas/codemode
 
-Contracts for Code Mode (ADR-0031, proposed; build plan `docs/codemode.md`, step CM-2): an
+Contracts for Code Mode (ADR-0031; build plan `docs/codemode.md`, step CM-2): an
 agent composes broker actions as one short program run in a sandbox that holds no credentials and
 reaches only the broker. All four schemas are **drafts** (`x-draft`): not frozen, and free to
-change until the ADR is accepted.
+change until a reviewed change freezes them.
 
 | Schema | What it is |
 |---|---|

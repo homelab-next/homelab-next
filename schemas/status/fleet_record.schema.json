@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/status/fleet_record/1.0",
-  "x-draft": "ADR-0035 (proposed), its first step: the record as one file; not frozen until it has run for real",
+  "x-draft": "ADR-0035, its first step: the record as one file; not frozen until it has run for real",
   "title": "The fleet record",
   "description": "Who works on what, what is blocked, what was handed over and what ended, folded by code from what the site's programs already record (docs/orchestration-telemetry.md, \"The fleet record\"). Ids, fixed words, names of agents and times only. The same sources give the same bytes. Whoever writes the sources leaves out what may not be shown; the record cannot tell that anything was left out.",
   "type": "object",
