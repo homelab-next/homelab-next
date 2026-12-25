@@ -127,15 +127,20 @@ class Lake:
         return self.query(sql)[1]
 
 
-def _login_from_credential() -> None:
-    """Hand the unit's credential ``lake-login`` to the platform's client under the name it reads.
-    Without the file (the role's hooks) the value the environment holds is used."""
+def _login_from_credential() -> str | None:
+    """The login in the unit's credential ``lake-login``; None without the file (the role's hooks),
+    where the value the environment holds is used.  It stays inside this process: never in the
+    environment, which every child process inherits."""
     directory = _env("CREDENTIALS_DIRECTORY")
     if not directory:
-        return
-    with contextlib.suppress(FileNotFoundError):
+        return None
+    try:
         value = Path(directory, "lake-login").read_text(encoding="utf-8").strip()
-        os.environ["HNX_SECRET_HONEYPOT_LAKE_LOGIN"] = value
+    except FileNotFoundError:
+        return None
+    if not value:
+        raise ValueError("the credential lake-login is empty")
+    return value
 
 
 def lake_from_env() -> Lake:
@@ -146,12 +151,13 @@ def lake_from_env() -> Lake:
     The endpoint override outranks the resolver's domain, which is only its fallback."""
     from homelabnext.conform.adapters.lake import make_clients
 
-    _login_from_credential()
+    login = _login_from_credential()
     engine, _catalog_client = make_clients(
         domain=_env("HNX_HP_DOMAIN", "unused"),
         warehouse="unused",
         user=_env("HNX_HP_LAKE_USER"),
         credential="secret:honeypot/lake-login",
+        password_reader=None if login is None else lambda: login,
         ca_file=_env("HNX_HP_LAKE_CA_FILE") or None,
     )
     return Lake(engine)

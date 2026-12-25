@@ -17,6 +17,7 @@ library only, no ansible, no network beyond loopback.
 
 from __future__ import annotations
 
+import base64
 import importlib.machinery
 import importlib.util
 import ipaddress
@@ -439,8 +440,17 @@ def test_the_lake_login_comes_from_the_credential_or_the_environment(
     monkeypatch, tmp_path, login_env, credential, used
 ):
     _login_env(monkeypatch, tmp_path, login_env, credential)
-    lake.lake_from_env()
-    assert lake.os.environ["HNX_SECRET_HONEYPOT_LAKE_LOGIN"] == used
+    before = dict(lake.os.environ)
+    header = lake.lake_from_env().engine._auth()
+    assert base64.b64decode(header.removeprefix("Basic ")).decode() == f"writer:{used}"
+    # a login read from the credential is never put where every child process inherits it
+    assert dict(lake.os.environ) == before
+
+
+def test_an_empty_credential_is_a_loud_failure_and_no_fall_back(monkeypatch, tmp_path):
+    _login_env(monkeypatch, tmp_path, "from-environment", "")
+    with pytest.raises(ValueError, match="lake-login is empty"):
+        lake.lake_from_env()
 
 
 def test_no_credential_and_no_environment_value_is_a_loud_failure(monkeypatch, tmp_path):
