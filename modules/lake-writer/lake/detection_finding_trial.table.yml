@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# The platform/lake_table record of soc.detection_finding_trial, owned by lake-writer (the sole writer): the columns of
+# soc.detection_finding under a name of its own, for the findings of a SIEM on trial (README "The tables").
+id: table:soc.detection_finding_trial
+owner: lake-writer
+schema_id: https://schemas.example.internal/homelabnext/ocsf/detection_finding/1.1
+retention_days: 90
+tlp: red
+maintenance:
+  compact: true
+  expire_snapshots_days: 7
+freshness:
+  cadence: batch
+  stale_after_s: 172800
