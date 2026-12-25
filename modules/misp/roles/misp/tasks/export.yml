@@ -90,6 +90,13 @@
           {{ misp_export_copies | map('regex_search', '[0-9]{8}T[0-9]{6}Z$')
              | select | sort | last | default('') }}
 
+# stopping the application is skipped in a dry run, so a dump would be of a database in use
+- name: Say that a dry run takes no export
+  ansible.builtin.debug:
+    msg: "misp: a dry run stops nothing and takes no export"
+  when: ansible_check_mode and not (misp_export_skip | bool)
+  tags: [export]
+
 - block:
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
@@ -231,5 +238,5 @@
     - name: Start the background workers again (autostart is off in the image, LL-386)
       ansible.builtin.include_tasks: workers.yml
       when: misp_start | bool
-  when: not (misp_export_skip | bool)
+  when: not (misp_export_skip | bool) and not ansible_check_mode
   tags: [export]

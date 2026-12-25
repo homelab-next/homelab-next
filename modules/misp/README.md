@@ -298,6 +298,11 @@ ansible-playbook -i <inventory> modules/misp/playbooks/upgrade.yml \
   -e misp_target_modules_image=<the role's default misp_modules_image, or the current pin>
 ```
 
+Give only the targets: the current pins come from the inventory, and a pin given with `-e` as well is
+refused. A run that does not go through the rendered `modules.yml` also needs
+`-e hnx_module_slice=<the role's slice>` when the containers run in one (it stops and says so). `--check`
+shows what would change; it takes no export and stops nothing.
+
 **Before it:** free disk for two more compressed dumps, the images, and the migration's own working
 space in the database. A site with its own image builds and copies the v2.5.54 one first, sets
 `misp_core_image_archive` and `misp_core_image_archive_sha256` to it, and gives its reference as the

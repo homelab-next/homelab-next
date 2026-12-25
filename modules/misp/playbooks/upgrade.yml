@@ -9,6 +9,22 @@
   hosts: mod_misp_server
   become: true
   tasks:
+    # -e outranks what the converge below sets: the hooks would judge the old image as the target, and
+    # the run would end after the export with nothing upgraded
+    - name: Refuse a pin given on the command line beside its target
+      ansible.builtin.assert:
+        that:
+          - misp_core_image == misp_target_core_image
+          - misp_nginx_image == misp_target_nginx_image
+          - misp_modules_image == misp_target_modules_image
+        fail_msg: >-
+          misp: misp_core_image, misp_nginx_image or misp_modules_image was given with -e. Give only the
+          misp_target_*_image values; the current pins come from the inventory. Nothing was changed
+        quiet: true
+      vars:
+        misp_core_image: "{{ misp_target_core_image }}"
+        misp_nginx_image: "{{ misp_target_nginx_image }}"
+        misp_modules_image: "{{ misp_target_modules_image }}"
     - name: Validate and record the bump
       ansible.builtin.include_role:
         name: misp

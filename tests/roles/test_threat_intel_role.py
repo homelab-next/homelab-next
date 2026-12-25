@@ -925,9 +925,47 @@ def test_the_same_version_in_another_image_is_exported_before_an_upgrade(tmp_pat
 def test_the_upgrade_playbook_names_its_target_to_the_export():
     (play,) = yaml.safe_load((ROOT / "modules" / MID / "playbooks" / "upgrade.yml").read_text())
     export = [
-        t for t in play["tasks"] if t["ansible.builtin.include_role"].get("tasks_from") == "export"
+        t
+        for t in play["tasks"]
+        if t.get("ansible.builtin.include_role", {}).get("tasks_from") == "export"
     ]
     assert export[0]["vars"][P + "export_for_upgrade"] == "{{ " + P + "target_core_image }}"
+
+
+def test_the_upgrade_playbook_refuses_a_pin_given_beside_its_target(tmp_path):
+    # -e outranks the vars of the converge: the old image would be judged, and kept after the export
+    given = {
+        "ansible_become": False,
+        P + "target_core_image": CORE_IMAGE,
+        P + "target_nginx_image": NGINX_IMAGE,
+        P + "target_modules_image": MODULES_IMAGE,
+        P + "core_image": OLD_CORE_IMAGE,
+    }
+    inventory = tmp_path / "hosts"
+    inventory.write_text(f"[mod_{MID}_server]\nlocalhost ansible_connection=local\n")
+    playbook = ROOT / "modules" / MID / "playbooks" / "upgrade.yml"
+    r = subprocess.run(
+        ["ansible-playbook", "-i", str(inventory), "-e", json.dumps(given), str(playbook)],
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "ANSIBLE_CONFIG": str(ROOT / "ansible" / "ansible.cfg"),
+            "ANSIBLE_HOME": str(tmp_path / ".ansible"),
+            "ANSIBLE_NOCOLOR": "1",
+        },
+    )
+    assert r.returncode != 0 and "was given with -e" in r.stdout, r.stdout + r.stderr
+    assert "Validate and record the bump" not in r.stdout  # nothing else ran
+
+
+def test_a_dry_run_of_the_export_stops_and_dumps_nothing(tmp_path):
+    env = {**SECRETS, **_fakes(tmp_path)}
+    _on_disk(tmp_path, OLD_CORE_IMAGE)
+    v = dv(tmp_path, start=True, export_for_upgrade=CORE_IMAGE)
+    r = run_role(tmp_path, ROLE, "export", v, env=env, check=True)
+    assert r.returncode == 0 and "takes no export" in r.stdout, r.stdout + r.stderr
+    assert not [c for c in _calls(tmp_path) if " stop " in c or " up " in c or "mariadb" in c]
 
 
 def test_an_image_that_cannot_be_pulled_stops_nothing(tmp_path):
