@@ -23,17 +23,21 @@ What it does, in order, and nothing before the checks have passed:
 
 1. the data directory must be an absolute canonical path of at least three components, a real
    directory (no symbolic link in it), and no ``.restore-stage`` may be left from an earlier run;
-2. the zip is read member by member: an absolute name, ``..``, a backslash, a NUL or a symbolic
+2. the dump is opened and the database rebuilt as root, outside the data directory; then the script
+   changes into the data directory and every name below it is relative and is read, written and
+   renamed as that directory's owner (who must be the container's user);
+3. the zip is read member by member: an absolute name, ``..``, a backslash, a NUL or a symbolic
    link is refused, and only ``repos/`` and ``data/<avatars|repo-avatars|attachments|packages|jwt|
    custom>/`` are taken (the SSH host keys, the configuration and the logs are not: the role owns
    them); everything is written into the stage directory, never into a live path;
-3. the database is rebuilt from ``gitea-db.sql`` into a new SQLite file in the stage and must pass
+4. the database is rebuilt from ``gitea-db.sql`` into a new SQLite file (copied into the stage once
+   it passed) and must pass
    ``PRAGMA integrity_check`` and :func:`hnx_gitea.db_facts` (an unrecognised schema, or no account,
    is an error); a dump with no repository is an error unless ``allow_empty``;
-4. the stage is given to the container's user (``lchown``: links are never followed);
 5. each live path that exists is renamed to ``<name>.before-restore.<stamp>`` (never deleted: that
    is the operator's to remove once the restore is proved) and the stage's item takes its place by
-   rename.  If a rename fails the ones already made are undone.
+   rename.  If the swap is cut off (a failed rename, an exception, SIGINT, SIGTERM or SIGHUP) the
+   renames already made are undone; nothing can do that for a killed process or a power loss.
 
 Nothing is removed except the stage directory this run created, and only after its contents have
 all been renamed out or the run failed before the swap.
@@ -41,12 +45,15 @@ all been renamed out or the run failed before the swap.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import shutil
+import signal
 import stat
 import sys
+import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -97,7 +104,53 @@ def member_target(name: str) -> tuple[str, str] | None:
     return None
 
 
-def extract(zpath: str, stage: Path) -> dict:
+@contextlib.contextmanager
+def entered(folder: Path):
+    """Work inside ``folder``: names below it are then relative, so its owner needs no right on
+    the folders above it (the data root is root's alone)."""
+    back = os.open(".", os.O_PATH)
+    there = os.open(folder, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fchdir(there)
+        yield
+    finally:
+        os.fchdir(back)
+        os.close(there)
+        os.close(back)
+
+
+@contextlib.contextmanager
+def as_owner(tree: str):
+    """Root only: act as the owner of ``tree``, so that nothing inside it is written by root."""
+    owner = os.stat(tree)
+    if os.geteuid() != 0 or owner.st_uid == 0:
+        yield
+        return
+    gid = os.getegid()
+    os.setgroups([owner.st_gid])
+    os.setegid(owner.st_gid)
+    os.seteuid(owner.st_uid)
+    try:
+        yield
+    finally:
+        os.seteuid(0)
+        os.setegid(gid)
+
+
+def own_git_dir(uid: int, gid: int) -> None:
+    """``git/`` is the container's: give it back when an earlier root run left it otherwise.  The
+    change is made on the opened directory, so a link there is never followed."""
+    try:
+        fd = os.open("git", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return  # absent, or not a directory: the swap judges it
+    try:
+        os.fchown(fd, uid, gid)
+    finally:
+        os.close(fd)
+
+
+def extract(zpath, stage: Path) -> dict:
     taken = {"repos": 0, "data": 0, "bytes": 0}
     with zipfile.ZipFile(zpath) as z:
         infos = z.infolist()
@@ -130,7 +183,7 @@ def extract(zpath: str, stage: Path) -> dict:
     return taken
 
 
-def build_db(zpath: str, dest: Path) -> dict:
+def build_db(zpath, dest: Path) -> dict:
     with zipfile.ZipFile(zpath) as z:
         try:
             sql = z.read("gitea-db.sql").decode("utf-8")
@@ -148,14 +201,7 @@ def build_db(zpath: str, dest: Path) -> dict:
         return hnx_gitea.db_facts(conn)
     finally:
         conn.close()
-    # (the file is the stage's: no journal is left because the connection is closed)
-
-
-def chown_tree(root: Path, uid: int, gid: int) -> None:
-    os.lchown(root, uid, gid)
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        for n in (*dirnames, *filenames):
-            os.lchown(os.path.join(dirpath, n), uid, gid)
+    # (no journal is left because the connection is closed)
 
 
 def restore(cfg: dict) -> dict:
@@ -166,67 +212,101 @@ def restore(cfg: dict) -> dict:
     zpath = cfg["zip"]
     if not os.path.isfile(zpath) or os.path.islink(zpath):
         raise RestoreError(f"{zpath!r}: not a regular file")
-    stage = data / STAGE
+    uid, gid = int(cfg["uid"]), int(cfg["gid"])
+    held = os.stat(data)
+    if os.geteuid() == 0 and (held.st_uid, held.st_gid) != (uid, gid):
+        raise RestoreError(f"{data}: does not belong to the container's user {uid}:{gid}")
+    with open(zpath, "rb") as dump, tempfile.TemporaryDirectory() as work:
+        # SQLite resolves a database's whole path, which the data directory's owner cannot do
+        # below the data root: it is built here and copied in
+        built = Path(work, "gitea.db")
+        facts = build_db(dump, built)
+        with open(built, "rb") as database, entered(data):
+            own_git_dir(uid, gid)
+            with as_owner("."):
+                return place(data, dump, database, facts, stamp, bool(cfg.get("allow_empty")))
+
+
+def place(data: Path, dump, database, facts: dict, stamp: str, allow_empty: bool) -> dict:
+    """Stage and swap, inside the data directory (the working directory): every path is relative."""
+    stage = Path(STAGE)
     if os.path.lexists(stage):
-        raise RestoreError(f"{stage}: left by an earlier restore; inspect it and remove it first")
-    stage.mkdir(mode=0o700)
-    swapped: list[tuple[Path, Path]] = []
+        raise RestoreError(
+            f"{data / stage}: left by an earlier restore; inspect it and remove it first"
+        )
+    stage.mkdir(mode=0o700)  # run-output: allow below the data directory, the working directory
+    swapped: list[tuple[Path, Path]] = []  # (where a rename takes it, where it was)
     try:
-        taken = extract(zpath, stage)
-        if taken["repos"] == 0 and not cfg.get("allow_empty"):
+        taken = extract(dump, stage)
+        if taken["repos"] == 0 and not allow_empty:
             raise RestoreError("the dump holds no repository file: refusing a vacuous restore")
-        facts = build_db(zpath, stage / "gitea.db")
-        if facts["counts"]["repos"] == 0 and not cfg.get("allow_empty"):
+        if facts["counts"]["repos"] == 0 and not allow_empty:
             raise RestoreError(
                 "the dump's database lists no repository: refusing a vacuous restore"
             )
-        chown_tree(stage, int(cfg["uid"]), int(cfg["gid"]))
+        fd = os.open(stage / "gitea.db", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        with os.fdopen(fd, "wb") as out:
+            shutil.copyfileobj(database, out, 1 << 20)
         items = ["gitea.db"]
         items += ["git/repositories"] if (stage / "git" / "repositories").is_dir() else []
         items += [d for d in DATA_DIRS if (stage / d).is_dir()]
         aside = []
         for rel in items:
-            live = data / rel
-            if os.path.islink(live):
-                raise RestoreError(f"{live}: is a symbolic link")
-            names = [live] + ([Path(str(live) + s) for s in SIDECARS] if rel == "gitea.db" else [])
+            live = Path(rel)
+            for part in (live.parent, live):
+                if os.path.islink(part):
+                    raise RestoreError(f"{data / part}: is a symbolic link")
+            names = [live] + ([Path(rel + s) for s in SIDECARS] if rel == "gitea.db" else [])
             for old in names:
                 if os.path.lexists(old):
                     moved = Path(f"{old}.before-restore.{stamp}")
                     if os.path.lexists(moved):
-                        raise RestoreError(f"{moved}: already exists")
-                    os.rename(old, moved)
+                        raise RestoreError(f"{data / moved}: already exists")
+                    # recorded first: a cut-off right after the rename is undone too
                     swapped.append((moved, old))
-                    aside.append(str(moved))
+                    os.rename(old, moved)
+                    aside.append(str(data / moved))
             live.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
-            os.rename(stage / rel, live)
             swapped.append((live, stage / rel))
-        # the stage now holds empty directories only; rmdir (never a recursive delete) proves it
-        leftover = []
-        for dirpath, _dirs, _files in os.walk(stage, topdown=False):
-            try:
-                os.rmdir(dirpath)
-            except OSError:
-                leftover.append(dirpath)
-        # git/ may have been created by the rename's mkdir: it must be the container's too
-        if os.path.isdir(data / "git") and not os.path.islink(data / "git"):
-            os.lchown(data / "git", int(cfg["uid"]), int(cfg["gid"]))
-        return {"restored": items, "aside": aside, "leftover": leftover, "taken": taken, **facts}
+            os.rename(stage / rel, live)
     except BaseException:
         undone = True
         for src, dst in reversed(swapped):
+            if not os.path.lexists(src):
+                continue  # that rename was never made
+            if os.path.lexists(dst):
+                undone = False  # something is still there: never rename over it
+                continue
             try:
                 os.rename(src, dst)
             except OSError:
                 undone = False
         # the only recursive delete: the stage this run created (a real directory named STAGE in
         # the data directory), and only when every swap it made was undone
-        if undone and os.path.isdir(stage) and not os.path.islink(stage) and stage.parent == data:
+        if undone and os.path.isdir(stage) and not os.path.islink(stage):
             shutil.rmtree(stage, ignore_errors=True)
         raise
+    # The swap is complete: nothing from here on is undone.  The stage now holds empty
+    # directories only; rmdir (never a recursive delete) proves it
+    leftover = []
+    for dirpath, _dirs, _files in os.walk(stage, topdown=False):
+        try:
+            os.rmdir(dirpath)
+        except OSError:
+            leftover.append(str(data / dirpath))
+    return {"restored": items, "aside": aside, "leftover": leftover, "taken": taken, **facts}
+
+
+def stop(signum, _frame) -> None:
+    """Make a request to stop an exception, so that a swap under way is undone; once."""
+    for other in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(other, signal.SIG_IGN)
+    raise SystemExit(128 + signum)
 
 
 def main() -> int:
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
     try:
         print(json.dumps(restore(json.load(sys.stdin)), sort_keys=True))
     except (

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Takes away what login_place.yml made, and nothing else.
+- name: Remove the hook's lake login
+  ansible.builtin.file:
+    path: "{{ honeypot_hook_login.path }}"
+    state: absent
+  changed_when: false
+  when: honeypot_hook_login.path is defined
+  tags: [health, upgrade]

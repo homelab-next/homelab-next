@@ -21,7 +21,9 @@
 A backup is a directory the service's own backup machinery wrote (``cell.guid`` and the LMDB
 slabs, a runnable service directory).  ``seal`` adds ``hnx-manifest.json`` (what the role
 measured: the node count of every form before and after the backup, the version, the image) and
-``hnx-listing.jsonl`` (every file's key, size and sha256).  ``check`` reads and writes nothing:
+``hnx-listing.jsonl`` (every file's key, size and sha256).  The backups folder is the service
+account's: ``seal`` works inside the backup as that account (both files are then given to root), and
+``discard`` and ``prune`` work inside the folder they opened without following a link.  ``check`` reads and writes nothing:
 no link, no special file, exactly the listed files and no others, each of its listed size and
 sha256, the manifest's format known, the two counts equal (a backup taken while the graph was
 changing is not a proof of anything) and not empty (zero nodes where nodes are expected is an
@@ -33,6 +35,7 @@ never deletes anything.  ``discard`` removes one unsealed (or failing) ``hnx-`` 
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -62,6 +65,44 @@ def safe_dir(path: str, what: str) -> str:
     if os.path.realpath(path) != path:
         fail(f"{what} {path!r} is, or passes through, a link")
     return path
+
+
+@contextlib.contextmanager
+def entered(path: str):
+    """Work inside ``path`` (absolute, canonical): every component is opened without following a
+    link and the names below are then relative, so whoever may rename one of them cannot redirect
+    what follows, and the folder's owner needs no right on the folders above it."""
+    back = os.open(".", os.O_PATH)
+    held = os.open("/", os.O_PATH)
+    try:
+        for part in path.strip("/").split("/"):
+            deeper = os.open(part, os.O_PATH | os.O_DIRECTORY | NF, dir_fd=held)
+            os.close(held)
+            held = deeper
+        os.fchdir(held)
+        yield
+    finally:
+        os.fchdir(back)
+        os.close(held)
+        os.close(back)
+
+
+@contextlib.contextmanager
+def as_owner(tree: str):
+    """Root only: act as the owner of ``tree``, so that nothing inside it is written by root."""
+    owner = os.stat(tree)
+    if os.geteuid() != 0 or owner.st_uid == 0:
+        yield
+        return
+    gid = os.getegid()
+    os.setgroups([owner.st_gid])
+    os.setegid(owner.st_gid)
+    os.seteuid(owner.st_uid)
+    try:
+        yield
+    finally:
+        os.seteuid(0)
+        os.setegid(gid)
 
 
 def walk(root: str) -> list[tuple[str, str]]:
@@ -147,6 +188,11 @@ def check(src: str) -> dict:
     src = safe_dir(src, "the backup")
     if not os.path.isdir(src):
         fail(f"{src} is not a directory")
+    return verify(src)
+
+
+def verify(src: str) -> dict:
+    """``check`` of a directory already judged: its path, or a name below the working directory."""
     listing_path = os.path.join(src, LISTING)
     manifest_path = os.path.join(src, MANIFEST)
     for p in (listing_path, manifest_path):
@@ -189,17 +235,27 @@ def seal(dest: str) -> None:
     if not isinstance(manifest, dict):
         fail("the manifest on stdin is not an object")
     manifest["format"] = FORMAT
-    for p in (MANIFEST, LISTING):
-        if os.path.lexists(os.path.join(dest, p)):
-            fail(f"{p} exists: a backup is sealed once")
-    rows = rows_of(dest)
-    with open(os.path.join(dest, MANIFEST), "x") as fh:
-        fh.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-    os.chmod(os.path.join(dest, MANIFEST), 0o600)
-    with open(os.path.join(dest, LISTING), "x") as fh:
-        fh.write("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
-    os.chmod(os.path.join(dest, LISTING), 0o600)
-    check(dest)  # what was just written must pass the check the restore will run
+    made: list[int] = []
+    try:
+        with entered(dest), as_owner("."):
+            for p in (MANIFEST, LISTING):
+                if os.path.lexists(p):
+                    fail(f"{p} exists: a backup is sealed once")
+            rows = rows_of(".")
+            for name, text in (
+                (MANIFEST, json.dumps(manifest, indent=2, sort_keys=True) + "\n"),
+                (LISTING, "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows)),
+            ):
+                made.append(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NF, 0o600))
+                os.fchmod(made[-1], 0o600)
+                with open(made[-1], "w", closefd=False) as fh:
+                    fh.write(text)
+            verify(".")  # what was just written must pass the check the restore will run
+    finally:
+        # root's, as the role left them: changed on the files that were made, never by name
+        for fd in made:
+            os.fchown(fd, os.geteuid(), os.getegid())
+            os.close(fd)
 
 
 def stage(src: str, dest: str) -> dict:
@@ -237,23 +293,21 @@ def prune(backups: str, keep: int) -> list[str]:
     backups = safe_dir(backups, "the backups directory")
     if keep < 1:
         fail("keep at least one backup")
-    sealed = []
-    for name in sorted(os.listdir(backups)):
-        p = os.path.join(backups, name)
-        if (
-            NAME.match(name)
-            and os.path.isdir(p)
-            and not os.path.islink(p)
-            and os.path.isfile(os.path.join(p, MANIFEST))
-        ):
-            sealed.append(name)
     removed = []
-    for name in sealed[: max(0, len(sealed) - keep)]:
-        p = os.path.join(backups, name)
-        if os.path.dirname(os.path.realpath(p)) != backups or os.path.realpath(p) != p:
-            fail(f"{p} is not a direct child of {backups}")
-        shutil.rmtree(p)
-        removed.append(name)
+    with entered(backups):
+        sealed = [
+            name
+            for name in sorted(os.listdir("."))
+            if NAME.match(name)
+            and os.path.isdir(name)
+            and not os.path.islink(name)
+            and os.path.isfile(os.path.join(name, MANIFEST))
+        ]
+        for name in sealed[: max(0, len(sealed) - keep)]:
+            if os.path.islink(name) or not os.path.isdir(name):
+                fail(f"{os.path.join(backups, name)} is not a direct child of {backups}")
+            shutil.rmtree(name)
+            removed.append(name)
     return removed
 
 
@@ -264,15 +318,16 @@ def discard(backups: str, name: str) -> bool:
     if not NAME.match(name):
         fail(f"{name!r} is not one of this tool's backup names")
     path = os.path.join(backups, name)
-    if not os.path.lexists(path):
-        return False
-    if os.path.islink(path) or not os.path.isdir(path) or os.path.realpath(path) != path:
-        fail(f"{path} is not a plain directory directly under {backups}")
-    try:
-        check(path)
-    except SystemExit:
-        shutil.rmtree(path)
-        return True
+    with entered(backups):
+        if not os.path.lexists(name):
+            return False
+        if os.path.islink(name) or not os.path.isdir(name):
+            fail(f"{path} is not a plain directory directly under {backups}")
+        try:
+            verify(name)
+        except SystemExit:
+            shutil.rmtree(name)
+            return True
     fail(f"{path} is a sealed backup that passes the check; it is not discarded")
 
 

@@ -15,10 +15,17 @@
 - name: Write the scripts, the environment, the credentials, the units and the rotation
   ansible.builtin.include_tasks: config.yml
 
-- name: Create the schema and table on a fresh lake (never alters an existing one)
-  ansible.builtin.command:
-    argv: ["{{ honeypot_runtime_python }}", -I, "{{ honeypot_lake_script }}", ensure-table]
-  environment: "{{ honeypot_script_env }}"
-  no_log: true
-  changed_when: true
+- name: Prepare the lake, with the login in a directory of its own
   when: honeypot_ensure_table | bool and not ansible_check_mode
+  block:
+    - name: Place the lake login
+      ansible.builtin.include_tasks: login_place.yml
+    - name: Create the schema and table on a fresh lake (never alters an existing one)
+      ansible.builtin.command:
+        argv: ["{{ honeypot_runtime_python }}", -I, "{{ honeypot_lake_script }}", ensure-table]
+      environment: "{{ honeypot_script_env }}"
+      no_log: true
+      changed_when: true
+  always:
+    - name: Remove the lake login
+      ansible.builtin.include_tasks: login_remove.yml

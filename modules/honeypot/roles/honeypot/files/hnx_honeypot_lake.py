@@ -6,7 +6,7 @@
 #   purpose: Land the receiver's spooled honeypot events into the lake's honeypot events table through the query service (offset-tracked, schema-checked first), and judge the table's freshness.
 #   owner: platform
 #   trigger: [timer:honeypot/lake, role:honeypot, script:honeypot-report]
-#   inputs: "land | freshness MAX_AGE_HOURS | ensure-table | schema-check; environment HNX_HP_* and HNX_ENDPOINT_LAKE_QUERY (honeypot.env); the lake login in the credential lake-login (the role's hooks give it as HNX_SECRET_HONEYPOT_LAKE_LOGIN); runs under the hnx runtime release python"
+#   inputs: "land | freshness MAX_AGE_HOURS | ensure-table | schema-check; environment HNX_HP_* and HNX_ENDPOINT_LAKE_QUERY (honeypot.env); the lake login in the credential lake-login (a unit's, or the file a role hook puts in the directory CREDENTIALS_DIRECTORY names); runs under the hnx runtime release python"
 #   outputs: rows INSERTed into the events table; the state file (offset) and last-run.json under the state directory; one JSON or text line on stdout
 #   installs_to: /usr/local/libexec/homelabnext/hnx-honeypot-lake
 #   exit:
@@ -128,8 +128,8 @@ class Lake:
 
 
 def _login_from_credential() -> str | None:
-    """The login in the unit's credential ``lake-login``; None without the file (the role's hooks),
-    where the value the environment holds is used.  It stays inside this process: never in the
+    """The login in the credential ``lake-login`` (a unit's, or the role's hooks'); None without the
+    file, where the value the environment holds is used.  It stays inside this process: never in the
     environment, which every child process inherits."""
     directory = _env("CREDENTIALS_DIRECTORY")
     if not directory:

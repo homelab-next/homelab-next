@@ -37,7 +37,11 @@ only, `/usr/bin/python3`), `hnx-honeypot-lake` and `hnx-honeypot-report` (sheban
 `/opt/hnx/current/bin/python`, see "Host precondition"). Their configuration is
 `/etc/hnx/<id>/honeypot.env` (no secret in it). The lake login and the gateway key reach the jobs as
 systemd credentials (`LoadCredential=`, from root-only files), not in the environment; a job whose
-file is missing fails. Each unit has its own process view (`PrivatePIDs=`), which needs systemd 257
+file is missing fails. A hook that runs the lake script (the install's table step, health,
+upgrade) writes the login the secret store holds to a file in a directory of its own under
+`/etc/hnx/<id>/credentials/`, hands the script that directory as `CREDENTIALS_DIRECTORY`, and
+removes it, also after a failure. An install whose lake script is from before the credential file
+existed cannot be asked this way: run the install play instead of the upgrade hook. Each unit has its own process view (`PrivatePIDs=`), which needs systemd 257
 or later: the role refuses an older one. The receiver's unit also sees neither the jobs' state nor
 their reports.
 

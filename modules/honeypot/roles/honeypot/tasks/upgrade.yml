@@ -14,12 +14,20 @@
       ansible.builtin.command:
         argv: ["{{ honeypot_runtime_python }}", -I, -c, "import inspect; from homelabnext.conform.adapters.lake import make_clients; assert 'password_reader' in inspect.signature(make_clients).parameters"]
       changed_when: false
-    - name: The table is the contract's before the writer changes
-      ansible.builtin.command:
-        argv: ["{{ honeypot_runtime_python }}", -I, "{{ honeypot_lake_script }}", schema-check]
-      environment: "{{ honeypot_script_env }}"
-      no_log: true
-      register: honeypot_upgrade_schema
-      changed_when: false
-      failed_when: honeypot_upgrade_schema.rc != 0
+    - name: Ask the lake, with the login in a directory of its own
+      when: not ansible_check_mode
+      block:
+        - name: Place the lake login
+          ansible.builtin.include_tasks: login_place.yml
+        - name: The table is the contract's before the writer changes
+          ansible.builtin.command:
+            argv: ["{{ honeypot_runtime_python }}", -I, "{{ honeypot_lake_script }}", schema-check]
+          environment: "{{ honeypot_script_env }}"
+          no_log: true
+          register: honeypot_upgrade_schema
+          changed_when: false
+          failed_when: honeypot_upgrade_schema.rc != 0
+      always:
+        - name: Remove the lake login
+          ansible.builtin.include_tasks: login_remove.yml
   tags: [upgrade]

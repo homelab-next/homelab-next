@@ -75,31 +75,39 @@
         msg: >-
           honeypot: {{ (honeypot_dead_letter.content | default('MA==') | b64decode | trim) or 0 }} line(s) quarantined so far in
           {{ honeypot_state_dir }}/dead-letter.jsonl (capped; a growing count means the sender is shipping malformed events)
-    - name: The events table is the contract's
-      ansible.builtin.command:
-        argv: ["{{ honeypot_runtime_python }}", -I, "{{ honeypot_lake_script }}", schema-check]
-      environment: "{{ honeypot_script_env }}"
-      no_log: true
-      register: honeypot_schema
-      changed_when: false
-      failed_when: false
-    - name: The table's columns are exactly the contract
+    - name: Ask the lake, with the login in a directory of its own
       when: not ansible_check_mode
-      ansible.builtin.assert:
-        that: honeypot_schema.rc == 0
-        fail_msg: "honeypot: the events table is missing or differs from the contract: {{ honeypot_schema.stdout | default('') | truncate(400) }} {{ honeypot_schema.stderr | default('') | truncate(300) }}"
-    - name: Judge the table's freshness
-      ansible.builtin.command:
-        argv: ["{{ honeypot_runtime_python }}", -I, "{{ honeypot_lake_script }}", freshness, "{{ honeypot_freshness_max_age_h }}"]
-      environment: "{{ honeypot_script_env }}"
-      no_log: true
-      register: honeypot_fresh
-      changed_when: false
-      failed_when: false
-      when: honeypot_freshness_max_age_h | int > 0
-    - name: The newest event is fresh
-      ansible.builtin.assert:
-        that: honeypot_fresh.rc == 0
-        fail_msg: "honeypot: the events table is stale or empty: {{ honeypot_fresh.stdout | default('') | truncate(400) }}"
-      when: [not ansible_check_mode, honeypot_freshness_max_age_h | int > 0]
+      block:
+        - name: Place the lake login
+          ansible.builtin.include_tasks: login_place.yml
+        - name: The events table is the contract's
+          ansible.builtin.command:
+            argv: ["{{ honeypot_runtime_python }}", -I, "{{ honeypot_lake_script }}", schema-check]
+          environment: "{{ honeypot_script_env }}"
+          no_log: true
+          register: honeypot_schema
+          changed_when: false
+          failed_when: false
+        - name: The table's columns are exactly the contract
+          when: not ansible_check_mode
+          ansible.builtin.assert:
+            that: honeypot_schema.rc == 0
+            fail_msg: "honeypot: the events table is missing or differs from the contract: {{ honeypot_schema.stdout | default('') | truncate(400) }} {{ honeypot_schema.stderr | default('') | truncate(300) }}"
+        - name: Judge the table's freshness
+          ansible.builtin.command:
+            argv: ["{{ honeypot_runtime_python }}", -I, "{{ honeypot_lake_script }}", freshness, "{{ honeypot_freshness_max_age_h }}"]
+          environment: "{{ honeypot_script_env }}"
+          no_log: true
+          register: honeypot_fresh
+          changed_when: false
+          failed_when: false
+          when: honeypot_freshness_max_age_h | int > 0
+        - name: The newest event is fresh
+          ansible.builtin.assert:
+            that: honeypot_fresh.rc == 0
+            fail_msg: "honeypot: the events table is stale or empty: {{ honeypot_fresh.stdout | default('') | truncate(400) }}"
+          when: [not ansible_check_mode, honeypot_freshness_max_age_h | int > 0]
+      always:
+        - name: Remove the lake login
+          ansible.builtin.include_tasks: login_remove.yml
   tags: [health]

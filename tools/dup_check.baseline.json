@@ -6,10 +6,10 @@
   "min_lines": 5
  },
  "summary": {
-  "clones": 56,
-  "duplicated_lines": 967,
-  "total_lines": 337185,
-  "duplicated_percent": 0.29
+  "clones": 60,
+  "duplicated_lines": 1008,
+  "total_lines": 337344,
+  "duplicated_percent": 0.3
  },
  "increases": [
   {
@@ -46,6 +46,11 @@
    "reason": "raptor, ghidra and technitium restores each carry the same short as_owner helper: each script is a single stdlib-only file installed on its own guest and cannot import a shared one",
    "from": 922,
    "to": 967
+  },
+  {
+   "reason": "the gitea restore and the graph store's backup tool carry the same short as_owner helper as raptor, ghidra and technitium: each script is a single stdlib-only file installed on its own guest and cannot import a shared one",
+   "from": 967,
+   "to": 1008
   }
  ],
  "clones": {
@@ -378,10 +383,12 @@
   "93ced2a04e9528ed": {
    "tokens": 93,
    "lines": 13,
-   "count": 1,
+   "count": 3,
    "files": [
     "modules/ghidra/roles/ghidra/files/hnx_ghidra_analyze.py",
-    "modules/raptor/roles/raptor/files/hnx_raptor.py"
+    "modules/gitea/roles/gitea/files/gitea_restore.py",
+    "modules/raptor/roles/raptor/files/hnx_raptor.py",
+    "modules/synapse-cortex/roles/synapse_cortex/files/synapse_cortex_backup.py"
    ],
    "fingerprints": [
     "008e2358de",
@@ -622,6 +629,19 @@
     "0693c73579"
    ]
   },
+  "f066265509c17e59": {
+   "tokens": 63,
+   "lines": 11,
+   "count": 1,
+   "files": [
+    "modules/gitea/roles/gitea/files/gitea_restore.py",
+    "modules/synapse-cortex/roles/synapse_cortex/files/synapse_cortex_backup.py"
+   ],
+   "fingerprints": [
+    "008e2358de",
+    "0647d69fec"
+   ]
+  },
   "f1ac80d35ea3e9ae": {
    "tokens": 290,
    "lines": 54,
@@ -649,6 +669,18 @@
     "167108e6a6",
     "1699a97d12",
     "17e115666a"
+   ]
+  },
+  "f3436eedad6eb79b": {
+   "tokens": 54,
+   "lines": 8,
+   "count": 1,
+   "files": [
+    "modules/gitea/roles/gitea/files/gitea_restore.py",
+    "modules/raptor/roles/raptor/files/hnx_raptor.py"
+   ],
+   "fingerprints": [
+    "008e2358de"
    ]
   },
   "f9006a1460db2aee": {
