@@ -911,21 +911,16 @@ def module_reader(tree: Tree, budget: Budget | None = None) -> ModuleReader:
     return ModuleReader(tree, budget)
 
 
-# ``contributions`` is the module-level plane (the swap flow audits what a module contributed);
-# every other name must be a registered ``hnx decommission`` plane.
-AUDIT_EXTRA_PLANES = frozenset({"contributions"})  # accepted; no plane audits it yet
-
-
 def _record_problems(doc: Doc, mod_dir: Path, load) -> list[str]:
     """Each contributed file of a :data:`VALIDATED_KINDS` kind validates against its record type;
     files the rules index into have the shape they index."""
     out: list[str] = []
     c, mid = doc.get("contributes", {}), doc["id"]
-    from homelabnext.decommission.planes import PLANES
+    from homelabnext.decommission.planes import MODULE_PLANES, PLANES
 
     out += labels.authored_label_problems(doc, "module.yml")
 
-    known = set(PLANES) | AUDIT_EXTRA_PLANES
+    known = set(PLANES) | MODULE_PLANES
     audit = doc.get("lifecycle", {}).get("remove", {}).get("audit", [])
     unknown = sorted({a for a in audit if a not in known})
     if unknown:

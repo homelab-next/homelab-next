@@ -1044,7 +1044,7 @@ def _defs() -> dict[str, Any]:
                         ),
                         "audit": arr(
                             ref("slug"),
-                            "Decommission planes (homelabnext/decommission/planes.py's registry) plus the contributions plane (specified, not implemented: no decommission plane reads it yet); the loader refuses any other name.",
+                            "Decommission planes (homelabnext/decommission/planes.py's registry) plus the contributions plane, whose target is a module (hnx decommission check --module); the loader refuses any other name.",
                             1,
                         ),
                     },

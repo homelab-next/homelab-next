@@ -1,6 +1,6 @@
 ---
 summary: 'The read-only decommission audit: hnx decommission check, its statuses, the planes, adapters and fakes, the snapshot exporter, and a positive control.'
-summary_of: outline:sha256:625cee1f0c20a42d
+summary_of: outline:sha256:6f4d4340918adf68
 ---
 # Decommission audit
 
@@ -15,7 +15,7 @@ hnx decommission plan  old-core --vmid 170 --root . --snapshot state.json   # or
 hnx decommission planes                                                    # list the planes
 ```
 
-Exit codes: `0` clean, `1` remnants (or nothing could be measured), `2` usage error.
+Exit codes: `0` clean, `1` remnants, `2` usage error, `100` nothing could be measured.
 `--strict` also fails on REVIEW and SKIP. `--json` is machine readable.
 
 ## Statuses
@@ -111,6 +111,55 @@ failed hypervisor key goes under `hypervisor.unmeasured` (`{key: why}`) and the 
 a whole section is `{"unreachable": why}`. The EDR server without an API client config is
 unmeasured: the server-config `query` against a live datastore returned an empty answer on
 2026-11-29, and an empty answer must never read as clean.
+
+## A removed module (`--module`)
+
+Modules leave objects outside their own directory, and `--module` is the audit for those (the
+`contributions` plane, ADR-0040 decision 3). It is read-only and uses files only:
+
+```
+hnx decommission check --module ntfy --base main --running inventory.json \
+    [--snapshot state.json] [--site site.yml --control OTHER_ID] [--examples | --overlay DIR]
+```
+
+- The module's names and identifiers come from its manifest **at the base commit**, so it may
+  already be gone from the tree and the selection. A base that does not hold it is an error (exit
+  2). The base is a commit of this repository (or `--root`), or of the overlay with `--overlay`.
+  `--ci-base` picks it as CI does.
+- `--running` is the census (`platform/module_inventory`, from `hnx modules gather`). From
+  `--snapshot` only secret names are read.
+- Statuses and exit codes are those above. Each kind has one result and says how many it looked
+  at. `CLEAN` is said only when everything the manifest declares of a kind was looked at: a kind
+  nobody gathered, in whole or in part, is `SKIP` with the reason.
+- In part, for example: a declared path outside what the census lists (it lists the folders in
+  the data root, and below them only mounts, binds and volumes), and a `timer:<role>/<name>`
+  job, whose unit name the manifest does not give (`<name>` or `<role>-<name>` running is a
+  remnant). Template units (`hnx-<name>@`) are not in the census at all.
+- When the base manifest says the module makes objects of a skipped kind, the line says so and
+  the kind is listed after the results as `not proven` (`not_proven` in `--json`). A service row
+  makes an SSO client, a DNS record and firewall rules; a host role, firewall rules; a
+  credential, a secret. Dashboards and alert rules are never declared.
+- With `--module`, `--strict` fails on `REMNANT`, `REVIEW` and a kind not proven, not on other
+  skips. Without it, a kind not proven does not change the exit code.
+- `--control ID` audits a module the site selects, in the same files. If nothing of it shows, the
+  audit cannot be trusted (exit 1); if nothing could be looked at, exit 100.
+
+| Kind | It is the module's when | Read today |
+|---|---|---|
+| `units`, `agents`, `mcp_servers`, `rows`, `tables` | its name is bound to the id, or the base manifest declares it (a provider's declared row name that still answers is `REVIEW`: a successor may run under it) | the census; `rows` are not gathered by name |
+| `sso_clients`, `dns_records`, `firewall_rules` | its label is the id | the SSO and DNS adapters exist but no role runs them; firewall rules have no adapter |
+| `secrets` | its label is the id, or it is under `secret:<id>/` | no adapter; a snapshot name under `secret:<id>/` counts, but a snapshot alone never makes the kind `CLEAN` |
+| `volumes` | it lies in the module's data root, is in its compose project, or has a name the manifest declares | the census; always `REVIEW`, never `REMNANT` |
+| `notify_pairs` | the pair is bound to the id | the census, when a host holds a pairs record |
+| `dashboards`, `alert_rules` | (no carrier yet) | no reader: always `SKIP` |
+
+- An object that only has the id in its name, with no label, is `REVIEW` ("name only"), not a
+  remnant.
+- What an identifier with `on_remove: keep` covers is listed as kept, with that reason:
+  `secret-name` the `secret:<name>/` namespace, `dns-name` that record, `lake-namespace` its
+  tables, `service-name` that unit or row.
+- A remove playbook keeps the module's data for the operator, and data is not a labelled object,
+  so volumes left behind are `REVIEW`: listed for the operator (`--strict` fails on them).
 
 ## Positive control
 
