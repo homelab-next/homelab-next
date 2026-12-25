@@ -108,7 +108,7 @@ class Contract:
         """Whether no row rule that names ``field`` refuses ``row`` with that field null."""
         nulled = {**row, field: None}
         return all(
-            _holds(rule, nulled)
+            holds(rule, nulled)
             for c in self.list_checks()
             for rule in c.get("row_rules", [])
             if field in (rule.get("iff_null") or [(rule.get("require") or {}).get("field")])

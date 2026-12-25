@@ -132,7 +132,9 @@ TRIAGE_SID = re.compile(r"[A-Za-z0-9]{16,32}")
 TRIAGE_STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 TRIAGE_ACCOUNT = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # the role's assemblyline_account_pattern
 TRIAGE_MAX_LINES = 50
-TRIAGE_MAX_RUNNING_KEPT = 200
+# hard limit of the state's running sids; past it the oldest is forgotten and may be logged again. They
+# reach the appliance in one environment variable, which Linux caps at 128 KiB
+TRIAGE_MAX_RUNNING_KEPT = 2000
 TRIAGE_MAX_SCORE = 1_000_000
 
 
@@ -207,6 +209,10 @@ def triage_stamp(value: object, field: str) -> str:
     text = re.sub(r"\.[0-9]{1,9}Z\Z", "Z", utc(value) or "")
     if not TRIAGE_STAMP.fullmatch(text):
         raise BadField(field)
+    try:
+        datetime.fromisoformat(text)  # the form alone lets 02-30 through
+    except ValueError:
+        raise BadField(field) from None
     return text
 
 
@@ -260,8 +266,12 @@ def triage_state(path: Path) -> dict[str, list[str]]:
     try:
         doc = json.loads(path.read_text())
         return {key: [s for s in doc[key] if isinstance(s, str)] for key in empty}
-    except (ValueError, KeyError, TypeError):
-        print("triage-log: the state file is unreadable, starting empty", file=sys.stderr)
+    # any other OSError fails the run here, before a line is appended that the state could not record
+    except (PermissionError, ValueError, KeyError, TypeError, RecursionError) as exc:
+        cause = type(exc).__name__
+        print(
+            f"triage-log: the state file is unreadable ({cause}), starting empty", file=sys.stderr
+        )
         return empty
 
 
@@ -304,7 +314,9 @@ def triage_log(
     # finished sids are kept as long as the look-back query returns them: a fixed cap below the
     # window's size would log the same submissions again on every run
     state = {
-        "running": (state["running"] + new["running"])[-TRIAGE_MAX_RUNNING_KEPT:],
+        "running": ([s for s in state["running"] if s not in finished_now] + new["running"])[
+            -TRIAGE_MAX_RUNNING_KEPT:
+        ],
         "finished": [s for s in state["finished"] if s in finished_now] + new["finished"],
     }
     atomic_write(Path(cfg["triage_log"]["state_file"]), (json.dumps(state) + "\n").encode(), 0o600)

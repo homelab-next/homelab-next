@@ -80,6 +80,10 @@ which run beside the compose project, and the disk is this module's own choice: 
   At most 50 lines a run; the rest wait for the next. File mode 0640, rotated by logrotate (7 files; the guest needs
   the `logrotate` package). The state (`<data root>/triage-log-state.json`) may be lost: lines of the look-back window
   then repeat.
+  The state holds at most 2000 running submissions (`TRIAGE_MAX_RUNNING_KEPT`; a finished one leaves that list). At
+  that hard limit the oldest is forgotten, and the next query that returns it (still running, submitted in the last
+  day) writes a second `running` line for it. While more than 2000 are running at once these repeats go on, run after
+  run; submissions that never finish also fill the list, and are forgotten first when they are the oldest.
 * **Remove.** The final results pass and the exit copy (`export/<stamp>/results/` with a
   `listing.jsonl` of key, size and sha256) are written first (`export_first`), then the containers are
   removed and the generated env files and the handoff key deleted. The data root and the secret

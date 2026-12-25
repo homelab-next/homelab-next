@@ -409,12 +409,69 @@ def test_a_window_larger_than_any_cap_is_never_logged_twice(triage):
 
 def test_the_state_forgets_what_left_the_window_and_bounds_the_running_list(triage):
     go, _, _, state = triage
-    for start in range(0, 250, 50):
-        go(running=[live(n) for n in range(start, start + 50)])
-    assert json.loads(state.read_text())["running"] == [sid_of(n) for n in range(50, 250)]
+    old = [f"{n:022d}" for n in range(2000)]
+    state.write_text(json.dumps({"running": old, "finished": []}))
+    go(running=[live(1)])
+    assert json.loads(state.read_text())["running"] == [*old[1:], sid_of(1)]
     go(finished=[done(1)])
     go(finished=[done(2)])
     assert json.loads(state.read_text())["finished"] == [sid_of(2)]
+
+
+def test_more_than_two_hundred_running_submissions_are_each_logged_once(triage):
+    go, lines, _, _ = triage
+    running = [live(n) for n in range(201)]
+    for _ in range(7):
+        go(running=running)
+    assert [x["sid"] for x in lines()] == [sid_of(n) for n in range(201)]
+
+
+def test_a_finished_submission_leaves_the_running_list(triage):
+    go, _, _, state = triage
+    go(running=[live(1), live(2)])
+    go(finished=[done(1)])
+    assert json.loads(state.read_text())["running"] == [sid_of(2)]
+
+
+def test_a_deeply_nested_state_file_counts_as_lost(triage):
+    go, lines, _, state = triage
+    state.write_text("[" * 200_000 + "]" * 200_000)
+    r = go(finished=[done()])
+    assert "the state file is unreadable" in r.stderr and len(lines()) == 1
+    assert json.loads(state.read_text()) == {"running": [], "finished": [sid_of(1)]}
+
+
+def test_a_state_file_that_cannot_be_opened_counts_as_lost(tmp_path, monkeypatch, capsys):
+    spec = importlib.util.spec_from_file_location("hnx_al_export", SCRIPT)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    state = tmp_path / "triage-state.json"
+    state.write_text("{}")
+
+    def refused(self, *args, **kwargs):  # root opens a file of any mode, so the mode proves nothing
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(script.Path, "read_text", refused)
+    assert script.triage_state(state) == {"running": [], "finished": []}
+    assert "the state file is unreadable (PermissionError)" in capsys.readouterr().err
+
+
+def test_a_state_path_that_is_a_folder_fails_the_run_before_any_line(triage, box):
+    tmp, _, run = box
+    _, _, log, state = triage
+    state.mkdir()
+    (tmp / "rows-running").write_text(json.dumps(live()) + "\n")
+    r = run("results", [], running_rows=tmp / "rows-running")
+    assert r.returncode != 0 and not log.exists()
+
+
+def test_a_date_that_is_not_in_the_calendar_drops_the_line(triage):
+    go, lines, _, _ = triage
+    bad, good = "2026-02-30T10:00:00Z", "2026-02-28T10:00:00Z"
+    r = go(finished=[done(1, started=bad), done(2, ended=bad), done(3, started=good, ended=good)])
+    assert [(x["sid"], x["submitted_utc"]) for x in lines()] == [(sid_of(3), good)]
+    assert r.stdout.strip().endswith(", 2 dropped")
+    assert "field=submitted_utc" in r.stderr and "field=completed_utc" in r.stderr
 
 
 @pytest.mark.parametrize(
