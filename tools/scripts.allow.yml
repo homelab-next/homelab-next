@@ -145,6 +145,9 @@ not_in_runner:
     it lists the Go modules CI's go job runs once each (a matrix needs the list before the job
     starts), and fails on Go no module covers; component_tests and the Dependabot test read the
     same discovery, so a criterion would repeat what CI already decides on every push
+  prompt-egress-vectors: >-
+    it compares the shared test vectors of the prompt check with the rule in this tree (a review of
+    the source, not a property of a running fleet); make gates and CI run it on every change
   allowlist-ratchet: >-
     it holds the repository's own suppression lists to their reviewed counts (a review of this
     tree, not a property of a running fleet); make gates and CI run it on every change

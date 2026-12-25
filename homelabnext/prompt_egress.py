@@ -21,6 +21,9 @@ a block while observing. Every record carries ``checked``.
 
 :func:`observe` is the report-only door for a caller that starts its cloud client itself (its
 arguments are not the guard's allowed shape): it records and never refuses, whatever the settings.
+
+With ``hold_dir``, ``release_dir`` and ``operator_uids`` set, :func:`guard` holds a refused prompt
+and lets an operator release exactly those bytes once (:mod:`homelabnext.prompt_release`).
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from homelabnext import prompt_release as pr
 from homelabnext.agent.screen import Screener
 
 #: bump when a class or a detector changes meaning; it is written on every record
@@ -56,6 +60,8 @@ CLASSES = (
     "call-shape",
     "error",
 )
+#: what an operator can release: never a call the check did not see whole, never its own fault
+RELEASABLE = frozenset(CLASSES) - {"call-shape", "error"}
 #: the classes the screener names itself
 _SCREEN_CLASSES = ("private-key", "jwt", "token", "secret", "denylist")
 #: line numbers kept per class in a record (the count is always whole)
@@ -82,11 +88,18 @@ class Settings:
     denylist: tuple[str, ...] = ()
     #: exact values known to be public (a vendor's example key); each lets that value through
     allow: tuple[str, ...] = field(default=(), repr=False)
+    #: where a refused prompt is held for an operator (``""``: nothing is held or released)
+    hold_dir: str = ""
+    hold_max_items: int = 50
+    #: where the operator's releases are (``""``: nothing is released)
+    release_dir: str = ""
+    #: the user ids whose release files count (none: nothing is released)
+    operator_uids: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         if self.mode not in MODES:
             raise SettingsError(f"mode must be one of {list(MODES)}")
-        for name in ("max_bytes", "raw_log_max_lines", "raw_log_share_min_lines"):
+        for name in ("max_bytes", "raw_log_max_lines", "raw_log_share_min_lines", "hold_max_items"):
             v = getattr(self, name)
             if isinstance(v, bool) or not isinstance(v, int) or v < 1:
                 raise SettingsError(f"{name} must be a positive integer")
@@ -97,6 +110,13 @@ class Settings:
             v = getattr(self, name)
             if not isinstance(v, tuple) or not all(isinstance(x, str) and x for x in v):
                 raise SettingsError(f"{name} must be a list of non-empty strings")
+        for name in ("hold_dir", "release_dir"):
+            v = getattr(self, name)
+            if not isinstance(v, str) or (v and not os.path.isabs(v)):
+                raise SettingsError(f"{name} must be an absolute path")
+        uids = self.operator_uids
+        if not isinstance(uids, tuple) or not all(type(u) is int and u >= 0 for u in uids):
+            raise SettingsError("operator_uids must be a list of user ids")
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> Settings:
@@ -109,6 +129,10 @@ class Settings:
             "denylist",
             "denylist_file",
             "allow",
+            "hold_dir",
+            "hold_max_items",
+            "release_dir",
+            "operator_uids",
         }
         unknown = set(raw) - known
         if unknown:
@@ -121,6 +145,10 @@ class Settings:
                 if not isinstance(v, list):
                     raise SettingsError(f"{key} must be a list of non-empty strings")
                 kw[key] = tuple(v)
+        if "operator_uids" in kw:
+            if not isinstance(kw["operator_uids"], list):
+                raise SettingsError("operator_uids must be a list of user ids")
+            kw["operator_uids"] = tuple(kw["operator_uids"])
         if "denylist" in kw:
             terms.extend(kw["denylist"])
         if "denylist_file" in raw:
@@ -468,6 +496,9 @@ def guard(
     given as an argument). In ``observe`` mode a shape or content refusal is recorded as
     ``observed`` and the client runs: observe is the first days on real calls, and a call shape
     the table does not know yet must be found there, not stop the job.
+
+    A refusal for classes in :data:`RELEASABLE` is held, or let through once when an operator
+    released exactly these bytes (:func:`_release_or_hold`).
     """
     model = ""
     shape_ok = True
@@ -501,9 +532,13 @@ def guard(
             )
     else:
         verdict = check(prompt, settings)
+    extra: dict[str, Any] = {}
+    if verdict.refused and settings is not None:
+        verdict, extra = _release_or_hold(verdict, prompt, settings)
     record = verdict.record(
         caller=caller, provider=provider, model=model, release_id=release_id, now=now
     )
+    record.update(extra)
     line = json.dumps(record, sort_keys=True)
     if not (record_file and append_record(record_file, line)):
         emit(line)
@@ -515,6 +550,42 @@ def guard(
         return GuardResult(verdict, record, EXIT_NO_CLIENT, False)
     code = done.returncode
     return GuardResult(verdict, record, code if code >= 0 else 128 - code, True)
+
+
+def _release_or_hold(
+    verdict: Verdict, prompt: bytes, settings: Settings
+) -> tuple[Verdict, dict[str, Any]]:
+    """For one refusal: the verdict to act on, and what to add to its record.
+
+    With an operator's release of exactly these bytes, marked used before anything starts, the
+    verdict is ``allowed``; the classes stay. Otherwise the prompt is held. With none of the
+    settings, nothing changes and nothing is added.
+    """
+    extra: dict[str, Any] = {}
+    if not set(verdict.classes) <= RELEASABLE:
+        return verdict, extra
+    try:
+        if settings.release_dir and settings.operator_uids and settings.hold_dir:
+            found = pr.find_release(verdict.sha256, settings.release_dir, settings.operator_uids)
+            ignored = found.ignored
+            if found.release is not None:
+                spent_dir = Path(settings.hold_dir) / pr.SPENT_DIR
+                if pr.spend(found.release, spent_dir):
+                    return replace(verdict, verdict=ALLOWED), {
+                        "release_id": found.release.release_id,
+                        "released_by": found.release.by,
+                    }
+                used = (spent_dir / found.release.release_id).is_file()
+                ignored = "spent" if used else "no-marker"
+            if ignored:
+                extra["release_ignored"] = ignored
+    except Exception:  # fail closed: the refusal stands
+        extra["release_ignored"] = "error"
+    if settings.hold_dir:
+        extra["held"] = pr.hold(
+            prompt, list(verdict.classes), settings.hold_dir, settings.hold_max_items
+        )
+    return verdict, extra
 
 
 # ------------------------------------------------------------------ report-only door (observe)

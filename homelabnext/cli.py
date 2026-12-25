@@ -443,7 +443,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "exit 0 allowed, 3 refused (secrets, deny-list terms, private addresses, raw logs); "
         "exec -- <client> <args>: the guard in front of a cloud client (checks stdin, then "
         "starts the client with the same bytes); observe: record-only door for a caller that "
-        "starts its own client (always exit 0, never refuses)",
+        "starts its own client (always exit 0, never refuses); held, show, release, withdraw: the "
+        "prompts a caller holds, one released once by a person",
         lambda a: importlib.import_module("homelabnext.prompt_egress_cli").main(a),
     ),
     "hunt": (

@@ -1048,7 +1048,7 @@
         "3": "the prompt or the call shape was refused; the client was not started"
       },
       "id": "cti-pipeline-prompt-guard",
-      "inputs": "the prompt on stdin and the client's arguments; the guard's settings file",
+      "inputs": "the prompt on stdin and the client's arguments; the lane's guard settings file",
       "kind": "tool",
       "language": "shell",
       "outputs": "the real client's output and exit code; one record line per call (no prompt text)",
@@ -3291,6 +3291,25 @@
       "trigger": [
         "timer:prometheus/incidents",
         "role:prometheus"
+      ]
+    },
+    {
+      "exit": {
+        "0": "written, or the file, the table and the rule agree",
+        "1": "they disagree",
+        "2": "usage error"
+      },
+      "id": "prompt-egress-vectors",
+      "inputs": "the vector table in this file; conformance/fixtures/prompt_egress_vectors.json; homelabnext.prompt_egress",
+      "kind": "check",
+      "language": "python",
+      "outputs": "the vectors file (--write); one line per disagreement (--check)",
+      "owner": "maintainers",
+      "path": "tools/prompt_egress_vectors.py",
+      "purpose": "Write the shared test vectors of the prompt check, or fail when the file, this table and the rule disagree.",
+      "status": "active",
+      "trigger": [
+        "make:gates"
       ]
     },
     {
