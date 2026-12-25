@@ -334,6 +334,8 @@ def test_a_full_server_answers_busy(tmp_path):
         hold.connect(str(srv.path))  # occupies the only slot until it times out
         assert slots.taken.wait(5), "the server never took the holding connection's slot"
         assert _raw(srv.path, b'{"op": "actions"}')["error"] == "busy"
+        hold.shutdown(socket.SHUT_WR)
+        assert slots.freed.wait(5), "the holding connection's handler never finished"
 
 
 def test_concurrent_runs_of_one_approved_request_run_it_once(broker):

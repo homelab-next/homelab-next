@@ -77,8 +77,11 @@ def said(name):
     return EngineError(f"{name}: line 1:8: {MARK}_col {MARK}\nsecond line", name)
 
 
-def real_client(tmp_path, opener):
+def real_client(tmp_path, monkeypatch, opener):
     """The client the server really uses, its network replaced by ``opener``."""
+    # engine_for puts the reader's password in this process's secret variable: restore it
+    monkeypatch.setenv("HNX_SECRET_LAKE_MCP_READER_PASSWORD", "x")  # records the old state
+    monkeypatch.delenv("HNX_SECRET_LAKE_MCP_READER_PASSWORD")
     engine = engine_for(settings(tmp_path))
     engine._opener = opener
     return engine
@@ -210,7 +213,9 @@ def test_the_refusal_an_agent_reads_is_unchanged():
 @pytest.mark.parametrize(
     "name", ["COLUMN_NOT_FOUND", "TABLE_NOT_FOUND", "SCHEMA_NOT_FOUND", "CATALOG_NOT_FOUND"]
 )
-def test_the_clients_error_keeps_its_name_and_the_agent_its_text(tmp_path, capsys, name):
+def test_the_clients_error_keeps_its_name_and_the_agent_its_text(
+    tmp_path, capsys, monkeypatch, name
+):
     message = "line 1:8: Column 'hostnme' cannot be resolved"
     answer = {"id": "q1", "error": {"errorName": name, "message": message}}
 
@@ -218,7 +223,7 @@ def test_the_clients_error_keeps_its_name_and_the_agent_its_text(tmp_path, capsy
         def open(self, req, timeout=None):
             return io.BytesIO(json.dumps(answer).encode())
 
-    engine = real_client(tmp_path, Opener())
+    engine = real_client(tmp_path, monkeypatch, Opener())
     reply, line = one_call(tmp_path, capsys, engine, "query", {"sql": "SELECT hostnme"})
     text = reply["result"]["content"][0]["text"]
     # the client raises this name as a KeyError subclass, and the text still arrives unquoted
@@ -235,12 +240,14 @@ def test_the_clients_error_keeps_its_name_and_the_agent_its_text(tmp_path, capsy
         ({"sql": "SELECT '\ud800'"}, "bad_text"),
     ],
 )
-def test_what_cannot_be_sent_is_the_callers_mistake(tmp_path, capsys, tool, args, reason):
+def test_what_cannot_be_sent_is_the_callers_mistake(
+    tmp_path, capsys, monkeypatch, tool, args, reason
+):
     class Never:
         def open(self, req, timeout=None):
             raise AssertionError("sent")
 
-    engine = real_client(tmp_path, Never())
+    engine = real_client(tmp_path, monkeypatch, Never())
     _, line = one_call(tmp_path, capsys, engine, tool, args)
     assert got(line) == (tool, "refused", reason, None)
 
