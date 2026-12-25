@@ -1,6 +1,6 @@
 ---
 summary: The lab's LLM gateway is its own Go binary that reads a product-neutral rendered config; it replaces LiteLLM, whose removal is not yet confirmed.
-summary_of: outline:sha256:fad35d6785f1ca8f
+summary_of: outline:sha256:e9acd898d44b30ca
 build: built
 ---
 # ADR-0038: Make the LLM gateway our own, behind the same contract
@@ -303,7 +303,7 @@ changing in two repositories at once (ADR-0026, Context).
   same backends, has the failover code and runs in the lab. The contract, the schema and the tests
   stay here, so the implementation is replaceable.
 
-## Amendment (2026-12-25): LiteLLM leaves the test stack and the repository
+### Amendment (2026-12-25): LiteLLM leaves the test stack and the repository
 
 *Added 2026-12-25, not yet confirmed by the owner.* This is the dated amendment that decision 7 asks
 for before LiteLLM's renderer, its Postgres role and its provisioning step are removed. The text
