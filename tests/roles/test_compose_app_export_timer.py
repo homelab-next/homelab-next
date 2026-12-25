@@ -304,7 +304,8 @@ def _server_db(path, index, rows=200, lacks=None):
     con = _connect_with(_same)(path)
     con.execute("create table t(id integer primary key, a text)")
     con.executemany("insert into t(a) values(?)", [(f"x{i}",) for i in range(rows)])
-    con.execute(index + (f" where not ({lacks})" if lacks else ""))
+    word = "and" if " where " in index else "where"
+    con.execute(index + (f" {word} not ({lacks})" if lacks else ""))
     if lacks:  # the index then claims to cover every row
         con.execute("pragma writable_schema=1")
         con.execute("update sqlite_master set sql = ? where name = 'i'", (index,))
@@ -315,11 +316,13 @@ def _server_db(path, index, rows=200, lacks=None):
 
 def _copy_as(monkeypatch, src, dest, function):
     mod = load()
-    monkeypatch.setattr(mod, "sqlite3", SimpleNamespace(connect=_connect_with(function)))
+    stub = SimpleNamespace(connect=_connect_with(function), sqlite_version=sqlite3.sqlite_version)
+    monkeypatch.setattr(mod, "sqlite3", stub)
     mod.copy_sqlite(str(src), str(dest))
 
 
 COMPUTED = "create index i on t(f(a))"
+PARTIAL = "create index i on t(f(a)) where a != ''"
 
 
 @pytest.mark.parametrize(
@@ -330,7 +333,9 @@ def test_an_index_value_another_sqlite_computed_does_not_refuse_the_copy(
 ):
     src = _server_db(tmp_path / "s.db", COMPUTED)
     _copy_as(monkeypatch, src, tmp_path / "c.db", function)
-    assert "missing from the computed index(es) i only for this" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "missing from the computed index(es) i, as when another SQLite version" in said
+    assert f"than this one ({sqlite3.sqlite_version}) wrote them" in said
     # the check built the index anew and undid it: the copy is what a check that found nothing leaves
     _copy_as(monkeypatch, src, tmp_path / "plain.db", _same)
     assert (tmp_path / "c.db").read_bytes() == (tmp_path / "plain.db").read_bytes()
@@ -344,7 +349,9 @@ def test_a_sound_copy_says_nothing(tmp_path, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize(
-    "index", ["create index i on t(a)", COMPUTED], ids=["plain column", "computed"]
+    "index",
+    ["create index i on t(a)", COMPUTED, PARTIAL],
+    ids=["plain column", "computed", "partial computed"],
 )
 def test_an_index_that_really_lacks_a_row_refuses_the_copy(tmp_path, monkeypatch, index):
     src = _server_db(tmp_path / "s.db", index, lacks="id = 7")
