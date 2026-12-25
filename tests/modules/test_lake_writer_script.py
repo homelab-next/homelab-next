@@ -15,6 +15,7 @@ against the lake fake and the object-store fake: no ansible, no network.
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.machinery
 import importlib.util
 import json
@@ -299,7 +300,9 @@ def test_every_table_the_old_writers_fed_is_here_with_a_label_column(schemas):
         "github_audit",
         "authentication",
         "compliance_finding",
+        "deployment",
         "detection_finding",
+        "detection_finding_trial",
         "dns_activity",
         "file_activity",
         "http_activity",
@@ -309,6 +312,66 @@ def test_every_table_the_old_writers_fed_is_here_with_a_label_column(schemas):
         "raw_archive",
     }
     assert all(s.labelled and s.key == ("uid",) for s in schemas.values())
+
+
+def test_the_trial_table_has_the_real_tables_columns_under_its_own_name(schemas):
+    real, trial = schemas["detection_finding"], schemas["detection_finding_trial"]
+    assert trial.name == "detection_finding_trial"
+    assert dataclasses.replace(trial, name=real.name) == real
+
+
+def test_a_finding_staged_for_the_trial_table_lands_there_and_nowhere_else(
+    lake, store, schemas, tmp_path
+):
+    finding = event("dns_activity", 1) | {
+        "class_uid": 2004,
+        "category_uid": 2,
+        "finding_uid": "f1",
+        "detection_id": "det:trial-example",
+    }
+    del finding["query_hostname"]
+    stage(store, "detection_finding_trial", "a.ndjson", [finding])
+    for table in ("detection_finding", "detection_finding_trial"):
+        make(lake, store, schemas, tmp_path, table=table).run()
+    assert count(lake, "detection_finding_trial") == 1 and count(lake, "detection_finding") == 0
+    assert staged(store, "detection_finding_trial") == []
+
+
+DEPLOYMENT = {
+    "uid": "d" * 64,
+    "time": "2026-11-22T11:05:00Z",
+    "run_id": "0123456789ab",
+    "host_name": "app-host",
+    "started_at": "2026-11-22T11:00:00Z",
+    "changed": True,
+    "failed": False,
+    "partial": False,
+    "playbooks": ["site.yml"],
+    "tags": ["all"],
+    "skip_tags": [],
+    "site_commit": "a" * 40,
+    "platform_commit": "b" * 40,
+    "approver": "role-of-approver",
+    "reconstructed": False,
+    "labels": {"hnx_tlp": "amber"},
+}
+
+
+def prepared(doc, schemas):
+    return lw.prepare(schemas["deployment"], json.dumps(doc).encode())
+
+
+def test_a_deployment_row_is_taken_whole_and_with_nulls(schemas):
+    rows, rejects = prepared(DEPLOYMENT, schemas)
+    assert rejects == [] and rows[0]["tlp"] == "amber" and rows[0]["playbooks"] == ["site.yml"]
+    least = {k: DEPLOYMENT[k] for k in ("uid", "time", "host_name", "labels")}
+    assert prepared(least, schemas)[1] == []
+
+
+@pytest.mark.parametrize("extra", ["command_line", "extra_vars", "output", "start_at_task"])
+def test_a_deployment_row_has_no_place_for_a_command_line_or_a_variable(extra, schemas):
+    rows, rejects = prepared({**DEPLOYMENT, extra: "x"}, schemas)
+    assert rows == [] and extra in rejects[0]["reason"]
 
 
 def test_a_command_line_table_outside_the_set_is_refused(tmp_path, capsys):

@@ -7,7 +7,9 @@ lake_writer_known_tables:
   - agent_audit
   - authentication
   - compliance_finding
+  - deployment
   - detection_finding
+  - detection_finding_trial
   - dns_activity
   - file_activity
   - github_audit
