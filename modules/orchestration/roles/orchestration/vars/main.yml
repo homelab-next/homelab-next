@@ -61,14 +61,57 @@ orchestration_callers_fixed:
   - {name: status-hub, secret: "{{ orchestration_status_ref }}", scopes: [read]}
   - {name: metrics, secret: "{{ orchestration_metrics_ref }}", scopes: [metrics]}
 orchestration_callers: "{{ orchestration_callers_fixed + orchestration_extra_callers }}"
+# What the export and the restore below take for a sound database: one text, put at the top of both.
+# integrity(con) returns SQLite's findings (["ok"] when there are none) and a note, empty unless it let
+# something through. That is one finding only: rows missing from an index on an expression. SQLite releases
+# may compute an expression differently: julianday of a time ending in 00.99975 s is 00.999 s from 3.49.0 on
+# (the controller's library) and 01.000 s in 3.46.1 (a host's Python), so the host looks for another entry
+# than the one that is there. It passes when a throwaway copy checks ok with that index built anew; con is
+# only read. All lines are asked for, because some releases report a wrong number of entries after the rows,
+# past the default limit. A partial index never passes: some releases do not count its entries, so one that
+# really lacks a row would look the same. What the check cannot tell apart: a wrong entry in such an index with
+# the entry count right. The table is whole then, and REINDEX by the controller's library repairs the index.
+orchestration_integrity_py: |
+  import os, re, sqlite3, tempfile
+  def integrity(con):
+      def check(c):
+          return [r[0] for r in c.execute("PRAGMA integrity_check(1000000000)")]
+      found = check(con)
+      rows = [re.fullmatch(r"row \d+ missing from index (.+)", line) for line in found]
+      if not found or not all(rows):
+          return found, ""
+      names = sorted({m[1] for m in rows})
+      computed = {r[0] for r in con.execute(
+          "SELECT m.name FROM sqlite_master m, pragma_index_list(m.tbl_name) l, pragma_index_xinfo(m.name) x"
+          " WHERE m.type = 'index' AND l.name = m.name AND NOT l.partial AND x.cid = -2")}
+      if not computed.issuperset(names):
+          return found, ""
+      try:
+          with tempfile.TemporaryDirectory() as d:
+              copy = sqlite3.connect(os.path.join(d, "copy.db"))
+              try:
+                  con.backup(copy)
+                  for name in names:
+                      copy.execute('REINDEX "' + name.replace('"', '""') + '"')
+                  again = check(copy)
+              finally:
+                  copy.close()
+      except (OSError, sqlite3.Error) as e:
+          return ["no check with the index built anew: " + str(e)] + found, ""
+      if again != ["ok"]:
+          return again, ""
+      return again, (f"let through: {len(rows)} row(s) missing from the computed index(es) {', '.join(names)}, as when"
+                     f" another SQLite version than this one ({sqlite3.sqlite_version}) wrote them; the check is ok with"
+                     " the index built anew; the file is kept as written")
 # The export (docs/modules/data.md; the slot's neutral format is jsonl): <data root>/export/
 # {controller.db, jobs.jsonl, listing.jsonl}. controller.db is SQLite's online backup of the store
 # (consistent while the controller writes); jobs.jsonl is every row of every table of that copy, one
 # {"table", "row"} object per line (a blob as {"$b64": ...}), the open-format exit copy; listing.jsonl
 # names each with its size and sha256, and the jsonl with its row counts. Run as the service user
 # (setpriv), so no file appears that the controller cannot open. A database that is not a controller
-# store (no jobs table) or fails integrity_check is an ERROR, never an empty export.
+# store (no jobs table) or fails integrity() above is an ERROR, never an empty export.
 orchestration_export_script: |
+  {{ orchestration_integrity_py }}
   import base64, hashlib, json, os, pathlib, sqlite3, sys, time
   src, dst = sys.argv[1], sys.argv[2]
   if not os.path.isfile(src) or os.path.islink(src):
@@ -84,13 +127,15 @@ orchestration_export_script: |
       b = sqlite3.connect(tmp_db)
       a.backup(b)
       a.close()
-      found = [r[0] for r in b.execute("PRAGMA integrity_check")]
+      found, note = integrity(b)
       if found == ["ok"]:
           break
       b.close()
       time.sleep(0.5 * (attempt + 1))
   else:
       sys.exit("export refused: SQLite integrity_check failed on the copy: " + "; ".join(found[:3]))
+  if note:
+      print("export: controller.db: " + note, file=sys.stderr)
   tables = [r[0] for r in b.execute(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
   if "jobs" not in tables:
@@ -138,13 +183,14 @@ orchestration_export_script: |
 # a swap after the check is never followed. The source and each file must belong to root or the
 # service user and be writable by no one else; listing.jsonl must name exactly controller.db and
 # jobs.jsonl, each a single-link regular file of its listed size and sha256, and the jsonl must hold
-# the listed number of rows. The database must pass integrity_check, hold a jobs table, and hold as
+# the listed number of rows. The database must pass integrity() above, hold a jobs table, and hold as
 # many jobs as the listing says (an empty or foreign database is refused, never installed). apply
 # stages beside the live file, hashes the staged copy (what is installed is what was hashed),
 # removes the stale -wal and -shm and renames it into place, owned by the service user, 0600. Only
 # the database is installed; the jsonl is verified and left where it is. Nothing is ever deleted
 # but the staged file, the -wal and the -shm.
 orchestration_restore_script: |
+  {{ orchestration_integrity_py }}
   import hashlib, json, os, pathlib, sqlite3, stat, sys
   mode, src = sys.argv[1], sys.argv[2]
   if mode == "check":
@@ -216,8 +262,12 @@ orchestration_restore_script: |
       finally:
           c.close()
   def _sound(c):
-      if c.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+      found, note = integrity(c)
+      if found != ["ok"]:
+          print("restore: SQLite integrity_check: " + "; ".join(found[:3]), file=sys.stderr)
           return None
+      if note:
+          print("restore: controller.db: " + note, file=sys.stderr)
       have = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
       if "jobs" not in have:
           return None
