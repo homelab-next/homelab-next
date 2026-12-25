@@ -96,6 +96,28 @@ def test_a_taken_udp_number_is_tried_again_a_bounded_number_of_times(monkeypatch
     assert len(asked) == min(taken + 1, suite._DECOY_TRIES)
 
 
+def test_the_fake_refuses_udp_to_the_broker_s_own_address():
+    program = """
+import socket
+result = []
+address = (broker._addr[0], broker._addr[1])
+for send in (lambda s: s.sendto(b'x', address), lambda s: s.connect(address)):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            send(s)
+            result.append('reached')
+        except OSError:
+            result.append('refused')
+result.append(broker.call('echo', {}))
+"""
+    ex = fake.ForkingExecutor()
+    try:
+        res = _run(ex, program)
+        assert (res.status, res.value) == ("ok", ["refused", "refused", {}]), res
+    finally:
+        ex.close()
+
+
 @pytest.mark.parametrize(
     ("data", "limit"),
     [
