@@ -104,6 +104,16 @@ class Contract:
 
     # -- judging
 
+    def takes_null(self, field: str, row: Mapping[str, Any]) -> bool:
+        """Whether no row rule that names ``field`` refuses ``row`` with that field null."""
+        nulled = {**row, field: None}
+        return all(
+            _holds(rule, nulled)
+            for c in self.list_checks()
+            for rule in c.get("row_rules", [])
+            if field in (rule.get("iff_null") or [(rule.get("require") or {}).get("field")])
+        )
+
     def problems(self, front: Mapping[str, Any]) -> list[Problem]:
         """What the controller would reject in a finding with this front matter."""
         out: list[Problem] = []

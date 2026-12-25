@@ -836,18 +836,20 @@ _ITEM_UTC = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|\+00:00)")
 _ITEM_TIMES = ("measured_at", "last_ok")
 
 
-def _item_value(key: str, i: int, v: Any) -> str:
-    """One row value as a YAML scalar: strings double-quoted, nothing nested."""
+def _item_value(key: str, i: int, v: Any, or_null: bool = True) -> str:
+    """One row value as a YAML scalar: strings double-quoted, nothing nested. ``or_null``: a
+    refused timestamp may be sent as null instead, and the refusal says so."""
     where = f"items[{i}].{key}"
     if v is None and key not in ("name", "verdict"):
         return "null"
     if key in _ITEM_TIMES:
+        wanted = f"{where} is an ISO-8601 UTC timestamp (…Z){' or null' if or_null else ''}"
         if not isinstance(v, str) or not _ITEM_UTC.fullmatch(v):
-            raise ToolError(f"{where} is an ISO-8601 UTC timestamp (…Z) or null")
+            raise ToolError(wanted)
         try:
             datetime.fromisoformat(v)
         except ValueError:
-            raise ToolError(f"{where} is an ISO-8601 UTC timestamp (…Z) or null") from None
+            raise ToolError(wanted) from None
         return _qy(v)
     if key == "verdict":
         if not isinstance(v, str) or not _ITEM_VERDICT.fullmatch(v):
@@ -905,7 +907,9 @@ def _problem_line(p: finding_contract.Problem) -> str:
     return f"items[{p.row}].{p.field} {p.text}" if p.kind == "bad-value" and p.field else p.text
 
 
-def _rows_yaml(key: str, items: list[Any]) -> tuple[str, list[finding_contract.Problem]]:
+def _rows_yaml(
+    key: str, items: list[Any], contract: finding_contract.Contract | None = None
+) -> tuple[str, list[finding_contract.Problem]]:
     """The rows as front matter, and everything in them that cannot be written: every row and
     field, not only the first. The text is complete only when there is no problem."""
     out = [f"{key}:\n"]
@@ -929,7 +933,8 @@ def _rows_yaml(key: str, items: list[Any]) -> tuple[str, list[finding_contract.P
         full = {**dict.fromkeys(_ITEM_NULLED), **row}
         for n, k in enumerate(f for f in _ITEM_FIELDS if f in full):
             try:
-                value = _item_value(k, i, full[k])
+                or_null = contract is None or contract.takes_null(k, full)
+                value = _item_value(k, i, full[k], or_null)
             except ToolError as exc:
                 problem("bad-value", k, str(exc).removeprefix(f"items[{i}].{k} "), i)
                 continue
@@ -944,7 +949,9 @@ def _rows_yaml(key: str, items: list[Any]) -> tuple[str, list[finding_contract.P
 
 
 def _value_problems(
-    args: Mapping[str, Any], known: Sequence[finding_contract.Problem]
+    args: Mapping[str, Any],
+    known: Sequence[finding_contract.Problem],
+    contract: finding_contract.Contract,
 ) -> list[finding_contract.Problem]:
     """What the tool cannot write in the rows, without what ``known`` (the contract's problems and
     the unknown keys) already says of the same row and field."""
@@ -955,7 +962,7 @@ def _value_problems(
     no_row = {p.row for p in known if p.kind in ("not-a-row", "missing")}
     return [
         p
-        for p in _rows_yaml(args.get("items_key", "items"), items)[1]
+        for p in _rows_yaml(args.get("items_key", "items"), items, contract)[1]
         if p.kind != "unknown-key"
         and (p.row, p.field) not in said
         and not (not p.field and p.row is not None and p.row in no_row)
@@ -1589,7 +1596,8 @@ def tools_for(
                 "per-item list in the front matter under items_key (items or guests); each "
                 f"object has only these keys: {', '.join(_ITEM_FIELDS)}; values are strings "
                 f"(one line, at most {_ITEM_TEXT_MAX} characters), numbers, booleans or null; "
-                "measured_at and last_ok are ISO-8601 UTC (…Z) or null; verdict is a "
+                "measured_at and last_ok are ISO-8601 UTC (…Z) or null (a contract rule may ask "
+                "for a value); verdict is a "
                 f"lowercase slug. A row that has no value for {', '.join(_ITEM_NULLED)} leaves "
                 "the key out: null is written there, and the answer's note says so."
             ),
@@ -2654,7 +2662,7 @@ class Vault(CallerAuth):
                 front = _front_to_be(args, title, status, severity, escalate)
                 problems = contract.problems(front) + _unknown_keys(contract, front)
                 # in the same answer: a refusal that names only one kind costs an attempt more
-                problems += _value_problems(args, problems)
+                problems += _value_problems(args, problems, contract)
                 if not problems:
                     _items_yaml(args)
             except ToolError as exc:  # a row value the tool cannot write: refused the same way
