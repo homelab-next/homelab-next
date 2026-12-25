@@ -461,7 +461,7 @@ class Facts:
     def _schedule(self, commit: str) -> list[dict[str, Any]]:
         try:
             doc = json.loads(self._file(commit, self.s.schedule_file))
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ToolError("the schedule file is not JSON") from None
         entries = doc.get("schedules") if isinstance(doc, dict) else None
         if not isinstance(entries, list) or not entries:
@@ -498,7 +498,7 @@ class Facts:
     def _controller_json(self, path: str, query: Mapping[str, str] | None = None) -> Any:
         try:
             return json.loads(self._get(self.s, path, query))
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ToolError(f"controller {path}: not JSON") from None
 
     def _jobs(self, keys: Sequence[str]) -> dict[str, dict[str, Any]]:
