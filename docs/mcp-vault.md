@@ -1,6 +1,6 @@
 ---
-summary: "The scoped vault server: line, section and search reads, newest-first lists, verdicts, waiting and only-filed proposals, loopback, findings, state writes."
-summary_of: outline:sha256:9d55a2425ec2ad2a
+summary: "The scoped vault server: line, section and search reads, newest-first lists, verdicts, waiting proposals, loopback, findings, state writes, a record file."
+summary_of: outline:sha256:7275cf33c937ab54
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The scoped vault server: lines, sections, search and state files
@@ -253,6 +253,74 @@ lanes:
   lake server's `cut_off` answer (docs/mcp-lake.md) is where the caller learns it.
 * **Choosing among many files.** `list_vault_files` takes `fields` (up to 5 front-matter keys) and
   returns them per `.md` file of the page.
+
+### A record file: `append_records(records)`
+
+For a lane that may add to one file and do nothing else to it (a tally, a measurement per run). The
+settings name the place, the size and the shape; the call names none of them:
+
+```yaml
+lanes:
+  real:
+    findings_prefix: agents/findings/example/
+    writable: [agents/findings/example/, agents/state/example/tally.jsonl]
+    record_file:
+      path: agents/state/example/tally.jsonl
+      max_bytes: 32768
+      fields:
+        day: {type: date}
+        seen: {type: integer, min: 0, max: 5000}
+        verdict: {type: choice, one_of: [confirmed, undecided]}
+        evidence: {type: text, max: 300, nullable: true, about: "where it can be read"}
+      rules:
+        - {id: evidence, when: {field: verdict, in: [confirmed]}, require: {field: evidence, not_null: true}}
+```
+
+* **One place.** `path` is one exact entry of `writable`. The settings are refused when any other
+  lane, of this agent or another, may write it. `append_state_file` and `write_state_file` refuse it
+  too, so nothing can replace or shorten it.
+* **Among findings, only beside the lane's own.** `path` may lie directly in the lane's own
+  `findings_prefix` (`agents/findings/example/tally.yml`), where the readers of its findings already
+  look; not in a folder below it, among another agent's findings, in the folder of a `verdicts` lane or
+  under `proposed/`. It is no finding there: it never ends `.md`, `list_vault_files` names it under
+  `record_files` and not among the entries (by its name it would come first, as the newest), and the
+  outbox folder in which a run's finding is looked for never holds it. Every other file of that folder
+  stays create-only.
+* **Two ways to write a record**, by the end of the name: `.jsonl` is one JSON object a line, `.yml`
+  or `.yaml` the same line as an item of one YAML list (`- {"day": ...}`).
+* **One shape.** A record has every field and no other. `integer` needs `min` and `max`, `text` is
+  one line of at most `max` characters, `choice` is a word of `one_of`, `date` is a day not after
+  today (UTC); `nullable` allows null. `rules` are the row rules of an acceptance contract
+  ([mcp](mcp.md)). The server adds `written_at` and `agent` itself. The tool's schema and description
+  say all of it to the caller.
+* **Only added.** Up to 20 records a call, all or none, one line each. There is no revision to give:
+  the lines go after whatever the file holds when they arrive. A person may mark, remove or empty it at
+  any time; nothing waits for the text it was made on, and what was removed does not come back.
+* **An end.** At `max_bytes` (1024 to 512 KiB) nothing more is taken; an old record never makes room
+  for a new one. The answer to each call says how many bytes are left.
+* **Refusals are ordinary answers** (`written: false`, `refused: [...]`), so a run whose records do
+  not fit can still write its finding.
+
+The update is one file in the same outbox folder as a state file's (below), with only what it adds:
+
+```json
+{
+  "format": "hnx-vault-records/1",
+  "path": "agents/state/example/tally.jsonl",
+  "agent": "example", "lane": "real",
+  "seq": 3,
+  "revision": "<sha256 of added's UTF-8 bytes>",
+  "written": "2027-01-10T09:30:15Z",
+  "added": "<the new lines, each with its newline>"
+}
+```
+
+The server shows the snapshot's file and after it the records on their way: those that are not in the
+snapshot and that no sync had the time to take (15 minutes). **The puller must**, in `seq` order and for a
+`path` that is the `record_file` of that very agent and lane, add `added` to the file as it finds it
+(after a newline, if the last line has none), once per `seq` (its ledger), and refuse what would make the
+file larger than `max_bytes` or is not lines of that agent. Lines that are there already count as added: a
+run that broke off before it could save its ledger.
 
 ### The outbox record, and what the sync must do
 

@@ -148,8 +148,8 @@ class Contract:
             if verdicts and "verdict" in row and _go_str(row["verdict"]) not in verdicts:
                 out.append(Problem(check, "value", "verdict", f"allowed: {_listed(verdicts)}", i))
             for rule in c.get("row_rules", []):
-                if not _holds(rule, row):
-                    out.append(Problem(check, "rule", rule["id"], _rule_text(rule), i))
+                if not holds(rule, row):
+                    out.append(Problem(check, "rule", rule["id"], rule_text(rule), i))
         return out
 
     def _expected(self, c: Mapping[str, Any], field: str) -> str:
@@ -158,7 +158,7 @@ class Contract:
         text = self.field_text(field)
         for rule in c.get("row_rules", []):
             if (rule.get("require") or {}).get("field") == field and "not_in" in rule["require"]:
-                text = f"{text}; {_rule_text(rule)}" if text else _rule_text(rule)
+                text = f"{text}; {rule_text(rule)}" if text else rule_text(rule)
         return text or "every row has it"
 
     # -- what the model is told
@@ -182,7 +182,7 @@ class Contract:
                     text = self.field_text(f)
                     fields.append(f"{f} ({text})" if text else f)
             parts.append(f"EVERY row has, each under its own key: {', '.join(fields)}")
-            parts += [_rule_text(r) for r in c.get("row_rules", [])]
+            parts += [rule_text(r) for r in c.get("row_rules", [])]
         if not parts:
             return ""
         return (
@@ -216,7 +216,7 @@ def _among(v: Any, allowed: Sequence[Any]) -> bool:
     return any(_go_str(a) == _go_str(v) for a in allowed)
 
 
-def _holds(rule: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
+def holds(rule: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
     """``RowRule.holds`` of verify.go: an absent field reads as null."""
     if "iff_null" in rule:
         a, b = rule["iff_null"]
@@ -237,7 +237,7 @@ def _listed(values: Sequence[Any]) -> str:
     return ", ".join(_go_str(v) if v != "" else '""' for v in values)
 
 
-def _rule_text(rule: Mapping[str, Any]) -> str:
+def rule_text(rule: Mapping[str, Any]) -> str:
     if "iff_null" in rule:
         return f"{rule['iff_null'][0]} and {rule['iff_null'][1]} are null together or not at all"
     need, when = rule["require"], rule.get("when")
@@ -313,7 +313,7 @@ def explain(front: Mapping[str, Any], problems: Sequence[Problem]) -> str:
     return "\n".join(lines)
 
 
-def _check_rule(rule: Any) -> dict[str, Any]:
+def check_rule(rule: Any) -> dict[str, Any]:
     if not isinstance(rule, Mapping) or set(rule) - {
         "id",
         "message",
@@ -396,7 +396,7 @@ def parse(doc: Any, agent: str, row_fields: Sequence[str], list_names: Sequence[
             verdicts = c.get("verdict_one_of", [])
             if not isinstance(verdicts, list) or not all(isinstance(v, str) for v in verdicts):
                 raise ContractError(f"check {c['id']}: verdict_one_of is a list of words")
-            c["row_rules"] = [_check_rule(r) for r in c.get("row_rules") or []]
+            c["row_rules"] = [check_rule(r) for r in c.get("row_rules") or []]
         elif c["kind"] == "front_matter" and not isinstance(c.get("required"), list):
             raise ContractError(f"check {c['id']}: required is a list")
         out.append(c)

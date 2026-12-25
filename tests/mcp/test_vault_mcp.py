@@ -2871,3 +2871,415 @@ def test_a_reader_of_proposed_gets_the_snapshot_time_too(tmp_path, vault, served
     err, out = tool(srv, "list_vault_files", {"prefix": "proposed/"})
     assert not err and out["total"] == 0 and out["snapshot_time"] == "2027-01-10T08:30:15Z"
     assert "outbox_only" not in out
+
+
+# ---------------------------------------------------------------- a record file: one place, one shape
+
+TALLY = "agents/state/keeper/tally.jsonl"
+SHAPE = {
+    "day": {"type": "date"},
+    "seen": {"type": "integer", "min": 0, "max": 50},
+    "verdict": {"type": "choice", "one_of": ["confirmed", "undecided"]},
+    "judged_by": {"type": "choice", "one_of": ["somebody-else", "myself"]},
+    "evidence": {"type": "text", "max": 40, "nullable": True, "about": "where it can be read"},
+}
+RULES = [
+    {"id": "own-word", "when": {"field": "judged_by", "in": ["myself"]},
+     "require": {"field": "verdict", "not_in": ["confirmed"]}},
+    {"id": "evidence", "when": {"field": "verdict", "in": ["confirmed"]},
+     "require": {"field": "evidence", "not_null": True}},
+]  # fmt: skip
+ROW = {"day": "2027-01-09", "seen": 3, "verdict": "confirmed", "judged_by": "somebody-else",
+       "evidence": "case 12"}  # fmt: skip
+
+
+def tally(**over):
+    return {"path": TALLY, "max_bytes": 1024, "fields": SHAPE, "rules": RULES, **over}
+
+
+def tallied(**lane):
+    """One agent with a record file in its real lane, one that shares its server."""
+    real = {
+        "findings_prefix": "agents/findings/keeper/",
+        "writable": ["agents/findings/keeper/", TALLY],
+        "readable": ["agents/state/keeper/inventory.json"],
+        "record_file": tally(),
+        **lane,
+    }
+    trial = {
+        "findings_prefix": "agents/findings/keeper-shadow/",
+        "writable": ["agents/findings/keeper-shadow/"],
+    }
+    peer = {"writable": ["agents/state/peer/"], "readable": [TALLY], "state_files": True}
+    return [
+        {"user": "agent-user", "agent": "keeper", "lanes": {"real": real, "shadow": trial}},
+        {"user": "stranger", "agent": "peer", "lanes": {"real": peer}},
+    ]
+
+
+def add(srv, *rows, path="/mcp"):
+    return tool(srv, "append_records", {"records": list(rows)}, path=path)
+
+
+def refusal(answer):
+    """Why the records were not taken: an ordinary answer, not an error of the tool."""
+    err, w = answer
+    assert not err and w["written"] is False and w["added"] == 0 and w["path"] == TALLY
+    return "\n".join(w["refused"])
+
+
+def added_to(vault, path=TALLY):
+    """What the records in the outbox add, in their order."""
+    return "".join(json.loads(r.read_text())["added"] for r in records(vault, path))
+
+
+def lines_of(vault, path=TALLY):
+    return [json.loads(x) for x in added_to(vault, path).splitlines()]
+
+
+def test_a_record_is_added_with_the_servers_time_and_name(vault, served):
+    srv = served(callers=tallied())
+    err, w = add(srv, ROW)
+    assert not err and (w["path"], w["added"], w["total"], w["seq"]) == (TALLY, 1, 1, 1)
+    assert lines_of(vault) == [{"written_at": "2027-01-10T09:30:15Z", "agent": "keeper", **ROW}]
+    err, w = add(srv, {**ROW, "seen": 0}, {**ROW, "verdict": "undecided", "evidence": None})
+    assert not err and (w["added"], w["total"], w["seq"]) == (2, 3, 2)
+    assert w["bytes_left"] == 1024 - len(added_to(vault))
+    assert [r["seen"] for r in lines_of(vault)] == [3, 0, 3]
+    second = json.loads(records(vault, TALLY)[-1].read_text())  # only what it adds, no whole file
+    assert set(second) == {"format", "path", "agent", "lane", "seq", "added", "revision", "written"}
+    assert second["format"] == "hnx-vault-records/1" and second["added"].count("\n") == 2
+    assert second["revision"] == sha(second["added"])
+    _e, r = tool(srv, "read_vault_file", {"path": TALLY, "unit": "lines"})
+    assert r["total_lines"] == 3 and r["content"] == added_to(vault)
+
+
+def shown(srv, path=TALLY):
+    err, r = tool(srv, "read_vault_file", {"path": path})
+    return "" if err else r["content"]
+
+
+def an_hour_later(vault):
+    """The records were written an hour ago and the snapshot is of now."""
+    for r in records(vault, TALLY):
+        r.write_text(r.read_text().replace("2027-01-10T09:30:15Z", "2027-01-10T08:30:15Z"))
+        doc = json.loads(r.read_text())
+        r.write_text(json.dumps({**doc, "revision": sha(doc["added"])}))
+    at(vault / "snapshot", NOW.timestamp())
+
+
+def test_what_is_on_its_way_stands_after_what_the_snapshot_holds(vault, served):
+    """A person may change the file at any moment: no update waits for the text it was made on."""
+    srv = served(callers=tallied())
+    at(vault / "snapshot", NOW.timestamp())
+    for n in (1, 2):
+        assert not add(srv, {**ROW, "seen": n})[0]
+    one, two = (json.loads(r.read_text())["added"] for r in records(vault, TALLY))
+    put(vault, TALLY, one)  # the first arrived
+    assert shown(srv) == one + two
+    put(vault, TALLY, "marked by hand\n" + one)
+    assert shown(srv) == "marked by hand\n" + one + two
+    put(vault, TALLY, one + two)
+    assert shown(srv) == one + two
+    # arrived long ago, and somebody took a line out or changed one: that is the file now
+    an_hour_later(vault)
+    for text in (one, two.replace("confirmed", "gone"), "a word\n"):
+        put(vault, TALLY, text)
+        assert shown(srv) == text
+    (vault / "snapshot" / TALLY).unlink()
+    assert shown(srv) == ""
+    assert add(srv, ROW)[1]["total"] == 1  # and it starts again
+
+
+def test_a_full_file_that_a_person_empties_takes_records_again(vault, served):
+    srv = served(callers=tallied())
+    while add(srv, ROW)[1]["written"]:
+        pass
+    put(vault, TALLY, "")
+    an_hour_later(vault)
+    err, w = add(srv, ROW)
+    assert not err and w["written"] and w["total"] == 1
+
+
+def test_a_sync_that_stands_still_is_said_for_records_too(vault, served, monkeypatch):
+    monkeypatch.setattr(notevault_mcp, "_STATE_BACKLOG", 2)
+    srv = served(callers=tallied())
+    at(vault / "snapshot", NOW.timestamp())
+    for n in (1, 2):
+        assert not add(srv, {**ROW, "seen": n})[0]
+    err, text = add(srv, {**ROW, "seen": 3})
+    assert err and "sync is behind" in text
+    put(vault, TALLY, added_to(vault))
+    for n in (3, 4):
+        assert not add(srv, {**ROW, "seen": n})[0]
+    assert [r.name[:6] for r in records(vault, TALLY)] == ["000002", "000003", "000004"]
+
+
+def test_records_go_after_what_the_snapshot_holds(vault, served):
+    put(vault, TALLY, '{"written_at": "2027-01-01T00:00:00Z"}')  # no newline at its end
+    srv = served(callers=tallied())
+    err, w = add(srv, ROW)
+    assert not err and w["total"] == 2 and len(lines_of(vault)) == 1
+    assert shown(srv) == '{"written_at": "2027-01-01T00:00:00Z"}\n' + added_to(vault)
+
+
+@pytest.mark.parametrize(
+    ("change", "needle"),
+    [
+        ({"seen": 51}, "`seen` is a whole number from 0 to 50"),
+        ({"seen": -1}, "`seen` is a whole number"),
+        ({"seen": True}, "`seen` is a whole number"),
+        ({"seen": 1.5}, "`seen` is a whole number"),
+        ({"seen": None}, "`seen` is a whole number"),
+        ({"day": "yesterday"}, "`day` is a date"),
+        ({"day": "2027-02-30"}, "`day` is a date"),
+        ({"day": "2027-01-11"}, "`day` is a date"),  # after today
+        ({"verdict": "sure"}, "`verdict` is one of confirmed, undecided"),
+        ({"evidence": "x" * 41}, "`evidence` is one line of at most 40 characters"),
+        ({"evidence": "two\nlines"}, "`evidence` is one line"),
+        ({"evidence": "x\uffff"}, "`evidence` is one line"),  # YAML knows no such character
+        ({"evidence": "  "}, "`evidence` is one line"),
+        ({"evidence": None}, "evidence needs a value when verdict is confirmed"),
+        ({"judged_by": "myself"}, "verdict is none of confirmed when judged_by is myself"),
+        ({"level": 12}, "`level` is not a field of a record"),
+        ({"agent": "peer"}, "`agent` is not a field of a record"),
+        ({"written_at": "2020-01-01T00:00:00Z"}, "`written_at` is not a field of a record"),
+    ],
+)
+def test_a_record_of_another_shape_is_refused_and_nothing_is_written(vault, served, change, needle):
+    srv = served(callers=tallied())
+    text = refusal(add(srv, ROW, {**ROW, **change}))
+    assert "record 2" in text and needle in text and "record 1" not in text
+    assert records(vault, TALLY) == []
+
+
+def test_a_record_that_misses_a_field_or_is_none_is_refused(vault, served):
+    srv = served(callers=tallied())
+    assert "`seen` is missing" in refusal(add(srv, {k: v for k, v in ROW.items() if k != "seen"}))
+    for bad in ([], [5], ["x"], [None], [[ROW]], [ROW] * (notevault_mcp.record_file.PER_CALL + 1)):
+        assert refusal(tool(srv, "append_records", {"records": bad})), bad
+    for bad in (None, ROW, "x", 3):
+        assert refusal(tool(srv, "append_records", {"records": bad})), bad
+    assert refusal(tool(srv, "append_records", {}))
+    assert "and 32 more" in refusal(add(srv, *[{}] * 8))  # 5 fields each, 8 of 40 are named
+    assert records(vault, TALLY) == []
+
+
+def test_a_full_record_file_says_so_and_keeps_what_it_has(vault, served):
+    srv = served(callers=tallied())
+    while (last := add(srv, ROW))[1]["written"]:
+        kept = lines_of(vault)
+    assert "the file is full" in refusal(last)
+    assert lines_of(vault) == kept and len(kept) > 3
+    assert len(added_to(vault)) <= 1024
+
+
+def test_the_caller_cannot_name_a_place(vault, served):
+    srv = served(callers=tallied())
+    for extra in (
+        {"path": "agents/state/keeper/inventory.json"},
+        {"path": TALLY},
+        {"expected_revision": ""},
+    ):
+        err, text = tool(srv, "append_records", {"records": [ROW], **extra})
+        assert err and "not this tool's" in text
+    assert not (vault / "outbox" / ".state").exists()
+
+
+def test_only_the_lane_that_has_a_record_file_has_the_tool(vault, served):
+    mine, other = served(callers=tallied()), served(uid=OTHER, callers=tallied())
+    shadow = {"paths": {"/mcp": "real", "/mcp-shadow": "shadow"}}
+
+    def names(srv, path="/mcp"):
+        return {t["name"] for t in rpc(srv, "tools/list", path=path)["result"]["tools"]}
+
+    assert "append_records" in names(mine)
+    assert not {"write_state_file", "append_state_file", "write_proposal"} & names(mine)
+    assert "append_records" not in names(other)
+    assert "append_records" not in names(served(callers=tallied(), **shadow), "/mcp-shadow")
+    call = {"name": "append_records", "arguments": {"records": [ROW]}}
+    assert rpc(other, "tools/call", call)["error"]["message"] == "unknown tool"
+    s, v = make_vault(vault.parent, vault, callers=tallied())
+    for caller, lane in (("keeper", "shadow"), ("peer", "real")):
+        have = next(c for c in s.callers if c.agent == caller).lanes[lane]
+        with pytest.raises(ToolError, match="no record file"):
+            v.append_records(notevault_mcp.Scope(caller, lane, have), {"records": [ROW]})
+    # the other agent reads the file and has no way to write it
+    put(vault, TALLY, '{"a": 1}\n')
+    assert not tool(other, "read_vault_file", {"path": TALLY})[0]
+    for write in ("write_state_file", "append_state_file"):
+        assert tool(other, write, {"path": TALLY, "body": "x", "expected_revision": ""})[0]
+    assert records(vault, TALLY) == []
+
+
+def test_the_state_tools_never_touch_a_record_file(vault, served):
+    srv = served(
+        callers=tallied(
+            state_files=True, writable=["agents/findings/keeper/", "agents/state/keeper/", TALLY]
+        )
+    )
+    assert not add(srv, ROW)[0]
+    rev = tool(srv, "read_vault_file", {"path": TALLY})[1]["revision"]
+    for write in ("write_state_file", "append_state_file"):
+        err, text = tool(srv, write, {"path": TALLY, "body": "x", "expected_revision": rev})
+        assert err and "append_records" in text
+    assert len(records(vault, TALLY)) == 1
+    assert not put_state(srv, "x\n", "")[0]  # its other state files are as before
+
+
+def test_the_tool_tells_the_shape(vault, served):
+    listed = rpc(served(callers=tallied()), "tools/list")["result"]["tools"]
+    t = next(t for t in listed if t["name"] == "append_records")
+    assert t["annotations"]["readOnlyHint"] is False
+    row = t["inputSchema"]["properties"]["records"]["items"]
+    assert row["additionalProperties"] is False and row["required"] == list(SHAPE)
+    assert row["properties"]["seen"] == {"type": "integer", "minimum": 0, "maximum": 50}
+    assert row["properties"]["evidence"]["type"] == ["string", "null"]
+    assert row["properties"]["evidence"]["description"] == "where it can be read"
+    for text in (TALLY, "evidence needs a value when verdict is confirmed", "1024 bytes"):
+        assert text in t["description"]
+
+
+@pytest.mark.parametrize(
+    ("change", "needle"),
+    [
+        ({"path": "agents/state/keeper/other.jsonl"}, "listed in writable"),
+        ({"path": "agents/state/keeper/"}, "listed in writable"),
+        ({"path": "agents/findings/keeper/tally.md"}, "ends .jsonl, .yml or .yaml"),
+        ({"path": "agents/findings/keeper/tally"}, "ends .jsonl, .yml or .yaml"),
+        ({"path": "agents/findings/keeper/2027/tally.yml"}, "not among findings"),
+        ({"path": "agents/findings/keeper-shadow/tally.yml"}, "not among findings"),
+        ({"path": "agents/findings/peer/tally.yml"}, "not among findings"),
+        ({"path": "agents/findings/tally.yml"}, "not among findings"),
+        ({"path": "proposed/tally.jsonl"}, "not among findings"),
+        ({"path": "human/tally.jsonl"}, "human/"),
+        ({"path": "agents/state/" + "/".join(["a" * 60] * 4)}, "too long"),
+        ({"path": None}, "entry is a non-empty string"),
+        ({"max_bytes": 100}, "max_bytes"),
+        ({"max_bytes": 1 << 20}, "max_bytes"),
+        ({"max_bytes": True}, "max_bytes"),
+        ({"fields": {}}, "fields"),
+        ({"fields": {"Bad Name": {"type": "date"}}}, "field name"),
+        ({"fields": {"agent": {"type": "date"}}}, "the server sets agent"),
+        ({"fields": {"written_at": {"type": "date"}}}, "the server sets written_at"),
+        ({"fields": {"a": {"type": "blob"}}}, "type is one of"),
+        ({"fields": {"a": "date"}}, "type is one of"),
+        ({"fields": {"a": {"type": "date", "max": 3}}}, "unknown"),
+        ({"fields": {"a": {"type": "integer"}}}, "min and max"),
+        ({"fields": {"a": {"type": "integer", "min": 5, "max": 1}}}, "min and max"),
+        ({"fields": {"a": {"type": "text"}}}, "max is"),
+        ({"fields": {"a": {"type": "text", "max": 100000}}}, "max is"),
+        ({"fields": {"a": {"type": "choice", "one_of": []}}}, "one_of is"),
+        ({"fields": {"a": {"type": "choice", "one_of": [1]}}}, "one_of is"),
+        ({"fields": {"a": {"type": "date", "nullable": "yes"}}}, "nullable is"),
+        ({"fields": {"a": {"type": "date", "about": 5}}}, "about is"),
+        ({"rules": "none"}, "rules is a list"),
+        (
+            {"rules": [{"id": "x", "require": {"field": "nope", "not_null": True}}]},
+            "names no field",
+        ),
+        ({"rules": [{"id": "x", "iff_null": ["day", "nope"]}]}, "names no field"),
+        ({"rules": [{"id": "x"}]}, "require or iff_null"),
+        ({"bogus": 1}, "record_file is"),
+    ],
+)
+def test_record_file_settings_refusals(tmp_path, change, needle):
+    spec = tally(**change)
+    lane = {"record_file": spec}
+    if needle not in ("listed in writable", "entry is a non-empty string"):
+        lane["writable"] = ["agents/findings/keeper/", spec["path"]]
+    doc = {**copy.deepcopy(DOC), "callers": tallied(**lane)}
+    with pytest.raises(SettingsError, match=re.escape(needle)):
+        load_settings(write_settings(tmp_path, doc))
+
+
+BESIDE = "agents/findings/keeper/tally.yml"  # a record file among the lane's own findings
+
+
+def beside(**lane):
+    folder = "agents/findings/keeper/"
+    return tallied(**{"writable": [folder, BESIDE], "readable": ["agents/findings/"],
+                      "record_file": tally(path=BESIDE), **lane})  # fmt: skip
+
+
+def test_a_record_file_may_be_the_one_named_file_in_the_lanes_own_findings_folder(vault, served):
+    srv = served(callers=beside())
+    odd = 'caf\u00e9 \U0001f600 "a: b" # {x}'
+    assert not add(srv, ROW)[0]
+    assert not add(srv, {**ROW, "verdict": "undecided", "evidence": odd})[0]
+    text = added_to(vault, BESIDE)
+    rows = yaml.safe_load(text)  # by its name it is YAML: a list, one record a line
+    assert [r["evidence"] for r in rows] == ["case 12", odd]
+    assert rows[0] == {"written_at": "2027-01-10T09:30:15Z", "agent": "keeper", **ROW}
+    assert len(text.splitlines()) == 2
+    # what looks for a run's finding in the outbox sees none
+    folder = vault / "outbox" / "agents" / "findings" / "keeper"
+    assert not folder.exists() or not list(folder.iterdir())
+
+
+@pytest.mark.parametrize("name", ["other.yml", "tally.yaml", "2027-01-10-x.md", "tally.yml.md"])
+def test_every_other_file_of_the_findings_folder_stays_create_only(vault, served, name):
+    srv = served(callers=beside(state_files=True))
+    for path in (f"agents/findings/keeper/{name}", BESIDE):
+        for write in ("write_state_file", "append_state_file"):
+            err, _ = tool(srv, write, {"path": path, "body": "x", "expected_revision": ""})
+            assert err, (write, path)
+    assert not (vault / "outbox" / ".state").exists()
+
+
+def test_a_record_file_is_not_listed_as_a_finding(vault, served):
+    """By name it would stand before every dated note, as the newest."""
+    for day in ("08", "09"):
+        put(vault, f"agents/findings/keeper/2027-01-{day}-0900-keeper.md", "---\ntitle: t\n---\n")
+    mine = served(callers=beside())
+    ask = {"prefix": "agents/findings/keeper/", "limit": 1, "fields": ["title"]}
+    callers = beside()
+    callers[1]["lanes"]["real"]["readable"] = ["agents/findings/"]
+    other = served(uid=OTHER, callers=callers)
+    assert not add(mine, ROW)[0]
+    _e, w = tool(mine, "list_vault_files", ask)  # not in the snapshot yet: only its writer sees it
+    assert w["record_files"] == ["tally.yml"] and w["total"] == 2
+    assert "record_files" not in tool(other, "list_vault_files", ask)[1]
+    put(vault, BESIDE, added_to(vault, BESIDE))
+    for srv in (mine, other):
+        err, w = tool(srv, "list_vault_files", ask)
+        assert not err and w["entries"] == ["2027-01-09-0900-keeper.md"]
+        assert (w["total"], w["truncated"], w["record_files"]) == (2, True, ["tally.yml"])
+        assert list(w["fields"]) == w["entries"]
+        assert tool(srv, "read_vault_file", {"path": BESIDE})[1]["content"].startswith("- {")
+
+
+@pytest.mark.parametrize("entry", ["agents/state/keeper/", TALLY, "agents/state/"])
+def test_a_record_file_has_one_writer(tmp_path, entry):
+    callers = tallied()
+    callers[1]["lanes"]["real"]["writable"].append(entry)
+    with pytest.raises(SettingsError, match=r"only .*keeper.* may write"):
+        load_settings(write_settings(tmp_path, {**copy.deepcopy(DOC), "callers": callers}))
+    callers = tallied()
+    callers[0]["lanes"]["shadow"]["writable"].append(entry)
+    with pytest.raises(SettingsError, match=r"only .*keeper.* may write"):
+        load_settings(write_settings(tmp_path, {**copy.deepcopy(DOC), "callers": callers}))
+
+
+def test_racing_appends_lose_no_record(vault, served):
+    srv = served(callers=tallied(record_file=tally(max_bytes=8192)))
+    out = []
+    threads = [
+        threading.Thread(target=lambda i=i: out.append(add(srv, {**ROW, "seen": i})))
+        for i in range(8)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not any(err for err, _ in out)
+    assert sorted(r["seen"] for r in lines_of(vault)) == list(range(8))
+
+
+def test_no_lane_has_a_record_file_by_default(tmp_path, vault):
+    s, _ = make_vault(tmp_path, vault)
+    for caller in s.callers:
+        for lane in caller.lanes.values():
+            assert lane.record_file is None and "append_records" not in notevault_mcp.tools_for(
+                lane
+            )

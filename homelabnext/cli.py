@@ -409,7 +409,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     ),
     "facts": (
         "mcp (the read-only agent-fleet facts MCP server over streamable HTTP: schedule_facts, "
-        "proposal_scorecard, proposal_duplicates, stale_tasking, board_summary from a vault snapshot, a "
+        "proposal_scorecard, proposal_duplicates, stale_tasking, board_summary, fleet_record from a vault snapshot, a "
         "repository mirror and the job controller's read API; the caller is the OS user that owns "
         "the connecting socket; --check runs each granted tool once)",
         lambda a: importlib.import_module("homelabnext.facts_mcp").main(a),
