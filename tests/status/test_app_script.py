@@ -1056,7 +1056,8 @@ EVIL_HTML = (
     "<form action='/approvals/decide'><input name=token><button>Approve now</button></form>"
     "<a href='javascript:window.pwned=1'>one</a><a href='//evil.example.com'>two</a>"
     "<a href='data:text/html,x'>three</a><a href='https://docs.example.com/a'>four</a>"
-    "<p>kept <strong>strong</strong></p><style>*{display:none}</style>"
+    "<p>kept <strong style='position:fixed' onclick='window.pwned=1'>strong</strong></p>"
+    "<style>*{display:none}</style>"
 )
 
 

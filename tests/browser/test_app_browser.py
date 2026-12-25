@@ -17,6 +17,7 @@ import http.client
 import http.server
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -338,10 +339,14 @@ def test_the_stand_in_gives_every_day_and_every_silence(edge):
 
 
 # ---------------------------------------------------------------- in the browser
-#: what the browser says while the hostile text of a request is read into a document of its own
-#: (``rendered`` in app.js): it blocks these two there, and nothing of them reaches the page
-BLOCKED = "Applying inline style violates the following Content Security Policy directive"
-BLOCKED_KINDS = {"style-src-attr inline", "style-src-elem inline"}
+#: what a browser may say while the hostile text of a request is read into a document of its own
+#: (``rendered`` in app.js).  Which of the inline styles and handlers it blocks there it reports, and
+#: in which words, is its own business and changes with its version.  That nothing of them reaches the
+#: page is measured (``foreign``, ``pwned``)
+BLOCKED = re.compile(
+    r"inline (style|event handler) .*violates the following Content Security Policy"
+)
+BLOCKED_KINDS = {"style-src-attr inline", "style-src-elem inline", "script-src-attr inline"}
 VIEWS = 12
 DECIDE_VIEWS = 7  # at each width; four more are pictured by the deciding steps at 400
 LAB, READING = "/app/lab", "/app/reading"
@@ -356,7 +361,7 @@ def no_errors(got):
     said = [
         (where, text)
         for where, text in got["errors"]
-        if not (hostile_request(where) and text.startswith(BLOCKED))
+        if not (hostile_request(where) and BLOCKED.search(text))
         and not (where == "older-hub" and "404" in text)
     ]
     assert said == []
@@ -368,8 +373,9 @@ def views(got):
     for name, v in {**got["views"], **got["states"]}.items():
         assert v["wide"] == [] and v["small"] == [], name
         assert v["page"] <= 400 and v.get("pageLarge", 0) <= 400, name
-        assert set(v["csp"]) == (BLOCKED_KINDS if hostile_request(name) else set()), name
-        assert v["pwned"] is None and v["title"], name
+        assert set(v["csp"]) <= (BLOCKED_KINDS if hostile_request(name) else set()), name
+        assert v["foreign"] == [] and v["pwned"] is None and v["title"], name
+        assert v["texts"] or not hostile_request(name), name  # there was a hostile text to look at
         # a time in the head is whole and a word of the title unbroken, at 200 percent too; only
         # what is no time ends after two lines
         assert v["cut"] == [] or name.startswith("hostile"), name

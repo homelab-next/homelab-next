@@ -92,7 +92,13 @@ const fit = () => {
   // the words of two tabs that touch (a request has its own bar and no tabs)
   const words = seen.filter((n) => n.matches("#tabs .tab > span:not(.badge)")).map((n) => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect(); });
   words.slice(1).forEach((r, n) => { if (r.left < words[n].right + 2) cut.push("tab " + (n + 2)); });
-  return { cut, page: document.documentElement.scrollWidth, wide: wide.map(name), small: small.map(name), csp: window.csp, pwned: window.pwned ?? null };
+  // what a hostile text (EVIL_HTML in test_app_script.py) would bring along: its nodes, its handlers
+  // and styles, or a style of it at work
+  const texts = [...document.querySelectorAll("#app .md, #app .md *")];
+  const styled = (n) => { const s = getComputedStyle(n); return s.display === "none" || s.position === "fixed"; };
+  const foreign = [...document.querySelectorAll("#app *")].filter((n) => n.matches("style, script, iframe, img, object, embed")
+    || n.getAttributeNames().some((a) => a === "style" || a.startsWith("on"))).concat(texts.filter(styled)).map(name);
+  return { foreign, texts: texts.length, cut, page: document.documentElement.scrollWidth, wide: wide.map(name), small: small.map(name), csp: window.csp, pwned: window.pwned ?? null };
 };
 
 async function picture(page, name) {
