@@ -25,8 +25,7 @@ import sys
 SET_SETTING = "/usr/local/share/off-argv/set_setting.php"
 
 _SET_SETTING_CALL = (
-    "sudo -u www-data /var/www/MISP/app/Console/cake Admin setSetting -q "
-    '$command_args "$setting" "$default_value"'
+    '/var/www/MISP/app/Console/cake Admin setSetting -q $command_args "$setting" "$default_value"'
 )
 
 # the settings named in sensitive_settings get their value on stdin (printf is a shell builtin);
@@ -34,9 +33,9 @@ _SET_SETTING_CALL = (
 _SET_SETTING_FUNCTION = f"""set_setting() {{
     local command_args="$1" setting="$2" value="$3"
     if [[ " ${{sensitive_settings[@]}} " =~ " ${{setting}} " ]]; then
-        printf '%s' "$value" | sudo -u www-data php {SET_SETTING} $command_args "$setting"
+        printf '%s' "$value" | php {SET_SETTING} $command_args "$setting"
     else
-        sudo -u www-data /var/www/MISP/app/Console/cake Admin setSetting -q $command_args "$setting" "$value"
+        /var/www/MISP/app/Console/cake Admin setSetting -q $command_args "$setting" "$value"
     fi
 }}
 
@@ -47,6 +46,8 @@ _SESSION_LINE = (
     "s|.*session.save_path = .*|session.save_path = '$(echo $REDIS_HOST | grep -E '^\\w+://' "
     "|| echo tcp://$REDIS_HOST):$REDIS_PORT?auth=${ESCAPED}'|"
 )
+
+_PASSWORD_LINE = "s/'password'\\s*=>\\s*'.*'/'password' => '$MYSQL_PASSWORD'/"
 
 # (file, upstream text, replacement, how often the upstream text must occur)
 PATCHES = (
@@ -66,9 +67,9 @@ PATCHES = (
     ),
     # the database password reaches sed as a script on stdin
     (
-        "entrypoint_nginx.sh",
-        'safe_sed_i "s/db\\s*password/$MYSQL_PASSWORD/" $MISP_APP_CONFIG_PATH/database.php',
-        "printf '%s\\n' \"s/db\\s*password/$MYSQL_PASSWORD/\" "
+        "init_misp.sh",
+        f'safe_sed_i "{_PASSWORD_LINE}" $MISP_APP_CONFIG_PATH/database.php',
+        f"printf '%s\\n' \"{_PASSWORD_LINE}\" "
         "| safe_sed_i -f /dev/stdin $MISP_APP_CONFIG_PATH/database.php",
         1,
     ),
@@ -92,7 +93,6 @@ PATCHES = (
         _SET_SETTING_FUNCTION,
         1,
     ),
-    ("utilities.sh", '    "Security.salt"\n', '    "Security.salt"\n    "Proxy.password"\n', 1),
 )
 
 

@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+# The application runs as a fixed unprivileged user and can no longer take ownership of its mounted
+# directories itself (upstream's misp-core-init does it as root before the start). Files an older,
+# root or www-data, image wrote, the empty directories of a first install and the attachments an
+# import extracted as root are given to that user, group 0. Upstream's script looks only at each
+# directory's own owner; this one looks at every file. Nothing to fix: nothing is changed or stopped.
+- name: Look for a file the application's user does not own
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network=none
+      - --user=0:0
+      - --cap-drop=ALL
+      - --cap-add=CHOWN
+      - --cap-add=DAC_OVERRIDE
+      - --cap-add=FOWNER
+      - --security-opt=no-new-privileges:true
+      - --volume={{ misp_data_root }}/configs:{{ misp_container_configs }}
+      - --volume={{ misp_data_root }}/logs:{{ misp_container_logs }}
+      - --volume={{ misp_data_root }}/files:{{ misp_container_files }}
+      - --volume={{ misp_data_root }}/gnupg:{{ misp_container_gnupg }}
+      - --entrypoint=/bin/sh
+      - "{{ misp_core_repository }}@{{ misp_core_digest }}"
+      - -c
+      - "{{ misp_owned_probe_script }}"
+  register: misp_not_owned
+  changed_when: false
+
+- name: Look for a compose file
+  ansible.builtin.stat:
+    path: "{{ misp_dir }}/docker-compose.yml"
+  register: misp_compose_file
+
+- name: Read which containers the project on disk has
+  ansible.builtin.include_tasks: layout.yml
+
+- name: Stop the application first (an old root process would go on writing files it cannot read back)
+  ansible.builtin.command:
+    argv: "{{ ['docker', 'compose', '-f', misp_dir ~ '/docker-compose.yml', 'stop'] + misp_app_services }}"
+  changed_when: true
+  when: misp_not_owned.stdout | default('') | trim | length > 0 and misp_compose_file.stat.exists
+
+- name: Give the directories to the application's user
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network=none
+      - --user=0:0
+      - --cap-drop=ALL
+      - --cap-add=CHOWN
+      - --cap-add=DAC_OVERRIDE
+      - --cap-add=FOWNER
+      - --security-opt=no-new-privileges:true
+      - --volume={{ misp_data_root }}/configs:{{ misp_container_configs }}
+      - --volume={{ misp_data_root }}/logs:{{ misp_container_logs }}
+      - --volume={{ misp_data_root }}/files:{{ misp_container_files }}
+      - --volume={{ misp_data_root }}/gnupg:{{ misp_container_gnupg }}
+      - --entrypoint=/bin/sh
+      - "{{ misp_core_repository }}@{{ misp_core_digest }}"
+      - -c
+      - "{{ misp_owned_fix_script }}"
+  changed_when: true
+  when: misp_not_owned.stdout | default('') | trim | length > 0

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fetch every image before anything is stopped: a pull that fails then leaves the application as it
+# was. The lab's own image is on no registry (image.yml loads it).
+- name: Ask which images the daemon already has
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ item.split('@')[0].rsplit(':', 1)[0] }}@{{ item.split('@')[1] }}"]
+  loop: "{{ misp_pull_images }}"
+  register: misp_images_there
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Pull the images the daemon lacks
+  ansible.builtin.command:
+    argv: [docker, pull, "{{ item.item.split('@')[0].rsplit(':', 1)[0] }}@{{ item.item.split('@')[1] }}"]
+  loop: "{{ misp_images_there.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.rc != 0 and item.item.split('@')[0].rsplit(':', 1)[0] not in misp_core_build_repositories
+  changed_when: true

@@ -152,8 +152,8 @@ def files(cfg: dict) -> dict:
                 continue
             parent_fd = _walk_dirs(dest_fd, parts[:-1])
             # a file already there is never replaced and a link is never followed; the modes are
-            # the owner's alone (the application's entrypoint takes the directory over at its next
-            # start and gives it the web server's user and its own modes)
+            # the owner's alone (the role's own.yml gives the files to the application's user
+            # before the application starts)
             try:
                 fd = os.open(
                     parts[-1],
