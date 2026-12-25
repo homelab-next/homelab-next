@@ -99,7 +99,8 @@ def test_serve_builds_its_document_through_the_memo(tmp_path, monkeypatch):
             str(root / "examples" / "status" / "views.yml"),
             "--state",
             str(tmp_path / "state.json"),
-        ]
+        ],
+        clock=Clock(),  # the real clock may leave its window between the two calls
     )
     assert rc == 2 and isinstance(seen["document"], DocumentMemo)
     first = seen["document"]()
