@@ -3,7 +3,8 @@
 
 The site's views name the categories (``messages``) and, per status source, the category of its
 items (``sources``).  :func:`send` tells the shared state-diffed Notifier about every item: one
-message when it goes wrong, one when it is over, on the topic of its category.  A category is
+message when it goes wrong, one when it is over, on the topic of its category.  What the home page
+folds into one card is one message: the words are the card's (:mod:`.message_words`).  A category is
 ``off`` (not sent), ``quiet`` (priority 2) or ``loud`` (priority 4); in a person's night hours
 loud is quiet.  A topic is shared by everyone who follows it, so of the settings the persons saved
 the loudest counts.  Only persons who saved count, as the hub does not know who follows a topic: a
@@ -49,7 +50,6 @@ NO_SWITCH = {
 OWN_SENDER_ALERTS = frozenset(
     {"Watchdog", "GpuTemperatureCritical", "UpsOnBattery", "UpsLowBattery"}
 )
-_SENTENCE = 300
 
 
 def entry_of(
@@ -220,10 +220,52 @@ def forget_others(store: Any, keep: str | None) -> None:
             store.delete(key)
 
 
-def _head(category: Mapping[str, Any], words: Mapping[str, Any], sid: str, item: str) -> str:
-    """How a message names what it is about: category, the source's title, the item."""
-    title = (words.get(sid) or {}).get("title") or sid
-    return f"{category['title']}: {title if item == '_source' else f'{title}, {item}'}"
+def cards_context(hub: Any, views: Mapping[str, Any], now: float, names: Any = None) -> Any:
+    """The hub read as the home page reads it, for the cards and their words."""
+    from .hud import HudSite
+
+    site = HudSite(
+        views, list(hub.specs.values()), clock=lambda: now, names=names, details=hub.details
+    )
+    return site.context(
+        {"menu": [], "observations": hub.observations(now), "sources": hub.sources(now)}
+    )
+
+
+class _Told:
+    """What the notifier's store keeps of the members that were told and are not over.  Each has
+    the message ``card`` it was told under (members of one card share it) and its ``words``."""
+
+    def __init__(self, notifier: Any) -> None:
+        self.store = notifier.store
+        self.pre = f"{notifier.namespace}/{PREFIX}/"
+        self.namespace = notifier.namespace
+
+    def open(self) -> dict[str, dict[str, Any]]:
+        start = len(self.namespace) + 1
+        return {
+            nk[start:]: rec
+            for nk, rec in sorted(self.store.items().items())  # one read of the state file
+            if nk.startswith(self.pre) and rec and rec.get("state", "ok") != "ok"
+        }
+
+    def tag(self, key: str, rec: Mapping[str, Any]) -> str:
+        return str(rec.get("card") or key)
+
+    def put(self, key: str, rec: Mapping[str, Any]) -> None:
+        nk = f"{self.namespace}/{key}"
+        if self.store.get(nk) != rec:  # a pass with nothing new writes nothing
+            self.store.put(nk, dict(rec))
+
+
+def _card(by_member: Mapping[str, Any], key: str) -> Any:
+    """The card of a store key (``hub-message/source/module/item``)."""
+    from .message_words import card_of
+
+    _, sid, _module, item = key.split("/", 3)
+    if item == "_source":
+        return by_member.get(f"{sid}/_source")
+    return card_of(by_member, key.split("/", 1)[1])
 
 
 def send(
@@ -233,24 +275,28 @@ def send(
     people: Iterable[Any],
     now: float | None = None,
     muted: Iterable[str] = (),
+    names: Any = None,
 ) -> list[str]:
-    """Report every item and source to ``notifier``; the keys a message was sent for.  As
-    :meth:`.hub.StatusHub.notify`: a stale source is one message and its items are held, an
+    """Report every item and source to ``notifier``; per message sent, the key it was sent for.
+    As :meth:`.hub.StatusHub.notify`: a stale source is one message and its items are held, an
     ``unknown`` reading is not a recovery, and an item its source no longer reports is over.
+    The items of one card of the home page are one message, and one more when others join it; one
+    that leaves says nothing, the last one says that it is over.
     ``muted``: the items (``source/module/item``, ``source/_source``) dismissed by everyone
     (:func:`.dismiss.muted`): nothing is sent, and what was told is forgotten, so that an item
-    that is back is told again."""
+    that is back is told again.  ``names``: the plain names the signed-in pages use."""
     from homelabnext.notify import Message
 
     if not views.get("messages"):
         return []
+    from . import message_words as mw
+
     if not notifier.is_registered(PROBLEM_TITLE):
         notifier.register_pair(PROBLEM_TITLE, RECOVERY_TITLE)
     now = hub.clock() if now is None else now
     categories = views["messages"]["categories"]
     change = views["messages"]["change_category"]
     entries = views.get("sources") or {}
-    words = (views.get("words") or {}).get("sources") or {}
     levels = effective(views, people, now)
     srcs = hub.sources(now)
     dead = {s["id"] for s in srcs if s["state"] == "stale"}
@@ -262,14 +308,14 @@ def send(
     }
     rows = [r for r in obs if r["source"] not in dead]
     rows += [
-        {"source": s["id"], "module": s["module"], "item": "_source", "state": s["state"],
-         "summary": s["error"] or f"source {s['id']} is {s['state']}"}
+        {"source": s["id"], "module": s["module"], "item": "_source", "state": s["state"]}
         for s in srcs
-    ]  # fmt: skip
+    ]
     muted = set(muted)
-    sent: list[str] = []
     seen: set[str] = set()
     uncategorised: set[str] = set()
+    wrong: dict[str, tuple[str, str]] = {}  # key to (category, state): what is wrong now
+    over: dict[str, str] = {}  # key to the state it reads now; "" when no longer reported
     for row in rows:
         sid, item = row["source"], row["item"]
         key = f"{PREFIX}/{sid}/{row['module']}/{item}"
@@ -285,8 +331,7 @@ def send(
         if cid not in categories:  # never silently never sent
             uncategorised.add(sid)
             cid = change
-        category = categories[cid]
-        if not category.get("hub_sends", True):
+        if not categories[cid].get("hub_sends", True):
             continue
         if row["state"] == "unknown" and notifier.state_of(key) != "ok":
             continue  # not measured is not a recovery
@@ -295,54 +340,125 @@ def send(
             if not problem:
                 notifier.clear(key)  # over while off: nothing is owed about it later
             continue
-        sentence = " ".join(str(row["summary"]).split())[:_SENTENCE]
-        head = _head(category, words, sid, item)
-        msg = Message(
-            key=key,
-            title=PROBLEM_TITLE,
-            body=f"{head}: {sentence}" if problem else f"{head} is over: {sentence}",
-            level="warn",
-            priority=PRIORITY[levels[cid]] if problem else None,
-            tags=("status", cid),
-            topic=topic_of(views, cid),
-        )
-        if not problem:
-            msg = Message(key=key, title=PROBLEM_TITLE, body=msg.body, topic=msg.topic)
-        if notifier.report(key, "problem" if problem else "ok", msg):
-            sent.append(key)
+        if problem:
+            wrong[key] = (cid, row["state"])
+        elif notifier.state_of(key) != "ok":
+            over[key] = row["state"]
     for sid in sorted(uncategorised):
         print(f"hnx status messages: source {sid!r} has no category", file=sys.stderr)
-    pre = f"{notifier.namespace}/{PREFIX}/"
-    for nk in sorted(notifier.store.keys()):
-        key = nk[len(notifier.namespace) + 1 :]
-        if not nk.startswith(pre) or key in seen or key.split("/")[1] in dead:
-            continue
-        if notifier.state_of(key) == "ok":
+    told = _Told(notifier)
+    for key in told.open():
+        if key in seen or key.split("/")[1] in dead:
             continue
         _, sid, _module, item = key.split("/", 3)
         spec = hub.specs.get(sid)
         # a source the hub no longer has counts as the change category
         said = (entry_of(entries, sid, spec) if spec is not None else None) or {}
         cid = said["category"] if said.get("category") in categories else change
-        category = categories[cid]
         if (
             (f"{sid}/_source" if item == "_source" else f"{sid}/{_module}/{item}") in muted
             or said.get("no_switch")
             or _own_alarm(spec, item)
-            or not category.get("hub_sends", True)
+            or not categories[cid].get("hub_sends", True)
             or levels[cid] == "off"
         ):
             notifier.clear(key)  # over while off: nothing is owed about it later
+        else:
+            over[key] = ""
+
+    ctx, by_member = None, {}
+    if wrong or over:
+        try:
+            ctx = cards_context(hub, views, now, names)
+            by_member = mw.cards(ctx)
+        except Exception as exc:  # no card can be drawn: an alert is never held back by that
+            print(f"hnx status messages: cards: {type(exc).__name__}: {exc}", file=sys.stderr)
+            ctx, by_member = None, {}
+
+    # (card id, or the key of what has none; topic) to what is wrong on it: a card of sources of
+    # two topics is a message on each, so that no follower of either misses it
+    folded: dict[tuple[str, str], list[str]] = {}
+    for key, (cid, _state) in wrong.items():
+        card = _card(by_member, key)
+        on = (card.id if card is not None else key, topic_of(views, cid))
+        folded.setdefault(on, []).append(key)
+
+    sent: list[str] = []
+    for (cardid, topic), keys in folded.items():
+        records = told.open()
+        tags = {told.tag(k, records[k]) for k in keys if k in records}
+        tag = min(tags) if tags else f"{cardid}|{topic}"
+        same = {k: r for k, r in records.items() if told.tag(k, r) in tags}
+        new = [k for k in keys if k not in records]
+        title = body = ""
+        if new:
+            # the worst of the new ones speaks for them
+            first = min(new, key=lambda k: (wrong[k][1] != "fail", k.endswith("/_source"), k))
+            cid = wrong[first][0]
+            key = first.split("/", 1)[1]
+            if ctx is not None:
+                title, body = mw.words(
+                    views, ctx, _card(by_member, first), key, cid, wrong[first][1]
+                )
+            else:
+                title, body = categories[cid]["title"], mw.WHERE
+            level = max((levels[wrong[k][0]] for k in new), key=LEVELS.index)
+            msg = Message(
+                key=first,
+                title=title,
+                body=body,
+                level="warn",
+                priority=PRIORITY[level],
+                tags=("status", cid),
+                topic=topic,
+            )
+            if not notifier.report(first, "problem", msg, pair=PROBLEM_TITLE):
+                continue
+            sent.append(first)
+            rec = notifier.store.get(f"{notifier.namespace}/{first}")
+            for k in new:
+                told.put(k, {**rec, "card": tag, "words": title})
+        for k, rec in same.items():
+            told.put(k, {**rec, "card": tag, "words": title or rec.get("words", "")})
+        for k in keys:  # told before there were cards: the words are needed when it is over
+            rec = notifier.store.get(f"{notifier.namespace}/{k}")
+            if ctx is not None and not rec.get("words"):
+                card = _card(by_member, k)
+                said_now = mw.words(views, ctx, card, k.split("/", 1)[1], *wrong[k])[0]
+                told.put(k, {**rec, "card": tag, "words": said_now})
+
+    records = told.open()
+    ending: dict[str, list[str]] = {}
+    for key in over:
+        if key in records:
+            ending.setdefault(told.tag(key, records[key]), []).append(key)
+    for tag, keys in ending.items():
+        if any(told.tag(k, r) == tag and k not in over for k, r in records.items()):
+            for k in keys:  # it leaves a card that is still wrong
+                notifier.clear(k)
             continue
+        first = keys[0]
+        rec = records[first]
+        state = over[first]
+        if not state:
+            body = "It is no longer reported."
+        elif state == "ok":
+            body = "It is over."
+        else:
+            body = "It is no longer in alarm."
+        _, sid, _module, _item = first.split("/", 3)
+        words = rec.get("words") or (ctx.source_title(sid) if ctx is not None else sid)
         msg = Message(
-            key=key,
-            title=PROBLEM_TITLE,
-            body=f"{_head(category, words, sid, item)} is no longer reported.",
-            tags=("status", cid),
-            topic=topic_of(views, cid),
+            key=first,
+            title=mw.clip(f"Over: {words}", mw.TITLE_MAX),
+            body=mw.body_of(body),
+            tags=tuple(rec.get("tags") or ()),
+            topic=rec.get("topic"),
         )
-        if notifier.report(key, "ok", msg):
-            sent.append(key)
+        if notifier.report(first, "ok", msg, pair=PROBLEM_TITLE):
+            sent.append(first)
+            for k in keys[1:]:
+                notifier.clear(k)
     return sent
 
 
@@ -354,13 +470,15 @@ def announce(store: Any, views: Mapping[str, Any], sender: Any) -> int:
     block = views.get("messages")
     if not block:
         return 0
+    from .message_words import BODY_MAX, clip
+
     count = 0
     for seq, text in store.unannounced():
         sender.send(
             Message(
                 key=f"{PREFIX}-settings/{seq}",
                 title="Message settings changed",
-                body=text,
+                body=clip(text, BODY_MAX),
                 level="warn",
                 priority=PRIORITY["loud"],
                 tags=("status", "settings"),

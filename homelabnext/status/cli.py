@@ -328,8 +328,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     )
     p.add_argument(
         "--registers",
-        help="with --item-store: the register files serve reads, so that the cards are the "
-        "page's own",
+        help="with --messages or --item-store: the register files serve reads, so that the cards "
+        "and their words are the page's own",
+    )
+    p.add_argument(
+        "--guests", help="with --messages or --item-store: the guest directory serve reads, ditto"
     )
     agents_opt(p)
     p = sub.add_parser("render", help="write the static page and status.json")
@@ -1304,7 +1307,7 @@ def _item_facts(args, reg, specs, hub, clock: Callable[[], float]):
     from .hud_store import HudStore
 
     views = load_views(args.views, reg, specs)
-    names = _names(reg, None, _registers_site(args, clock))
+    names = _names(reg, getattr(args, "guests", None), _registers_site(args, clock))
     hud = HudSite(views, specs, clock=clock, names=names, details=hub.details)
     now = hub.clock()
     ctx = hud.context(
@@ -1371,6 +1374,8 @@ def _messages(args, reg, specs, hub, clock: Callable[[], float], *, mute: bool =
         namespace="messages" if live else "messages-shadow",
     )
     word = "sent" if live else "written, not sent"
+    # the names the signed-in pages use, so that a message says what its card says
+    names = _names(reg, getattr(args, "guests", None), _registers_site(args, clock))
     count = 0
     quiet: set[str] = set()
     # after a failed sweep the episodes are not recorded: what is dismissed is unknown too
@@ -1385,7 +1390,7 @@ def _messages(args, reg, specs, hub, clock: Callable[[], float], *, mute: bool =
     # each on its own: a change that cannot be told or marked told never holds back an alert
     for part in (
         lambda: messages.announce(store, views, sender) if store is not None else 0,
-        lambda: len(messages.send(hub, views, notifier, people, muted=quiet)),
+        lambda: len(messages.send(hub, views, notifier, people, muted=quiet, names=names)),
     ):
         try:
             count += part()
