@@ -18,6 +18,7 @@ description: Fills the inference slot with llama.cpp's llama-server, which serve
 owner: operator
 author: agent:claude
 status: draft
+state: git
 version: 0.1.0
 origin: {kind: in-tree}
 product:

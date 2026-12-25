@@ -9,6 +9,7 @@ description: Fills the static-hosting slot with Wingtip Pages, a hosted static s
 owner: platform-team
 author: agent:example-builder
 status: draft
+state: git
 version: 0.2.0
 origin:
   kind: in-tree

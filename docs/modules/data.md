@@ -1,12 +1,36 @@
 ---
 summary: 'Module manifest reference: the data block and lifecycle safety (export, import, retention), and how config, credentials and identifiers are declared.'
-summary_of: outline:sha256:7509be2ed23c2c39
+summary_of: outline:sha256:19ff84668c6ac10b
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: data, lifecycle safety and configuration
 
 > Part of [the module manifest](../modules.md) ([[modules]])
 > ([ADR-0027](../adr/0027-feature-and-provider-modules.md), accepted).
+
+## State class
+
+Every manifest says what state the module holds (`state`, ADR-0040 decision 1). `hnx modules check`
+refuses a class that disagrees with `data:`. Caches, scratch space, logs and data derived from
+elsewhere do not count as state, even on the host, so a module that keeps only those is `none` or `git`.
+
+| `state` | Meaning | `data:` |
+|---|---|---|
+| `none` | no persistent data anywhere | empty |
+| `git` | all it needs is in its directory or the overlay: rendered config, rules, content | empty |
+| `platform` | all its data is in platform slots | no `files`, `database` or `state` dataset |
+| `private` | it also keeps data on its own host | at least one of those |
+
+A `private` module's host dataset names the entry of the module's registry row `recovery` block
+that dumps it (`recovery: db`, ADR-0042 decision 2), and every entry is named by a dataset. A view
+that is rebuilt instead declares `recovery: rebuild` with `view_of` and `rebuild_from`. The module
+also names `lifecycle.backup` and `lifecycle.restore` playbooks.
+
+The in-tree modules that do not meet the last two rules yet are listed in
+`tools/module_state.allow.yml`. An entry that excuses nothing is refused, and the list's size is
+held by the allowlist ratchet. The list read is the one of the tree being checked (`--root`), and a
+public tree with `private` modules and no list is itself a problem. An overlay module is never excused. An `undeclared:` entry names data
+a `private` module keeps that no dataset declares yet, and excuses only the missing dataset.
 
 ## `data:` and lifecycle safety
 

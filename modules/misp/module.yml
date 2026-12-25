@@ -18,6 +18,7 @@ description: Fills the threat-intel slot with MISP, one compose_app project (app
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:
@@ -101,6 +102,7 @@ contributes:
 data:
   - id: database
     kind: database
+    recovery: db
     description: The application database as a mysqldump (zstd) beside a manifest of row counts and its sha256; the audit log table is excluded by design (own-system telemetry). Attachments are the event directories under the data root's files directory.
     export: {formats: [object-tree], via: role:misp}
     import: {formats: [object-tree], via: role:misp}

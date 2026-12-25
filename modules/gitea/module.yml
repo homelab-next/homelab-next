@@ -16,6 +16,7 @@ description: Fills the forge slot with Gitea, git over HTTPS and SSH plus an OCI
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:

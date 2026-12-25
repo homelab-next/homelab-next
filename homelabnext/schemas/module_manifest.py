@@ -852,6 +852,17 @@ def _defs() -> dict[str, Any]:
                     desc="The requirement or preference it lives in (required for a dataset in a slot; files, database and state live on the module's own host). It names only a cap, and an instance, the module requires or prefers; when the site resolves that slot to its fallback, the dataset moves there (with the fallback's data override).",
                 ),
                 "description": text(300),
+                "recovery": pat(
+                    "[a-z][a-z0-9_-]{0,31}",
+                    "For a dataset on the module's own host: the entry of the module's registry row recovery block that dumps it (ADR-0042 decision 2), or rebuild for a view that is rebuilt and not backed up (it then declares view_of and rebuild_from; ADR-0040 decisions 1 and 7).",
+                    32,
+                ),
+                "view_of": ref(
+                    "table_ref", "The platform dataset this one is a copy of (ADR-0040 decision 7)."
+                ),
+                "rebuild_from": ref(
+                    "table_ref", "What the view is rebuilt from (ADR-0040 decision 7)."
+                ),
                 "export": ref(
                     "data_io",
                     "Its exit copy, written by that role's export hook (relative to the module's data root).",
@@ -995,6 +1006,8 @@ def _defs() -> dict[str, Any]:
             {
                 "install": ref("playbook"),
                 "upgrade": ref("playbook"),
+                "backup": ref("playbook"),
+                "restore": ref("playbook"),
                 "remove": obj(
                     {
                         "playbook": ref("rel_path"),
@@ -1171,6 +1184,7 @@ def module_schema() -> dict[str, Any]:
             "owner",
             "author",
             "status",
+            "state",
             "version",
             "origin",
             "requires",
@@ -1194,6 +1208,10 @@ def module_schema() -> dict[str, Any]:
                 "description": "issuer:subject of whoever wrote the manifest. Reviews are never in the manifest: the overlay holds them, keyed by the module's tree digest.",
             },
             "status": {"enum": ["draft", "active", "deprecated", "retired"]},
+            "state": {
+                "enum": ["none", "git", "platform", "private"],
+                "description": "The module's state class (ADR-0040 decision 1): none keeps no persistent data anywhere; git needs only what is in its directory or the overlay (rendered config, rules, content); platform keeps all its data in platform slots; private also keeps files, database or state datasets on its own host.",
+            },
             "reason": text(300, "Why it is deprecated or retired."),
             "replaced_by": ref("module_id", "Another module (never itself; loader)."),
             "version": pat(

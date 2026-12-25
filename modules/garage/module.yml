@@ -15,6 +15,7 @@ description: Fills the object-store slot with Garage, a single-node S3 object st
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:

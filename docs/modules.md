@@ -94,6 +94,7 @@ path, so this rule is what keeps that path to the module's own package.
 manifest_version: "1.0"           # the schema version (const)
 id: external-collector            # == directory name; never a reserved id; core-* only for kind core
 kind: feature                     # provider | feature | core
+state: platform                   # none | git | platform | private (modules/data.md)
 title: / description: / owner: / author: (required) / status (+ reason, replaced_by) / version:
 origin: {kind: in-tree}           # or {kind: git, url, commit} | {kind: archive, url, sha256}
 bundle: {id: soc, group: threat-intel}             # feature only
@@ -110,9 +111,10 @@ egress:    none | [{host, to: [svc:...|internet], purpose, optional?}]
 contributes: {roles, services, status_sources, notify_pairs, scheduler_jobs, lake_tables,
               preflight, mcp_servers, agents, invariants, entry_points, detections,
               workflow_packs, docs, shared_config}
-data:      [{id, kind, table|prefix, via, description, export, import, retention}]
+data:      [{id, kind, table|prefix, via, description, export, import, retention,
+             recovery, view_of, rebuild_from}]
 config:    {<key>: {type, description, default, values, overlay}}
-lifecycle: {install, upgrade, remove: {playbook, export_first, discard_reason, audit}}
+lifecycle: {install, upgrade, backup, restore, remove: {playbook, export_first, discard_reason, audit}}
 ```
 
 Defaults, so the common case is short: `lifecycle.upgrade` is `install` (roles are idempotent),

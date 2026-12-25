@@ -19,6 +19,7 @@ description: Fills the media-automation slot with Sonarr, Radarr, Lidarr, Prowla
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:

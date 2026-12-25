@@ -1,0 +1,326 @@
+# SPDX-License-Identifier: Apache-2.0
+# What private modules still owe ADR-0040 decision 1 (homelabnext.modules.rules.state_problems):
+# a dataset on the module's host that no entry of its registry row's `recovery` block covers
+# (ADR-0042 decision 2), a module with no lifecycle backup and restore playbooks, and data a module
+# keeps that no dataset declares (`undeclared:` what is kept and where). An entry
+# goes when the gap is closed (one that excuses nothing is refused); a new module never joins the
+# list (tools/allowlist_ratchet.py counts it, and growth is its code owner's review).
+allow:
+  - module: alert-intake
+    dataset: state
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: assemblyline
+    dataset: results
+    reason: no registry row, and the role's backup copies files (its search snapshot is not built)
+  - module: audit-trail
+    dataset: spool
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: caddy
+    dataset: acme
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: caldera
+    dataset: operations
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: caldera
+    dataset: adversaries
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: caldera
+    dataset: agents
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: caldera
+    dataset: artifacts
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: cape
+    dataset: results
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: cti-pipeline
+    dataset: store
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: cti-research
+    dataset: records
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: daily-brief
+    dataset: briefs
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: dfir-iris
+    dataset: database
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: dfir-iris
+    dataset: files
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: documents
+    dataset: library
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: freshrss
+    dataset: accounts
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: garage
+    dataset: store
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: gateway
+    dataset: usage
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: ghidra
+    dataset: results
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: ghidra
+    dataset: projects
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: gitea
+    dataset: instance
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: honeypot
+    dataset: state
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: iceberg-rest
+    dataset: catalog
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: intel-ingest
+    dataset: state
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: lab-checks
+    dataset: results
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: lake-writer
+    dataset: state
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: media-automation
+    dataset: config
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: media
+    dataset: config
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: nifi
+    dataset: state
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: ntfy
+    dataset: auth
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: ntfy
+    dataset: cache
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: openproject
+    dataset: attachments
+    reason: the row's pg-dump entry dumps the database only; the attachments archive has no entry
+  - module: openwebui
+    dataset: app-data
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: orchestration
+    dataset: store
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: prowler
+    dataset: state
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: publishing
+    dataset: published-manifest
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: raptor
+    dataset: runs
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: research
+    dataset: accounts
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: retro-hunt
+    dataset: state
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: risk-score
+    dataset: ledger
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: source-census
+    dataset: state
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: stackstorm
+    dataset: database
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: stratus
+    dataset: results
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: synapse-cortex
+    dataset: graph
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: technitium
+    dataset: zones
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: tts
+    dataset: voice
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: vector
+    dataset: state
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: velociraptor
+    dataset: server-state
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: vulnerability-intake
+    dataset: spool
+    reason: no registry row to carry a recovery block, and the role has no backup schedule
+  - module: wazuh
+    dataset: manager-state
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: wazuh
+    dataset: alert-index
+    reason: no recovery block on the registry row, and the role has no backup schedule
+  - module: alert-intake
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: assemblyline
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: audit-trail
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: caddy
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: caldera
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: cape
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: cti-pipeline
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: cti-research
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: daily-brief
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: dfir-iris
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: documents
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: freshrss
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: garage
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: gateway
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: ghidra
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: gitea
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: honeypot
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: iceberg-rest
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: intel-ingest
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: intelowl
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: keycloak
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: lab-checks
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: lake-writer
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: lakekeeper
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: media-automation
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: media
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: misp
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: nifi
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: ntfy
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: openproject
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: openwebui
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: orchestration
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: prowler
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: publishing
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: raptor
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: research
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: retro-hunt
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: risk-score
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: source-census
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: stackstorm
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: stratus
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: synapse-cortex
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: technitium
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: tts
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: vector
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: velociraptor
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: vulnerability-intake
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: vulnerability-scanner
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: wazuh
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: prometheus
+    undeclared: the metric sample database, under <data root>/tsdb
+    reason: no dataset declares it (no export, import or retention is written for it)
+  - module: prometheus
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: research-intake
+    undeclared: the files taken in, under /srv/research/incoming, and their index, under <data root>/index
+    reason: no dataset declares it (no export, import or retention is written for it)
+  - module: research-intake
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: atomic-red-team
+    undeclared: the run records, under <data root>/runs
+    reason: no dataset declares it (no export, import or retention is written for it)
+  - module: atomic-red-team
+    lifecycle: [backup, restore]
+    reason: the role has backup and restore tasks, and the module has no playbook that runs them

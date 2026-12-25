@@ -474,6 +474,102 @@ def _staging_proof_allowed() -> dict[str, str]:
     return {e["module"]: e["reason"] for e in doc.get("allow", [])}
 
 
+#: the counted list of private datasets with no recovery entry, of private modules with no backup
+#: or restore playbook, and of private modules that keep data no dataset declares (ADR-0040
+#: decision 1; tools/allowlist_ratchet.py counts it)
+MODULE_STATE_ALLOW = "tools/module_state.allow.yml"
+
+
+def _module_state_allowed(root: Path) -> dict[str, tuple[set[str], set[str], bool]] | None:
+    """Module id to (dataset ids, lifecycle steps, has an undeclared entry) of the
+    ``tools/module_state.allow.yml`` of the tree at ``root``; None when that tree has none.  An
+    entry names a module, a reason and exactly one of ``dataset``, ``lifecycle`` (a list of
+    ``backup`` and ``restore``, not empty) and ``undeclared`` (one line: what the module keeps and
+    where)."""
+    path = root / MODULE_STATE_ALLOW
+    if not path.is_file():
+        return None
+    try:
+        # the tree's own file, so not under the size cap on a module's files
+        doc = parse_yaml(path.read_text(encoding="utf-8"))
+        entries = doc.get("allow", [])
+    except (OSError, UnicodeDecodeError, Unreadable, AttributeError) as exc:
+        raise LoaderError(f"{path}: {exc}") from None
+    out: dict[str, tuple[set[str], set[str], bool]] = {}
+    for e in entries:
+        if not _state_entry(e):
+            raise LoaderError(
+                f"{path}: an entry is a module, a reason and one of dataset, lifecycle and "
+                "undeclared"
+            )
+        datasets, hooks, undeclared = out.get(e["module"], (set(), set(), False))
+        if "dataset" in e:
+            datasets.add(e["dataset"])
+        elif "lifecycle" in e:
+            hooks.update(e["lifecycle"])
+        else:
+            undeclared = True
+        out[e["module"]] = (datasets, hooks, undeclared)
+    return out
+
+
+def _state_entry(e: Any) -> bool:
+    """Whether ``e`` is one well-formed entry of ``tools/module_state.allow.yml``."""
+
+    def text(v: Any) -> bool:
+        return isinstance(v, str) and bool(v.strip())
+
+    kinds = ("dataset", "lifecycle", "undeclared")
+    if not isinstance(e, dict) or set(e) - {"module", "reason", *kinds}:
+        return False
+    if not text(e.get("module")) or not text(e.get("reason")) or sum(k in e for k in kinds) != 1:
+        return False
+    if "lifecycle" in e:
+        steps = e["lifecycle"]
+        return isinstance(steps, list) and bool(steps) and all(s in mr.PRIVATE_HOOKS for s in steps)
+    return text(e.get("dataset", e.get("undeclared")))
+
+
+class _StateDebt:
+    """Which ``tools/module_state.allow.yml`` judges which module: the list of the tree the module
+    is in (the parent of its root), never of the installed package.  An overlay module is never
+    excused.  A fixture root without a list of its own (its copies of public modules are judged as
+    the public ones are) takes the source checkout's, where there is one."""
+
+    def __init__(self, tree: Tree) -> None:
+        self._tree = tree
+        self._lists: dict[Path, dict[str, tuple[set[str], set[str], bool]] | None] = {}
+        #: public trees that need a list and have none: one problem each, not one per module
+        self.missing = sorted(
+            {
+                d.parent.parent
+                for n, d in tree.dirs.items()
+                if tree.origin[n] == "public"
+                and tree.mods[n].get("state") == "private"
+                and self._of(d.parent.parent) is None
+            }
+        )
+
+    def _of(self, root: Path) -> dict[str, tuple[set[str], set[str], bool]] | None:
+        if root not in self._lists:
+            self._lists[root] = _module_state_allowed(root)
+        return self._lists[root]
+
+    def excused(self, name: str) -> tuple[set[str], set[str], bool] | None:
+        """The module's entries (empty when it has none), or None when its tree's list is
+        missing, so its state rules cannot be judged."""
+        origin, root = self._tree.origin[name], self._tree.dirs[name].parent.parent
+        debt = None
+        if origin != "overlay":
+            if origin == "public" and root in self.missing:
+                return None
+            debt = self._of(root)
+            checkout = paths.checkout_root()
+            if debt is None and origin == "fixture" and checkout is not None:
+                debt = self._of(checkout)
+        return (debt or {}).get(name, (set(), set(), False))
+
+
 def parse_yaml(text: str) -> Any:
     """YAML text with duplicate keys and aliases refused and deep nesting refused."""
     from homelabnext._yaml import ExpansionRefused, NestedTooDeeply
@@ -642,7 +738,7 @@ def _contained(mod_dir: Path, rel: str) -> str | None:
 def lifecycle_playbooks(doc: Doc) -> Iterator[str]:
     """The module-relative path of every lifecycle playbook a manifest names (what the apply
     path runs on a host, as root)."""
-    for step in ("install", "upgrade", "remove"):
+    for step in ("install", "upgrade", "backup", "restore", "remove"):
         e = doc.get("lifecycle", {}).get(step)
         if isinstance(e, dict) and isinstance(e.get("playbook"), str):
             yield e["playbook"]
@@ -1794,6 +1890,16 @@ def check(
     module_schema = _schema("platform", "module.schema.json")
     valid: dict[str, Doc] = {}
     exempted = []
+    listed = unhooked = unnamed = 0
+    state_debt = _StateDebt(tree)
+    problems += [
+        Problem(
+            "modules",
+            f"{root}: the public tree has no {MODULE_STATE_ALLOW}, so the state rules of its "
+            "modules were not judged",
+        )
+        for root in state_debt.missing
+    ]
     for n in sorted(tree.mods):
         m, d = tree.mods[n], tree.dirs[n]
         errs = _errors(module_schema, m)
@@ -1822,6 +1928,12 @@ def check(
                 problems += [
                     Problem(n, p) for p in mr.staging_proof_problems(m, _staging_proof_allowed())
                 ]
+            excused = state_debt.excused(n)
+            if excused is not None:
+                problems += [Problem(n, p) for p in mr.state_problems(m, d, load, *excused)]
+                listed += len(excused[0])
+                unhooked += 1 if excused[1] else 0
+                unnamed += 1 if excused[2] else 0
         except Unreadable as exc:
             problems.append(Problem(n, str(exc)))
             continue
@@ -1840,6 +1952,12 @@ def check(
         notes.append(
             "the fixture root's modules may omit roles/ and playbooks/ (the examples ship no "
             f"Ansible): {', '.join(exempted)}"
+        )
+    if listed or unhooked or unnamed:
+        notes.append(
+            f"{listed} dataset(s) with no recovery entry, {unhooked} module(s) with no lifecycle "
+            f"backup or restore and {unnamed} module(s) with undeclared data are listed in "
+            f"{MODULE_STATE_ALLOW}"
         )
     unvalidated = _unvalidated_kinds(valid)
     if unvalidated:

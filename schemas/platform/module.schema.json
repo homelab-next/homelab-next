@@ -15,6 +15,7 @@
     "owner",
     "author",
     "status",
+    "state",
     "version",
     "origin",
     "requires"
@@ -60,6 +61,15 @@
         "deprecated",
         "retired"
       ]
+    },
+    "state": {
+      "enum": [
+        "none",
+        "git",
+        "platform",
+        "private"
+      ],
+      "description": "The module's state class (ADR-0040 decision 1): none keeps no persistent data anywhere; git needs only what is in its directory or the overlay (rendered config, rules, content); platform keeps all its data in platform slots; private also keeps files, database or state datasets on its own host."
     },
     "reason": {
       "type": "string",
@@ -2238,6 +2248,20 @@
           "minLength": 1,
           "maxLength": 300
         },
+        "recovery": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$(?!\\n)",
+          "description": "For a dataset on the module's own host: the entry of the module's registry row recovery block that dumps it (ADR-0042 decision 2), or rebuild for a view that is rebuilt and not backed up (it then declares view_of and rebuild_from; ADR-0040 decisions 1 and 7)."
+        },
+        "view_of": {
+          "$ref": "#/$defs/table_ref",
+          "description": "The platform dataset this one is a copy of (ADR-0040 decision 7)."
+        },
+        "rebuild_from": {
+          "$ref": "#/$defs/table_ref",
+          "description": "What the view is rebuilt from (ADR-0040 decision 7)."
+        },
         "export": {
           "$ref": "#/$defs/data_io",
           "description": "Its exit copy, written by that role's export hook (relative to the module's data root)."
@@ -2626,6 +2650,12 @@
           "$ref": "#/$defs/playbook"
         },
         "upgrade": {
+          "$ref": "#/$defs/playbook"
+        },
+        "backup": {
+          "$ref": "#/$defs/playbook"
+        },
+        "restore": {
           "$ref": "#/$defs/playbook"
         },
         "remove": {

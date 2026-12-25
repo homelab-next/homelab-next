@@ -20,6 +20,7 @@ description: Runs a site-built, sha256-pinned threat-intelligence app as module-
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 bundle: {id: soc, group: threat-intel}

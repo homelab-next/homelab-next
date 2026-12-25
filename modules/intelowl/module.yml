@@ -18,6 +18,7 @@ description: Fills the enrichment slot with IntelOwl as compose_app containers; 
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:
@@ -85,6 +86,7 @@ contributes:
 data:
   - id: database
     kind: database
+    recovery: db
     description: The PostgreSQL database - every job and report, analyzer and playbook configuration, account and API token - as pg_dump's custom format with a sha256 listing.
     export: {formats: [object-tree], via: role:intelowl}
     import: {formats: [object-tree], via: role:intelowl}

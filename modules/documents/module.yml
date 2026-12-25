@@ -19,6 +19,7 @@ description: Fills the documents slot with Paperless-ngx and its broker as compo
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:

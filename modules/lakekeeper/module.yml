@@ -15,6 +15,7 @@ description: Fills the lake-catalog slot with Lakekeeper over PostgreSQL, one wa
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:
@@ -81,6 +82,7 @@ contributes:
 data:
   - id: catalog
     kind: database
+    recovery: catalog-db
     description: The catalog database (PostgreSQL, dumped in custom format) - the warehouse, the namespaces, the tables and the pointer to each table's current metadata file; the data itself is in the object store.
     export: {formats: [object-tree], via: role:lakekeeper}
     import: {formats: [object-tree], via: role:lakekeeper}

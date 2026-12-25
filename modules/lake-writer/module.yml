@@ -15,6 +15,7 @@ description: Commits the OCSF batches the log pipeline stages in the object stor
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 bundle: {id: soc, group: lake}

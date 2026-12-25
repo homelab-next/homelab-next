@@ -13,6 +13,7 @@ description: Reads every module manifest, checks it against the site's selection
 owner: platform-team
 author: agent:example-builder
 status: draft
+state: git
 version: 0.1.0
 origin: {kind: in-tree}
 requires: {}

@@ -20,6 +20,7 @@ description: Fills the research slot with Local Deep Research, one compose_app c
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:
