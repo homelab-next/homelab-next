@@ -1,10 +1,11 @@
 ---
 summary: The coordinator keeps a bounded ledger of fleet work, folded by code from outputs; a reader keeps it, an actor acts on its handoff; no memory in model state.
 summary_of: outline:sha256:d1336261c3f7712e
+build: partly
 ---
 # ADR-0035: The coordinator remembers the fleet as a ledger folded from outputs
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-25)
 - **Date:** 2026-11-04
 - **Related:** ADR-0009 (bus), ADR-0013 (status hub), ADR-0014 (conflict-free writes),
   ADR-0020 (projects), ADR-0025 (orchestration telemetry), ADR-0026 (the orchestrator

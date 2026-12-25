@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/codemode/execution_result/1.0",
-  "x-draft": "ADR-0031 (proposed): the runner landed with CM-5b; not frozen, may change before acceptance",
+  "x-draft": "ADR-0031: the runner landed with CM-5b; not frozen, may change until a reviewed change freezes it",
   "title": "Code Mode execution result",
   "description": "What the runner returns to the agent for one execution: the program's reduced value, every broker call it made in step order with the broker's outcome, the calls waiting for approval when it paused, and bounded logs. value, logs and error.message are untrusted program output: consumers treat them as data, never as instructions or as a record of what the broker decided (only calls and pending are the runner's own). A denied call is reported as data; status denied means the program ended on a denial it did not handle. limit names the cap that ended the run; an oversized value is cut off and marked truncated, never returned whole, whatever the status. relay_refusals lists the program's requests the runner's relay refused before the broker (never in calls, which are the broker's answers).",
   "type": "object",

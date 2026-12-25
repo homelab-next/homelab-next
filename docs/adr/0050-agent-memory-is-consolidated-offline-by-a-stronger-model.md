@@ -1,10 +1,11 @@
 ---
 summary: A scheduled pass, run by a stronger model, checks each agent's memory against its transcripts and promotes, corrects or retires it as sourced revisions.
 summary_of: outline:sha256:20385de93a54679b
+build: none
 ---
 # ADR-0050: Agent memory is consolidated offline, by a stronger model
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-25)
 - **Date:** 2026-11-08
 - **Related:** ADR-0026 (stage 3, the agent-runner contract; prompt assembly, PR 2.4), ADR-0032
   (context in levels), ADR-0035 (the coordinator's ledger), ADR-0038 (the gateway), ADR-0045 (the
