@@ -20,6 +20,11 @@ const box = (left, top, width, height) => ({ left, top, width, height, right: le
 
 const settle = async () => { for (let n = 0; n < 40; n += 1) await new Promise((done) => setImmediate(done)); };
 
+/** Lets jsdom's own timers of 0 ms run (a moved selection, a stored value): they may not be due yet. One that waits longer stays. */
+const dueTimers = async (left) => {
+  for (const end = performance.now() + 250; left() && performance.now() < end;) await new Promise((done) => setImmediate(done));
+};
+
 const words = (node) => node.textContent.replace(/\s+/g, " ").trim();
 
 async function scenario(input) {
@@ -251,6 +256,7 @@ const DO = {
   at: async (path) => { dom.window.close(); stored = {}; session = {}; start(new URL(path, input.url).href); await settle(); },
   forget: () => { asked = []; },
   linger: () => { setTimeout(() => {}, 30000); }, // for the driver's own test: a timer of node
+  soon: () => { setTimeout(() => {}, 40); }, // and one that is about to run
 };
 
 start(input.url);
@@ -276,6 +282,7 @@ async function serve() {
     try {
       const said = await scenario(JSON.parse(line));
       await settle(); // what comes late comes now, and is this scenario's
+      await dueTimers(timersOfNode);
       if (timersOfNode()) throw new Error("the scenario left a timer of node running");
       process.stdout.write(said + "\n");
     } catch (err) {

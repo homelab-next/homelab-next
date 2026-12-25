@@ -96,6 +96,16 @@ def test_a_scenario_that_goes_wrong_fails_alone(lab, driver, steps, why):
 
 
 @in_jsdom
+def test_a_timer_that_is_about_to_run_is_not_left_over(lab, driver):
+    """jsdom sets timers of 0 ms itself, and a fast scenario ends before they ran."""
+    good = scenario(told(lab), "look", url=AT_REQUEST)
+    before = driver.ask(good)
+    first = driver.proc
+    assert json.loads(driver.ask(scenario(told(lab), "soon", url=AT_REQUEST)))["errors"] == []
+    assert driver.ask(good) == before and driver.proc is first
+
+
+@in_jsdom
 def test_the_shared_process_ends_with_its_input(lab, driver):
     driver.ask(scenario(told(lab), "look", url=AT_REQUEST))
     proc = driver.proc

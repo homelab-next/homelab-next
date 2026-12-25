@@ -265,6 +265,7 @@ async function run({ base, headers, scenario, arg }, io) {
     if (arg === "throws") { throw new Error("a fault that throws"); }
     if (arg === "hangs") { await new Promise(() => {}); }
     if (arg === "lingers") { setTimeout(() => {}, 30000); }  // a timer of node
+    if (arg === "soon") { setTimeout(() => {}, 40); }  // one that is about to run
     if (arg === "rejects") { w.eval("Promise.reject(new Error('a fault nobody catches'))"); await wait(10); }
     if (arg === "leaves") {  // says what it found, then leaves something of every kind
       out.found = w.localStorage.length + w.sessionStorage.length;
@@ -336,6 +337,11 @@ function ownConsole() {
 
 const settle = async () => { for (let n = 0; n < 40; n += 1) await new Promise((done) => setImmediate(done)); };
 
+/** Lets jsdom's own timers of 0 ms run (a moved selection, a stored value): they may not be due yet. One that waits longer stays. */
+const dueTimers = async (left) => {
+  for (const end = performance.now() + 250; left() && performance.now() < end;) await new Promise((done) => setImmediate(done));
+};
+
 async function serve() {
   let own = ownConsole();
   const die = (err) => {
@@ -354,6 +360,7 @@ async function serve() {
       await net.rest();
       window.close();
       await settle(); // what comes late comes now, and is this scenario's
+      await dueTimers(timersOfNode);
       if (timersOfNode()) throw new Error("the scenario left a timer of node running");
       process.stdout.write(JSON.stringify({ out, ...own.said }) + "\n");
     } catch (err) {
