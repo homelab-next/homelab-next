@@ -135,6 +135,26 @@ def test_a_board_grant_without_a_board_file_is_refused(tmp_path):
     assert r.returncode != 0 and "agent_facts_board_file" in r.stdout
 
 
+@pytest.mark.parametrize("place", ["", "lib/fleet.json", "/home/someone/fleet.json"])
+def test_a_fleet_record_grant_needs_its_file(tmp_path, place):
+    callers = [{"user": "mgr", "agent": "manager", "tools": ["fleet_record"]}]
+    values = site(tmp_path, agent_facts_callers=callers, agent_facts_fleet_record_file=place)
+    r = run_role(tmp_path, str(ROLE), "readiness", values)
+    assert r.returncode != 0 and "agent_facts_fleet_record_file" in r.stdout
+    values["agent_facts_fleet_record_file"] = "/srv/fleet/record.json"
+    r = run_role(tmp_path, str(ROLE), "readiness", values)
+    assert "All assertions passed" in r.stdout, r.stdout + r.stderr
+
+
+def test_the_fleet_record_file_is_written_only_when_set():
+    """An installed release that does not know the key refuses the whole settings file."""
+    text = (ROLE / "vars" / "main.yml").read_text()
+    assert (
+        "combine({'fleet_record_file': agent_facts_fleet_record_file} if agent_facts_fleet_record_file else {})"
+        in text
+    )
+
+
 @pytest.mark.parametrize("dir_exists", [True, False], ids=["directory", "no-directory"])
 def test_check_mode_passes_before_the_group_and_account_exist(tmp_path, dir_exists):
     """``--check`` creates neither, so nothing after them may be handed to them yet."""
