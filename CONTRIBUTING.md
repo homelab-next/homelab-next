@@ -223,7 +223,8 @@ and an entry that no longer excuses anything fails the lint.
 - `tools/allowlist_ratchet.py`: the suppression lists only grow by a reviewed change. It counts
   the `allow:` globs of `tools/product_names.yml`, the entries of
   `tools/no_raw_endpoints.allow.yml` and of `tools/scripts.allow.yml`, the `allow:` entries of
-  the other gates' `tools/*.allow.yml` files (an absent one counts as empty), and the lines
+  the other gates' `tools/*.allow.yml` files (an absent one counts as empty), the accepted results of
+  `tools/codeql.baseline.json`, and the lines
   carrying a `scrub-allow` or an inline `no-raw-endpoint: allow` marker, and holds each count to
   `tools/allowlist_counts.yml`. A list above its count fails: raise the count in the same change
   (a code-owned file, so the raise is the code owner's to review). A list below its count fails
@@ -331,6 +332,32 @@ and an entry that no longer excuses anything fails the lint.
   `pytestmark = pytest.mark.shard_by_module` goes to one shard whole, so its module fixtures run
   once (the packaging builds do). Branch protection requires `test-ok`, the
   one stable check name. Locally, `make test` still runs the suite whole.
+
+## CodeQL results
+
+`codeql.yml` analyses Python, Go and the workflows, and `tools/sarif_gate.py` then fails the job on
+a new result: level `error`, or a `security-severity` of 4.0 or more (ADR-0048, decision 2). A
+result marked as suppressed in the SARIF counts like any other. A result is known by rule, path and
+CodeQL's line fingerprint, so a moved line is not new. The script that judges is the base commit's.
+Until the base has one, the run says that nothing is gated and passes.
+
+Fix the result if you can. To accept one instead (a false positive, or a risk taken on purpose):
+
+1. Copy the rule, path and fingerprint from the gate's `new:` line into
+   `tools/codeql.baseline.json`, and say why in `reason`, which may not be empty:
+
+   ```json
+   {"results": [{"rule": "py/example-rule", "path": "tools/example.py",
+                 "fingerprint": "0123456789abcdef:1", "reason": "why this is accepted"}]}
+   ```
+
+2. Run `make allowlist-counts` with `--grow`
+   (`python tools/allowlist_ratchet.py --update --grow .`), so that the code owner of
+   `tools/allowlist_counts.yml` sees the list grow.
+
+An entry whose result is gone fails the gate too: remove it, then run `make allowlist-counts`.
+Dismissing an alert on GitHub does not clear the gate: the analysis reports the result all the same.
+A result about a whole file has the fingerprint `file`.
 
 ## Random-input tests (fuzz)
 

@@ -429,6 +429,13 @@ before every push.
    `tools/codeql.baseline.json` (added to `ratchets.yml`), and the required check. Tests prove the
    gate on recorded SARIF: a new error-level result fails, a baselined one passes, a moved line with
    the same fingerprint passes, a shrunk baseline passes.
+
+   *Note, 2026-12-25:* the gate and the baseline are built. The script that judges is the base
+   commit's; the baseline is the change's own, so a change can add an entry, and
+   `tools/allowlist_counts.yml` (the ratchet that stands where `ratchets.yml` was planned) shows the
+   growth to its code owner; no label is read. The first list holds the 36 results that had been
+   dismissed as alerts before, each with its reason. Making `analyze (go)` a required check is a ruleset
+   setting outside this repository's files.
 10. **The build-vs-buy ledger and fuzz coverage** (decisions 1 and 5): `docs/in-house.yml` (added
     to `tools/ratchets.yml` and to the leak-gates class of `review-tiers.yml`), the generated page,
     `in_house_check.py` under `tools/`, `fuzz_coverage.py` under `tools/` in the `schemas` job, and the nightly
