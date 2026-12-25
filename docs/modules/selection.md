@@ -34,6 +34,7 @@ grants:     {publish: [...], egress: {<module>: {<host role>: [internet|external
              cloud_models: {<module>: [mdl:<role>]}}
 scope:      {trusted: {wan, nets, tooling}, target, exclude: {unattended_mutation, offensive}}
 lab_table_namespaces: [{namespace, why}]          # the lake namespaces that are the lab's own
+lab_volumes: [{name, why}]                        # mounts and volumes the lab keeps (census)
 tlp_readers: [{reader, ceiling, write?, why}]     # every lake reader's TLP ceiling (ADR-0033)
 lake_catalog: <name>                              # the catalog their rules reach (with tlp_readers)
 ```
@@ -101,6 +102,10 @@ is not in the tree). In the private overlay, adding a namespace or dropping the 
 human-approve (`hnx site review-tier`); removing a namespace, changing a `why` or declaring the list
 where it was absent (every other namespace is then judged) is owner, and a list that is not a list
 of distinct `{namespace, why}` at either end (a `null` included) fails the gate.
+
+`lab_volumes` (optional) lists the mounts and volumes the census finds that no module declares
+and the lab keeps, each by the name the check prints ([what the census gathers](census.md)). Any
+change to it is human-approve.
 
 ### Incumbents: slots served outside modules
 

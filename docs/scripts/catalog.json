@@ -1140,6 +1140,24 @@
     },
     {
       "exit": {
+        "0": "answered; what could not be read is listed under unread, never reported as empty",
+        "1": "the arguments are not absolute paths"
+      },
+      "id": "data-volumes",
+      "inputs": "the module data root, the container engine's command and socket, the kernel's mount table",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "per item its kind and name, a count of unused anonymous volumes, and what could not be read and why (JSON, as an Ansible module)",
+      "owner": "platform",
+      "path": "ansible/roles/module_census/library/data_volumes.py",
+      "purpose": "List the names of what a host persists under the module data root (folders, mount points, writable container binds) and its container volumes, never contents, for the module census.",
+      "status": "active",
+      "trigger": [
+        "role:module_census"
+      ]
+    },
+    {
+      "exit": {
         "0": "no reference remains",
         "1": "references remain",
         "2": "usage error"

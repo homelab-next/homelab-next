@@ -2,7 +2,7 @@
 summary: Modules declare their state class, never touch another module's storage, label and collect what they create, and are replaced by one gated protocol.
 summary_of: outline:sha256:4e8e72e0301c8f94
 build: partly
-build_done: 5
+build_done: 6
 build_total: 14
 ---
 # ADR-0040: Make modules replaceable by construction
@@ -411,7 +411,7 @@ nothing implements it.
 
 ### Status of the build (2026-12-25)
 
-Plan steps against the tree. Rows 2, 3, 5, 7, 9, 10, 13 and 16 were checked on 2026-12-25, the others
+Plan steps against the tree. Rows 2, 3, 4, 5, 7, 9, 10, 13 and 16 were checked on 2026-12-25, the others
 on 2026-12-19. "Built" means present in homelab-next. The numbers are the steps above; the status
 line above is unchanged.
 
@@ -420,7 +420,7 @@ line above is unchanged.
 | 1 This ADR and the `Amended-by` lines | Built |
 | 2 State class in the schema | Built. Every manifest declares `state`, `homelabnext/modules/rules.py` has `state_problems`, and `hnx modules check` runs it. What modules still owe (datasets with no recovery entry, no lifecycle backup or restore playbook) is counted in `tools/module_state.allow.yml`, which cannot grow without a reviewed count. It also names three modules that keep data no dataset declares (`undeclared:`) |
 | 3 Undeclared volumes and the backup manifest clause | Built. `hnx modules check` reads the roles (`homelabnext/modules/mounts.py`); what they miss today is counted as `mount:` entries in `tools/module_state.allow.yml`. What it does not see is listed under "Not seen" in docs/modules/data.md. `compose_app`'s manifest names named volumes; some roles that write their own manifest leave paths outside the data root out of it |
-| 4 Census `volumes` | Not built. The census kinds are `units`, `rows`, `mcp_servers`, `agents` and `tables` (`homelabnext/modules/loader.py`) |
+| 4 Census `volumes` | Built. `module_census` lists names (the role's `data_volumes` module) and `hnx modules check --running` flags what no selected module declares. It runs as root only with `module_census_volumes_become`; without it a host whose connection user may not ask the container engine reports its volumes and binds as not gathered. Docs: docs/modules/census.md |
 | 5 Status hub through a status source | Built. `hnx orchestration status-source` writes the file and `hnx status serve --orchestration-source` reads it; `--orchestration` is the deprecated alias, and `tests/status/test_status_no_foreign_sqlite.py` is the guard |
 | 6 Cross-module storage rules | Not built |
 | 7 Export and import on records, cases, secrets and projects | Partly built. Records, cases and projects have portable fakes (`conformance/fakes/portable.py`) that the `migration` suite round-trips. Their protocols have no `export` or `import_` of their own; secrets has none, and there is no encrypted export and no coverage test |

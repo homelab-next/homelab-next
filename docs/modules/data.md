@@ -80,7 +80,8 @@ Not seen:
   neither itself nor in what its names are defined as;
 - in a template, loop values past the first 64 combinations.
 
-The planned census `volumes` kind is the check on a running host.
+The census `volumes` kind is the check on a running host
+([what the census gathers](census.md#what-the-census-gathers)).
 
 What in-tree modules miss today is listed in `tools/module_state.allow.yml` as `mount:` entries.
 

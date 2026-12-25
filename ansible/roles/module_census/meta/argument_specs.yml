@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 argument_specs:
   main:
-    short_description: List each host's enabled and active fleet units, the sockets it listens on and, on a lake catalog host, the tables its catalog holds (read-only) and write the answers on the controller.
+    short_description: List each host's enabled and active fleet units, the sockets it listens on, the names of what it persists and, on a lake catalog host, the tables its catalog holds (read-only) and write the answers on the controller.
     options:
       module_census_dir: &dir
         type: path
@@ -11,6 +11,10 @@ argument_specs:
         type: str
         description: "The systemctl command each host runs (a test points it at a stand-in)."
         default: systemctl
+      module_census_volumes_become:
+        type: bool
+        description: "true: this one task runs as root, so that the container engine's volumes are seen (the task that lists what the host persists, names only)."
+        default: false
       module_census_pairs_dir:
         type: path
         description: "Where the notifier owners write the notify pairs they hold, <dir>/<owner>/pairs.json (owners broker and status; homelabnext.notify.record): read in one step by the role's notify_pairs_records module, never through a link at any step, from directories no one but their owner may write; a record missing means the host holds none of that owner."

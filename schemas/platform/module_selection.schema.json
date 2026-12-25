@@ -1027,6 +1027,33 @@
       },
       "description": "The lake namespaces that are the lab's own, outside every module and the core. With the list, a gathered table in a namespace no module id binds, not the core's and not listed is a problem; without it such a table is not judged. A namespace that is a module id's (the id with - read as _), the core's, or listed twice is refused (loader)."
     },
+    "lab_volumes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "why"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 540,
+            "pattern": "^[A-Za-z0-9._/@:+=~%-]+$(?!\\n)",
+            "description": "The mount or volume exactly as the check prints it."
+          },
+          "why": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "What the lab keeps there."
+          }
+        }
+      },
+      "description": "Mounts and volumes the hosts report that no module declares and the lab keeps (ADR-0040 plan step 4): the check does not report them."
+    },
     "tlp_readers": {
       "type": "array",
       "uniqueItems": true,

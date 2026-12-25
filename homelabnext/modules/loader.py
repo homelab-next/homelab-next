@@ -129,7 +129,7 @@ INVENTORY_KINDS = ("units", "rows", "mcp_servers", "agents", "tables")
 #: (:func:`labelled_problems`), not by a declared name
 LABELLED_KINDS = ("sso_clients", "dns_records", "firewall_rules", "secrets")
 #: every kind an inventory can name in ``not_gathered``
-GATHERABLE_KINDS = INVENTORY_KINDS + LABELLED_KINDS
+GATHERABLE_KINDS = (*INVENTORY_KINDS, "volumes", *LABELLED_KINDS)
 #: contributed kinds validated against a record type (the rest are checked for containment only)
 VALIDATED_KINDS = (
     "mcp_servers",  # platform/mcp_server
@@ -1814,7 +1814,129 @@ def running_problems(
     if isinstance(inventory.get("notify_pairs"), list):
         out += running_pair_problems(tree, sel, inventory["notify_pairs"], core)
     out += labelled_problems(sel, inventory)
+    out += volume_problems(tree, site, sel, inventory)[0]
     return out
+
+
+def _project_owner(project: str, ids: set[str]) -> str | None:
+    """The module a compose project is: bound by its name as a unit is, else the module whose id
+    differs from it in hyphens only (a core role and the module that wraps it spell one apart)."""
+    bare = project.replace("-", "")
+    return _bound_to("units", project, ids) or next(
+        (i for i in sorted(ids) if i.replace("-", "") == bare), None
+    )
+
+
+def _within(path: str, roots: Iterable[str]) -> bool:
+    return any(path == r or path.startswith(r.rstrip("/") + "/") for r in roots)
+
+
+def volume_problems(
+    tree: Tree, site: Doc, sel: Mapping[str, Doc], inventory: Doc
+) -> tuple[list[Problem], list[str]]:
+    """Every mount and named volume the hosts report (``inventory["volumes"]``, ADR-0040 plan
+    step 4) is one a selected module declares (a dataset or a ``not_state`` entry, as
+    :func:`homelabnext.modules.mounts.judge` reads them), or one the site lists under
+    ``lab_volumes``.  A mount listed as a known gap (``mount:`` in
+    ``tools/module_state.allow.yml``) is noted, not reported as a stray, and so is an anonymous
+    volume of a selected module's container (by its compose project).  A host that was not
+    gathered, whole or in part, is noted and never taken for clean.  The problems, and notes."""
+    if "volumes" in inventory.get("not_gathered", []) or "volumes" not in inventory:
+        return [], []
+    debt = _StateDebt(tree)
+    named: dict[str, set[str]] = {}
+    gaps: dict[str, set[str]] = {}
+    for n in sorted(sel):
+        if n in tree.mods:
+            named[n] = set(mounts.declared(tree.mods[n]))
+            gaps[n] = {m for _, m in (debt.excused(n) or (set(), set(), False, set()))[3]}
+    paths = {p for v in named.values() for p in v if p.startswith("/")}
+    gap_paths = {p for v in gaps.values() for p in v if p.startswith("/")}
+    roots = {r: n for n in sorted(tree.mods) for r in mounts.data_roots(n)}
+    selected = {r for r, n in roots.items() if n in sel}
+    exports = {f"{r}/export" for r in selected}
+    listed = {e["name"] for e in site.get("lab_volumes") or [] if isinstance(e, dict)}
+    out: list[Problem] = []
+    known: set[str] = set()
+    notes: list[str] = []
+    unused = 0
+
+    def judged(item: Doc) -> tuple[bool, str | None]:
+        """Whether the item is accounted for, and the module it is bound to."""
+        kind, name = item["kind"], item["name"]
+        project = item.get("project")
+        owner = _project_owner(project, set(tree.mods)) if project else None
+        if name in listed:
+            return True, owner
+        if kind in ("folder", "mount", "bind"):
+            owner = next((n for r, n in roots.items() if _within(name, (r,))), None)
+            if kind == "folder":
+                # a selected module's data root, or a folder on the way to a declared path
+                ok = name in selected or any(_within(p, (name,)) for p in paths)
+            else:
+                # a mount at a module's root is its disk cap (homelabnext.modules.limits)
+                ok = _within(name, paths | exports) or (kind == "mount" and name in selected)
+            if not ok and name in gap_paths:
+                known.add(name)
+                ok = True
+            return ok, owner
+        if kind == "volume":
+            device = item.get("device")
+            if device is not None and _within(device, paths):
+                return True, owner
+            # a compose volume's short name is its project's module's word only: under a
+            # project that is no module's, a left-over "oldapp_state" must not pass as "state".
+            # A volume with no project was made by hand or by a role, under the name the
+            # manifest declares (what mounts.judge reads), so that name may be any module's
+            words = {name} | ({item["volume"]} if owner and "volume" in item else set())
+            who = [owner] if owner else list(named)
+            if any(words & named.get(n, set()) for n in who):
+                return True, owner
+            if any(words & gaps.get(n, set()) for n in who) or device in gap_paths:
+                known.add(name)
+                return True, owner
+        return False, owner
+
+    for entry in inventory["volumes"]:
+        host = entry["host"]
+        notes += [f"volumes on {host} not compared in whole: {why}" for why in entry["unread"]]
+        unused += entry["unused_anonymous"]
+        for item in entry["found"]:
+            ok, owner = judged(item)
+            if ok:
+                continue
+            what = f"{item['kind']} {item['name']}"
+            if item["kind"] == "anonymous":
+                box, target = item.get("container", "?"), item.get("target", "?")
+                if owner in sel:
+                    notes.append(
+                        f"volumes on {host}: container {box} of {owner} writes into an unnamed "
+                        f"volume at {target}: name it or declare it"
+                    )
+                    continue
+                what += f" (container {box}, image {item.get('image', '?')})"
+            if owner is not None and owner not in sel:
+                why = f"is {owner}'s, which the site does not select"
+            else:
+                why = "is declared by no selected module"
+            out.append(
+                Problem(
+                    "running",
+                    f"volumes {what} on {host} {why}; to keep it, list it under lab_volumes "
+                    "in the selection with why",
+                )
+            )
+    if known:
+        notes.append(
+            f"{len(known)} running mount(s) or volume(s) are known gaps (mount: entries in "
+            f"{MODULE_STATE_ALLOW}), not reported as strays"
+        )
+    if unused:
+        notes.append(
+            f"{unused} anonymous volume(s) that no container uses: counted, not judged (their "
+            "names are random)"
+        )
+    return out, notes
 
 
 def unread_labelled(inventory: Doc) -> list[str]:
@@ -2120,7 +2242,10 @@ def _runtime(
             "namespace that is no module's or the core's was not judged"
         )
     skipped = [k for k in INVENTORY_KINDS if k in inventory.get("not_gathered", [])]
+    if "volumes" in inventory.get("not_gathered", []) or "volumes" not in inventory:
+        skipped.append("volumes")
     skipped += unread_labelled(inventory)
+    notes += volume_problems(vtree, site, sel, inventory)[1]
     if skipped:
         notes.append(
             "the inventory does not report " + ", ".join(skipped) + ": not compared (not_gathered)"

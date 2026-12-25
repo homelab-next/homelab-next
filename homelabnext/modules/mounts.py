@@ -39,7 +39,7 @@ import yaml
 from homelabnext._yaml import BudgetedLoader, ExpansionRefused, expanded_cost
 from homelabnext.modules.limits import DATA_ROOT
 
-__all__ = ["Found", "judge", "scan"]
+__all__ = ["Found", "data_roots", "declared", "judge", "scan"]
 
 #: an unresolvable expression and a path nothing names are two kinds of problem
 UNRESOLVED = "cannot be resolved"
@@ -792,7 +792,7 @@ class _Scan:
             except Unresolved:
                 break
         parent = posixpath.normpath(known.rpartition("/")[0] or "/")
-        deep = parent.count("/") >= 2 and parent not in (DATA_ROOT, *_data_roots(self.module))
+        deep = parent.count("/") >= 2 and parent not in (DATA_ROOT, *data_roots(self.module))
         return parent if deep else ""
 
     # the role
@@ -944,7 +944,8 @@ def _under(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
-def _data_roots(module: str) -> tuple[str, ...]:
+def data_roots(module: str) -> tuple[str, ...]:
+    """A module's data root, under its id and its id with ``_``."""
     return tuple(
         dict.fromkeys((f"{DATA_ROOT}/{module}", f"{DATA_ROOT}/{module.replace('-', '_')}"))
     )
@@ -970,7 +971,7 @@ def scan(module: str, mod_dir: Path) -> tuple[list[Found], list[str], int]:
         except RecursionError:
             role = role_dir.relative_to(mod_dir).as_posix()
             s.problems.add(f"{role}: {UNRESOLVED}: nested too deeply to read")
-    roots = _data_roots(module)
+    roots = data_roots(module)
     # a read-only view of the whole host or of a data area says nothing about one folder
     wide = (*DATA_AREAS, DATA_ROOT, *roots)
     readonly = [r for r in s.readonly if not any(_under(a, r) for a in wide)]
@@ -999,14 +1000,12 @@ def _declared(module: str, path: str) -> list[str]:
     be a named volume."""
     if path.startswith("/"):
         return [posixpath.normpath(path)]
-    out = [posixpath.normpath(f"{r}/{path}") for r in _data_roots(module)]
+    out = [posixpath.normpath(f"{r}/{path}") for r in data_roots(module)]
     return [*out, path]
 
 
-def judge(
-    doc: dict, found: list[Found], problems: list[str], excused: set[tuple[str | None, str]]
-) -> tuple[list[str], int]:
-    """The problems of one module's mounts, and how many of them the counted list excuses."""
+def _datasets(doc: dict) -> list[str]:
+    """Where a manifest's host datasets may lie."""
     module = str(doc.get("id"))
     named: list[str] = []
     for ds in doc.get("data", []):
@@ -1017,6 +1016,22 @@ def judge(
             paths.append(ds["prefix"])
         for p in paths:
             named += _declared(module, p)
+    return named
+
+
+def declared(doc: dict) -> list[str]:
+    """Every path and volume name a manifest declares: its host datasets and ``not_state``."""
+    module = str(doc.get("id"))
+    extra = [p for e in doc.get("not_state", []) for p in _declared(module, e["path"])]
+    return _datasets(doc) + extra
+
+
+def judge(
+    doc: dict, found: list[Found], problems: list[str], excused: set[tuple[str | None, str]]
+) -> tuple[list[str], int]:
+    """The problems of one module's mounts, and how many of them the counted list excuses."""
+    module = str(doc.get("id"))
+    named = _datasets(doc)
     out: list[str] = []
     used: set[tuple[str | None, str]] = set()
     idle = {e["id"]: _declared(module, e["path"]) for e in doc.get("not_state", [])}

@@ -1671,6 +1671,21 @@ def module_selection_schema() -> dict[str, Any]:
         "is a problem; without it such a table is not judged. A namespace that is a module id's "
         "(the id with - read as _), the core's, or listed twice is refused (loader).",
     )
+    lab_volumes = arr(
+        obj(
+            {
+                "name": pat(
+                    "[A-Za-z0-9._/@:+=~%-]+",
+                    "The mount or volume exactly as the check prints it.",
+                    540,
+                ),
+                "why": text(200, "What the lab keeps there."),
+            },
+            ["name", "why"],
+        ),
+        "Mounts and volumes the hosts report that no module declares and the lab keeps "
+        "(ADR-0040 plan step 4): the check does not report them.",
+    )
     tlp_readers = arr(
         obj(
             {
@@ -1800,6 +1815,7 @@ def module_selection_schema() -> dict[str, Any]:
             "grants": grants,
             "scope": scope,
             "lab_table_namespaces": lab_namespaces,
+            "lab_volumes": lab_volumes,
             "tlp_readers": tlp_readers,
             "lake_catalog": pat(
                 "[a-z][a-z0-9_]{0,62}",

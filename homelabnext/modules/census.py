@@ -93,6 +93,16 @@ listed a catalog (the union, as ``table:<namespace>.<name>``) and stays in ``not
 otherwise; a name that is not ``<namespace>.<name>`` fails the census.  What the catalog lists is
 believed, like a unit line.
 
+**Volumes (ADR-0040 plan step 4).**  Each answer carries ``volumes``: the names of what the host
+persists (the role's ``data_volumes`` module: the folders and mount points under the module data
+root, the writable binds containers take from it, the named and anonymous volumes), how many
+anonymous volumes no container uses, and ``unread``, what the module could not read or ask and
+why.  It runs as root only where the site sets ``module_census_volumes_become``, so elsewhere a
+host whose connection user may not ask the container engine says so.
+The inventory's ``volumes`` is that per host; an answer with no ``volumes`` (an older census role)
+makes its host one that was not gathered.  ``volumes`` is in ``not_gathered`` when no answer
+carried any.
+
 Kinds the hosts cannot report (service rows by name) are named in the inventory's
 ``not_gathered``, and the loader notes each as not compared; an inventory that merely leaves a
 kind out is refused by its schema, never read as "nothing runs".
@@ -146,6 +156,18 @@ MCP_CLIENTS = {
 SOCKET_RE = re.compile(r"(?:tcp|udp)/[1-9][0-9]{0,4}(?:@lo)?")
 MAX_HOSTS = 4096
 MAX_LINES = 4096
+#: what the role's ``data_volumes`` module reports: its kinds, a name as it encodes one, and the
+#: bounds it keeps (checked again here)
+VOLUME_KINDS = ("folder", "mount", "bind", "volume", "anonymous")
+VOLUME_NAME_RE = re.compile(r"[A-Za-z0-9._/@:+=~%-]{1,512}")
+#: an item's keys: the last three are an anonymous volume's container
+VOLUME_ITEM_KEYS = {"kind", "name", "project", "volume", "device", "container", "image", "target"}
+MAX_VOLUMES = 4096
+MAX_UNREAD = 8
+#: the most the fleet's volume items add up to in the written inventory: the loader reads an input
+#: up to ``loader.MAX_BYTES``, and this leaves half of it to the other kinds
+MAX_FLEET_VOLUME_BYTES = 500_000
+UNREAD_MAX = 200
 #: the longest MCP server name a census accepts (the role's reader refuses longer ones on the host):
 #: the manifest schema's ``instance`` allows 64 characters, so the loader can produce one that long
 #: and the census must not fail the whole fleet on it; past 64 a name is more likely a secret pasted
@@ -487,6 +509,69 @@ def parse_listening(found: Any, host: str) -> list[str]:
     return sorted(out, key=_socket_order)
 
 
+def parse_volumes(found: Any, host: str) -> dict[str, Any]:
+    """What one host persists, by name (the role's ``data_volumes`` module), checked again here:
+    the shape, every kind, name and reason."""
+    if not isinstance(found, dict) or set(found) != {"found", "unused_anonymous", "unread"}:
+        raise CensusError(f"{host}: the volumes are not {{found, unused_anonymous, unread}}")
+    items, unused, unread = found["found"], found["unused_anonymous"], found["unread"]
+    if not isinstance(items, list) or len(items) > MAX_VOLUMES:
+        raise CensusError(f"{host}: the volumes are not a list of at most {MAX_VOLUMES}")
+    if not isinstance(unused, int) or isinstance(unused, bool) or not 0 <= unused <= MAX_VOLUMES:
+        raise CensusError(f"{host}: unused_anonymous is not a count")
+    if (
+        not isinstance(unread, list)
+        or len(unread) > MAX_UNREAD
+        or not all(
+            isinstance(x, str) and 0 < len(x) <= UNREAD_MAX and x.isprintable() for x in unread
+        )
+    ):
+        raise CensusError(f"{host}: unread is not a short list of reasons")
+    out: dict[str, dict[str, str]] = {}
+    for i, item in enumerate(items, 1):
+        if (
+            not isinstance(item, dict)
+            or not {"kind", "name"} <= set(item) <= VOLUME_ITEM_KEYS
+            or item["kind"] not in VOLUME_KINDS
+            or not all(isinstance(v, str) and VOLUME_NAME_RE.fullmatch(v) for v in item.values())
+        ):
+            raise CensusError(f"{host}: volume item {i} is not {{kind, name}} by name")
+        out[json.dumps(item, sort_keys=True)] = item
+    return {
+        "host": host,
+        "found": [out[k] for k in sorted(out)],
+        "unused_anonymous": unused,
+        "unread": list(unread),
+    }
+
+
+def _written(item: dict[str, str]) -> int:
+    """At most what one volume item takes in the written inventory (indented, four deep)."""
+    return len(json.dumps(item, indent=2)) + 10 * (len(item) + 2)
+
+
+def fit_volumes(volumes: list[dict[str, Any]]) -> None:
+    """Hold the fleet's volume items to :data:`MAX_FLEET_VOLUME_BYTES`, in place: each host has an
+    equal share of what the smaller ones leave, and a host over its share lists what fits and says
+    how many it left out (so it is not gathered in whole, and no host fails the others)."""
+    left = MAX_FLEET_VOLUME_BYTES
+    order = sorted(volumes, key=lambda v: (sum(map(_written, v["found"])), v["host"]))
+    for i, entry in enumerate(order):
+        share, used, kept = left // (len(order) - i), 0, []
+        for item in entry["found"]:
+            if used + _written(item) > share:
+                break
+            used += _written(item)
+            kept.append(item)
+        left -= used
+        if len(kept) < len(entry["found"]):
+            entry["unread"].append(
+                f"{len(entry['found']) - len(kept)} item(s) are not listed: the fleet's volumes "
+                f"are held to {MAX_FLEET_VOLUME_BYTES} bytes"
+            )
+            entry["found"] = kept
+
+
 def _socket_order(sock: str) -> tuple[str, int, str]:
     proto, _, rest = sock.partition("/")
     port, _, scope = rest.partition("@")
@@ -534,6 +619,8 @@ def gather(directory: str | Path) -> tuple[dict[str, Any], list[str]]:
     labelled_hosts = 0
     catalogs = 0
     tables_left = 0
+    volumes: list[dict[str, Any]] = []
+    volume_hosts = 0
     base = {"host", "enabled", "active", "pairs", "listening"}
     for file, host in sorted(expected.items()):
         doc = _read(root / file)
@@ -542,6 +629,7 @@ def gather(directory: str | Path) -> tuple[dict[str, Any], list[str]]:
             "mcp",
             "tables",
             "labelled",
+            "volumes",
         }:
             raise CensusError(
                 f"{file}: not {{host, enabled, active, pairs, listening}} (and agents on a "
@@ -555,6 +643,12 @@ def gather(directory: str | Path) -> tuple[dict[str, Any], list[str]]:
             units |= names
             templates += t
         listening.append({"host": host, "sockets": parse_listening(doc["listening"], host)})
+        if "volumes" in doc:
+            volumes.append(parse_volumes(doc["volumes"], host))
+            volume_hosts += 1
+        else:
+            why = "the census answer carries no volumes (an older census role)"
+            volumes.append({"host": host, "found": [], "unused_anonymous": 0, "unread": [why]})
         found, left = parse_pairs(doc["pairs"], host)
         stale_notes += left
         records += len(found)
@@ -628,6 +722,17 @@ def gather(directory: str | Path) -> tuple[dict[str, Any], list[str]]:
         notes.append(
             "no host's census read " + ", ".join(unread) + " (labelled objects): not gathered"
         )
+    if volume_hosts:
+        fit_volumes(volumes)
+        whole = sum(not v["unread"] for v in volumes)
+        notes.append(
+            f"listed what {volume_hosts} host(s) persist: {whole} of {len(volumes)} in whole"
+        )
+        notes += [
+            f"{v['host']}: volumes not gathered: {why}" for v in volumes for why in v["unread"]
+        ]
+    else:
+        notes.append("no host's census listed what it persists: volumes not gathered")
     if templates:
         notes.append(
             f"{templates} template unit(s) or instance(s) (hnx-<name>@...) left out: an instance "
@@ -639,6 +744,7 @@ def gather(directory: str | Path) -> tuple[dict[str, Any], list[str]]:
         | ({"mcp_servers"} if mcp_hosts else set())
         | ({"tables"} if catalogs else set())
         | set(labelled)
+        | ({"volumes"} if volume_hosts else set())
     )
     inventory: dict[str, Any] = {"schema_version": "1.0", "units": sorted(units)}
     if mcp_hosts:
@@ -658,6 +764,8 @@ def gather(directory: str | Path) -> tuple[dict[str, Any], list[str]]:
         }
     inventory["not_gathered"] = [k for k in ld.GATHERABLE_KINDS if k not in gathered]
     inventory["listening"] = listening
+    if volume_hosts:
+        inventory["volumes"] = volumes
     if records:
         inventory["notify_pairs"] = [
             {"problem": t, "recovery": r, **({"module": m} if m is not None else {})}
