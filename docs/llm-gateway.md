@@ -12,10 +12,10 @@ not call). The gateway enforces that key's scope and limits and forwards the cal
 backend. Which product does this is decided in
 [ADR-0038](adr/0038-the-llm-gateway-is-our-own-behind-the-same-contract.md): **the project's own
 gateway** ([gateway.md](gateway.md)), which superseded LiteLLM
-([ADR-0022](adr/0022-llm-gateway-litellm.md), 2026-12-18). The lab-in-a-box stack still runs
-LiteLLM, until it runs the own gateway too (ADR-0038, amendment of 2026-12-25). Another gateway
-would come in through the product-neutral gateway contract below (the spec, the locality rule and
-the `gateway` conformance feature).
+([ADR-0022](adr/0022-llm-gateway-litellm.md), 2026-12-18). The lab-in-a-box stack runs it too; the
+generator still writes LiteLLM's configuration as well (ADR-0038, amendment of 2026-12-25). Another
+gateway would come in through the product-neutral gateway contract below (the spec, the locality
+rule and the `gateway` conformance feature).
 
 The gateway handles single requests. It does not schedule agent sessions, admit work against GPU
 capacity, or choose cloud for an agent. Those belong to the orchestrator, and the gateway config
@@ -140,7 +140,8 @@ which also records `gateway.json`'s sha256.
 
 **Refusals.** The contract cannot express a cloud provider other than `openai` or `anthropic`, an
 embedding role on an `anthropic` deployment, or a role `max_cost` without `cost_per_1k_tokens`. For
-such a spec `render` still writes `litellm/`, writes no `gateway/`, and says why in a `# note:` line of
+such a spec `render` still writes `litellm/` (for a site that runs LiteLLM), writes no `gateway/`,
+and says why in a `# note:` line of
 `litellm/config.yaml` and on stderr; a `gateway/gateway.json` left from an earlier render is
 removed (`--check` reports it stale), with or without its marker, so the lab's gateway never
 reads a config the spec no longer produces.
@@ -238,9 +239,9 @@ the lab is allowed, with reason `within-ceiling` (`red` is at or below that role
 and the same request to a role that leaves the lab is refused as `unlabelled`.
 
 The deployed gateway applies this rule to each request, to the label in its `X-HNX-TLP` header
-(ADR-0038 decision 5; [gateway.md](gateway.md)). LiteLLM, which the lab-in-a-box stack still runs,
-has **no admission code** (ADR-0022) and cannot read a request's label. So the rule is also held
-where no gateway code is needed:
+(ADR-0038 decision 5; [gateway.md](gateway.md)). LiteLLM run the supported way has **no admission
+code** (ADR-0022) and cannot read a request's label. So the rule is also held where no gateway code
+is needed:
 
 - **At render time, by key scope.** Every key carries its sending ceiling: a profile's
   `tlp_ceiling`, a spec key's own `tlp_ceiling` (a canonical label that agrees with its
@@ -289,22 +290,23 @@ Both backends point at the fake inference server, which serves `example-4b`, `ex
 `example-embed-8d` (the `embedder` role's, which the embeddings checks call as `embed_model`)
 under the aliases `inference-small` and `inference-large`.
 
-The gateway services are an optional compose profile. They are not part of `make lab-up` or the
-nightly. CI's `lab-gateway` job runs the sequence below (its compose settings in `COMPOSE_*`
-variables instead of `$lab`) on every pull request that can affect the
-lab (the same `tools/lab_paths.py` decision as `lab-in-a-box`, summed up by the same `lab-ok`
-check). It fails when the key provisioning exits non-zero, when the suite fails, or when any of
-the three `gateway-*` checks below did not pass (skipped or missing included), and it tears
-everything down whatever happened:
+The gateway service is an optional compose profile. It is the project's own gateway
+([gateway.md](gateway.md), ADR-0038), built from this checkout by
+`modules/gateway/image/Dockerfile` and started on the rendered
+`config/llm-gateway/gateway/gateway.json`. It needs no database and no provisioning step: the keys
+and limits are lines of the spec, and a change takes a new render and a restart. The profile is not
+part of `make lab-up` or the nightly. CI's `lab-gateway` job runs the sequence below (its compose
+settings in `COMPOSE_*` variables instead of `$lab`) on every pull request that can affect the lab
+(the same `tools/lab_paths.py` decision as `lab-in-a-box`, summed up by the same `lab-ok` check). It
+fails when the gateway does not become healthy, when the suite fails, or when any of the three
+`gateway-*` checks below did not pass (skipped or missing included), and it tears everything down
+whatever happened:
 
 ```bash
 lab="--env-file compose/lab-in-a-box/.env.example -f compose/lab-in-a-box/docker-compose.yml"
-# the gateway and what it depends on (postgres, the fake inference), then its keys one-shot:
-# 1280 MB of mem_limit in all
+# the gateway and what it depends on (the fake inference):
+# 576 MB of mem_limit in all
 docker compose $lab --profile gateway up -d --build --wait llm-gateway
-# then the key provisioning one-shot in the foreground: its exit code is the provisioning's
-# (`up --wait` returns while a one-shot still runs, so it is not a verdict on the keys)
-docker compose $lab --profile gateway run --rm --build llm-gateway-keys
 set -a; . compose/lab-in-a-box/.env.example; set +a
 export HNX_ENDPOINT_LLM_GATEWAY=http://${LAB_BIND}:${LAB_PORT_GATEWAY}
 export HNX_SECRET_LLM_GATEWAY_MASTER_KEY=$LAB_GATEWAY_MASTER_KEY
@@ -312,18 +314,32 @@ export HNX_SECRET_LLM_GATEWAY_KEY_CONFORMANCE_THROTTLE=$LAB_GATEWAY_KEY_THROTTLE
 hnx conform run inference --target compose/lab-in-a-box/targets/inference-gateway.yml
 ```
 
-| Profile | Services | mem_limit |
+| Profile | Service | mem_limit |
 |---|---|---|
-| `gateway` | `llm-gateway` (LiteLLM 1.110.4, `litellm-database` image, digest-pinned), on the lab's postgres as role `litellm`, which owns only schema `litellm` (created by `config/postgres/init/10-litellm.sh` when the volume is first initialised; password `LAB_GATEWAY_DB_PASSWORD`); `llm-gateway-keys` (one-shot `provision`) | 896 + 64 MB |
+| `gateway` | `llm-gateway` (`orchestrator/cmd/gateway`): the module's user and paths, a read-only root filesystem, port 4100 inside and `LAB_PORT_GATEWAY` on the host | 512 MB (the module's limit) |
+
+The usage records (`GET /v1/usage`, read with the master key) are in memory
+(`/var/lib/llm-gateway`, a tmpfs): they are gone when the container stops. The gateway also serves
+`/v1/messages` and reads a request's `X-HNX-TLP` header (below); no role of the lab's table leaves
+the lab, so the header refuses nothing there.
+
+**Coming from the LiteLLM profile.** A copied `.env` overrides `.env.example`:
+
+- Give `LAB_GATEWAY_MASTER_KEY`, `LAB_GATEWAY_KEY_READER`, `LAB_GATEWAY_KEY_RESPONDER` and
+  `LAB_GATEWAY_KEY_THROTTLE` new values of at least 32 bytes, all different, or delete those lines.
+  The old `sk-fake-...` values are too short, and the gateway refuses to start on them.
+- `LAB_GATEWAY_DB_PASSWORD` and `LAB_GATEWAY_SALT_KEY` are no longer read.
+- The `llm-gateway-keys` service is gone: run `docker compose --profile gateway up` with
+  `--remove-orphans` once if its stopped container is still there. An existing postgres volume keeps
+  an unused `litellm` role until `down -v`. There is no admin UI and no key API.
 
 The default stack's 3584 MB budget does not include profile services, because `docker compose up`
-does not start them. `tests/compose` counts the profile's 960 MB separately and checks it against
+does not start them. `tests/compose` counts the profile's 512 MB separately and checks it against
 the total stated in the compose header. It allows only `llm-gateway*` services to use a profile,
 and it fails if a gateway service is moved out of its profile. The whole default stack plus
-`gateway` needs about 4.5 GB, more than the 4 GB nightly runner, so the profiles are not in the
-nightly. Starting only the gateway services, as above, brings up just postgres and the fake
-inference with them: 1280 MB of `mem_limit` in all, inside the 4 GB runner (`tests/compose` sums
-that `depends_on` closure against the figure stated here).
+`gateway` would fill all of the 4 GB nightly runner, so the profile is not in the nightly. Starting
+only the gateway, as above, brings up just the fake inference with it: 576 MB of `mem_limit` in all
+(`tests/compose` sums that `depends_on` closure against the figure stated here).
 
 ## Conformance: the `gateway` feature
 
@@ -345,19 +361,19 @@ The product adapter is `homelabnext.conform.adapters.llm_gateway:make`. It is st
 no state between calls, and is not tied to any product. It reads the endpoint from
 `HNX_ENDPOINT_<CAPABILITY>` and the keys from `HNX_SECRET_*` on every call. The declared models
 come from the role table, not from the gateway itself. The lab ships two target files,
-`targets/inference-gateway.yml` (LiteLLM) and `targets/inference-own-gateway.yml` (the lab's own
-gateway on the conformance spec, below). Switching gateways means a renderer for the new
+`targets/inference-gateway.yml` (the lab-in-a-box's gateway profile) and
+`targets/inference-own-gateway.yml` (the same gateway on the conformance spec, below). Switching gateways means a renderer for the new
 product, a target file, and passing this suite.
 [ADR-0038](adr/0038-the-llm-gateway-is-our-own-behind-the-same-contract.md) (accepted) takes that
 exit with the lab's own gateway, which reads a product-neutral `gateway/gateway.json` and is the
-deployed gateway; the LiteLLM target tests what the lab-in-a-box stack still runs.
+deployed gateway; the lab-in-a-box runs it too.
 
 A target that also declares `tlp-ceiling` (`TlpCeilingGateway`) adds
 `gateway-refuses-role-above-key-ceiling`: on a key whose sending TLP ceiling is above a cloud
 role's (`over_ceiling_key`, `over_ceiling_model`; and `over_ceiling_served`, a role it may call),
 the call to the cloud role is a 401 or 403 from the chat itself and the call to the other role is
-served. The LiteLLM target does not declare it: the lab-in-a-box gateway has no role that leaves
-the lab. The own gateway's target does (below).
+served. The lab-in-a-box's target does not declare it: its gateway has no role that leaves
+the lab. The conformance spec's target does (below).
 
 A target that also declares `tlp-admit` (`TlpAdmitGateway`, a gateway that reads a request's
 `X-HNX-TLP` header, ADR-0038 decision 5) adds seven checks. They send the header themselves, on a
@@ -428,19 +444,20 @@ hnx conform run inference --target compose/lab-in-a-box/targets/inference-own-ga
 The `turn-records` checks send a few calls tagged `X-HNX-Tag` (two tags of the run, two of them
 refused by TLP) and read them back over `GET /v1/usage` with the telemetry reader's key, through
 the turn source `homelabnext.conform.adapters.gateway_usage:make` ([orchestration
-telemetry](orchestration-telemetry.md)). As with LiteLLM, `gateway-limit-throttles` uses up the
+telemetry](orchestration-telemetry.md)). As on the lab-in-a-box, `gateway-limit-throttles` uses up the
 throttle key's minute: restart the gateway (limits are in memory) or wait before a rerun.
 
 ## Running LiteLLM: the supported shape
 
-These rules come from the evidence run in ADR-0022. Each one is enforced or generated, not just
-recommended:
+Nothing in this repository starts LiteLLM any more; the generator still writes its configuration
+for a site that runs it. These rules come from the evidence run in ADR-0022:
 
 - **Postgres is required.** Without it, a wrong key gets `400 No connected db.` instead of a 401,
   and virtual keys and per-key limits do not exist. `gateway-rejects-bad-key` catches this.
-- **The image is pinned by digest** (`litellm/litellm-database`), following one stable patch line
+- **Pin the image by digest** (`litellm/litellm-database`), following one stable patch line
   and never `latest`. LiteLLM ships fast: 14 stable releases in the 14 days before the evidence
-  run. Pinning also blocks a repeat of the March 2026 PyPI compromise and of 1.107.0 (October 2026, a credential stealer on PyPI and Docker Hub; `.github/dependabot.yml` ignores that version). Run the `inference` suite
+  run. Pinning also blocks a repeat of the March 2026 PyPI compromise and of 1.107.0 (October 2026,
+  a credential stealer on PyPI and Docker Hub: never use that version). Run the `inference` suite
   before every upgrade. A plain `pip install litellm[proxy]` does not include `prisma`, so a
   request with no key fails with a 500.
 - **`LITELLM_SALT_KEY` is set** and must not change once keys are stored.

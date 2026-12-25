@@ -6,7 +6,8 @@
 # a loopback --conformance-host when everything runs on one machine), start the fake inference
 # server and the gateway in its -conformance mode on loopback, export HNX_ENDPOINT_LLM_GATEWAY
 # and every HNX_SECRET_* the rendered gateway.json names (docs/llm-gateway.md, "Running the suite
-# against the lab's own gateway").  Not in smoke.sh: the gateway is not part of the lab-in-a-box.
+# against the lab's own gateway").  Not in smoke.sh; the lab-in-a-box's gateway profile has a
+# target of its own, inference-gateway.yml.
 #
 # Every feature the acceptance run of ADR-0038 decision 7 names.  The plain client sends no
 # X-HNX-TLP, so model, embed_model and throttle_model are roles that stay in the lab; the tlp-admit
