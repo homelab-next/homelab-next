@@ -188,6 +188,31 @@ def test_a_malformed_probe_spec_is_refused(spec):
         _render_probes(spec)
 
 
+def test_a_row_can_be_left_out_of_the_scrape_and_keeps_its_probe(tmp_path):
+    whole = generate(REG, ["prometheus"], {"probe_targets": {}})["prometheus"]
+    everything = yaml.safe_load(whole["prometheus/scrape_configs.yml"])["scrape_configs"]
+    services = [j["static_configs"][0]["labels"]["service"] for j in everything]
+    gone = services[0]
+    out, err = io.StringIO(), io.StringIO()
+    code = registry_cli.main(
+        ["generate", str(EXAMPLE), str(tmp_path), "--only", "prometheus", "--probe-targets",
+         "--scrape-exclude", gone],
+        out, err,
+    )  # fmt: skip
+    assert code == 0, err.getvalue()
+    jobs = yaml.safe_load((tmp_path / "prometheus/scrape_configs.yml").read_text())[
+        "scrape_configs"
+    ]
+    assert jobs == everything[1:]
+    assert (tmp_path / LISTING).read_text() == whole[LISTING]
+
+
+@pytest.mark.parametrize("names", ["idp", [1], ["no-such-row"]])
+def test_a_scrape_exclusion_that_names_no_scraped_row_is_refused(names):
+    with pytest.raises(GeneratorRefusal, match="scrape_exclude"):
+        generate(REG, ["prometheus"], {"scrape_exclude": names})
+
+
 def test_the_cli_flags_render_the_list_and_exclude_needs_the_flag(tmp_path):
     gone = sorted(_by_service(_entries()))[0]
     out, err = io.StringIO(), io.StringIO()

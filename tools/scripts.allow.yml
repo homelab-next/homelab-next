@@ -13,6 +13,9 @@ fleet_unit_specs:
   - "**/fleet_units/*.yml"
 # active scripts with no caller in the tree
 uncalled:
+  llamacpp-sensenova-starter: >-
+    the maker's own Python server starts it inside the image (modules/llamacpp/image-sensenova/Dockerfile
+    copies it there), which is no caller the tree declares
   image-off-argv: >-
     the image build runs it (the RUN line of the Dockerfile beside it), which is no caller the tree
     declares

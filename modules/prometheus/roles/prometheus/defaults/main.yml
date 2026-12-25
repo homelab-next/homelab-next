@@ -42,6 +42,9 @@ prometheus_health_timeout: 10
 prometheus_hnx_cli: [hnx]
 # registry hosts that run no host exporter (an appliance), left out of the host target list
 prometheus_node_exporter_exclude: []
+# service rows with a metrics block that this site does not scrape: the row is a module's and names the path of its
+# default program, and the program that runs here has none (scraped anyway, it would read as down for good)
+prometheus_scrape_exclude: []
 # The default alert rules (the thresholds are settings; the rule set is the role's).
 prometheus_alert_target_down_for: 10m
 prometheus_alert_disk_used_percent: 90

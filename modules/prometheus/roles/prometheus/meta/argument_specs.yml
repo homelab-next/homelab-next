@@ -97,6 +97,11 @@ argument_specs:
         elements: str
         description: "Registry hosts that run no host exporter, left out of the host target list."
         default: []
+      prometheus_scrape_exclude: &scrape_exclude
+        type: list
+        elements: str
+        description: "Service rows with a metrics block that are not scraped: the program this site runs has no metrics path."
+        default: []
       prometheus_probes_enabled: &probes_enabled
         type: bool
         description: "Run HTTP(S) up/down probes: a blackbox exporter beside the service, a probe target list generated from the registry (every row published at the edge or declaring an http health endpoint) and the ProbeDown rule."
@@ -721,6 +726,7 @@ argument_specs:
       prometheus_health_timeout: *health_timeout
       prometheus_hnx_cli: *hnx_cli
       prometheus_node_exporter_exclude: *node_exporter_exclude
+      prometheus_scrape_exclude: *scrape_exclude
       prometheus_probes_enabled: *probes_enabled
       prometheus_probe_exclude: *probe_exclude
       prometheus_probe_interval: *probe_interval
@@ -868,6 +874,7 @@ argument_specs:
       prometheus_health_timeout: *health_timeout
       prometheus_hnx_cli: *hnx_cli
       prometheus_node_exporter_exclude: *node_exporter_exclude
+      prometheus_scrape_exclude: *scrape_exclude
       prometheus_probes_enabled: *probes_enabled
       prometheus_probe_exclude: *probe_exclude
       prometheus_probe_interval: *probe_interval
@@ -1013,6 +1020,7 @@ argument_specs:
       prometheus_health_timeout: *health_timeout
       prometheus_hnx_cli: *hnx_cli
       prometheus_node_exporter_exclude: *node_exporter_exclude
+      prometheus_scrape_exclude: *scrape_exclude
       prometheus_probes_enabled: *probes_enabled
       prometheus_probe_exclude: *probe_exclude
       prometheus_probe_interval: *probe_interval
@@ -1163,6 +1171,7 @@ argument_specs:
       prometheus_health_timeout: *health_timeout
       prometheus_hnx_cli: *hnx_cli
       prometheus_node_exporter_exclude: *node_exporter_exclude
+      prometheus_scrape_exclude: *scrape_exclude
       prometheus_probes_enabled: *probes_enabled
       prometheus_probe_exclude: *probe_exclude
       prometheus_probe_interval: *probe_interval

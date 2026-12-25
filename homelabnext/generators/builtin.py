@@ -537,13 +537,23 @@ def caddy(reg: Registry, edge_hosts=None) -> dict[str, str]:
     "prometheus",
     "Prometheus scrape_configs for services exposing metrics",
     "monitoring (Prometheus)",
-    options=("node_targets", "probe_targets"),
+    options=("node_targets", "probe_targets", "scrape_exclude"),
 )
-def prometheus(reg: Registry, node_targets=None, probe_targets=None) -> dict[str, str]:
+def prometheus(
+    reg: Registry, node_targets=None, probe_targets=None, scrape_exclude=None
+) -> dict[str, str]:
+    """``scrape_exclude``: rows with a metrics block that get no scrape job (a module's row names
+    the path its default program has, and this site runs one without it)."""
     jobs = []
     credentials = {}
+    skip = scrape_exclude or []
+    if isinstance(skip, str) or any(not isinstance(n, str) for n in skip):
+        raise GeneratorRefusal("scrape_exclude: a list of service row names")
+    unknown = sorted(set(skip) - {s.name for s in reg.rows(*OBSERVED_TIERS) if s.metrics})
+    if unknown:
+        raise GeneratorRefusal(f"scrape_exclude names no row that is scraped: {unknown}")
     for s in reg.rows(*OBSERVED_TIERS):
-        if not s.metrics:
+        if not s.metrics or s.name in skip:
             continue
         port = s.metrics.get("port", s.port)
         job = {
