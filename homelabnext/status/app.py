@@ -48,6 +48,7 @@ from . import registers as R
 from .agents.auth import AccessLog, Decision
 from .appshell import FEATURES
 from .model import iso
+from .send_site import confirm_words
 from .views import REGISTER_PANELS
 from .webapp import AppNames
 from .worklist import decisions, open_work
@@ -133,11 +134,41 @@ def _trend(t: H.Trend | None) -> dict[str, Any] | None:
     return {"said": t.words, "points": [[at, v] for at, v in t.points], "bound": t.bound}
 
 
-def _item(i: H.Item, ctx: H.Ctx) -> dict[str, Any]:
+#: (the sender's site, the person) when this hub sends agents
+Sending = tuple[Any, str] | None
+
+
+def _send(key: str, sent: Any, sending: Sending) -> dict[str, Any] | None:
+    """What a page says of sending an agent to one reading; ``ask`` holds the confirm step and its
+    form, only for a person who may send now."""
+    if sent is None or sending is None:
+        return None
+    site, user = sending
+    ask = None
+    if sent.offer and user:
+        ask = {
+            "item": key,
+            "occurrence": sent.occurrence,
+            "token": site.token(key, sent.occurrence, user),
+            "confirm": confirm_words(sent.agent, site.max_per_hour),
+        }
+    if not (sent.said or ask):
+        return None
+    return {
+        "state": sent.state,
+        "agent": sent.agent,
+        "said": _or_none(sent.said),
+        "request": _or_none(sent.request),
+        "ask": ask,
+    }
+
+
+def _item(i: H.Item, ctx: H.Ctx, sending: Sending = None) -> dict[str, Any]:
     words = H.HudSite.card_words(i, ctx)
     r = ctx.readings.get(i.key) if i.kind == "status" else None
     # an item that is a source nobody could read carries its last try there, its last read here
     read = i.since if i.kind == "source" else i.observed_at
+    send = _send(r.key, i.send, sending) if r is not None else None
     return {
         "id": i.id,
         "kind": i.kind,
@@ -153,10 +184,12 @@ def _item(i: H.Item, ctx: H.Ctx) -> dict[str, Any]:
         "trend_said": words.trend.words if words.trend is not None else None,
         "reading": {"source": r.source, "item": r.item} if r is not None else None,
         "links": [{"said": said, "href": href} for said, href in words.links],
+        # absent where no agent can be or was sent: the answer of a hub without the sender
+        **({"send": send} if send else {}),
     }
 
 
-def _lane(lane: str, home: H.Home) -> dict[str, Any]:
+def _lane(lane: str, home: H.Home, sending: Sending = None) -> dict[str, Any]:
     rows = home.lanes[lane]
     cap = H.INCOMING_CAP if lane == "incoming" else H.NOW_CAP
     return {
@@ -164,7 +197,7 @@ def _lane(lane: str, home: H.Home) -> dict[str, Any]:
         "title": H.LANES[lane],
         "count": len(rows),
         "calm": home.calm[lane],
-        "items": [_item(i, home.ctx) for i in rows[:cap]],
+        "items": [_item(i, home.ctx, sending) for i in rows[:cap]],
     }
 
 
@@ -205,9 +238,11 @@ def _source(ctx: H.Ctx, s: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _told(t: H.Told, ctx: H.Ctx) -> dict[str, Any]:
+def _told(t: H.Told, ctx: H.Ctx, sending: Sending = None) -> dict[str, Any]:
     r = t.reading
+    send = _send(r.key, ctx.sent(r.key), sending) if ctx.sent else None
     return {
+        **({"send": send} if send else {}),
         "id": r.key,
         "name": r.name,
         **_tag(r.state),
@@ -396,9 +431,9 @@ class AppSite:
                 log.append_throttled(user, route.lstrip("/"))
         try:
             if route == HOME:
-                code, said = self._home(document, user)
+                code, said = self._home(document, user, self._sending(client, headers, user))
             elif route == READING:
-                code, said = self._reading(q, document)
+                code, said = self._reading(q, document, self._sending(client, headers, user))
             elif route == BRIEF:
                 code, said = self._brief()
             elif route == SITE:
@@ -424,8 +459,17 @@ class AppSite:
         # allow_nan: a figure JSON cannot carry fails here, on the hub, not in the phone's parser
         return code, JSON_TYPE, json.dumps(doc, allow_nan=False).encode("utf-8"), {}
 
+    def _sending(self, client: str | None, headers: Any, user: str) -> Sending:
+        """The sender's site and who may send here: nobody is an empty name."""
+        site = self.hud.sender if self.hud is not None else None
+        if site is None:
+            return None
+        return site, user if site.approvals.may_decide(client, headers, user) else ""
+
     # -- readings ---------------------------------------------------------
-    def _home(self, document: Callable[[], Mapping[str, Any]], user: str) -> Answer:
+    def _home(
+        self, document: Callable[[], Mapping[str, Any]], user: str, sending: Sending = None
+    ) -> Answer:
         if self.hud is None:
             return 404, {**_EMPTY[HOME], "why": NOT_CONNECTED}
         # asked for before the page takes its count: the time can be too old, never too new
@@ -448,7 +492,7 @@ class AppSite:
             "requests_said": waits,
             "requests_last_read": iso(read) if read is not None else None,
             "sections": [_section(g, home) for g in home.sections],
-            "lanes": [_lane(lane, home) for lane in H.LANES],
+            "lanes": [_lane(lane, home, sending) for lane in H.LANES],
             "lines": [
                 {"title": title, "note": note, "stations": [_group(g) for g in stations]}
                 for title, note, stations in home.lines
@@ -468,17 +512,25 @@ class AppSite:
             "sources": [_source(ctx, s) for s in ctx.sources],
         }
 
-    def _reading(self, q: Mapping[str, str], document: Callable[[], Mapping[str, Any]]) -> Answer:
+    def _reading(
+        self,
+        q: Mapping[str, str],
+        document: Callable[[], Mapping[str, Any]],
+        sending: Sending = None,
+    ) -> Answer:
         sid, item = q.get("source", ""), q.get("item", "")
         if self.hud is None or sid not in self.hud.specs or not item:
             why = NOT_CONNECTED if self.hud is None else NO_READING
             return 404, {**_EMPTY[READING], "why": why}
         ctx, told = self.hud.told(document(), sid, item)
         row = next((s for s in ctx.sources if s["id"] == sid), {"id": sid, "state": "unknown"})
+        gone = ctx.sent(f"{sid}/*/{item}") if not told and ctx.sent and sending else None
         return 200, {
+            # a reading its source no longer lists, after an agent was sent to it
+            **({"sent_said": gone.said} if gone is not None and gone.said else {}),
             "why": None if told else H.NOT_REPORTED,
             "source": _source(ctx, row),
-            "readings": [_told(t, ctx) for t in told],
+            "readings": [_told(t, ctx, sending) for t in told],
         }
 
     # -- requests ---------------------------------------------------------

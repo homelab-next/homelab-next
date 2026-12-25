@@ -38,8 +38,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
+from . import door
 from . import hud_words as W
 from . import messages as msg
+from .dispatch import MAX_NOTE
 from .hud_history import HudHistory
 from .hud_words import (
     Limit,
@@ -49,7 +51,8 @@ from .hud_words import (
 )
 from .model import SEVERITY, SourceSpec, parse_iso
 from .names import Names
-from .render import nav_html, render_html, shell_html
+from .render import nav_html, render_html, shell_html, style_hash
+from .send_site import BACK_WITH_YOU, confirm_words, said_of
 from .views import HUD_SECTIONS, PAGE_PANELS, _selected
 
 HOME = "/"
@@ -103,6 +106,15 @@ LANES = {"now": "Needs you now", "lab": "The lab is on it", "incoming": "Incomin
 _KIND_WORD = {"status": "Reading", "source": "Source", "group": "Readings"}
 
 Response = tuple[int, str, bytes, dict[str, str]]
+#: of the one page of this module that holds a form; as the settings page, a browser posts
+#: ``Origin: null`` under ``no-referrer``
+_FORM_HEADERS = {
+    "Content-Security-Policy": (
+        f"default-src 'none'; style-src {style_hash()}; img-src 'self' data:; "
+        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    ),
+    "Referrer-Policy": "same-origin",
+}
 
 
 # ---------------------------------------------------------------- data
@@ -170,6 +182,7 @@ class Item:
     who: str = ""  # who of the lab takes it, in the lab's words; empty: the person
     do: str = ""  # what the person does about it, in the lab's words
     of: tuple[str, ...] = ()  # the keys of the readings, or the ids of the sources, it stands for
+    send: Any = None  # a :class:`.send_site.Sent`: what is said of sending an agent to it
 
 
 @dataclass(frozen=True)
@@ -281,6 +294,8 @@ class Ctx:
     waiting_count: int | None = None  # the count itself; None when it could not be taken
     limits: dict[str, Limit] = field(default_factory=dict)
     seats: Mapping[str, str] = field(default_factory=dict)  # criterion id to its seat
+    #: an item's key to :class:`.send_site.Sent`; None when this hub sends no agent
+    sent: Callable[[str], Any] | None = None
     _series: dict[str, list[tuple[int, float]]] = field(default_factory=dict)
     _normals: dict[str, tuple[float, float]] = field(default_factory=dict)
 
@@ -672,9 +687,17 @@ def items(ctx: Ctx) -> list[Item]:
     oldest, then by key; more than :data:`GROUP_AT` of one source and state in a lane become one
     card, and so do readings that say one and the same thing of several things."""
     out: list[Item] = []
+    apart: list[Item] = []
     silent = {s["id"]: s for s in ctx.sources if s["state"] in ("stale", "fail", "unknown")}
     folded = dict.fromkeys(silent, 0)
+    sends: dict[str, Any] = {}
     for row in ctx.obs:
+        r = ctx.of(row)
+        if ctx.sent and r.state != "ok":
+            sends[r.key] = ctx.sent(r.key)
+        send = sends.get(r.key)
+        if send is not None and send.state not in ("offer", "unreadable"):
+            continue  # its own card below, never folded away
         if row.get("source") in silent:
             folded[row["source"]] += 1
     never = {sid: s for sid, s in silent.items() if never_read(s)}
@@ -691,7 +714,9 @@ def items(ctx: Ctx) -> list[Item]:
             )
     for row in ctx.obs:
         r = ctx.of(row)
-        if r.state == "ok" or r.source in silent:
+        send = sends.get(r.key)
+        sent_to = send is not None and send.state not in ("offer", "unreadable")
+        if r.state == "ok" or (r.source in silent and not sent_to):
             continue
         lane = LANE.get(r.state, "incoming")
         item = Item(
@@ -707,8 +732,25 @@ def items(ctx: Ctx) -> list[Item]:
             what=r.what,
             of=(r.key,),
         )
+        if sent_to:
+            apart.extend(_with_send(ctx, row, item, send))
+            continue
+        item = replace(item, send=send)
         out.extend(_taken(ctx, row, item) if lane == "now" else [item])
-    return _sorted(_grouped(ctx, _said_once(ctx, out)))
+    return _sorted(_grouped(ctx, _said_once(ctx, out)) + apart)
+
+
+def _with_send(ctx: Ctx, row: Mapping[str, Any], item: Item, send: Any) -> list[Item]:
+    """An item an agent was sent to: with the lab while the agent is on it, back with the person
+    when it asks, needs hands or gave up, or when that cannot be read."""
+    if send.state == "working":
+        return [replace(item, lane="now", who=send.agent, send=send)]
+    if send.state in BACK_WITH_YOU:
+        waits = ctx.waiting_for_person(row)[0]
+        said = str(ctx.source_words(str(row.get("source", ""))).get("do") or "")
+        return [replace(item, lane="now", do=_steps(waits) or said, send=send)]
+    cards = _taken(ctx, row, item) if item.lane == "now" else [item]  # not known: where it was
+    return [replace(c, send=send) for c in cards]
 
 
 def _steps(waits: Sequence[Mapping[str, Any]]) -> str:
@@ -925,6 +967,8 @@ class HudSite:
         self.docs_base = "docs"  # set by make_server to its own docs_base
         #: the message settings page (:class:`.settings_page.SettingsSite`), None without it
         self.messages: Any = None
+        #: "Send an agent" (:class:`.send_site.SendSite`), None without the sender service
+        self.sender: Any = None
 
     # -- links ------------------------------------------------------------
     def _menu(self, doc: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
@@ -1045,12 +1089,13 @@ class HudSite:
             "",
         )
         count = self.waiting() if self.waiting is not None else None
+        now = self.clock()
         return Ctx(
             [dict(o) for o in doc.get("observations", [])],
             [dict(s) for s in doc.get("sources", [])],
             self.specs,
             self.cfg.get("units") or {},
-            self.clock(),
+            now,
             sources_href=listing,
             history=self.history,
             words=self.views.get("words") or {},
@@ -1058,6 +1103,7 @@ class HudSite:
             details=self.details() if self.details is not None else {},
             waiting=W.waiting_words(count) if self.waiting is not None else None,
             waiting_count=count,
+            sent=self.sender.look(now) if self.sender is not None else None,
         )
 
     # -- the home page ----------------------------------------------------
@@ -1315,6 +1361,8 @@ class HudSite:
         read = f" &middot; {seen} {esc(W.ago(now, i.observed_at))} ago" if i.observed_at else ""
         about = f"{esc(i.what)} &middot; " if i.what else ""
         who = f'<div class="meta">Who: {esc(w.who)}</div>' if w.who else ""
+        if i.send is not None and i.send.said:
+            who += f"<p><b>{esc(i.send.said)}</b></p>"
         do = f"<p><b>What to do:</b> {esc(w.do)}</p>" if w.do else ""
         more = "".join(f'<p><a href="{esc(href)}">{esc(said)}</a></p>' for said, href in w.links)
         trend = ctx.trend_html(ctx.readings[i.key], w.trend) if w.trend is not None else ""
@@ -1371,19 +1419,28 @@ class HudSite:
 
     # -- the lists --------------------------------------------------------
     def handle(
-        self, route: str, query: str, doc: Mapping[str, Any], *, user: str = ""
+        self,
+        route: str,
+        query: str,
+        doc: Mapping[str, Any],
+        *,
+        user: str = "",
+        may_send: bool = False,
     ) -> Response | None:
+        """``may_send``: ``user`` may send an agent (an approver): the page of a reading then
+        gets the button."""
         if route == PANELS:
             return self.panels(doc)
         if route != LIST:
             return None
         try:
-            main = self._list(query, doc)
+            main = self._list(query, doc, user if may_send else "")
             nav = self._nav(doc, "a worded list")
         except Exception as exc:
             return self._banner(doc, exc)
         html = shell_html(doc, "Status list", main, nav=nav, body_class="hudp")
-        return 200, HTML, html.encode("utf-8"), {}
+        headers = dict(_FORM_HEADERS) if f'action="{door.DISPATCH}"' in main else {}
+        return 200, HTML, html.encode("utf-8", "backslashreplace"), headers
 
     def _resolve(
         self, q: Mapping[str, str], ctx: Ctx, doc: Mapping[str, Any], menu
@@ -1440,12 +1497,12 @@ class HudSite:
             return LANES[lane], None, _lane_of(items(ctx), lane), ""
         return "Everything not OK", make_group(ctx, "all", "Everything", {}, LIST), None, ""
 
-    def _list(self, query: str, doc: Mapping[str, Any]) -> str:
+    def _list(self, query: str, doc: Mapping[str, Any], sender_of: str = "") -> str:
         ctx = self._context(doc)
         menu = self._menu(doc)
         q = _params(query)
         if q.get("item") and q.get("source") in self.specs:
-            return self._one(ctx, menu, q["source"], q["item"])
+            return self._one(ctx, menu, q["source"], q["item"], q, sender_of)
         title, g, its, tile = self._resolve(q, ctx, doc, menu)
         head = f'<div class="hlist"><h2>{esc(title)}</h2>'
         if its is not None:
@@ -1553,14 +1610,67 @@ class HudSite:
             )
         return out
 
-    def _one(self, ctx: Ctx, menu, sid: str, item: str) -> str:
+    def _send_html(self, ctx: Ctx, r: Reading, q: Mapping[str, str], sender_of: str) -> str:
+        """What the page of a reading says of sending an agent, and for an approver the way to do
+        it: a link that opens the step, then a form that does it.  No script."""
+        sent = ctx.sent(r.key) if ctx.sent else None
+        if sent is None:
+            return ""
+        out = []
+        if sent.said:
+            ask = (
+                ' <a href="/approvals">Read its request</a>'
+                if sent.state == "asks-approval"
+                else ""
+            )
+            out.append(f'<p role="status"><b>{esc(sent.said)}</b>{ask}</p>')
+        if sent.offer and sender_of:
+            here = reading_href(r)
+            if q.get("send") != "1":
+                out.append(f'<p><a class="btn" href="{esc(here)}&amp;send=1">Send an agent</a></p>')
+            else:
+                token = self.sender.token(r.key, sent.occurrence, sender_of)
+                hidden = "".join(
+                    f'<input type="hidden" name="{n}" value="{esc(v)}">'
+                    for n, v in (
+                        ("token", token),
+                        ("item", r.key),
+                        ("occurrence", sent.occurrence),
+                    )
+                )
+                out.append(
+                    f'<form method="post" action="{door.DISPATCH}" class="hcard">{hidden}'
+                    f"<b>Send an agent</b><p>{esc(confirm_words(sent.agent, self.sender.max_per_hour))}</p>"
+                    "<p><label>Anything it should know? You can leave it empty.<br>"
+                    f'<input type="text" name="note" maxlength="{MAX_NOTE}"></label></p>'
+                    f'<p><button type="submit" class="btn">Send {esc(sent.agent)}</button> '
+                    f'<a href="{esc(here)}">Cancel</a></p></form>'
+                )
+        return "".join(out)
+
+    def _one(
+        self,
+        ctx: Ctx,
+        menu,
+        sid: str,
+        item: str,
+        q: Mapping[str, str] | None = None,
+        sender_of: str = "",
+    ) -> str:
         """The page of one reading: what it is, when, where, what to do, and the raw text last."""
+        q = q or {}
+        # a sender's code from the address: one of its own sentences, or nothing
+        flash = said_of(q.get("said", "")) if ctx.sent else ""
+        flash = f'<p class="calm" role="status">{esc(flash)}</p>' if flash else ""
         title = ctx.source_title(sid)
         back = f'<p><a href="{LIST}?source={_q(sid)}">everything from {esc(title)}</a></p>'
         told = self._told(ctx, menu, sid, item)
         if not told:
+            gone = ctx.sent(f"{sid}/*/{item}") if ctx.sent else None
+            if gone is not None and gone.said:
+                flash += f'<p role="status"><b>{esc(gone.said)}</b></p>'
             return (
-                f'<div class="hlist"><h2>{esc(title)}</h2>'
+                f'<div class="hlist"><h2>{esc(title)}</h2>{flash}'
                 f'<p class="calm">{esc(NOT_REPORTED)}</p>{back}</div>'
             )
         out = []
@@ -1575,7 +1685,8 @@ class HudSite:
             lead = f'<p class="lead">{esc(t.lead)}</p>' if t.lead else ""
             what = f'<p class="what">{esc(r.what)}</p>' if r.what else ""
             out.append(
-                f'<h2>{state_html(r.state)} {esc(r.name)}</h2>{lead}<dl class="facts">{table}</dl>'
+                f"<h2>{state_html(r.state)} {esc(r.name)}</h2>{flash}{lead}"
+                f'{self._send_html(ctx, r, q, sender_of)}<dl class="facts">{table}</dl>'
                 f"{ctx.trend_html(r, t.trend)}{what}<details><summary>Technical text</summary>"
                 f"<p><code>{esc(t.technical)}</code></p>"
                 f"<p>id <code>{esc(r.key)}</code></p></details>"

@@ -24,9 +24,10 @@ Read-only by construction: the handler answers ``GET`` and ``HEAD`` (every other
 A ``POST`` is answered only on a route of the closed list :data:`homelabnext.status.door.WRITES`
 that a configured page site serves, and every write passes that door (front door, approver group,
 same-origin, a form token): ``/approvals/decide`` with the Approvals page
-(:mod:`homelabnext.status.approvals`, which also binds the digest the person saw) and
-``/settings/notify`` with the message settings (:mod:`homelabnext.status.settings_page`).  Every
-other ``POST`` is ``405``.
+(:mod:`homelabnext.status.approvals`, which also binds the digest the person saw),
+``/settings/notify`` with the message settings (:mod:`homelabnext.status.settings_page`) and
+``/item/dispatch`` with "Send an agent" (:mod:`homelabnext.status.send_site`).  Every other
+``POST`` is ``405``.
 Each request builds the document from the state file only -- it never calls a source -- so a hung
 or blackholed source cannot stall the console (O-07); collection runs elsewhere
 (``hnx status collect``).  ``hnx status serve`` builds it through a :class:`DocumentMemo`: one
@@ -496,6 +497,7 @@ def make_server(
     app: Any = None,
     app_names: webapp.AppNames | None = None,
     settings: Any = None,
+    sender: Any = None,
     releases: Any = None,
     max_connections: int = DEFAULT_MAX_CONNECTIONS,
     max_per_client: int | None = None,
@@ -531,6 +533,9 @@ def make_server(
 
     ``settings``: a :class:`homelabnext.status.settings_page.SettingsSite` adds ``/settings`` and
     its ``POST``.
+
+    ``sender``: a :class:`homelabnext.status.send_site.SendSite` adds ``POST /item/dispatch``,
+    served only while the sender's socket is there, and lets the HUD draw its button.
 
     ``app``: a :class:`homelabnext.status.app.AppSite`: what those pages say as JSON, under
     ``/app`` (a withheld route), and with it the phone app's page and files
@@ -596,6 +601,8 @@ def make_server(
             return settings.write(document, client, headers, read)
 
         writers[door.NOTIFY] = (lambda *a: settings.refuse(*a), notify)
+    if sender is not None:
+        writers[door.DISPATCH] = (sender.refuse, sender.write)
     if not set(writers) <= set(door.WRITES):
         raise ValueError("a write outside the closed list (door.WRITES)")
 
@@ -818,6 +825,10 @@ def make_server(
                 doc = document()
                 for site in withheld:
                     kw = {"user": decision.user or ""} if site is hud else {}
+                    if site is hud and sender is not None:
+                        kw["may_send"] = sender.approvals.may_decide(
+                            client, self.headers, kw["user"]
+                        )
                     if hit := site.handle(route, query, doc, **kw):
                         if agents.access_log is not None:
                             agents.access_log.append(decision.user or "", route.lstrip("/"))
@@ -848,7 +859,12 @@ def make_server(
             )
 
         def do_POST(self) -> None:
-            writer = writers.get(self.path.partition("?")[0])
+            route = self.path.partition("?")[0]
+            writer = writers.get(route)
+            if route == door.DISPATCH and writer is not None and not sender.ready():
+                if self._guard():  # as every POST that is not served, with the sentence why
+                    self._reply(405, *sender.away(), {"Allow": "GET, HEAD"})
+                return
             if writer is None:
                 self._refuse()
                 return

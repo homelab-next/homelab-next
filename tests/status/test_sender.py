@@ -24,7 +24,7 @@ from homelabnext.broker.server import BrokerServer, peer_credentials, supported
 from homelabnext.broker.service import BrokerService
 from homelabnext.registry.model import load
 from homelabnext.state import StateStore
-from homelabnext.status.dispatch import UNREACHABLE, occurrence_of, send
+from homelabnext.status.dispatch import UNREACHABLE, UNSENT, occurrence_of, send
 from homelabnext.status.hub import StatusHub
 from homelabnext.status.mapping import Draft
 from homelabnext.status.model import iso, parse_iso, sources_from_registry
@@ -193,6 +193,14 @@ def test_one_tap_sends_the_agent_of_the_source_once(short, ready):
     assert job["agent_key"] == "host-health" and job["priority"] == 50
     want = "hub-" + hashlib.sha256(f"{ITEM}\n{SINCE}".encode()).hexdigest()
     assert job["idempotency_key"] == want
+
+
+def test_the_hubs_group_reads_the_ledger_and_writes_nothing(short, broker, ready):
+    assert _post(ready)["code"] == "sent"
+    assert (short / "sent.json").stat().st_mode & 0o777 == 0o640
+    (short / "sent.json").chmod(0o600)  # an older one gets the mode at the next start
+    _sender(short, broker.path)
+    assert (short / "sent.json").stat().st_mode & 0o777 == 0o640
 
 
 def test_one_job_also_over_a_restart(short, broker, ready):
@@ -546,8 +554,15 @@ def test_a_silent_or_breaking_client_does_not_end_the_service(short, ready):
         assert send(path, ITEM, SINCE, "approver-one")["code"] == "sent"
 
 
-def test_no_sender_reads_as_unknown_not_as_sent(short):
-    assert send(short / "no.sock", ITEM, SINCE, "approver-one") == UNREACHABLE
+def test_no_sender_reads_as_nothing_sent(short):
+    """A socket that cannot be connected to took nothing; one that takes a request and says nothing
+    leaves it unknown."""
+    assert send(short / "no.sock", ITEM, SINCE, "approver-one") == UNSENT
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as mute:
+        mute.bind(str(short / "mute.sock"))
+        mute.listen(1)
+        got = send(short / "mute.sock", ITEM, SINCE, "approver-one", timeout_s=0.2)
+    assert got == UNREACHABLE
 
 
 # -- the two users and the broker ----------------------------------------------------------------

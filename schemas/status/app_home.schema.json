@@ -732,6 +732,9 @@
               }
             }
           }
+        },
+        "send": {
+          "$ref": "#/$defs/send"
         }
       }
     },
@@ -857,6 +860,89 @@
             },
             {
               "$ref": "#/$defs/trend"
+            }
+          ]
+        }
+      }
+    },
+    "send": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "agent",
+        "said",
+        "request",
+        "ask"
+      ],
+      "description": "What is said of sending an agent to this reading (ADR-0065 decision 6). The key is absent when no agent can be sent and none was.",
+      "properties": {
+        "state": {
+          "enum": [
+            "offer",
+            "working",
+            "asks-approval",
+            "needs-hands",
+            "failed",
+            "unsure",
+            "solved",
+            "report-unreadable",
+            "unreadable"
+          ]
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 1
+        },
+        "said": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "The sentence of the state; null on a plain offer."
+        },
+        "request": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "The request the agent waits on."
+        },
+        "ask": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "item",
+                "occurrence",
+                "token",
+                "confirm"
+              ],
+              "description": "The confirm step and the form of POST /item/dispatch, for a person who may send now.",
+              "properties": {
+                "item": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "occurrence": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "token": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "confirm": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
             }
           ]
         }
