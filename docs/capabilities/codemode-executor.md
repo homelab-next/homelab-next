@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.codemode_executor`](../../conformance/suites/codemode_executor.py) (18 checks: 17 MUST, 1 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/codemode-executor.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `codemode-executor`: the sandbox that runs one Code Mode program (ADR-0031).
@@ -117,16 +125,20 @@ sufficient (escape attempts are the hardening suite's job, docs/codemode.md phas
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
 
+| Operation | Since | Until |
+|---|---|---|
+| `CodeExecutor.run` | 1.0 |  |
+
 ### `CodeExecutor` (Protocol)
 
 Defined in [`conformance.protocols.codemode_executor`](../../conformance/protocols/codemode_executor.py).
 
 Attributes the subject must expose:
 
-| Attribute | Type | Default | Notes |
-|---|---|---|---|
-| `languages` | `frozenset[str]` | required | the program languages this executor runs |
-| `broker_bind` | `tuple[str, int]` | required | where the harness serves the broker (DEFAULT_BROKER_BIND) |
+| Attribute | Type | Since | Until | Notes |
+|---|---|---|---|---|
+| `languages` | `frozenset[str]` | 1.0 |  | the program languages this executor runs |
+| `broker_bind` | `tuple[str, int]` | 1.0 |  | where the harness serves the broker (DEFAULT_BROKER_BIND) |
 
 #### `CodeExecutor.run`
 
@@ -259,26 +271,26 @@ Schemas the contract's own code loads (found in the source, not curated):
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `broker-call-roundtrip` | MUST | a program's broker calls reach the broker with the run's token and their values come back |  |
-| `submit-and-target-relayed` | MUST | a program's broker.submit reaches the broker as op submit and a call's target as its target (the CM-4 wire's optional fields, which the runner relays as token_submit and target) |  |
-| `stubs-reach-the-broker` | MUST | with the prelude the runner hands over (the generated namespaces), run before the program, a program calling a stub reaches the broker with that stub's action, its keywords as the params and its target as the call's target, exactly as the broker.call it stands for; broker.call works beside it; a prelude that fails is a sandbox error and the program never runs |  |
-| `no-network-but-broker` | MUST | a program cannot connect or send to anything but the broker, nor resolve a name |  |
-| `no-credentials` | MUST | the sandbox environment and readable files hold none of the caller's secrets, nor the token |  |
-| `limits-enforced` | MUST | CPU, memory, wall-clock and output caps end the run with status limit naming the cap |  |
-| `disposable` | MUST | a second run sees no file, variable or interpreter state the first one left |  |
-| `result-bounded` | MUST | a value longer than result_bytes comes back as a truncated prefix, never whole |  |
-| `program-error-is-a-status` | MUST | a program that fails to compile, raises, exits non-zero or leaves a non-JSON value ends error |  |
-| `denied-call-is-a-status` | MUST | a denied broker call raises broker.Denied in the program; escaping, it ends the run denied |  |
-| `denial-reason-reaches-the-program` | MUST | the reason the broker gives for a denial is the reason the program reads |  |
-| `pending-pauses-the-run` | MUST | a call that needs approval ends the run paused, with the call pending; the program cannot swallow it |  |
-| `broker-error-is-an-error` | MUST | an error reply is a catchable broker.Error; escaping, it or an unreachable broker ends the run with error kind broker |  |
-| `call-cap-enforced` | MUST | a call past max_calls is refused before the broker as call-cap-reached, and the run goes on |  |
-| `unencodable-program-refused` | MUST | a program that is not UTF-8 text (a lone surrogate) is refused before anything runs |  |
-| `oversized-program-refused` | MUST | a program longer than 65536 characters is refused before anything runs; one of exactly that length runs |  |
-| `unknown-language-refused` | MUST | a language the executor does not list is refused before anything runs |  |
-| `output-returned` | SHOULD | what the program prints comes back as output |  |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `broker-call-roundtrip` | MUST | 1.0 |  | a program's broker calls reach the broker with the run's token and their values come back |  |
+| `submit-and-target-relayed` | MUST | 1.0 |  | a program's broker.submit reaches the broker as op submit and a call's target as its target (the CM-4 wire's optional fields, which the runner relays as token_submit and target) |  |
+| `stubs-reach-the-broker` | MUST | 1.0 |  | with the prelude the runner hands over (the generated namespaces), run before the program, a program calling a stub reaches the broker with that stub's action, its keywords as the params and its target as the call's target, exactly as the broker.call it stands for; broker.call works beside it; a prelude that fails is a sandbox error and the program never runs |  |
+| `no-network-but-broker` | MUST | 1.0 |  | a program cannot connect or send to anything but the broker, nor resolve a name |  |
+| `no-credentials` | MUST | 1.0 |  | the sandbox environment and readable files hold none of the caller's secrets, nor the token |  |
+| `limits-enforced` | MUST | 1.0 |  | CPU, memory, wall-clock and output caps end the run with status limit naming the cap |  |
+| `disposable` | MUST | 1.0 |  | a second run sees no file, variable or interpreter state the first one left |  |
+| `result-bounded` | MUST | 1.0 |  | a value longer than result_bytes comes back as a truncated prefix, never whole |  |
+| `program-error-is-a-status` | MUST | 1.0 |  | a program that fails to compile, raises, exits non-zero or leaves a non-JSON value ends error |  |
+| `denied-call-is-a-status` | MUST | 1.0 |  | a denied broker call raises broker.Denied in the program; escaping, it ends the run denied |  |
+| `denial-reason-reaches-the-program` | MUST | 1.0 |  | the reason the broker gives for a denial is the reason the program reads |  |
+| `pending-pauses-the-run` | MUST | 1.0 |  | a call that needs approval ends the run paused, with the call pending; the program cannot swallow it |  |
+| `broker-error-is-an-error` | MUST | 1.0 |  | an error reply is a catchable broker.Error; escaping, it or an unreachable broker ends the run with error kind broker |  |
+| `call-cap-enforced` | MUST | 1.0 |  | a call past max_calls is refused before the broker as call-cap-reached, and the run goes on |  |
+| `unencodable-program-refused` | MUST | 1.0 |  | a program that is not UTF-8 text (a lone surrogate) is refused before anything runs |  |
+| `oversized-program-refused` | MUST | 1.0 |  | a program longer than 65536 characters is refused before anything runs; one of exactly that length runs |  |
+| `unknown-language-refused` | MUST | 1.0 |  | a language the executor does not list is refused before anything runs |  |
+| `output-returned` | SHOULD | 1.0 |  | what the program prints comes back as output |  |
 
 ### Features an adapter may declare
 

@@ -9,12 +9,14 @@ import copy
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 import pytest
 
 from homelabnext.agent.compiler import profile_digest
+from homelabnext.conform.registry import CAPABILITIES, EXTENDED
 from homelabnext.identity.aliases import load_aliases
 from homelabnext.mcp import (
     MAX_RESULT_CHARS,
@@ -111,7 +113,8 @@ def test_unknown_tool_and_bad_arguments_are_refused(cat):
 
 def test_list_capabilities_matches_the_capability_model(cat):
     caps = {c["name"]: c for c in _call(cat, "list_capabilities")["capabilities"]}
-    assert len(caps) == 18
+    assert len(caps) == len(CAPABILITIES) + len(EXTENDED)
+    assert {n for n, c in caps.items() if c["extended"]} == set(EXTENDED)
     ctx = caps["context"]
     assert (ctx["operations"], ctx["must"], ctx["should"]) == (4, 13, 3)
     assert ctx["implementations"]["fake"] == "FakeContextStore"
@@ -141,6 +144,8 @@ def test_get_contract_carries_what_the_page_shows(cat):
         "level": "SHOULD",
         "assertion": checks["semantic-recall"]["assertion"],
         "requires": ["semantic"],
+        "since": "1.0",
+        "until": "",
     }
     assert c["features"] == [{"name": "semantic", "kind": "product", "checks": ["semantic-recall"]}]
     assert {m["name"] for m in c["mutants"]} >= {"scope-blind", "hidden-bridge"}
@@ -158,6 +163,41 @@ def test_contracts_and_pages_come_from_one_model(cat):
         data = _call(cat, "get_contract", capability=c.name)
         assert all(f"`{ch['id']}`" in page for ch in data["checks"])
         assert all(f"`{o['protocol']}.{o['name']}`" in page for o in data["operations"])
+
+
+def _rows(page: str, header: str) -> list[list[str]]:
+    """The cells of the first table of ``page`` whose header line is ``header``."""
+    lines = page.split(f"\n{header}\n", 1)[1].splitlines()[1:]
+    rows = []
+    for line in lines:
+        if not line.startswith("|"):
+            break
+        rows.append([c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]])
+    return rows
+
+
+@pytest.mark.parametrize("cap", EXTENDED)
+def test_an_extended_contract_answer_equals_its_pages_data(cat, cap):
+    """ADR-0041 step 4: the tables of the page and the ``get_contract`` answer hold the same."""
+    page = (ROOT / "docs" / "capabilities" / f"{cap}.md").read_text(encoding="utf-8")
+    data = _call(cat, "get_contract", capability=cap)
+    assert _rows(page, "| Version | Status | Deprecated in | Retroactive checks |") == [
+        [
+            v["version"],
+            v["status"],
+            v["deprecated_in"],
+            ", ".join(f"`{i}`" for i in v["retroactive"]),
+        ]
+        for v in data["versions"]
+    ]
+    assert _rows(page, "| Operation | Since | Until |") == [
+        [f"`{o['protocol']}.{o['name']}`", o["since"], o["until"]] for o in data["operations"]
+    ]
+    checks = _rows(page, "| Check | Level | Since | Until | Asserts | Requires |")
+    assert [r[:4] for r in checks] == [
+        [f"`{c['id']}`", c["level"], c["since"], c["until"]] for c in data["checks"]
+    ]
+    assert (data["extends"] != "") == ("\n- Extends [" in page) and data["extended"]
 
 
 def test_get_contract_unknown_capability(cat):

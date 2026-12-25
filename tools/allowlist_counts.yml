@@ -24,7 +24,7 @@ counts:
   yaml-loader-allow: 52
   codeql-baseline: 42
   scrub-allow-markers: 94
-  no-raw-endpoint-markers: 425
+  no-raw-endpoint-markers: 426
   rl009-floating-markers: 7
 digests:
   product-names-allow: sha256:1ac4c730d39d04abde9affde84d4852b32440631434dbca23687e598bd47e250

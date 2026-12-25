@@ -2,7 +2,7 @@
 summary: Each capability contract and suite carries a semver; providers declare the versions they meet, CI tests each claim, breaking changes get an overlap release.
 summary_of: outline:sha256:93e16d5d55a3134b
 build: partly
-build_done: 4
+build_done: 5
 build_total: 8
 ---
 # ADR-0041: Version capability contracts and test every version claimed
@@ -433,7 +433,7 @@ matrix can exercise the first `1.1` claims in the conformance step, the lab-in-a
 ### Status of the build (2026-12-25)
 
 Plan steps against the tree on 2026-12-25. "Built" means present in homelab-next, with its test.
-Versions in the harness, the lock and its gate are in; the claims and the matrix are not. The status
+Versions in the harness, the lock and its gate and the contract pages are in; the claims and the matrix are not. The status
 line above is unchanged.
 
 | Step | State |
@@ -442,15 +442,15 @@ line above is unchanged.
 | 2 Versions in the harness | Built: `Suite.version` and `check(since=, until=, severity_since=)` (`homelabnext/conform/core.py`), the protocol `SINCE` and `UNTIL` maps (`homelabnext/conform/versions.py`), `hnx conform run --contract-version` and the report fields (`tests/conform/test_conform_versions.py`) |
 | 3 The lock and its gate | Built: `conformance/versions/` holds a lock per suite, written by `hnx conform versions freeze` and read by `list`, with schema `schemas/conform/contract_versions.schema.json` and the version lookup in the harness (`tests/conform/test_conform_lock.py`); `tools/contract_check.py` in `make gates`, with `--base` (`tools/tests/test_contract_check.py`); `SCHEMAS` on the suites whose runs load schemas (`tests/conform/test_conform_schemas.py`); `retroactive=` on `Suite.check`; `docs/interfaces.md` section 6; the review-tier listing, in `.github/CODEOWNERS`. The gate does not yet hold in-tree targets to `versions` (step 5), record a patch on each older major during an overlap, accept a new `until` on an already frozen version (step 7), accept a new contract type, constant or field (they are not filtered by version, so each changes every frozen version and is refused until that is built), notice a mutant deleted by the same change, or report a bump larger than needed |
 | 3 Digest of the suite and its imports | Built, as amended under decision 2: `suite_digest` is the import-closure digest of `homelabnext/conform/surface.py` (`closure_digest`), which stops at directly imported `homelabnext` modules, in results, reports and the lock (`tests/conform/test_conform_lock.py`) |
-| 4 Contract pages for the extended suites | Not built. The page generator loops over the eighteen core capabilities only (`homelabnext/sop/capabilities.py`, `collect`); `docs/capabilities/` has 18 pages |
+| 4 Contract pages for the extended suites | Built: `hnx docs capabilities generate` writes a page for every suite, core and extended (eight extended), with a versions table from the lock and `since` and `until` columns; the index has an extended table, the `broker-tokens` and `orchestration-features` pages say which core protocol they extend, and the MCP catalog answers from the same data (`tests/sop/test_capability_pages.py`, `tests/mcp/test_mcp_server.py`). The service system pages (`docs/systems/`) still link core capabilities only |
 | 5 Claims, matching and evidence | Not built. `schemas/conform/target.schema.json` has `features` and no `versions`; the module manifest has `contract_version` for `requires` and no `contract_versions` for `provides` (`homelabnext/schemas/module_manifest.py`); `docs/modules/swap-flow.md` still says the provider's version is "not re-checked" |
 | 6 The CI matrix | Not built. There is no `hnx conform matrix`; `tests/conform/test_conform_suites.py` runs each fake once |
 | 7 Majors, deprecation and removal | Partly built: `until` in the harness and the `deprecated` and `removed` statuses of the lock (a removed version exits 2; `tests/conform/test_conform_lock.py`). Missing: `hnx conform versions consumers`, the loader's warning and refusal and the removal conditions that need claims. `tools/contract_check.py` holds a removed version to a later release, the 30 days and no module asking for the major |
 
 Text that has moved on:
 
-- The ADR says seven extended suites. There are eight: `agent-runner` was added
-  (`homelabnext/capability_names.py`, `EXTENDED`).
+- The ADR says seven extended suites and seven new pages. There are eight of each:
+  `agent-runner` was added (`homelabnext/capability_names.py`, `EXTENDED`).
 - Claims live in 35 files: 11 in `conformance/targets/`, 8 in `compose/lab-in-a-box/targets/` and
   16 `modules/*/conformance/target.yml`.
 - `.github/review-tiers.yml` and `tools/ratchets.yml` do not exist. `.github/CODEOWNERS` puts

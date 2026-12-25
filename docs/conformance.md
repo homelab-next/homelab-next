@@ -19,7 +19,7 @@ conformance/targets/     example target files naming a real implementation
 homelabnext/conform/     the harness: suite format, runner, targets, report, `hnx conform`, X-10
 ```
 
-The reference page of each capability, [docs/capabilities/](capabilities/README.md), is generated
+The reference page of each suite, [docs/capabilities/](capabilities/README.md), is generated
 from these files (`hnx docs capabilities generate`; `hnx docs capabilities check` in `make check`
 and CI): the Protocol operations and signatures, the data shapes and errors, the check table, the
 fake, the target-file adapters with their product limits, and the integration steps.
@@ -226,7 +226,8 @@ The <!-- hnx:gen:fact:capability-count-word -->eighteen<!-- /hnx:gen --> names a
 | `codemode-executor` | `CodeExecutor` | one program per fresh sandbox (ADR-0031 decision 5), in the vocabulary of `schemas/codemode`: no connection or name lookup but the broker endpoint (served where the executor declares, `broker_bind`), no caller environment, files or token in the sandbox environment, CPU, resident-memory, wall-clock and output caps end the run as `limit` naming the cap, the call cap refuses a call as `call-cap-reached`, nothing survives into the next run, an oversized value comes back as a truncated prefix of its pinned JSON, errors are `{kind, message}` with a bounded single-line message, a denial's reason reaches the program, a pending call pauses the run however the program catches it, programs over 65536 characters or not UTF-8 text are refused; the client-side pause and call cap are behaviour, the broker's refusal on the token (CM-5) is the enforcement; checks hold their programs per language and a declared language without one is untested; the reference fake forks each run from a warm process and puts it behind an audit hook, test-only and not a boundary |
 | `codemode-runner` | `CodemodeRunner` | the handler of `codemode.execute` (ADR-0031 decisions 2, 6, 7 and 10), asked through the broker as an agent: a result that is the `schemas/codemode/execution_result` (the actor, the program's code digest, every call with its request ids, printed output as single lines), a broker refusal reaching the program as `broker.Denied` with the broker's reason and recorded as a denied call (with request ids once the broker built the request, none for a token refusal), a `journal_step` record of every call the broker answered with a request id, a submit pausing the run with `pending` naming it and nothing sent after, a resume answering journalled steps from the journal (`replayed`) and running the paused request by its id without sending a journalled step again, a resume refusing a call that differs from the journal's, a denied pause told to the program as `request-denied`, and the broker's `call-cap-reached` ending the run `limit` (`calls`); proved over the fake broker and the reference service (`broker-reference`), with the forking test executor |
 
-Extended suites (listed with `--all`, not among the eighteen): `backup` (immutable snapshots,
+Extended suites (listed with `--all`, not among the eighteen; each has a contract page like the
+core ones): `backup` (immutable snapshots,
 verified restores, retention), `dns` (zone semantics the registry's aliases rely on), `edge`
 (reverse-proxy routing and forward-auth hygiene), `broker-tokens` (the broker's Code Mode tokens),
 `migration` (a stateful slot's export and its validated `import_`: the import MUST of ADR-0027

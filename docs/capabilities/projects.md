@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.projects`](../../conformance/suites/projects.py) (15 checks: 14 MUST, 1 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/projects.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `projects`: projects, their steps and one-off tasks, linked to records by uid.
@@ -51,6 +59,18 @@ against that adapter.
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
+
+| Operation | Since | Until |
+|---|---|---|
+| `ProjectStore.create` | 1.0 |  |
+| `ProjectStore.get` | 1.0 |  |
+| `ProjectStore.list` | 1.0 |  |
+| `ProjectStore.update` | 1.0 |  |
+| `ProjectStore.close` | 1.0 |  |
+| `ProjectStore.link` | 1.0 |  |
+| `ProjectStore.unlink` | 1.0 |  |
+| `ProjectStore.changes_since` | 1.0 |  |
+| `ProjectStore.records` | 1.0 |  |
 
 ### `ProjectStore` (Protocol)
 
@@ -333,23 +353,23 @@ None: no module of this contract, its suite or its fake loads a schema from `sch
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `uids-are-unique-uuidv7` | MUST | every item gets its own UUIDv7 uid, version 1 |  |
-| `create-is-idempotent-by-external-key` | MUST | a second create with a key returns the first |  |
-| `fields-and-uids-validated` | MUST | kind, title, status, assignee and due date are checked; a missing uid is NotFound |  |
-| `step-needs-an-open-project` | MUST | a step names an existing project; nothing is created or reopened in a closed one |  |
-| `last-step-closes-project` | MUST | a project closes only when its steps have, then in the same write, and for good |  |
-| `open-task-holds-project-open` | MUST | a task in a project holds it open: no manual close, no auto-close until it finishes too |  |
-| `finish-needs-result` | MUST | done or cancelled needs a one-line result; the date is kept |  |
-| `stale-version-conflicts` | MUST | a stale version fails and changes nothing; every change adds one, a no-op none |  |
-| `changes-since-is-complete` | MUST | every item changed after a cursor is reported at its latest version; no cursor: a snapshot |  |
-| `link-integrity` | MUST | links name uids that resolve; unknown relations and self refused |  |
-| `no-cycles-and-parents-resolve` | MUST | blocks, precedes and parent never form a cycle; a parent is an item of the same project |  |
-| `blocked-item-cannot-finish` | MUST | an item does not finish before what blocks it |  |
-| `unlink-removes-link` | MUST | unlink removes exactly that link; a missing one is NotFound |  |
-| `list-filters-and-fields-kept` | MUST | kind, status, project, assignee and linked_to filters apply; assignee and due persist |  |
-| `reopen-follows-project` | SHOULD | a finished step reopens only while its project is open |  |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `uids-are-unique-uuidv7` | MUST | 1.0 |  | every item gets its own UUIDv7 uid, version 1 |  |
+| `create-is-idempotent-by-external-key` | MUST | 1.0 |  | a second create with a key returns the first |  |
+| `fields-and-uids-validated` | MUST | 1.0 |  | kind, title, status, assignee and due date are checked; a missing uid is NotFound |  |
+| `step-needs-an-open-project` | MUST | 1.0 |  | a step names an existing project; nothing is created or reopened in a closed one |  |
+| `last-step-closes-project` | MUST | 1.0 |  | a project closes only when its steps have, then in the same write, and for good |  |
+| `open-task-holds-project-open` | MUST | 1.0 |  | a task in a project holds it open: no manual close, no auto-close until it finishes too |  |
+| `finish-needs-result` | MUST | 1.0 |  | done or cancelled needs a one-line result; the date is kept |  |
+| `stale-version-conflicts` | MUST | 1.0 |  | a stale version fails and changes nothing; every change adds one, a no-op none |  |
+| `changes-since-is-complete` | MUST | 1.0 |  | every item changed after a cursor is reported at its latest version; no cursor: a snapshot |  |
+| `link-integrity` | MUST | 1.0 |  | links name uids that resolve; unknown relations and self refused |  |
+| `no-cycles-and-parents-resolve` | MUST | 1.0 |  | blocks, precedes and parent never form a cycle; a parent is an item of the same project |  |
+| `blocked-item-cannot-finish` | MUST | 1.0 |  | an item does not finish before what blocks it |  |
+| `unlink-removes-link` | MUST | 1.0 |  | unlink removes exactly that link; a missing one is NotFound |  |
+| `list-filters-and-fields-kept` | MUST | 1.0 |  | kind, status, project, assignee and linked_to filters apply; assignee and due persist |  |
+| `reopen-follows-project` | SHOULD | 1.0 |  | a finished step reopens only while its project is open |  |
 
 ### Features an adapter may declare
 
