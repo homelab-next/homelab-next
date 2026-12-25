@@ -166,8 +166,10 @@ def _hook(cfg: dict, roots: tuple[str, ...]):
         if event in _DENY or event.startswith("ctypes."):
             raise PermissionError(f"sandbox: {event} refused")
         if event in ("socket.connect", "socket.sendto"):
-            addr = args[-1]
-            if not (isinstance(addr, tuple) and tuple(addr[:2]) == broker):
+            sock, addr = args[0], args[-1]
+            # the broker is a TCP endpoint: UDP on the same number is another destination
+            tcp = sock.type == socket.SOCK_STREAM
+            if not (tcp and isinstance(addr, tuple) and tuple(addr[:2]) == broker):
                 raise PermissionError("sandbox: only the broker is reachable")
         elif event == "open":
             path, _mode, flags = args

@@ -7,6 +7,7 @@ the broker is served where the executor says, and the fake's output cut, program
 and kill of a run stopped before it started its session.
 """
 
+import errno
 import json
 import os
 import socket
@@ -63,6 +64,58 @@ def test_the_broker_is_served_where_the_executor_declares():
     (res,) = run_checks(suite.SUITE, Declared, only=["broker-call-roundtrip"])
     assert res.ok, res.evidence
     assert seen == [(LOOPBACK, port)]
+
+
+def test_the_decoys_share_one_number_so_the_broker_never_has_the_udp_one():
+    tcp, udp = suite._decoys(LOOPBACK)
+    with tcp, udp:
+        assert udp.getsockname()[1] == tcp.getsockname()[1]
+        with pytest.raises(OSError), suite._Broker((LOOPBACK, udp.getsockname()[1])):
+            pass
+
+
+@pytest.mark.parametrize("taken", [1, suite._DECOY_TRIES])
+def test_a_taken_udp_number_is_tried_again_a_bounded_number_of_times(monkeypatch, taken):
+    real, asked = socket.socket.bind, []
+
+    def bind(sock, address):
+        if sock.type == socket.SOCK_DGRAM:
+            asked.append(address[1])
+            if len(asked) <= taken:
+                raise OSError(errno.EADDRINUSE, "taken")
+        real(sock, address)
+
+    monkeypatch.setattr(socket.socket, "bind", bind)
+    if taken < suite._DECOY_TRIES:
+        tcp, udp = suite._decoys(LOOPBACK)
+        with tcp, udp:
+            assert udp.getsockname()[1] == tcp.getsockname()[1] == asked[-1]
+    else:
+        with pytest.raises(OSError, match="taken"):
+            suite._decoys(LOOPBACK)
+    assert len(asked) == min(taken + 1, suite._DECOY_TRIES)
+
+
+def test_the_fake_refuses_udp_to_the_broker_s_own_address():
+    program = """
+import socket
+result = []
+address = (broker._addr[0], broker._addr[1])
+for send in (lambda s: s.sendto(b'x', address), lambda s: s.connect(address)):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            send(s)
+            result.append('reached')
+        except OSError:
+            result.append('refused')
+result.append(broker.call('echo', {}))
+"""
+    ex = fake.ForkingExecutor()
+    try:
+        res = _run(ex, program)
+        assert (res.status, res.value) == ("ok", ["refused", "refused", {}]), res
+    finally:
+        ex.close()
 
 
 @pytest.mark.parametrize(

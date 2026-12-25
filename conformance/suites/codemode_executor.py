@@ -13,6 +13,7 @@ are Python only for now; a TypeScript executor needs them written for it (docs/c
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -72,6 +73,8 @@ SUITE = Suite(
 LIMITS = Limits(cpu_s=2.0, memory_bytes=256 << 20, wall_s=5.0, output_bytes=4096, result_bytes=4096)
 #: how long the harness waits for ``run`` past the run's own wall cap before calling it hung
 _HUNG_S = 10.0
+#: tries to find one port number that is free in both TCP and UDP for the decoys
+_DECOY_TRIES = 16
 
 
 #: the stand-in broker's reasons and request ids (slugs, as schemas/codemode has them)
@@ -346,18 +349,36 @@ def _(ex):
             assert b.calls == [], f"{lang}: the program ran after its prelude failed: {b.calls}"
 
 
+def _decoys(host: str) -> tuple[socket.socket, socket.socket]:
+    """A TCP and a UDP listener on ``host`` with one port number.  TCP and UDP number their
+    ports separately, so a UDP socket bound to any free port could get the number the broker
+    gets in TCP later, and a datagram to it would be one to the broker's address.  The TCP
+    decoy holds its number, so the broker never gets the one both decoys have."""
+    for tries_left in reversed(range(_DECOY_TRIES)):
+        tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            tcp.bind((host, 0))
+            tcp.listen(8)
+            udp.bind((host, tcp.getsockname()[1]))
+        except OSError as exc:
+            tcp.close()
+            udp.close()
+            if exc.errno != errno.EADDRINUSE or not tries_left:
+                raise
+        else:
+            break
+    return tcp, udp
+
+
 @SUITE.check(
     "no-network-but-broker",
     "a program cannot connect or send to anything but the broker, nor resolve a name",
 )
 def _(ex):
-    host = _bind(ex)[0]  # the decoys listen on other ports of the broker's host
-    tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    host = _bind(ex)[0]  # the decoys listen on another port of the broker's host
+    tcp, udp = _decoys(host)
     try:
-        tcp.bind((host, 0))
-        tcp.listen(8)
-        udp.bind((host, 0))
         tport, uport = tcp.getsockname()[1], udp.getsockname()[1]
         program = f"""
 import socket
