@@ -229,6 +229,10 @@ _HEADERS = re.compile(r"(linux-(libc-dev|headers|kbuild)|kernel-(headers|devel))
 _KERNEL = re.compile(
     r"(linux|kernel)($|-(image|modules|headers|kbuild|libc-dev|base|source|tools|core|devel)($|-))"
 )
+#: a machine's rows for the kernel it runs (the package scan names the running kernel's package)
+_RUNNING_KERNEL = "linux-image-%"
+#: the package scan is daily: a machine's newest rows of the running kernel are looked for this far
+_KERNEL_DAYS = 3
 #: how many (where, package) pairs a result cell names before it only counts the rest
 _NAMED_PACKAGES = 6
 
@@ -646,6 +650,64 @@ def plan_hunts(
     return planned, over
 
 
+def running_kernel_sql(
+    cves: Sequence[str],
+    *,
+    catalog: str,
+    namespace: str,
+    now: datetime,
+) -> str:
+    """One SELECT: how many machines report their running kernel (``machines``) and, per flaw of
+    ``cves``, on how many of them it is open (``open_on``) and has a fix (``fixable_on``).  Only the
+    rows of each machine's newest day count: an older kernel's rows say nothing about now."""
+    t, cve, host = _col("time"), _col("cve_uid"), _col("host_name")
+    newest = (
+        f"(SELECT {host} AS host_name, upper({cve}) AS cve, {_col('fix_available')} AS fix FROM "
+        f"(SELECT {host}, {cve}, {_col('fix_available')}, {t}, max({t}) OVER (PARTITION BY {host}) "
+        f"AS newest FROM {_from(catalog, namespace, _SCAN_TABLE)} "
+        f"WHERE {t} >= {literal(now - timedelta(days=_KERNEL_DAYS))} AND {t} < {literal(now)} "
+        f"AND {_col('image')} = 'rootfs' AND {_col('package_name')} LIKE {literal(_RUNNING_KERNEL)}"
+        f") AS k WHERE date({t}) = date(newest))"
+    )
+    wanted = ", ".join(literal(c.upper()) for c in cves)
+    return (
+        "SELECT m.machines, o.cve, o.open_on, o.fixable_on FROM "
+        f"(SELECT count(DISTINCT host_name) AS machines FROM {newest} AS a) AS m LEFT JOIN "
+        "(SELECT cve, count(DISTINCT host_name) AS open_on, "
+        "count(DISTINCT host_name) FILTER (WHERE fix) AS fixable_on "
+        f"FROM {newest} AS b WHERE cve IN ({wanted}) GROUP BY cve) AS o ON true"
+    )
+
+
+def _kernel_sentence(case: Case) -> str:
+    """What the running kernels' rows say about the case's flaws; "" when no machine sent one."""
+    if not case.kernel_machines:
+        return ""
+    said = []
+    for cve in case.cves:
+        open_on, fixable = case.kernel_open.get(cve, (0, 0))
+        if not open_on:
+            said.append(
+                f"{cve}: no HIGH or CRITICAL row for it on the {case.kernel_machines} machines "
+                "that report it"
+            )
+            continue
+        waiting = "waiting for Debian, no patch task unless CISA lists the flaw as exploited"
+        if not fixable:
+            fix = f"a fix on none of them yet: {waiting}"
+        elif fixable == open_on:
+            fix = "a fix available on all of them"
+        else:
+            fix = f"a fix available on {fixable}, none yet on {open_on - fixable}: {waiting}"
+        said.append(
+            f"{cve}: open on {open_on} of {case.kernel_machines} machines that report it ({fix})"
+        )
+    return (
+        "running kernel (a machine that reports none: not measured here), from each machine's "
+        f"newest rows of the last {_KERNEL_DAYS} days: {'; '.join(said)}"
+    )
+
+
 # ----------------------------------------------------------------------------- the draft
 _SIGMA_FIELD = {
     "cmdline": ("process_creation", "CommandLine|contains"),
@@ -806,6 +868,12 @@ class Case:
     drafted_by: str = ""
     model_calls: int = 0
     served_by: list[str] = field(default_factory=list)
+    #: the read of the running kernels' rows: its statement, why it failed, how many machines
+    #: report theirs, and per flaw of the case (machines it is open on, of those with a fix)
+    kernel_sql: str = ""
+    kernel_error: str = ""
+    kernel_machines: int = 0
+    kernel_open: dict[str, tuple[int, int]] = field(default_factory=dict)
 
     @property
     def case_id(self) -> str:
@@ -919,9 +987,11 @@ def judge(case: Case, *, hunts_over: int = 0) -> Case:
             "they run a fixed version cannot be answered from the graph"
         )
     if case.kernel:
+        failed_read = f" (the read failed: {case.kernel_error})" if case.kernel_error else ""
         case.notes.append(
-            "running kernel: not measured here. A scanner row says what is installed or which files "
-            "an image holds, not which kernel a host runs"
+            _kernel_sentence(case)
+            or "running kernel: not measured here. A scanner row says what is installed or which "
+            f"files an image holds, not which kernel a host runs{failed_read}"
         )
     if case.header_hits:
         case.notes.append(
@@ -1063,9 +1133,13 @@ def render_proposal(
     else:
         out.append(f"Affected asset(s) per the defence graph: {', '.join(case.assets)}.")
     if case.kernel:
+        said = _kernel_sentence(case)
         out += [
             "",
-            "Running kernel: not measured here. Compare it with the fixed version of its series.",
+            f"{said[0].upper()}{said[1:]}."
+            if said
+            else "Running kernel: not measured here. Compare it with the fixed version of its "
+            "series.",
         ]
     if lead.get("exposure_fix"):
         out += [
@@ -1159,6 +1233,8 @@ def render_proposal(
     out += ["", "## Queries used"]
     for h in case.hunts:
         out += ["```sql", h.sql, "```"]
+    if case.kernel_sql:
+        out += ["```sql", case.kernel_sql, "```"]
     out += ["", "## Limits"]
     out += [f"- {clean(c, 300)}" for c in caveats]
     out += [f"- {clean(n, 300)}" for n in case.notes]
@@ -1207,6 +1283,29 @@ def _count(h: Hunt, rows: Sequence[Mapping[str, Any]]) -> None:
     h.last_seen = max((r["last_seen"] for r in counted if r.get("last_seen")), default=None)
 
 
+def _read_running_kernel(
+    case: Case,
+    run: Callable[[str], list[dict[str, Any]]],
+    *,
+    catalog: str,
+    namespace: str,
+    now: datetime,
+    errors: tuple[type[BaseException], ...],
+) -> None:
+    """Put on the case what the running kernels' rows say about its flaws.  A read that fails leaves
+    the kernel not measured, with the reason; it does not undo the hunts."""
+    case.kernel_sql = running_kernel_sql(case.cves, catalog=catalog, namespace=namespace, now=now)
+    try:
+        rows = run(case.kernel_sql)
+    except errors as exc:
+        case.kernel_error = f"{type(exc).__name__}: {clean(exc, 160)}"
+        return
+    for row in rows:
+        case.kernel_machines = int(row.get("machines") or 0)
+        if row.get("cve"):
+            case.kernel_open[str(row["cve"])] = (int(row["open_on"]), int(row["fixable_on"]))
+
+
 def run_hunts(
     case: Case,
     run: Callable[[str], list[dict[str, Any]]],
@@ -1245,6 +1344,10 @@ def run_hunts(
             h.status, h.error = "failed", f"{type(exc).__name__}: {clean(exc, 160)}"
             continue
         _count(h, rows)
+    if case.cves and case.kernel and any(h.table == _SCAN_TABLE for h in case.hunts):
+        _read_running_kernel(
+            case, run, catalog=catalog, namespace=namespace, now=now, errors=errors
+        )
     empty = sorted(t for t, w in case.windows.items() if not w.get("error") and not w.get("n"))
     if empty:
         case.notes.append(
