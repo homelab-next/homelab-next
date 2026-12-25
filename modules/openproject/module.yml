@@ -76,6 +76,7 @@ contributes:
 data:
   - id: database
     kind: database
+    paths: [pgdata]
     recovery: db
     description: The PostgreSQL database - every project, work package, journal, account (with its password hash) and setting - as pg_dump's custom format with a sha256 listing.
     export: {formats: [object-tree], via: role:openproject}
@@ -83,6 +84,7 @@ data:
     retention: {keep: forever}
   - id: attachments
     kind: files
+    paths: [assets]
     prefix: openproject/assets/
     description: The attachments directory (the files people attached to work packages), as a tar archive listed beside the database dump.
     export: {formats: [object-tree], via: role:openproject}

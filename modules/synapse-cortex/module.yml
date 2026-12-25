@@ -69,10 +69,13 @@ contributes:
 data:
   - id: graph
     kind: database
+    paths: [storage]
     description: The whole service directory (every slab of the graph, its accounts and roles, its certificate) as a sealed backup made by the service's own backup machinery, beside a manifest of the node count of every form and a sha256 listing, taken without stopping the service.
     export: {formats: [object-tree], via: role:synapse_cortex}
     import: {formats: [object-tree], via: role:synapse_cortex}
     retention: {keep: forever}
+not_state:
+  - {id: restoring, path: storage.restoring, reason: "a restore's staging directory, gone when the restore ends"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest) of the same or a newer version: validated and recorded, the graph exported, then converged; the service migrates its own storage on first start and cannot be taken back"}

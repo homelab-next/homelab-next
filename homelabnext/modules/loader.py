@@ -59,7 +59,7 @@ from homelabnext import paths, tlp
 from homelabnext._schema_text import safe_message
 from homelabnext._yaml import UniqueKeyLoader
 from homelabnext.modules import guest_hosts as gh
-from homelabnext.modules import labels, supply
+from homelabnext.modules import labels, mounts, supply
 from homelabnext.modules import patches as pt
 from homelabnext.modules import registry_rows as rr
 from homelabnext.modules import rules as mr
@@ -475,17 +475,20 @@ def _staging_proof_allowed() -> dict[str, str]:
 
 
 #: the counted list of private datasets with no recovery entry, of private modules with no backup
-#: or restore playbook, and of private modules that keep data no dataset declares (ADR-0040
-#: decision 1; tools/allowlist_ratchet.py counts it)
+#: or restore playbook, of private modules that keep data no dataset declares, and of mounts no
+#: dataset and no not_state entry names (ADR-0040 decision 1; tools/allowlist_ratchet.py counts it)
 MODULE_STATE_ALLOW = "tools/module_state.allow.yml"
+#: one module's entries of it: dataset ids, lifecycle steps, an undeclared entry, mounts
+_Debt = tuple[set[str], set[str], bool, set[tuple[str | None, str]]]
 
 
-def _module_state_allowed(root: Path) -> dict[str, tuple[set[str], set[str], bool]] | None:
-    """Module id to (dataset ids, lifecycle steps, has an undeclared entry) of the
+def _module_state_allowed(root: Path) -> dict[str, _Debt] | None:
+    """Module id to (dataset ids, lifecycle steps, has an undeclared entry, mounts) of the
     ``tools/module_state.allow.yml`` of the tree at ``root``; None when that tree has none.  An
     entry names a module, a reason and exactly one of ``dataset``, ``lifecycle`` (a list of
-    ``backup`` and ``restore``, not empty) and ``undeclared`` (one line: what the module keeps and
-    where)."""
+    ``backup`` and ``restore``, not empty), ``undeclared`` (one line: what the module keeps and
+    where) and ``mount`` (a path, volume name or unresolved expression, as the check prints it).
+    An expression's entry also names the role ``file`` the check prints it for."""
     path = root / MODULE_STATE_ALLOW
     if not path.is_file():
         return None
@@ -495,21 +498,23 @@ def _module_state_allowed(root: Path) -> dict[str, tuple[set[str], set[str], boo
         entries = doc.get("allow", [])
     except (OSError, UnicodeDecodeError, Unreadable, AttributeError) as exc:
         raise LoaderError(f"{path}: {exc}") from None
-    out: dict[str, tuple[set[str], set[str], bool]] = {}
+    out: dict[str, _Debt] = {}
     for e in entries:
         if not _state_entry(e):
             raise LoaderError(
-                f"{path}: an entry is a module, a reason and one of dataset, lifecycle and "
-                "undeclared"
+                f"{path}: an entry is a module, a reason and one of dataset, lifecycle, "
+                "undeclared and mount (with file for an expression)"
             )
-        datasets, hooks, undeclared = out.get(e["module"], (set(), set(), False))
-        if "dataset" in e:
+        datasets, hooks, undeclared, mounted = out.get(e["module"], (set(), set(), False, set()))
+        if "mount" in e:
+            mounted.add((e.get("file"), e["mount"]))
+        elif "dataset" in e:
             datasets.add(e["dataset"])
         elif "lifecycle" in e:
             hooks.update(e["lifecycle"])
         else:
             undeclared = True
-        out[e["module"]] = (datasets, hooks, undeclared)
+        out[e["module"]] = (datasets, hooks, undeclared, mounted)
     return out
 
 
@@ -519,15 +524,17 @@ def _state_entry(e: Any) -> bool:
     def text(v: Any) -> bool:
         return isinstance(v, str) and bool(v.strip())
 
-    kinds = ("dataset", "lifecycle", "undeclared")
-    if not isinstance(e, dict) or set(e) - {"module", "reason", *kinds}:
+    kinds = ("dataset", "lifecycle", "undeclared", "mount")
+    if not isinstance(e, dict) or set(e) - {"module", "reason", "file", *kinds}:
         return False
     if not text(e.get("module")) or not text(e.get("reason")) or sum(k in e for k in kinds) != 1:
+        return False
+    if "file" in e and not ("mount" in e and text(e["file"])):
         return False
     if "lifecycle" in e:
         steps = e["lifecycle"]
         return isinstance(steps, list) and bool(steps) and all(s in mr.PRIVATE_HOOKS for s in steps)
-    return text(e.get("dataset", e.get("undeclared")))
+    return text(e.get("dataset", e.get("undeclared", e.get("mount"))))
 
 
 class _StateDebt:
@@ -538,7 +545,7 @@ class _StateDebt:
 
     def __init__(self, tree: Tree) -> None:
         self._tree = tree
-        self._lists: dict[Path, dict[str, tuple[set[str], set[str], bool]] | None] = {}
+        self._lists: dict[Path, dict[str, _Debt] | None] = {}
         #: public trees that need a list and have none: one problem each, not one per module
         self.missing = sorted(
             {
@@ -550,12 +557,12 @@ class _StateDebt:
             }
         )
 
-    def _of(self, root: Path) -> dict[str, tuple[set[str], set[str], bool]] | None:
+    def _of(self, root: Path) -> dict[str, _Debt] | None:
         if root not in self._lists:
             self._lists[root] = _module_state_allowed(root)
         return self._lists[root]
 
-    def excused(self, name: str) -> tuple[set[str], set[str], bool] | None:
+    def excused(self, name: str) -> _Debt | None:
         """The module's entries (empty when it has none), or None when its tree's list is
         missing, so its state rules cannot be judged."""
         origin, root = self._tree.origin[name], self._tree.dirs[name].parent.parent
@@ -567,7 +574,7 @@ class _StateDebt:
             checkout = paths.checkout_root()
             if debt is None and origin == "fixture" and checkout is not None:
                 debt = self._of(checkout)
-        return (debt or {}).get(name, (set(), set(), False))
+        return (debt or {}).get(name, (set(), set(), False, set()))
 
 
 def parse_yaml(text: str) -> Any:
@@ -1891,6 +1898,7 @@ def check(
     valid: dict[str, Doc] = {}
     exempted = []
     listed = unhooked = unnamed = 0
+    mounted = mount_roles = unmounted = mount_debt = 0
     state_debt = _StateDebt(tree)
     problems += [
         Problem(
@@ -1930,7 +1938,14 @@ def check(
                 ]
             excused = state_debt.excused(n)
             if excused is not None:
-                problems += [Problem(n, p) for p in mr.state_problems(m, d, load, *excused)]
+                problems += [Problem(n, p) for p in mr.state_problems(m, d, load, *excused[:3])]
+                found, unread, scanned = mounts.scan(n, d)
+                said, used = mounts.judge(m, found, unread, excused[3])
+                problems += [Problem(n, p) for p in said]
+                mounted += len(found)
+                mount_roles += scanned
+                unmounted += 1 if scanned and not found else 0
+                mount_debt += used
                 listed += len(excused[0])
                 unhooked += 1 if excused[1] else 0
                 unnamed += 1 if excused[2] else 0
@@ -1952,6 +1967,11 @@ def check(
         notes.append(
             "the fixture root's modules may omit roles/ and playbooks/ (the examples ship no "
             f"Ansible): {', '.join(exempted)}"
+        )
+    if mount_roles:
+        notes.append(
+            f"{mounted} persistent mount(s) read in {mount_roles} role(s), {unmounted} module(s) "
+            f"with roles show none, {mount_debt} listed in {MODULE_STATE_ALLOW}"
         )
     if listed or unhooked or unnamed:
         notes.append(

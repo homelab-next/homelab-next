@@ -63,6 +63,8 @@ contributes:
     - {role: role:llamacpp, hook: readiness}
   docs:
     - file: README.md
+not_state:
+  - {id: cache, path: cache, reason: "the engine's and shader caches, filled again at start"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest of the same backend): the role's upgrade hook validates and records it, then it converges; the weights never move with it"}

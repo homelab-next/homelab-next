@@ -179,6 +179,14 @@
     "contributes": {
       "$ref": "#/$defs/contributes"
     },
+    "not_state": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/not_state"
+      },
+      "description": "Mounts and directories of the module's roles that hold no state: caches, scratch space, logs, derived data (ADR-0040 decision 1)."
+    },
     "data": {
       "type": "array",
       "uniqueItems": true,
@@ -2191,6 +2199,38 @@
         }
       }
     },
+    "mount_path": {
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^/?[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$(?!\\n)",
+      "not": {
+        "pattern": "(^|/)\\.\\.?(/|$)"
+      }
+    },
+    "not_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "path",
+        "reason"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/slug"
+        },
+        "path": {
+          "$ref": "#/$defs/mount_path",
+          "description": "A directory under the module's data root, an absolute path, or a named volume; what lies under it is included."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "description": "One thing the roles keep on a host that is not state."
+    },
     "dataset": {
       "type": "object",
       "additionalProperties": false,
@@ -2247,6 +2287,15 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 300
+        },
+        "paths": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/mount_path"
+          },
+          "minItems": 1,
+          "description": "For a dataset on the module's own host: the directories (under the module's data root, or absolute) and named volumes it covers, besides <data root>/<id> and a files prefix (ADR-0040 decision 1)."
         },
         "recovery": {
           "type": "string",

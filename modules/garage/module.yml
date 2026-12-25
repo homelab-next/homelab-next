@@ -78,6 +78,7 @@ contributes:
 data:
   - id: store
     kind: state
+    paths: [data, meta]
     description: The data root - Garage's metadata database and its data blocks, holding every object of the lake's bucket (the Iceberg data, delete and metadata files).
     export: {formats: [object-tree], via: role:garage}
     import: {formats: [object-tree], via: role:garage}

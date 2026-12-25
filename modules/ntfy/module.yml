@@ -82,6 +82,7 @@ contributes:
 data:
   - id: auth
     kind: state
+    paths: [db]
     description: The user database (auth.db) - the provisioned accounts, their access entries and tokens, all re-created from the secrets at start.
     export: {formats: [object-tree], via: role:ntfy}
     import: {formats: [object-tree], via: role:ntfy}

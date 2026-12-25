@@ -107,6 +107,8 @@ data:
     export: {formats: [object-tree], via: role:misp}
     import: {formats: [object-tree], via: role:misp}
     retention: {keep: forever}
+not_state:
+  - {id: logs, path: logs, reason: "the application's logs"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest) of the application and its modules service, same or newer version: validated and recorded, the database exported, then converged; the application migrates its own schema on first start"}

@@ -113,12 +113,14 @@ contributes:
 data:
   - id: database
     kind: database
+    paths: [pgdata]
     description: The PostgreSQL database - every case, alert, note, IOC, asset, task, account (with its password hash and API key) and setting - as pg_dump's custom format with a sha256 listing.
     export: {formats: [object-tree], via: role:dfir_iris}
     import: {formats: [object-tree], via: role:dfir_iris}
     retention: {keep: forever}
   - id: files
     kind: files
+    paths: [files]
     prefix: dfir-iris/files/
     description: The product's datastore (uploaded evidence and attachments), report templates and downloads, as a tar archive listed beside the database dump.
     export: {formats: [object-tree], via: role:dfir_iris}

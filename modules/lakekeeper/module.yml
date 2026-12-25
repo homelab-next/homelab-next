@@ -82,6 +82,7 @@ contributes:
 data:
   - id: catalog
     kind: database
+    paths: [pgdata]
     recovery: catalog-db
     description: The catalog database (PostgreSQL, dumped in custom format) - the warehouse, the namespaces, the tables and the pointer to each table's current metadata file; the data itself is in the object store.
     export: {formats: [object-tree], via: role:lakekeeper}

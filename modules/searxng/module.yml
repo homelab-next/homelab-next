@@ -66,6 +66,8 @@ contributes:
     - {role: role:searxng, hook: readiness}
   docs:
     - file: README.md
+not_state:
+  - {id: settings, path: config, reason: "the settings file the role renders"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest): validated and recorded, then converged; the service keeps no data, so nothing is exported first"}

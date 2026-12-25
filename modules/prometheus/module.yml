@@ -66,6 +66,9 @@ contributes:
     - {role: role:prometheus, hook: readiness}
   docs:
     - file: README.md
+not_state:
+  - {id: snmp-credentials, path: snmp-credentials, reason: "the community file the role writes from the secret store"}
+  - {id: probe-credentials, path: probe-credentials, reason: "the probe key the role writes from the secret store"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest): the role's upgrade hook validates and records it, then it converges; a kept 2.x data directory opens in 3.x but can then be downgraded only to 2.55"}

@@ -74,6 +74,7 @@ contributes:
 data:
   - id: accounts
     kind: database
+    paths: [data]
     description: Every account's subscriptions, categories, entries and read state as the product's own per-account SQLite export, beside an OPML list and a manifest of counts with a sha256 listing, taken without stopping the service.
     export: {formats: [object-tree], via: role:freshrss}
     import: {formats: [object-tree], via: role:freshrss}

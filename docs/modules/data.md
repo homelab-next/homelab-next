@@ -1,6 +1,6 @@
 ---
 summary: 'Module manifest reference: the data block and lifecycle safety (export, import, retention), and how config, credentials and identifiers are declared.'
-summary_of: outline:sha256:19ff84668c6ac10b
+summary_of: outline:sha256:195a17a34f1801db
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: data, lifecycle safety and configuration
@@ -31,6 +31,58 @@ The in-tree modules that do not meet the last two rules yet are listed in
 held by the allowlist ratchet. The list read is the one of the tree being checked (`--root`), and a
 public tree with `private` modules and no list is itself a problem. An overlay module is never excused. An `undeclared:` entry names data
 a `private` module keeps that no dataset declares yet, and excuses only the missing dataset.
+
+### Mounts and directories
+
+`hnx modules check` also reads each role of a module, without running it (ADR-0040 decision 1):
+
+- writable binds and named volumes of any container spec, and a container task's `mounts:`;
+- `--volume`, `--mount` and `docker run -v` in `command:` and `shell:` lines, argument lists and a
+  unit's `Exec*=` lines;
+- `ReadWritePaths=`, `StateDirectory=` and `BindPaths=` in unit templates and inline units;
+- folders under `/var/lib`, `/var/spool`, `/var/opt`, `/srv`, `/mnt` or `/media` that a `file` task
+  makes, or a `git`, `unarchive` or `copy` task fills (a `copy` of one file counts its folder).
+
+Each must lie in a `files`, `database` or `state` dataset or in a `not_state` entry, whatever the
+module's `state` class. A dataset covers `<data root>/<dataset id>`, its `prefix`, and each of its
+`paths`. Caches, scratch space, logs and derived data go in `not_state`:
+
+```yaml
+data:
+  - {id: database, kind: database, paths: [pgdata]}   # and the other dataset fields
+not_state:
+  - {id: cache, path: cache, reason: "shader cache, filled again at start"}
+```
+
+A relative path is under the data root; a bare word also matches a named volume. A `not_state`
+entry that names nothing is refused.
+
+Not asked about: read-only mounts; folders the role makes inside one, unless it is `/`, a data
+area or a data root, or holds one; `/run`, `/dev`, `/proc`, `/sys`, `/tmp` and `/var/tmp`;
+`/var/log` and `/var/cache`; the shared run-record and metrics directories; and
+`<data root>/export`, the exit copy.
+
+Jinja is reduced only from the role's `defaults`, `vars`, `set_fact`, task `vars` and `loop`.
+`<name>_logical_id` with no value is the module's id. A mount that cannot be reduced is a problem.
+A folder with an unknown last part is judged by its parent, unless the parent is a data root.
+
+Not seen:
+
+- anything outside the module's `roles/`: its playbooks, and roles it includes (`open_webui`, for
+  one);
+- anything under a role's `files/`, and scripts a role installs;
+- what a program writes by itself, and files (not folders) a role writes;
+- folders made or filled any other way (`template`, `get_url`, `synchronize`, `mkdir`, `mv`);
+- `docker volume create`, the `docker_volume` module and `--volumes-from`;
+- a volume flag held in a variable inside a command line or an argument list;
+- an argument list, or a command that is one expression, which cannot be reduced, writes out a list
+  and mentions none of `docker`, `podman`, `nerdctl`, `'run'`, `'create'` or a quoted volume flag,
+  neither itself nor in what its names are defined as;
+- in a template, loop values past the first 64 combinations.
+
+The planned census `volumes` kind is the check on a running host.
+
+What in-tree modules miss today is listed in `tools/module_state.allow.yml` as `mount:` entries.
 
 ## `data:` and lifecycle safety
 

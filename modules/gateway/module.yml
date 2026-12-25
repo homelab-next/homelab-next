@@ -84,6 +84,7 @@ contributes:
 data:
   - id: usage
     kind: state
+    paths: [state]
     description: usage.jsonl, one record per model call (caller, role, deployment, tokens, cost, status, tag), the per-caller accounting the status hub and orchestration telemetry read over GET /v1/usage; not rotated by the gateway.
     export: {formats: [object-tree], via: role:gateway}
     import: {formats: [object-tree], via: role:gateway}

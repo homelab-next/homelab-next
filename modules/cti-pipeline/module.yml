@@ -103,6 +103,9 @@ config:
     description: the shadow lane's lake schema (cti_pipeline_lake_schema.shadow); ends in _shadow
     default: cti_shadow
     overlay: optional
+not_state:
+  - {id: held-prompts-real, path: real/hnx-prompt-held, reason: "refused prompts waiting for a person's release: capped in number, never exported"}
+  - {id: held-prompts-shadow, path: shadow/hnx-prompt-held, reason: "refused prompts waiting for a person's release: capped in number, never exported"}
 lifecycle:
   install: {playbook: playbooks/install.yml, note: "the orchestration module's job-unit set for this instance is declared in the same overlay change (orchestration_job_units)"}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a new artefact (a new sha256): the role's upgrade hook validates and records it, every lane is exported, then it converges; a running job keeps its release"}

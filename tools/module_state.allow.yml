@@ -2,7 +2,10 @@
 # What private modules still owe ADR-0040 decision 1 (homelabnext.modules.rules.state_problems):
 # a dataset on the module's host that no entry of its registry row's `recovery` block covers
 # (ADR-0042 decision 2), a module with no lifecycle backup and restore playbooks, and data a module
-# keeps that no dataset declares (`undeclared:` what is kept and where). An entry
+# keeps that no dataset declares (`undeclared:` what is kept and where), and, for a module of any
+# state class, a mount or directory of its roles that no dataset and no `not_state` entry names
+# (`mount:` the path, volume name or unresolved expression, as the check prints it; an
+# expression's entry also names the role `file:` it is excused in). An entry
 # goes when the gap is closed (one that excuses nothing is refused); a new module never joins the
 # list (tools/allowlist_ratchet.py counts it, and growth is its code owner's review).
 allow:
@@ -324,3 +327,634 @@ allow:
   - module: atomic-red-team
     lifecycle: [backup, restore]
     reason: the role has backup and restore tasks, and the module has no playbook that runs them
+  - module: agent-watch
+    mount: "/var/lib/hnx-modules/agent-watch/days"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: alert-intake
+    mount: "{{ [{'dest': alert_intake_cases_ca_file, 'value': lookup('hnx_secret', alert_intake_cases_ca_ref)}] + ([{'dest': alert_intake_notify_ca_file, 'value': lookup('hnx_secret', alert_intake_notify_ca_ref)}] if alert_intake_notify_ca_ref != '' else []) + ([{'dest': alert_intake_event_intake_ca_file, 'valu"
+    file: roles/alert_intake/tasks/config.yml
+    reason: the check cannot reduce this expression
+  - module: artex-cc
+    mount: "/var/lib/hnx-modules/artex_cc/src"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: assemblyline
+    mount: "/var/lib/hnx-modules/assemblyline/config"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: assemblyline
+    mount: "/var/lib/hnx-modules/assemblyline/es"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: assemblyline
+    mount: "/var/lib/hnx-modules/assemblyline/filestore"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: assemblyline
+    mount: "/var/lib/hnx-modules/assemblyline/handoff"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: assemblyline
+    mount: "/var/lib/hnx-modules/assemblyline/redis"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: assemblyline
+    mount: "/var/lib/hnx-modules/assemblyline/service_config"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: atomic-red-team
+    mount: "/var/lib/hnx-modules/atomic-red-team/runs"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: atomic-red-team
+    mount: "/var/lib/hnx-modules/atomic-red-team/src/.git/info"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: caddy
+    mount: "/var/lib/hnx-modules/caddy/acme-env"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: caddy
+    mount: "/var/lib/hnx-modules/caddy/certs"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: caddy
+    mount: "/var/lib/hnx-modules/caddy/data"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: caddy
+    mount: "/var/lib/hnx-modules/caddy/state"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: caddy
+    mount: "{{ caddy_validate_argv[:3] + (['--cgroup-parent=' ~ hnx_module_slice] if hnx_module_slice | default('') else []) + caddy_validate_argv[3:] }}"
+    file: roles/caddy/tasks/main.yml
+    reason: the check cannot reduce this expression
+  - module: caddy
+    mount: "{{ caddy_edge_tls_files | map(attribute='path') | map('dirname') | map('replace', caddy_edge_tls_dir, '', 1) | reject('equalto', '') | unique | sort }}"
+    file: roles/caddy/tasks/render.yml
+    reason: built from a value only a run has (a generated file or a registered result)
+  - module: caddy
+    mount: "{{ caddy_edge_tls_files }}"
+    file: roles/caddy/tasks/render.yml
+    reason: the check cannot reduce this expression
+  - module: caldera
+    mount: "/var/lib/hnx-modules/caldera/seed"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: caldera
+    mount: "/var/lib/hnx-modules/caldera/src/conf"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: caldera
+    mount: "/var/lib/hnx-modules/caldera/src/data"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: caldera
+    mount: "/var/lib/hnx-modules/caldera/src/logs"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cape
+    mount: "/var/lib/hnx-modules/cape/bin"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: ci-runner
+    mount: "/var/lib/hnx-modules/ci-runner"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: ci-runner
+    mount: "/var/lib/hnx-modules/ci-runner/feed/.ssh"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: ci-runner
+    mount: "/var/lib/hnx-modules/ci-runner/images"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: ci-runner
+    mount: "/var/lib/hnx-modules/ci-runner/slots"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: ci-runner
+    mount: "/var/lib/hnx-modules/ci-runner/spool"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: context
+    mount: "/var/lib/hnx-modules/context"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: context
+    mount: "/var/lib/hnx-modules/context/cache"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: context
+    mount: "/var/lib/hnx-modules/context/home"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: context
+    mount: "/var/lib/hnx-modules/context/sources"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: context
+    mount: "/var/lib/hnx-modules/context/state"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-handoff/cti-pipeline/real"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-handoff/cti-pipeline/shadow"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/real/cache"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/real/data"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/real/dist"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/real/hnx-consumed"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/real/hnx-prompt-check"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/real/hnx-runs"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/real/home"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/real/podcast"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/real/publishable"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/real/state"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/shadow/cache"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/shadow/data"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/shadow/dist"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/shadow/hnx-consumed"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/shadow/hnx-prompt-check"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/shadow/hnx-runs"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/shadow/home"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/shadow/podcast"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/shadow/publishable"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "/var/lib/hnx-modules/cti-pipeline/shadow/state"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-pipeline
+    mount: "{{ cti_pipeline_instances }}"
+    file: roles/cti_pipeline/tasks/config.yml
+    reason: built from a value only a run has (a generated file or a registered result)
+  - module: cti-pipeline
+    mount: "{{ cti_pipeline_data_root }}/{{ item.lane }}"
+    file: roles/cti_pipeline/templates/job-lane.conf.j2
+    reason: built from a value only a run has (a generated file or a registered result)
+  - module: cti-pipeline
+    mount: "{{ cti_pipeline_handoff_dir }}/{{ item.lane }}"
+    file: roles/cti_pipeline/templates/job-lane.conf.j2
+    reason: built from a value only a run has (a generated file or a registered result)
+  - module: cti-research
+    mount: "/var/lib/hnx-modules/cti-research/real"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-research
+    mount: "/var/lib/hnx-modules/cti-research/real/consumed"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-research
+    mount: "/var/lib/hnx-modules/cti-research/real/out"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-research
+    mount: "/var/lib/hnx-modules/cti-research/real/state"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-research
+    mount: "/var/lib/hnx-modules/cti-research/shadow"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-research
+    mount: "/var/lib/hnx-modules/cti-research/shadow/consumed"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-research
+    mount: "/var/lib/hnx-modules/cti-research/shadow/out"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: cti-research
+    mount: "/var/lib/hnx-modules/cti-research/shadow/state"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: dfir-iris
+    mount: "/var/lib/hnx-modules/dfir-iris/broker"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: documents
+    mount: "/var/lib/hnx-modules/documents/broker"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: documents
+    mount: "/var/lib/hnx-modules/documents/consume"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: documents
+    mount: "/var/lib/hnx-modules/documents/data"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: documents
+    mount: "/var/lib/hnx-modules/documents/media"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: freshrss
+    mount: "/var/lib/hnx-modules/freshrss/.stage-built"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: freshrss
+    mount: "/var/lib/hnx-modules/freshrss/.stage-new"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: freshrss
+    mount: "/var/lib/hnx-modules/freshrss/.stage-restore"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: garage
+    mount: "{{ garage_snapshot_manifest.path }}"
+    file: roles/garage/tasks/export.yml
+    reason: the check cannot reduce this expression
+  - module: ghidra
+    mount: "/var/lib/hnx-modules/ghidra"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: ghidra
+    mount: "/var/lib/hnx-modules/ghidra/analysed"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: ghidra
+    mount: "/var/lib/hnx-modules/ghidra/delivery/.ssh"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: ghidra
+    mount: "/var/lib/hnx-modules/ghidra/home"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: ghidra
+    mount: "/var/lib/hnx-modules/ghidra/inbox"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: ghidra
+    mount: "/var/lib/hnx-modules/ghidra/rejected"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: gitea
+    mount: "/var/lib/hnx-modules/gitea/conf"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: github-audit
+    mount: "/var/lib/hnx-modules/github-audit/state"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: honeypot
+    mount: "/var/lib/hnx-modules/honeypot/reports"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: honeypot
+    mount: "/var/lib/hnx-modules/honeypot/spool"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: honeypot
+    mount: "{{ honeypot_hook_login.path }}/lake-login"
+    file: roles/honeypot/tasks/login_place.yml
+    reason: the check cannot reduce this expression
+  - module: identity-roster
+    mount: "/var/lib/hnx-identity-probe/.ssh"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: identity-roster
+    mount: "/var/lib/hnx-modules/identity-roster"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: intelowl
+    mount: "/var/lib/hnx-modules/intelowl/files"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: intelowl
+    mount: "/var/lib/hnx-modules/intelowl/static"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: lab-checks
+    mount: "/var/lib/hnx-lab-results/.ssh"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: lab-checks
+    mount: "/var/lib/hnx-modules/lab-checks/state"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: lake-mcp
+    mount: "/var/lib/hnx-modules/lake-mcp/.ssh"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: llamacpp
+    mount: "{{ llamacpp_command }}"
+    file: roles/llamacpp/tasks/app.yml
+    reason: the check cannot reduce this expression
+  - module: media-automation
+    mount: "/srv/media"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: media-automation
+    mount: "/srv/media/downloads"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: media-automation
+    mount: "/var/lib/hnx-modules/media-automation/state"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: media-automation
+    mount: "{{ media_automation_downloads_stats.results | rejectattr('stat.exists') | list }}"
+    file: roles/media_automation/tasks/downloads.yml
+    reason: built from a value only a run has (a generated file or a registered result)
+  - module: misp
+    mount: "/var/lib/hnx-misp-audit"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: misp
+    mount: "/var/lib/hnx-modules/misp/cache"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: misp
+    mount: "/var/lib/hnx-modules/misp/configs"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: misp
+    mount: "/var/lib/hnx-modules/misp/files"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: misp
+    mount: "/var/lib/hnx-modules/misp/gnupg"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: misp
+    mount: "/var/lib/hnx-modules/misp/mysql"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: misp
+    mount: "/var/lib/hnx-modules/misp/ssl"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: nifi
+    mount: "/opt/compose/nifi/tls"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: ntfy
+    mount: "/var/lib/homelabnext/ntfy-deadman"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: orchestration
+    mount: "/var/lib/hnx-agent"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: orchestration
+    mount: "/var/lib/hnx-dispatch/orchestration"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: orchestration
+    mount: "/var/lib/hnx-modules/orchestration"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: orchestration
+    mount: "/var/lib/hnx-modules/orchestration/agent-runs"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: orchestration
+    mount: "/var/lib/hnx-modules/orchestration/dispatch"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: orchestration
+    mount: "/var/lib/hnx-modules/orchestration/runs"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: orchestration
+    mount: "{{ orchestration_release_dir }}/.controller.incoming"
+    file: roles/orchestration/tasks/binary.yml
+    reason: the check cannot reduce this expression
+  - module: prometheus
+    mount: "/var/lib/hnx-modules/prometheus/tsdb"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: prometheus
+    mount: "/var/lib/homelabnext/prometheus"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: prometheus
+    mount: "{{ prometheus_scrape_auths | map(attribute='path') | map('dirname') | map('replace', prometheus_container_authfiles_dir, '', 1) | reject('equalto', '') | unique | sort }}"
+    file: roles/prometheus/tasks/render.yml
+    reason: built from a value only a run has (a generated file or a registered result)
+  - module: prometheus
+    mount: "{{ prometheus_scrape_auths }}"
+    file: roles/prometheus/tasks/render.yml
+    reason: the check cannot reduce this expression
+  - module: prowler
+    mount: "/var/lib/hnx-modules/prowler/output"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: publishing
+    mount: "/var/lib/hnx-modules/publishing/metrics"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: publishing
+    mount: "/var/lib/hnx-modules/publishing/publishable"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: publishing
+    mount: "/var/lib/hnx-modules/publishing/staging"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: publishing
+    mount: "/var/lib/hnx-modules/publishing/state"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: publishing
+    mount: "/var/lib/hnx-modules/publishing/tools"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: range-composer
+    mount: "/var/lib/hnx-ranges"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: raptor
+    mount: "/var/lib/hnx-modules/raptor/bin"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: raptor
+    mount: "/var/lib/hnx-modules/raptor/bundles"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: raptor
+    mount: "/var/lib/hnx-modules/raptor/codeql"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: raptor
+    mount: "/var/lib/hnx-modules/raptor/download"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: raptor
+    mount: "/var/lib/hnx-modules/raptor/home"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: raptor
+    mount: "/var/lib/hnx-modules/raptor/results"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: raptor
+    mount: "/var/lib/hnx-modules/raptor/src/codeql_dbs"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: raptor
+    mount: "/var/lib/hnx-modules/raptor/src/engine/schemas"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: raptor
+    mount: "/var/lib/hnx-modules/raptor/src/out"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: raptor
+    mount: "/var/lib/hnx-modules/raptor/workspace"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: research
+    mount: "/var/lib/hnx-modules/research/state/hf-cache"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: research
+    mount: "/var/lib/hnx-modules/research/state/nltk-data"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: research-intake
+    mount: "/srv/research/incoming"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: research-intake
+    mount: "/var/lib/hnx-modules/research-intake/index"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: research-intake
+    mount: "/var/lib/hnx-modules/research-intake/reader/.ssh"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: risk-score
+    mount: "/var/lib/hnx-modules/risk-score/state"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: stackstorm
+    mount: "/var/lib/hnx-modules/stackstorm/config"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: stackstorm
+    mount: "/var/lib/hnx-modules/stackstorm/mongo"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: stackstorm
+    mount: "/var/lib/hnx-modules/stackstorm/pack-releases"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: stackstorm
+    mount: "/var/lib/hnx-modules/stackstorm/rabbitmq"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: stackstorm
+    mount: "/var/lib/hnx-modules/stackstorm/state"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: stackstorm
+    mount: "/var/lib/hnx-modules/stackstorm/virtualenvs"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: stackstorm
+    mount: "/var/lib/hnx-modules/stackstorm/virtualenvs/homelabnext"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: stackstorm
+    mount: "/var/lib/hnx-st2-bridge"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: stackstorm
+    mount: "{{ stackstorm_pack_mount }}:{{ stackstorm_c_packs }}:ro"
+    file: roles/stackstorm/tasks/app.yml
+    reason: the check cannot reduce this expression
+  - module: stackstorm
+    mount: "{{ stackstorm_release_dir }}/.complete"
+    file: roles/stackstorm/tasks/pack.yml
+    reason: the check cannot reduce this expression
+  - module: stackstorm
+    mount: "{{ stackstorm_release_dir }}/{{ stackstorm_pack_ref }}/"
+    file: roles/stackstorm/tasks/pack.yml
+    reason: the check cannot reduce this expression
+  - module: stackstorm
+    mount: "{{ stackstorm_python_stage.path }}/.installed-{{ stackstorm_python_version }}"
+    file: roles/stackstorm/tasks/python.yml
+    reason: the check cannot reduce this expression
+  - module: stackstorm
+    mount: "{{ stackstorm_python_stage.path }}:/out"
+    file: roles/stackstorm/tasks/python.yml
+    reason: built from a value only a run has (a generated file or a registered result)
+  - module: stackstorm
+    mount: "{{ stackstorm_python_stage.path }}"
+    file: roles/stackstorm/tasks/python.yml
+    reason: built from a value only a run has (a generated file or a registered result)
+  - module: strata
+    mount: "/var/lib/hnx-modules/strata/data"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: stratus
+    mount: "/var/lib/hnx-modules/stratus/home"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: suricata
+    mount: "/var/lib/suricata/rules"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: tts
+    mount: "/var/lib/hnx-modules/tts/state"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: tunnel
+    mount: "/var/lib/hnx-modules/tunnel/join"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: tunnel
+    mount: "{{ ['tunnel', '--no-autoupdate', '--metrics', tunnel_container_metrics_listen, 'run', '--token-file', tunnel_container_join_path] }}"
+    file: roles/tunnel/tasks/app.yml
+    reason: the check cannot reduce this expression
+  - module: vector
+    mount: "/var/lib/hnx-modules/vector/config"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: vector
+    mount: "/var/lib/hnx-modules/vector/run"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: velociraptor
+    mount: "/var/lib/hnx-modules/velociraptor/client"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: velociraptor
+    mount: "/var/lib/hnx-modules/velociraptor/datastore"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: velociraptor
+    mount: "/var/lib/hnx-modules/velociraptor/etc"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: velociraptor
+    mount: "/var/lib/hnx-modules/velociraptor/results"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: velociraptor
+    mount: "/var/lib/hnx-modules/velociraptor/results/hunts"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: velociraptor
+    mount: "/var/lib/hnx-modules/velociraptor/state"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: velociraptor
+    mount: "/var/lib/hnx-modules/velociraptor/status"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: velociraptor
+    mount: "{{ velociraptor_server_command }}"
+    file: roles/velociraptor_server/tasks/app.yml
+    reason: the check cannot reduce this expression
+  - module: velociraptor
+    mount: "{{ velociraptor_server_exec + ['acl', 'grant', velociraptor_server_hunt_principal, velociraptor_server_policy | to_json(sort_keys=True)] }}"
+    file: roles/velociraptor_server/tasks/principal.yml
+    reason: the check cannot reduce this expression
+  - module: vulnerability-intake
+    mount: "/var/lib/hnx-modules/vulnerability-intake/scans"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: vulnerability-scanner
+    mount: "/var/lib/hnx-modules/vulnerability-scanner/feeds/cert"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: vulnerability-scanner
+    mount: "/var/lib/hnx-modules/vulnerability-scanner/feeds/notus"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: vulnerability-scanner
+    mount: "/var/lib/hnx-modules/vulnerability-scanner/feeds/objects"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: vulnerability-scanner
+    mount: "/var/lib/hnx-modules/vulnerability-scanner/feeds/scap"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: vulnerability-scanner
+    mount: "/var/lib/hnx-modules/vulnerability-scanner/feeds/vt"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: vulnerability-scanner
+    mount: "/var/lib/hnx-modules/vulnerability-scanner/gpg"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: vulnerability-scanner
+    mount: "/var/lib/hnx-modules/vulnerability-scanner/gvmd"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: vulnerability-scanner
+    mount: "/var/lib/hnx-modules/vulnerability-scanner/gvmd/gvmd"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: vulnerability-scanner
+    mount: "/var/lib/hnx-modules/vulnerability-scanner/openvas"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: vulnerability-scanner
+    mount: "/var/lib/hnx-modules/vulnerability-scanner/state"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: vulnerability-scanner
+    mount: "{{ item.item.argv }}"
+    file: roles/vulnerability_scanner/tasks/seed.yml
+    reason: the check cannot reduce this expression
+  - module: wazuh
+    mount: "/var/lib/hnx-modules/wazuh/certs"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: wazuh
+    mount: "/var/lib/hnx-modules/wazuh/config/native/decoders"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: wazuh
+    mount: "/var/lib/hnx-modules/wazuh/config/native/rules"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: wazuh
+    mount: "/var/lib/hnx-modules/wazuh/indexer"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: wazuh
+    mount: "/var/lib/hnx-modules/wazuh/manager/active-response"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: wazuh
+    mount: "/var/lib/hnx-modules/wazuh/manager/agentless"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: wazuh
+    mount: "/var/lib/hnx-modules/wazuh/manager/api-configuration"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: wazuh
+    mount: "/var/lib/hnx-modules/wazuh/manager/etc"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: wazuh
+    mount: "/var/lib/hnx-modules/wazuh/manager/etc/shared/default"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: wazuh
+    mount: "/var/lib/hnx-modules/wazuh/manager/filebeat-etc"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: wazuh
+    mount: "/var/lib/hnx-modules/wazuh/manager/filebeat-var"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: wazuh
+    mount: "/var/lib/hnx-modules/wazuh/manager/integrations"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: wazuh
+    mount: "/var/lib/hnx-modules/wazuh/manager/logs"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: wazuh
+    mount: "/var/lib/hnx-modules/wazuh/manager/multigroups"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: wazuh
+    mount: "/var/lib/hnx-modules/wazuh/manager/queue"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: wazuh
+    mount: "/var/lib/hnx-modules/wazuh/manager/wodles"
+    reason: no dataset declares it and no not_state entry classifies it yet
+  - module: zeek
+    mount: "{{ zeek_log_root }}/{{ item.slug }}:{{ zeek_container_log_dir }}"
+    file: roles/zeek/templates/unit.service.j2
+    reason: the check cannot reduce this expression
+  - module: nifi
+    mount: "/var/lib/hnx-modules/nifi/before-restore/conf"
+    reason: the only copy of the state before a restore, kept until a person removes it; a dataset must be exported

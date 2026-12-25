@@ -89,6 +89,7 @@ data:
     retention: {keep: forever}
   - id: database
     kind: database
+    paths: [pgdata]
     recovery: db
     description: The PostgreSQL database - the realm with its users, their passwords' hashes and their passkeys - as pg_dump's custom format with a sha256 listing.
     export: {formats: [object-tree], via: role:keycloak}

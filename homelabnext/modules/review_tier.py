@@ -4,7 +4,7 @@ tiers").
 
 A change needs a **human approve** when it reaches what the Trust-tiers table gives an approver
 other than the module's owner: what a module may do with trust (``credentials``,
-``control_plane``, ``egress``, ``data``, ``lifecycle``, an agent and its data grants, roles and
+``control_plane``, ``egress``, ``data``, ``not_state``, ``lifecycle``, an agent and its data grants, roles and
 playbooks, entry points, fleet units, service rows, MCP records, shared config, preflight hooks,
 workflow packs, a privileged slot it provides, requires, prefers or falls back to) or what it is
 (``id``, ``kind``, ``origin``, its interfaces); a change to a file those contributions point at,
@@ -75,6 +75,7 @@ HUMAN_FIELDS = (
     "egress",
     "data",
     "lifecycle",
+    "not_state",
     "interfaces",
     "id",
     "kind",

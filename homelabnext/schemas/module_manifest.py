@@ -829,6 +829,22 @@ def _defs() -> dict[str, Any]:
         "data_io": obj(
             {"formats": ref("neutral_formats"), "via": ref("role_ref")}, ["formats", "via"]
         ),
+        "mount_path": {
+            **pat("/?[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*", None, 200),
+            "not": {"pattern": "(^|/)\\.\\.?(/|$)"},
+        },
+        "not_state": obj(
+            {
+                "id": ref("slug"),
+                "path": ref(
+                    "mount_path",
+                    "A directory under the module's data root, an absolute path, or a named volume; what lies under it is included.",
+                ),
+                "reason": text(200),
+            },
+            ["id", "path", "reason"],
+            "One thing the roles keep on a host that is not state.",
+        ),
         "dataset": obj(
             {
                 "id": ref("slug"),
@@ -852,6 +868,11 @@ def _defs() -> dict[str, Any]:
                     desc="The requirement or preference it lives in (required for a dataset in a slot; files, database and state live on the module's own host). It names only a cap, and an instance, the module requires or prefers; when the site resolves that slot to its fallback, the dataset moves there (with the fallback's data override).",
                 ),
                 "description": text(300),
+                "paths": arr(
+                    ref("mount_path"),
+                    "For a dataset on the module's own host: the directories (under the module's data root, or absolute) and named volumes it covers, besides <data root>/<id> and a files prefix (ADR-0040 decision 1).",
+                    1,
+                ),
                 "recovery": pat(
                     "[a-z][a-z0-9_-]{0,31}",
                     "For a dataset on the module's own host: the entry of the module's registry row recovery block that dumps it (ADR-0042 decision 2), or rebuild for a view that is rebuilt and not backed up (it then declares view_of and rebuild_from; ADR-0040 decisions 1 and 7).",
@@ -1243,6 +1264,10 @@ def module_schema() -> dict[str, Any]:
             "provides": ref("provides"),
             "egress": ref("egress"),
             "contributes": ref("contributes"),
+            "not_state": arr(
+                ref("not_state"),
+                "Mounts and directories of the module's roles that hold no state: caches, scratch space, logs, derived data (ADR-0040 decision 1).",
+            ),
             "data": arr(ref("dataset"), "Datasets the module owns."),
             "config": {
                 "type": "object",

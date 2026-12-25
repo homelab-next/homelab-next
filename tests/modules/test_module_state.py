@@ -136,7 +136,7 @@ def test_every_module_of_the_tree_passes_and_the_list_names_no_stranger() -> Non
     assert found == [] and set(allowed) <= set(tree.mods)
     load = ld.module_reader(tree)
     for mid, doc in tree.mods.items():
-        assert mr.state_problems(doc, tree.dirs[mid], load, *allowed.get(mid, ())) == [], mid
+        assert mr.state_problems(doc, tree.dirs[mid], load, *allowed.get(mid, ())[:3]) == [], mid
 
 
 def _checked(public=ROOT / "modules", overlay=None) -> tuple[list[str], list[str]]:
@@ -215,6 +215,8 @@ def test_a_public_tree_without_its_list_is_one_problem(tmp_path) -> None:
         "{module: m, lifecycle: [], reason: r}",
         "{module: m, lifecycle: backup, reason: r}",
         "{module: m, lifecycle: [upgrade], reason: r}",
+        "{module: m, mount: '', reason: r}",
+        "{module: m, mount: /x, dataset: d, reason: r}",
     ],
 )
 def test_a_broken_list_entry_is_refused(tmp_path, entry) -> None:
