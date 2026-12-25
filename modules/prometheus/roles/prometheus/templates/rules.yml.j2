@@ -591,9 +591,10 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} container {{ $labels.container }} is not running although its restart policy keeps it up (docker ps -a, State and ExitCode in docker inspect {{ $labels.container }}, its log); stopped on purpose? remove it (docker compose down)"
 {% endraw %}
-      # same scope as ContainerNotRunning (LL-770)
+      # same scope as ContainerNotRunning (LL-770); Docker reports a stopped container as unhealthy, so it is left out here (one that
+      # should run is ContainerNotRunning's). `unless ... == 0`, not `and ... == 1`: with no running series the alert still fires
       - alert: ContainerUnhealthy
-        expr: hw_container_healthy{project!=""} == 0 unless on (instance, container) hw_container_should_run{app="assemblyline", privilege="service"}
+        expr: hw_container_healthy{project!=""} == 0 unless on (instance, container) hw_container_should_run{app="assemblyline", privilege="service"} unless on (instance, container) hw_container_running == 0
         for: {{ prometheus_alert_container_unhealthy_for }}
         labels:
           severity: warning

@@ -393,6 +393,7 @@ def test_the_container_rules_are_declared_with_their_severities_and_variable_dur
     assert _rule_expr("ContainerUnhealthy") == (
         'hw_container_healthy{project!=""} == 0 unless on (instance, container)'
         ' hw_container_should_run{app="assemblyline", privilege="service"}'
+        " unless on (instance, container) hw_container_running == 0"
     )
     crash = text.split("- alert: ContainerCrashLooping\n")[1].split("- alert:")[0]
     assert "OOMKilled" in crash and "log" in crash
