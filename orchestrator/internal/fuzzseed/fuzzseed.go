@@ -107,10 +107,10 @@ func value(typ, lit string) (any, error) {
 	case "bool":
 		return strconv.ParseBool(lit)
 	case "int":
-		n, err := strconv.ParseInt(lit, 0, 64)
+		n, err := strconv.ParseInt(lit, 0, strconv.IntSize)
 		return int(n), err
 	case "uint":
-		n, err := strconv.ParseUint(lit, 0, 64)
+		n, err := strconv.ParseUint(lit, 0, strconv.IntSize)
 		return uint(n), err
 	case "byte", "uint8":
 		if len(lit) >= 2 && lit[0] == '\'' && lit[len(lit)-1] == '\'' {
