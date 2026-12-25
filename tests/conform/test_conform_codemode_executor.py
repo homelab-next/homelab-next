@@ -118,6 +118,34 @@ result.append(broker.call('echo', {}))
         ex.close()
 
 
+def test_the_unreachable_broker_check_passes_while_the_declared_port_is_still_held(monkeypatch):
+    with socket.socket() as s:
+        s.bind((LOOPBACK, 0))
+        port = s.getsockname()[1]
+    held, real_close = [], suite._Broker.close
+
+    def close(broker):
+        """Close the stand-in broker and leave its number taken, as a late connection would."""
+        address = broker._sock.getsockname()
+        real_close(broker)
+        taken = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        taken.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        taken.bind(address)
+        held.append(taken)
+
+    class Declared(fake.ForkingExecutor):
+        broker_bind = (LOOPBACK, port)
+
+    monkeypatch.setattr(suite._Broker, "close", close)
+    try:
+        (res,) = run_checks(suite.SUITE, Declared, only=["broker-error-is-an-error"])
+    finally:
+        for taken in held:
+            taken.close()
+    assert res.ok, res.evidence
+    assert held
+
+
 @pytest.mark.parametrize(
     ("data", "limit"),
     [
