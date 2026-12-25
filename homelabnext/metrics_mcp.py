@@ -35,6 +35,7 @@ Settings (YAML, :func:`load_settings`): ``store_url`` (http or https, host and p
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import json
 import math
@@ -401,7 +402,7 @@ def handle_rpc(
         return {"jsonrpc": "2.0", "id": mid, "result": {"tools": listed}}
     if method == "tools/call":
         name, args = params.get("name"), params.get("arguments") or {}
-        if name not in tools:
+        if not isinstance(name, str) or name not in tools:
             return _rpc_error(mid, -32602, "unknown tool")
         if not isinstance(args, dict) or set(args) - set(tools[name]["inputSchema"]["properties"]):
             return {
@@ -451,7 +452,9 @@ def make_http_server(
         server_version = name
 
         def log_message(self, fmt: str, *args: Any) -> None:  # one line per request, no body
-            sys.stderr.write(f"{name} {self.address_string()} {fmt % args}\n")
+            # a log that cannot be written (a closed or broken pipe) must not fail the request
+            with contextlib.suppress(OSError, ValueError):
+                sys.stderr.write(f"{name} {self.address_string()} {fmt % args}\n")
 
         def _refuse(self, status: int) -> None:
             """``status`` with no body, for a request whose body is still unread. On a kept

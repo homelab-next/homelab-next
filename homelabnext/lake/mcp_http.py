@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -34,6 +35,7 @@ from typing import Any
 from homelabnext._mcp_serve import peer_uid, socket_owner_user, user_name
 from homelabnext.metrics_mcp import ToolError, handle_rpc, make_http_server
 
+from . import calllog
 from .errors import LakeError
 from .mcp_tools import INSTRUCTIONS, SERVER_NAME, TOOLS, Allow, LakeReader, Settings
 
@@ -125,18 +127,45 @@ def _run(reader: LakeReader, name: str, args: Mapping[str, Any], allow: Allow | 
 
 
 def handle_message(
-    reader: LakeReader, msg: Any, lock: threading.Lock | None = None, allow: Allow | None = None
+    reader: LakeReader,
+    msg: Any,
+    lock: threading.Lock | None = None,
+    allow: Allow | None = None,
+    caller: str | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> Any:
-    """One JSON-RPC message: the response object, or None for a notification."""
+    """One JSON-RPC message: the response object, or None for a notification. A tool call writes
+    one line to the log (:mod:`.calllog`; ``caller``: the OS user it was tied to)."""
     gate = lock or threading.Lock()
+    began = clock()
+    ran = False
+
+    def log(tool: str | None, outcome: str, reason: str | None, rows: int | None = None) -> None:
+        ms = int((clock() - began) * 1000)
+        calllog.emit(caller, tool, outcome, reason, ms, rows)
 
     def call(name: str, args: dict[str, Any]) -> Any:
-        with gate:
-            return _run(reader, name, args, allow)
+        nonlocal ran
+        ran = True
+        try:
+            with gate:
+                result = _run(reader, name, args, allow)
+        except ToolError as exc:
+            log(name, *calllog.classify(exc.__context__ or exc))
+            raise
+        log(name, "ok", None, result["row_count"] if name == "query" else None)
+        return result
 
-    return handle_rpc(
+    response = handle_rpc(
         msg, server_name=SERVER_NAME, instructions=INSTRUCTIONS, tools=HTTP_TOOLS, call=call
     )
+    # a tool call that was answered without reaching a tool: still a call that failed
+    if not ran and isinstance(msg, dict) and msg.get("method") == "tools/call" and response:
+        if "result" in response:
+            log(msg["params"]["name"], "refused", "arguments")
+        elif response["error"]["code"] == -32602:
+            log(None, "refused", "unknown_tool")  # the name is the client's text: not written
+    return response
 
 
 def make_server(
@@ -155,16 +184,17 @@ def make_server(
     if settings.callers is not None:
         allowed = {c.user: c.allow for c in settings.callers}
 
-        def authorize(handler: BaseHTTPRequestHandler) -> Allow | None:
+        def authorize(handler: BaseHTTPRequestHandler) -> tuple[str, Allow] | None:
             user = socket_owner_user(handler, lookup, user_of)
-            return allowed.get(user) if user else None
+            allow = allowed.get(user) if user else None
+            return None if allow is None else (user, allow)
 
         return make_http_server(
             settings.listen_host,
             settings.listen_port,
             settings.path,
             settings.timeout_s,
-            lambda msg, allow: handle_message(reader, msg, lock, allow),
+            lambda msg, who: handle_message(reader, msg, lock, who[1], who[0]),
             name="hnx-lake-mcp",
             resolve=authorize,
         )

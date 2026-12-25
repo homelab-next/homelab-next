@@ -1,6 +1,6 @@
 ---
-summary: "The lake MCP server over HTTP: per-caller table allowlists, what each tool allows, how query is checked, explain, and cut-off answers."
-summary_of: outline:sha256:2c27bf8380111fb4
+summary: "The lake MCP server over HTTP: per-caller table allowlists, what each tool allows, how query is checked, explain, cut-off answers, and the log line per call."
+summary_of: outline:sha256:eab78d6c2d9b6a67
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The lake MCP server: per-caller table allowlists
@@ -116,3 +116,36 @@ rows returned means nothing was cut. Without `ORDER BY` there is no count (the e
 stopped after a few files), and `total_rows` is null, as it is when the count fails. With an outer
 `GROUP BY` there is no count either (it would run the aggregate again); the note only says that
 there may be more groups.
+
+## The server's log
+
+The network form writes one line to stderr (the journal) for every tool call, beside the
+listener's own request line. It is one JSON object with fixed keys:
+
+```json
+{"event":"lake_tool_call","caller":"example-hunter-user","tool":"query","outcome":"lake_error","reason":"COLUMN_NOT_FOUND","ms":412,"rows":null}
+```
+
+| Key | Value |
+|---|---|
+| `caller` | the OS user the request was tied to; `null` without `callers` |
+| `tool` | `list_tables`, `describe_table`, `query` or `explain`; `null` for a tool that does not exist |
+| `outcome` | `ok`, `refused` (the server's own checks said no), `lake_error` (the lake did not answer the read) or `failed` (an unexpected exception) |
+| `reason` | `null` for `ok`, else one of the words below |
+| `ms` | how long the caller waited, the wait for its turn included |
+| `rows` | rows returned, for a `query` that is `ok`; else `null` |
+
+* `refused`: `arguments` (not this tool's arguments), `unknown_tool`, `empty`, `too_long`,
+  `bad_text` (a NUL character, or text that cannot be encoded), `unterminated`, `multiple_statements`, `not_select`, `write_word`,
+  `unparsed` (the table check cannot read the statement), `unqualified_table` (not
+  `schema.table`), `table_not_allowed` (also a table that does not exist), `bad_table_name`,
+  `ambiguous_table`, `params`, `limit` (`max_rows`), `other`.
+* `lake_error`: the engine's own error name (`SYNTAX_ERROR`, `COLUMN_NOT_FOUND`,
+  `EXCEEDED_TIME_LIMIT`, ...), written only when it has that shape; else `timeout` (the server's
+  own deadline), `connection` or `other`.
+* `failed`: the exception's class name.
+
+The line never holds the statement, a parameter, a value, a table or column name or a message:
+a query holds addresses, accounts and search terms. A log that cannot be written costs the line,
+never the call. A request refused before it is read (a caller that is not listed, a body that is
+too large or not JSON) is not a tool call and has no such line. The stdio form writes none.

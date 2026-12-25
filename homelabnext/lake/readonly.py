@@ -48,7 +48,12 @@ _LEAD = re.compile(r"[\s(]*(SELECT|WITH)\b", re.I)
 
 
 class QueryRefused(LakeError):
-    """The statement is not one read-only query; nothing was sent."""
+    """The statement is not one read-only query; nothing was sent. ``kind`` is a fixed word for
+    the server's log (:mod:`.calllog`); the message is what the caller reads."""
+
+    def __init__(self, message: str, kind: str = "other"):
+        super().__init__(message)
+        self.kind = kind
 
 
 def _skeleton(sql: str) -> str:
@@ -62,7 +67,9 @@ def _skeleton(sql: str) -> str:
             j = i + 1
             while True:
                 if j >= n:
-                    raise QueryRefused("an unterminated quoted literal or identifier")
+                    raise QueryRefused(
+                        "an unterminated quoted literal or identifier", "unterminated"
+                    )
                 if sql[j] == ch:
                     if j + 1 < n and sql[j + 1] == ch:
                         j += 2
@@ -78,7 +85,7 @@ def _skeleton(sql: str) -> str:
         elif sql.startswith("/*", i):
             j = sql.find("*/", i + 2)
             if j < 0:
-                raise QueryRefused("an unterminated comment")
+                raise QueryRefused("an unterminated comment", "unterminated")
             out.append(" " * (j + 2 - i))
             i = j + 2
         else:
@@ -91,25 +98,28 @@ def select_only(sql: str) -> str:
     """``sql`` (one trailing ``;`` and surrounding white space removed) when it is one read-only
     query, else :class:`QueryRefused` naming why (never echoing the statement)."""
     if not isinstance(sql, str) or not sql.strip():
-        raise QueryRefused("an empty statement")
+        raise QueryRefused("an empty statement", "empty")
     if len(sql) > MAX_SQL:
-        raise QueryRefused(f"the statement is longer than {MAX_SQL} characters")
+        raise QueryRefused(f"the statement is longer than {MAX_SQL} characters", "too_long")
     if "\x00" in sql:
-        raise QueryRefused("the statement holds a NUL character")
+        raise QueryRefused("the statement holds a NUL character", "bad_text")
     text = sql.strip()
     skeleton = _skeleton(text).rstrip()
     if skeleton.endswith(";"):
         skeleton = skeleton[:-1]
         text = text[: len(skeleton)].rstrip()
     if ";" in skeleton:
-        raise QueryRefused("more than one statement (a ';' outside a literal)")
+        raise QueryRefused(
+            "more than one statement (a ';' outside a literal)", "multiple_statements"
+        )
     if not _LEAD.match(skeleton):
-        raise QueryRefused("only a SELECT (or WITH ... SELECT) query is accepted")
+        raise QueryRefused("only a SELECT (or WITH ... SELECT) query is accepted", "not_select")
     words = {w.upper() for w in _WORD.findall(skeleton)}
     bad = sorted(words & WRITE_WORDS)
     if bad:
         raise QueryRefused(
             f"refused word(s) {', '.join(bad)}: only reads are accepted (quote a column of "
-            'that name, e.g. "update")'
+            'that name, e.g. "update")',
+            "write_word",
         )
     return text
