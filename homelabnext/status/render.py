@@ -163,6 +163,8 @@ font-size:.85rem}.flt>span{color:var(--mute);min-width:3.6rem}.flt .chips{margin
 .act input[type=text]{flex:1 1 14rem;min-width:0;min-height:2.4rem}
 .act .btns{display:flex;gap:.5rem}
 .btn{min-height:2.4rem;padding:.35rem 1rem;font-weight:600}
+a.btn{display:inline-flex;align-items:center;background:var(--panel);color:var(--ink);
+border:1px solid var(--line);border-radius:.3rem;text-decoration:none}a.btn:hover{border-color:var(--mute)}
 .btn.approve{color:var(--ap-low);background:rgba(74,222,128,.15);border-color:rgba(74,222,128,.4)}
 .btn.deny{color:var(--ap-crit);background:rgba(248,113,113,.1);border-color:rgba(248,113,113,.4)}
 .ap .body{margin-top:.6rem;padding:.4rem .75rem;background:var(--bg);border-radius:.3rem;

@@ -287,6 +287,25 @@ def test_the_button_opens_the_step_and_a_get_sends_nothing(rig):
     assert head["Referrer-Policy"] == "same-origin"
 
 
+def test_a_card_of_the_home_page_leads_to_the_step(rig):
+    """The person's card and the lab's: a link to the confirm step, no form and no token."""
+    link = f'<a class="btn" href="/hud/list?source={SOURCE}&amp;item={ITEM_ID}&amp;send=1">Send an agent</a>'
+    words = rig.lab.views["words"]
+    for seat, lane in ((None, "Needs you now (1)"), ("night-shift", "The lab is on it (1)")):
+        if seat:
+            words["sources"][SOURCE]["seat"] = seat
+            words.setdefault("seats", {})[seat] = "Night shift"
+        page = rig.now_page()
+        assert lane in page and page.count(link) == 1
+        assert door.DISPATCH not in page and "Send an agent" not in rig.get("/", VIEWER)[2]
+    rig.lab.rec(SOURCE, d(ITEM_ID, "warn", "it is warm"))
+    assert "Send an agent" not in rig.now_page()  # incoming: the page of the reading has it
+    rig.lab.rec(SOURCE, d(ITEM_ID, "fail", "again"))
+    rig.send()
+    page = rig.now_page()
+    assert "Send an agent" not in page and f"{AGENT} is on it" in page
+
+
 def test_a_viewer_gets_no_button(rig):
     assert "Send an agent" not in rig.page("&send=1", VIEWER)
     assert "send" not in rig.reading(VIEWER)

@@ -488,6 +488,11 @@ def reading_href(r: Reading) -> str:
     return f"{LIST}?source={_q(r.source)}&item={_q(r.item)}"
 
 
+def _step_link(r: Reading) -> str:
+    """The way to the confirm step of "Send an agent": opening it sends nothing."""
+    return f'<a class="btn" href="{esc(reading_href(r))}&amp;send=1">Send an agent</a>'
+
+
 def pick(
     select: Mapping[str, Any],
     observations: Sequence[Mapping[str, Any]],
@@ -1146,12 +1151,18 @@ class HudSite:
 
     # -- the home page ----------------------------------------------------
     def root(
-        self, query: str, doc: Mapping[str, Any], user: str, *, actor: str | None = None
+        self,
+        query: str,
+        doc: Mapping[str, Any],
+        user: str,
+        *,
+        actor: str | None = None,
+        may_send: bool = False,
     ) -> Response:
         """``GET /`` for a signed-in viewer (the tier is decided by the caller).  ``actor``: the
-        viewer when they may dismiss (:meth:`actor`)."""
+        viewer when they may dismiss (:meth:`actor`); ``may_send``: they may send an agent."""
         try:
-            main, nav = self._home(doc, actor, _params(query).get("dismissed", ""))
+            main, nav = self._home(doc, actor, _params(query).get("dismissed", ""), may_send)
         except Exception as exc:  # the home page must never become a 500
             return self._banner(doc, exc)
         html = shell_html(
@@ -1212,7 +1223,11 @@ class HudSite:
         )
 
     def _home(
-        self, doc: Mapping[str, Any], actor: str | None = None, just: str = ""
+        self,
+        doc: Mapping[str, Any],
+        actor: str | None = None,
+        just: str = "",
+        may_send: bool = False,
     ) -> tuple[str, str]:
         home = self.homepage(doc, actor)
         ctx = home.ctx
@@ -1223,7 +1238,10 @@ class HudSite:
         hidden = list(shown.hidden.values()) if shown is not None else []
 
         def forms(i: Item) -> str:
-            return self._dismiss_form(i, facts, shown, actor)
+            step = ""
+            if may_send and i.lane == "now" and i.kind == "status" and i.send and i.send.offer:
+                step = f"<p>{_step_link(ctx.readings[i.key])}</p>"
+            return step + self._dismiss_form(i, facts, shown, actor)
 
         rail = "".join(
             self._chip(g, now_items, lab_items, off.get(g.id, ()), hidden) for g in home.sections
@@ -1753,7 +1771,7 @@ class HudSite:
         if sent.offer and sender_of:
             here = reading_href(r)
             if q.get("send") != "1":
-                out.append(f'<p><a class="btn" href="{esc(here)}&amp;send=1">Send an agent</a></p>')
+                out.append(f"<p>{_step_link(r)}</p>")
             else:
                 token = self.sender.token(r.key, sent.occurrence, sender_of)
                 hidden = "".join(

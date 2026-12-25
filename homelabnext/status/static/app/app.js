@@ -1532,9 +1532,13 @@
   function lane({ id, title, count, calm, items }, now) {
     if (!count && !calm) return null;
     const more = count - items.length;
-    const list = id === "now" ? items.map((i) => card(i, now)) : rows(items.map((i) => keyed(i.id,
-      row(onward(i), i.title, joined(i.send && i.send.said ? i.send.said : i.who ? "Who: " + i.who : i.sentence, i.when),
-        tag(i.tag, i.state)))));
+    const list = id === "now" ? items.map((i) => card(i, now)) : rows(items.map((i) => {
+      const send = i.send;
+      const line = row(onward(i), i.title, joined(send && send.said ? send.said : i.who ? "Who: " + i.who : i.sentence, i.when),
+        tag(i.tag, i.state));
+      const may = id === "lab" && i.reading && send && send.ask; // a link holds no button: it stands below it
+      return keyed(i.id, may ? el("div", "rowed", line, el("div", "btns", askButton(i.reading))) : line);
+    }));
     return [heading(title, count), count ? list : el("div", "card", el("p", "", calm)),
       more > 0 ? out("/", "lnk", more + " more on the website") : null];
   }

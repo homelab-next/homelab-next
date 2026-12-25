@@ -105,7 +105,10 @@ a.card:active, a.row:active { background: var(--up); }
 .rows { background: var(--pan); border-radius: 16px; overflow: hidden; }
 .rows + .rows { margin-top: 12px; }
 .row { display: flex; gap: 12px; align-items: center; padding: 12px 16px; min-height: 52px; border-bottom: 1px solid var(--line); }
-.row:last-child, .ln:last-child { border: 0; }
+.row:last-child, .ln:last-child, .rowed > .row, .rowed:last-child { border: 0; }
+.rowed { border-bottom: 1px solid var(--line); }
+.rowed > .btns { padding: 2px 16px 14px; }
+.rowed > .btns .btn { flex: 1 1 8rem; }
 .row > span:first-child { flex: 1 1 9rem; }
 .row .m { display: block; }
 .row > .st { flex: 0 1 auto; max-width: 8rem; }

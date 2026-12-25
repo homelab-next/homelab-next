@@ -1867,9 +1867,10 @@ ADR-0065 decision 6. A person asks that an agent looks at one item that is not O
 relays approvals never starts work, so a second small service does: `hnx status sender`, a user of
 its own, on a Unix socket that answers the hub's user alone (`SO_PEERCRED`).
 
-**The button** stands on the page of a reading (`/hud/list?source=&item=`, no script needed), and in
-the phone app on that reading and its card, when the reading is not OK, its source names an agent,
-none is on it, the person is an approver and the sender's socket is there. One press opens a confirm
+**The button** stands on the page of a reading (`/hud/list?source=&item=`, no script needed), on its
+card on the home page, and in the phone app on that reading, its card under "Needs you now" and its
+line under "The lab is on it", when the reading is not OK, its source names an agent, none is on it,
+the person is an approver and the sender's socket is there. One press opens a confirm
 step that names the agent, says that it gets no new rights for this and that a repair comes as a
 request, and how many are sent an hour; a `GET` never sends. A card that stands for many readings has no button.
 

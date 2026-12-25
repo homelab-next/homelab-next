@@ -9,7 +9,18 @@ import json
 
 import pytest
 from test_app_script import HOME, drive, hostile, in_jsdom
-from test_hub_send import AGENT, APPROVER, CONFIRM, ITEM_ID, SOURCE, make, rig, short  # noqa: F401
+from test_hub_send import (  # noqa: F401
+    AGENT,
+    APPROVER,
+    CONFIRM,
+    ITEM_ID,
+    SOURCE,
+    VIEWER,
+    make,
+    rig,
+    short,
+)
+from test_hud import d
 
 READING = f"/app/reading.json?source={SOURCE}&item={ITEM_ID}"
 VIEW = f"/app/reading?source={SOURCE}&item={ITEM_ID}"
@@ -65,6 +76,59 @@ def test_one_press_posts_the_four_fields_once_and_the_reading_says_who_is_on_it(
     }
     assert f"{AGENT} is on it. Sent by operator" in seen["view"]
     assert "Send an agent" not in seen["buttons"] and SEND not in seen["buttons"]
+
+
+def taken_by_a_seat(rig, *more):  # noqa: F811
+    """A seat of the lab takes what this source finds: it stands under "The lab is on it"."""
+    words = rig.lab.views["words"]
+    words["sources"][SOURCE]["seat"] = "night-shift"
+    words.setdefault("seats", {})["night-shift"] = "Night shift"
+    rig.lab.rec(SOURCE, d(ITEM_ID, "fail", "the card dropped out"), *more)
+    return rig
+
+
+@in_jsdom
+def test_a_line_the_lab_is_on_has_the_button_and_the_rest_of_it_opens_the_item(rig):  # noqa: F811
+    given = answers(taken_by_a_seat(rig))
+    home, opened, *_, step = drive(
+        given, "look", ["click", f"Check failed: {ITEM_ID}"], "look", ["click", "=Back"],
+        *on_the_step()[:2],
+    )  # fmt: skip
+    assert home["headings"][:2] == ["Needs you now0", "The lab is on it1"]
+    (line,) = [r for r in home["rows"] if ITEM_ID in r]
+    assert "Who: Night shift" in line and "Send an agent" not in line  # a link holds no button
+    assert home["buttons"].count("Send an agent") == 1 and home["posted"] == []
+    assert opened["path"] == VIEW and opened["h1"] == ["Reading"]
+    assert step["path"] == VIEW and step["h1"] == ["Send an agent"] and CONFIRM in step["view"]
+
+
+@in_jsdom
+def test_after_a_send_from_the_line_it_says_who_is_on_it_and_has_no_button(rig):  # noqa: F811
+    before, after = before_and_after(taken_by_a_seat(rig))
+    given = {**before, DISPATCH: {**OK, "then": after}}
+    seen = drive(given, *on_the_step(["click", SEND], ["tick", 700], ["click", "=Back"], "look"))[
+        -1
+    ]
+    assert len(seen["posted"]) == 1 and seen["path"] == "/app"
+    (line,) = [r for r in seen["rows"] if ITEM_ID in r]
+    assert f"{AGENT} is on it. Sent by operator" in line and "Night shift" not in line
+    assert "Send an agent" not in seen["buttons"]
+
+
+@in_jsdom
+@pytest.mark.parametrize("why", ["no agent", "a viewer", "a card of many", "a warning"])
+def test_a_line_nobody_can_be_sent_from_stays_as_it_was(rig, why):  # noqa: F811
+    many = [d(f"INV-00{n}", "fail", "the card dropped out") for n in range(2, 8)]
+    taken_by_a_seat(rig, *(many if why == "a card of many" else []))
+    if why == "no agent":
+        del rig.lab.views["words"]["sources"][SOURCE]["agent"]
+    if why == "a warning":  # it stands under "Incoming"
+        rig.lab.rec(SOURCE, d(ITEM_ID, "warn", "the card is warm"))
+    code, _head, body = rig.get(HOME, VIEWER if why == "a viewer" else APPROVER)
+    assert code == 200
+    seen = drive({HOME: {"status": 200, "doc": json.loads(body)}}, "look")[-1]
+    assert seen["rows"] and "Send an agent" not in seen["buttons"]
+    assert "rowed" not in seen["classes"]
 
 
 @in_jsdom
