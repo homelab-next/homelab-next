@@ -21,12 +21,14 @@ ADRS = sorted(p for p in ADR_DIR.glob("[0-9][0-9][0-9][0-9]-*.md"))
 RESERVED: dict[int, str] = {}
 
 
+@pytest.mark.static
 def test_sequential_adrs_apart_from_reserved_numbers():
     numbers = [int(p.name[:4]) for p in ADRS]
     assert not set(numbers) & set(RESERVED), "a reserved number now has its ADR: drop the entry"
     assert sorted(numbers + list(RESERVED)) == list(range(1, max(numbers) + 1))
 
 
+@pytest.mark.static
 @pytest.mark.parametrize("path", ADRS, ids=lambda p: p.name[:4])
 def test_adr_has_five_headings_and_status(path: Path):
     raw = path.read_text()
