@@ -459,12 +459,17 @@ def test_the_template_draft_keys_on_the_most_specific_observable_or_says_none():
 
 
 # ----------------------------------------------------------------------------- scanner rows
-def scanned(*rows):
-    """A hunted case of one flaw id whose scanner table answers ``rows``: (place, package, hits)."""
+def scanned(*rows, kernel=()):
+    """A hunted case of one flaw id whose scanner table answers ``rows``: (place, package, hits).
+    ``kernel``: what the read of the running-kernel rows answers (an error: it fails)."""
     case, _ = planned_case(found=[bp.Observable("cve", "CVE-2026-0001", "cves")])
     plain_run = answers(hits=0)
 
     def run(sql):
+        if "AS machines" in sql:
+            if isinstance(kernel, Exception):
+                raise kernel
+            return list(kernel)
         if 'FROM "lake"."soc"."vulnerability_finding"' in sql and "AS hits" in sql:
             return [
                 {"place": w, "package_name": p, "hits": n, "first_seen": NOW, "last_seen": NOW}
@@ -518,6 +523,60 @@ def test_a_kernel_case_with_no_measurement_says_so_and_never_says_it_runs_it():
     case = scanned(("image", "linux-libc-dev", 4))
     assert case.kernel and case.hits == 0
     assert any(n.startswith("running kernel: not measured here") for n in case.notes)
+
+
+def measured(machines, open_on=0, fixable_on=0):
+    """The read's one row for the case's flaw; no flaw id when no machine has a row of it."""
+    cve = "CVE-2026-0001" if open_on else None
+    return {"machines": machines, "cve": cve, "open_on": open_on, "fixable_on": fixable_on}
+
+
+def kernel_note(case):
+    return next(n for n in case.notes if n.startswith("running kernel"))
+
+
+@pytest.mark.parametrize(
+    "open_on, fixable_on, said",
+    [
+        (2, 0, "open on 2 of 5 machines that report it (a fix on none of them yet)"),
+        (2, 2, "open on 2 of 5 machines that report it (a fix available on all of them)"),
+        (3, 1, "open on 3 of 5 machines that report it (a fix available on 1, none yet on 2)"),
+        (0, 0, "no HIGH or CRITICAL row for it on the 5 machines that report it"),
+    ],
+)
+def test_the_running_kernels_rows_say_on_how_many_machines_the_flaw_is_open(
+    open_on, fixable_on, said
+):
+    case = scanned(("machine", "linux-image-a", 2), kernel=[measured(5, open_on, fixable_on)])
+    note = kernel_note(case)
+    assert f"CVE-2026-0001: {said}" in note
+    assert "(a machine that reports none: not measured here)" in note
+    text = bp.render_proposal(case, lead(), now=NOW)
+    assert f"CVE-2026-0001: {said}" in text
+    assert "Running kernel: not measured here." not in text
+    assert case.kernel_sql in text
+
+
+def test_the_running_kernel_is_read_from_each_machines_newest_scan_of_the_machine_itself():
+    case = scanned(("machine", "linux-image-a", 1), kernel=[measured(1, 1)])
+    sql = case.kernel_sql
+    assert sql.startswith("SELECT ") and '"lake"."soc"."vulnerability_finding"' in sql
+    assert "\"image\" = 'rootfs'" in sql and "LIKE 'linux-image-%'" in sql
+    assert 'PARTITION BY "host_name"' in sql and "'CVE-2026-0001'" in sql
+    assert bp.literal(NOW - timedelta(days=3)) in sql
+
+
+@pytest.mark.parametrize("answer", [[], [measured(0)], Exception("Access Denied")])
+def test_with_no_running_kernel_row_the_sentence_stays_not_measured(answer):
+    case = scanned(("image", "linux-libc-dev", 4), kernel=answer)
+    assert kernel_note(case).startswith("running kernel: not measured here")
+    assert ("Access Denied" in kernel_note(case)) is isinstance(answer, Exception)
+    assert all(h.status == "ok" for h in case.hunts)
+
+
+def test_a_case_that_is_not_about_the_kernel_reads_no_running_kernel():
+    case = scanned(("machine", "curl", 1), kernel=[measured(5, 1)])
+    assert case.kernel_sql == "" and not any("kernel" in n for n in case.notes)
 
 
 def test_an_ordinary_package_is_a_hit_wherever_it_is():

@@ -269,8 +269,10 @@ What it does not do, and does not hide:
 
 A hit in `vulnerability_finding` says where it is (the host or an image) and which package. Kernel
 header files (`linux-libc-dev`, and header or build packages inside an image) are listed and never
-counted: a container uses its host's kernel. The planner does not read which kernel a host runs, so
-a kernel case says "running kernel: not measured here".
+counted: a container uses its host's kernel. A kernel case also reads the rows of the kernel each
+machine runs (`linux-image-*` of the machine itself, newest day per machine) and says on how many of
+the machines that send such rows the flaw is open, and whether a fix is available. For a machine
+that sends none, and when no machine does, it says "running kernel: not measured here".
 
 `hnx lake blue-planner run --config FILE [--dry-run] [--out DIR] [--lead ID] [--limit N]`;
 `hnx lake blue-planner fresh --config FILE` is the lab check (the newest completed run is younger
