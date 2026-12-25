@@ -7,6 +7,7 @@ the broker is served where the executor says, and the fake's output cut, program
 and kill of a run stopped before it started its session.
 """
 
+import errno
 import json
 import os
 import socket
@@ -63,6 +64,36 @@ def test_the_broker_is_served_where_the_executor_declares():
     (res,) = run_checks(suite.SUITE, Declared, only=["broker-call-roundtrip"])
     assert res.ok, res.evidence
     assert seen == [(LOOPBACK, port)]
+
+
+def test_the_decoys_share_one_number_so_the_broker_never_has_the_udp_one():
+    tcp, udp = suite._decoys(LOOPBACK)
+    with tcp, udp:
+        assert udp.getsockname()[1] == tcp.getsockname()[1]
+        with pytest.raises(OSError), suite._Broker((LOOPBACK, udp.getsockname()[1])):
+            pass
+
+
+@pytest.mark.parametrize("taken", [1, suite._DECOY_TRIES])
+def test_a_taken_udp_number_is_tried_again_a_bounded_number_of_times(monkeypatch, taken):
+    real, asked = socket.socket.bind, []
+
+    def bind(sock, address):
+        if sock.type == socket.SOCK_DGRAM:
+            asked.append(address[1])
+            if len(asked) <= taken:
+                raise OSError(errno.EADDRINUSE, "taken")
+        real(sock, address)
+
+    monkeypatch.setattr(socket.socket, "bind", bind)
+    if taken < suite._DECOY_TRIES:
+        tcp, udp = suite._decoys(LOOPBACK)
+        with tcp, udp:
+            assert udp.getsockname()[1] == tcp.getsockname()[1] == asked[-1]
+    else:
+        with pytest.raises(OSError, match="taken"):
+            suite._decoys(LOOPBACK)
+    assert len(asked) == min(taken + 1, suite._DECOY_TRIES)
 
 
 @pytest.mark.parametrize(
