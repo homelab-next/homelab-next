@@ -80,6 +80,10 @@ status_hub_sender_hold_s: 3600
 # The broker action the sender asks for. A site can name a narrower action of its own that runs the same
 # handler, so that the sender's grant says which agents it may send.
 status_hub_sender_action: agent.job.submit
+# the folder the record of what the sent agent found is delivered into (agent-answers.json,
+# schemas/status/agent_answers, written by `hnx orchestration agent-answers`; a status_hub_pulls entry can
+# fetch it): the page of an item shows the answer of the run it was sent on; empty: no word of it
+status_hub_agent_answers_dir: ""
 # agents.yml: the private tier is on whenever the registry row has a front door.
 status_hub_retention_days: 30
 status_hub_detail: false
@@ -116,7 +120,8 @@ status_hub_logins_oncalendar: "*-*-* 00/4:15:00 UTC"
 # host as a restricted account whose forced command prints one file (the producer's role installs it,
 # e.g. lab-checks' results reader) and files the answer at <status_hub_root_dir>/<dest>, the path a
 # poll-file source reads. Each entry: {name, host (a registry host), user, host_key ("<type> <base64>",
-# the producer's SSH host key, pinned), dest (a relative .json path)}. A root-run timer; the private
+# the producer's SSH host key, pinned), dest (a relative .json path), ask (optional: one word, which of the
+# records that the account's forced command lists; hnx-status-reader --record)}. A root-run timer; the private
 # key is one secret: reference (status_hub_pull_key_ref), a file for the helper, never environment.
 status_hub_pulls: []
 status_hub_pull_key_ref: ""

@@ -241,7 +241,9 @@ root-run timer (`hnx-hub-pull.timer`, every 5 minutes by default) dials each reg
 registry address) as `user` with the key `status_hub_pull_key_ref` (a root-only file, never in a unit's
 environment), checks the host against the pinned `host_key` (strict, no other key accepted) and sends
 **no command**: the producer's key line is `restrict` with a forced command that prints one file
-(lab-checks' `lab_checks_results_readers`). The answer must be a non-empty JSON object under a size cap;
+(lab-checks' `lab_checks_results_readers`). An account that serves a few files has a forced command
+that lists them, `hnx-status-reader --record NAME=FILE ...`; the pull then sends the one word `ask`,
+which that program compares with its own list and never runs or opens. The answer must be a non-empty JSON object under a size cap;
 it is written to `<status_hub_root_dir>/<dest>` (mode 0640, the hub's group) by rename, so a failed pull
 leaves the previous file, which then reads stale at the source's `stale_after_s`. The `dest` is the
 hub's own configuration for the host it dialled, never a name the stream supplies. The producer never
@@ -1882,13 +1884,39 @@ script answers `303` to the reading with the sender's sentence.
 
 **What a page says afterwards** comes from the sender's ledger, which the hub reads through the
 sender's group (the file is `0640`) and never writes; the hub keeps nothing of its own, and shows a
-person's note nowhere. While the agent works the item stands under "The lab is on it". When it asks
+person's note nowhere. Who sent the agent is named; to that person it says "Sent by you". While the agent works the item stands under "The lab is on it". When it asks
 for an approval, needs your hands, or gave up or failed, it is back under "Needs you now". "Solved"
 is said for a day, only when the reading itself is OK. A ledger that cannot be read is said so, and
 no button is drawn. The ledger of a stopped sender is still read. When the waiting requests or the
 agent reports cannot be read, the page says so and the item is with you. A request that is approved
 and not yet run keeps the item with the lab. A request the agent filed after its job ended is not
 taken for this item; which job filed an earlier one is not known.
+
+**What it found** (off by default: `status_hub_agent_answers_dir`, `--agent-answers DIR`). Under that
+sentence the page of the item, on the website and in the phone app, shows what the agent wrote down in
+**this** run: its own summary, when it wrote it, and the rest and the run's id to unfold. The home page
+does not. The hub reads one record, `agent-answers.json` (`schemas/status/agent_answers`), which the
+agent's host writes and a pull can fetch; it gets no way to the agent's notes themselves
+([orchestration-telemetry.md](orchestration-telemetry.md), "What a sent agent found"). An answer is
+shown only when the record names the run of the sender's ledger, and only for the failure that run was
+sent for: when the item has failed anew since, the page shows none. Everything else is said, never as
+if nothing had been found:
+
+| The page says | When |
+|---|---|
+| nothing | the agent is at work and has not answered, or it was sent for an earlier failure |
+| its answer is not here yet | it has ended and the record was read before that |
+| no answer was written for this run; that does not mean nothing is wrong | the run ended without a note, or was refused or cancelled before it began |
+| whose answer that is cannot be said | it wrote while another run of the same agent was at work |
+| it wrote an answer that cannot be read here | the note has another form, is too large, or is not of the time its file says |
+| it cannot be shown, and why | the record is missing, unreadable or of another agent, or does not name the run |
+| it cannot be shown, the record has not been renewed since | the record is older than half an hour and does not name the run, or has it still at work |
+
+An answer, and a final reason why there is none, is shown from a record of any age.
+
+The title and the text are an agent's words: escaped, cut at 300 and 12000 characters, without a
+link, with every unseen character written as its code. Nothing reads them to act. The page of a
+reading that its source no longer lists says that the item is solved, without the answer.
 
 **Request**, one JSON line, exactly these four strings (at most 8192 bytes):
 
@@ -1917,6 +1945,8 @@ The task holds the item's facts; everything a reading carried from outside stand
 untrusted-data envelope (`homelabnext.agent.envelope`), the person's note outside it, marked as
 theirs. One job per item and occurrence (the idempotency key is their hash, and the sender keeps a
 ledger), at most `status_hub_sender_max_per_hour` (6) an hour. An unsure send counts.
+Where the page shows the answer (`--answers-shown`, set by the role with `status_hub_agent_answers_dir`), the
+task says so and asks for a title that says in one plain sentence what is wrong, and for no person's name.
 
 **An occurrence** starts when the item leaves OK. **With the item store** (`status_hub_item_store`,
 "Dismiss and Undo") it is `<item id>.<episode>`, and a new episode begins only after three reads of
@@ -1952,7 +1982,8 @@ name it in `status_hub_sender_action`. The broker host must have the account fir
 the sender on, the hub's state directory is `2710` and `state.json` `0640` in the sender's group;
 of that directory it can read that file and no other. The hub gets the flags that draw the button,
 and reads the ledger in the sender's directory (`0750`). Switching it off takes the button away and
-stops the unit. A state file that the hub had
+stops the unit. For the answers: the record on the agent's host first, then its `status_hub_pulls`
+entry, then `status_hub_agent_answers_dir`; emptying that takes the part off the page. A state file that the hub had
 to set aside as corrupt is written anew as `0600`: every request then answers `state-unreadable`
 until the role is applied again.
 
@@ -2019,7 +2050,7 @@ state, word and count comes from the function the page draws from.
 | Route | What it says |
 |---|---|
 | `/app/home.json` | the home page: sections, the three lanes, lines, running work, pins with their trend, how many requests wait, who asks, and which wide pages of the website this hub has |
-| `/app/reading.json?source=&item=` | the page of one reading: its facts, what to do, the runbook and the way on; `send` when an agent can be or was sent to it (also on the items of `home.json`) |
+| `/app/reading.json?source=&item=` | the page of one reading: its facts, what to do, the runbook and the way on; `send` when an agent can be or was sent to it (also on the items of `home.json`); `found` when there is something to say of what that agent found |
 | `/app/requests.json` | the requests on the Approvals page, without their text and without a token; `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too; each request with `broker`, the card's [score line](#the-approvals-page-broker-stage-2b) and reasons, `score` null with the sentence in `said` when there is none, and `risk` as the board rates it |
 | `/app/request.json?request=` | one waiting request in full, with its form token for `POST /approvals/decide` when this person may decide |
 | `/app/brief.json` | the newest daily brief, as stored and in its page's words |

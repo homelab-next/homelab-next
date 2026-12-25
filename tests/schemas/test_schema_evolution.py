@@ -56,6 +56,7 @@ DRAFTS = {
     "status/app_request.schema.json",
     "status/app_requests.schema.json",
     "status/app_site.schema.json",
+    "status/agent_answers.schema.json",  # what a sent agent found, draft until it has run for real
     "status/approved_items.schema.json",  # the record of the page "Approved, not done yet"
     "status/brief.schema.json",  # PRJ-074: the daily brief document, draft until it has run for real
     "status/fleet_record.schema.json",  # ADR-0035 (proposed), its first step

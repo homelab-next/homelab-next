@@ -376,6 +376,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         help="the sender's limit, said before a send (default 6)",
     )
     p.add_argument(
+        "--agent-answers",
+        help="the folder the record of what a sent agent found (agent-answers.json) is delivered "
+        "into: show its answer under the send (docs/status.md, 'Send an agent')",
+    )
+    p.add_argument(
         "--item-store",
         action="store_true",
         help="Dismiss and Undo, kept in the --person-store file (needs approvals: in --agents "
@@ -557,6 +562,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     )
     p.add_argument(
         "--action", default=None, help="sender: the broker action (default agent.job.submit)"
+    )
+    p.add_argument(
+        "--answers-shown",
+        action="store_true",
+        help="sender: tell the agent that the item's page shows what it writes down (set it with "
+        "serve's --agent-answers)",
     )
     argv = sys.argv[1:] if argv is None else list(argv)
     if (
@@ -1078,6 +1089,7 @@ def _send_site(args, specs, views, approvals, orchestration, agents, dismissals=
             file=sys.stderr,
         )
         return None
+    from .found import Answers
     from .send_site import SendSite
 
     return SendSite(
@@ -1092,6 +1104,7 @@ def _send_site(args, specs, views, approvals, orchestration, agents, dismissals=
         sessions=agents.store.sessions if agents is not None else None,
         # with the item store, its episodes name the occurrence a send is for
         episodes=(lambda: dismissals.store.read()[0]) if dismissals is not None else None,
+        answers=Answers(args.agent_answers) if args.agent_answers else None,
     )
 
 
@@ -1216,6 +1229,7 @@ def _sender(args, specs, clock: Callable[[], float]) -> int:
         max_per_hour=args.max_per_hour or DEFAULT_MAX_PER_HOUR,
         hold_s=args.hold_s or DEFAULT_HOLD_S,
         action=args.action or DEFAULT_ACTION,
+        answers_shown=args.answers_shown,
         clock=clock,
     )
     try:

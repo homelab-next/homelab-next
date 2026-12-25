@@ -25,6 +25,7 @@ from homelabnext.state import StateStore
 from . import dispatch, door
 from . import hud_words as W
 from .approvals import approval_valid
+from .found import Answers, Found
 from .hub import PREFIX, effective_state
 from .model import SourceSpec, iso, parse_iso
 from .sender import SAID
@@ -65,6 +66,10 @@ class Sent:
     occurrence: str = ""  # of the item now; empty when it reads OK
     offer: bool = False  # a send can be asked for now
     request: str = ""  # the id of the request the agent waits on
+    #: the run whose answer belongs under these words and when it was sent; empty where there is
+    #: none, and where the run was sent for an earlier failure than the one the page is about
+    run_id: str = ""
+    sent_at: float = 0.0
 
 
 def confirm_words(agent: str, max_per_hour: int) -> str:
@@ -87,7 +92,8 @@ class SendSite:
     """Over the Approvals site's door.  ``socket``: the sender's; ``state``: the hub's state file;
     ``ledger``: the sender's; ``words``: ``words.sources`` of the views file; ``jobs`` and
     ``sessions``: the agent reports this hub reads, each None when it reads none.  ``episodes``:
-    the items of the hub's item store, None without one."""
+    the items of the hub's item store, None without one.  ``answers``: what the agent found
+    (:class:`.found.Answers`), None where the hub gets no answers."""
 
     def __init__(
         self,
@@ -102,6 +108,7 @@ class SendSite:
         jobs: Callable[[], Sequence[Mapping[str, Any]]] | None = None,
         sessions: Callable[[float], Sequence[Mapping[str, Any]]] | None = None,
         episodes: Callable[[], Mapping[str, tuple[str, int]]] | None = None,
+        answers: Answers | None = None,
     ) -> None:
         self.approvals = approvals
         self.specs = {s.id: s for s in specs}
@@ -113,6 +120,7 @@ class SendSite:
         self.jobs = jobs
         self.sessions = sessions
         self.episodes = episodes
+        self.answers = answers
         self._requests: tuple[float, list[Mapping[str, Any]] | None] = (float("-inf"), None)
 
     def ready(self) -> bool:
@@ -128,9 +136,10 @@ class SendSite:
         return "text/plain; charset=utf-8", f"{dispatch.UNSENT['message']}\n".encode()
 
     # ---------------------------------------------------------------- what a page says
-    def look(self, now: float) -> Callable[[str], Sent | None]:
+    def look(self, now: float, viewer: str = "") -> Callable[[str], Sent | None]:
         """The judgement of one page: an item's key to what is said of it.  Every file and report
-        is read at most once, and only when an item needs it."""
+        is read at most once, and only when an item needs it.  ``viewer``: who looks, whose own
+        send is said as "you"."""
         held: dict[str, Any] = {}
 
         def once(name: str, read: Callable[[], Any], failed: Any) -> Any:
@@ -151,10 +160,23 @@ class SendSite:
 
         def of(key: str) -> Sent | None:
             if key not in said:
-                said[key] = self._of(key, now, ready, once)
+                said[key] = self._of(key, now, ready, once, viewer)
             return said[key]
 
         return of
+
+    def found(self, sent: Sent | None, now: float) -> Found | None:
+        """What the agent found in the run that ``sent`` speaks of; None for nothing to say.  Only
+        the page of one reading asks for it."""
+        if self.answers is None or sent is None or not sent.run_id:
+            return None
+        return self.answers.of(
+            sent.run_id,
+            agent=sent.agent,
+            sent_at=sent.sent_at,
+            working=sent.state == "working",
+            now=now,
+        )
 
     def _ledger_rows(self) -> list[Mapping[str, Any]]:
         if not self.ledger.parent.is_dir():
@@ -162,7 +184,12 @@ class SendSite:
         return list(StateStore(self.ledger, read_only=True).items().values())
 
     def _of(
-        self, key: str, now: float, ready: bool, once: Callable[[str, Any, Any], Any]
+        self,
+        key: str,
+        now: float,
+        ready: bool,
+        once: Callable[[str, Any, Any], Any],
+        viewer: str,
     ) -> Sent | None:
         source, _, rest = key.partition("/")
         if rest.startswith("*/"):  # a reading that is gone: its module from what was sent
@@ -210,16 +237,31 @@ class SendSite:
             last = max(mine, key=lambda r: r["at"])
             who = str(last["agent"])
             words = f"{who} was sent. What became of it cannot be read now."
-            return Sent("report-unreadable", who, words)
+            return Sent("report-unreadable", who, words)  # which run is meant cannot be said
         if not mine:
             return offer
         row = max(mine, key=lambda r: r["at"])
         who = str(row["agent"])
-        sent = f"Sent by {row['person']}, {W.ago(now, iso(row['at']))} ago."
+        by = "you" if viewer and row["person"] == viewer else row["person"]
+        sent = f"Sent by {by}, {W.ago(now, iso(row['at']))} ago."
+        # only beside words about the failure it was sent for: what it found says nothing of another
+        run = {"run_id": str(row["run_id"] or ""), "sent_at": float(row["at"])}
         dropped = not record and dispatch.lists_only(spec)
         if occurrence is None:
             if (record or dropped) and row["run_id"] and row["at"] > now - SOLVED_SHOWN_S:
-                return Sent("solved", who, f"Solved: it reads OK again. {who} was sent. {sent}")
+                words = f"Solved: it reads OK again. {who} was sent. {sent}"
+                same = not record or (
+                    items is not False
+                    and dispatch.last_was(
+                        record,
+                        str(row["occurrence"]),
+                        row["at"],
+                        spec.interval_s,
+                        key=key,
+                        episodes=items,
+                    )
+                )
+                return Sent("solved", who, words, **(run if same else {}))
             return None
         if not row["run_id"]:
             if row["occurrence"] != occurrence:
@@ -234,7 +276,7 @@ class SendSite:
             if row["occurrence"] != occurrence:
                 return offer
             words = f"{who} was sent. What became of it cannot be read now. {sent}"
-            return Sent("report-unreadable", who, words, occurrence)
+            return Sent("report-unreadable", who, words, occurrence, **run)
         same = row["occurrence"] == occurrence
         # a request the agent filed after its job ended is another job's
         finished = [
@@ -266,10 +308,11 @@ class SendSite:
         if not same and end != "working":
             return offer  # what became of an earlier episode says nothing of this one
         if end == "working":
-            return Sent(end, who, f"{who} is on it. {sent}", occurrence)
+            words = f"{who} is on it. {sent}"
+            return Sent(end, who, words, occurrence, **(run if same else {}))
         request = str(asked[-1].get("request_id") or "") if end == "asks-approval" else ""
         words = f"{_END_WORDS[end].format(agent=who)} {sent}"
-        return Sent(end, who, words, occurrence, request=request)
+        return Sent(end, who, words, occurrence, request=request, **run)
 
     def _waiting(self, now: float) -> list[Mapping[str, Any]]:
         """The requests that wait, asked for with the short timeout of the hub's count and kept a

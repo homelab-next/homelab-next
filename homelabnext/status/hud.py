@@ -42,6 +42,7 @@ from . import door
 from . import hud_words as W
 from . import messages as msg
 from .dispatch import MAX_NOTE
+from .found import Found
 from .hud_history import HudHistory
 from .hud_words import (
     Limit,
@@ -486,6 +487,22 @@ NOT_REPORTED = "This is no longer reported: it was dealt with, or it has another
 def reading_href(r: Reading) -> str:
     """The page of one reading: what, when, where, what to do."""
     return f"{LIST}?source={_q(r.source)}&item={_q(r.item)}"
+
+
+def _found_html(found: Found | None, now: float) -> str:
+    """What the sent agent found: its summary first, the rest to unfold.  An agent's words are
+    escaped and no link is made of them."""
+    if found is None:
+        return ""
+    if not found.title:
+        return f'<p class="calm"><b>What it found</b><br>{esc(found.said)}</p>'
+    text = f'<pre class="md lit">{esc(found.text)}</pre>' if found.text else ""
+    return (
+        f'<div class="hcard found"><b>What it found</b><p class="t">{esc(found.title)}</p>'
+        f'<p class="meta">Written {esc(W.stamp_text(now, found.written_at))}. {esc(found.said)}</p>'
+        f"<details><summary>The whole answer</summary>{text}"
+        f'<p class="meta">From the run that this send started: <code>{esc(found.run_id)}</code></p></details></div>'
+    )
 
 
 def _step_link(r: Reading) -> str:
@@ -1122,7 +1139,7 @@ class HudSite:
             out.append((line["title"], line.get("note") or "", stations))
         return out
 
-    def _context(self, doc: Mapping[str, Any]) -> Ctx:
+    def _context(self, doc: Mapping[str, Any], user: str = "") -> Ctx:
         listing = next(
             (
                 f"{PANELS}#view-{m['id']}"
@@ -1146,7 +1163,7 @@ class HudSite:
             details=self.details() if self.details is not None else {},
             waiting=W.waiting_words(count) if self.waiting is not None else None,
             waiting_count=count,
-            sent=self.sender.look(now) if self.sender is not None else None,
+            sent=self.sender.look(now, user) if self.sender is not None else None,
         )
 
     # -- the home page ----------------------------------------------------
@@ -1162,7 +1179,7 @@ class HudSite:
         """``GET /`` for a signed-in viewer (the tier is decided by the caller).  ``actor``: the
         viewer when they may dismiss (:meth:`actor`); ``may_send``: they may send an agent."""
         try:
-            main, nav = self._home(doc, actor, _params(query).get("dismissed", ""), may_send)
+            main, nav = self._home(doc, actor, _params(query).get("dismissed", ""), may_send, user)
         except Exception as exc:  # the home page must never become a 500
             return self._banner(doc, exc)
         html = shell_html(
@@ -1187,10 +1204,11 @@ class HudSite:
     def _nav(doc: Mapping[str, Any], note: str) -> str:
         return nav_html(doc, live=True, private=True, panels=PANELS, note=f", {note}")
 
-    def homepage(self, doc: Mapping[str, Any], actor: str | None = None) -> Home:
+    def homepage(self, doc: Mapping[str, Any], actor: str | None = None, user: str = "") -> Home:
         """What the home page says, for the page and for the phone app
-        (:mod:`homelabnext.status.app`).  ``actor``: whose dismissed cards leave the lanes."""
-        ctx = self._context(doc)
+        (:mod:`homelabnext.status.app`).  ``actor``: whose dismissed cards leave the lanes.
+        ``user``: who looks."""
+        ctx = self._context(doc, user)
         menu = self._menu(doc)
         facts, shown = self._dismissals(ctx, actor)
         its = items(ctx) if facts is None else facts.cards
@@ -1228,8 +1246,9 @@ class HudSite:
         actor: str | None = None,
         just: str = "",
         may_send: bool = False,
+        user: str = "",
     ) -> tuple[str, str]:
-        home = self.homepage(doc, actor)
+        home = self.homepage(doc, actor, user)
         ctx = home.ctx
         cards = self.cards(ctx, doc, self._menu(doc))
         now_items, lab_items, inc_items = (home.lanes[x] for x in LANES)
@@ -1559,7 +1578,7 @@ class HudSite:
         if route != LIST:
             return None
         try:
-            main = self._list(query, doc, actor, user if may_send else "")
+            main = self._list(query, doc, actor, user, may_send)
             nav = self._nav(doc, "a worded list")
         except Exception as exc:
             return self._banner(doc, exc)
@@ -1625,12 +1644,18 @@ class HudSite:
         return "Everything not OK", make_group(ctx, "all", "Everything", {}, LIST), None, ""
 
     def _list(
-        self, query: str, doc: Mapping[str, Any], actor: str | None = None, sender_of: str = ""
+        self,
+        query: str,
+        doc: Mapping[str, Any],
+        actor: str | None = None,
+        user: str = "",
+        may_send: bool = False,
     ) -> str:
-        ctx = self._context(doc)
+        ctx = self._context(doc, user)
         menu = self._menu(doc)
         q = _params(query)
         if q.get("item") and q.get("source") in self.specs:
+            sender_of = user if may_send else ""
             return self._one(ctx, menu, q["source"], q["item"], q, sender_of, actor)
         title, g, its, tile = self._resolve(q, ctx, doc, menu)
         head = f'<div class="hlist"><h2>{esc(title)}</h2>'
@@ -1717,10 +1742,12 @@ class HudSite:
         out.append("</div>")
         return "".join(out)
 
-    def told(self, doc: Mapping[str, Any], sid: str, item: str) -> tuple[Ctx, list[Told]]:
+    def told(
+        self, doc: Mapping[str, Any], sid: str, item: str, user: str = ""
+    ) -> tuple[Ctx, list[Told]]:
         """What the page of one reading says, for the phone app
-        (:mod:`homelabnext.status.app`)."""
-        ctx = self._context(doc)
+        (:mod:`homelabnext.status.app`).  ``user``: who looks."""
+        ctx = self._context(doc, user)
         return ctx, self._told(ctx, self._menu(doc), sid, item)
 
     def _told(self, ctx: Ctx, menu, sid: str, item: str) -> list[Told]:
@@ -1768,6 +1795,7 @@ class HudSite:
                 else ""
             )
             out.append(f'<p role="status"><b>{esc(sent.said)}</b>{ask}</p>')
+            out.append(_found_html(self.sender.found(sent, ctx.now), ctx.now))
         if sent.offer and sender_of:
             here = reading_href(r)
             if q.get("send") != "1":

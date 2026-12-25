@@ -57,6 +57,33 @@ def test_the_reader_takes_only_its_fixed_arguments(capsys):
     assert reader.main(["r", "--dir", "/nonexistent-dir-for-test"]) == 2
 
 
+def test_the_reader_prints_the_record_that_is_asked_for_and_no_other(tmp_path, capfd, monkeypatch):
+    (tmp_path / "one.json").write_text('{"one": 1}')
+    (tmp_path / "two.json").write_text('{"two": 2}')
+    (tmp_path / "three.json").write_text('{"three": 3}')
+    os.symlink(tmp_path / "three.json", tmp_path / "link.json")
+    argv = ["r"]
+    for name in ("one", "two", "link", "gone"):
+        argv += ["--record", f"{name}={tmp_path}/{name}.json"]
+
+    def ask(word, line=argv):
+        monkeypatch.setenv("SSH_ORIGINAL_COMMAND", word)
+        return reader.main(line), capfd.readouterr().out
+
+    assert ask("two") == (0, '{"two": 2}')
+    # no word: the first, as the plain command printed it before there was a second
+    assert ask("") == (0, '{"one": 1}')
+    monkeypatch.delenv("SSH_ORIGINAL_COMMAND")
+    assert (reader.main(argv), capfd.readouterr().out) == (0, '{"one": 1}')
+    for word in ("three", "two; id", "two one", f"{tmp_path}/three.json", "--dir /etc", "link", "gone", "../two"):  # fmt: skip
+        assert ask(word) == (2, ""), word
+    monkeypatch.setattr(reader, "RECORD_MAX", 3)
+    assert ask("one") == (2, "")
+    for line in (["r", "--record"], ["r", "--record", "one=relative"], ["r", "--record", "/x"],
+                 [*argv, "--dir", "/etc"]):  # fmt: skip
+        assert ask("one", line) == (2, "")
+
+
 def test_what_the_reader_prints_is_what_the_hub_pull_files(tmp_path, capsys):
     src = tmp_path / "src"
     src.mkdir()

@@ -325,6 +325,9 @@
           "type": "string",
           "description": "The raw text of the source."
         },
+        "found": {
+          "$ref": "#/$defs/found"
+        },
         "send": {
           "$ref": "#/$defs/send"
         },
@@ -407,6 +410,54 @@
               }
             }
           ]
+        }
+      }
+    },
+    "found": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "said",
+        "run",
+        "title",
+        "text",
+        "written"
+      ],
+      "description": "What the sent agent found in the run that send speaks of. The key is absent when the hub has nothing to say of an answer: it gets none, or the agent is still at work.",
+      "properties": {
+        "said": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The hub's own words: whose words the answer is, or why there is none."
+        },
+        "run": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The run whose answer this is."
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "The agent's own summary: text, never a link or an instruction. null: there is no answer to show, and said says why."
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "The rest of what the agent wrote, as text."
+        },
+        "written": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "When the agent wrote it."
         }
       }
     },

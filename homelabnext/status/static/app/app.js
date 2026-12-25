@@ -1361,6 +1361,17 @@
   const sentBox = (send) => (send && send.said
     ? el("div", send.state === "working" || send.state === "solved" ? "say g" : "say", el("b", "", send.said)) : null);
 
+  /** What the sent agent found: the hub's words, then the agent's own, which are text and nothing else. */
+  function foundBox(found, now) {
+    if (!found) return null;
+    const head = el("b", "", "What it found");
+    if (!found.title) return el("div", "card", head, el("p", "m", found.said));
+    return keyed("found " + found.run, el("div", "card", head, el("p", "", found.title),
+      el("p", "m", "Written " + stamp(found.written, now) + ". " + found.said),
+      el("details", "fold", el("summary", "", "The whole answer"), found.text ? el("pre", "own", found.text) : null,
+        el("p", "m", "From the run that this send started: ", el("code", "", found.run)))));
+  }
+
   /** The confirm step as a page of its own. */
   function confirmPage(back, url, one) {
     if (!asked.shown) {
@@ -1947,7 +1958,7 @@
         }, "Send an agent") : null;
       const data = readingData(here.source, here.item);
       return { ...page, bar, main: [doc.why ? el("div", "card", el("p", "", doc.why)) : null, pressed(url, send),
-        sentBox(send), send ? readRequest(send, "btn wide") : null,
+        sentBox(send), send ? readRequest(send, "btn wide") : null, foundBox(one && one.found, now),
         doc.sent_said ? el("div", "say g", el("b", "", doc.sent_said)) : null,
         doc.dismissed_why ? el("div", "say", doc.dismissed_why) : null,
         list.map((one) => [reading(one, now), dismissPart(one, data)]), pinning] };

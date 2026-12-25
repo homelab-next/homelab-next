@@ -92,6 +92,7 @@ EXPECTED = {
     "status/agent_activity_detail.schema.json",
     "status/agents.schema.json",
     "status/views.schema.json",
+    "status/agent_answers.schema.json",
     "status/app_brief.schema.json",
     "status/app_home.schema.json",
     "status/app_projects.schema.json",

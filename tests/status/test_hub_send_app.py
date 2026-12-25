@@ -74,7 +74,7 @@ def test_one_press_posts_the_four_fields_once_and_the_reading_says_who_is_on_it(
         "occurrence": ask["occurrence"],
         "note": "look at the cable",
     }
-    assert f"{AGENT} is on it. Sent by operator" in seen["view"]
+    assert f"{AGENT} is on it. Sent by you" in seen["view"]
     assert "Send an agent" not in seen["buttons"] and SEND not in seen["buttons"]
 
 
@@ -111,7 +111,7 @@ def test_after_a_send_from_the_line_it_says_who_is_on_it_and_has_no_button(rig):
     ]
     assert len(seen["posted"]) == 1 and seen["path"] == "/app"
     (line,) = [r for r in seen["rows"] if ITEM_ID in r]
-    assert f"{AGENT} is on it. Sent by operator" in line and "Night shift" not in line
+    assert f"{AGENT} is on it. Sent by you" in line and "Night shift" not in line
     assert "Send an agent" not in seen["buttons"]
 
 

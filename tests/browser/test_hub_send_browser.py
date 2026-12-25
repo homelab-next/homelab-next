@@ -28,7 +28,14 @@ sys.path[:0] = [str(STATUS), str(STATUS.parent / "brief")]
 from test_hub_send import AGENT, APPROVER, ITEM_ID, SOURCE, make, rig, short  # noqa: F401
 from test_hud import d
 
+from homelabnext.status.found import FILE, Answers
+from homelabnext.status.model import iso
+
 SMOKE = Path(__file__).with_name("send_smoke.mjs")
+#: an answer that tries to be more than words, and a line longer than a phone is wide
+WORDS = (
+    "<img src=x onerror=alert(1)> https://evil.example/ [here](https://evil.example/)\n" + "w" * 900
+)
 #: the headers a browser sends that the hub judges
 PASSED = ("Host", "Origin", "Referer", "Sec-Fetch-Site", "Content-Type", "Accept")
 
@@ -88,6 +95,14 @@ def test_the_stand_in_signs_in_and_passes_a_send_on(edge):
 
 def test_a_send_from_the_app_and_one_without_scripts(edge):
     base, hub = edge
+    answers = hub.tmp / "answers"
+    answers.mkdir()
+    now = iso(hub.lab.clock())
+    row = {"state": "here", "written_at": now, "title": "wide-" * 60, "text": WORDS, "cut": True}
+    doc = {"schema": "homelabnext.agent_answers/1", "agent": AGENT, "read_at": now,
+           "answers": [{"run_id": f"run-{n}", **row} for n in (0, 1)]}  # fmt: skip
+    (answers / FILE).write_text(json.dumps(doc))
+    hub.site.answers = Answers(answers)
     node, env = _node()
     run = subprocess.run(
         [node, str(SMOKE), base, AGENT], env=env, capture_output=True, text=True, timeout=180
@@ -102,4 +117,7 @@ def test_a_send_from_the_app_and_one_without_scripts(edge):
     assert got["step"]["path"] == "/app/reading" and "What it may do" in got["step"]["text"]
     assert f"{AGENT} is on it" in got["app"]["text"]
     assert "The agent has the job." in got["page"]["text"]
+    for name in ("found", "website"):
+        assert got[name]["folded"] and got[name]["made"] == 0 and got[name]["wide"] <= 400, name
+        assert "What it found" in got[name]["text"] and "<img src=x" in got[name]["text"], name
     assert len(hub.queue.asked) == 2

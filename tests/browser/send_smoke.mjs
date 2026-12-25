@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Sending an agent in headless Chromium (driven by tests/browser/test_hub_send_browser.py), behind a
 // stand-in for the edge that signs every request in: in the app from the card of one item, and on the
-// website's page of another with scripts off.  Prints one JSON object for the Python test to judge.
+// website's page of another with scripts off, and what the agent found on both.  Prints one JSON object for the Python test to judge.
 // Usage: node send_smoke.mjs <base url> <agent>
 import { createRequire } from "module";
 
@@ -37,6 +37,15 @@ const seen = async (page) => ({
   path: new URL(page.url()).pathname,
 });
 
+/** What the agent found: folded first, then all of it, and whether anything in it became more than words. */
+async function unfold(page, part) {
+  const rest = part.locator("details", { hasText: "The whole answer" });
+  const folded = !(await rest.locator("pre").isVisible());
+  await rest.locator("summary").click();
+  await rest.locator("pre").waitFor();
+  return { folded, made: await rest.locator("a, img, script").count(), ...(await seen(page)) };
+}
+
 {
   const { context, page } = await open();
   await page.goto(base + "/app");
@@ -47,6 +56,7 @@ const seen = async (page) => ({
   await send.click(); // waits until the button takes a press
   await page.getByText(agent + " is on it").waitFor();
   out.app = await seen(page);
+  out.found = await unfold(page, page.locator("#view"));
   await context.close();
 }
 {
@@ -57,6 +67,7 @@ const seen = async (page) => ({
   await page.getByRole("button", { name: "Send " + agent }).click();
   await page.waitForURL(/said=/);
   out.page = await seen(page);
+  out.website = await unfold(page, page.locator(".found"));
   await context.close();
 }
 await browser.close();

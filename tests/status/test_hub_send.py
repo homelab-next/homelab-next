@@ -344,7 +344,9 @@ def test_two_taps_give_one_job_and_the_page_says_who_is_on_it(rig):
     form = rig.form()
     page = rig.send(form, NOTE)
     text = text_of(page)
-    assert "The agent has the job." in text and f"{AGENT} is on it. Sent by operator" in text
+    assert (
+        "The agent has the job." in text and f"{AGENT} is on it. Sent by you, under 1m ago." in text
+    )
     assert "Send an agent" not in page and "<form" not in page
     assert "private words" not in page  # a note is kept and shown nowhere on the hub
     again = rig.send(form)
@@ -358,6 +360,18 @@ def test_two_taps_give_one_job_and_the_page_says_who_is_on_it(rig):
     assert lanes["now"] == [] and lanes["lab"][0]["send"]["state"] == "working"
     assert lanes["lab"][0]["who"] == AGENT and lanes["lab"][0]["send"]["ask"] is None
     assert f"{AGENT} is on it" in rig.now_page()
+
+
+def test_the_sender_reads_you_and_everybody_else_the_name(rig):
+    """On the page of the reading, the home page, and in the app's two answers."""
+    rig.send()
+    for who, by in ((APPROVER, "you"), (VIEWER, "you"), (EVE, "operator")):
+        said = f"{AGENT} is on it. Sent by {by}, under 1m ago."
+        assert said in rig.page(headers=who) and said in rig.get("/", who)[2]
+        home = json.loads(rig.get("/app/home.json", who)[2])
+        assert said in json.dumps(home) and said in json.dumps(rig.reading(who))
+    rig.lab.rec(SOURCE, d(ITEM_ID, "ok", "fine"))
+    assert "was sent. Sent by you," in rig.page() and "Sent by operator," in rig.page(headers=EVE)
 
 
 def test_hostile_text_never_becomes_markup(rig):
@@ -641,7 +655,7 @@ def test_serve_draws_the_button_only_with_a_socket_a_ledger_and_the_door(capsys,
 
     args = argparse.Namespace(
         sender_socket=None, sender_ledger=str(short / "sent.json"), sender_max_per_hour=2,
-        state=str(rig.tmp / "state.json"),
+        state=str(rig.tmp / "state.json"), agent_answers=None,
     )  # fmt: skip
     built = lambda approvals: cli._send_site(  # noqa: E731
         args, rig.lab.specs, rig.lab.views, approvals, None, None
@@ -653,7 +667,9 @@ def test_serve_draws_the_button_only_with_a_socket_a_ledger_and_the_door(capsys,
     store = HudStore(short / "person.sqlite", clock=rig.lab.clock)
     on = DismissSite(rig.approvals, store, rig.lab.site, rig.lab.views)
     wired = cli._send_site(args, rig.lab.specs, rig.lab.views, rig.approvals, None, None, on)
-    assert wired.episodes() == {}
+    assert wired.episodes() == {} and wired.answers is None
+    args.agent_answers = str(short)
+    assert built(rig.approvals).answers.root == short
     args.sender_ledger = None
     assert built(rig.approvals) is None
     assert send_site.READING_PAGE == hud.LIST

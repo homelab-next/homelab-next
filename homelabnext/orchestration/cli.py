@@ -16,7 +16,10 @@
     hnx orchestration mcp --config FILE [--check]
     hnx orchestration fleet-record jobs --db FILE --out FILE [--days N]
     hnx orchestration fleet-record fold --sources FILE --out FILE
+    hnx orchestration agent-answers runs --db FILE --agent KEY --out FILE [--days N]
+    hnx orchestration agent-answers record --runs FILE --findings DIR --out FILE
 
+``agent-answers`` is what one agent found in the runs the status hub sent it on (:mod:`.agent_answers`).
 ``fleet-record`` is who works on what, what is blocked and what was handed over, as one bounded file
 (:mod:`.fleet_record`; it reads the controller's own database, not the store).  ``mcp`` is the read-only orchestrator-status MCP server (:mod:`homelabnext.orchestration_mcp`:
 it reads the controller's job API, not the store).  ``consume`` drains ``homelabnext.agent.job.finished`` from the bus (``HNX_ENDPOINT_EVENTS``) into
@@ -586,6 +589,10 @@ def main(argv: Sequence[str] | None = None, *, clock: Callable[[], float] = time
         from .fleet_record import main as fleet_record_main
 
         return fleet_record_main(list(argv or [])[1:])
+    if list(argv or [])[:1] == ["agent-answers"]:  # what an agent found, for the status hub
+        from .agent_answers import main as agent_answers_main
+
+        return agent_answers_main(list(argv or [])[1:])
     a = _parser().parse_args(argv)
     try:
         sources = a.source or [

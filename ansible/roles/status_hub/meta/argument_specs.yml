@@ -102,7 +102,7 @@ argument_specs:
       status_hub_pulls:
         type: list
         elements: dict
-        description: "Status files pulled from producer hosts (ADR-0049 decision 7): each {name, host (a registry host), user, host_key (the producer's pinned SSH host key, '<type> <base64>'), dest (a relative .json path under status_hub_root_dir) OR bundle {dir (a relative directory under it), modules (the module ids whose <module>.<cadence>.json verdict files the stream may carry as {files: {name: document}})}}. A root-run timer dials each host with status_hub_pull_key_ref; the account's forced command decides what is printed, and the hub files it at dest, never at a name the stream supplies (a bundle member is filed only when its name is one of the listed modules' verdict files). Needs status_hub_collect."
+        description: "Status files pulled from producer hosts (ADR-0049 decision 7): each {name, host (a registry host), user, host_key (the producer's pinned SSH host key, '<type> <base64>'), dest (a relative .json path under status_hub_root_dir) and optionally ask (one word sent to an account whose forced command lists several records: which one to print) OR bundle {dir (a relative directory under it), modules (the module ids whose <module>.<cadence>.json verdict files the stream may carry as {files: {name: document}})}}. A root-run timer dials each host with status_hub_pull_key_ref; the account's forced command decides what is printed, and the hub files it at dest, never at a name the stream supplies (a bundle member is filed only when its name is one of the listed modules' verdict files). Needs status_hub_collect."
         default: []
       status_hub_pull_key_ref:
         type: str
@@ -169,6 +169,10 @@ argument_specs:
       status_hub_approved_dir:
         type: path
         description: "The folder the builder's approved-items.json is delivered into (hnx status serve --approved), readable by the hub's user; empty: no page of approved items that wait."
+        default: ""
+      status_hub_agent_answers_dir:
+        type: path
+        description: "The folder agent-answers.json is delivered into (hnx status serve --agent-answers), readable by the hub's user: what a sent agent found, on the page of the item; the sender then tells the agent so (hnx status sender --answers-shown). Needs status_hub_sender; empty: nothing is said of an answer."
         default: ""
       status_hub_hud_history:
         type: path

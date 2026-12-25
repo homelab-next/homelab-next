@@ -241,6 +241,7 @@ a.pin { margin: 0 0 10px; }
 pre, code { font-family: ui-monospace, Menlo, monospace; font-size: .875rem; }
 pre { background: var(--pan); padding: 12px; border-radius: 12px; margin: 0 0 12px; line-height: 1.45; white-space: pre-wrap; }
 .rev pre { background: var(--bg); }
+pre.own { font-family: inherit; font-size: .9375rem; background: none; padding: 0; } /* prose, not a code block */
 
 /* deciding */
 .btns { display: flex; flex-wrap: wrap; gap: 10px; }
