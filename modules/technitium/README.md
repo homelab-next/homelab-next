@@ -74,7 +74,8 @@ file in an archive, no answer) is an error, never a pass.
 An archive restore never takes `auth.config` (the accounts: the new admin password is the secret
 store's, not the old server's), `webservice.config` (its bind address), the statistics, the cache or
 the downloaded block lists; a tar with a path outside what an old config folder holds, a link, a
-device, an absolute or climbing path, or no zone file at all is refused.
+device, an absolute or climbing path, or no zone file at all is refused. `archive-apply` opens the tar
+as root and writes in `config/` as that folder's owner.
 
 ## Hooks
 

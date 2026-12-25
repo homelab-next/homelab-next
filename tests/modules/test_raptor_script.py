@@ -223,6 +223,71 @@ def test_an_export_before_the_first_run_writes_nothing_and_stops_nothing(site, t
     assert list(dest.iterdir()) == []
 
 
+def test_run_as_root_the_restore_reads_as_root_and_writes_as_the_results_owner(
+    site, tmp_path, monkeypatch
+):
+    seed_results(site)
+    dest = tmp_path / "export"
+    assert raptor.main(["hnx-raptor", "export", str(dest)]) == 0
+    (snap,) = list(dest.iterdir())
+    results = site.root / "results"
+    for p in sorted((results / "r1").rglob("*"), reverse=True):
+        p.unlink() if not p.is_dir() else p.rmdir()
+    (results / "r1").rmdir()
+    owner = results.stat()
+    who = {"uid": 0, "gid": 0}
+    seen = []
+    monkeypatch.setattr(os, "geteuid", lambda: who["uid"])
+    monkeypatch.setattr(os, "getegid", lambda: who["gid"])
+    monkeypatch.setattr(os, "seteuid", lambda uid: who.update(uid=uid))
+    monkeypatch.setattr(os, "setegid", lambda gid: who.update(gid=gid))
+    monkeypatch.setattr(os, "setgroups", lambda groups: seen.append(("groups", tuple(groups))))
+    real_open, mkdir, rename, lexists = open, os.mkdir, os.rename, os.path.lexists
+
+    def note(what, path):
+        path = str(path)
+        if path.startswith((str(snap / "files"), str(results) + os.sep)):
+            seen.append((what, who["uid"], who["gid"]))
+
+    def opening(path, mode="r", *args, **kwargs):
+        note("read" if mode.startswith("r") else "write", path)
+        return real_open(path, mode, *args, **kwargs)
+
+    def making(path, *args, **kwargs):
+        note("mkdir", path)
+        return mkdir(path, *args, **kwargs)
+
+    def renaming(src, dst):
+        note("rename", dst)
+        return rename(src, dst)
+
+    def looking(path):
+        if str(path).startswith(str(results) + os.sep):
+            note("look", path)
+        return lexists(path)
+
+    listed = raptor.read_listing(str(snap))  # checked before the watching starts
+    monkeypatch.setattr(raptor, "read_listing", lambda snapshot: listed)
+    monkeypatch.setattr("builtins.open", opening)
+    monkeypatch.setattr(os, "mkdir", making)
+    monkeypatch.setattr(os, "rename", renaming)
+    monkeypatch.setattr(os.path, "lexists", looking)
+    before = os.umask(0o077)
+    try:
+        assert raptor.restore({"results": str(results), "user": ME}, str(snap)) == 0
+        assert os.umask(0o077) == 0o077
+    finally:
+        os.umask(before)
+    for what, uid, gid in [row for row in seen if row[0] != "groups"]:
+        assert (uid, gid) == ((0, 0) if what == "read" else (owner.st_uid, owner.st_gid)), what
+    assert {row[0] for row in seen} == {"groups", "look", "read", "mkdir", "write", "rename"}
+    assert ("groups", (owner.st_gid,)) in seen
+    assert who == {"uid": 0, "gid": 0}
+    # the modes a run under the usual umask leaves, whatever the caller's was
+    assert stat.S_IMODE((results / "r1" / "report").stat().st_mode) == 0o755
+    assert stat.S_IMODE((results / "r1" / "summary.json").stat().st_mode) == 0o644
+
+
 def test_an_export_folder_is_owner_only_under_an_open_umask(site, tmp_path):
     seed_results(site)
     dest = tmp_path / "e2"

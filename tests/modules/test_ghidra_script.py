@@ -14,6 +14,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -261,6 +262,60 @@ def test_check_and_restore_refuse_an_unsafe_snapshot_before_writing(data, tmp_pa
     assert drv.main(["restore", str(snap), str(target)]) == 2
     assert not target.exists()
     assert "refused" in capsys.readouterr().err
+
+
+def test_run_as_root_the_restore_reads_as_root_and_writes_as_the_datasets_owner(
+    data, tmp_path, monkeypatch
+):
+    snap, tree = snapshot_of(data), tmp_path / "tree"
+    for name in ("results", "projects"):
+        (tree / name).mkdir(parents=True)
+    owner = (tree / "results").stat()
+    who = {"uid": 0, "gid": 0}
+    seen = []
+    monkeypatch.setattr(os, "geteuid", lambda: who["uid"])
+    monkeypatch.setattr(os, "getegid", lambda: who["gid"])
+    monkeypatch.setattr(os, "seteuid", lambda uid: who.update(uid=uid))
+    monkeypatch.setattr(os, "setegid", lambda gid: who.update(gid=gid))
+    monkeypatch.setattr(os, "setgroups", lambda groups: seen.append(("groups", tuple(groups))))
+    real_open, mkdir, move = open, os.mkdir, os.replace
+
+    def note(what, path):
+        # inside a dataset: what its owner could have planted a link into
+        inside = str(path).startswith((f"{tree}/results/", f"{tree}/projects/"))
+        if inside or str(path).startswith(str(snap / "files")):
+            seen.append((what, who["uid"], who["gid"]))
+
+    def opening(path, mode="r", *args, **kwargs):
+        note("read" if mode.startswith("r") else "write", path)
+        return real_open(path, mode, *args, **kwargs)
+
+    def making(path, *args, **kwargs):
+        note("mkdir", path)
+        return mkdir(path, *args, **kwargs)
+
+    def moving(src, dst):
+        note("rename", dst)
+        return move(src, dst)
+
+    rows = drv.listing(snap)  # checked before the watching starts
+    monkeypatch.setattr(drv, "listing", lambda snapshot: rows)
+    monkeypatch.setattr("builtins.open", opening)
+    monkeypatch.setattr(os, "mkdir", making)
+    monkeypatch.setattr(os, "replace", moving)
+    before = os.umask(0o077)
+    try:
+        assert drv.restore(snap, tree) == 0
+        assert os.umask(0o077) == 0o077
+    finally:
+        os.umask(before)
+    for what, uid, gid in [row for row in seen if row[0] != "groups"]:
+        assert (uid, gid) == ((0, 0) if what == "read" else (owner.st_uid, owner.st_gid)), what
+    assert {row[0] for row in seen} == {"groups", "read", "mkdir", "write", "rename"}
+    assert ("groups", (owner.st_gid,)) in seen
+    assert who == {"uid": 0, "gid": 0}
+    assert stat.S_IMODE((tree / "projects" / "a.rep").stat().st_mode) == 0o755
+    assert stat.S_IMODE((tree / "results" / "a.json").stat().st_mode) == 0o644
 
 
 def sidecar(inbox, sha, **over):

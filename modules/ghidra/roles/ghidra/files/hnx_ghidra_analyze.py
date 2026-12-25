@@ -36,6 +36,7 @@ when one is given). Outcomes: ok, timeout, error.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import hashlib
 import json
@@ -318,15 +319,44 @@ def listing(snapshot: Path) -> list[dict]:
     return rows
 
 
+@contextlib.contextmanager
+def as_owner(tree):
+    """Root only: act as the owner of ``tree``, so that nothing inside it is written by root."""
+    owner = os.stat(tree)
+    if os.geteuid() != 0 or owner.st_uid == 0:
+        yield
+        return
+    gid = os.getegid()
+    os.setgroups([owner.st_gid])
+    os.setegid(owner.st_gid)
+    os.seteuid(owner.st_uid)
+    try:
+        yield
+    finally:
+        os.seteuid(0)
+        os.setegid(gid)
+
+
 def restore(snapshot: Path, data_root: Path) -> int:
+    """Write the snapshot's files into the two datasets.  The snapshot is root's alone and the
+    datasets are the analysing user's: run as root, root reads and the dataset's owner writes."""
     rows = listing(snapshot)
-    for r in rows:
-        dataset, _, rest = r["key"].partition("/")
-        dest = data_root / DATASETS[dataset] / rest
-        dest.parent.mkdir(parents=True, exist_ok=True)  # run-output: allow path is an argument
-        tmp = dest.with_name(f".{dest.name}.tmp")
-        shutil.copyfile(snapshot / "files" / r["key"], tmp)  # run-output: allow path is an argument
-        os.replace(tmp, dest)  # run-output: allow path is an argument
+    umask = os.umask(0o022)
+    try:
+        for r in rows:
+            dataset, _, rest = r["key"].partition("/")
+            tree = data_root / DATASETS[dataset]
+            tree.mkdir(parents=True, exist_ok=True)  # run-output: allow path is an argument
+            dest = tree / rest
+            tmp = dest.with_name(f".{dest.name}.tmp")
+            with open(snapshot / "files" / r["key"], "rb") as source, as_owner(tree):
+                parent = dest.parent
+                parent.mkdir(parents=True, exist_ok=True)  # run-output: allow path is an argument
+                with open(tmp, "wb") as out:  # run-output: allow path is an argument
+                    shutil.copyfileobj(source, out)
+                os.replace(tmp, dest)  # run-output: allow path is an argument
+    finally:
+        os.umask(umask)
     print(f"ghidra: restored {len(rows)} file(s)")
     return 0
 

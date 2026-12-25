@@ -154,7 +154,8 @@ Two datasets, each kept forever: the **results** and the **projects**. The expor
 `files/hnx_ghidra_analyze.py export`, staged in a sibling directory and renamed into place, regular
 files only, never overwriting an earlier snapshot; `check` and `restore` refuse a key that leaves its
 dataset, a link, a second hard link, an unlisted or altered file and an empty listing before anything
-is written. The inbox and the kept analysed files are not data of this module and are not exported.
+is written. `restore` reads the snapshot as root and writes each file as the owner of its dataset
+directory. The inbox and the kept analysed files are not data of this module and are not exported.
 **Remove** exports first, stops and removes the units and the install tree, and keeps the data root
 and the account for the operator to archive or delete.
 
