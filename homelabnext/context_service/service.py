@@ -6,11 +6,12 @@ the configured sources, read at each caller's TLP ceiling, optionally gated by a
   the ceiling ``red``; each read passes the *caller's* ceiling, which the store can only lower
   (:class:`~homelabnext.context_semantic.SemanticContextStore`), so an item above a reader's
   ceiling is as absent as one that does not exist: not a hit, not a ``get``, not in BM25 statistics.
-* **Reindex** fetches every source, collects its documents, and then, under the store's lock,
-  indexes them (only changed documents are embedded again), removes what no source holds any more,
-  and first drops any document whose *label* changed with its content unchanged (the store would
-  keep the old label otherwise).  Fetching and reading happen before the lock, so a failed fetch or
-  a malformed source leaves the index exactly as it was.  A failure of the indexing itself (the
+* **Reindex** fetches every source, collects its documents, embeds the changed ones, and only then,
+  under the store's lock, swaps them in, removes what no source holds any more, and first drops any
+  document whose *label* changed (the store would keep the old label with unchanged content).
+  Fetching, reading and embedding happen with the lock free: readers get the old state until the
+  swap and the new one after it, and ``/ready`` never takes the lock.  So a failed fetch or a
+  malformed source leaves the index exactly as it was.  A failure of the indexing itself (the
   embedder) also leaves it as it was **except** that the documents whose label changed in that run
   stay dropped until the next successful run: the failure is closed (such a document is absent,
   never readable at its old label), and the run's report counts them (``relabel_dropped``).  The
@@ -192,8 +193,9 @@ class ContextService:
 
     @property
     def documents(self) -> int:
-        with self._lock:
-            return len(self._ids)
+        # no lock, so the probe never waits for it: a reindex replaces the set at the end of a
+        # change and never edits it, so this is the old count or the new one
+        return len(self._ids)
 
     def _sources_dir(self) -> Path:
         return self.cfg.data_dir / "sources"
@@ -280,19 +282,25 @@ class ContextService:
         return _Run(True, report)
 
     def _apply(self, collected: list[tuple[Document, _tlp.Label]]) -> dict[str, int]:
+        """Embed with the lock free (readers get the old state), then swap under it (they get the
+        new one): never half of a change.  Only the one running reindex writes."""
         docs = [d for d, _ in collected]
         new_labels = {d.id: label for d, label in collected}
+        relabel = sorted(
+            i for i in self._ids if i in new_labels and self._store.tlp(i) != new_labels[i]
+        )
+        self._labels = new_labels
+        try:
+            prepared = self._store.prepare(docs, again=frozenset(relabel))
+        except BaseException:  # a tokenizer's Rust panic is not an Exception
+            with self._lock:
+                self._drop(relabel)  # fail closed: never readable at its old label
+                self._ids = self._ids - set(relabel)
+            raise
         with self._lock:
-            relabel = [
-                i for i in self._ids if i in new_labels and self._store.tlp(i) != new_labels[i]
-            ]
             # a document whose label changed is dropped first, so it never keeps a stale label
-            for i in sorted(relabel):
-                self._store.delete(i)
-                self._ids.discard(i)
-            self._relabel_dropped = len(relabel)
-            self._labels = dict(new_labels)
-            rep = self._store.index(docs)
+            self._drop(relabel)
+            rep = self._store.commit(prepared)
             gone = sorted(self._ids - set(new_labels))
             for i in gone:
                 self._store.delete(i)
@@ -304,6 +312,12 @@ class ContextService:
             "removed": len(gone),
             "relabelled": len(relabel),
         }
+
+    def _drop(self, ids: list[str]) -> None:
+        """Delete the documents whose label changed (the caller holds the lock)."""
+        for i in ids:
+            self._store.delete(i)
+        self._relabel_dropped = len(ids)
 
     # -- reads --------------------------------------------------------------------------------
     @staticmethod

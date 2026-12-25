@@ -24,6 +24,9 @@
             user: "{{ context_uid | int }}:{{ context_gid | int }}"
             environment:
               CONTEXT_CONFIG: "{{ context_container_config }}"
+              # torch takes one thread per CPU it sees; on a guest with many more than the
+              # footprint's 2 the threads wait for each other and one embedding takes seconds
+              OMP_NUM_THREADS: "2"
               CONTEXT_CONFIG_SHA: "{{ (context_config | default({})) | to_json | hash('sha256') }}"
             ports: ["{{ context_bind }}:{{ context_port | int }}:{{ context_container_port }}"]
             volumes:

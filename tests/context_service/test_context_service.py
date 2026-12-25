@@ -517,6 +517,160 @@ def test_a_failed_index_keeps_a_relabelled_document_dropped_fail_closed(tmp_path
     assert "lesson:lessons/LL-001" in {h.id for h in hits}
 
 
+#: a document holding this word is embedded only when the test lets it: a slow reindex, on events
+SLOW = "slowword"
+
+
+def _held_service(tmp, repo):
+    """A service whose embedder stops on a document holding :data:`SLOW` until ``release``."""
+    entered, release = threading.Event(), threading.Event()
+
+    def build(tlp_of):
+        emb = _FakeEmbedder()
+        orig = emb.batchtransform
+
+        def held(texts):
+            if any(SLOW in t for t in texts):
+                entered.set()
+                assert release.wait(60), "the test never let the embedder go"
+            return orig(texts)
+
+        emb.batchtransform = held
+        return SemanticContextStore(
+            ceiling="red", tlp_of=tlp_of, embedder=emb, sparse_factory=_FakeBm25
+        )
+
+    cfg = config.parse(cfg_raw(tmp, repo))
+    return ContextService(cfg, env={}, store_factory=build), entered, release
+
+
+def _within_a_second(fn):
+    """What ``fn`` returns, or a failure: it did not answer within 1 s."""
+    out: list = []
+    t = threading.Thread(target=lambda: out.append(fn()), daemon=True)
+    t.start()
+    t.join(1)
+    assert out, "no answer within 1 s while a reindex was embedding"
+    return out[0]
+
+
+@needs_git
+def test_the_service_answers_while_a_reindex_embeds_and_with_the_old_or_new_state(tmp_path):
+    """The probe (``/ready``) and a search are answered while the reindex embeds a large document,
+    with the whole old state; afterwards with the whole new one."""
+    repo = make_repo(tmp_path)
+    s, entered, release = _held_service(tmp_path, repo)
+    assert s.reindex()["ok"]
+    r = Routes(s, {config.ADMIN_ENV: ADMIN})
+    changed, removed = "doc:adr/docs/adr/0001-search.md", "doc:adr/docs/adr/0002-secret.md"
+    added = "doc:adr/docs/adr/0003-new.md"
+
+    def state():
+        status, doc = _call(
+            r, "/v1/query", READER, {"text": "semantic search proxy", "allowed": ALL}
+        )
+        assert status == 200
+        return {h["id"]: h["content"] for h in doc["hits"]}
+
+    old = state()
+    assert changed in old and removed in old and added not in old
+    text = "# Use semantic search\n\n" + f"semantic search {SLOW} TLP:CLEAR\n" * 15_000
+    assert len(text) > 500_000
+    (repo / "docs" / "adr" / "0001-search.md").write_text(text)
+    (repo / "docs" / "adr" / "0002-secret.md").unlink()
+    (repo / "docs" / "adr" / "0003-new.md").write_text("# Proxy search\n\nproxy TLP:CLEAR\n")
+    (repo / "docs" / "adr" / "0004-new.md").write_text("# Search again\n\nsearch TLP:CLEAR\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "--quiet", "-m", "large change")
+    reports: list = []
+    run = threading.Thread(target=lambda: reports.append(s.reindex()), daemon=True)
+    run.start()
+    try:
+        assert entered.wait(30), "the reindex never reached the embedder"
+        assert _within_a_second(lambda: _call(r, "/health", method="GET"))[0] == 200
+        status, ready = _within_a_second(lambda: _call(r, "/ready", READER, method="GET"))
+        assert status == 200 and ready["documents"] == 5
+        assert _within_a_second(state) == old
+    finally:
+        release.set()
+        run.join(30)
+    assert reports and reports[0]["ok"], reports
+    new = state()
+    assert new[changed] == text and added in new and removed not in new
+    assert s.documents == 6
+
+
+@needs_git
+def test_no_reader_sees_the_middle_of_a_swap(tmp_path):
+    """Held between dropping the relabelled documents and storing the new ones: a search waits and
+    then has the whole new state, and ``/ready`` answers with the old count."""
+    repo = make_repo(tmp_path)
+    s = service(tmp_path, repo)
+    assert s.reindex()["ok"]
+    raw = cfg_raw(tmp_path, repo)
+    raw["sources"][1]["tlp"] = "amber"  # LL-001 and LL-003 are dropped first, then stored again
+    s.cfg = config.parse(raw)
+    (repo / "docs" / "adr" / "0003-new.md").write_text("# Dashboard\n\ndashboard TLP:CLEAR\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "--quiet", "-m", "one more")
+    entered, release = threading.Event(), threading.Event()
+    commit = s._store.commit
+
+    def held(prepared):
+        entered.set()
+        assert release.wait(60), "the test never let the commit go"
+        return commit(prepared)
+
+    s._store.commit = held
+    reports: list = []
+    hits: list = []
+    run = threading.Thread(target=lambda: reports.append(s.reindex()), daemon=True)
+    search = threading.Thread(
+        target=lambda: hits.extend(s.query(q("dashboard blank build"), tlp.Label.AMBER)[0]),
+        daemon=True,
+    )
+    run.start()
+    try:
+        assert entered.wait(30), "the reindex never reached the commit"
+        ready = _within_a_second(s.ready)
+        assert ready["ready"] and ready["documents"] == 5
+        search.start()
+        search.join(0.2)
+        assert search.is_alive(), "a search read the store in the middle of the swap"
+    finally:
+        release.set()
+        run.join(30)
+    search.join(30)
+    assert reports and reports[0]["ok"] and reports[0]["relabelled"] == 2, reports
+    assert {"lesson:lessons/LL-001", "doc:adr/docs/adr/0003-new.md"} <= {h.id for h in hits}
+    assert s.documents == 6
+
+
+class _Panic(BaseException):
+    """What a tokenizer's Rust panic is to Python: not an ``Exception``."""
+
+
+@needs_git
+def test_a_panic_while_embedding_still_drops_a_relabelled_document(tmp_path):
+    repo = make_repo(tmp_path)
+    s = service(tmp_path, repo)
+    assert s.reindex()["ok"]
+    raw = cfg_raw(tmp_path, repo)
+    raw["sources"][1]["tlp"] = "amber"
+    s.cfg = config.parse(raw)
+
+    def panic(texts):
+        raise _Panic
+
+    real, s._store._emb.batchtransform = s._store._emb.batchtransform, panic
+    with pytest.raises(_Panic):
+        s.reindex()
+    s._store._emb.batchtransform = real
+    ids = {h.id for h in s.query(q("dashboard blank build"), tlp.Label.RED)[0]}
+    assert "lesson:lessons/LL-001" not in ids  # absent, never readable at its old label
+    assert s.documents == 3
+
+
 @needs_git
 @pytest.mark.parametrize("change", ["deleted", "raised"])
 def test_a_reindex_between_the_query_and_its_labels_never_leaks_or_fails(tmp_path, change):
