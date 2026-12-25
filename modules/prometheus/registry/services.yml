@@ -10,7 +10,7 @@
 services:
   metrics:
     capability: metrics
-    impl: prometheus  # caddy-lint: allow a provider's row never repeats its version; the site binds product.version (3.15.1) into it
+    impl: prometheus  # caddy-lint: allow a provider's row never repeats its version; the site binds product.version (3.17.0) into it
     host: server
     protocol: http
     port: 9090

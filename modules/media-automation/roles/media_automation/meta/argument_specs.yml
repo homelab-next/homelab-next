@@ -15,15 +15,15 @@ argument_specs:
       media_automation_qbittorrent_image:
         type: str
         description: repository:tag@sha256:<digest> of the qbittorrent image.
-        default: ghcr.io/linuxserver/qbittorrent:5.3.0_v2.1.2-ls486@sha256:05c1454f9a32967affc1f34f67f8cc0cc57dd805dca45489fe797095a6286556
+        default: ghcr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls492@sha256:d8a89f6696f87d5c8490cdea6c18ce997841dd86444920c17989eb4faddd345a
       media_automation_nzbget_image:
         type: str
         description: repository:tag@sha256:<digest> of the nzbget image.
-        default: ghcr.io/linuxserver/nzbget:v26.3-ls270@sha256:adea51082575ce3e09d3b636b320c039109df7e21afd1234ad7c97b9df7c79c8
+        default: ghcr.io/linuxserver/nzbget:v26.3-ls275@sha256:4257ff027ce8974cca69a5d8dc7fb562a54c041953b133537569b025b83fd250
       media_automation_prowlarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the prowlarr image.
-        default: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls166@sha256:04be30163fbaf48d6aeee7b5893c9f6614ffbad6d853971df0d6dcdf01c7f104
+        default: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls168@sha256:6660787a99b2e58203539583663c973b48979fc00ff2cb78dc0ea17429e1f6ef
       media_automation_flaresolverr_image:
         type: str
         description: repository:tag@sha256:<digest> of the flaresolverr image.
@@ -44,15 +44,15 @@ argument_specs:
       media_automation_sonarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the sonarr image.
-        default: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls329@sha256:44b06045a98bc1f237b9ffefc4b28dab64cb29305e4a2a94875ae93b5224e4cc
+        default: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls8@sha256:8f4571cb63ab8f187723a0aa23c9346f5d12b85352e864267e1885ccbafca535
       media_automation_radarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the radarr image.
-        default: ghcr.io/linuxserver/radarr:6.4.4.10685-ls325@sha256:ade5937813c6ae415b29db729386e53fea3ecf067a019849bafbe2d2a6ec02ba
+        default: ghcr.io/linuxserver/radarr:6.4.4.10685-ls327@sha256:7a20f20de63706eee2ff6e4ac1f989a70c961f456aa47ccb6c78f2bb7657d9ae
       media_automation_lidarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the lidarr image.
-        default: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls46@sha256:9fddcf5c613361edfce390d4e6b7c364282e71e90a40ce7793077fed788f6e63
+        default: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls52@sha256:d5d36bde027db0f0a220998405133b91f2e0bb72126a581677457c05a251d6e4
       media_automation_seerr_image:
         type: str
         description: repository:tag@sha256:<digest> of the seerr image.
@@ -289,15 +289,15 @@ argument_specs:
       media_automation_qbittorrent_image:
         type: str
         description: repository:tag@sha256:<digest> of the qbittorrent image.
-        default: ghcr.io/linuxserver/qbittorrent:5.3.0_v2.1.2-ls486@sha256:05c1454f9a32967affc1f34f67f8cc0cc57dd805dca45489fe797095a6286556
+        default: ghcr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls492@sha256:d8a89f6696f87d5c8490cdea6c18ce997841dd86444920c17989eb4faddd345a
       media_automation_nzbget_image:
         type: str
         description: repository:tag@sha256:<digest> of the nzbget image.
-        default: ghcr.io/linuxserver/nzbget:v26.3-ls270@sha256:adea51082575ce3e09d3b636b320c039109df7e21afd1234ad7c97b9df7c79c8
+        default: ghcr.io/linuxserver/nzbget:v26.3-ls275@sha256:4257ff027ce8974cca69a5d8dc7fb562a54c041953b133537569b025b83fd250
       media_automation_prowlarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the prowlarr image.
-        default: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls166@sha256:04be30163fbaf48d6aeee7b5893c9f6614ffbad6d853971df0d6dcdf01c7f104
+        default: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls168@sha256:6660787a99b2e58203539583663c973b48979fc00ff2cb78dc0ea17429e1f6ef
       media_automation_flaresolverr_image:
         type: str
         description: repository:tag@sha256:<digest> of the flaresolverr image.
@@ -318,15 +318,15 @@ argument_specs:
       media_automation_sonarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the sonarr image.
-        default: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls329@sha256:44b06045a98bc1f237b9ffefc4b28dab64cb29305e4a2a94875ae93b5224e4cc
+        default: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls8@sha256:8f4571cb63ab8f187723a0aa23c9346f5d12b85352e864267e1885ccbafca535
       media_automation_radarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the radarr image.
-        default: ghcr.io/linuxserver/radarr:6.4.4.10685-ls325@sha256:ade5937813c6ae415b29db729386e53fea3ecf067a019849bafbe2d2a6ec02ba
+        default: ghcr.io/linuxserver/radarr:6.4.4.10685-ls327@sha256:7a20f20de63706eee2ff6e4ac1f989a70c961f456aa47ccb6c78f2bb7657d9ae
       media_automation_lidarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the lidarr image.
-        default: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls46@sha256:9fddcf5c613361edfce390d4e6b7c364282e71e90a40ce7793077fed788f6e63
+        default: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls52@sha256:d5d36bde027db0f0a220998405133b91f2e0bb72126a581677457c05a251d6e4
       media_automation_seerr_image:
         type: str
         description: repository:tag@sha256:<digest> of the seerr image.
@@ -551,15 +551,15 @@ argument_specs:
       media_automation_qbittorrent_image:
         type: str
         description: repository:tag@sha256:<digest> of the qbittorrent image.
-        default: ghcr.io/linuxserver/qbittorrent:5.3.0_v2.1.2-ls486@sha256:05c1454f9a32967affc1f34f67f8cc0cc57dd805dca45489fe797095a6286556
+        default: ghcr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls492@sha256:d8a89f6696f87d5c8490cdea6c18ce997841dd86444920c17989eb4faddd345a
       media_automation_nzbget_image:
         type: str
         description: repository:tag@sha256:<digest> of the nzbget image.
-        default: ghcr.io/linuxserver/nzbget:v26.3-ls270@sha256:adea51082575ce3e09d3b636b320c039109df7e21afd1234ad7c97b9df7c79c8
+        default: ghcr.io/linuxserver/nzbget:v26.3-ls275@sha256:4257ff027ce8974cca69a5d8dc7fb562a54c041953b133537569b025b83fd250
       media_automation_prowlarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the prowlarr image.
-        default: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls166@sha256:04be30163fbaf48d6aeee7b5893c9f6614ffbad6d853971df0d6dcdf01c7f104
+        default: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls168@sha256:6660787a99b2e58203539583663c973b48979fc00ff2cb78dc0ea17429e1f6ef
       media_automation_flaresolverr_image:
         type: str
         description: repository:tag@sha256:<digest> of the flaresolverr image.
@@ -580,15 +580,15 @@ argument_specs:
       media_automation_sonarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the sonarr image.
-        default: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls329@sha256:44b06045a98bc1f237b9ffefc4b28dab64cb29305e4a2a94875ae93b5224e4cc
+        default: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls8@sha256:8f4571cb63ab8f187723a0aa23c9346f5d12b85352e864267e1885ccbafca535
       media_automation_radarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the radarr image.
-        default: ghcr.io/linuxserver/radarr:6.4.4.10685-ls325@sha256:ade5937813c6ae415b29db729386e53fea3ecf067a019849bafbe2d2a6ec02ba
+        default: ghcr.io/linuxserver/radarr:6.4.4.10685-ls327@sha256:7a20f20de63706eee2ff6e4ac1f989a70c961f456aa47ccb6c78f2bb7657d9ae
       media_automation_lidarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the lidarr image.
-        default: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls46@sha256:9fddcf5c613361edfce390d4e6b7c364282e71e90a40ce7793077fed788f6e63
+        default: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls52@sha256:d5d36bde027db0f0a220998405133b91f2e0bb72126a581677457c05a251d6e4
       media_automation_seerr_image:
         type: str
         description: repository:tag@sha256:<digest> of the seerr image.
@@ -813,15 +813,15 @@ argument_specs:
       media_automation_qbittorrent_image:
         type: str
         description: repository:tag@sha256:<digest> of the qbittorrent image.
-        default: ghcr.io/linuxserver/qbittorrent:5.3.0_v2.1.2-ls486@sha256:05c1454f9a32967affc1f34f67f8cc0cc57dd805dca45489fe797095a6286556
+        default: ghcr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls492@sha256:d8a89f6696f87d5c8490cdea6c18ce997841dd86444920c17989eb4faddd345a
       media_automation_nzbget_image:
         type: str
         description: repository:tag@sha256:<digest> of the nzbget image.
-        default: ghcr.io/linuxserver/nzbget:v26.3-ls270@sha256:adea51082575ce3e09d3b636b320c039109df7e21afd1234ad7c97b9df7c79c8
+        default: ghcr.io/linuxserver/nzbget:v26.3-ls275@sha256:4257ff027ce8974cca69a5d8dc7fb562a54c041953b133537569b025b83fd250
       media_automation_prowlarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the prowlarr image.
-        default: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls166@sha256:04be30163fbaf48d6aeee7b5893c9f6614ffbad6d853971df0d6dcdf01c7f104
+        default: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls168@sha256:6660787a99b2e58203539583663c973b48979fc00ff2cb78dc0ea17429e1f6ef
       media_automation_flaresolverr_image:
         type: str
         description: repository:tag@sha256:<digest> of the flaresolverr image.
@@ -842,15 +842,15 @@ argument_specs:
       media_automation_sonarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the sonarr image.
-        default: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls329@sha256:44b06045a98bc1f237b9ffefc4b28dab64cb29305e4a2a94875ae93b5224e4cc
+        default: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls8@sha256:8f4571cb63ab8f187723a0aa23c9346f5d12b85352e864267e1885ccbafca535
       media_automation_radarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the radarr image.
-        default: ghcr.io/linuxserver/radarr:6.4.4.10685-ls325@sha256:ade5937813c6ae415b29db729386e53fea3ecf067a019849bafbe2d2a6ec02ba
+        default: ghcr.io/linuxserver/radarr:6.4.4.10685-ls327@sha256:7a20f20de63706eee2ff6e4ac1f989a70c961f456aa47ccb6c78f2bb7657d9ae
       media_automation_lidarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the lidarr image.
-        default: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls46@sha256:9fddcf5c613361edfce390d4e6b7c364282e71e90a40ce7793077fed788f6e63
+        default: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls52@sha256:d5d36bde027db0f0a220998405133b91f2e0bb72126a581677457c05a251d6e4
       media_automation_seerr_image:
         type: str
         description: repository:tag@sha256:<digest> of the seerr image.
@@ -1075,15 +1075,15 @@ argument_specs:
       media_automation_qbittorrent_image:
         type: str
         description: repository:tag@sha256:<digest> of the qbittorrent image.
-        default: ghcr.io/linuxserver/qbittorrent:5.3.0_v2.1.2-ls486@sha256:05c1454f9a32967affc1f34f67f8cc0cc57dd805dca45489fe797095a6286556
+        default: ghcr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls492@sha256:d8a89f6696f87d5c8490cdea6c18ce997841dd86444920c17989eb4faddd345a
       media_automation_nzbget_image:
         type: str
         description: repository:tag@sha256:<digest> of the nzbget image.
-        default: ghcr.io/linuxserver/nzbget:v26.3-ls270@sha256:adea51082575ce3e09d3b636b320c039109df7e21afd1234ad7c97b9df7c79c8
+        default: ghcr.io/linuxserver/nzbget:v26.3-ls275@sha256:4257ff027ce8974cca69a5d8dc7fb562a54c041953b133537569b025b83fd250
       media_automation_prowlarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the prowlarr image.
-        default: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls166@sha256:04be30163fbaf48d6aeee7b5893c9f6614ffbad6d853971df0d6dcdf01c7f104
+        default: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls168@sha256:6660787a99b2e58203539583663c973b48979fc00ff2cb78dc0ea17429e1f6ef
       media_automation_flaresolverr_image:
         type: str
         description: repository:tag@sha256:<digest> of the flaresolverr image.
@@ -1104,15 +1104,15 @@ argument_specs:
       media_automation_sonarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the sonarr image.
-        default: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls329@sha256:44b06045a98bc1f237b9ffefc4b28dab64cb29305e4a2a94875ae93b5224e4cc
+        default: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls8@sha256:8f4571cb63ab8f187723a0aa23c9346f5d12b85352e864267e1885ccbafca535
       media_automation_radarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the radarr image.
-        default: ghcr.io/linuxserver/radarr:6.4.4.10685-ls325@sha256:ade5937813c6ae415b29db729386e53fea3ecf067a019849bafbe2d2a6ec02ba
+        default: ghcr.io/linuxserver/radarr:6.4.4.10685-ls327@sha256:7a20f20de63706eee2ff6e4ac1f989a70c961f456aa47ccb6c78f2bb7657d9ae
       media_automation_lidarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the lidarr image.
-        default: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls46@sha256:9fddcf5c613361edfce390d4e6b7c364282e71e90a40ce7793077fed788f6e63
+        default: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls52@sha256:d5d36bde027db0f0a220998405133b91f2e0bb72126a581677457c05a251d6e4
       media_automation_seerr_image:
         type: str
         description: repository:tag@sha256:<digest> of the seerr image.
@@ -1337,15 +1337,15 @@ argument_specs:
       media_automation_qbittorrent_image:
         type: str
         description: repository:tag@sha256:<digest> of the qbittorrent image.
-        default: ghcr.io/linuxserver/qbittorrent:5.3.0_v2.1.2-ls486@sha256:05c1454f9a32967affc1f34f67f8cc0cc57dd805dca45489fe797095a6286556
+        default: ghcr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls492@sha256:d8a89f6696f87d5c8490cdea6c18ce997841dd86444920c17989eb4faddd345a
       media_automation_nzbget_image:
         type: str
         description: repository:tag@sha256:<digest> of the nzbget image.
-        default: ghcr.io/linuxserver/nzbget:v26.3-ls270@sha256:adea51082575ce3e09d3b636b320c039109df7e21afd1234ad7c97b9df7c79c8
+        default: ghcr.io/linuxserver/nzbget:v26.3-ls275@sha256:4257ff027ce8974cca69a5d8dc7fb562a54c041953b133537569b025b83fd250
       media_automation_prowlarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the prowlarr image.
-        default: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls166@sha256:04be30163fbaf48d6aeee7b5893c9f6614ffbad6d853971df0d6dcdf01c7f104
+        default: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls168@sha256:6660787a99b2e58203539583663c973b48979fc00ff2cb78dc0ea17429e1f6ef
       media_automation_flaresolverr_image:
         type: str
         description: repository:tag@sha256:<digest> of the flaresolverr image.
@@ -1366,15 +1366,15 @@ argument_specs:
       media_automation_sonarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the sonarr image.
-        default: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls329@sha256:44b06045a98bc1f237b9ffefc4b28dab64cb29305e4a2a94875ae93b5224e4cc
+        default: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls8@sha256:8f4571cb63ab8f187723a0aa23c9346f5d12b85352e864267e1885ccbafca535
       media_automation_radarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the radarr image.
-        default: ghcr.io/linuxserver/radarr:6.4.4.10685-ls325@sha256:ade5937813c6ae415b29db729386e53fea3ecf067a019849bafbe2d2a6ec02ba
+        default: ghcr.io/linuxserver/radarr:6.4.4.10685-ls327@sha256:7a20f20de63706eee2ff6e4ac1f989a70c961f456aa47ccb6c78f2bb7657d9ae
       media_automation_lidarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the lidarr image.
-        default: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls46@sha256:9fddcf5c613361edfce390d4e6b7c364282e71e90a40ce7793077fed788f6e63
+        default: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls52@sha256:d5d36bde027db0f0a220998405133b91f2e0bb72126a581677457c05a251d6e4
       media_automation_seerr_image:
         type: str
         description: repository:tag@sha256:<digest> of the seerr image.
@@ -1603,15 +1603,15 @@ argument_specs:
       media_automation_qbittorrent_image:
         type: str
         description: repository:tag@sha256:<digest> of the qbittorrent image.
-        default: ghcr.io/linuxserver/qbittorrent:5.3.0_v2.1.2-ls486@sha256:05c1454f9a32967affc1f34f67f8cc0cc57dd805dca45489fe797095a6286556
+        default: ghcr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls492@sha256:d8a89f6696f87d5c8490cdea6c18ce997841dd86444920c17989eb4faddd345a
       media_automation_nzbget_image:
         type: str
         description: repository:tag@sha256:<digest> of the nzbget image.
-        default: ghcr.io/linuxserver/nzbget:v26.3-ls270@sha256:adea51082575ce3e09d3b636b320c039109df7e21afd1234ad7c97b9df7c79c8
+        default: ghcr.io/linuxserver/nzbget:v26.3-ls275@sha256:4257ff027ce8974cca69a5d8dc7fb562a54c041953b133537569b025b83fd250
       media_automation_prowlarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the prowlarr image.
-        default: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls166@sha256:04be30163fbaf48d6aeee7b5893c9f6614ffbad6d853971df0d6dcdf01c7f104
+        default: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls168@sha256:6660787a99b2e58203539583663c973b48979fc00ff2cb78dc0ea17429e1f6ef
       media_automation_flaresolverr_image:
         type: str
         description: repository:tag@sha256:<digest> of the flaresolverr image.
@@ -1632,15 +1632,15 @@ argument_specs:
       media_automation_sonarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the sonarr image.
-        default: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls329@sha256:44b06045a98bc1f237b9ffefc4b28dab64cb29305e4a2a94875ae93b5224e4cc
+        default: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls8@sha256:8f4571cb63ab8f187723a0aa23c9346f5d12b85352e864267e1885ccbafca535
       media_automation_radarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the radarr image.
-        default: ghcr.io/linuxserver/radarr:6.4.4.10685-ls325@sha256:ade5937813c6ae415b29db729386e53fea3ecf067a019849bafbe2d2a6ec02ba
+        default: ghcr.io/linuxserver/radarr:6.4.4.10685-ls327@sha256:7a20f20de63706eee2ff6e4ac1f989a70c961f456aa47ccb6c78f2bb7657d9ae
       media_automation_lidarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the lidarr image.
-        default: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls46@sha256:9fddcf5c613361edfce390d4e6b7c364282e71e90a40ce7793077fed788f6e63
+        default: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls52@sha256:d5d36bde027db0f0a220998405133b91f2e0bb72126a581677457c05a251d6e4
       media_automation_seerr_image:
         type: str
         description: repository:tag@sha256:<digest> of the seerr image.
@@ -1865,15 +1865,15 @@ argument_specs:
       media_automation_qbittorrent_image:
         type: str
         description: repository:tag@sha256:<digest> of the qbittorrent image.
-        default: ghcr.io/linuxserver/qbittorrent:5.3.0_v2.1.2-ls486@sha256:05c1454f9a32967affc1f34f67f8cc0cc57dd805dca45489fe797095a6286556
+        default: ghcr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls492@sha256:d8a89f6696f87d5c8490cdea6c18ce997841dd86444920c17989eb4faddd345a
       media_automation_nzbget_image:
         type: str
         description: repository:tag@sha256:<digest> of the nzbget image.
-        default: ghcr.io/linuxserver/nzbget:v26.3-ls270@sha256:adea51082575ce3e09d3b636b320c039109df7e21afd1234ad7c97b9df7c79c8
+        default: ghcr.io/linuxserver/nzbget:v26.3-ls275@sha256:4257ff027ce8974cca69a5d8dc7fb562a54c041953b133537569b025b83fd250
       media_automation_prowlarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the prowlarr image.
-        default: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls166@sha256:04be30163fbaf48d6aeee7b5893c9f6614ffbad6d853971df0d6dcdf01c7f104
+        default: ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls168@sha256:6660787a99b2e58203539583663c973b48979fc00ff2cb78dc0ea17429e1f6ef
       media_automation_flaresolverr_image:
         type: str
         description: repository:tag@sha256:<digest> of the flaresolverr image.
@@ -1894,15 +1894,15 @@ argument_specs:
       media_automation_sonarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the sonarr image.
-        default: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls329@sha256:44b06045a98bc1f237b9ffefc4b28dab64cb29305e4a2a94875ae93b5224e4cc
+        default: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls8@sha256:8f4571cb63ab8f187723a0aa23c9346f5d12b85352e864267e1885ccbafca535
       media_automation_radarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the radarr image.
-        default: ghcr.io/linuxserver/radarr:6.4.4.10685-ls325@sha256:ade5937813c6ae415b29db729386e53fea3ecf067a019849bafbe2d2a6ec02ba
+        default: ghcr.io/linuxserver/radarr:6.4.4.10685-ls327@sha256:7a20f20de63706eee2ff6e4ac1f989a70c961f456aa47ccb6c78f2bb7657d9ae
       media_automation_lidarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the lidarr image.
-        default: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls46@sha256:9fddcf5c613361edfce390d4e6b7c364282e71e90a40ce7793077fed788f6e63
+        default: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls52@sha256:d5d36bde027db0f0a220998405133b91f2e0bb72126a581677457c05a251d6e4
       media_automation_seerr_image:
         type: str
         description: repository:tag@sha256:<digest> of the seerr image.

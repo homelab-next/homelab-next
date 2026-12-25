@@ -31,7 +31,7 @@ stackstorm_release_digests:
 stackstorm_release_repository: docker.io/stackstorm
 stackstorm_mongo_image: "docker.io/library/mongo:4.4.30@sha256:4be76f674fc4b27859816811b8baa3c51830eb1dbf4ca81a51e26b79edd662ef"
 stackstorm_rabbitmq_image: "docker.io/library/rabbitmq:3.12.14@sha256:4dc5d5a5076f7c458b7f3468e2282f329a8911cc3c31c4ed4aefcedb27917da2"
-stackstorm_redis_image: "docker.io/library/redis:7.2.16@sha256:1009f15ccd9ed271996d1c65745a1ab1dadedea188feb3f1ab938602a32e50a3"
+stackstorm_redis_image: "docker.io/library/redis:7.2.17@sha256:6a8e28edea75d4d5e9c98447447cc6c69f5ddb451f79177b10d76e877a6bdee5"
 # a one-shot image that downloads the interpreter the pack needs (see stackstorm_python_version)
 stackstorm_python_provisioner_image: "ghcr.io/astral-sh/uv:0.8.22-bookworm-slim@sha256:c03c1fc1ae46c540a3e6613e8d44396e863bc99c5146ada267e52f40851860c0"
 # CPython 3.11.x (a relocatable build): homelabnext needs >= 3.11 and the st2 3.9 images carry 3.10
