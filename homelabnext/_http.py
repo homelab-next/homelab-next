@@ -25,7 +25,7 @@
   reported as an error here too; the events forwarder's retry of it is safe because every
   send carries an idempotency key.
 * :func:`credential_opener` follows no redirect and uses no proxy, for a request carrying a key
-  (the st2 bridge's webhook, the gateway's spend-log reader).
+  (the st2 bridge's webhook, the gateway's usage reader).
 * :func:`read_bounded` reads at most ``limit`` bytes and refuses a longer reply instead of
   buffering whatever a server chooses to send.
 * :func:`send_json` writes a JSON reply from a stdlib ``BaseHTTPRequestHandler`` (the fake and

@@ -18,7 +18,7 @@ from orch_helpers import (
     ROOT,
     T0,
     TURN_SOURCE,
-    FakeSpendLogs,
+    FakeGateway,
     body,
     examples,
     turn_source,
@@ -54,7 +54,7 @@ def _doc(orchestration: bool = True) -> dict:
 
 @pytest.fixture
 def site(filled) -> OrchestrationSite:
-    with FakeSpendLogs() as gw:
+    with FakeGateway() as gw:
         sync_turns(filled, turn_source(gw), now=T0)
     return OrchestrationSite(filled, clock=lambda: T0)
 
@@ -236,7 +236,7 @@ def test_cli_ingest_turns_and_report(tmp_path, monkeypatch, capsys):
     assert run("turns", "--turn-source", "none") == 0  # a lab without gateway data
     assert "no turn source (none)" in capsys.readouterr().out
     monkeypatch.setenv(*next(iter(KEY_ENV.items())))
-    with FakeSpendLogs() as gw:
+    with FakeGateway() as gw:
         assert run("turns", "--turn-source", TURN_SOURCE, "--gateway-url", gw.url) == 0
     assert "4 turn(s) for 4 job(s), 4 settled, 0 refused" in capsys.readouterr().out
     assert run("report", "--days", "7") == 0

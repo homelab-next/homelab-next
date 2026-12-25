@@ -267,9 +267,6 @@
   "conformance/fakes/lake_iceberg.py": {
    "iceberg": 8
   },
-  "conformance/fakes/litellm_spend_log_api.py": {
-   "litellm": 2
-  },
   "conformance/fakes/ntfy_api.py": {
    "ntfy": 4
   },
@@ -278,11 +275,6 @@
   },
   "conformance/fakes/openproject_api.py": {
    "openproject": 6
-  },
-  "conformance/fixtures/litellm_spend_logs_v2.json": {
-   "example-27b": 3,
-   "example-4b": 2,
-   "litellm": 6
   },
   "conformance/suites/orchestration.py": {
    "stackstorm": 3
@@ -455,9 +447,6 @@
   "homelabnext/conform/adapters/lake.py": {
    "iceberg": 1,
    "trino": 10
-  },
-  "homelabnext/conform/adapters/litellm_spend_log.py": {
-   "litellm": 1
   },
   "homelabnext/conform/adapters/ntfy.py": {
    "ntfy": 14
@@ -1294,14 +1283,13 @@
   "tests/conform/test_conform_lake_targets.py": {
    "iceberg": 3
   },
-  "tests/conform/test_conform_litellm_turn_source.py": {
-   "example-27b": 3,
-   "litellm": 4,
-   "ollama": 2,
-   "vllm": 3
-  },
   "tests/conform/test_conform_targets.py": {
    "iceberg": 2
+  },
+  "tests/conform/test_conform_turn_records.py": {
+   "example-27b": 2,
+   "ollama": 2,
+   "vllm": 2
   },
   "tests/decide/test_decide_adapter.py": {
    "example-4b": 2
@@ -1632,10 +1620,10 @@
    "ntfy": 23
   },
   "tests/orchestration/orch_helpers.py": {
-   "litellm": 3
+   "example-27b": 1,
+   "example-4b": 1
   },
   "tests/orchestration/test_orchestration_gateway.py": {
-   "litellm": 7,
    "ntfy": 1
   },
   "tests/orchestration/test_orchestration_pages.py": {

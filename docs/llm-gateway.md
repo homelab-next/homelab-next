@@ -42,10 +42,14 @@ hnx gen gateway provision OUT_DIR/litellm/keys.json   # create LiteLLM keys on a
 hnx gen gateway homes --roles ROLES HOME...    # no HERMES_HOME names an IP or an engine model id (A-14)
 ```
 
-A spec may declare the orchestration telemetry's spend-log reader (`telemetry_reader:`, its key's
-secret): LiteLLM then gets a spend-viewer user and one key confined to `/spend/logs/v2`
-([orchestration telemetry](orchestration-telemetry.md), "LiteLLM: the spend-log API with a viewer
-key").
+A spec may declare the orchestration telemetry's reader (`telemetry_reader:`, its key's secret):
+the own gateway lets that key call `GET /v1/usage` and no model
+([orchestration telemetry](orchestration-telemetry.md)). The LiteLLM rendering still gives it a
+spend-viewer user (`proxy_admin_viewer`, which sees every call's spend log) and one key confined
+to `/spend/logs/v2`, which nothing in this repository reads any more. `allowed_routes` is what
+confines that key: the viewer role by itself does not refuse inference, and it reads every row of
+the spend log, prompts and answers too when `store_prompts_in_spend_logs` is on. `--check` and
+`provision` refuse a keys file that grants more.
 
 A spec may also name the orchestration controller in front of it (`controller:`, its config, the
 gateway's `base_url` as the homes name it, and one `HERMES_HOME` per local backend). `--check` then
@@ -456,5 +460,6 @@ recommended:
   [model-serving.md](model-serving.md) ([[model-serving]]), ADR-0023.
 - SSO for LiteLLM's admin UI (it takes the master key).
 - Postgres high availability.
-- Spend reporting. The hub reads per-call usage from the spend-log API for orchestration jobs:
-  [orchestration telemetry](orchestration-telemetry.md) ([[orchestration-telemetry]]).
+- Spend reporting. The hub reads per-call usage from the own gateway's usage record for
+  orchestration jobs: [orchestration telemetry](orchestration-telemetry.md) ([[orchestration-telemetry]]).
+  Behind LiteLLM there is no per-turn data unless a site brings its own turn source adapter.

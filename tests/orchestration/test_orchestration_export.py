@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 import pytest
-from orch_helpers import BLANK, T0, FakeSpendLogs, body, examples, turn_source
+from orch_helpers import BLANK, T0, FakeGateway, body, examples, turn_source
 
 from homelabnext.orchestration import cli
 from homelabnext.orchestration.export import EXPORT_SCHEMA, export_lines, import_lines
@@ -21,7 +21,7 @@ from homelabnext.status.model import iso
 
 @pytest.fixture
 def synced(filled) -> TelemetryStore:
-    with FakeSpendLogs() as gw:
+    with FakeGateway() as gw:
         sync_turns(filled, turn_source(gw), now=parse_now())
     return filled
 

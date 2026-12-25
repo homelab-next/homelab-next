@@ -321,9 +321,6 @@ allow:
   - path: "tests/orchestration/test_orchestration_store.py"
     products: [hermes-agent]
     reason: "the store's tests replay that recorded controller event and its model value (the agent-runtime provider module modules/agent-runtime-hermes makes the name a linted product; this file named it before the module)"
-  - path: "tests/conform/test_conform_litellm_turn_source.py"
-    products: [hermes-agent]
-    reason: "a list of model identifiers the turn source must pass through unchanged, one of them the value the earlier orchestrator wrote (the agent-runtime provider module modules/agent-runtime-hermes makes the name a linted product; this file named it before the module)"
   - path: "tests/conform/test_conform_orchestration_controller.py"
     products: [hermes-agent]
     reason: "a test that no file under conformance/ cites the private controller's package of that name (the agent-runtime provider module modules/agent-runtime-hermes makes the name a linted product; this file named it before the module)"
@@ -352,6 +349,8 @@ allow:
 
 # moved: a reviewed split whose new path may carry the counts its source had at the base commit
 moved:
+  - {from: tests/conform/test_conform_litellm_turn_source.py, to: tests/conform/test_conform_turn_records.py, reason: "the tests of the turn-records checks and of the name rule are not about the spend-log adapter and outlive it, with the model identifiers they list"}
+  - {from: conformance/fixtures/litellm_spend_logs_v2.json, to: tests/orchestration/orch_helpers.py, reason: "the orchestration tests' calls of the example jobs, the same model names, now written where the tests build them"}
   - from: tests/workflows/test_workflows_st2.py
     to: workflows/stackstorm/bridge.json
     reason: "the rendered event bridge file names one durable per bound rule (st2-<type>): a new rule adds a durable here, and the same change took three mentions out of the tests that name the engine"

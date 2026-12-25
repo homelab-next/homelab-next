@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """Shared fixtures of the orchestration telemetry tests: the schema's own examples as the job
-records, a fixed clock, and the first turn source adapter on a loopback fake of its gateway's
-per-call log (:mod:`conformance.fakes.litellm_spend_log_api`, a recorded-shape page set)."""
+records, a fixed clock, and the turn source adapter on a loopback fake of the gateway's usage
+log (:mod:`conformance.fakes.gateway_usage_api`), holding the example jobs' calls."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-from conformance.fakes.litellm_spend_log_api import KEY_ENV, NEVER, FakeSpendLogs, pages
+from conformance.fakes.gateway_usage_api import KEY_ENV, FakeUsage
 from conformance.protocols.inference import TURN_FIELDS
-from homelabnext.conform.adapters.litellm_spend_log import make as make_turn_source
+from homelabnext.conform.adapters.gateway_usage import make as make_turn_source
 from homelabnext.events.envelope import canonical_body
 from homelabnext.status.model import parse_iso
 
@@ -25,15 +25,86 @@ T0 = parse_iso("2026-01-01T06:00:00Z")
 #: a neutral turn record with every value unknown (``BLANK | {...}`` fills a test's turn)
 BLANK = dict.fromkeys(TURN_FIELDS)
 #: the turn source adapter, as ``--turn-source`` names it
-TURN_SOURCE = "homelabnext.conform.adapters.litellm_spend_log:make"
+TURN_SOURCE = "homelabnext.conform.adapters.gateway_usage:make"
+CLIENT_ADDRESS = "192.0.2.10"  # no-raw-endpoint: allow a planted client address the store must drop
+#: values planted in the records that a store or a page must never hold
+NEVER = (
+    "fake prompt text",
+    "fake model output",
+    "fake free text",
+    "fake upstream text",
+    "upstream.example.com",
+    CLIENT_ADDRESS,
+    "user-fake",
+    "end-user-fake",
+    "fake-key-hash",
+    "fake-cache-key",
+    "team-fake",
+    "fake-session",
+    "agent-triage",
+)
+#: in every record: what the gateway writes and a turn drops, and what it never writes
+_PLANTED = {
+    "key": "agent-triage",
+    "owner": "profile:agent-triage",
+    "note": "fake free text never stored",
+    "messages": "fake prompt text that must never be stored",
+    "response": "fake model output that must never be stored",
+    "api_base": "https://upstream.example.com/v1",
+    "client_address": CLIENT_ADDRESS,
+    "user": "user-fake",
+    "end_user": "end-user-fake",
+    "key_hash": "fake-key-hash-0001",
+    "cache_key": "fake-cache-key",
+    "team_id": "team-fake",
+    "session_id": "fake-session",
+}
 __all__ = [
-    "BLANK", "KEY_ENV", "NEVER", "ROOT", "T0", "TURN_SOURCE", "FakeSpendLogs", "body", "examples", "pages",
+    "BLANK", "KEY_ENV", "NEVER", "ROOT", "T0", "TURN_SOURCE", "FakeGateway", "body", "examples",
     "turn_source",
 ]  # fmt: skip
 
 
-def turn_source(gw: FakeSpendLogs, **kw):
-    """The adapter's turn source on the fake gateway ``gw``, with the viewer key set."""
+def _record(
+    turn_id: str, tag: str, ts: str, tokens: tuple[int, int], duration_ms: int, **kw
+) -> dict:
+    """One usage record of the gateway: a served chat call unless ``kw`` says otherwise."""
+    return _PLANTED | {
+        "ts": ts, "turn_id": turn_id, "gateway_tag": tag, "model_role": "mdl:triage-large",
+        "deployment": "example-27b", "call_type": "chat", "status": 200, "error_code": None,
+        "input_tokens": tokens[0], "output_tokens": tokens[1], "cache_read_tokens": None,
+        "cache_hit": None, "cost_usd": 0.0, "ttft_ms": None, "duration_ms": duration_ms,
+    } | kw  # fmt: skip
+
+
+def records() -> list[dict]:
+    """The calls of the example jobs (run-0004 made none) and one of another job."""
+    return [
+        _record("req-a1", "run-0001", "2026-01-01T00:00:13Z", (20000, 1500), 2100,
+                ttft_ms=400, cache_read_tokens=12000, cache_hit=False),
+        _record("req-a2", "run-0001", "2026-01-01T00:02:00Z", (21000, 1700), 3000,
+                ttft_ms=250, cache_read_tokens=16000, cache_hit=True),
+        _record("req-x9", "another-job", "2026-01-01T00:30:00Z", (5, 5), 1000, cost_usd=0.5),
+        # a failure, with a role and a call type that are no names
+        _record("req-b1", "gw-run-0002", "2026-01-01T01:00:40Z", (9000, 400), 5000,
+                model_role="mdl triage <large>", call_type="ops@upstream.example.com",
+                status=503, error_code="fake upstream text never stored"),
+        # a deployment that is no name
+        _record("req-c1", "run-0003", "2026-01-01T02:00:05Z", (39000, 2000), 4000,
+                model_role="mdl:triage-small", ttft_ms=500, cache_read_tokens=31000, cache_hit=False,
+                deployment="https://upstream.example.com/v1/models/example-4b"),
+    ]  # fmt: skip
+
+
+class FakeGateway(FakeUsage):
+    """The fake usage log holding :func:`records`."""
+
+    def __init__(self, **kw):
+        super().__init__(records(), **kw)
+
+
+def turn_source(gw: FakeUsage, **kw):
+    """The adapter's turn source on the fake gateway ``gw``, with the reader's key set."""
     return make_turn_source(base_url=gw.url, env=KEY_ENV, **kw)
 
 

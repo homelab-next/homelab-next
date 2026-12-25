@@ -8,7 +8,7 @@ import argparse
 import json
 
 import pytest
-from orch_helpers import T0, FakeSpendLogs, turn_source
+from orch_helpers import T0, FakeGateway, turn_source
 from test_orchestration_pages import _doc
 
 from homelabnext.orchestration import cli
@@ -20,7 +20,7 @@ from homelabnext.status import cli as status_cli
 
 @pytest.fixture
 def filled_turns(filled):
-    with FakeSpendLogs() as gw:
+    with FakeGateway() as gw:
         sync_turns(filled, turn_source(gw), now=T0)
     return filled
 

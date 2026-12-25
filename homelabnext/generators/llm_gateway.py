@@ -770,7 +770,7 @@ def spec_from_dict(
     if raw_reader is not None:
         if not isinstance(raw_reader, Mapping) or set(raw_reader) != {"key"}:
             problems.append(
-                "telemetry_reader takes key (a secret: reference for the spend-log reader's key)"
+                "telemetry_reader takes key (a secret: reference for the telemetry reader's key)"
             )
         else:
             reader = _secret("telemetry_reader.key", raw_reader["key"], problems)
@@ -1274,7 +1274,7 @@ def render_litellm(spec: Spec) -> tuple[str, str]:
     doc_keys: dict[str, Any] = {"managed_by": spec.name} if spec.name else {}
     if spec.telemetry_reader is not None:
         # a view-only admin that may call no model, owning one key restricted to the spend-log
-        # route (docs/orchestration-telemetry.md): three locks, each enough on its own
+        # route (docs/llm-gateway.md)
         doc_keys["users"] = [
             {"user_id": spec.reader_user, "user_role": READER_ROLE, "models": [NO_MODELS]}
         ]
