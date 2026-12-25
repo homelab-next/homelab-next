@@ -457,7 +457,9 @@ def send(
                 ):
                     told.put(records, k, {**records[k], "which": thing})
         for k, rec in same.items():
-            told.put(records, k, {**rec, "card": tag, "words": title or rec.get("words", "")})
+            # a new title is about the card: the one thing it was told under alone is not its name
+            kept = {f: x for f, x in rec.items() if not (title and f == "which")}
+            told.put(records, k, {**kept, "card": tag, "words": title or rec.get("words", "")})
         for k in here:  # told before there were cards: the words are needed when it is over
             rec = records.get(k)
             if ctx is not None and rec is not None and not rec.get("words"):

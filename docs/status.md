@@ -1826,6 +1826,9 @@ home page shows, with no second set:
   `words.sources.<id>.items`, in the modules `backups` and `hardware`) keeps the general title, and
   the body says it: "sda on host-a: ...". A message about a backup copy says where the copy is
   (`words.sources.<id>.place`): two sources copy the same machine.
+* **A folded card's body** does not say its title again. Where the card's sentence is left out, it
+  names the card's first three things ("sda, sdb, sdc on host-a and 3 more") when each has a plain
+  name, else only "Open the hub.".
 * **Nothing private.** For a card with one security member (`security`, above, also a source of an
   `*-alerts` mapping without the word) or of the category `security`, the message is made only of
   the lab's words (`words.sources.<id>` `title`, `means`, `items`), an alert's rule name, the count

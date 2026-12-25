@@ -686,3 +686,91 @@ def test_two_copies_of_one_thing_say_where_each_is(make_hub, clock, item, summar
     world.read("copies", Draft(item, "fail", summary))
     (m,) = world.run()
     assert (m.title, m.body) == (title, body)
+
+
+# ---------------------------------------------------------------- alone, folded, alone again
+def disks(*numbers, state="fail"):
+    return [Draft(f"host-a/dev/sd{n}", state, "failed") for n in numbers]
+
+
+def test_one_told_alone_then_folded_ends_without_a_name(make_hub, clock):
+    world = things(make_hub, clock)
+    world.read("disks", *disks("a"))
+    (alone,) = world.run()
+    assert alone.body == "sda on host-a: failed. Open the hub."
+    world.read("disks", *disks(*"abcdef"))
+    (more,) = world.run()
+    assert more.title == "Disks: 6 need attention"
+    world.read("disks", *disks(*"abcdef", state="ok"))
+    (over,) = world.run()
+    assert (over.title, over.body) == (
+        "Over: Disks: 6 need attention",
+        "It is over. Open the hub.",
+    )
+
+
+@pytest.mark.parametrize("left", ["a", "f"])
+def test_a_folded_card_that_shrinks_to_one_ends_without_a_name(make_hub, clock, left):
+    world = things(make_hub, clock)
+    world.read("disks", *disks(*"abcdef"))
+    assert len(world.run()) == 1
+    others = [n for n in "abcdef" if n != left]
+    world.read("disks", *disks(left), *disks(*others, state="ok"))
+    assert world.run() == []
+    world.read("disks", *disks(*"abcdef", state="ok"))
+    (over,) = world.run()
+    assert (over.title, over.body) == (
+        "Over: Disks: 6 need attention",
+        "It is over. Open the hub.",
+    )
+
+
+def test_one_source_told_alone_then_folded_ends_as_the_card(make_hub, clock):
+    world = unread(make_hub, clock)
+    readable(world)
+    (alone,) = stop(world, "c1")
+    assert alone.title == "Cannot be read now: Thing c1"
+    (more,) = stop(world, "c1", "c2", "c3")
+    assert more.title == "3 sources cannot be read now"
+    readable(world)
+    (over,) = world.run()
+    assert (over.title, over.body) == (
+        "Over: 3 sources cannot be read now",
+        "It is over. Open the hub.",
+    )
+
+
+@pytest.mark.parametrize("left", ["c1", "c3"])
+def test_folded_sources_that_shrink_to_one_end_as_the_card(make_hub, clock, left):
+    world = unread(make_hub, clock)
+    readable(world)
+    assert len(stop(world, "c1", "c2", "c3")) == 1
+    assert stop(world, left) == []
+    readable(world)
+    (over,) = world.run()
+    assert (over.title, over.body) == (
+        "Over: 3 sources cannot be read now",
+        "It is over. Open the hub.",
+    )
+
+
+# ---------------------------------------------------------------- a folded card's things
+@pytest.mark.parametrize(
+    "items, body",
+    [
+        (
+            [f"host-a/dev/sd{n}" for n in "abcdef"],
+            "sda, sdb, sdc on host-a and 3 more. Open the hub.",
+        ),
+        (
+            [f"host-{n}/tank" for n in "abcdef"],
+            "tank on host-a, tank on host-b, tank on host-c and 3 more. Open the hub.",
+        ),
+        ([f"odd one/{n}" for n in range(6)], "Open the hub."),
+    ],
+)
+def test_a_folded_card_names_its_first_things(make_hub, clock, items, body):
+    world = things(make_hub, clock)
+    world.read("disks", *[Draft(item, "fail", "failed") for item in items])
+    (m,) = world.run()
+    assert (m.title, m.body) == ("Disks: 6 need attention", body)

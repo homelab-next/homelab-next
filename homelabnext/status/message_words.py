@@ -222,6 +222,26 @@ def _thing(ctx: H.Ctx, sid: str, item: str) -> str:
     return " ".join(parts) if parts[0] in ("vm", "ct", "host") else f"{parts[-1]} on {parts[0]}"
 
 
+def _things(ctx: H.Ctx, card: H.Item) -> str:
+    """The first three things of a folded card of readings, ``sda, sdb on host-a and 3 more``;
+    empty when one of them has no name a phone may show."""
+    names = []
+    for key in card.of[:3]:
+        sid, _module, item = key.split("/", 2)
+        label = (ctx.source_words(sid).get("items") or {}).get(item)
+        name = str(label or "") or _thing(ctx, sid, item)
+        if not name or _LOCATION.search(name) or not _plain(name, (key,)):
+            return ""
+        names.append(name)
+    more = len(card.of) - len(names)
+    ends = {name.rpartition(" on ")[2] for name in names if " on " in name}
+    if len(ends) == 1 and all(" on " in name for name in names):  # one machine: said once
+        said = ", ".join(name.rpartition(" on ")[0] for name in names) + f" on {ends.pop()}"
+    else:
+        said = ", ".join(names)
+    return said + (f" and {more} more" if more else "")
+
+
 def _titled(ctx: H.Ctx, card: H.Item | None, key: str) -> str:
     """The reading's title as a phone may show it; empty when it holds a machine form."""
     r = ctx.readings.get(key)
@@ -284,7 +304,10 @@ def words(
         title = clean(_titled(ctx, card, key) or _fallback(ctx, sid, state))
         dropped = bool(sentence)
         sentence = "" if _LOCATION.search(sentence) else _plain(sentence, of)
-        if not sentence and (dropped or len(title) > TITLE_MAX):  # something to go by
+        if not sentence and card is not None and card.kind == "group":
+            # the title says how many, so it is not said again: which ones, when they have names
+            sentence = _things(ctx, card) or (title if len(title) > TITLE_MAX else "")
+        elif not sentence and (dropped or len(title) > TITLE_MAX):  # something to go by
             check = _check(ctx, r if card is None or card.kind == "status" else None)
             sentence = ("" if _LOCATION.search(check) else _plain(check, of)) or title
         place = _place(ctx, card, sid)
