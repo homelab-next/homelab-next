@@ -180,9 +180,9 @@ copy that the site's `freshrss_users` no longer names stops the run.
 
 With `compose_app_export_timer` on (the lab's group variable), a nightly timer (`hnx-export-freshrss`, 07:30 UTC) copies every account's
 SQLite database (`data/users/*/db.sqlite`) through SQLite's online backup while the application runs, checks each copy
-(it holds a table and `PRAGMA integrity_check` is `ok`; rows missing only from an index on an expression, which
-the check's SQLite may compute differently from the writer's, pass if a rebuild that is then rolled back is `ok`, and the
-journal says so) and replaces the last one atomically, into `export/db/feeds-db/`
+(it holds a table and `PRAGMA integrity_check` is `ok`; rows missing only from an index on an expression (not a
+partial one), which the check's SQLite may compute differently from the writer's, pass if a rebuild that is then
+rolled back is `ok`, and the journal says so) and replaces the last one atomically, into `export/db/feeds-db/`
 with a sha256 listing. A glob that matches nothing fails the run. It is a copy of the databases, not the product's own
 export: the OPML list and the per-account export of the `export` hook are the exit copy; `config.php` and the extensions travel in
 the guest's image backup.

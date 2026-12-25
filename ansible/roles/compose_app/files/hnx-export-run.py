@@ -32,10 +32,10 @@ reads: every one of these fields is optional to a reader.
 Two more job kinds need no container: ``sqlite`` copies every file a glob matches through SQLite's
 online backup API (a consistent snapshot of a live database, read-only on the source), and checks
 the copy (it holds a table, and ``PRAGMA integrity_check`` is ``ok``).  One finding is let through, and
-said in the journal: rows missing from an index on an expression, when the check is ``ok`` with that index
-built anew.  The SQLite here may compute the expression differently from the one that wrote the file; the
-build is rolled back, so the copy is not changed.  ``tree`` writes a gzip tar of a directory, minus the
-listed exclusions, and checks it reads back.  A glob that matches nothing or a tree that is empty is a
+said in the journal: rows missing from an index on an expression that is not partial, when the check is ``ok``
+with that index built anew.  The SQLite here may compute the expression differently from the one that wrote
+the file; the build is rolled back, so the copy is not changed.  ``tree`` writes a gzip tar of a directory,
+minus the listed exclusions, and checks it reads back.  A glob that matches nothing or a tree that is empty is a
 failure, not an empty success.  A tree job may narrow itself with ``include`` (patterns for the names at
 the top of the tree; nothing else is kept) and may say ``may_be_empty: true`` for a folder that is written
 while it is read: a missing or empty folder and files that vanish during the copy are then a ``note`` in
@@ -344,8 +344,16 @@ def dump_to(doc, service, remote_argv, dest_dir, name, kind):
 
 
 def computed_index(db, name):
-    """Does the index hold an expression's value, not only plain columns?"""
-    return any(cid == -2 for (cid,) in db.execute("SELECT cid FROM pragma_index_xinfo(?)", (name,)))
+    """Does the index hold an expression's value and cover every row of its table?
+
+    A partial index never counts: SQLite 3.46.1 reports no wrong number of entries for one, so a row it really
+    lacks would look the same as a value computed differently."""
+    found = db.execute(
+        "SELECT 1 FROM sqlite_master m, pragma_index_list(m.tbl_name) l, pragma_index_xinfo(m.name) x"
+        " WHERE m.type = 'index' AND m.name = ? AND l.name = m.name AND NOT l.partial AND x.cid = -2",
+        (name,),
+    )
+    return found.fetchone() is not None
 
 
 def integrity(db, label):
@@ -353,10 +361,12 @@ def integrity(db, label):
 
     SQLite releases may compute an expression differently: ``julianday`` of a time ending in 00.99975 s is
     00.999 s from 3.49.0 on and 01.000 s in 3.46.1. A row that a newer library wrote is then "missing" from an
-    index on that expression for this one, with nothing damaged. So rows missing from such an index are no
-    fault when the copy is ``ok`` with the index built anew, which is undone: the copy stays as the server
-    wrote it. Everything else (a plain column's index, a wrong number of entries, a page) is a fault. All lines
-    are asked for: some releases report a wrong number of entries after the rows, past the default limit."""
+    index on that expression for this one, with nothing damaged. So rows missing from such an index (not from a
+    partial one) are no fault when the copy is ``ok`` with the index built anew, which is undone: the copy stays
+    as the server wrote it. Everything else (a plain column's index, a wrong number of entries, a page) is a
+    fault. All lines are asked for: some releases report a wrong number of entries after the rows, past the
+    default limit. The limit of this: a wrong entry in such an index with the right number of entries passes;
+    the table is whole then and a REINDEX repairs the index."""
     found = [row[0] for row in db.execute("PRAGMA integrity_check(1000000000)")]
     rows = [MISSING_ROW.match(line) for line in found]
     if not found or not all(rows):
@@ -374,7 +384,8 @@ def integrity(db, label):
     if verdict == "ok":
         print(
             f"hnx-export-run: {label}: sound; {len(rows)} row(s) are missing from the computed index(es)"
-            f" {', '.join(names)} only for this SQLite version; the copy is kept as written"
+            f" {', '.join(names)}, as when another SQLite version than this one ({sqlite3.sqlite_version})"
+            " wrote them; the check is ok with the index built anew; the copy is kept as written"
         )
     return verdict
 
