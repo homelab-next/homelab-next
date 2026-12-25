@@ -37,7 +37,7 @@ import pytest
 import yaml
 
 from conformance.suites import orchestration as orch_suite
-from homelabnext.conform.core import run_checks
+from homelabnext.conform.runner import claimed_checks
 from homelabnext.conform.target import load_target, make_factory
 from homelabnext.modules import cli as mcli
 from homelabnext.modules import loader as ld
@@ -311,7 +311,9 @@ def test_the_suite_passes_through_the_modules_target_on_the_repositorys_controll
         wanted = [
             s.id for s in orch_suite.SUITE.specs if "fault-injection" not in (s.requires or ())
         ]
-        results = run_checks(orch_suite.SUITE, factory, only=wanted)
+        results = claimed_checks(
+            MODULE / "conformance" / "target.yml", "orchestration", factory, only=wanted
+        )
     failed = sorted(r.check for r in results if r.status not in ("pass", "skip", "waived"))
     assert failed == [], failed
     assert any(r.status == "pass" for r in results)

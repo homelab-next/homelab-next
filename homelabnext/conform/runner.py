@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -13,7 +13,7 @@ from typing import Any
 from .adapters._env import AdapterConfigError
 from .core import CheckResult, Suite, run_checks, validate_selection
 from .registry import ConformError, find_root, load_module, load_suite, module_name
-from .surface import check_version, closure_digest
+from .surface import check_version, closure_digest, live_versions
 from .target import (
     Binding,
     Target,
@@ -23,18 +23,21 @@ from .target import (
     load_target,
     make_factory,
 )
-from .versions import suite_ceiling
+from .versions import parse, suite_ceiling
 
 __all__ = [
     "MIN_CHECKS",
     "VERDICTS",
     "CapabilityRun",
     "MutantRun",
+    "claimed_checks",
+    "claimed_versions",
     "git_dirty",
     "git_sha",
     "mutation_runs",
     "run",
     "run_capability",
+    "run_claimed",
     "suite_digest",
     "suite_file_sha256",
     "tree_digest",
@@ -184,6 +187,74 @@ def run_capability(
     return run_obj
 
 
+def claimed_versions(binding: Binding) -> list[str | None]:
+    """The versions a run of ``binding`` is made at: each it claims, once, oldest first; for one
+    that claims none (a built-in), the suite's newest (None)."""
+    return sorted(set(binding.versions), key=parse) or [None]
+
+
+def claimed_selection(
+    suite: Suite, versions: Sequence[str | None], only: Sequence[str] | None
+) -> list[tuple[str | None, list[str] | None]]:
+    """(version, check ids) of each run of a selection over the claimed ``versions``.
+
+    An id that no claimed version has is refused, one that only some have runs at those, and a
+    selection that runs nothing is refused too (``ValueError``)."""
+    runs: list[tuple[str | None, list[str] | None]] = [(v, None) for v in versions]
+    if only is not None:
+        live = {
+            v: [s.id for s in (suite.specs if v is None else suite.specs_at(v))] for v in versions
+        }
+        unknown = sorted(set(only) - {i for ids in live.values() for i in ids})
+        if unknown:
+            raise ValueError(
+                f"{suite.name} has no check(s) {', '.join(unknown)} at a claimed version"
+            )
+        runs = [(v, [i for i in ids if i in only]) for v, ids in live.items()]
+        runs = [(v, ids) for v, ids in runs if ids]
+    if not runs:
+        raise ValueError(f"{suite.name}: no claimed version or no check selected, nothing to run")
+    return runs
+
+
+def run_claimed(
+    capability: str,
+    target: Target | str,
+    root: str | Path | None = None,
+    *,
+    only: list[str] | None = None,
+) -> list[CapabilityRun]:
+    """:func:`run_capability` at every version the target's binding claims."""
+    tgt = load_target(target, root) if isinstance(target, str) else target
+    versions = claimed_versions(tgt.binding(capability))
+    try:
+        runs = (
+            [(v, None) for v in versions]
+            if only is None
+            else claimed_selection(load_suite(capability, root), versions, only)
+        )
+    except ValueError as exc:
+        raise ConformError(str(exc)) from exc
+    return [run_capability(capability, tgt, root, only=ids, contract_version=v) for v, ids in runs]
+
+
+def claimed_checks(
+    target_file: str | Path,
+    capability: str,
+    make_subject: Callable[[], Any],
+    *,
+    only: list[str] | None = None,
+) -> list[CheckResult]:
+    """:func:`run_checks` of a subject the caller builds (a test with a stand-in server) at every
+    version ``target_file`` claims for it; the results of all of them."""
+    suite = load_suite(capability)
+    binding = load_target(str(target_file)).binding(capability)
+    out: list[CheckResult] = []
+    for version, ids in claimed_selection(suite, claimed_versions(binding), only):
+        out += run_checks(suite, make_subject, only=ids, contract_version=version)
+    return out
+
+
 def run(
     capability: str, target: Mapping[str, Any], root: str | Path | None = None
 ) -> list[CheckResult]:
@@ -314,11 +385,21 @@ def mutation_runs(capability: str, root: str | Path | None = None) -> list[Mutan
     suite: Suite = mod.SUITE
     out: list[MutantRun] = []
     specs = {s.id: s for s in suite.specs}
+    newest = suite_ceiling(suite)
+    major = parse(newest)[0]
+    live = [v for v in live_versions(capability, root) if parse(v)[0] == major] or [newest]
     for name, m in mod.MUTANTS.items():
-        res = run_checks(suite, m.factory, features=m.features)
-        failed = [r.check for r in res if not r.ok]
-        status = {r.check: r.status for r in res}
         spec = specs.get(m.fails)
+        # at every live minor the check runs at: a check weakened at an older one is caught too
+        at = [v for v in live if spec is None or spec.live_at(v)] or [newest]
+        failed, caught_at = [], None
+        for version in at:
+            res = run_checks(suite, m.factory, features=m.features, contract_version=version)
+            failed = [r.check for r in res if not r.ok]
+            status = {r.check: r.status for r in res}
+            if status.get(m.fails) != "fail":
+                caught_at = version
+                break
         reason = ""
         if spec is None:
             reason = f"no check {m.fails!r} in the suite"
@@ -331,8 +412,8 @@ def mutation_runs(capability: str, root: str | Path | None = None) -> list[Mutan
                 f"the mutant declares {', '.join(lacking)} but its subject does not, so the "
                 "check fails for a missing feature, not for the defect"
             )
-        elif status.get(m.fails) != "fail":
-            reason = f"check {m.fails!r} did not fail (status {status.get(m.fails)})"
+        elif caught_at is not None:
+            reason = f"check {m.fails!r} did not fail at {caught_at} (status {status.get(m.fails)})"
         out.append(MutantRun(capability, name, m.description, m.fails, failed, not reason, reason))
     return out
 

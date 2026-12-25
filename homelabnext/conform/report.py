@@ -22,7 +22,16 @@ from typing import Any
 
 from . import registry
 from .registry import CAPABILITIES, EXPERIMENTAL, EXTENDED, ConformError, find_root, load_suite
-from .runner import MIN_CHECKS, VERDICTS, CapabilityRun, git_sha, mutation_runs, run_capability
+from .runner import (
+    MIN_CHECKS,
+    VERDICTS,
+    CapabilityRun,
+    claimed_versions,
+    git_sha,
+    mutation_runs,
+    run_capability,
+)
+from .target import load_target
 
 __all__ = ["SCHEMA", "build_report", "declared_capabilities", "exit_code", "render_human"]
 
@@ -51,6 +60,35 @@ def exit_code(rep: dict[str, Any]) -> int:
     if "unmeasured" in verdicts:
         return 100
     return 0
+
+
+def _claimed_runs(capability: str, target: str, root: Path) -> list[CapabilityRun]:
+    """One run at each version the target's binding claims; at the suite's newest for none."""
+    try:
+        versions = claimed_versions(load_target(target, root).binding(capability))
+    except ConformError:
+        versions = [None]  # the run says what is wrong with the target
+    return [
+        run_capability(capability, target, root)
+        if v is None
+        else run_capability(capability, target, root, contract_version=v)
+        for v in versions
+    ]
+
+
+def _version_record(run: CapabilityRun) -> dict[str, Any]:
+    """What one claimed version's run showed: the evidence for a requirement that version meets."""
+    return {
+        "contract_version": run.contract_version,
+        "suite_digest": run.suite_digest,
+        "verdict": run.verdict,
+        "passing": run.verdict == "pass",
+        "executed": len(run.executed),
+        "failed_must": [x.check for x in run.failed_must],
+        "failed_should": [x.check for x in run.failed_should],
+        "skipped": [x.check for x in run.results if x.status == "skip"],
+        "untested": [x.check for x in run.results if x.status == "untested"],
+    }
 
 
 def build_report(
@@ -91,8 +129,8 @@ def build_report(
         except ConformError as exc:  # the suite itself is missing or broken: no test at all
             entries[cap] = {"suite": False, "passing": False, "verdict": "fail", "reason": str(exc)}
             continue
-        try:
-            run: CapabilityRun = run_capability(cap, target, r)
+        try:  # at every version the target's binding claims (ADR-0041 decision 5)
+            runs = _claimed_runs(cap, target, r)
         except ConformError as exc:  # the suite exists; the target's binding for it is wrong
             errors += 1
             entries[cap] = {
@@ -103,30 +141,40 @@ def build_report(
                 "reason": str(exc),
             }
             continue
+        run = runs[-1]  # the newest claimed: what the entry's evidence is about
         e: dict[str, Any] = {
             "suite": True,
             "executed": len(run.executed),
-            "failed_must": [x.check for x in run.failed_must],
-            "failed_should": [x.check for x in run.failed_should],
-            "skipped": [x.check for x in run.results if x.status == "skip"],
-            "untested": [x.check for x in run.results if x.status == "untested"],
+            "failed_must": sorted({x.check for one in runs for x in one.failed_must}),
+            "failed_should": sorted({x.check for one in runs for x in one.failed_should}),
+            "skipped": sorted({x.check for one in runs for x in one.results if x.status == "skip"}),
+            "untested": sorted(
+                {x.check for one in runs for x in one.results if x.status == "untested"}
+            ),
             "error": run.error,
             "contract_version": run.contract_version,
             "suite_version": run.suite_version,
             "suite_digest": run.suite_digest,
             "provenance": dict(run.meta),
         }
+        if len(runs) > 1:
+            e["versions"] = [_version_record(one) for one in runs]
         reasons: list[str] = []
         failed = False  # a reason that is a real failure, not an outage
-        if run.error:
-            errors += 1
-            reasons.append(run.error)
-        if e["failed_must"]:
-            failed = True
-            reasons.append("failing MUST check(s): " + ", ".join(e["failed_must"]))
-        if not run.error and len(run.executed) < MIN_CHECKS:
-            failed = True
-            reasons.append(f"only {len(run.executed)} check(s) executed")
+        for one in runs:
+            at = f"at {one.contract_version}: " if len(runs) > 1 else ""
+            if one.error:
+                errors += 1
+                reasons.append(at + one.error)
+                e["error"] = e["error"] or one.error
+                continue
+            if one.failed_must:
+                failed = True
+                musts = ", ".join(x.check for x in one.failed_must)
+                reasons.append(f"{at}failing MUST check(s): {musts}")
+            if len(one.executed) < MIN_CHECKS:
+                failed = True
+                reasons.append(f"{at}only {len(one.executed)} check(s) executed")
         if with_mutants:
             ms = mutation_runs(cap, r)
             e["mutants"] = [
@@ -149,7 +197,8 @@ def build_report(
                         f"mutant {m.name!r} not caught by check {m.expected!r}: {m.reason}"
                     )
         e["passing"] = not reasons
-        e["verdict"] = "fail" if failed else (run.verdict if run.error else "pass")
+        unmeasured = next((one.verdict for one in runs if one.error), "pass")
+        e["verdict"] = "fail" if failed else unmeasured
         if reasons:
             e["reason"] = "; ".join(reasons)
         entries[cap] = e

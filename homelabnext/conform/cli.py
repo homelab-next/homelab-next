@@ -2,11 +2,12 @@
 """``hnx conform``: list suites, run one against a target, export the coverage report.
 
     hnx conform list [--all] [--json]      (also: hnx conform --list)
-    hnx conform run CAPABILITY|all [--target NAME] [--check ID ...] [--contract-version X.Y]
+    hnx conform run CAPABILITY|all [--target NAME] [--check ID ...] [--contract-version X.Y|--claimed]
                     [--strict] [--json] [--out FILE]
     hnx conform mutants [CAPABILITY|all] [--all] [--json]   (--all: the extended suites too)
     hnx conform versions list [CAPABILITY] [--json]
     hnx conform versions freeze CAPABILITY|--all
+    hnx conform matrix [list|run --job JOB] [--json]
     hnx conform report [--target NAME] [--capability CAP ...] [--json] [--out FILE] [--no-mutants]
 
 Exit codes: 0 ok, 1 a check failed, too few checks executed (or a capability has no passing
@@ -26,9 +27,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from . import matrix
 from .registry import CAPABILITIES, ConformError, load_suite, names
 from .report import build_report, exit_code, render_human
-from .runner import CapabilityRun, mutation_runs, run_capability
+from .runner import CapabilityRun, mutation_runs, run_capability, run_claimed
 from .surface import freeze, lock_summary
 
 __all__ = ["main"]
@@ -65,12 +67,14 @@ def _cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def _human_run(run: CapabilityRun, verbose: bool) -> str:
+def _human_run(run: CapabilityRun, verbose: bool, *, versioned: bool = False) -> str:
     # could-not-measure (exit 100) is neither a pass nor a failure (docs/conformance.md)
     verdict = {"unmeasured": "COULD NOT MEASURE", "misconfigured": "MISCONFIGURED"}.get(
         run.verdict, run.verdict.upper()
     )
-    lines = [f"{verdict}  {run.capability}  target={run.target}  {len(run.executed)} executed"]
+    # which contract version ran, when the caller asked for one
+    name = f"{run.capability}@{run.contract_version}" if versioned else run.capability
+    lines = [f"{verdict}  {name}  target={run.target}  {len(run.executed)} executed"]
     if run.error:
         lines.append(f"  ERROR {run.error}")
     if run.too_few:
@@ -101,10 +105,19 @@ def _cmd_run(args: argparse.Namespace) -> int:
             raise ConformError(f"unknown check id(s) for {args.capability}: {', '.join(unknown)}")
         selection = {c: [i for i in wanted if i in known[c]] for c in caps}
         selection = {c: ids for c, ids in selection.items() if ids}
-    runs = [
-        run_capability(c, args.target, args.root, only=ids, contract_version=args.contract_version)
-        for c, ids in selection.items()
-    ]
+    if args.claimed:
+        runs = [
+            r
+            for c, ids in selection.items()
+            for r in run_claimed(c, args.target, args.root, only=ids)
+        ]
+    else:
+        runs = [
+            run_capability(
+                c, args.target, args.root, only=ids, contract_version=args.contract_version
+            )
+            for c, ids in selection.items()
+        ]
     if args.json or args.out:
         doc = {"target": args.target, "runs": [r.to_dict() for r in runs]}
         if args.out:
@@ -113,7 +126,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
             _print_json(doc)
     if not args.json:
         for r in runs:
-            print(_human_run(r, args.verbose))
+            versioned = args.claimed or args.contract_version is not None
+            print(_human_run(r, args.verbose, versioned=versioned))
     failed = any(not (r.ok_strict() if args.strict else r.ok) for r in runs if r.error is None)
     if failed:
         return 1
@@ -192,6 +206,34 @@ def _cmd_versions(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_matrix(args: argparse.Namespace) -> int:
+    if args.matrix_cmd == "run":
+        ran = matrix.run_job(args.job, args.root)
+        if not ran:
+            raise ConformError(f"the matrix runs no entry itself in job {args.job!r}")
+        for e, r in ran:
+            print(f"{r.verdict.upper()}  {e.capability}@{e.version}  {e.target}")
+            if not r.ok:
+                print(_human_run(r, False))
+        return 0 if all(r.ok for _, r in ran) else 1
+    rows = [
+        {
+            "target": e.target,
+            "capability": e.capability,
+            "version": e.version,
+            "job": matrix.job_of(e),
+        }
+        for e in matrix.entries(args.root)
+        if args.job is None or args.job in [r.job for r in matrix.assignments(e)]
+    ]
+    if args.json:
+        _print_json({"entries": rows})
+    else:
+        for row in rows:
+            print(f"{row['capability']}@{row['version']}  {row['target']}  {row['job']}")
+    return 0
+
+
 def _cmd_report(args: argparse.Namespace) -> int:
     rep = build_report(
         args.root,
@@ -219,12 +261,14 @@ def _parser() -> argparse.ArgumentParser:
     rn.add_argument("capability", help="a capability name, or 'all'")
     rn.add_argument("--target", default="fake", help="fake | broken[:MUTANT] | file or name")
     rn.add_argument("--check", action="append", help="run only this check id (repeatable)")
-    rn.add_argument(
+    at = rn.add_mutually_exclusive_group()
+    at.add_argument(
         "--contract-version",
         metavar="X.Y",
         help="run the checks live at this contract version, each at its severity there "
         "(default: the suite's newest)",
     )
+    at.add_argument("--claimed", action="store_true", help="at every version the target claims")
     rn.add_argument("--strict", action="store_true", help="a failing SHOULD check fails the run")
     rn.add_argument("--json", action="store_true")
     rn.add_argument("--out", help="also write the JSON result to this file")
@@ -246,6 +290,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     vf.add_argument("capability", nargs="?")
     vf.add_argument("--all", action="store_true", help="every suite, extended too")
+    mx = sub.add_parser("matrix", help="the claimed versions and the CI job that runs each")
+    mx.add_argument("matrix_cmd", nargs="?", choices=("list", "run"), default="list")
+    mx.add_argument("--job")
+    mx.add_argument("--json", action="store_true")
     rp = sub.add_parser("report", help="capabilities without a passing conformance test")
     rp.add_argument("--target", default="fake")
     rp.add_argument("--json", action="store_true")
@@ -270,6 +318,7 @@ def main(argv: list[str] | None = None) -> int:
         "run": _cmd_run,
         "mutants": _cmd_mutants,
         "versions": _cmd_versions,
+        "matrix": _cmd_matrix,
         "report": _cmd_report,
     }
     try:

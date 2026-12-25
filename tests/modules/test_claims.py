@@ -205,3 +205,17 @@ def test_the_documented_switch_passes_its_reports():
     text = (ROOT / "docs/swap.md").read_text(encoding="utf-8")
     (call,) = [ln for ln in text.splitlines() if ln.startswith("site, text = apply_switch(")]
     assert "reports=reports" in call and "hnx conform report" in text
+
+
+def test_a_report_of_two_versions_proves_the_one_the_requirement_asks_for():
+    store = _store(contract_versions=["1.0"])
+    sel = {"store": store, "asker": _asker("requires", "1.0")}
+    report = report_for(store, "object-store")
+    (entry,) = report["capabilities"].values()
+    record = {k: entry[k] for k in ("contract_version", "suite_digest", "passing", "failed_must")}
+    newer = {**record, "contract_version": "2.0", "suite_digest": "0" * 64}
+    entry.update(newer, versions=[record, newer])
+    assert claims.unevidenced(SITE, sel, [report], ROOT) == []
+    entry["versions"] = [{**record, "passing": False}, newer]
+    (line,) = claims.unevidenced(SITE, sel, [report], ROOT)
+    assert line.endswith("its run did not pass every MUST check")

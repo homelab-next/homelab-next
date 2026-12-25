@@ -1790,7 +1790,7 @@ jobs:
           export HNX_SECRET_LLM_GATEWAY_KEY_CONFORMANCE_THROTTLE="$LAB_GATEWAY_KEY_THROTTLE"
           rc=0
           python -m homelabnext.cli conform run inference \
-            --target compose/lab-in-a-box/targets/inference-gateway.yml \
+            --target compose/lab-in-a-box/targets/inference-gateway.yml --claimed \
             --out build/lab-gateway/conform-inference.json > build/lab-gateway/conform-inference.log 2>&1 || rc=$?
           cat build/lab-gateway/conform-inference.log
           exit "$rc"

@@ -537,6 +537,7 @@ conform:
 # the frozen ones of tools/experimental.yml) lacks a passing test
 conform-check:
 	$(PY) tools/conform_coverage.py
+	$(PY) -m homelabnext.cli conform matrix run --job precheck
 
 spdx:
 	$(PY) tools/check_spdx.py

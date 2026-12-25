@@ -60,6 +60,7 @@ import yaml  # noqa: E402
 from homelabnext._yaml import UniqueKeyStrDateLoader  # noqa: E402
 from homelabnext.conform import surface  # noqa: E402
 from homelabnext.conform.core import Suite, run_checks  # noqa: E402
+from homelabnext.conform.matrix import MANIFEST_GLOBS, TARGET_GLOBS  # noqa: E402
 from homelabnext.conform.registry import names  # noqa: E402
 from homelabnext.conform.versions import member_tags, minors, parse, patch_of  # noqa: E402
 
@@ -388,15 +389,6 @@ def suite_problems(cap: str, root: Path, schema_majors: dict[str, int], today: d
 
 
 # -------------------------------------------------------------------------------- claims
-
-#: the in-tree target files and module manifests (ADR-0041 decision 4)
-TARGET_GLOBS = (
-    "conformance/targets/*.y*ml",
-    "compose/*/targets/*.y*ml",
-    "modules/**/conformance/target.yml",
-    "examples/modules/**/conformance/target.yml",
-)
-MANIFEST_GLOBS = ("modules/**/module.yml", "examples/modules/**/module.yml")
 
 
 def _yaml_of(path: Path) -> Any:

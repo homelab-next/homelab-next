@@ -41,7 +41,15 @@ from typing import Any
 from ..schema_registry import schema_registry
 from .core import Suite
 from .registry import ConformError, find_root, load_module, module_name, schema_problems
-from .versions import member_tags, minors, patch_of, protocol_members_at, suite_ceiling, validate
+from .versions import (
+    member_tags,
+    minors,
+    parse,
+    patch_of,
+    protocol_members_at,
+    suite_ceiling,
+    validate,
+)
 
 __all__ = [
     "LOCK_DIR",
@@ -52,6 +60,7 @@ __all__ = [
     "extract",
     "freeze",
     "import_closure",
+    "live_versions",
     "load_lock",
     "lock_path",
     "lock_summary",
@@ -413,6 +422,13 @@ def load_lock(
     if not isinstance(doc, dict) or doc.get("capability") != capability:
         raise ConformError(f"{LOCK_DIR}/{path.name}: does not describe {capability!r}")
     return doc
+
+
+def live_versions(capability: str, root: str | Path | None = None) -> list[str]:
+    """The contract versions the lock holds and has not removed, oldest first; [] without one."""
+    lock = load_lock(capability, root, validate_schema=False) or {}
+    held = lock.get("versions", {})
+    return sorted((v for v, e in held.items() if e.get("status") != "removed"), key=parse)
 
 
 def check_version(capability: str, version: str, root: str | Path | None = None) -> None:

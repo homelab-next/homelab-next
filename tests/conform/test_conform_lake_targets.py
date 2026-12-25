@@ -4,16 +4,17 @@
 import pytest
 
 from homelabnext.conform import run_capability
+from homelabnext.conform.runner import run_claimed
 
 
 @pytest.mark.parametrize("cap", ["lake-query", "lake-catalog"])
 def test_iceberg_adapter_passes_the_same_suite(cap):
     for mod in ("duckdb", "pyiceberg", "pyarrow", "sqlalchemy"):
         pytest.importorskip(mod)
-    run = run_capability(cap, "lake-iceberg")
-    assert run.error is None, run.error
-    bad = [(r.check, r.evidence) for r in run.results if r.status != "pass"]
-    assert not bad, bad
+    for run in run_claimed(cap, "lake-iceberg"):
+        assert run.error is None, run.error
+        bad = [(r.check, r.evidence) for r in run.results if r.status != "pass"]
+        assert not bad, (run.contract_version, bad)
 
 
 def test_without_the_extra_the_target_is_could_not_measure_not_a_failure(monkeypatch):

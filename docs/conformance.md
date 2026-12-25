@@ -1,6 +1,6 @@
 ---
 summary: 'The conformance harness: one suite per capability run against any target, how mutants prove a suite can fail, adding a suite, and the X-10 exporter.'
-summary_of: outline:sha256:ec0a65c1e7ec151a
+summary_of: outline:sha256:bf7ea1b5a42fe76a
 ---
 # Conformance harness
 
@@ -136,6 +136,23 @@ contract version.  A version above `Suite.version`, not `MAJOR.MINOR`, or that n
 Each run in the JSON result and each capability in the report carries `contract_version`,
 `suite_version` and `suite_digest` (the suite's import closure; `suite_sha256` stays the file's hash), all optional
 fields of `homelabnext.conform.report/1`, so an older report still reads.  No suite uses a tag yet: every check is `1.0`.
+
+### The CI matrix
+
+CI runs each implementation in this repository at every contract version it claims
+(`versions` in its target), once per claim.  `homelabnext/conform/matrix.py` gives each target file
+to one CI job, or names why no job can run it; a test fails on an entry in no job or in two.
+
+```sh
+hnx conform matrix                        # every claim and its job
+hnx conform matrix run --job precheck     # the in-process claims (make conform-check runs it)
+hnx conform run inference --target FILE --claimed     # at every version that target claims
+```
+
+The other jobs use `--claimed` or, in a module test with a stand-in server, `claimed_checks`.
+The fake is run at every minor the lock holds, and each mutant must be caught at every live minor
+of the newest major.  A report (and invariant X-10) runs a target at the versions it claims; its
+entry carries the newest one, and when there are several, `versions` with what each showed.
 
 ### The lock
 

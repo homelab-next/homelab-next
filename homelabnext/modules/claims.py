@@ -252,23 +252,33 @@ def _not_evidence(report: Any, mod: Doc, slot: str, wanted: str, held: Doc | Non
     want_adapter = _LAUNCHER if slot == "agent-runtime" else _offer(mod, slot).get("adapter")
     if adapter != want_adapter:
         return f"it ran {adapter!r}, not {want_adapter!r}"
-    ran, digest = entry.get("contract_version"), entry.get("suite_digest")
-    if not isinstance(ran, str) or not isinstance(digest, str):
+    # every claimed version that ran; a report of one version carries it on the entry itself
+    records = entry.get("versions") or [entry]
+    if not isinstance(records, list) or not all(
+        isinstance(r, Mapping)
+        and isinstance(r.get("contract_version"), str)
+        and isinstance(r.get("suite_digest"), str)
+        for r in records
+    ):
         return "not judged: it carries no contract version and suite digest (an older report)"
     try:
-        covers = meets([ran], wanted)
+        covering = [r for r in records if meets([r["contract_version"]], wanted)]
     except ValueError:
         return "not judged: its contract version cannot be read"
-    if not covers:
-        return f"it ran at {ran}"
+    if not covering:
+        return f"it ran at {', '.join(r['contract_version'] for r in records)}"
     if held is None:
         return "not judged: there is no version lock to compare its suite digest with"
-    records = held.get(ran, {}).get("patches", [])
-    if digest not in {p["suite_digest"] for p in records}:
-        return f"its suite digest is no patch record of {ran} (a stale report)"
-    if entry.get("passing") is not True or entry.get("failed_must"):
-        return "its run did not pass every MUST check"
-    return ""
+    why = ""
+    for record in covering:
+        ran, digest = record["contract_version"], record["suite_digest"]
+        if digest not in {p["suite_digest"] for p in held.get(ran, {}).get("patches", [])}:
+            why = f"its suite digest is no patch record of {ran} (a stale report)"
+        elif any(x.get("passing") is not True or x.get("failed_must") for x in (entry, record)):
+            why = "its run did not pass every MUST check"
+        else:
+            return ""
+    return why
 
 
 def evidence_gaps(
