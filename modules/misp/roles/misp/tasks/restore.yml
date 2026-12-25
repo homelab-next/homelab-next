@@ -6,7 +6,8 @@
 # file, decompresses whole and ends with the dump's completion line, and the platform's database
 # holds NO events, attributes or objects (an import is not a merge). The application is stopped for
 # the load (nothing else writes the database), the dump's tables replace the freshly built ones
-# (the audit log table, excluded from the dump, stays as the fresh empty one), and the counts are
+# (the audit log table, excluded from the dump, stays as the fresh empty one; the fresh record of the
+# migrations done goes, so that an older version's tables are migrated on the next start), and the counts are
 # read BEFORE the application starts again and must EQUAL the source's: a count that is zero where
 # the source has rows, or that differs, fails the import and the application is left stopped. A
 # platform started on a failed import would begin fetching feeds into half a database.

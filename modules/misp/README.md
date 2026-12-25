@@ -343,7 +343,7 @@ export, then holds one compressed dump of its own. No run of the role removes it
 once the new version has been accepted.
 
 **The way back.** The migrated schema cannot go back. The old version does start on the migrated
-database and its `health` passes, but every search fails (the `allowedlist` table is gone), so that is
+database and its `health` passes, but its searches fail (the `allowedlist` table is gone), so that is
 no way back. It is a fresh install of the old version from the export the upgrade took, and everything
 written since is lost:
 
@@ -393,7 +393,9 @@ database that already holds events, attributes or objects.
    mismatch fails the run with the application still stopped: a platform started on half a database
    would begin fetching feeds into it. Only then are the attachments extracted (a listed, checked
    subset: no link, no device, no `..`, regular files and directories under `files/<digits>/`; never
-   configuration), the application started, the workers started and every account's key set.
+   configuration), the application started, the workers started and every account's key set. A dump of
+   an older version is migrated on that start: the load removes the fresh database's own record of
+   the migrations done (`schema_migrations`), which would say that nothing is left to do.
 5. **Set `misp_expected_min_counts`** to the source's counts, so `health` and `export` hold the
    database to them from now on, and run `health`.
 6. **Resync the feeds** (`tasks_from: feeds_resync`): the dump holds the feed definitions; the jobs
