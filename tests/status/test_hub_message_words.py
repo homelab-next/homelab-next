@@ -774,3 +774,82 @@ def test_a_folded_card_names_its_first_things(make_hub, clock, items, body):
     world.read("disks", *[Draft(item, "fail", "failed") for item in items])
     (m,) = world.run()
     assert (m.title, m.body) == ("Disks: 6 need attention", body)
+
+
+# ---------------------------------------------------------------- the names the hub knows
+def guests(make_hub, clock, name, items=None):
+    """13 guests fail; the hub knows all but the fourth, so the card's own sentence holds an id
+    and is not sent: the message names the first three."""
+    names = Names(guests={130 + n: name(n) for n in range(13) if n != 3})
+    world = things(make_hub, clock, items, mapping={"state": "status", "module": "backups"})
+    world.names = names
+    world.read("disks", *[Draft(f"vm/{130 + n}", "fail", "failed") for n in range(13)])
+    (m,) = world.run()
+    return m
+
+
+def test_a_folded_card_calls_its_things_by_the_names_the_hub_knows(make_hub, clock):
+    m = guests(make_hub, clock, lambda n: f"guest-{n}")
+    assert m.body == "guest-0, guest-1, guest-2 and 10 more. Open the hub."
+
+
+def test_the_lab_s_word_for_a_thing_goes_before_its_guest_name(make_hub, clock):
+    said = {"vm/130": "the mail server"}
+    m = guests(make_hub, clock, lambda n: f"guest-{n}", items=said)
+    assert m.body == "the mail server, guest-1, guest-2 and 10 more. Open the hub."
+
+
+@pytest.mark.parametrize("width, shown", [(48, 3), (60, 2), (90, 1), (200, 0)])
+def test_names_that_do_not_fit_are_left_out_and_counted(make_hub, clock, width, shown):
+    def name(n):
+        return f"g{n}-".ljust(width, "x")
+
+    m = guests(make_hub, clock, name)
+    assert len(m.body) <= mw.BODY_MAX
+    listed = ", ".join(name(n) for n in range(shown))
+    assert m.body == (f"{listed} and {13 - shown} more. Open the hub." if shown else mw.WHERE)
+    assert m.title == "Disks: 13 need attention"
+
+
+def test_a_thing_on_a_known_address_is_named_as_on_its_host(make_hub, clock):
+    world = things(make_hub, clock)
+    world.names = Names(hosts={ADDRESS: "host-b"})
+    # the guests have no name, so the card's own sentence holds an id and is not sent
+    ids = [f"{ADDRESS}/dev/sd{n}" for n in "abc"] + ["vm/7", "vm/8", "vm/9"]
+    world.read("disks", *[Draft(item, "fail", "failed") for item in ids])
+    (m,) = world.run()
+    assert m.body == "sda, sdb, sdc on host-b and 3 more. Open the hub."
+
+
+def test_a_thing_that_is_only_a_known_address_has_the_host_s_name(make_hub, clock):
+    world = things(make_hub, clock)
+    world.names = Names(hosts={ADDRESS: "host-b"})
+    ids = [f"{ADDRESS}:9100", "vm/7", "vm/8", "vm/9", "vm/10", "vm/11"]
+    world.read("disks", *[Draft(item, "fail", "failed") for item in ids])
+    (m,) = world.run()
+    assert m.body == "host-b, vm 10, vm 11 and 3 more. Open the hub."
+
+
+def test_two_sources_that_copy_one_guest_name_it_once(make_hub, clock):
+    mapping = {"builtin": "backup-snapshot-age", "module": "backups"}
+    specs = [spec(sid, mapping=mapping) for sid in ("copies-a", "copies-b")]
+    site = views(**{s.id: {"category": "checks"} for s in specs})
+    names = Names(guests={130 + n: f"guest-{n}" for n in range(8) if n != 3})
+    world = World(make_hub(specs), clock, site, names)
+    for s in specs:
+        drafts = [Draft(f"vm/{130 + n}", "fail", "3d, over the 2d limit") for n in range(8)]
+        world.read(s.id, *drafts)
+    (m,) = world.run()
+    assert m.title.startswith("8 machines")
+    assert m.body == "guest-0, guest-1, guest-2 and 5 more. Open the hub."
+
+
+def test_another_module_s_card_is_not_named_by_titles(make_hub, clock):
+    """A check's title says what should hold: listed, it reads as if all were well."""
+    items = [f"N-0{n}" for n in range(6)]
+    names = Names(criteria=lambda: {i: f"Widget {i} is painted" for i in items})
+    world = things(make_hub, clock, mapping={"state": "status", "module": "checks"})
+    world.names = names
+    world.read("disks", *[Draft(i, "fail", "failed") for i in items])
+    (m,) = world.run()
+    assert "painted" not in m.body

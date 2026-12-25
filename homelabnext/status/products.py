@@ -269,9 +269,9 @@ def prometheus_alerts(payload: Any, mapping: Mapping[str, Any], fallback_item: s
 ALERTS_BUILTIN = "prometheus-alerts"
 
 
-def reads_alerts(spec: SourceSpec) -> bool:
-    """Whether the source's items are the alerts that are firing."""
-    return spec.mapping.get("builtin") == ALERTS_BUILTIN
+def reads_alerts(mapping: Mapping[str, Any]) -> bool:
+    """Whether a source with this ``mapping`` has the alerts that are firing as its items."""
+    return mapping.get("builtin") == ALERTS_BUILTIN
 
 
 class PrometheusCollector:
@@ -280,7 +280,7 @@ class PrometheusCollector:
     def collect(self, spec: SourceSpec, ctx: CollectContext) -> list[Draft]:
         from .collectors import fetch_json
 
-        if reads_alerts(spec):
+        if reads_alerts(spec.mapping):
             return prometheus_alerts(fetch_json(spec, ctx), spec.mapping, spec.id)
         query = {"query": str(spec.mapping.get("query", ""))}
         return prometheus_query(fetch_json(spec, ctx, query=query), spec.mapping, spec.id)
@@ -728,15 +728,15 @@ def source_problems(src: Mapping[str, Any], where: str) -> list[str]:
     if "?" in path:
         problems.append(f"{where}: {kind} builds its own query string (no '?' in target.path)")
     if kind == "poll-prometheus":
-        if mapping.get("builtin") == "prometheus-alerts":
+        if reads_alerts(mapping):
             allowed, want = _PROM_ALERT_KEYS, "/api/v1/alerts"
         elif "builtin" in mapping:
-            return [f"{where}: poll-prometheus takes builtin prometheus-alerts or a query"]
+            return [f"{where}: poll-prometheus takes builtin {ALERTS_BUILTIN} or a query"]
         else:
             allowed, want = _PROM_QUERY_KEYS, "/api/v1/query"
             if "query" not in mapping:
                 problems.append(
-                    f"{where}: poll-prometheus needs mapping.query (or builtin prometheus-alerts)"
+                    f"{where}: poll-prometheus needs mapping.query (or builtin {ALERTS_BUILTIN})"
                 )
             if "thresholds" not in mapping:
                 problems.append(

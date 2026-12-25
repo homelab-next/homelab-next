@@ -54,7 +54,7 @@ UNSENT = {
 
 def lists_only(spec: SourceSpec) -> bool:
     """Whether the source lists only what is wrong now, so that an item it dropped has recovered."""
-    return reads_alerts(spec)
+    return reads_alerts(spec.mapping)
 
 
 def occurrence_of(

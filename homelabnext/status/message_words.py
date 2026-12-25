@@ -26,6 +26,8 @@ from . import hud_words as W
 TITLE_MAX = 60
 BODY_MAX = 180
 WHERE = "Open the hub."
+#: what is left of the body for the sentence: a space and a full stop go between the two
+SENTENCE_MAX = BODY_MAX - len(WHERE) - 2
 #: the title of the message about one source that cannot be read, and of its end
 UNREADABLE = "Cannot be read now: "
 READABLE = "Can be read again: "
@@ -77,7 +79,7 @@ def clip(text: str, limit: int) -> str:
 
 def body_of(sentence: str) -> str:
     """What is wrong, then where to look, in :data:`BODY_MAX`."""
-    said = clip(sentence, BODY_MAX - len(WHERE) - 2)
+    said = clip(sentence, SENTENCE_MAX)
     if not said:
         return WHERE
     return f"{said}{'' if said.endswith(('.', '!', '?')) else '.'} {WHERE}"
@@ -222,24 +224,54 @@ def _thing(ctx: H.Ctx, sid: str, item: str) -> str:
     return " ".join(parts) if parts[0] in ("vm", "ct", "host") else f"{parts[-1]} on {parts[0]}"
 
 
-def _things(ctx: H.Ctx, card: H.Item) -> str:
-    """The first three things of a folded card of readings, ``sda, sdb on host-a and 3 more``;
-    empty when one of them has no name a phone may show."""
-    names = []
-    for key in card.of[:3]:
-        sid, _module, item = key.split("/", 2)
-        label = (ctx.source_words(sid).get("items") or {}).get(item)
-        name = str(label or "") or _thing(ctx, sid, item)
-        if not name or _LOCATION.search(name) or not _plain(name, (key,)):
-            return ""
-        names.append(name)
-    more = len(card.of) - len(names)
+def _label(ctx: H.Ctx, sid: str, item: str) -> str:
+    """What a folded card calls a thing: the lab's word for it, else its name in its id.  For
+    the modules of :data:`_THING_MODULES` also the name the hub knows it by (a guest's).  Not
+    for others: a failed check's title says what should hold, and would read as if it did."""
+    spec = ctx.specs.get(sid)
+    if spec is None or spec.mapping.get("module") not in _THING_MODULES:
+        return str((ctx.source_words(sid).get("items") or {}).get(item) or "")
+    named = ctx.names.text(item)  # an address as the host's name
+    said = ctx.item_title(sid, item)
+    if said and said != named:
+        return said
+    # an item that is nothing but a known address has the host's name
+    host = named if named != item and _HOST.fullmatch(named) else ""
+    return _thing(ctx, sid, named) or host
+
+
+def _listed(names: Sequence[str], more: int) -> str:
+    """``sda, sdb on host-a and 3 more``: one machine is said once."""
     ends = {name.rpartition(" on ")[2] for name in names if " on " in name}
-    if len(ends) == 1 and all(" on " in name for name in names):  # one machine: said once
+    if len(ends) == 1 and all(" on " in name for name in names):
         said = ", ".join(name.rpartition(" on ")[0] for name in names) + f" on {ends.pop()}"
     else:
         said = ", ".join(names)
     return said + (f" and {more} more" if more else "")
+
+
+def _things(ctx: H.Ctx, card: H.Item) -> str:
+    """The first things of a folded card of readings, three or as many as fit in the body with
+    the number of the others; empty when one of them has no name a phone may show."""
+    of: Sequence[str] = card.of
+    if card.key.endswith("/_same"):  # its title counts things, and two sources can say one twice
+        one: dict[str, str] = {}
+        for key in of:
+            sid, _module, item = key.split("/", 2)
+            one.setdefault(ctx.item_title(sid, item) or item, key)
+        of = tuple(one.values())
+    names = []
+    for key in of[:3]:
+        sid, _module, item = key.split("/", 2)
+        name = _label(ctx, sid, item)
+        if not name or _LOCATION.search(name) or not _plain(name, (key,)):
+            return ""
+        names.append(name)
+    for shown in range(len(names), 0, -1):
+        said = _listed(names[:shown], len(of) - shown)
+        if len(clean(said)) <= SENTENCE_MAX:
+            return said
+    return ""
 
 
 def _titled(ctx: H.Ctx, card: H.Item | None, key: str) -> str:

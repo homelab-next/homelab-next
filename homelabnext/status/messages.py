@@ -24,8 +24,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
@@ -181,12 +183,52 @@ def topic_of(views: Mapping[str, Any], cid: str) -> str:
     return views["messages"]["categories"][cid].get("topic") or f"hub-{cid}"
 
 
+#: the file of :class:`ShadowSender` is cut to its newest lines when it is longer than this
+SHADOW_MAX_BYTES = 4 * 1024 * 1024
+
+
+def _keep_newest(path: str | os.PathLike[str], limit: int) -> None:
+    """Replace a file longer than ``limit`` bytes by its newest whole lines, at most half of
+    that and never without the last.  The new file is written beside it with the old one's mode
+    and renamed over it, so a reader sees one of the two whole.  Where it would not be the same
+    owner's, nothing is cut (:class:`OSError`).  No ``chown``: the collector's unit kills the
+    process that calls it (``SystemCallFilter=~@privileged``).  One writer at a time
+    (the collector's unit is a oneshot): a line another appends during the cut is lost."""
+    path = os.path.realpath(path)  # a link stays a link
+    old = os.stat(path)
+    if not stat.S_ISREG(old.st_mode) or old.st_size <= limit:
+        return
+    with open(path, "rb") as f:
+        data = f.read()
+    start = data.find(b"\n", len(data) - limit // 2 - 1) + 1
+    if start == len(data):  # the last line alone is longer than half
+        start = data.rfind(b"\n", 0, len(data) - 1) + 1
+    new = f"{path}.new"
+    fd = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            made = os.fstat(f.fileno())
+            # another group (a setgid directory) matters only where the group has a right
+            if made.st_uid != old.st_uid or (made.st_gid != old.st_gid and old.st_mode & 0o070):
+                raise PermissionError("the new file would have another owner or group")
+            os.fchmod(f.fileno(), stat.S_IMODE(old.st_mode))
+            f.write(data[start:])
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(new, path)
+    finally:
+        with suppress(OSError):  # gone after the rename
+            os.unlink(new)
+
+
 class ShadowSender:
-    """Appends each message as one JSON line to ``path`` and sends nothing."""
+    """Appends each message as one JSON line to ``path`` and sends nothing.  Over
+    :data:`SHADOW_MAX_BYTES` the oldest lines go; when that fails, it is said once."""
 
     def __init__(self, path: str | os.PathLike[str], clock: Callable[[], float]) -> None:
         self.path = path
         self.clock = clock
+        self._uncut = False
 
     def send(self, message: Any) -> None:
         at = datetime.fromtimestamp(self.clock(), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -200,10 +242,16 @@ class ShadowSender:
         fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8", errors="backslashreplace") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        try:
+            _keep_newest(self.path, SHADOW_MAX_BYTES)
+        except OSError as exc:  # the line is written: the record only stays long
+            if not self._uncut:
+                self._uncut = True
+                print(f"hnx status collect: cannot shorten {self.path}: {exc}", file=sys.stderr)
 
 
 def _own_alarm(spec: SourceSpec | None, item: str) -> bool:
-    if spec is None or not reads_alerts(spec):
+    if spec is None or not reads_alerts(spec.mapping):
         return False
     # "name:label", and "name@digest" when two series share a name
     return re.split(r"[:@]", item, maxsplit=1)[0] in OWN_SENDER_ALERTS

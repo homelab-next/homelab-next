@@ -1797,9 +1797,10 @@ by category.
 `stale`, one when that is over; a stale source is one message and its items are held. The topic is
 the category's; `quiet` is priority 2, `loud` priority 4, `off` is not sent (switched on again, what
 is still wrong is sent). `shadow` appends each message as a JSON line to `--messages-shadow FILE`
-(the role: `messages-shadow.jsonl` beside the state file; it grows, one line per change) and sends
-nothing, so a week of it can be read beside what rings today. It does not replace
-`--notify-topic`.
+(the role: `messages-shadow.jsonl` beside the state file; one line per change) and sends
+nothing, so a week of it can be read beside what rings today. Over 4 MB the file is replaced by its
+newest half, in whole lines, with the same owner and mode (follow it with `tail -F`); when that fails,
+the run says so and goes on. It does not replace `--notify-topic`.
 
 **What a message says** (`homelabnext.status.message_words`). The words are those of the card the
 home page shows, with no second set:
@@ -1828,7 +1829,9 @@ home page shows, with no second set:
   (`words.sources.<id>.place`): two sources copy the same machine.
 * **A folded card's body** does not say its title again. Where the card's sentence is left out, it
   names the card's first three things ("sda, sdb, sdc on host-a and 3 more") when each has a plain
-  name, else only "Open the hub.".
+  name, else only "Open the hub.". In the modules `backups` and `hardware` a name is the one the hub
+  knows (`words.sources.<id>.items`, a guest's name). Names that would not fit in the body are left
+  out and counted in "and N more".
 * **Nothing private.** For a card with one security member (`security`, above, also a source of an
   `*-alerts` mapping without the word) or of the category `security`, the message is made only of
   the lab's words (`words.sources.<id>` `title`, `means`, `items`), an alert's rule name, the count

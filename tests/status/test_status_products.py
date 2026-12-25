@@ -24,7 +24,7 @@ import yaml
 from status_helpers import REGISTRY, T0, FakeHttp, endpoint, fixture, spec
 
 from homelabnext.registry.model import RegistryError, build_registry, status_source_problems
-from homelabnext.status import CollectContext, Scheduler, SourceResult, apply_mapping
+from homelabnext.status import CollectContext, Scheduler, SourceResult, apply_mapping, products
 from homelabnext.status.collectors import COLLECTORS, CollectError
 from homelabnext.status.mapping import MappingError
 from homelabnext.status.model import iso, parse_iso
@@ -727,3 +727,13 @@ def test_an_https_edge_endpoint_needs_no_opt_in():
                          endpoint=lambda svc: f"https://{svc}.edge.invalid")  # fmt: skip
     assert COLLECTORS[EXEC_KIND].collect(s, ctx)
     assert http.headers[0][EXEC_HEADER] == FAKE_KEY
+
+
+def test_the_registry_rule_asks_what_the_collector_asks(monkeypatch):
+    """Which mapping reads the alerts is said once: :func:`products.reads_alerts`."""
+    monkeypatch.setattr(products, "ALERTS_BUILTIN", "other-alerts")
+    src = GOOD["metrics"] | {
+        "target": {"path": "/api/v1/alerts"},
+        "mapping": {"builtin": "other-alerts", "module": "metrics"},
+    }
+    assert products.source_problems(src, "here") == []
