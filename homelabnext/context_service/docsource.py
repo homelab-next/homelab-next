@@ -93,7 +93,7 @@ def _get(source: Source, opener: Any, url: str, headers: Mapping[str, str]) -> d
         raise SourceError(f"source {source.name}: a response over {MAX_RESPONSE_BYTES} bytes")
     try:
         body = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise SourceError(f"source {source.name}: the store's answer is not JSON") from None
     if not isinstance(body, dict) or not isinstance(body.get("results"), list):
         raise SourceError(f"source {source.name}: the store's answer has no results list")
