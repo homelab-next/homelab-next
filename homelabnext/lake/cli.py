@@ -76,7 +76,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import traceback
 from collections.abc import Callable, Mapping, Sequence
@@ -187,15 +186,14 @@ class _Engine:
     ) -> None:
         from homelabnext.conform.adapters._env import AdapterConfigError
         from homelabnext.conform.adapters.lake import make_clients
-        from homelabnext.registry.model import secret_env_name
 
-        os.environ[secret_env_name(credential_ref)] = password
         try:
             engine, _catalog = make_clients(
                 domain=live["domain"],
                 warehouse=live["warehouse"],
                 user=live.get("user", default_user),
                 credential=credential_ref,
+                password_reader=lambda: password,
                 ca_file=live.get("ca_file"),
             )
         except (AdapterConfigError, LakeError, LookupError, ValueError) as exc:
@@ -213,7 +211,8 @@ class _Engine:
 def open_engine(live: Mapping[str, Any], *, credential_ref: str, default_user: str) -> _Engine:
     """The read-only engine client for another reader of the lake (the risk scorer): ``live`` is
     the settings' ``lake`` section; its ``credential_file`` is read here (owner-only, 0600) and the
-    password is kept in the process environment under ``credential_ref``, never in an argument.
+    password is handed to the client inside this process, never on a command line or in the
+    environment; ``credential_ref`` is its secret name.
     A bad file or an unreachable registry raises ``LakeError``."""
     try:
         password = _secret_from_file(live["credential_file"], "lake.credential_file")

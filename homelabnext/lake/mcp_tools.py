@@ -47,7 +47,6 @@ import base64
 import ipaddress
 import json
 import math
-import os
 import re
 import stat
 from collections.abc import Callable, Mapping, Sequence
@@ -384,17 +383,15 @@ def engine_for(settings: Settings, **options: Any) -> Any:
     """The engine client of ``settings`` (the shared lake client factory,
     :func:`homelabnext.conform.adapters.lake.make_clients`): signed in as the settings' reader,
     https verified against ``ca_file``, no redirect and no proxy, the engine's own time limit on
-    every statement. The password is read from ``credential_file`` (owner-only) into this
-    process's secret variable, which the client reads again at every request."""
+    every statement. The password is read from ``credential_file`` (owner-only) and handed to the
+    client inside this process; it is never put into the environment."""
     from homelabnext.conform.adapters._env import AdapterConfigError
     from homelabnext.conform.adapters.lake import make_clients
-    from homelabnext.registry.model import secret_env_name
 
     _owner_only(settings.credential_file, "credential_file")
     password = Path(settings.credential_file).read_text(encoding="utf-8").strip()
     if not password:
         raise SettingsError("credential_file: the file is empty")
-    os.environ[secret_env_name(CREDENTIAL_REF)] = password
     limit = f"{settings.timeout_s}s"
     engine_options = {
         "catalog": settings.catalog,
@@ -410,6 +407,7 @@ def engine_for(settings: Settings, **options: Any) -> Any:
             warehouse="unused",
             user=settings.user,
             credential=CREDENTIAL_REF,
+            password_reader=lambda: password,
             ca_file=settings.ca_file,
             engine_options=engine_options,
         )
