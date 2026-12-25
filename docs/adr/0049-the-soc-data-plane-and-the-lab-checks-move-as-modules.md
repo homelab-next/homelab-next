@@ -622,7 +622,7 @@ this ADR with the parts below not built yet. "Built" means present in homelab-ne
 | Step | State |
 |---|---|
 | 1 ADR, index row, `Amended-by` on ADR-0006 | Built |
-| 2 `registers/invariant` 1.1 (cadence, runs_on, positive control, evidence TLP), `hnx scripts run`, `hnx invariants controls` | Not built: the invariant schema is still 1.0 |
+| 2 `registers/invariant` 1.1 (cadence, runs_on, positive control, evidence TLP), `hnx scripts run`, `hnx invariants controls` | Built, with gaps (2026-12-25): no script declares `fixture_arg` yet, six module criteria have no control (`tools/positive_control.allow.yml`), and an `evidence_tlp` below `red` is not classified human |
 | 3 `hnx modules render` (one unit per module, cadence and host role) | Not built; built instead: `modules/lab-checks/` runs one site register hourly |
 | 4 Results transport (hub pull) | Built |
 | 5 Native rules, lint, baselines | Built (`homelabnext/detections/native.py`) |

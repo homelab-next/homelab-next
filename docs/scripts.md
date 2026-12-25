@@ -1,6 +1,6 @@
 ---
-summary: 'Scripts: what counts as one, the hnx-script header, how triggers are discovered, the checks that keep the catalog true and the reviewed allowlist.'
-summary_of: outline:sha256:d0de77449dc463b3
+summary: 'Scripts: what counts as one, the hnx-script header, trigger discovery, the catalog checks, running a check by id and positive controls.'
+summary_of: outline:sha256:477eb6f7a5548793
 ---
 # Scripts: header, catalog and the checks that keep it true
 
@@ -12,7 +12,7 @@ catalog honest (checklist section M):
 |---|---|---|
 | M-01 | `hnx scripts catalog --check` | a script has no header or an invalid one, two scripts share an id, or the committed catalog differs from what the headers produce now |
 | M-02 | `hnx scripts reality` | something runs a file that has no header, a scheduled exec resolves to no catalogued script, an active script has no caller, or a header's `trigger` list differs from the callers found in the tree |
-| M-04 | `hnx scripts runner-lint` | a `kind: check` script is not run by the invariants criteria its header names, a criterion runs a script that is not marked as a check, or a timer runs a check directly |
+| M-04 | `hnx scripts runner-lint` | a `kind: check` script is not run by the invariants criteria its header names, a criterion runs a script that is not marked as a check, a timer runs a check directly, a scheduled criterion has no positive control, or a fixture control cannot be given to its check |
 
 All three run in `make check` (`make scripts-check`), in CI (`schemas` job) and as the criteria
 M-01, M-02 and M-04 of the [invariants register](../examples/registers/invariants.yml). Exit codes:
@@ -79,6 +79,7 @@ A YAML block in comments, introduced by the exact line `# hnx-script:` within th
 | `inputs`, `outputs` | yes | a sentence or a list |
 | `exit` | yes | exit-code contract, code to meaning; `0` always documented. A check also documents a failing code in 1..99, because the invariants runner reads 1..99 as fail and 100 or more as could-not-measure |
 | `invariant` | checks only | the criteria ids that run it |
+| `fixture_arg` | no, checks only | the option through which the check takes a fixture instead of the live source, for example `--input` |
 | `installs_to` | no | the absolute path a role installs it at, so a unit's `ExecStart` resolves to it |
 
 ## Triggers: callers are discovered, never declared
@@ -135,6 +136,41 @@ one no longer alerts:
 - `prometheus-incident-notify` (module `prometheus`, not a host scan: it folds the alerts of one failed host into one changing notification; while it has no good run, `prometheus-alert-notify` posts those alerts)
 - `ntfy-deadman-watch` (module `ntfy`, not a host scan: the dead-man for things that cannot report their own death, so the check cannot be a criterion the metrics guest runs; one alert when a heartbeat topic goes silent and one when it returns, state-diffed; its health is the last-run record the role's `health` hook reads)
 <!-- /host-scan-alerts -->
+
+## Run a check by id
+
+`hnx scripts run <component>/<script id> [args]` runs one catalogued check, without a shell, with
+the words after the id as typed (a `--` included), and exits with its code, or with 128 plus the
+signal number when a signal killed it. The component is the module of a script under `modules/<id>/`, the role under
+`ansible/roles/<role>/`, the profile under `profiles/<name>/`, else the top directory
+(`tools/leak-scan`). An unknown or ambiguous id, a script that is no check and a template are
+refused by name with exit 100 (could not measure). `runner-lint` reports a register criterion whose
+`scripts run` command would be refused.
+
+## Positive controls
+
+A criterion with a `cadence` has a `positive_control` (ADR-0049 decision 7), so there is proof that
+its check can fail. It is `{fixture: <path>}`, a bad input under the root, or
+`{seeded: <procedure>}`, a lab procedure. `hnx invariants controls <register> [--root DIR]` runs
+each fixture control: the criterion's observable must be one `hnx scripts run` command, and the
+script's `fixture_arg` and the fixture path are added after its own arguments, so the fixture wins
+over them; `--` among them is refused. The check must exit 1 to 99.
+
+| Exit | `hnx invariants controls` |
+|---|---|
+| 0 | every fixture control was caught |
+| 1 | a check passed on its bad fixture |
+| 100 | a control could not run (no script, option or fixture, `--` in the observable, a script that does not parse, a crash, a usage error, output that is not UTF-8, exit 100 or more, a timeout, any other error) |
+| 2 | the register is not valid |
+
+A limit: the header contract does not say where a check prints its findings, so an exit of 1 to 99
+counts as caught also when the check only wrote to stderr (a missing program, say) and never read
+the fixture. A check should exit 100 or more when it cannot measure.
+
+Seeded controls are listed as not run, with their count. `runner-lint` reads the criteria of the
+registers and of every module manifest.
+[`tools/positive_control.allow.yml`](../tools/positive_control.allow.yml) lists the scheduled
+criteria that have no control yet. It only shrinks.
 
 ## The reviewed allowlist
 

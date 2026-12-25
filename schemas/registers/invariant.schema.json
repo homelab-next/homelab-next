@@ -1,13 +1,21 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/registers/invariant/1.0",
+  "$id": "https://schemas.example.internal/homelabnext/registers/invariant/1.1",
   "title": "Invariant criterion",
-  "description": "A property that must be continuously true, decided by a command. Auto checks: exit 0 pass, non-zero fail, >=100 could not measure. Any criterion that is red needs a remediation (enforced by the generator, not here).",
+  "description": "A property that must be continuously true, decided by a command. Auto checks: exit 0 pass, non-zero fail, >=100 could not measure. Any criterion that is red needs a remediation (enforced by the generator, not here). The id is central (X-01) or a module's (<module>/<slug>, 1.1); cadence, runs_on, positive_control and evidence_tlp belong to the module form; the record validation (homelabnext.registers.schema) refuses them on a central id, which this additive version cannot express.",
   "type": "object",
   "properties": {
     "id": {
-      "type": "string",
-      "pattern": "^[A-Z]-(\\d{2}|NEW)$"
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Z]-(\\d{2}|NEW)$"
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*/[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+        }
+      ]
     },
     "pillar": {
       "type": "string",
@@ -63,11 +71,47 @@
     },
     "note": {
       "type": "string"
+    },
+    "cadence": {
+      "description": "A calendar expression in the fleet_units grammar with an explicit UTC. Without one the criterion runs only when someone asks.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_*,.:/ -]+ UTC$"
+    },
+    "runs_on": {
+      "description": "A host role of the module.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    },
+    "positive_control": {
+      "description": "How the check is shown able to fail: an input it must exit 1 to 99 on, or a lab procedure that seeds an instance it catches.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "fixture": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "seeded": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      }
+    },
+    "evidence_tlp": {
+      "description": "The label of the check's evidence text; red when absent.",
+      "enum": [
+        "clear",
+        "green",
+        "amber",
+        "amber+strict",
+        "red"
+      ]
     }
   },
   "required": [
     "id",
-    "pillar",
     "statement",
     "observable",
     "expected",
@@ -86,8 +130,19 @@
         ]
       },
       "then": {
-        "required": [
-          "check"
+        "anyOf": [
+          {
+            "required": [
+              "check"
+            ]
+          },
+          {
+            "properties": {
+              "id": {
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*/[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              }
+            }
+          }
         ]
       }
     },
