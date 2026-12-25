@@ -125,6 +125,7 @@ def test_main_renders_the_service_its_configuration_secrets_and_timer(first):
     ]
     assert svc["environment"]["CONTEXT_CONFIG"] == "/etc/hnx-context/config.json"
     assert len(svc["environment"]["CONTEXT_CONFIG_SHA"]) == 64
+    assert svc["environment"]["OMP_NUM_THREADS"] == "2"  # one a CPU of the footprint, not the guest
     cfg = json.loads((tmp_path / "app" / "config.json").read_text())
     assert cfg["port"] == 8094 and cfg["data_dir"] == "/data" and cfg["judge"] is None
     assert cfg["model_dir"] == "/opt/hnx-context/model"

@@ -82,6 +82,10 @@ timer / automation --> POST /v1/reindex --> git fetch each source (sibling dir, 
 * **Service** (`homelabnext/context_service`): `serve` (and an initial index in the background; when the
   fetch fails at start it indexes the checkouts already on disk), `reindex` and `check` (clients of the
   running server, run inside the container). Standard library HTTP.
+* **Answering during a reindex**: the changed documents are embedded with the store's lock free and
+  swapped in at once, so a search sees the old or the new state, and `/health` and `/ready` do not
+  wait. The role sets `OMP_NUM_THREADS=2` (the footprint's CPUs): torch otherwise starts one thread
+  per CPU it sees, and on a many-CPU guest one embedding then takes seconds.
 * **Role** `context`: validates the settings, resolves every credential, renders `config.json`
   (read-only in the container; callers as the sha256 of their tokens), the owner-only env file (the
   admin token, the gateway key, the sources' credentials), the container (its own uid, no capability,

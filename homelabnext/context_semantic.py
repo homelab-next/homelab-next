@@ -41,6 +41,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -81,6 +82,14 @@ def default_tlp_of(doc: Document) -> _tlp.Label:
     """
     found = _tlp.markers([doc.title, doc.content])
     return _tlp.strictest(found) if found else _tlp.Label.RED
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """A batch whose vectors and labels are computed, not yet stored."""
+
+    batch: list[Document]
+    computed: dict[str, tuple[Sequence[float], _tlp.Label]]
 
 
 class SemanticContextStore(ContextStore):
@@ -132,19 +141,30 @@ class SemanticContextStore(ContextStore):
 
     # -- indexer -------------------------------------------------------------------------------
     def index(self, docs: Sequence[Document]) -> IndexReport:
+        return self.commit(self.prepare(docs))
+
+    def prepare(self, docs: Sequence[Document], *, again: frozenset[str] = frozenset()) -> Prepared:
+        """The slow half of :meth:`index`: the vectors and labels of the documents that changed,
+        and of those named in ``again``.  It stores nothing, so readers may go on meanwhile; only
+        one writer may run between this and :meth:`commit`."""
         batch = _m.check_documents(docs)
-        changed = [d for d in batch if self._docs.get(d.id) != d]
+        changed = [d for d in batch if d.id in again or self._docs.get(d.id) != d]
         # everything that can fail runs before anything is stored: a failure leaves the index
         # exactly as it was, never a document without its vector or label, never a stale label
         vecs = self._emb.batchtransform([_embed_text(d) for d in changed]) if changed else []
         labels = [_tlp.read(self._tlp_of(d)) for d in changed]
         if len(vecs) != len(changed):
             raise _m.InvalidDocument("the embedder returned the wrong number of vectors")
-        report = super().index(batch)
-        for d, v, label in zip(changed, vecs, labels, strict=True):
-            self._vec[d.id] = v
-            self._tlp[d.id] = label
-        if changed:
+        new = zip((d.id for d in changed), zip(vecs, labels, strict=True), strict=True)
+        return Prepared(batch, dict(new))
+
+    def commit(self, prepared: Prepared) -> IndexReport:
+        """The fast half of :meth:`index`: store what :meth:`prepare` computed."""
+        report = super().index(prepared.batch)
+        for doc_id, (v, label) in prepared.computed.items():
+            self._vec[doc_id] = v
+            self._tlp[doc_id] = label
+        if prepared.computed:
             self._sparse_cache.clear()
         return report
 
