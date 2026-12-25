@@ -1295,6 +1295,37 @@ def test_a_backlog_of_pending_updates_is_refused(vault, served, monkeypatch):
     assert err and "sync is behind" in text
 
 
+def test_updates_that_arrived_are_no_backlog(vault, served, monkeypatch):
+    monkeypatch.setattr(notevault_mcp, "_STATE_BACKLOG", 2)
+    srv = state_served(served)
+    last = ""
+    for i in range(6):  # each one is in the snapshot before the next: nothing waits
+        err, w = put_state(srv, f"{i}\n", sha(last) if last else "")
+        assert not err and w["seq"] == i + 1
+        last = f"{i}\n"
+        put(vault, STATE, last)
+    assert not put_state(srv, "a\n", sha(last))[0]  # one waits
+    assert not put_state(srv, "b\n", sha("a\n"))[0]  # two wait
+    err, text = put_state(srv, "c\n", sha("b\n"))
+    assert err and "sync is behind" in text
+    put(vault, STATE, "a\n")  # the sync goes on
+    assert not put_state(srv, "c\n", sha("b\n"))[0]
+    assert tool(srv, "read_vault_file", {"path": STATE})[1]["content"] == "c\n"
+
+
+def test_only_as_many_records_stay_as_can_wait(vault, served, monkeypatch):
+    """Each holds a whole file, and a sync takes the folder as a whole on every run."""
+    monkeypatch.setattr(notevault_mcp, "_STATE_BACKLOG", 2)
+    srv = state_served(served)
+    last = ""
+    for i in range(6):
+        assert not put_state(srv, f"{i}\n", sha(last) if last else "")[0]
+        last = f"{i}\n"
+        put(vault, STATE, last)
+    assert [r.name[:6] for r in records(vault)] == ["000004", "000005", "000006"]
+    assert put_state(srv, "a\n", sha(last))[1]["seq"] == 7  # numbers go on
+
+
 def test_racing_writers_with_one_revision_have_one_winner(vault, served):
     srv = state_served(served)
     put_state(srv, "base\n", "")

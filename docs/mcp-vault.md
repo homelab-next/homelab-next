@@ -265,7 +265,7 @@ outbox/.state/<path with "/" written as %2F>/<seq:06d>-<first 16 hex of revision
 ```
 
 (`0600`, directories `0750`, created whole through a temporary name and a link, never changed
-afterwards). The `.state` directory starts with a dot, so no tool of this server can read, list or
+afterwards, deleted when 201 newer ones stand beside it). The `.state` directory starts with a dot, so no tool of this server can read, list or
 write it as a path. The record:
 
 ```json
@@ -301,9 +301,11 @@ in `seq` order:
 5. otherwise a **conflict** (the real file changed since the agent read it): do not write,
    raise an alert, and stop that path until a person or a newer record resolves it;
 6. after the next snapshot has been pushed, a record whose `revision` equals the snapshot's and
-   which is not the newest may be deleted (the newest is kept until the snapshot shows it).
+   which is not the newest may be deleted (the newest is kept until the snapshot shows it). The server
+   itself keeps the newest 201 records of a path and deletes older ones, which nothing can still wait for.
 
 The create-only pull of findings and proposals must skip `.state/` (a hidden segment is never a
 note). The puller verifies `revision` against `content` before writing, and refuses a record whose
-`format` it does not know. A backlog of 200 records for one path stops further updates there
-("the sync is behind"), which is the signal that the puller is not running.
+`format` it does not know. When 200 records of one path are not in the snapshot yet, further updates
+there stop ("the sync is behind"), which is the signal that the puller is not running. Records that
+the snapshot shows do not count, however many there are.
