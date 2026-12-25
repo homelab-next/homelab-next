@@ -1,11 +1,14 @@
 ---
 summary: The coordinator keeps a bounded ledger of fleet work, folded by code from outputs; a reader keeps it, an actor acts on its handoff; no memory in model state.
-summary_of: outline:sha256:d1336261c3f7712e
+summary_of: outline:sha256:47cc949ba6faba26
 build: partly
+build_done: 0
+build_total: 8
 ---
 # ADR-0035: The coordinator remembers the fleet as a ledger folded from outputs
 
-- **Status:** accepted (by the operator, 2026-12-25)
+- **Status:** accepted (by the owner, 2026-12-25; the fold library is in and nothing calls it,
+  see "Status of the build")
 - **Date:** 2026-11-04
 - **Related:** ADR-0009 (bus), ADR-0013 (status hub), ADR-0014 (conflict-free writes),
   ADR-0020 (projects), ADR-0025 (orchestration telemetry), ADR-0026 (the orchestrator
@@ -319,7 +322,7 @@ The same objection applies here, more strongly.
     broker's data and the projects history, but the coordinator no longer points at it.
   - Every lesson the coordinator proposes waits for a human. That is deliberate for now (decision
     9); if approvals become the bottleneck, loosening it is an amendment, not a setting.
-- **Obliges us to maintain the following, none of it built yet:**
+- **Obliges us to maintain the following (what is built: "Status of the build", below):**
   - the fold library and its tests (replay from an old cursor, all-or-nothing with the cursors, no
     free text copied);
   - a draft schema for a ledger value;
@@ -355,6 +358,23 @@ The same objection applies here, more strongly.
     cited ledger keys and report digests (decision 1, amended), with a test that an output citing
     a well-formed but absent key is refused; and a deterministic `request_id`, with a test that a
     handoff replayed after a crash files nothing new.
+
+### Status of the build (2026-12-25)
+
+Nothing calls the fold: there is no coordinator profile, no timer and no new right. It must not be
+called before the warm tier is built, because cursors that advance past a closed item would lose
+what it was.
+
+| Step | State |
+|---|---|
+| 1 The fold, its cursors and its all-or-nothing write (decisions 2 to 5) | Built in part (`homelabnext/agent/ledger.py`): the projects change feed and finished-job events only. `report_result`s and the broker's audit trail are not read, so a value's last report and `blocked_on` are null, as is a work item's assigned profile. No source opens a `run-` key, nothing marks a run `overdue`, and a hot value has no `reopened` count |
+| 2 A draft schema for a ledger value | Not built |
+| 3 Retention classes, warm and cold tiers, caps and nominations (decision 8) | Not built. A closed item's key is retired and counted, and nothing keeps its value |
+| 4 The pack renderer (decisions 6 and 7) | Not built |
+| 5 The reader and actor profiles and their handoff (decision 1) | Not built |
+| 6 Patterns and lesson proposals (decision 9) | Not built |
+| 7 The `coordinator-notes` scope and the refusal of decision 10 | Not built beyond what `platform_scopes` already refuses |
+| 8 The journal note (decision 11) | Not built |
 
 ## Alternatives
 

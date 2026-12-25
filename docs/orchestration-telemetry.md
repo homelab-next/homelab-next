@@ -409,7 +409,7 @@ condition that must page whatever an agent says also needs a rule in the metrics
 
 `hnx orchestration fleet-record` writes one file that says who works on what, what is blocked, what
 was handed over and what ended. It is the first step of
-[ADR-0035](adr/0035-coordinator-memory-is-a-folded-ledger.md) (still proposed): a file folded anew
+[ADR-0035](adr/0035-coordinator-memory-is-a-folded-ledger.md) (accepted, partly built): a file folded anew
 on each run, not yet a memory scope of a coordinator, so it has no cursors, tiers or rollups. It is
 neither the telemetry store nor an agent's memory, and nothing acts on it.
 
