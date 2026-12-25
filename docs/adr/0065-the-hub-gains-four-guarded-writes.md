@@ -62,7 +62,7 @@ blocks or decides anything.
      shorter recovery is the same occurrence.
    - *One store.* Dismissals live in the hub's item store, the same store the hub's planned item
      model uses. There is no second store for the app.
-   *Added while building, 2026-12-24, not yet confirmed by the owner:*
+   *Added while building, 2026-12-24; confirmed by the owner, 2026-12-25:*
    - A value that is an age has no step: it grows without anything new. Only the state and the time
      end such a dismissal.
    - Two choices instead of three, because the default ends after seven days at most as well.
