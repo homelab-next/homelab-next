@@ -1248,14 +1248,14 @@
     asked = { url: readingData(reading.source, reading.item), note: "", fresh: false };
   }
 
-  const askButton = (reading) => button("btn wide", () => {
+  const askButton = (reading) => button("btn", () => {
     askAgent(reading);
     asked.fresh = true;
     go(address("/app/reading", reading));
   }, "Send an agent");
 
-  const readRequest = (send) => (send.request
-    ? way(address("/app/requests", { request: send.request }), "btn wide", "Read its request") : null);
+  const readRequest = (send, cls) => (send.request
+    ? way(address("/app/requests", { request: send.request }), cls, "Read its request") : null);
 
   /** One POST, never a second one: what became of it is read from the hub afterwards. */
   async function sendAgent(url, send) {
@@ -1354,16 +1354,16 @@
       item.trend_said && el("p", "m", "Trend: ", item.trend_said, "."),
       el("p", "m", joined(item.when, lastRead(item.last_read, now))),
     ];
-    let node;
-    if (item.reading && send && (send.ask || send.request)) { // a button cannot stand in a link
-      node = el("div", "card", add(way(address("/app/reading", item.reading), "tap"), kids),
-        send.ask ? askButton(item.reading) : null, readRequest(send));
-    } else if (item.reading) node = add(way(address("/app/reading", item.reading), "card"), kids);
-    else node = el("div", "card", kids, item.links.map((l) => out(l.href, "lnk", l.said)));
-    if (!item.dismiss) return keyed(item.id, node);
-    // a link holds no button: the card and its Dismiss stand one under the other
-    return keyed(item.id, el("div", "dismissable", node, tapButton("btn wide", "Dismiss",
-      () => press(DISMISS, { ...item.dismiss, how: "worse", back: "home" }, HOME, goneFrom(item.id)))));
+    const acts = [
+      item.dismiss && tapButton("btn", "Dismiss",
+        () => press(DISMISS, { ...item.dismiss, how: "worse", back: "home" }, HOME, goneFrom(item.id))),
+      item.reading && send && send.ask && askButton(item.reading),
+      item.reading && send && readRequest(send, "btn"),
+    ].filter(Boolean);
+    const buttons = acts.length ? el("div", "btns", acts) : null; // a link holds no button: they stand beside it
+    if (!item.reading) return keyed(item.id, el("div", "card", kids, item.links.map((l) => out(l.href, "lnk", l.said)), buttons));
+    if (!buttons) return keyed(item.id, add(way(address("/app/reading", item.reading), "card"), kids));
+    return keyed(item.id, el("div", "card", add(way(address("/app/reading", item.reading), "tap"), kids), buttons));
   }
 
   // ---------------------------------------------------------------- dismiss and undo
@@ -1446,7 +1446,7 @@
   /** The line where a card was: what was done, and Undo. */
   function goneLine(doc) {
     const gone = (doc.dismissed || []).find((d) => d.id === justGone);
-    return gone ? keyed("gone " + gone.id, set(el("div", "say", el("b", "", gone.title + ": "), gone.said, " ",
+    return gone ? keyed("gone " + gone.id, set(el("div", "gone", el("span", "", el("b", "", gone.title + ": "), gone.said),
       undoButton(gone.undo, HOME, goneFrom(gone.id))), { role: "status" })) : null;
   }
 
@@ -1458,11 +1458,11 @@
       el("p", "m", "Still " + d.colour + ". " + d.said), undoButton(d.undo, HOME, goneFrom(d.id)))))];
   }
 
-  /** Dismiss on the page of one reading: the three choices, or what is dismissed and Undo. */
+  /** Dismiss on the page of one reading: the two choices, or what is dismissed and Undo. */
   function dismissPart(one, data) {
     const there = (doc) => (doc.readings || []).some((r) => r.id === one.id && r.dismissed);
     if (one.dismissed) {
-      return set(el("div", "say", one.dismissed.said, " ", undoButton(one.dismissed.undo, data, there)), { role: "status" });
+      return set(el("div", "gone", el("span", "", one.dismissed.said), undoButton(one.dismissed.undo, data, there)), { role: "status" });
     }
     if (!one.dismiss) return null;
     if (choosing !== one.id) {
@@ -1897,7 +1897,7 @@
         }, "Send an agent") : null;
       const data = readingData(here.source, here.item);
       return { ...page, bar, main: [doc.why ? el("div", "card", el("p", "", doc.why)) : null, pressed(url, send),
-        sentBox(send), send ? readRequest(send) : null,
+        sentBox(send), send ? readRequest(send, "btn wide") : null,
         doc.sent_said ? el("div", "say g", el("b", "", doc.sent_said)) : null,
         doc.dismissed_why ? el("div", "say", doc.dismissed_why) : null,
         list.map((one) => [reading(one, now), dismissPart(one, data)]), pinning] };

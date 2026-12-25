@@ -938,6 +938,15 @@ def test_one_tap_on_the_card_dismisses_and_offers_undo_in_place(rig):
 
 
 @in_jsdom
+def test_dismiss_stands_in_the_card_it_belongs_to(rig):
+    home = told(rig, HOME_JSON)
+    title = now_item(home[HOME_JSON]["doc"], "flow-a")["title"]
+    seen = one(home)
+    (card,) = [c for c in seen["cards"] if title in c]
+    assert "Dismiss" in card
+
+
+@in_jsdom
 @pytest.mark.parametrize("how", LOST)
 def test_a_lost_answer_says_what_is_recorded_and_never_sends_again(rig, how):
     before, after, _offer = before_and_after(rig, HOME_JSON)
