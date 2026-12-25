@@ -76,7 +76,7 @@ def read_plan(rows: list[Mapping[str, Any]]) -> list[Scan]:
     try:
         (text,) = rows[0].values()
         return [_scan(e) for e in json.loads(text)["inputTableColumnInfos"]]
-    except (LookupError, TypeError, ValueError, AttributeError):
+    except (LookupError, TypeError, ValueError, AttributeError, RecursionError):
         raise LakeError("the engine's explain answer was not in the expected form") from None
 
 

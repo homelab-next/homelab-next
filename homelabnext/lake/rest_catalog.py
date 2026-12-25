@@ -106,7 +106,7 @@ class RestCatalog:
             try:
                 err = json.loads(detail).get("error") or {}
                 msg = f"{err.get('type', '')}: {err.get('message', '')}".strip(": ")
-            except (ValueError, AttributeError):
+            except (ValueError, AttributeError, RecursionError):
                 pass
             bare = f"catalog {method} {path.split('?')[0]}: HTTP {exc.code}"
             cls = {404: UnknownTable, 409: CommitConflict}.get(exc.code, LakeError)
@@ -123,7 +123,7 @@ class RestCatalog:
             return None
         try:
             return json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise LakeError("catalog reply is not JSON") from None
 
     @property
