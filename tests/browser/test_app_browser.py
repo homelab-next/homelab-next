@@ -63,17 +63,22 @@ SIGNED = {**BOTH, "X-Auth-Request-Preferred-Username": PERSON}
 
 
 #: a day of the deciding steps: the risk of the request, and how long its text is
-DAYS = {"low": ("low", 40), "high": ("high", 40), "short": ("high", 1), "changed": ("low", 41)}
+DAYS = {"low": ("low", 40), "high": ("high", 40), "short": ("high", 1), "changed": ("low", 41),
+        "unrated": (None, 40)}  # fmt: skip
+#: the title of those days: three lines and more on a phone
+LONG_TITLE = (
+    "Rotate the keys on every sensor, one after the other, and tell the owner when it is done"
+)
 
 
-def request_of(risk: str, lines: int) -> dict:
+def request_of(risk: str | None, lines: int) -> dict:
     """The one request of those days: its digest is that of its text."""
-    body = "---\ntype: proposal\n---\n\n" + "\n\n".join(
+    body = f"---\ntype: proposal\ntitle: {LONG_TITLE}\n---\n\n" + "\n\n".join(
         f"Step {n}: rotate the keys on sensor-1.example.com." for n in range(1, lines + 1)
     )
     content = _content("Checked CVE-2026-0001 and CVE-2026-9999.", body=body)
     digest = "sha256:" + hashlib.sha256(content.encode()).hexdigest()
-    params = {"name": "a.md", "content": content, "risk": risk}
+    params = {"name": "a.md", "content": content, **({"risk": risk} if risk else {})}
     return proposal_row(digest=digest, params=params)
 
 
@@ -451,15 +456,38 @@ def asking(got):
     assert got["asked"] == [0, 1, 2, 2, 3]
 
 
+def from_the_top(got):
+    """As a request opens, nothing scrolled: Deny and Approve are on the screen and can be used."""
+    said = {"high": "High risk.", "unrated": "Risk not rated."}
+    assert len(got["top"]) == 4
+    for name, v in got["top"].items():
+        width, _, day = name.split()
+        assert v["scrolled"] == 0 and v["below"] > 1000, name  # a long text, seen from its start
+        assert v["about"] == said[day] + " There is more text below." and v["aboutLines"] == 1, name
+        for button, box in v["boxes"].items():
+            assert box["on"] and not box["off"], (name, button)
+            assert box["left"] >= 0 and box["right"] <= int(width), (name, button)
+    assert got["short"] == {"360": "High risk.", "400": "High risk."}
+    assert got["pressedAtTop"] == {"high": [1, 1], "unrated": [1, 1]}  # sent, and filed
+
+
+def website(got):
+    """The Approvals page: the buttons of a card above its text, which shows while it is open."""
+    for width, v in got["website"].items():
+        assert v["sets"] == 1 and v["shut"] is False and v["open"] is True, width
+        assert v["title"] <= v["approve"] < v["text"], width  # px from the top of the page
+        assert v["approve"] - v["title"] < 400 < v["height"], width
+        assert v["wide"] is False, width
+
+
 def deciding(got):
     for width in (360, 400):
-        assert got[f"locked {width}"] == [True, False, False], width
         assert got[f"viewer {width}"]["buttons"] == 0
         assert "not decide it" in got[f"viewer {width}"]["text"]
         assert "nothing used that approval" in got[f"lapsed {width}"]
     d = got["deciding"]
     for name in ("tap", "click", "short", "left", "fingerSlips", "secondFinger", "pageHidden",
-                 "keysTooLate", "lockedPress", "filedOnChanged", "lost-before filed"):  # fmt: skip
+                 "keysTooLate", "filedOnChanged", "lost-before filed"):  # fmt: skip
         assert d[name] == 0, name
     for name in ("fingerStays", "keysTwice", "changedPosts", "lost-before posts",
                  "lost-after posts", "lost-after filed", "double", "doubleFiled", "expired",
@@ -473,13 +501,15 @@ def deciding(got):
     assert "no decision on this request is recorded" in d["lost-before"]
     assert "This is what is recorded" in d["lost-after"] and "Approved by" in d["lost-after"]
     assert "Waiting for the lab to apply it" in d["waiting"]
-    assert "Rotate keys" not in d["signedOut"] and "What you typed is kept" in d["signedOut"]
+    assert "Rotate" not in d["signedOut"] and "What you typed is kept" in d["signedOut"]
     assert d["back"] == [f"?request={RID}", "not tonight", 0]
     assert [w for w in LAB_WORDS if w in json.dumps(d["kept"])] == []
     assert d["kept"] == {"local": {}, "session": {}, "stores": [], "databases": []}
 
 
 JUDGES = {
+    "from-the-top": from_the_top,
+    "website": website,
     "deciding": deciding,
     "errors": no_errors,
     "views": views,

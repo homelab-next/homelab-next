@@ -102,8 +102,10 @@ def test_a_judged_card_shows_the_brokers_line_and_reasons_not_the_claim(served, 
     assert '<span class="bd sev-high">high, by the broker</span>' in html
     assert html.count('class="bd sev-') == 1  # the claim is no tag
     assert 'class="ap r-high"' in html
-    # outside the card's own text
-    assert html.index("</dl></details>") < html.index('class="broker ')
+    # outside the card's own text: under its title and above its buttons
+    order = ["</summary></details>", 'class="broker ', '<form class="act"', '<div class="aptext">']
+    places = [html.index(mark) for mark in order]
+    assert places == sorted(places)
 
 
 def test_two_reasons_are_not_folded(served, broker):  # noqa: F811

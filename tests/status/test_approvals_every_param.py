@@ -569,7 +569,9 @@ def test_what_a_person_sees_of_what_a_request_claims(served, broker, case):  # n
     broker.rows = [_row(filed["params"], **{k: v for k, v in filed.items() if k != "params"})]
     base, _ = served()
     page = request(base, "/approvals", headers=APPROVER)[2].decode()
-    card = page.split('class="pane"')[1].split("<form")[0]
+    pane = page.split('class="pane"')[1]
+    # the head and the text, without the forms between them: the edit box holds the raw text
+    card = pane.split("<form")[0] + pane.split('<div class="aptext">')[1]
     for words in seen:
         assert words in card, words
     for words in never:

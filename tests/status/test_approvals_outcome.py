@@ -472,6 +472,7 @@ def test_a_lost_answer_then_a_poll_of_a_waiting_request_offers_it_again(served, 
     out = _drive(base, "lost", ["approve", False])
     assert broker.calls == [] and out["at_once"]["said"] == UNKNOWN
     assert out["after_polls"]["said"] == STILL and out["after_polls"]["buttons"] >= 2
+    assert out["at_once"]["above"] and out["after_polls"]["above"]  # the words are with the buttons
 
 
 @needs_jsdom

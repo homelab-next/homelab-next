@@ -1494,10 +1494,11 @@ created, digest, age) and the last 20 approvals and denials, with an approve/den
 request. `?request=ID` shows one request (the broker's notification links there). The page is laid out as the
 old approvals board: an amber "Needs your approval" panel with a count, a risk-coloured edge and
 badge per request (from the request's own `risk`/`severity`), a kind badge (the note `type`, else
-the action), summary, age, agent, and expandable details with the text as written, lightly styled (see *The text is shown as written*). The
+the action), summary, age and agent. **Approve and Deny stand under that title, above the text**, one set of
+them, so nobody scrolls past a text to decide; the text as written, lightly styled (see *The text is shown as written*), follows below. The
 query string drives `risk=`, `kind=`, `agent=`, `state=pending|approved`, `sort=queue|oldest|newest|risk`,
 `open=all` and `refresh=15|30|60` (opt-in meta refresh). **Nothing needs the Back button.** A card
-opens and closes with its native `<details>`; Approve, Deny and *Approve with changes* are plain forms
+opens and closes with the native `<details>` of its title, and the page's style shows the text while it is open; Approve, Deny and *Approve with changes* are plain forms
 and the filter and sort chips are plain links, so the page works with scripting off, where a decision
 answers `303` back to `/approvals?flash=...` (one sentence says what happened) instead of a result
 page. The page's one small inline script (allowed by its hash in the CSP, with `connect-src
@@ -1515,7 +1516,7 @@ to the broker, which binds the approval to the request digest **and** that sha25
 ([broker](broker.md#approval-with-changes)).
 
 **The broker's score.** With the [risk gate](broker.md#risk-gate) on, shadow or enforce, a card
-shows below the request's own text what the broker judged when the request was filed: "Broker's
+shows between its title and its buttons, outside the request's own text, what the broker judged when the request was filed: "Broker's
 score 7 of 12 when filed: waits for you" and the reasons in words (folded when more than two). The
 words follow the record's verdict: in shadow "would wait for you. The gate was only watching then", for a
 caller the policy does not apply to "The gate does not apply to this caller", and once approved no
@@ -2136,14 +2137,18 @@ The app is only stricter.
 - **Approve is press and hold, 0.9 s.** A tap does nothing. With a keyboard or a screen reader:
   press twice within 5 seconds. A finger that leaves the button, a second finger, the phone locking
   or the app losing focus cancels the hold.  For 3 s after the text on the screen changed there is
-  no hold.
-- **Locked until read.** For a `high` or `critical` risk, and for one that is unrated or unknown,
-  Approve waits until the end of the text has been on the screen. After a changed text, or a `409`,
-  every risk does, also for a person who left the request and came back.
+  no hold. Who leaves before that notice stood there for 3 s finds it, and the wait, again.
+- **From the top, whatever the risk.** Approve and Deny stand at the bottom of the screen from the
+  moment a request opens, and nobody has to scroll for them. The line above them says what is about to
+  be approved: the risk in words ("High risk.", "Risk not rated."), whose word a medium or lower one is
+  when the broker did not judge it, and "There is more text below." until the end of the text has been
+  on the screen (under a box to edit in: when other texts are approved with it). It locks nothing; a
+  screen reader says it with the button.
 - **The exact text.** Under the rendered text stands the proposal's own, and every further text,
   folded.  The app compares the two character for character (a mark of a hidden character standing
   for that character); where they differ it stands open and Approve waits, for every risk, until its
-  end has been on the screen.
+  end has been on the screen. The hub's own rendering leaves nothing out, so this is the one case that
+  still asks for a scroll, and a rare one.
 - **What the card refuses.** While the card cannot show part of a request, the app offers no
   Approve and no edit, in no state and from no kept draft, and says why in the card's words; Deny
   stays.
@@ -2153,7 +2158,8 @@ The app is only stricter.
   for the first 0.6 s: two quick taps file nothing. While no box for a reason can be opened (below),
   *Deny without a reason* stands there instead: a denial needs no name. **Edit** puts the proposal
   text in a box, with the card's notes, every other parameter and every further text below it, and
-  is approved with the same hold; what has to be read first is read on the request's own view.
+  is approved with the same hold; an exact text that has to be read first is read on the request's own
+  view.
 - **What is sent is what stands there.** A box that does not show what would be sent sends nothing.
   While a reason or a changed text goes out there is no box and no button: the text stands there
   read-only, unless it is in doubt who is there, and while the person is on that request it is

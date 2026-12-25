@@ -513,17 +513,20 @@ def test_the_edit_view_has_every_further_text(lab):
 
 
 @in_jsdom
-@pytest.mark.parametrize(
-    "risk,shown", [("high", SCRIPT), ("low", "#!/bin/sh\n")], ids=["high risk", "not drawn whole"]
-)
-def test_the_further_texts_are_read_before_an_approval_with_changes(lab, risk, shown):
+@pytest.mark.parametrize("risk", ["high", "low"])
+@pytest.mark.parametrize("shown,sent", [(SCRIPT, 1), ("#!/bin/sh\n", 0)], ids=["whole", "in part"])
+def test_only_a_further_text_not_drawn_whole_is_read_before_an_approval_with_changes(
+    lab, risk, shown, sent
+):
     answers = with_script(lab, risk, shown)
-    seen = one(
-        answers, ["click", "=Edit"], ["type", ["edit", MINE]], *held_down(WITH_CHANGES),
-        url=AT_REQUEST, exactAt=LONG_TEXT, endAt=LONG_TEXT + 1,
+    typed, done = drive(
+        with_reply(answers, {"fail": True}), ["click", "=Edit"], ["type", ["edit", MINE]], "look",
+        *held_down(WITH_CHANGES), "look", url=AT_REQUEST, exactAt=LONG_TEXT, endAt=LONG_TEXT + 1,
     )  # fmt: skip
-    assert posted(seen) == [] and seen["hold"]["off"] is True
-    assert "rm -r /srv/backup" in seen["outside"]
+    assert "rm -r /srv/backup" in typed["outside"] and typed["hold"]["off"] is not bool(sent)
+    assert typed["about"].endswith(" There is more text below.")  # it goes out with the change
+    assert ("Cancel, then read the exact text to approve." in typed["bar"]) is not bool(sent)
+    assert len(posted(done)) == sent
 
 
 # ---------------------------------------------------------------- what the app says of it

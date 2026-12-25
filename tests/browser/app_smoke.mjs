@@ -30,7 +30,7 @@ const VIEWS = {
   projects: "/app/projects", project: "/app/projects?project=PRJ-001", decision: "/app/projects?decision=1", hubs: "/app/hubs", brief: "/app/brief", "no-such-page": "/app/nothing",
 };
 const LARGE = ["now", "approvals", "request", "lab", "projects"]; // pictured with text of twice the size too
-const out = { views: {}, states: {}, tags: [], errors: [], pictures: [], failed: {} };
+const out = { views: {}, states: {}, top: {}, short: {}, pressedAtTop: {}, website: {}, tags: [], errors: [], pictures: [], failed: {} };
 let where = "";
 
 async function step(name, act) {
@@ -377,7 +377,19 @@ const viewText = (page) => page.locator("#app").innerText();
 const post = (page, how) => page.request.get(base + "/__edge?post=" + how);
 const says = (page, words) => page.waitForFunction((w) => document.getElementById("app").textContent.includes(w), words, { timeout: 30000 });
 const ready = (page) => page.waitForFunction((s) => document.querySelector(s) && !document.querySelector(s).disabled, HOLD);
-const toEnd = (page) => page.evaluate(() => document.querySelector("#view .end").scrollIntoView({ block: "end" }));
+/** Of a request that was just opened: where its buttons are, and the line above them. */
+const atTheTop = () => {
+  const main = document.getElementById("view");
+  const about = document.getElementById("about");
+  const boxes = {};
+  for (const b of document.querySelectorAll("#bar button")) {
+    const r = b.getBoundingClientRect();
+    const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    boxes[b.textContent.trim()] = { left: r.left, right: r.right, off: b.disabled, on: r.top >= 0 && r.bottom <= window.innerHeight && b.contains(hit) };
+  }
+  return { scrolled: main.scrollTop, below: main.scrollHeight - main.clientHeight, boxes, about: about.innerText.trim(),
+    aboutLines: Math.round(about.getBoundingClientRect().height / parseFloat(getComputedStyle(about).lineHeight)) };
+};
 const middle = async (page, selector) => {
   const box = await page.locator(selector).boundingBox();
   return { x: box.x + box.width / 2, y: box.y + box.height / 2, box };
@@ -415,17 +427,18 @@ for (const width of [360, 400]) {
     await page.getByRole("button", { name: "Go back" }).click();
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     await view(page, width, "edit");
-    await opened_(page, "high");
-    out[`locked ${width}`] = [await page.locator(HOLD).isDisabled()];
-    await view(page, width, "request-high-risk-locked");
-    await toEnd(page);
-    await ready(page);
-    out[`locked ${width}`].push(await page.locator(HOLD).isDisabled());
-    await view(page, width, "request-high-risk-unlocked");
-    await page.setViewportSize({ width, height: 1400 }); // a text that fits whole: nothing to scroll, no lock
+    const height = { 360: 640, 400: 850 }[width];
+    await page.setViewportSize({ width, height });
+    for (const day of ["high", "unrated"]) {
+      await opened_(page, day);
+      await ready(page);
+      out.top[`${width} ${height} ${day}`] = await page.evaluate(atTheTop);
+      await view(page, width, `request-${day}-risk`);
+    }
+    await page.setViewportSize({ width, height: 1400 }); // a text that fits whole: nothing is below
     await opened_(page, "short");
     await ready(page);
-    out[`locked ${width}`].push(await page.locator(HOLD).isDisabled());
+    out.short[width] = await page.locator("#about").innerText();
     await page.setViewportSize({ width, height: 860 });
     await edge(page, "viewer");
     await go(page, REQUEST);
@@ -435,6 +448,38 @@ for (const width of [360, 400]) {
     out[`lapsed ${width}`] = await view(page, width, "ended-unused");
   });
 }
+
+await step("from the top", async (opened) => {
+  const page = await opened(360, { serviceWorkers: "block" });
+  await page.setViewportSize({ width: 360, height: 640 });
+  for (const day of ["high", "unrated"]) {
+    await opened_(page, day);
+    await ready(page);
+    const before = (await edge(page)).posted;
+    await press(page, 1200);
+    await says(page, "Your approval is recorded.");
+    const now = await edge(page);
+    out.pressedAtTop[day] = [now.posted - before, now.filed];
+  }
+});
+
+await step("website", async (opened) => {
+  for (const width of [360, 1200]) {
+    const page = await opened(width, { serviceWorkers: "block" });
+    await opened_(page, "high");
+    await page.goto(base + "/approvals");
+    const shown = () => page.locator(".pane .aptext").first().isVisible();
+    const shut = await shown();
+    await page.locator(".pane summary .t").first().click();
+    out.website[width] = { shut, open: await shown(), ...await page.evaluate(() => {
+      const card = document.querySelector(".pane");
+      const top = (s) => Math.round(card.querySelector(s).getBoundingClientRect().top + window.scrollY);
+      return { title: top("summary"), approve: top("form.act button.approve"), text: top(".aptext"),
+        height: card.querySelector(".aptext").offsetHeight, sets: card.querySelectorAll("form.act button.approve").length,
+        wide: document.documentElement.scrollWidth > window.innerWidth };
+    }) };
+  }
+});
 
 await step("deciding", async (opened) => {
   const page = await opened(400, { serviceWorkers: "block", hasTouch: true });
@@ -486,9 +531,6 @@ await step("deciding", async (opened) => {
   };
   got.keysTwice = await keys(4000);
   got.keysTooLate = await keys(5500);
-
-  await opened_(page, "high");
-  got.lockedPress = await count(() => press(page, 1200));
 
   // another text while it is read: the hub answers 409, and the new one is shown
   await opened_(page, "low");

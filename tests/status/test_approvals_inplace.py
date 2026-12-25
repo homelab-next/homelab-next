@@ -450,6 +450,10 @@ def test_the_script_updates_the_card_in_place_and_never_navigates(served, broker
     # a chip swaps in place: the URL is replaced and the history does not grow
     assert out["after_chip_url"] == "/approvals?sort=oldest"
     assert out["history_after_chip"] == out["history_before"]
+    # the text is below the buttons, and then below the state line, and folds with the title
+    assert out["text"] == {
+        "above": True, "shut": [False, False], "open": True, "after": [True, False, False]
+    }  # fmt: skip
     # Approve updates the card in place: no buttons, a state line, the count down, a recent row
     assert "Approved by" in out["card_text"] and "waiting for the bridge" in out["card_text"]
     assert out["card_buttons_after"] == 0 and out["card_forms_after"] == 0
@@ -498,8 +502,9 @@ def test_a_card_shows_the_validators_response_and_the_edit_box_leaves_it_out(ser
     block = re.search(r'<details class="review rv-stale" open>(.*?)</details>', html, re.S).group(1)
     assert "proposal-validator response" in block and "advisory" in block
     assert "VALIDATED-WITH-CAVEATS" in block and '<span class="mk">|</span>' in block  # styled
-    assert html.index('<details class="review') < html.index("the proposal is the parameter")
-    assert html.index("the proposal is the parameter") < html.index(
+    text = html.split('<div class="aptext">')[1]
+    assert text.index('<details class="review') < text.index("the proposal is the parameter")
+    assert text.index("the proposal is the parameter") < text.index(
         "Rotate every key older than 90"
     )
     area = re.search(r'<textarea name="modified_text"[^>]*>(.*?)</textarea>', html, re.S).group(1)

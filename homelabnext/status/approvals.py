@@ -61,8 +61,10 @@ before the latest answer to a decision is dropped.  A ``401`` that is not the hu
 :data:`SIGNED_OUT`.
 
 Rendering is escaped text only.  The page carries one small inline script (its hash is in the page's
-CSP, with ``connect-src 'self'``), and **everything works with it off**: a card opens and closes
-with its native ``<details>``; Approve, Deny and "Approve with changes" are plain forms; the filter
+CSP, with ``connect-src 'self'``), and **everything works with it off**: the buttons of a card stand
+under its title, above its text, open or closed; a card opens and closes with the native
+``<details>`` of its title, and the page's style shows the text below the buttons while that is
+open; Approve, Deny and "Approve with changes" are plain forms; the filter
 and sort chips are plain links.  With the script on, nothing navigates: a decision is posted with
 ``fetch`` (``Accept: application/json``) and the card is updated in place (the decided state, no
 buttons, the count), and a chip fetches the board and swaps it, with ``history.replaceState``, so
@@ -100,7 +102,7 @@ one missing, the card says so and no approval is filed.
 
 **The broker's score.**  With the risk gate on, the broker records its judgement of a request on
 the audit record of its filing; the card reads it from there (:meth:`ApprovalsSite.judgements`) and
-shows it below the request's own text (:func:`rated`): the score when it was filed, what follows
+shows it between the title and the buttons (:func:`rated`): the score when it was filed, what follows
 from the record's verdict (in shadow: would follow; for a caller the policy does not apply to,
 that; once approved, nothing) and the reasons in words.  A program's request the broker judged is
 coloured, filtered and sorted by its tier (``auto`` low, ``auto_notify`` medium,
@@ -270,7 +272,8 @@ _JS = r"""
   }
   function say(card, text, bad) {
     var m = q(".fb", card);
-    if (!m) { m = doc.createElement("p"); card.appendChild(m); }
+    // beside the buttons, above the text: the end of a long text may be far off the screen
+    if (!m) { m = doc.createElement("p"); (q(".ap", card) || card).insertBefore(m, q(".aptext", card)); }
     m.className = "fb" + (bad ? " bad" : "");
     m.setAttribute("role", "status");
     m.textContent = text;
@@ -287,6 +290,8 @@ _JS = r"""
     qa("form, .editbox, .state, .fb", card).forEach(function (n) { n.remove(); });
     var ap = q(".ap", card);
     if (ap && j.state_html) { ap.insertAdjacentHTML("beforeend", j.state_html); }
+    var text = q(".aptext", card);
+    if (text) { ap.appendChild(text); }  // the state stands where the buttons were, above the text
     var d = q("details", card);
     if (d) { d.open = false; }
     var c = q(".aps-h .cnt");
@@ -2109,7 +2114,8 @@ class ApprovalsSite:
         a count of the requests still needing a decision, filter/sort chips (query-string links, which
         the page's script swaps in place), then one card per request -- a risk-coloured edge, title,
         summary, badges, and the decision forms or, when it cannot be decided, a plain-words state
-        line -- each expandable through ``<details>`` (``open=all`` opens every one)."""
+        line, and below them the text -- shown while the ``<details>`` of the title is open
+        (``open=all`` opens every one)."""
         decided, scores = decided or {}, scores or {}
         items = []
         for r in rows:
@@ -2242,9 +2248,9 @@ class ApprovalsSite:
             f'<span class="sp"></span>{waiting}</div>'
         )
         if not items:
-            body = '<p class="muted" style="padding:0 1rem">nothing awaits an approver</p>'
+            body = '<p class="muted">nothing awaits an approver</p>'
         elif not shown:
-            body = '<p class="muted" style="padding:0 1rem">no request matches these filters</p>'
+            body = '<p class="muted">no request matches these filters</p>'
         else:
             body = "".join(
                 self._request_block(
@@ -2261,10 +2267,7 @@ class ApprovalsSite:
                 for i in shown
             )
         poll = f' data-poll="{refresh}"' if refresh else ""
-        return (
-            f'<div class="aps"{poll}>{head}<div class="tools" style="padding:.5rem 1rem 0">'
-            f"{toolbar}</div>{body}</div>"
-        )
+        return f'<div class="aps"{poll}>{head}<div class="tools">{toolbar}</div>{body}</div>'
 
     def _request_block(
         self,
@@ -2297,8 +2300,8 @@ class ApprovalsSite:
         )
         out = (
             f'<div class="pane" id="{_e(rid)}" data-needs="1"><div class="ap r-none">'
-            f'<details open><summary><span class="t">{_e(rid)}</span></summary><dl>{facts}</dl>'
-            f'</details><p class="xmiss">{_e(said[0].upper() + said[1:])}.{undrawable_why(error)} '
+            f'<details open><summary><span class="t">{_e(rid)}</span></summary></details>'
+            f'<p class="xmiss">{_e(said[0].upper() + said[1:])}.{undrawable_why(error)} '
             "It cannot be approved here; denying it stays possible.</p>"
         )
         if can_decide and not isinstance(r, _NotARow) and not approval_valid(r):
@@ -2315,7 +2318,7 @@ class ApprovalsSite:
                 '<div class="btns"><button type="submit" class="btn deny" name="decision" '
                 'value="deny">Deny</button></div></form>'
             )
-        return out + "</div></div>"
+        return out + f'<div class="aptext"><dl>{facts}</dl></div></div></div>'
 
     def _card(
         self,
@@ -2395,8 +2398,7 @@ class ApprovalsSite:
             f'<div class="pane" id="{_e(rid)}" data-needs="{1 if not valid else 0}">'
             f'<div class="ap r-{tone or "none"}">'
             f'<details{opened}><summary><span class="t">{one_line(f["title"])}</span>{summ}'
-            f'<div class="meta">{meta}</div></summary>'
-            f"{content}<dl>{facts}</dl></details>",
+            f'<div class="meta">{meta}</div></summary></details>',
             self._score_block(j, f["claimed"] if f["risk_by"] != "request" else "", some),
         ]
         if unshown:
@@ -2436,13 +2438,16 @@ class ApprovalsSite:
             out.append(self._state_line("approved", (decided or {}).get(rid), now))
         elif not can_decide:
             out.append(self._state_line("readonly", None, now))
-        out.append("</div></div>")
+        # the text comes last, so that nobody scrolls past it to the buttons; the page's style shows it
+        # while the title above is open
+        out.append(f'<div class="aptext">{content}<dl>{facts}</dl></div></div></div>')
         return "".join(out)
 
     @staticmethod
     def _score_block(j: Judged, claimed: str, some: bool) -> str:
-        """The broker's line, below the card's own text and outside it, so nothing a requester
-        writes stands in its box.  Empty for a request no gate judged, unless ``some`` other was."""
+        """The broker's line, between the card's title and its buttons and outside the request's own
+        text, so nothing a requester writes stands in its box.  Empty for a request no gate judged,
+        unless ``some`` other was."""
         if j.state == "none" and not some:
             return ""
         level = j.level or "none"
