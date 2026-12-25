@@ -8,6 +8,12 @@
       ansible.builtin.include_tasks: validate.yml
     - name: Resolve the lake's and the gateway's URLs
       ansible.builtin.include_tasks: resolve.yml
+    # the converge installs a script that passes the client a reader for its login: an older
+    # runtime release would refuse it on every run
+    - name: The runtime release's lake client takes what the new script passes it
+      ansible.builtin.command:
+        argv: ["{{ honeypot_runtime_python }}", -I, -c, "import inspect; from homelabnext.conform.adapters.lake import make_clients; assert 'password_reader' in inspect.signature(make_clients).parameters"]
+      changed_when: false
     - name: The table is the contract's before the writer changes
       ansible.builtin.command:
         argv: ["{{ honeypot_runtime_python }}", -I, "{{ honeypot_lake_script }}", schema-check]
