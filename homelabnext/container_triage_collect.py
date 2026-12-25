@@ -5,7 +5,9 @@
 containers (``docker ps -a``), inspects them in one call (``docker inspect``), keeps the ones
 that are restarting now or report ``unhealthy``, and those that restarted at least
 ``min_restarts`` times and either started within the last :data:`RECENT` or are down with a
-non-zero exit code (given up, whenever that was), reads a bounded tail of each one's log (``docker logs
+non-zero exit code (given up, whenever that was).  Of those it leaves out a container that is not
+running, never restarted and finished more than :data:`STOPPED_LONG` ago (Docker keeps marking such
+a one ``unhealthy``), and counts them.  It reads a bounded tail of each remaining one's log (``docker logs
 --tail``) and hands both to the deterministic classifier
 (:func:`homelabnext.container_triage.diagnose_container`).  A log that cannot be read (a container
 with logging switched off) costs that log only: its verdict comes from inspect alone and the
@@ -17,7 +19,9 @@ a strict pattern.  Log text is untrusted (a container writes what it likes), so 
 the classifier, which keeps matching lines and redacts credentials; the verdict never carries the
 log tail itself.
 
-A verdict is a record ``{schema, at, mode, host_label, container, diagnosis}``.  ``mode`` is
+The command prints ``{schema, left_out_long_stopped, verdicts}``; the second is the count above (0
+when nothing was left out, and always 0 with ``--container``: a named container is diagnosed however
+old).  A verdict is a record ``{schema, at, mode, host_label, container, diagnosis}``.  ``mode`` is
 ``shadow`` unless a caller says otherwise: the record is evidence for a promotion review, and
 nothing reads it to act.  :func:`record_verdicts` appends records to a JSON-lines ledger.
 
@@ -47,6 +51,8 @@ MIN_RESTARTS = 3
 # The window is for a container that runs now; one that is down with a non-zero exit stays listed.
 # The longer window of the alert this serves (ContainerRestartingRepeatedly: 3 restarts in 3 h).
 RECENT = timedelta(hours=3)
+# A container that stopped before this and never restarted is not part of a diagnosis of restarts.
+STOPPED_LONG = timedelta(days=7)
 LOG_LINES = 200
 LOG_BYTES = 64 * 1024
 MAX_CONTAINERS = 10
@@ -136,6 +142,20 @@ def is_candidate(
     return _started_lately(state, now or datetime.now(UTC))
 
 
+def _stopped_long_ago(obj: Mapping[str, Any], now: datetime) -> bool:
+    """Not running, never restarted and finished more than :data:`STOPPED_LONG` ago.  Anything that
+    cannot be read, and Docker's zero time (never finished), says no: the container is shown."""
+    state = obj.get("State") if isinstance(obj.get("State"), Mapping) else {}
+    count = obj.get("RestartCount")
+    if state.get("Running") is not False or type(count) is not int or count != 0:
+        return False
+    try:
+        finished = datetime.fromisoformat(state.get("FinishedAt"))
+        return finished.year > 1 and now - finished > STOPPED_LONG
+    except (TypeError, ValueError):  # no time, or one without a zone
+        return False
+
+
 def read_log_tail(runner: Runner, name: str, lines: int = LOG_LINES) -> str:
     """The last ``lines`` lines of a container's log, cut to the last :data:`LOG_BYTES` bytes.
 
@@ -166,11 +186,14 @@ def triage_host(
     mode: str = "shadow",
     host_label: str | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    counts: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Collect and classify every crash-looping container on this host; one record each.
 
     ``only`` names one container (it is classified even when it is not a candidate, so a person
     can ask about a stable one).  At most ``max_containers`` candidates are read, worst first.
+    ``counts``, when given, gets ``left_out_long_stopped``: the candidates not diagnosed because
+    they stopped long ago and never restarted.
     """
     runner = runner or run_command
     if only is not None:
@@ -181,8 +204,13 @@ def triage_host(
         names = list_container_names(runner)
     objects = _inspect(runner, names)
     moment = now()
+    left_out = 0
     if only is None:
-        objects = [o for o in objects if is_candidate(o, min_restarts, moment)]
+        candidates = [o for o in objects if is_candidate(o, min_restarts, moment)]
+        objects = [o for o in candidates if not _stopped_long_ago(o, moment)]
+        left_out = len(candidates) - len(objects)
+    if counts is not None:
+        counts["left_out_long_stopped"] = left_out
     objects.sort(key=_restarts, reverse=True)
     records = []
     stamp = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -227,19 +255,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--host-label", help="a label for the records (not read from the host)")
     parser.add_argument("--record", type=Path, help="append the verdicts to this JSON-lines file")
     args = parser.parse_args(argv)
+    counts: dict[str, int] = {}
     try:
         records = triage_host(
             only=args.container,
             min_restarts=args.min_restarts,
             log_lines=max(1, min(args.log_lines, 2000)),
             host_label=args.host_label,
+            counts=counts,
         )
         if args.record:
             record_verdicts(args.record, records)
     except CollectError as exc:
         print(f"container-triage-collect: {exc}", file=sys.stderr)
         return 1
-    print(json.dumps({"schema": SCHEMA, "verdicts": records}, indent=2, sort_keys=True))
+    print(json.dumps({"schema": SCHEMA, **counts, "verdicts": records}, indent=2, sort_keys=True))
     return 0
 
 
