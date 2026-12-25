@@ -17,8 +17,9 @@ from jinja2 import meta
 ROOT = Path(__file__).resolve().parents[2]
 ROLE_DIRS = sorted([*ROOT.glob("ansible/roles/*"), *ROOT.glob("modules/*/roles/*")])
 SHARED = "/etc/homelabnext"
-OMIT = "<omit>"
-_ENV = jinja2.Environment(undefined=jinja2.StrictUndefined)  # noqa: S701 - paths, not HTML
+OMIT = "__omit__"
+# Only paths and modes are rendered, and none holds a character that escaping changes.
+_ENV = jinja2.Environment(undefined=jinja2.StrictUndefined, autoescape=True)
 _ENV.filters["dirname"] = posixpath.dirname
 
 
