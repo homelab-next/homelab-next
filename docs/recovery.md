@@ -1,6 +1,6 @@
 ---
-summary: 'Break-glass procedures on paper: unseal, root token, rekey, snapshot restore, the break-glass SSH key, off-site credentials, and how F-13 is recorded.'
-summary_of: outline:sha256:3e7982f0d840287c
+summary: 'Break-glass procedures on paper (unseal, root token, rekey, snapshot restore, break-glass SSH key, off-site keys, F-13) and how to read the start order.'
+summary_of: outline:sha256:f9625ad17500a394
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Recovery and break-glass procedures
@@ -41,6 +41,56 @@ The secret store starts sealed. It does not unseal itself, by design.
 6. Clear the terminal history of the session and close it.
 
 Services that need secrets wait for this step; `hnx recovery order` shows it as a manual gate.
+
+## The start order
+
+`hnx recovery order` says what starts after what when the whole lab was off. It reads the files
+you already keep; nobody writes the order by hand. Nothing starts by this order yet: a person
+follows it, or a later step renders it into the hypervisor and the UPS plan.
+
+```sh
+hnx recovery order --registry services.yml --guests guests --site site.yml \
+  --selection modules.yml --modules modules
+```
+
+Leave an input out and the output says what is missing from the order. Repeat `--modules` for
+each module directory. `--json` prints `boot-order.json`, `--out FILE` writes it, and
+`--out FILE --check` fails when the file is out of date. Exit 0: an order. Exit 1: a cycle, a
+refused input or drift. Exit 2: a usage error or an input that cannot be read.
+
+How to read it:
+
+- Start tier 1, then tier 2, and so on. Members of one tier can start together. Go on when the
+  health check beside each service passes. Where none is declared, look yourself.
+- `host:` is a machine (router, switch, hypervisor, guest); `svc:` is a registry row. The router,
+  switches and physical storage come first. A registry host counts as one of these by its `role`
+  (`router`, `switch` or `storage`) or as a router or switch of the site file; a virtual machine
+  never does.
+- A retired guest is not started. A service or guest still placed on one, or a `placement.node`
+  that no file declares, is refused by name.
+- `BY HAND` is a step only a person can do. After the secret store starts, the operator and the
+  share holders unseal it at a console (procedure 1) before the next tier.
+- `unresolved` is something a row needs that no primary row provides. The order does not wait
+  for it, so check it yourself.
+- A module that requires something but has no registry row is not ordered, and a row no module
+  can be tied to gets none of its requirements. Notes say so, in the output and in
+  `boot-order.json` (`notes`), which also names the inputs the run was not given.
+
+A cycle means two or more things each wait for the other, and there is no order. The output names
+the cycle and why each edge exists. To break it, pick the row that can really start without the
+other and declare it on that row in `services.yml`:
+
+```yaml
+start_without:
+  - capability: secrets
+    reason: serves its zone file until the secret store is unsealed
+    degraded: serves-static   # or queues, or refuses-until-ready
+```
+
+The capability is one of the row's `upstreams`, or `secrets`, `idp`, `auth-proxy` or `dns`. If a
+module's requirement is none of these, add it to the row's `upstreams` first. A row behind a
+sign-in (`auth: idp`), the auth proxy, and a row's edge to `secrets` (a `dns` row excepted) may
+only say `refuses-until-ready`. Declare what the service does today, not what would be convenient.
 
 ## 2. A root token for a repair, and its revocation
 

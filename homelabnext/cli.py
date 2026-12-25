@@ -259,7 +259,10 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.workflows.cli").main(a),
     ),
     "recovery": (
-        "what the restore drills prove: drills check (docs/adr/0042, checklist F-10, F-14, X-07)",
+        (
+            "restore drills and the start order: drills check|order "
+            "(docs/adr/0042, checklist F-10, F-14, X-07)"
+        ),
         lambda a: importlib.import_module("homelabnext.recovery.cli").main(a),
     ),
     "scripts": (
