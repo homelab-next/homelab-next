@@ -1801,6 +1801,36 @@ is still wrong is sent). `shadow` appends each message as a JSON line to `--mess
 nothing, so a week of it can be read beside what rings today. It does not replace
 `--notify-topic`.
 
+**What a message says** (`homelabnext.status.message_words`). The words are those of the card the
+home page shows, with no second set:
+
+* **Title**: the card's title, at most 60 characters. **Body**: the card's sentence and "Open the
+  hub.", at most 180. Both are cut at a word with "...", on one line, without control or bidi marks.
+* A title or sentence that holds a machine form (an item's key, a metric expression, an exit code, an
+  ISO time, JSON) is left out; such a title becomes the source's title with "needs attention". In a
+  message that is not private, a sentence with an address (`://`), a path, an error class or an
+  `errno` is left out too, and a URL in a title is the first label of its host name. When the sentence
+  is left out, or the title was cut and there is no sentence, the body gives the criterion's
+  "Check: ..." (for a check) or the title in full.
+* A single source that cannot be read is titled "Cannot be read now: <source>", its end "Can be read
+  again: <source>": a message has no tag that would tell it from an alert. Its error text is never
+  sent.
+* **One message per card.** What the home page folds into one card is one message with the card's
+  count. Members that join it later are one further message for the card; one that leaves says
+  nothing; the last one says "Over: <title>". The hub keeps one record per item as before, each with
+  the card it was told under, so a card that falls apart or folds again tells nothing twice.
+  A card of sources whose categories have two topics is one message on each topic.
+* **Nothing private.** For a card with one security member (`security`, above, also a source of an
+  `*-alerts` mapping without the word) or of the category `security`, the message is made only of
+  the lab's words (`words.sources.<id>` `title`, `means`, `items`), an alert's rule name, the count
+  and the machine's host name. No path, file name, user or address, and no text of the reading.
+
+A source without a `words.sources.<id>.title` is called by its id, and a security source without
+`means` says less. After an update, what was already told is not told again. With `--registers` and
+`--guests` (the role gives both) the collector uses the pages' names. A pass reads the hub once for
+the messages, their cards and the dismissals (with the item store also once before the sources are
+read), and parses the guest files once.
+
 **Three alarms have no sender and no switch here**: the metrics server gone silent, a card over its
 temperature and mains power lost. The hub never sends a source marked `no_switch`, the alerts
 `Watchdog`, `GpuTemperatureCritical`, `UpsOnBattery` and `UpsLowBattery` among an alerts source's

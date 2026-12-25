@@ -47,6 +47,7 @@ class _Store(Protocol):
     def put(self, key: str, value: Any) -> None: ...
     def delete(self, key: str) -> bool: ...
     def keys(self) -> list[str]: ...
+    def items(self) -> dict[str, Any]: ...
 
 
 class HubError(ValueError):
@@ -257,10 +258,10 @@ class StatusHub:
         """Every latest observation with its effective state (``reported_state`` = as recorded)."""
         now = self.clock() if now is None else now
         out = []
-        for k in sorted(self.store.keys()):
+        for k, rec in sorted(self.store.items().items()):  # one read of the state file
             if not k.startswith(f"{PREFIX}/obs/"):
                 continue
-            rec = self.store.get(k) or {}
+            rec = rec or {}
             latest = rec.get("latest")
             if not latest or latest.get("source") not in self.specs:
                 continue
@@ -278,9 +279,9 @@ class StatusHub:
         and machines, so they are no part of :meth:`observations`, hence of no document: only the
         signed-in pages ask for them."""
         out = {}
-        for k in sorted(self.store.keys()):
+        for k, rec in sorted(self.store.items().items()):
             if k.startswith(f"{PREFIX}/obs/"):
-                rec = self.store.get(k) or {}
+                rec = rec or {}
                 latest = rec.get("latest") or {}
                 if rec.get("details") and latest.get("source") in self.specs:
                     key = "/".join(str(latest.get(f)) for f in ("source", "module", "item"))
@@ -291,9 +292,10 @@ class StatusHub:
         """Every registered source with its own state: ok, stale, unknown (never read) or fail."""
         now = self.clock() if now is None else now
         out = []
+        held = self.store.items()
         for sid in sorted(self.specs):
             spec = self.specs[sid]
-            rec = self.store.get(self._src_key(sid)) or {}
+            rec = held.get(self._src_key(sid)) or {}
             last_ok = rec.get("last_ok")
             if last_ok is None:
                 state = "unknown"

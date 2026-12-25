@@ -141,11 +141,11 @@ def test_one_message_in_and_one_when_it_is_over(world):
     read("jobs", {"backup": "fail"})
     (m,) = run()
     assert (m.topic, m.effective_priority) == ("lab-checks", 2)
-    assert m.body == "Checks: jobs, backup: backup reads fail"
+    assert (m.title, m.body) == ("svc-a / backup", "backup reads fail. Open the hub.")
     assert run() == []
     read("jobs", {"backup": "ok"})
     (over,) = run()
-    assert over.topic == "lab-checks" and "is over" in over.body
+    assert over.topic == "lab-checks" and over.title == "Over: svc-a / backup"
     assert run() == []
 
 
@@ -484,7 +484,10 @@ def test_what_disappears_is_named_like_the_rest_on_its_category_s_topic(world):
     assert len(run()) == 1
     read("jobs", {})
     (m,) = run()
-    assert m.body == "Checks: jobs, backup is no longer reported."
+    assert (m.title, m.body) == (
+        "Over: svc-a / backup",
+        "It is no longer reported. Open the hub.",
+    )
     assert m.topic == "lab-checks"
 
 

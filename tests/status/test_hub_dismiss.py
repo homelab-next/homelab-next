@@ -577,7 +577,7 @@ def test_a_dismissed_item_sends_nothing_until_it_is_back(world, tmp_path, outbox
     def run():
         sent = len(outbox.sent)
         messages.send(world.lab.hub, views, notifier, [], muted=muted(world.store, world.facts()))
-        return [m.body for m in outbox.sent[sent:] if "flow-a" in m.body]
+        return [m for m in outbox.sent[sent:] if "flow-a" in f"{m.title} {m.body}"]
 
     world.flow("warn")
     world.dismiss("flow-a")

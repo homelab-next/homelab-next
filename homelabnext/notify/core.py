@@ -200,9 +200,20 @@ class Notifier:
         return problem_title in self._pairs
 
     # ---------------------------------------------------------------- reporting
-    def report(self, key: str, state: str, message: Message, *, scope: str | None = None) -> bool:
+    def report(
+        self,
+        key: str,
+        state: str,
+        message: Message,
+        *,
+        scope: str | None = None,
+        pair: str | None = None,
+    ) -> bool:
         """Report ``key`` is in ``state``.  Returns True if a message was sent.  ``scope`` (a
-        short id: whose message this is) counts the send against that scope's own budget."""
+        short id: whose message this is) counts the send against that scope's own budget.  ``pair``:
+        the registered problem title this key is filed under, for a caller whose messages say what
+        they are about in their own titles; problem and recovery then go out under
+        ``message.title``."""
         if not key or not state:
             raise ValueError("key and state are required")
         self._catch_up()
@@ -213,10 +224,11 @@ class Notifier:
         if state == OK:
             if prev_state == OK:
                 return False
-            return self._recover(key, rec, message, scope)
-        if message.title not in self._pairs:
+            return self._recover(key, rec, message, scope, message.title if pair else None)
+        filed = pair or message.title
+        if filed not in self._pairs:
             raise UnregisteredProblem(
-                f"problem title {message.title!r} has no registered recovery; "
+                f"problem title {filed!r} has no registered recovery; "
                 "call register_pair(problem_title, recovery_title) first"
             )
         if state == prev_state:
@@ -230,7 +242,7 @@ class Notifier:
             f"{self.namespace}/{key}",
             {
                 "state": state,
-                "title": message.title,
+                "title": filed,
                 "topic": message.topic,
                 "email": message.email,
                 "tags": list(message.tags),
@@ -241,10 +253,15 @@ class Notifier:
         return True
 
     def _recover(
-        self, key: str, rec: dict[str, Any], message: Message, scope: str | None = None
+        self,
+        key: str,
+        rec: dict[str, Any],
+        message: Message,
+        scope: str | None = None,
+        said: str | None = None,
     ) -> bool:
         title = rec["title"]
-        recovery_title = self._pairs.get(title)
+        recovery_title = said or self._pairs.get(title)
         if recovery_title is None:
             # The registry changed since the problem was sent; never leave the key red forever.
             recovery_title = f"Recovered: {title}"

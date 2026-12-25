@@ -77,6 +77,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import json
 import os
 import sys
@@ -328,8 +329,11 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     )
     p.add_argument(
         "--registers",
-        help="with --item-store: the register files serve reads, so that the cards are the "
-        "page's own",
+        help="with --messages or --item-store: the register files serve reads, so that the cards "
+        "and their words are the page's own",
+    )
+    p.add_argument(
+        "--guests", help="with --messages or --item-store: the guest directory serve reads, ditto"
     )
     agents_opt(p)
     p = sub.add_parser("render", help="write the static page and status.json")
@@ -1297,29 +1301,37 @@ def _topic_sender(reg, topic: str):
     return NtfySender(default_topic=topic, resolver=Resolver(reg))
 
 
-def _item_facts(args, reg, specs, hub, clock: Callable[[], float]):
+def _pass_names(args, reg, clock: Callable[[], float]):
+    """The plain names of the signed-in pages, made once per pass when first asked for (the guest
+    files are parsed for them), so that a message says what its card says."""
+    return functools.cache(
+        lambda: _names(reg, getattr(args, "guests", None), _registers_site(args, clock))
+    )
+
+
+def _pass_reading(args, reg, specs, hub, names) -> Callable[[], messages.Reading]:
+    """The hub read once, when first asked for, and kept for whoever asks after."""
+    return functools.cache(
+        lambda: messages.Reading(hub, load_views(args.views, reg, specs), None, names())
+    )
+
+
+def _item_facts(args, reg, specs, hub, clock: Callable[[], float], read=None):
     """``(store, facts)`` for ``--item-store``: the hub's state read as the pages read it."""
     from .dismiss import Facts
-    from .hud import HudSite
     from .hud_store import HudStore
 
-    views = load_views(args.views, reg, specs)
-    names = _names(reg, None, _registers_site(args, clock))
-    hud = HudSite(views, specs, clock=clock, names=names, details=hub.details)
-    now = hub.clock()
-    ctx = hud.context(
-        {"menu": [], "observations": hub.observations(now), "sources": hub.sources(now)}
-    )
-    return HudStore(args.person_store, clock=clock), Facts(views, ctx)
+    reading = (read or _pass_reading(args, reg, specs, hub, _pass_names(args, reg, clock)))()
+    return HudStore(args.person_store, clock=clock), Facts(reading.views, reading.ctx)
 
 
-def _sweep_items(args, reg, specs, hub, clock: Callable[[], float]) -> int:
+def _sweep_items(args, reg, specs, hub, clock: Callable[[], float], read=None) -> int:
     """The item store's part of a collection (:func:`.dismiss.sweep`).  A failure is said and
     makes the run fail; the collection itself goes on."""
     from .dismiss import sweep
 
     try:
-        returned = sweep(*_item_facts(args, reg, specs, hub, clock))
+        returned = sweep(*_item_facts(args, reg, specs, hub, clock, read))
     except Exception as exc:
         print(f"hnx status collect: item store: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
@@ -1328,7 +1340,16 @@ def _sweep_items(args, reg, specs, hub, clock: Callable[[], float]) -> int:
     return 0
 
 
-def _messages(args, reg, specs, hub, clock: Callable[[], float], *, mute: bool = True) -> int:
+def _messages(
+    args,
+    reg,
+    specs,
+    hub,
+    clock: Callable[[], float],
+    *,
+    mute: bool = True,
+    read: Callable[[], messages.Reading] | None = None,
+) -> int:
     """The messages by category (:mod:`.messages`).  The collection is done and saved already: a
     failure here is said and makes the run fail, and what was not sent is tried again."""
     from homelabnext.notify import CeilingSender, Notifier
@@ -1371,6 +1392,7 @@ def _messages(args, reg, specs, hub, clock: Callable[[], float], *, mute: bool =
         namespace="messages" if live else "messages-shadow",
     )
     word = "sent" if live else "written, not sent"
+    read = read or _pass_reading(args, reg, specs, hub, _pass_names(args, reg, clock))
     count = 0
     quiet: set[str] = set()
     # after a failed sweep the episodes are not recorded: what is dismissed is unknown too
@@ -1378,14 +1400,14 @@ def _messages(args, reg, specs, hub, clock: Callable[[], float], *, mute: bool =
         from .dismiss import muted
 
         try:
-            quiet = muted(*_item_facts(args, reg, specs, hub, clock))
+            quiet = muted(*_item_facts(args, reg, specs, hub, clock, read))
         except Exception as exc:  # what is dismissed is unknown: everything is sent
             print(f"hnx status collect: item store: {type(exc).__name__}: {exc}", file=sys.stderr)
             code = 1
     # each on its own: a change that cannot be told or marked told never holds back an alert
     for part in (
         lambda: messages.announce(store, views, sender) if store is not None else 0,
-        lambda: len(messages.send(hub, views, notifier, people, muted=quiet)),
+        lambda: len(messages.send(hub, views, notifier, people, muted=quiet, read=read())),
     ):
         try:
             count += part()
@@ -1429,10 +1451,13 @@ def _collect(args, reg, specs, clock: Callable[[], float], store=None) -> int:
     else:
         todo = due(specs, hub.last_attempts(), clock())
     swept = 0
+    names = _pass_names(args, reg, clock)
     if getattr(
         args, "item_store", False
     ):  # before the reads: what aged out while nobody collected is seen too
-        swept = _sweep_items(args, reg, specs, hub, clock)
+        swept = _sweep_items(
+            args, reg, specs, hub, clock, _pass_reading(args, reg, specs, hub, names)
+        )
     results = Scheduler().run(todo, ctx)
     for r in results:
         hub.record(r)
@@ -1456,12 +1481,13 @@ def _collect(args, reg, specs, clock: Callable[[], float], store=None) -> int:
         sent = hub.notify(notifier)
         print(f"notifications sent: {len(sent)}")
     code = 0
+    read = _pass_reading(args, reg, specs, hub, names)  # of what was just collected
     if getattr(args, "item_store", False):  # before the messages: they ask what is dismissed now
-        swept |= _sweep_items(args, reg, specs, hub, clock)
+        swept |= _sweep_items(args, reg, specs, hub, clock, read)
     running = {"on": "messages", "shadow": "messages-shadow"}.get(args.messages)
     messages.forget_others(hub.store, running)
     if args.messages != "off":
-        code = _messages(args, reg, specs, hub, clock, mute=not swept)
+        code = _messages(args, reg, specs, hub, clock, mute=not swept, read=read)
     code |= swept
     print(f"collected {len(results)} source(s) into {args.state}")
     return code
