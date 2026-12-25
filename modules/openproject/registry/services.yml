@@ -24,6 +24,6 @@ services:
     auth: own
     public_hostname: projects.example.internal
     recovery:
-      db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h}
+      db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h, dump: {app: openproject, job: postgres, image: web}}
     tags: [work]
     description: The project manager with its own PostgreSQL, cache and attachments; local accounts. Public only through the edge.

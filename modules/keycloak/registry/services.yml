@@ -26,6 +26,6 @@ services:
     public_hostname: sso.example.internal
     edge_tls: {ca: secret:keycloak/ca}
     recovery:
-      db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h}
+      db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h, dump: {app: keycloak, job: postgres, image: keycloak}}
     tags: [identity]
     description: Keycloak with its own PostgreSQL; the generated realm (a password and a passkey, no one-time code, reserved usernames refused). Public only through the edge.

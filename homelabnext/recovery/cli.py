@@ -10,6 +10,10 @@ from . import drills, order
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "dumps":
+        from . import dumps
+
+        return dumps.main(argv[1:])
     if argv and argv[0] == "drills":
         return drills.main(argv[1:])
     if argv and argv[0] == "order":
@@ -20,6 +24,10 @@ def main(argv: list[str] | None = None) -> int:
         "[--require ID,ID] [--require-export N] [--strict]\n"
         "       hnx recovery order --registry services.yml [--guests DIR] [--site site.yml] "
         "[--selection modules.yml --modules DIR] [--json] [--out boot-order.json [--check]]",
+        file=sys.stdout if help_asked else sys.stderr,
+    )
+    print(
+        "       hnx recovery dumps check --registry services.yml [--manifests PATH...] [--json]",
         file=sys.stdout if help_asked else sys.stderr,
     )
     return 0 if help_asked else 2

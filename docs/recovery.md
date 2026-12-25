@@ -1,6 +1,6 @@
 ---
-summary: 'Break-glass procedures on paper (unseal, root token, rekey, snapshot restore, break-glass SSH key, off-site keys, F-13) and how to read the start order.'
-summary_of: outline:sha256:f9625ad17500a394
+summary: 'Break-glass procedures (unseal, root token, rekey, snapshot restore, SSH and off-site keys, F-13), the start order, and how to check dumps and drills.'
+summary_of: outline:sha256:fd8d3bc79a951739
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Recovery and break-glass procedures
@@ -175,6 +175,59 @@ the real shares (procedure 4). That instance is destroyed afterwards.
 
 A rehearsal runs nightly in CI with throw-away shares. It proves the steps work, not that the
 people can do them; it does not replace the exercise.
+
+## Checking the dumps and the drills
+
+Both commands read files only and contact nothing. They exit 0 when everything passes, 1 when
+something does not, and 2 on a usage error or a file they cannot read. What they cannot judge
+is never a pass.
+
+```sh
+hnx recovery dumps check --registry services.yml --manifests manifests/ [--json]
+hnx recovery drills check --records drills.json --max-age 90d \
+  --rto services.yml --exports services.yml
+```
+
+**Dumps.** Copy each export's `manifest.json` into a folder, one file per guest and application
+(any name ending in `.json`). The command reads every `recovery` entry of the registry and finds
+its dump only by what the entry declares:
+
+```yaml
+recovery:
+  db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h,
+       dump: {app: openproject, job: postgres, image: web}}
+```
+
+`app` and `job` are the names in the manifest. `image` is optional: the service that runs the
+product, so that a manifest written with another version is noted. Each entry gets one word:
+
+- `ok`: dumps written by the last run, younger than `rpo`.
+- `too-old`: older than `rpo`, or the last run failed to take them again (the manifest does not
+  say how old the copy it kept is).
+- `missing`: the manifest has no such job, or what it lists is no dump (no file of the engine's
+  kind, or no table recorded in any).
+- `wrong-method`: for example a `mysql` job under `method: pg-dump`. A file copy (`tree`) fits
+  every file-based method: the manifest does not say how it was made consistent.
+- `not-judged`: no `dump` declared, no manifest handed in, two manifests for one application,
+  two entries that cannot be told apart, or a manifest dated more than an hour ahead.
+
+A manifest does not name its guest. `--manifests HOST=PATH` says which registry host the files at
+`PATH` came from, and then only that host's rows read them. Rows on different hosts that name the
+same `app` and `job` (a retiring one beside the primary) need it; without it one application's
+manifest is judged as the guest the row is on, so hand in that one. Two entries on one host that
+name the same job are never judged: they cannot be told apart. The same manifest handed in for
+two hosts (the file, a link or a copy) proves neither, and an empty `PATH` is refused.
+
+**Drills.** `--exports` (X-07) asks for a verified restore of each entry's application export.
+`--rto` (F-14) compares the entry's `rto` with the time of that drill. The drill restores the
+guest image and checks the export; it starts no service. A pass means the `rto` was not already
+missed by the restore alone, not that the service was back in time. Without `--rto` or
+`--exports` the command judges the drilled guests (F-10); name the guests that must be there
+with `--require`.
+
+The drill records are kept by application name. Where rows on different hosts name the same
+`app`, or two entries name the same job, `--rto` and `--exports` fail for them, and nothing turns
+that green except giving each its own application name.
 
 ## What this page does not say
 

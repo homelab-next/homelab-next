@@ -12,7 +12,14 @@ last verified drill (``last_verified``, ``snapshot``) and its last failure (``la
 
 ``--require`` lists guest ids that must have a record (a guest never drilled is a fail, not an
 absence), and ``--require-export N`` asks for at least N applications whose export restore
-verified within ``--max-age`` (X-07: an export hook was exercised, not only an image).  Exit 0
+verified within ``--max-age`` (X-07: an export hook was exercised, not only an image).  Records
+with no guest at all fail: nothing was drilled.
+
+``--exports REGISTRY`` (X-07) asks for a verified export restore, within ``--max-age``, of every
+``recovery`` entry of the registry.  ``--rto REGISTRY`` (F-14) compares each entry's ``rto`` with
+the measured time of the drill that restored its application: the restore of the guest image and the
+checks of its exports, which starts no service, so it can show a missed ``rto`` but is a floor, not
+the whole time to be back.  An entry the records say nothing about fails.  Exit 0
 when no row fails, 1 when one does, 2 on a usage error or an unreadable file; warnings alone
 exit 0 (``--strict`` makes them fail).  Nothing here reads dumped content: a record carries none.
 """
@@ -69,6 +76,76 @@ def judge(
     return "ok", f"verified {days:.0f} d ago"
 
 
+def _export_record(doc: dict, app: str) -> tuple[dict | None, dict]:
+    """``(the app's export record, the guest's row)``, the record with the guest's later failure on
+    it: a failed drill leaves the application's record as it was.  The guest's row is empty unless
+    the record is of that guest's last verified drill (same snapshot)."""
+    services = doc.get("services")
+    rec = services.get(app) if isinstance(services, dict) else None
+    if not isinstance(rec, dict) or "export" not in (rec.get("source"), rec.get("kind")):
+        return None, {}
+    gid = rec.get("guest")
+    guest = doc["guests"].get(gid) if isinstance(gid, str) else None
+    guest = guest if isinstance(guest, dict) else {}
+    snapshot = rec.get("snapshot")
+    if not (isinstance(snapshot, str) and snapshot and guest.get("snapshot") == snapshot):
+        guest = {k: v for k, v in guest.items() if k in ("last_failure", "failure")}
+    later = {k: guest[k] for k in ("last_failure", "failure") if k in guest}
+    return {**rec, **later}, guest
+
+
+def against_registry(
+    doc: dict,
+    registry: Any,
+    kind: str,
+    now: datetime.datetime,
+    interval: datetime.timedelta,
+    max_age: datetime.timedelta,
+) -> list[tuple[str, str, str]]:
+    """``[(item, state, why)]``, one per ``recovery`` entry; ``kind`` is ``export`` or ``rto``."""
+    from .dumps import claims, entries
+
+    # the records are keyed by application: one name on two hosts, or one job named twice, is shared
+    claimed = claims(registry)
+    hosts: dict[str, set[str]] = {}
+    for (app, _), where in claimed.items():
+        hosts.setdefault(app, set()).update(where)
+    out: list[tuple[str, str, str]] = []
+    for row, name, entry in entries(registry):
+        item = f"{kind}:{row.name}/{name}"
+        dump = entry.get("dump")
+        if not dump:
+            out.append((item, "fail", "not judged: the entry names no export job (dump)"))
+            continue
+        if len(hosts[dump["app"]]) > 1 or len(claimed[dump["app"], dump["job"]]) > 1:
+            why = f"not judged: several entries name {dump['app']}, cannot tell them apart"
+            out.append((item, "fail", why))
+            continue
+        rec, guest = _export_record(doc, dump["app"])
+        if rec is None:
+            out.append((item, "fail", f"no drill restored an export of {dump['app']}"))
+            continue
+        state, why = judge(rec, now, interval, max_age)
+        if state != "fail" and "snapshot" not in guest:
+            state, why = "fail", "not judged: the export is not of a guest's last verified drill"
+        if kind == "rto" and state != "fail":
+            took = guest.get("duration_s")
+            if (
+                isinstance(took, bool)
+                or not isinstance(took, int | float)
+                or not 0 <= took < float("inf")
+            ):
+                state, why = "fail", "not judged: the drill record holds no time for this restore"
+            elif took > parse_duration(entry["rto"]).total_seconds():
+                state, why = "fail", f"the drill took {took:.0f} s (rto {entry['rto']})"
+            else:
+                why = f"restore and checks took {took:.0f} s (rto {entry['rto']}); {why}"
+        out.append((item, state, why))
+    if not out:
+        out.append((kind, "fail", "not judged: the registry has no recovery entry"))
+    return out
+
+
 def check(
     doc: Any,
     now: datetime.datetime,
@@ -82,6 +159,8 @@ def check(
         raise ValueError("the records hold no 'guests' mapping")
     out: list[tuple[str, str, str]] = []
     guests = doc["guests"]
+    if not guests and not require:
+        out.append(("guests", "fail", "not judged: no guest was ever drilled"))
     for gid in sorted(set(guests) | set(require or [])):
         if gid not in guests:
             out.append((gid, "fail", "required and never drilled"))
@@ -127,9 +206,15 @@ def main(
     c.add_argument(
         "--require-export", type=int, default=0, help="at least this many export restores verified"
     )
+    c.add_argument("--rto", type=Path, help="registry whose rto each drill must have met")
+    c.add_argument(
+        "--exports", type=Path, help="registry whose every recovery entry needs an export restore"
+    )
     c.add_argument("--strict", action="store_true", help="an overdue row fails too")
     c.add_argument("--now", help="the evaluation time (YYYY-MM-DDTHH:MM:SSZ), for a replay")
     args = ap.parse_args(argv)
+    from ..registry import model  # here: the registry model itself imports this module
+
     try:
         interval, max_age = parse_duration(args.interval), parse_duration(args.max_age)
         now = _ts(args.now) if args.now else clock()
@@ -144,7 +229,10 @@ def main(
             [g for g in args.require.split(",") if g],
             args.require_export,
         )
-    except (OSError, ValueError) as exc:
+        for kind, path in (("rto", args.rto), ("export", args.exports)):
+            if path:
+                rows += against_registry(doc, model.load(path), kind, now, interval, max_age)
+    except (OSError, ValueError, model.RegistryError) as exc:
         print(f"hnx recovery drills: {exc}", file=sys.stderr)
         return 2
     for item, state, why in rows:
