@@ -103,7 +103,7 @@ def claim_warnings(mod: Doc, root: Path | None = None) -> list[str]:
         for v in claims:
             if _read(v) is None:
                 bad.append(f"{slot} {v!r} is not MAJOR.MINOR")
-            elif held is not None and _removed(held, v):
+            elif held is not None and v not in held:  # a removed one: see lifecycle
                 bad.append(f"{slot} {v} is not in its lock")
         if len(majors) != len(set(majors)):
             bad.append(f"{slot} claims two minors of one major")
@@ -113,6 +113,37 @@ def claim_warnings(mod: Doc, root: Path | None = None) -> list[str]:
         f"{mod['id']}: contract_versions: {'; '.join(bad)}; write only versions the lock holds, "
         "at most one per major (the highest the implementation meets)"
     ]
+
+
+def _named(mod: Doc) -> list[tuple[str, str, str]]:
+    """``(what, slot, version)`` of every contract version ``mod`` asks for or claims."""
+    out = [
+        (f"{relation} cap:{slot}", slot, ask["version"])
+        for relation in ("requires", "prefers")
+        for ask in _asks(mod, relation)
+        for slot in [ask["cap"].removeprefix("cap:")]
+    ]
+    for slot in sorted(mod.get("provides", {}).get("slots", {})):
+        out += [(f"the claim of {slot}", slot, v) for v in claimed(mod, slot)]
+    return out
+
+
+def lifecycle(mod: Doc, root: Path | None = None) -> tuple[list[str], list[str]]:
+    """``(problems, warnings)``: a version ``mod`` names that its lock holds as ``removed`` is
+    refused, and one it holds as ``deprecated`` is warned of (ADR-0041 decision 6)."""
+    problems: list[str] = []
+    warnings: list[str] = []
+    for what, slot, version in _named(mod):
+        entry = (lock_of(capability_of(slot), root) or {}).get(version, {})
+        head = f"{mod['id']}: {what} names {version}"
+        if entry.get("status") == "removed":
+            problems.append(f"{head}, which is removed: move to a version the lock holds as live")
+        elif entry.get("status") == "deprecated":
+            warnings.append(
+                f"{head}, deprecated since release {entry.get('deprecated_in')}: it still runs; "
+                "move off it before it is removed"
+            )
+    return problems, warnings
 
 
 def feature_problems(mod: Doc, mod_dir: Path, load) -> list[str]:

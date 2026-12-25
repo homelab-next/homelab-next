@@ -24,7 +24,8 @@ with the newest patch record.  It refuses:
 * a declared schema (``SCHEMAS``) whose live major is not the one the contract froze;
 * a ``retroactive`` check that a patch record lists and the suite no longer has as one;
 * a mutant that survives its check at an older minor of the live major;
-* a removed version whose removal conditions (decision 6) do not hold, as far as the tree can say;
+* a removed version whose removal conditions (decision 6) do not hold: a later dated release,
+  the window, no consumer in the tree, and none of the code that only it ran;
 * with ``--base``, any lock entry or patch record at the base that is changed or missing, except
   a status that moves forward;
 * an in-tree target binding (other than a built-in) without ``versions``, or a claim of a version
@@ -46,6 +47,7 @@ import json
 import re
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -59,6 +61,7 @@ import yaml  # noqa: E402
 
 from homelabnext._yaml import UniqueKeyStrDateLoader  # noqa: E402
 from homelabnext.conform import surface  # noqa: E402
+from homelabnext.conform.consumers import consumers  # noqa: E402
 from homelabnext.conform.core import Suite, run_checks  # noqa: E402
 from homelabnext.conform.matrix import MANIFEST_GLOBS, TARGET_GLOBS  # noqa: E402
 from homelabnext.conform.registry import names  # noqa: E402
@@ -68,7 +71,7 @@ from homelabnext.conform.versions import member_tags, minors, parse, patch_of  #
 STATUS = {"live": 0, "deprecated": 1, "removed": 2}
 #: decision 6: how long a deprecated major stays before it may be removed
 WINDOW_DAYS = 30
-_RELEASE = re.compile(r"^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})", re.M)
+_RELEASE = re.compile(r"^## \[(\d+\.\d+\.\d+)\](?: - (\d{4}-\d{2}-\d{2}))?", re.M)
 
 
 class BaseError(Exception):
@@ -204,6 +207,15 @@ def _tag_problems(suite: Suite, held: dict[str, Any], proto: Any) -> list[str]:
                 f"{what}: until {until_v} names no later major version (a removal is a MAJOR: "
                 "until is the N.0 that removes it)"
             )
+    removed = [parse(v) for v, e in held.items() if e["status"] == "removed"]
+    kept = [parse(v) for v, e in held.items() if e["status"] != "removed"]
+    for what, since_v, until_v in untils:
+        first, end = parse(since_v), parse(until_v)
+        if any(first <= v < end for v in removed) and not any(first <= v < end for v in kept):
+            out.append(
+                f"{what}: until {until_v}, and every version that ran it is removed: delete it "
+                "in the same change"
+            )
     return out
 
 
@@ -223,7 +235,7 @@ def _retroactive_problems(specs: dict[str, Any], held: dict[str, Any]) -> list[s
                 frozen.add((major, i))
                 if entry["status"] == "removed" or i not in specs:  # gone: said by the caller
                     continue
-                now = surface.check_entry(specs[i], version)
+                now = surface.settle_until(surface.check_entry(specs[i], version), stored)
                 out += [
                     f"retroactive check {i!r} {what}: needs a {bump} (stored in patch record "
                     f"{version}.{record['patch']})"
@@ -236,9 +248,53 @@ def _retroactive_problems(specs: dict[str, Any], held: dict[str, Any]) -> list[s
     return out
 
 
+def _release_key(release: str) -> tuple[int, ...]:
+    return tuple(map(int, release.split(".")))
+
+
+def _releases(changelog: str) -> list[tuple[str, str]]:
+    """``(release, date or "")`` of every release heading, repeats included."""
+    return _RELEASE.findall(changelog)
+
+
+def changelog_problems(root: Path) -> list[str]:
+    """A release with two headings: which date counts would depend on their order."""
+    path = root / "CHANGELOG.md"
+    if not path.is_file():
+        return []
+    seen = Counter(name for name, _ in _releases(path.read_text(encoding="utf-8")))
+    return [f"CHANGELOG.md: release {n} appears {c} times" for n, c in seen.items() if c > 1]
+
+
+def _window_problems(root: Path, release: str, today: date) -> list[str]:
+    """Why the window of a version deprecated in ``release`` is not over.  Whatever the dates
+    cannot show is a problem, never a pass."""
+    releases = dict(_releases((root / "CHANGELOG.md").read_text(encoding="utf-8")))
+    if release not in releases:
+        return [f"CHANGELOG.md has no release {release}"]
+    out: list[str] = []
+    later = False
+    for name, day in releases.items():
+        if _release_key(name) < _release_key(release):
+            continue
+        if not day:
+            out.append(f"release {name} has no date in CHANGELOG.md")
+        elif date.fromisoformat(day) > today:
+            out.append(f"release {name} is dated in the future ({day})")
+        else:
+            later = later or name != release
+    if not later:
+        out.append(f"there is no release after {release}")
+    day = releases[release]
+    if day and 0 <= (today - date.fromisoformat(day)).days < WINDOW_DAYS:
+        out.append(f"it is less than {WINDOW_DAYS} days after {release} ({day})")
+    return out
+
+
 def _removal_problems(root: Path, cap: str, held: dict[str, Any], today: date) -> list[str]:
-    """Decision 6's conditions for each removed version, as far as the tree can say: a later
-    major, a later release than ``deprecated_in``, the window, no module asking for the major."""
+    """Decision 6's conditions for each removed version: a later major, a later release than
+    ``deprecated_in``, the window, and no in-tree consumer of the major
+    (:mod:`homelabnext.conform.consumers`)."""
     out: list[str] = []
     for version, entry in held.items():
         status, release = entry["status"], entry.get("deprecated_in")
@@ -247,39 +303,15 @@ def _removal_problems(root: Path, cap: str, held: dict[str, Any], today: date) -
         if status != "removed" or not release:
             continue
         major = parse(version)[0]
+        why = []
         if not any(parse(v)[0] > major and e["status"] == "live" for v, e in held.items()):
-            out.append(f"{version} is removed but no later major is live")
-        log = (root / "CHANGELOG.md").read_text(encoding="utf-8")
-        releases = {r: date.fromisoformat(d) for r, d in _RELEASE.findall(log)}
-        if release not in releases:
-            out.append(f"{version} is removed but CHANGELOG.md has no release {release}")
-            continue
-        key = tuple(map(int, release.split(".")))
-        if not any(tuple(map(int, r.split("."))) > key for r in releases):
-            out.append(f"{version} is removed with no release after {release}")
-        if (today - releases[release]).days < WINDOW_DAYS:
-            out.append(
-                f"{version} is removed less than {WINDOW_DAYS} days after {release} "
-                f"({releases[release]})"
-            )
-        out += [
-            f"{version} is removed but {path} still asks for major {major}"
-            for path in _consumers(root, cap, major)
+            why.append("no later major is live")
+        why += _window_problems(root, release, today)
+        why += [
+            f"{c.path} ({c.kind}) still names major {major}" for c in consumers(root, cap, major)
         ]
+        out += [f"{version} is removed but {w}" for w in why]
     return out
-
-
-def _consumers(root: Path, cap: str, major: int) -> list[str]:
-    """Module manifests that require or prefer ``cap`` at ``major``."""
-    out = []
-    for path in sorted([*root.glob("modules/*/module.yml"), *root.glob("examples/**/module.yml")]):
-        doc = yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueKeyStrDateLoader) or {}
-        for key in ("requires", "prefers"):
-            for row in (doc.get(key) or {}).get("capabilities") or []:
-                asked = str(row.get("version") or "")
-                if row.get("cap") == f"cap:{cap}" and asked.split(".")[0] == str(major):
-                    out.append(path.relative_to(root).as_posix())
-    return sorted(set(out))
 
 
 def suite_problems(cap: str, root: Path, schema_majors: dict[str, int], today: date) -> list[str]:
@@ -333,6 +365,7 @@ def suite_problems(cap: str, root: Path, schema_majors: dict[str, int], today: d
             continue
         now = surface.extract(cap, version, root)
         now, taken = surface.without_retroactive(now, entry["surface"], suite)
+        now = surface.without_new_until(now, entry["surface"])
         out += [
             f"retroactive check {i!r} is in no patch record: raise Suite.version by a PATCH "
             "and freeze"
@@ -467,6 +500,14 @@ def history_problems(root: Path, base: str) -> list[str]:
         raise BaseError(f"cannot list {surface.LOCK_DIR}/ at {base}")
     # a base from before this gate froze no schema declarations: they may be filled in once
     adopting = bool(_git(root, "cat-file", "-e", f"{base}:tools/contract_check.py").returncode)
+    then = (
+        _releases(_show(root, base, "CHANGELOG.md"))
+        if not _git(root, "cat-file", "-e", f"{base}:CHANGELOG.md").returncode
+        else []
+    )
+    log = root / "CHANGELOG.md"
+    now = _releases(log.read_text(encoding="utf-8")) if log.is_file() else []
+    released = ([r for r, _ in then], [r for r, _ in now])
     out: list[str] = []
     for rel in listing.stdout.decode().splitlines():
         if not rel.endswith(".json"):
@@ -480,15 +521,22 @@ def history_problems(root: Path, base: str) -> list[str]:
                 continue
             new = json.loads(path.read_text(encoding="utf-8"))["versions"]
             for version, was in old.items():
-                out += [f"{cap}: {p}" for p in _entry_history(version, was, new, adopting)]
+                out += [
+                    f"{cap}: {p}" for p in _entry_history(version, was, new, adopting, released)
+                ]
         except (ValueError, KeyError, TypeError) as exc:
             out.append(f"{cap}: the lock cannot be compared with {base}: {exc!r}")
     return out
 
 
 def _entry_history(
-    version: str, was: dict[str, Any], new: dict[str, Any], adopting: bool
+    version: str,
+    was: dict[str, Any],
+    new: dict[str, Any],
+    adopting: bool,
+    released: tuple[list[str], list[str]],
 ) -> list[str]:
+    """``released``: the releases of the base's CHANGELOG.md and of the tree's."""
     is_now = new.get(version)
     if is_now is None:
         return [f"lock entry {version} is missing (entries are append-only)"]
@@ -502,6 +550,20 @@ def _entry_history(
         out.append(f"{version} moved back from {was['status']} to {is_now['status']}")
     if "deprecated_in" in was and was["deprecated_in"] != is_now.get("deprecated_in"):
         out.append(f"deprecated_in of {version} was changed")
+    if is_now["status"] == "removed" and was["status"] == "live":
+        out.append(f"{version} went from live to removed: it is deprecated in a release first")
+    named = is_now.get("deprecated_in")
+    if named and named != was.get("deprecated_in"):
+        then, now = released
+        if then:
+            newest = max(then, key=_release_key)
+            if _release_key(named) < _release_key(newest):
+                out.append(
+                    f"deprecated_in of {version} is {named}, older than {newest}, the newest "
+                    "release at the base: the window starts with the release that deprecates"
+                )
+        elif named not in now:
+            out.append(f"deprecated_in of {version} is {named}, which is no release")
     if is_now["patches"][: len(was["patches"])] != was["patches"]:
         out.append(f"a patch record of {version} was changed or removed (records are append-only)")
     return out
@@ -522,6 +584,7 @@ def check(
     today = today or datetime.now(UTC).date()
     out = history_problems(root, base) if base else []
     out += claim_problems(root)
+    out += changelog_problems(root)
     try:
         schema_majors = live_schema_majors(root)
     except (OSError, ValueError) as exc:

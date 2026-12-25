@@ -57,6 +57,7 @@ __all__ = [
     "check_entry",
     "check_version",
     "closure_digest",
+    "deprecated_in",
     "extract",
     "freeze",
     "import_closure",
@@ -65,6 +66,8 @@ __all__ = [
     "lock_path",
     "lock_summary",
     "record_schema_loads",
+    "settle_until",
+    "without_new_until",
     "without_retroactive",
 ]
 
@@ -445,6 +448,31 @@ def check_version(capability: str, version: str, root: str | Path | None = None)
         raise ValueError(f"{capability}: contract version {version} is removed")
 
 
+def settle_until(now: dict[str, Any], frozen: dict[str, Any]) -> dict[str, Any]:
+    """``now``, a check or member row, without an ``until`` added since ``frozen``: tagging what a
+    later major removes leaves the frozen version as it was (ADR-0041 decision 6).  A changed or
+    dropped ``until`` still differs."""
+    return {**now, "until": None} if frozen["until"] is None else now
+
+
+def without_new_until(now: dict[str, Any], frozen: dict[str, Any]) -> dict[str, Any]:
+    """:func:`settle_until` over the checks and members of a surface."""
+    out = dict(now)
+    for key, name in (("checks", "id"), ("members", "name")):
+        held = {r[name]: r for r in frozen[key]}
+        out[key] = [settle_until(r, held[r[name]]) if r[name] in held else r for r in now[key]]
+    return out
+
+
+def deprecated_in(capability: str, version: str, root: str | Path | None = None) -> str | None:
+    """The release that deprecated ``version``, or None when it is not ``deprecated``."""
+    lock = load_lock(capability, root, validate_schema=False) or {}
+    entry = lock.get("versions", {}).get(version, {})
+    if entry.get("status") != "deprecated":
+        return None
+    return str(entry.get("deprecated_in") or "an unnamed release")
+
+
 def without_retroactive(
     now: dict[str, Any], frozen: dict[str, Any], suite: Suite
 ) -> tuple[dict[str, Any], list[str]]:
@@ -511,12 +539,15 @@ def freeze(capability: str, root: str | Path | None = None, *, today: str) -> Fr
     joined: set[str] = set()  # retroactive checks no record lists yet
     for minor in minors(suite):
         entry = held.get(minor)
+        if entry is not None and entry["status"] == "removed":
+            continue  # its code is gone; the entry stays as it was
         record = _record(capability, patch if minor == ceiling else 0, today, root)
         if record is None:
             raise ConformError(f"{capability}: the suite module is not a file of the checkout")
         now = extract(capability, minor, root)
         if entry is not None:
             now, taken = without_retroactive(now, entry["surface"], suite)
+            now = without_new_until(now, entry["surface"])
             joined |= set(taken) - listed
         if minor == ceiling:
             record["retroactive"] = sorted(joined)

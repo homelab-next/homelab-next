@@ -13,7 +13,7 @@ from typing import Protocol, runtime_checkable
 
 import pytest
 
-from homelabnext.conform import Mutant, Suite, surface
+from homelabnext.conform import Mutant, Suite, runner, surface, versions
 from homelabnext.conform.core import run_checks
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -450,12 +450,217 @@ def test_a_removal_before_its_conditions_is_refused(tree, deprecated_in, log, wo
 def test_a_removal_with_a_consumer_left_is_refused(tree):
     tree.write("CHANGELOG.md", "## [0.3.0] - 2027-03-01\n## [0.2.0] - 2027-01-01\n")
     _two_majors(tree, "0.2.0")
-    assert not any("removed" in p and "asks for" in p for p in tree.check())
+    assert not any("still names" in p for p in tree.check())
     tree.write(
         "modules/demo/module.yml",
         'requires:\n  capabilities:\n    - {cap: cap:fx, version: "1.0"}\n',
     )
-    _one(tree.check(), "modules/demo/module.yml still asks for major 1")
+    _one(tree.check(), "modules/demo/module.yml (requires) still names major 1")
+
+
+# -------------------------------------------------------------------------- 1 goes to 2
+
+
+class _Keys:
+    """A provider of both majors of the fixture contract."""
+
+    def put(self, key: str) -> None: ...
+
+    def put_ttl(self, key: str, ttl: int) -> None: ...
+
+
+class _OnlyNew:
+    def put_ttl(self, key: str, ttl: int) -> None: ...
+
+
+def _major_suite(*, overlap: bool, version: str) -> Suite:
+    """``fx`` during the overlap (old parts tagged ``until``), or after they are deleted."""
+    old = {"old_only": {"until": "2.0"}} if overlap else {}
+    return _suite("fx", version, **old, new_only={"since": "2.0"})
+
+
+def _protocol_of_both(*, overlap: bool):
+    if overlap:
+
+        @runtime_checkable
+        class Store(Protocol):
+            def put(self, key: str) -> None: ...
+            def put_ttl(self, key: str, ttl: int) -> None: ...
+
+    else:
+
+        @runtime_checkable
+        class Store(Protocol):
+            def put_ttl(self, key: str, ttl: int) -> None: ...
+
+    Store.__module__ = PROTO
+    return Store
+
+
+def _check(tree: Tree, base: str | None = None) -> list[str]:
+    return contract_check.check(tree.root, base, capabilities=["fx"], today=TODAY)
+
+
+def _overlap(tree: Tree) -> None:
+    """1.0 frozen with ``put`` and ``old-only``, then 2.0 in the same live suite."""
+    for cap in ("fx", "fy"):  # the other fixture suite shares the protocol module: drop it
+        surface.lock_path(cap, tree.root).unlink()
+    tree.modules["fx"].SUITE = _suite("fx", old_only={})
+    surface.freeze("fx", tree.root, today="2026-12-20")
+    tree.proto.Store = _protocol_of_both(overlap=True)
+    tree.proto.SINCE = {"Store.put_ttl": "2.0"}
+    tree.proto.UNTIL = {"Store.put": "2.0"}
+    tree.modules["fx"].SUITE = _major_suite(overlap=True, version="2.0.0")
+    surface.freeze("fx", tree.root, today="2027-01-01")
+    doc = tree.lock()
+    doc["versions"]["1.0"] |= {"status": "deprecated", "deprecated_in": "0.2.0"}
+    tree.save_lock(doc)
+
+
+def _delete_old_code(tree: Tree) -> None:
+    tree.proto.Store = _protocol_of_both(overlap=False)
+    tree.proto.UNTIL = {}
+    tree.modules["fx"].SUITE = _major_suite(overlap=False, version="2.0.1")
+    tree.write("conformance/suites/fx.py", "from ._util import uniq\nOLD = None\n")
+
+
+def _mark_removed(tree: Tree) -> None:
+    doc = tree.lock()
+    doc["versions"]["1.0"]["status"] = "removed"
+    tree.save_lock(doc)
+
+
+_LATER = "## [0.3.0] - 2027-03-01\n## [0.2.0] - 2027-01-01\n"
+_CONSUMER = 'requires:\n  capabilities:\n    - {cap: cap:fx, version: "1.0"}\n'
+
+
+def test_both_majors_of_one_live_suite_run_as_claimed(tree, monkeypatch):
+    _overlap(tree)
+    assert _check(tree) == []
+    suite = tree.modules["fx"].SUITE
+    target = tree.root / "target.yml"
+    target.write_text('capabilities:\n  fx:\n    versions: ["1.0", "2.0"]\n    adapter: a:make\n')
+    monkeypatch.setattr(runner, "load_suite", lambda cap, root=None: suite)
+    monkeypatch.setattr(runner, "load_module", lambda cap, root=None: tree.modules[cap])
+    monkeypatch.setattr(runner, "make_factory", lambda *a: lambda: "good")
+    monkeypatch.setattr(runner, "provenance", lambda *a: {})
+    runs = runner.run_claimed("fx", str(target), tree.root)
+    ran = {r.contract_version: [c.check for c in r.results] for r in runs}
+    assert ran == {"1.0": ["base", "old-only"], "2.0": ["base", "new-only"]}
+    assert not any(r.failed_must for r in runs)
+    assert [r.deprecated for r in runs] == ["0.2.0", None]
+    assert runs[0].to_dict()["deprecated_in"] == "0.2.0"
+    assert "deprecated_in" not in runs[1].to_dict()
+    # the signature change: each major asks only for its own member
+    assert versions.missing_members(_Keys(), suite, "1.0") == []
+    assert versions.missing_members(_Keys(), suite, "2.0") == []
+    assert versions.missing_members(_OnlyNew(), suite, "2.0") == []
+    assert versions.missing_members(_OnlyNew(), suite, "1.0") == ["Store.put"]
+
+
+def test_old_code_may_not_go_while_its_major_is_not_removed(tree):
+    _overlap(tree)
+    _delete_old_code(tree)
+    problems = _check(tree)
+    _one(problems, "check 'old-only' was removed", "entry 1.0 is frozen")
+    _one(problems, "operation Store.put was removed", "entry 1.0 is frozen")
+
+
+@pytest.mark.parametrize(
+    ("log", "consumer", "words"),
+    [
+        ("## [0.2.0] - 2027-01-01\n", False, "no release after 0.2.0"),
+        ("## [0.3.0] - 2027-05-30\n## [0.2.0] - 2027-05-25\n", False, "less than 30 days"),
+        (_LATER, True, "modules/demo/module.yml (requires) still names major 1"),
+        ("## [0.3.0]\n## [0.2.0] - 2027-01-01\n", False, "release 0.3.0 has no date"),
+        ("## [0.3.0] - 2027-03-01\n## [0.2.0]\n", False, "release 0.2.0 has no date"),
+        ("## [0.3.0] - 2027-07-01\n## [0.2.0] - 2027-01-01\n", False, "dated in the future"),
+        ("## [0.3.0] - 2027-03-01\n", False, "has no release 0.2.0"),
+    ],
+)
+def test_the_removal_is_refused(tree, log, consumer, words):
+    _overlap(tree)
+    _mark_removed(tree)
+    _delete_old_code(tree)
+    surface.freeze("fx", tree.root, today="2027-03-01")
+    tree.write("CHANGELOG.md", log)
+    if consumer:
+        tree.write("modules/demo/module.yml", _CONSUMER)
+    _one(_check(tree), "1.0 is removed", words)
+
+
+def test_a_removal_keeps_no_old_code_and_passes_without_it(tree):
+    _overlap(tree)
+    before = tree.commit()
+    tree.write("CHANGELOG.md", _LATER)
+    _mark_removed(tree)
+    problems = _check(tree)
+    _one(problems, "check 'old-only'", "delete it in the same change")
+    _one(problems, "Store.put", "delete it in the same change")
+    _delete_old_code(tree)
+    surface.freeze("fx", tree.root, today="2027-03-01")
+    assert _check(tree, before) == []
+    assert surface.live_versions("fx", tree.root) == ["2.0"]
+    with pytest.raises(ValueError, match="removed"):
+        surface.check_version("fx", "1.0", tree.root)
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        # a second heading backdates the window
+        "## [0.3.0] - 2027-05-30\n## [0.2.0] - 2027-05-25\n## [0.2.0] - 2027-01-01\n",
+        # or hides one with no date, or one dated in the future
+        "## [0.3.0]\n## [0.3.0] - 2027-03-01\n## [0.2.0] - 2027-01-01\n",
+        "## [0.3.0] - 2027-07-01\n## [0.3.0] - 2027-03-01\n## [0.2.0] - 2027-01-01\n",
+    ],
+)
+def test_a_release_named_twice_is_refused(tree, log):
+    _overlap(tree)
+    _mark_removed(tree)
+    _delete_old_code(tree)
+    surface.freeze("fx", tree.root, today="2027-03-01")
+    tree.write("CHANGELOG.md", log)
+    _one(_check(tree), "CHANGELOG.md: release", "appears 2 times")
+
+
+def _set(tree: Tree, status: str, release: str) -> None:
+    doc = tree.lock()
+    doc["versions"]["1.0"] |= {"status": status, "deprecated_in": release}
+    tree.save_lock(doc)
+
+
+def test_live_does_not_go_to_removed_in_one_change(tree):
+    tree.write("CHANGELOG.md", _LATER)
+    base = tree.commit()
+    _set(tree, "removed", "0.3.0")
+    _one(tree.check(base), "fx: 1.0 went from live to removed")
+
+
+@pytest.mark.parametrize("was", ["live", "deprecated"])
+def test_a_deprecation_is_not_backdated(tree, was):
+    tree.write("CHANGELOG.md", _LATER)
+    if was == "deprecated":
+        _set(tree, was, "0.3.0")
+    base = tree.commit()
+    _set(tree, "deprecated", "0.2.0")
+    _one(tree.check(base), "deprecated_in of 1.0 is 0.2.0, older than 0.3.0")
+
+
+@pytest.mark.parametrize("release", ["0.3.0", "0.4.0"])
+def test_a_deprecation_in_the_newest_release_or_a_later_one_is_right(tree, release):
+    tree.write("CHANGELOG.md", _LATER)
+    base = tree.commit()
+    _set(tree, "deprecated", release)
+    assert not any("deprecated_in" in p for p in tree.check(base))
+
+
+@pytest.mark.parametrize(("release", "refused"), [("0.2.0", False), ("0.9.0", True)])
+def test_with_no_release_at_the_base_the_tree_must_have_it(tree, release, refused):
+    base = tree.commit()
+    tree.write("CHANGELOG.md", _LATER)
+    _set(tree, "deprecated", release)
+    assert any("which is no release" in p for p in tree.check(base)) is refused
 
 
 # -------------------------------------------------------------------------- the real tree

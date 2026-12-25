@@ -2138,6 +2138,9 @@ def check(
             )
             continue
         differ = claims.feature_problems(m, d, load)
+        refused, deprecated = claims.lifecycle(m)
+        problems += [Problem(n, p) for p in refused]
+        claim_warnings += [f"{n}: {p}" for p in deprecated]
         if tree.origin[n] == "overlay":
             claim_warnings += [f"{n}: {p}" for p in differ] + claims.assumed_warnings(m)
             claim_warnings += claims.claim_warnings(m)

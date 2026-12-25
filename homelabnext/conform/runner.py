@@ -13,7 +13,7 @@ from typing import Any
 from .adapters._env import AdapterConfigError
 from .core import CheckResult, Suite, run_checks, validate_selection
 from .registry import ConformError, find_root, load_module, load_suite, module_name
-from .surface import check_version, closure_digest, live_versions
+from .surface import check_version, closure_digest, deprecated_in, live_versions
 from .target import (
     Binding,
     Target,
@@ -65,6 +65,7 @@ class CapabilityRun:
     #: the contract version the run was made at, the suite's own version and the digest of its
     #: file (ADR-0041 decision 3); None when the run stopped before the suite was loaded
     contract_version: str | None = None
+    deprecated: str | None = None  # the release that deprecated that version
     suite_version: str | None = None
     suite_digest: str | None = None
 
@@ -125,6 +126,7 @@ class CapabilityRun:
             "error_kind": self.error_kind,
             "too_few": self.too_few,
             "contract_version": self.contract_version,
+            **({"deprecated_in": self.deprecated} if self.deprecated else {}),
             "suite_version": self.suite_version,
             "suite_digest": self.suite_digest,
             "provenance": dict(self.meta),
@@ -163,6 +165,7 @@ def run_capability(
         except ValueError as exc:
             raise ConformError(str(exc)) from exc
         run_obj.contract_version = version
+        run_obj.deprecated = deprecated_in(capability, version, root)
         run_obj.suite_version = suite.version
         run_obj.suite_digest = suite_digest(capability, root)
         run_obj.meta = provenance(capability, binding, root)

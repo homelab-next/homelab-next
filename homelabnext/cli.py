@@ -225,7 +225,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.swap.cli").main(a),
     ),
     "conform": (
-        "capability conformance suites: list|run|mutants|report|versions (the lock of each suite's contract versions, ADR-0041)",
+        "capability conformance suites: list|run|mutants|report|matrix (provider by contract version)|versions (the lock of each suite's contract versions, who still asks for one, ADR-0041)",
         lambda a: importlib.import_module("homelabnext.conform.cli").main(a),
     ),
     "decommission": (

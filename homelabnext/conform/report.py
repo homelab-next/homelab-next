@@ -78,7 +78,9 @@ def _claimed_runs(capability: str, target: str, root: Path) -> list[CapabilityRu
 
 def _version_record(run: CapabilityRun) -> dict[str, Any]:
     """What one claimed version's run showed: the evidence for a requirement that version meets."""
+    note = {"deprecated_in": run.deprecated} if run.deprecated else {}
     return {
+        **note,
         "contract_version": run.contract_version,
         "suite_digest": run.suite_digest,
         "verdict": run.verdict,
@@ -157,6 +159,8 @@ def build_report(
             "suite_digest": run.suite_digest,
             "provenance": dict(run.meta),
         }
+        if old := {one.contract_version: one.deprecated for one in runs if one.deprecated}:
+            e["deprecated"] = old  # version to the release that deprecated it
         if len(runs) > 1:
             e["versions"] = [_version_record(one) for one in runs]
         reasons: list[str] = []
@@ -233,6 +237,8 @@ def render_human(rep: dict[str, Any]) -> str:
             caught = sum(m["detected"] for m in e["mutants"])
             mut = f", mutants caught {caught}/{len(e['mutants'])}"
         lines.append(f"  {mark}  {cap:<16} {e['executed']} checks executed{mut}")
+        for version, release in e.get("deprecated", {}).items():
+            lines.append(f"        note: contract version {version} is deprecated since {release}")
         if not e["passing"]:
             lines.append(f"        {e.get('reason', '')}")
     without = rep["capabilities_without_passing_test"]

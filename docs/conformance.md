@@ -1,6 +1,6 @@
 ---
 summary: 'The conformance harness: one suite per capability run against any target, how mutants prove a suite can fail, adding a suite, and the X-10 exporter.'
-summary_of: outline:sha256:bf7ea1b5a42fe76a
+summary_of: outline:sha256:c505d756852960b7
 ---
 # Conformance harness
 
@@ -171,6 +171,25 @@ hnx conform versions freeze CAP | --all      # write or extend a lock; never rew
 
 `freeze` refuses a changed surface (that is a new contract version) and a changed digest without a higher
 patch in `Suite.version`. The gate that classifies every change (a contract_check tool under tools) is the next step.
+
+### A new major, deprecation and removal
+
+Major N+1 lands in the same suite and protocol. What it removes stays, tagged `until="N+1.0"` (checks) or
+listed in the protocol's `UNTIL` map (members); a changed signature is a new member (`since`) and an `until` on
+the old one. Tagging leaves the frozen N.x entries as they were. In the release that first ships N+1, set N's
+lock entries to `deprecated` with `deprecated_in: <release>`: they run as before, the result and the report
+say `deprecated`, and the module loader warns of a `requires`, `prefers` or claim that names one.
+
+N is marked `removed`, and its `until`-tagged code deleted, in one change. `tools/contract_check.py` refuses it
+unless a dated release after `deprecated_in` is in `CHANGELOG.md`, 30 days have passed since `deprecated_in`,
+and nothing in the tree names major N. A release with no date, one dated in the future or one named twice is an
+error. Only with `--base` does it also refuse a step from `live` to `removed` in one change, and a new or
+changed `deprecated_in` older than the base's newest release. A
+removed version does not run, and the loader refuses a module that names one.
+
+```
+hnx conform versions consumers CAP --major N [--json]   # requires, prefers, claims, target files; exit 1 if any
+```
 
 ## Targets
 

@@ -23,12 +23,14 @@ import argparse
 import json
 import sys
 from collections.abc import Callable
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from . import matrix
-from .registry import CAPABILITIES, ConformError, load_suite, names
+from .consumers import consumers
+from .registry import CAPABILITIES, ConformError, find_root, load_suite, names
 from .report import build_report, exit_code, render_human
 from .runner import CapabilityRun, mutation_runs, run_capability, run_claimed
 from .surface import freeze, lock_summary
@@ -75,6 +77,10 @@ def _human_run(run: CapabilityRun, verbose: bool, *, versioned: bool = False) ->
     # which contract version ran, when the caller asked for one
     name = f"{run.capability}@{run.contract_version}" if versioned else run.capability
     lines = [f"{verdict}  {name}  target={run.target}  {len(run.executed)} executed"]
+    if run.deprecated:
+        lines.append(
+            f"  note: contract version {run.contract_version} is deprecated since {run.deprecated}"
+        )
     if run.error:
         lines.append(f"  ERROR {run.error}")
     if run.too_few:
@@ -195,6 +201,18 @@ def _cmd_versions(args: argparse.Namespace) -> int:
                 sync = "" if r["in_step"] else "  NOT IN STEP WITH Suite.version"
                 print(f"{r['capability']:<24} {r['suite_version']:<8} {held or 'no lock'}{sync}")
         return 1 if any(r["locked"] and not r["in_step"] for r in rows) else 0
+    if args.versions_cmd == "consumers":
+        if args.capability not in names(True):
+            raise ConformError(f"unknown capability {args.capability!r}")
+        found = consumers(find_root(args.root), args.capability, args.major)
+        if args.json:
+            _print_json({"consumers": [asdict(c) for c in found]})
+        else:
+            for c in found:
+                print(f"{c.kind:<13} {c.version or '(none)':<8} {c.path}")
+            if not found:
+                print(f"nothing in the tree names {args.capability} major {args.major}")
+        return 1 if found else 0
     if args.all == (args.capability is not None):
         raise ConformError("name one capability, or --all")
     caps = names(True) if args.all else [args.capability]
@@ -290,6 +308,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     vf.add_argument("capability", nargs="?")
     vf.add_argument("--all", action="store_true", help="every suite, extended too")
+    vc = vsub.add_parser("consumers", help="who in the tree names a major; exit 1 when any does")
+    vc.add_argument("capability")
+    vc.add_argument("--major", type=int, required=True)
+    vc.add_argument("--json", action="store_true")
     mx = sub.add_parser("matrix", help="the claimed versions and the CI job that runs each")
     mx.add_argument("matrix_cmd", nargs="?", choices=("list", "run"), default="list")
     mx.add_argument("--job")

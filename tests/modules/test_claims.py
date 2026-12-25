@@ -219,3 +219,20 @@ def test_a_report_of_two_versions_proves_the_one_the_requirement_asks_for():
     entry["versions"] = [{**record, "passing": False}, newer]
     (line,) = claims.unevidenced(SITE, sel, [report], ROOT)
     assert line.endswith("its run did not pass every MUST check")
+
+
+@pytest.mark.parametrize("status", ["live", "deprecated", "removed"])
+def test_the_loader_warns_of_a_deprecated_version_and_refuses_a_removed_one(status, monkeypatch):
+    real = claims.lock_of("object-store", ROOT)
+    old = {**real["1.0"], "status": status, "deprecated_in": "0.2.0"}
+    monkeypatch.setattr(
+        claims,
+        "lock_of",
+        lambda cap, root=None: {"1.0": old} if cap == "object-store" else None,
+    )
+    tree, _ = ld.discover(ROOT / "modules", None, None, ld.Budget())
+    slots = yaml.safe_load((ROOT / "examples/modules/slots.yml").read_text(encoding="utf-8"))
+    report = ld.check(tree, slots=slots["slots"], roles={}, in_tree_roots=(ROOT / "modules",))
+    warned = [w for w in report.warnings if "deprecated since release 0.2.0" in w]
+    refused = [p for p in report.problems if "which is removed" in p.message]
+    assert (bool(warned), bool(refused)) == (status == "deprecated", status == "removed")
