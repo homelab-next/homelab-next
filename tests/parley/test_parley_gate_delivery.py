@@ -10,8 +10,6 @@ import dataclasses
 import hashlib
 import json
 import os
-import shutil
-import tempfile
 import threading
 import time
 
@@ -101,9 +99,8 @@ def case_answers(iocs=None, note=INJECT, name="Ledger intrusion", notes=None):
 
 
 @pytest.fixture
-def world(tmp_path):
+def world(tmp_path, short_sock_dir):
     started: list = []
-    sockdir = tempfile.mkdtemp(prefix="pb")  # short: a socket path has a length limit
 
     def make(script, *, answers=None, broker=None, limits=None, tts=True, ceiling="red"):
         tools = {n: t for n, t in cases_mcp.tools_for().items() if n in GRANTED}
@@ -115,7 +112,7 @@ def world(tmp_path):
         rows = {"engine-a": lsrv.url}
         bfake = None
         if broker:
-            bfake = FakeBroker(os.path.join(sockdir, f"b{len(started)}.sock"), broker)
+            bfake = FakeBroker(os.path.join(short_sock_dir, f"b{len(started)}.sock"), broker)
             started.append((bfake, bfake))
             st = dataclasses.replace(st, notify=Notify(bfake.path, "parley"))
         sink: list[str] = []
@@ -129,7 +126,6 @@ def world(tmp_path):
             if ev is not None:
                 ev.set()
         srv.stop()
-    shutil.rmtree(sockdir)
 
 
 def model_saw(lcls) -> str:

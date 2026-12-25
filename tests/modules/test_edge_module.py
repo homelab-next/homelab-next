@@ -753,15 +753,19 @@ def test_the_access_log_redacts_the_header_and_query_credentials_the_public_prod
     assert "ical_token" in fields.split("resp_headers>Location regexp")[1]
 
 
-def test_the_conformance_adapters_caddy_admin_api_is_a_private_unix_socket():
+def test_the_conformance_adapters_caddy_admin_api_is_a_private_unix_socket(
+    short_sock_dir, monkeypatch
+):
     """F14: the admin API (``POST /load`` with no credential) was on a loopback TCP port, so any
     local process could replace the running configuration and serve the operator's files."""
     import http.server
     import socketserver
+    import tempfile
     import threading
 
     from homelabnext.conform.adapters import caddy as adapter
 
+    monkeypatch.setattr(tempfile, "tempdir", str(short_sock_dir))  # where the adapter's folder goes
     edge = adapter.CaddyEdge("caddy")
     got: list[tuple[str, bytes]] = []
 

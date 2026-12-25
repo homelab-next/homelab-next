@@ -256,6 +256,12 @@ def _doc_without_approvals():
 BODY = "as filed\n"
 
 
+@pytest.fixture
+def tmp_path(short_sock_dir):
+    """The broker's socket is under ``tmp_path``, and a Unix socket's path is limited."""
+    return short_sock_dir
+
+
 @contextlib.contextmanager
 def _real_broker(tmp_path, clock, registry, action="service.restart"):
     """A broker process on its socket, one request pending, and a hub in front of it."""

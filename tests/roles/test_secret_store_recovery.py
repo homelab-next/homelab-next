@@ -95,11 +95,11 @@ def pinned_binary() -> str:
 
 
 @pytest.fixture
-def server(tmp_path):
+def server(tmp_path, short_sock_dir):
     binary = pinned_binary()
     d = tmp_path / "bao"
     (d / "raft").mkdir(parents=True)
-    sock = str(d / "a.sock")
+    sock = str(short_sock_dir / "a.sock")
     api, cluster = free_port(), free_port()
     (d / "c.hcl").write_text(
         f'storage "raft" {{\n  path = "{d}/raft"\n  node_id = "rehearsal"\n}}\n'

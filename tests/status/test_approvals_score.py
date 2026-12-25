@@ -576,7 +576,9 @@ def test_the_phone_app_says_what_the_card_says(tmp_path, clock, registry):
 
 
 @pytest.mark.parametrize(("mode", "said"), [("shadow", "would"), ("enforce", "")])
-def test_a_real_gated_brokers_judgement_reaches_the_card(tmp_path, clock, registry, mode, said):
+def test_a_real_gated_brokers_judgement_reaches_the_card(
+    tmp_path, clock, registry, mode, said, short_sock_dir
+):
     """Through ``hnx broker serve`` and the relay's own ``audit`` op: no broker change needed."""
     from homelabnext.broker.gate import RiskConfig
     from homelabnext.broker.service import BrokerService
@@ -599,7 +601,7 @@ def test_a_real_gated_brokers_judgement_reaches_the_card(tmp_path, clock, regist
         risk=RiskConfig(policy=dst / "policy.yml", mode=mode),
     )  # fmt: skip
     svc.submit("profile:triage", "memory.write", {"name": "k.md", "content": _text()})
-    sock = tmp_path / "run" / "b.sock"
+    sock = short_sock_dir / "b.sock"
     proc = subprocess.Popen(
         [sys.executable, "-m", "homelabnext.cli", "broker", "serve", "--manifest",
          str(dst / "manifest.yml"), "--state", str(state), "--socket", str(sock),

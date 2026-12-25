@@ -1009,7 +1009,7 @@ def _supported() -> bool:
 @pytest.mark.skipif(
     not _supported(), reason="SO_PEERCRED: the broker socket authenticates peers on Linux only"
 )
-def test_round_trip_through_a_real_broker_socket(tmp_path, clock, registry):
+def test_round_trip_through_a_real_broker_socket(tmp_path, clock, registry, short_sock_dir):
     from homelabnext.broker.service import BrokerService
 
     src = ROOT / "examples" / "broker"
@@ -1022,7 +1022,7 @@ def test_round_trip_through_a_real_broker_socket(tmp_path, clock, registry):
     # an agent's request, filed in process (an embedding program names its caller)
     svc = BrokerService.from_manifest(dst / "manifest.yml", state)
     rid = svc.submit("profile:triage", "service.restart", {"grace_s": 5}, target="svc:queue")
-    sock = tmp_path / "run" / "b.sock"
+    sock = short_sock_dir / "b.sock"
     proc = subprocess.Popen(
         [sys.executable, "-m", "homelabnext.cli", "broker", "serve", "--manifest",
          str(dst / "manifest.yml"), "--state", str(state), "--socket", str(sock)],

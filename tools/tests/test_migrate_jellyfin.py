@@ -689,10 +689,10 @@ def test_the_generator_reads_every_release_up_to_the_version(tmp_path):
         mm.known_migrations(repo, "9.9")
 
 
-def test_devices_fifos_and_sockets_are_skipped_not_opened(tmp_path):
+def test_devices_fifos_and_sockets_are_skipped_not_opened(short_sock_dir):
     import socket
 
-    src, dst = tmp_path / "src", tmp_path / "dst"
+    src, dst = short_sock_dir / "src", short_sock_dir / "dst"
     (src / "config").mkdir(parents=True)
     (src / "config" / "ok.xml").write_text("<a/>")
     os.mkfifo(src / "config" / "pipe")

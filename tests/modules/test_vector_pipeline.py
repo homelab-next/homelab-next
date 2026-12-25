@@ -25,7 +25,6 @@ import os
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from datetime import UTC, datetime
@@ -572,10 +571,9 @@ def test_a_missing_table_is_an_error_not_an_empty_table(tmp_path):
 
 # ---------------------------------------------------------------- the daemon, over real sockets
 @pytest.fixture
-def run_dir():
+def run_dir(short_sock_dir):
     # not under tmp_path: a unix socket's path is limited
-    with tempfile.TemporaryDirectory(prefix="hnxv") as d:
-        yield Path(d)
+    return short_sock_dir
 
 
 def _serve(tmp_path, run_dir):
@@ -598,11 +596,7 @@ def test_the_daemon_labels_what_it_is_sent_and_hands_every_row_on_even_when_vect
     listen, forward, status, th, stop = _serve(tmp_path, run_dir)
     th.start()
     try:
-        deadline = time.monotonic() + 10
-        while not os.path.exists(listen) and time.monotonic() < deadline:
-            time.sleep(0.02)
-        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        client.connect(listen)
+        client = _connected_when_it_listens(listen)
         env = {"route": "vector/siem-alerts", "event": alert(MODEL)}
         client.sendall((json.dumps(env) + "\n").encode())
         time.sleep(0.5)  # the receiving socket does not exist yet: the sidecar holds the line
@@ -651,6 +645,19 @@ def _connected(listen):
     return client
 
 
+def _connected_when_it_listens(listen, seconds=10):
+    """The first connection.  The file is there from bind() on, the door opens with listen(): on a
+    busy machine a test got in between.  A refused try leaves nothing behind in the sidecar."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            return _connected(listen)
+        except (FileNotFoundError, ConnectionRefusedError):
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.02)
+
+
 def _hand_over(client, numbers):
     for n in numbers:
         event = {**alert(MODEL), "full_log": f"line {n} " + "x " * 1500}
@@ -683,8 +690,7 @@ def test_a_restart_loses_nothing_that_was_handed_over(tmp_path, run_dir, monkeyp
     monkeypatch.setattr(sidecar.Sender, "send", lambda *a: (began.set(), send(*a))[1])
     listen, forward, _, th, stop = _serve(tmp_path, run_dir)
     th.start()
-    _until(lambda: os.path.exists(listen))
-    client, waiting = _connected(listen), _connected(listen)
+    client, waiting = _connected_when_it_listens(listen), _connected(listen)
     # nobody takes the rows yet: 70 kB, more than one read of the sidecar takes out of the socket
     _hand_over(client, range(20))
     _until(began.is_set)  # the first line is on its way out, the others wait behind it
@@ -718,8 +724,7 @@ def test_a_stop_does_not_wait_for_ever_for_vector(tmp_path, run_dir, monkeypatch
     listen, forward, _, th, stop = _serve(tmp_path, run_dir)
     srv = _receiver(forward) if there else None
     th.start()
-    _until(lambda: os.path.exists(listen))
-    client = _connected(listen)
+    client = _connected_when_it_listens(listen)
     client.settimeout(0.5)
     with contextlib.suppress(TimeoutError):  # until nothing goes through any more
         _hand_over(client, range(2000))
@@ -783,11 +788,7 @@ def test_the_status_stays_fresh_while_a_stream_never_pauses(tmp_path, run_dir):
     dt.start()
     th.start()
     try:
-        deadline = time.monotonic() + 10
-        while not os.path.exists(listen) and time.monotonic() < deadline:
-            time.sleep(0.02)
-        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        client.connect(listen)
+        client = _connected_when_it_listens(listen)
         line = (json.dumps({"route": "vector/siem-alerts", "event": alert(MODEL)}) + "\n").encode()
         seen = set()
         end = time.monotonic() + 2.0
