@@ -4,6 +4,7 @@
 # root or www-data, image wrote, the empty directories of a first install and the attachments an
 # import extracted as root are given to that user, group 0. Upstream's script looks only at each
 # directory's own owner; this one looks at every file. Nothing to fix: nothing is changed or stopped.
+# A dry run does not look: that needs the target image, which it does not pull.
 - name: Look for a file the application's user does not own
   ansible.builtin.command:
     argv:
@@ -40,7 +41,7 @@
   ansible.builtin.command:
     argv: "{{ ['docker', 'compose', '-f', misp_dir ~ '/docker-compose.yml', 'stop'] + misp_app_services }}"
   changed_when: true
-  when: misp_not_owned.stdout | default('') | trim | length > 0 and misp_compose_file.stat.exists
+  when: not ansible_check_mode and misp_not_owned.stdout | trim | length > 0 and misp_compose_file.stat.exists
 
 - name: Give the directories to the application's user
   ansible.builtin.command:
@@ -64,4 +65,4 @@
       - -c
       - "{{ misp_owned_fix_script }}"
   changed_when: true
-  when: misp_not_owned.stdout | default('') | trim | length > 0
+  when: not ansible_check_mode and misp_not_owned.stdout | trim | length > 0

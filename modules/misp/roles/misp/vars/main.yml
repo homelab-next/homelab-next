@@ -19,7 +19,7 @@ misp_split_layout_version: "2.5.53"
 # the web server's uid and gid in its image (read-only on the certificate and key), and the
 # application's uid in its image (group 0): who the data directories belong to
 misp_web_gid: 101
-misp_app_uid: 33
+misp_run_uid: 33
 # where the role's probes go: the web server's container, on the port it listens on inside. A
 # deployment still in the old one-container layout (before its upgrade) is told apart by layout.yml.
 misp_web_service: misp-nginx
@@ -124,10 +124,10 @@ misp_set_password_script: |
 # the ownership step, run in a throwaway container of the application's image as root with the four
 # directories mounted (so a link planted in one cannot lead a recursive chown out of them)
 misp_owned_dirs: ["{{ misp_container_configs }}", "{{ misp_container_logs }}", "{{ misp_container_files }}", "{{ misp_container_gnupg }}"]
-misp_owned_probe_script: find {{ misp_owned_dirs | join(' ') }} ! -uid {{ misp_app_uid }} -print -quit
+misp_owned_probe_script: find {{ misp_owned_dirs | join(' ') }} ! -uid {{ misp_run_uid }} -print -quit
 misp_owned_fix_script: |
   set -eu
-  chown -R -h {{ misp_app_uid }}:0 {{ misp_owned_dirs | join(' ') }}
+  chown -R -h {{ misp_run_uid }}:0 {{ misp_owned_dirs | join(' ') }}
 # the application's supervisor: its background workers. supervisorctl talks to the container's own
 # unix socket and reads the credentials the image's entrypoint sets for its own supervisor (the
 # image's fixed defaults, local to the container, never a secret of the lab's) from the environment
