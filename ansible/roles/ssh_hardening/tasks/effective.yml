@@ -14,12 +14,14 @@
       - "{{ ssh_hardening_match_spec }}"
   register: ssh_hardening_effective
   changed_when: false
+  check_mode: false  # read-only: it runs in --check too
 
 - name: List the kept account's groups
   ansible.builtin.command:
     argv: ["{{ ssh_hardening_id_cli }}", -nG, "{{ ssh_hardening_keep_user }}"]
   register: ssh_hardening_user_groups
   changed_when: false
+  check_mode: false  # read-only: it runs in --check too
 
 - name: Fail unless the configuration is key-only, refuses root and keeps the account's access
   vars:

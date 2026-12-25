@@ -26,6 +26,9 @@
     components: main
     signed_by: "{{ tailscale_node_keyring }}"
 
+# Under --check the repository above is only reported, not added, and the package lists are not
+# refreshed, so apt, the hold and the unit each fail on a node without the pinned client: a dry
+# run goes on past them and reports the install.  A real run stops at any of them.
 # The package is held (below), so moving it to a new pin (the upgrade hook's bump path) must be
 # allowed to change that one held package; the hold is set again right after.
 - name: Install the pinned client
@@ -33,17 +36,27 @@
     name: "tailscale={{ tailscale_node_version }}"
     allow_change_held_packages: true
     update_cache: true
+  register: node_install
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Report the install a real run would make
+  ansible.builtin.debug:
+    msg: a real run would install the pinned client
+  changed_when: true
+  when: ansible_check_mode and node_install is failed
 
 - name: Hold the package at its pin again
   ansible.builtin.dpkg_selections:
     name: tailscale
     selection: hold
+  ignore_errors: "{{ ansible_check_mode }}"
 
 - name: Enable and start the daemon
   ansible.builtin.systemd_service:
     name: tailscaled
     enabled: true
     state: started
+  ignore_errors: "{{ ansible_check_mode }}"
 
 - name: Join the tailnet, or accept a node that is already joined with the declared tags
   ansible.builtin.include_tasks: join.yml

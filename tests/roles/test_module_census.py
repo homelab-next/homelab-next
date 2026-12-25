@@ -11,7 +11,7 @@ import json
 import os
 
 import pytest
-from rolerun import LOGGER, calls, fake, first_run, logging_fake, run_cases
+from rolerun import LOGGER, calls, fake, first_run, logging_fake, run_cases, run_role
 
 from homelabnext.modules import census
 from homelabnext.notify import record as nr
@@ -508,3 +508,18 @@ def test_a_socket_bound_only_to_loopback_is_marked_and_a_bad_line_skipped(tmp_pa
     monkeypatch.setattr(mod, "MAX_SOCKETS", 4)
     with pytest.raises(mod.Refused, match="holds 5 sockets, over the 4 the census takes"):
         mod.sockets(str(d))
+
+
+@needs_ansible
+def test_module_census_queries_the_host_in_a_dry_run(tmp_path):
+    case = _first(tmp_path)
+    r = run_role(tmp_path, "module_census", "main", case["extra_vars"], env=case["env"], check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    made = calls(tmp_path)
+    assert [c.split()[1] for c in made if c.startswith(("systemctl", "hnx"))] == [
+        "list-unit-files",
+        "list-units",
+        "broker",
+        "modules",
+    ]
+    assert not list((tmp_path / "census").iterdir())  # a dry run writes no answer
