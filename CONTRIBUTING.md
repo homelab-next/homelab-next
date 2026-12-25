@@ -369,6 +369,20 @@ seeds on every pull request. The `fuzz` workflow (`tools/fuzz_targets.py`) searc
 night. It is not a required check. A failing input is kept as the run's `fuzz-inputs` artifact and
 the message names the command that runs it again; commit that input with the fix.
 
+A Python function of the same kind has a property test with Hypothesis (a test dependency only;
+nothing in `homelabnext/` imports it): a file named `test_*_properties.py` beside the module's
+tests, each test decorated with `PROFILE` of `tests/hypothesis_profiles.py`, with one test that
+shows the property fails against a deliberately wrong reference. Pull requests run the `ci`
+profile (100 examples, the same ones every time). The `fuzz` workflow's nightly run uses `nightly`
+(ten times as many, new ones): a failure prints its smallest example and the run keeps it as the
+`property-failures` artifact. Run it that way with `HNX_HYPOTHESIS_PROFILE=nightly`, and commit a
+failing input as an `@example` with the fix.
+
+Whether a path stays inside a folder is judged by `homelabnext/_paths.py` (`escape`), not by a
+helper of your own: `make helpers-lint` fails on a new one. Its verdicts are in
+`conformance/fixtures/path_containment_vectors.json`, which the Go test of `pathscope.Within`
+reads too.
+
 ## Keeping pins current
 
 Every third-party version is pinned exactly where it can be (the exceptions, such as uv,

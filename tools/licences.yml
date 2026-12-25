@@ -57,6 +57,7 @@ python:
   httpx2: {spdx: BSD-3-Clause, kind: linked}
   httpx2-jsfetch: {spdx: BSD-3-Clause, kind: linked}
   huggingface-hub: {spdx: Apache-2.0, kind: linked}
+  hypothesis: {spdx: MPL-2.0, kind: linked}
   idna: {spdx: BSD-3-Clause, kind: linked}
   iniconfig: {spdx: MIT, kind: linked}
   isoduration: {spdx: ISC, kind: linked}
