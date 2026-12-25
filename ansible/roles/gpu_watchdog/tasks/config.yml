@@ -9,7 +9,7 @@
     state: directory
     mode: "{{ item.mode | default(omit) }}"
   loop:
-    # The conf dir is shared with other roles (needrestart keeps it 0700 for its token file): this role only
+    # The conf dir is shared with other roles (needrestart keeps its token file there): this role only
     # makes sure it exists and never sets its mode, or two roles flip it on every run.
     - {path: "{{ gpu_watchdog_conf_dir }}"}
     - {path: "{{ gpu_watchdog_libexec_dir }}", mode: "0755"}

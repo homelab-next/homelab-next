@@ -85,7 +85,7 @@
       ansible.builtin.file:
         path: "{{ prometheus_notify_auth_file | dirname }}"
         state: directory
-        mode: "0700"
+        mode: "0755"
     - name: Write the token
       ansible.builtin.copy:
         dest: "{{ prometheus_notify_auth_file }}"
@@ -131,7 +131,7 @@
       ansible.builtin.file:
         path: "{{ prometheus_route_auth_dir }}"
         state: directory
-        mode: "0700"
+        mode: "0755"
       when: prometheus_webhook_routes | length > 0
     - name: Write the route's webhook token
       ansible.builtin.copy:
