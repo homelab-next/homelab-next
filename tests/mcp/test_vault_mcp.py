@@ -2781,3 +2781,62 @@ def test_read_until_without_a_stamp_is_refused(vault, served):
     srv = state_served(served)
     err = append(srv, "one", "", **READ_ALL)
     assert err[0] is True and "go with stamp_fields" in str(err[1])
+
+
+def test_a_path_outside_the_scope_is_answered_with_the_scope_alone(vault, served):
+    (vault / "snapshot" / "secret.md").write_text("x\n")
+    (vault / "snapshot" / "elsewhere").mkdir()
+    srv = served()
+    said = (
+        "path is outside this caller's scope; you may read: agents/findings/example/, proposed/, "
+        "human/priorities.md, human/approved/"
+    )
+    for name, args in (
+        ("read_vault_file", {}),
+        ("read_vault_file", {"unit": "lines"}),
+        ("md_find", {"pattern": "x"}),
+    ):
+        for path in ("secret.md", "no-such.md"):  # one is there, one is not: the same text
+            assert tool(srv, name, {"path": path, **args}) == (True, said), (name, path)
+    listed = (
+        "prefix is outside this caller's scope; you may list: agents/findings/example/, "
+        "proposed/, human/approved/"
+    )
+    for prefix in ("elsewhere/", "no-such/"):
+        assert tool(srv, "list_vault_files", {"prefix": prefix}) == (True, listed), prefix
+    # the other lane's answer names its own entries only
+    err, text = tool(srv, "read_vault_file", {"path": "proposed/x.md"}, path="/mcp-shadow")
+    assert err and text.endswith(
+        "you may read: agents/findings/example-shadow/, human/priorities.md"
+    )
+
+
+def test_a_missing_proposed_folder_lists_as_empty_with_the_snapshot_time(vault, served):
+    srv = served()
+    os.utime(vault / "snapshot", (NOW.timestamp() - 3600,) * 2)
+    for _ in ("missing", "empty"):
+        err, out = tool(srv, "list_vault_files", {"prefix": "proposed/"})
+        assert not err and (out["entries"], out["total"]) == ([], 0), out
+        assert out["snapshot_time"] == "2027-01-10T08:30:15Z"
+        (vault / "snapshot" / "proposed").mkdir(exist_ok=True)
+        os.utime(vault / "snapshot", (NOW.timestamp() - 3600,) * 2)
+
+
+def test_a_missing_proposed_folder_stays_an_error_without_a_snapshot_time(vault, served):
+    srv = served()
+    os.utime(vault / "snapshot", (0, 0))
+    err, text = tool(srv, "list_vault_files", {"prefix": "proposed/"})
+    assert err and text == "not found, and the time of the snapshot is not known"
+    (vault / "snapshot").rename(vault / "gone")
+    err, text = tool(srv, "list_vault_files", {"prefix": "proposed/"})
+    assert err and "not available" in text
+
+
+def test_a_reader_of_proposed_gets_the_snapshot_time_too(tmp_path, vault, served):
+    doc = copy.deepcopy(DOC)
+    doc["callers"][0]["lanes"]["real"] = {"writable": [], "readable": ["proposed/"]}
+    os.utime(vault / "snapshot", (NOW.timestamp() - 3600,) * 2)
+    srv = served(callers=doc["callers"])
+    err, out = tool(srv, "list_vault_files", {"prefix": "proposed/"})
+    assert not err and out["total"] == 0 and out["snapshot_time"] == "2027-01-10T08:30:15Z"
+    assert "outbox_only" not in out

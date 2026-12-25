@@ -405,3 +405,72 @@ def test_the_environment_variable_names_the_contracts(tmp_path, monkeypatch):
     assert not notevault_mcp.load_settings(path).contracts
     monkeypatch.setenv("HNX_VAULT_CONTRACTS", named)
     assert list(notevault_mcp.load_settings(path).contracts) == ["health-checker"]
+
+
+def test_the_first_refusal_names_what_the_contract_and_the_tool_both_reject(tmp_path):
+    case = BY_ID["good-rows"]
+    vault, scope = server(tmp_path, case["contract"])
+    one, two = case["args"]["items"]
+    rows = [
+        {k: v for k, v in one.items() if k != "measured_at"},
+        {**two, "state": "x" * 251, "age_h": [1]},
+    ]
+    refused = write(vault, scope, {**case["args"], "items": rows})[1]["refused"]
+    assert "row 1 (host-a): rule measured-has-timestamp: measured_at needs a value" in refused
+    assert (
+        "row 2 (engine-a): items[1].state is one line of at most 240 characters, "
+        "no control characters (length sent: 251)"
+    ) in refused
+    assert "row 2 (engine-a): items[1].age_h is a string, number" in refused
+    # the attempts are as before: the third is written
+    assert write(vault, scope, {**case["args"], "items": rows})[1]["written"] is False
+    assert write(vault, scope, {**case["args"], "items": rows})[1]["written"] is True
+
+
+def test_many_of_one_kind_do_not_hide_the_other_and_the_list_is_capped(tmp_path):
+    case = BY_ID["good-rows"]
+    vault, scope = server(tmp_path, case["contract"])
+    row = case["args"]["items"][0]
+    rows = [{**row, "name": f"host-{i}", "state": "x" * (241 + i)} for i in range(20)]
+    del rows[0]["measured_at"]
+    rows += [{**row, "name": f"long-{i}", "last_ok": "today"} for i in range(2)]
+    refused = write(vault, scope, {**case["args"], "items": rows})[1]["refused"]
+    assert "rule measured-has-timestamp" in refused
+    assert "(length sent: 241)" in refused and "(length sent: 260)" not in refused
+    assert "- and 13 more kinds of problem" in refused
+    short = [{**row, "name": f"host-{i}", "last_ok": "today"} for i in range(2)]
+    refused = write(vault, scope, {**case["args"], "items": short})[1]["refused"]
+    assert "rows 1 (host-0), 2 (host-1): `last_ok` is an ISO-8601 UTC timestamp" in refused
+
+
+def test_a_verdict_the_contract_refuses_is_named_once(tmp_path):
+    case = BY_ID["good-rows"]
+    vault, scope = server(tmp_path, case["contract"])
+    row = {**case["args"]["items"][0], "verdict": "Not OK"}
+    refused = write(vault, scope, {**case["args"], "items": [row]})[1]["refused"]
+    assert "`verdict` is 'Not OK'; allowed" in refused and "lowercase slug" not in refused
+
+
+def test_without_a_contract_the_error_names_every_row_value_too(tmp_path):
+    doc = settings_doc(tmp_path, BY_ID["good-rows"]["contract"], contracts={})
+    vault = notevault_mcp.Vault(load(tmp_path, doc))
+    scope = notevault_mcp.Scope("health-checker", "real", vault.s.callers[0].lanes["real"])
+    args = {"title": "t", "status": "s", "body": "b"}
+    rows = [{"name": "a", "state": "x" * 300}, {"name": "b", "verdict": "No", "colour": 1}]
+    error, text = write(vault, scope, {**args, "items": rows})
+    assert error and notes(tmp_path) == []
+    assert "items[0].state is one line of at most 240" in text and "(length sent: 300)" in text
+    assert "items[1] has an unknown key 'colour'" in text
+    assert "items[1].verdict is a lowercase slug" in text
+    many = [{"name": "a", "last_ok": "today"}] * 12
+    assert write(vault, scope, {**args, "items": many})[1].endswith("; and 4 more")
+    error, text = write(vault, scope, {**args, "title": "t" * 500})
+    assert error and text.endswith("characters (length sent: 500)")
+
+
+def test_rows_over_the_byte_limit_are_said_with_their_size(tmp_path, monkeypatch):
+    case = BY_ID["good-rows"]
+    vault, scope = server(tmp_path, case["contract"])
+    monkeypatch.setattr(notevault_mcp, "ITEMS_BYTES_MAX", 100)
+    refused = write(vault, scope, case["args"])[1]["refused"]
+    assert "items render to at most 100 bytes; these render to " in refused

@@ -274,12 +274,19 @@ def explain(front: Mapping[str, Any], problems: Sequence[Problem]) -> str:
             groups[(p.kind, p.field, p.text)].append(p.row)
     rows = next((v for v in front.values() if isinstance(v, list)), [])
     lines = []
-    for (kind, fld, text), at in list(groups.items())[:_PROBLEMS_SHOWN]:
+    # counted apart, so that many of the contract's problems never hide a value that cannot be written
+    values = [g for g in groups.items() if g[0][0] == "bad-value"]
+    others = [g for g in groups.items() if g[0][0] != "bad-value"]
+    shown = others[:_PROBLEMS_SHOWN] + values[:_PROBLEMS_SHOWN]
+    for (kind, fld, text), at in shown:
         where = ""
         if at:
             where = f"row{'s' if len(at) > 1 else ''} {_some([_label(rows, i) for i in at])}: "
         if kind == "bad-value":
-            what = text
+            if not fld:
+                what = text
+            else:  # one row keeps the tool's own name for the place
+                what = f"items[{at[0]}].{fld} {text}" if len(at) == 1 else f"`{fld}` {text}"
         elif kind == "missing":
             what = f"`{fld}` is missing ({text})"
         elif kind == "value":
@@ -296,8 +303,8 @@ def explain(front: Mapping[str, Any], problems: Sequence[Problem]) -> str:
         else:
             what = f"`{fld}`: {text}"
         lines.append(f"- {where}{what}")
-    if len(groups) > _PROBLEMS_SHOWN:
-        lines.append(f"- and {len(groups) - _PROBLEMS_SHOWN} more kinds of problem")
+    if len(groups) > len(shown):
+        lines.append(f"- and {len(groups) - len(shown)} more kinds of problem")
     if any(k == "missing" and any(i is not None for i in at) for (k, _, _), at in groups.items()):
         lines.append(
             "Each value goes under its own key: do not put what belongs in a missing field into "
