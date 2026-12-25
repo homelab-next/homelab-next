@@ -1,6 +1,6 @@
 ---
 summary: 'The compute model: one vendor-neutral file per guest, its validation, generators for IaC, cloud-init, inventory, firewall and baselines, and applying them.'
-summary_of: outline:sha256:4036b9d038189842
+summary_of: outline:sha256:483e25841b2e3de4
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Compute (guest) model
@@ -10,7 +10,7 @@ render everything else from those files: infrastructure-as-code, hypervisor comm
 seeds, an Ansible inventory, registry hosts and backup jobs. Nothing here needs hardware: the
 whole chain is tested with golden files from a synthetic fleet.
 
-* Contract: `schemas/platform/guest.schema.json` (version 1.12, additive over 1.0 to 1.11; frozen copies in `schemas/_frozen/`).
+* Contract: `schemas/platform/guest.schema.json` (version 1.13, additive over 1.0 to 1.12; frozen copies in `schemas/_frozen/`).
 * Baseline set: `schemas/platform/baseline_set.schema.json` (version 1.2; `_baselines.yml` beside the guest files; [Baselines and defense layers](#baselines-and-defense-layers), ADR-0016).
 * Code: `homelabnext/compute/`. CLI: `hnx guests`.
 * Example fleet and goldens: `tests/compute/fleet/`, `tests/compute/golden/`.
@@ -32,7 +32,7 @@ network: {zone: data, ip: 198.51.100.40, gateway: inherit, firewall: enabled}
 capability: cap:lake-query
 capability_groups: [cap_lake, cap_query]
 backup: {policy: daily, retain: {daily: 7}, export_hook: lake-export}
-lifecycle: {on_boot: true, ignore_changes: [clone]}
+lifecycle: {on_boot: true, ignore_changes: [clone]}   # 1.13 adds protection: true (below)
 owners: {primary: data-team}
 baseline: {names: [server, sensitive]}   # 1.3: defense baselines from _baselines.yml
 status: live                              # 1.4: planned | live (default) | retired
@@ -69,6 +69,49 @@ target writes `backup = false` on that disk; the libvirt script has no backup jo
 The disk's content is then in no vzdump, so a restore does not bring it back. Validation refuses it
 on the first disk, and on anything but a VM with `provisioning: terraform` (nothing would render
 it).
+
+### Removal protection (`lifecycle.protection`)
+
+`lifecycle: {protection: true}` (1.13) sets the hypervisor's removal protection on a VM or a
+container. The Proxmox VE target writes `protection = true` (or `false`) on the resource; a file
+without the key gets no line, and the provider's default is false. libvirt has no such setting:
+its script ignores the key, and `virsh undefine` is not stopped. Validation refuses `true` on a
+host or on a guest with `provisioning: manual` (nothing would set it).
+
+What the flag does (read on Proxmox VE 9.3 and in bpg/proxmox 0.116.1):
+
+* Refused while it is set: removing the guest; removing one of a VM's disks (attached, unused,
+  saved memory state, cloud-init or CD drive); restoring a backup over the guest; handing a disk to
+  another guest. A container's volumes cannot be moved at all.
+* Not refused: stopping, shutting down and rebooting; growing a disk; moving a VM's disk to another
+  storage, also when the source copy is deleted; CPU, memory and network changes; rolling back to a
+  snapshot. A rollback to a snapshot taken before the flag was set removes the flag.
+* Setting or clearing it takes effect at once: no restart, and no pending change.
+* A backup carries the flag, so a copy restored from it (under a new number, say for a restore
+  test) is protected too and needs `qm set <vmid> --protection 0` before it can be removed.
+
+What an apply does when the flag is set. It does not make Terraform keep the guest running:
+
+* A plan that **removes or replaces** the guest (its file gone, a changed number or clone source)
+  stops the guest first, then the hypervisor refuses the removal. The apply fails and the guest is
+  **left stopped**. Read every plan.
+* The same for a plan that moves the cloud-init drive (its storage or interface): the VM is
+  stopped, then removing the old drive is refused.
+* A removed disk block fails the whole configuration update, even when the same apply clears the
+  flag.
+
+So deleting a protected guest, or one of its disks, takes **two steps**:
+
+1. Set `protection: false` (or remove the line), render, apply. The plan changes that one attribute.
+2. Then remove the guest file or the disk, render, read the plan, apply.
+
+A guest that Terraform does not manage: `qm set <vmid> --protection 0` (`pct set` for a
+container), then remove it.
+
+Drift: the provider reads the flag back, so a flag cleared by hand shows in the next plan (not when
+the guest's `lifecycle.ignore_changes` names `protection`: leave it out there). One set
+by hand with no line in the file shows (as a change back to false) only on a guest that Terraform
+did not clone from a template; on a clone the provider does not read it until the file says `true`.
 
 ## Validation
 

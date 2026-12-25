@@ -243,6 +243,13 @@ def virtiofs_dirs(g: Guest) -> list[Mapping[str, Any]]:
     return list(g.shared_dirs)
 
 
+def _protection(g: Guest) -> list[str]:
+    """The removal protection, the same argument on a VM and a container; nothing when the guest
+    file does not say it (the provider's default is false), so its output does not change."""
+    value = g.lifecycle.get("protection")
+    return [] if value is None else [f"  protection = {hq(value)}"]
+
+
 def _vm(fleet: Fleet, g: Guest) -> str:
     bridge, vlan = _bridge(fleet, g)
     mem = g.memory
@@ -251,6 +258,7 @@ def _vm(fleet: Fleet, g: Guest) -> str:
     if g.tags:
         L.append(f"  tags      = {hqlist(sorted(g.tags))}")
     L.append(f"  on_boot   = {hq(g.lifecycle.get('on_boot', True))}")
+    L += _protection(g)
     if g.gpu:
         L += ['  bios    = "ovmf"', '  machine = "q35"']
     L += _startup(fleet, g)
@@ -376,6 +384,7 @@ def _ct(fleet: Fleet, g: Guest) -> str:
         L.append(f"  tags         = {hqlist(sorted(g.tags))}")
     L += [
         f"  start_on_boot = {hq(g.lifecycle.get('on_boot', True))}",
+        *_protection(g),
         "  unprivileged  = true",
         *_startup(fleet, g),
         "",
