@@ -182,10 +182,9 @@ procedure is [docs/private-overlay.md](docs/private-overlay.md), "Bootstrapping 
   the batch 0039 to 0049 as the last group. Accepting one decides it; its implementation follows.
   Checked 2026-12-23: each listed record is accepted, superseded (0022) or deferred by the
   operator (0008, 0031, 0035, 0048; the item below).
-- [ ] **Decide the deferred records**: 0059 still reads `proposed`. The operator deferred six records on
-  2026-12-22 and on 2026-12-25 said yes to all six; 0008, 0031, 0035, 0048 and 0050 read `accepted`. 0059 names
-  its own condition (step 6 of its implementation plan, where a case's details arrive as a message), which is not
-  complete.
+- [x] **Decide the deferred records**: deferred on 2026-12-22; on 2026-12-25 the operator accepted all six (0008,
+  0031, 0035, 0048, 0050, 0059). Step 6 of 0059's implementation plan is still open; 0050's memory pass only
+  suggests. Each record says so.
 - [ ] **Confirm or overturn the defaults in pull request #59 (broker-only actors).** The first is
   ADR-0030 decision 1: a site's `--classes` table may not class a packaged capability or tier
   down. The second, that there is no per-record waiver for the tool-class floors, is in #59's

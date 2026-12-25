@@ -1,6 +1,6 @@
 ---
 summary: A scheduled pass, run by a stronger model, checks each agent's memory against its transcripts and promotes, corrects or retires it as sourced revisions.
-summary_of: outline:sha256:20385de93a54679b
+summary_of: outline:sha256:0967ea00e26bffc4
 build: none
 ---
 # ADR-0050: Agent memory is consolidated offline, by a stronger model
@@ -616,3 +616,9 @@ waits for ADR-0047's task evals.
   `purpose` claim on the key the profile has.
 - **No cap, or a cap that truncates.** Long injected context lowers adherence, and a cut drops
   entries unseen. Rejected.
+
+### 2026-12-25: the pass only suggests
+
+The operator accepted this record and answered on the same day that the memory pass only suggests. So the parts of
+decisions 4 and 5 that let a pass correct or retire an entry by itself are not to be built or switched on without a new
+word of the operator's. Whatever the pass finds goes out as a suggestion that a person or the owning agent takes up.
