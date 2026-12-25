@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from . import hud as H
@@ -169,14 +169,22 @@ def _fallback(ctx: H.Ctx, sid: str, state: str) -> str:
     return f"{ctx.source_title(sid)}: {'a warning' if state == 'warn' else 'needs attention'}"
 
 
-def _sources(ctx: H.Ctx, card: H.Item | None, key: str, state: str) -> tuple[str, str]:
+def _sources(
+    ctx: H.Ctx, card: H.Item | None, key: str, state: str, own: Sequence[str]
+) -> tuple[str, str]:
     """A source (or several) that cannot be read: who, never the error text."""
-    sids = card.of if card is not None and card.kind == "source" else (key.split("/", 1)[0],)
+    folded = card is not None and card.kind == "source"
+    sids = card.of if folded else (key.split("/", 1)[0],)
+    mine = tuple(s for s in sids if s in own) or sids
+    title = card.title if card is not None else ""
+    if len(mine) < len(sids):  # the card counts every topic's sources, a message its own
+        title = title.replace(f"{len(sids)} sources", f"{len(mine)} sources")
+    sids = mine
     names = W.names_text([ctx.source_title(s) for s in sids], 3)
     if len(sids) == 1:  # a message has no tag: its title says that this is not an alert
         title = UNREADABLE + ctx.source_title(sids[0])
     else:
-        title = card.title if card is not None else _fallback(ctx, sids[0], state)
+        title = title or _fallback(ctx, sids[0], state)
     return title, f"No fresh data from {names}"
 
 
@@ -199,34 +207,91 @@ def _private(ctx: H.Ctx, card: H.Item | None, key: str, state: str) -> tuple[str
     return said or (name if means else _fallback(ctx, sid, state)), means
 
 
+#: modules whose items name one thing of many: a disk, a pool, a guest's copy
+_THING_MODULES = frozenset({"backups", "hardware"})
+
+
+def _thing(ctx: H.Ctx, sid: str, item: str) -> str:
+    """The name in an item's id, in words: ``sda on host-a`` for ``host-a/dev/sda``, ``vm 7``."""
+    spec = ctx.specs.get(sid)
+    parts = item.split("/")
+    if spec is None or spec.mapping.get("module") not in _THING_MODULES or len(parts) < 2:
+        return ""
+    if not all(_HOST.fullmatch(p) for p in parts):
+        return ""
+    return " ".join(parts) if parts[0] in ("vm", "ct", "host") else f"{parts[-1]} on {parts[0]}"
+
+
+def _titled(ctx: H.Ctx, card: H.Item | None, key: str) -> str:
+    """The reading's title as a phone may show it; empty when it holds a machine form."""
+    r = ctx.readings.get(key)
+    title = card.title if card is not None else (r.name if r else "")
+    if r is not None and (card is None or card.kind == "status"):
+        title = title.replace(f" ({r.item})", "")
+    title = _URL.sub(_host, title)
+    return "" if "://" in title else _plain(title, (key, *_members(card, key)))
+
+
+def which(views: Mapping[str, Any], ctx: H.Ctx, card: H.Item | None, key: str, cid: str) -> str:
+    """Which thing a reading is about, for a message whose title cannot say it: one with no
+    label.  Empty for a private message, a folded card and a title that names its thing."""
+    sid, _module, item = key.split("/", 2)
+    if item == "_source" or (card is not None and card.kind != "status"):
+        return ""
+    if private(views, ctx, card, key, cid) or _titled(ctx, card, key):
+        return ""
+    return _thing(ctx, sid, item)
+
+
+def _place(ctx: H.Ctx, card: H.Item | None, sid: str) -> str:
+    """Where a backup copy is: two sources copy the same machine, and only this tells them
+    apart."""
+    spec = ctx.specs.get(sid)
+    if spec is None or spec.mapping.get("builtin") != "backup-snapshot-age":
+        return ""
+    if card is not None and card.kind != "status":
+        return ""
+    return str(ctx.source_words(sid).get("place") or "")
+
+
 def words(
-    views: Mapping[str, Any], ctx: H.Ctx, card: H.Item | None, key: str, cid: str, state: str
+    views: Mapping[str, Any],
+    ctx: H.Ctx,
+    card: H.Item | None,
+    key: str,
+    cid: str,
+    state: str,
+    own: Sequence[str] = (),
 ) -> tuple[str, str]:
     """``(title, body)`` of the message about ``card`` (None: the hub shows none for ``key``,
-    ``source/module/item`` or ``source/module/_source``)."""
+    ``source/module/item`` or ``source/module/_source``).  ``own``: for a card of sources, those
+    that are this message's topic's; the others are another message's."""
     sid, _module, item = key.split("/", 2)
     member = f"{sid}/_source" if item == "_source" else key
     hidden = private(views, ctx, card, member, cid)
     if item == "_source" or (card is not None and card.kind == "source"):
-        title, sentence = _sources(ctx, card, member, state)
+        title, sentence = _sources(ctx, card, member, state, own)
     elif hidden:
         title, sentence = _private(ctx, card, key, state)
     else:
         r = ctx.readings.get(key)
-        title = card.title if card is not None else (r.name if r else "")
         sentence = card.sentence if card is not None else (r.sentence if r else "")
         if r is not None and (card is None or card.kind == "status"):
-            title = title.replace(f" ({r.item})", "")
             if not W.adds(r):
                 sentence = ""
             sentence = sentence.removeprefix(f"{r.item}: ").replace(f" ({r.item})", "")
         of = (key, *_members(card, key))
-        title = _URL.sub(_host, title)
-        title = "" if "://" in title else _plain(title, of)
-        title = clean(title or _fallback(ctx, sid, state))
+        title = clean(_titled(ctx, card, key) or _fallback(ctx, sid, state))
         dropped = bool(sentence)
         sentence = "" if _LOCATION.search(sentence) else _plain(sentence, of)
         if not sentence and (dropped or len(title) > TITLE_MAX):  # something to go by
             check = _check(ctx, r if card is None or card.kind == "status" else None)
             sentence = ("" if _LOCATION.search(check) else _plain(check, of)) or title
+        place = _place(ctx, card, sid)
+        if place in title or place in sentence:
+            place = ""
+        said = ", ".join(x for x in (which(views, ctx, card, key, cid), place) if x)
+        if said:
+            said = said[:1].upper() + said[1:] if said == place else said
+            sentence = said if sentence in ("", title) else f"{said}: {sentence}"
     return clip(title, TITLE_MAX), body_of(sentence)
