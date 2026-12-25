@@ -296,7 +296,10 @@ agents from each other, not an account from itself.
   line, the number of findings and `consistency` stay the controller's. The mode (`shadow`,
   `enforce`) does not matter here. The answer is an ordinary result, `{written: false, refused}`,
   not an MCP error, because an agent runtime may pause a server after a few errors in a row; it
-  names rows, fields and what is expected. A finding is never lost over this: the third refusal of
+  names rows, fields and what is expected. It also names, in the same answer, every row value the
+  tool cannot write (too long, with the limit and the length sent; a wrong type; a bad time), so that
+  one correction can settle all of them. Each of the two sorts is cut after eight lines, with "and N
+  more". Without a contract the error names them too. A finding is never lost over this: the third refusal of
   one agent, with no more than 30 minutes between one and the next (counted in the server's memory over all its lanes and overlapping
   runs; a written finding or a restart starts at zero) writes it as sent. The answer is then
   `{path, written: true, fits: false}`, and the header key `contract_misfit` holds one line, "Rows do

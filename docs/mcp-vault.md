@@ -51,13 +51,17 @@ and files after them, each group in the chosen order. `limit` is 1 to `list_max`
 may see under that prefix, outbox and snapshot together), `offset`, `next_offset` (the offset for
 the next page, `null` when done) and `truncated` (more entries follow). To reach the oldest,
 page on `next_offset`; the newest are on the first page. Scope is the same as before: a prefix
-outside the caller's readable prefixes is refused, and pending outbox notes are listed (for
+outside the caller's readable prefixes is refused (the refusal, here and in every read, names the
+caller's own entries and nothing about what exists), and pending outbox notes are listed (for
 `proposed/` apart from the entries, below).
 
 ### `proposed/`: what waits, and what was only filed
 
 The outbox keeps its copy of a proposal after the note left the vault's `proposed/`. So for
-`proposed/` the `entries` and their `total` are the snapshot's alone: what waits for a person. A
+`proposed/` the `entries` and their `total` are the snapshot's alone: what waits for a person.
+Every answer has `snapshot_time`, the time of the snapshot (UTC), or `null` when it is not known. A
+`proposed/` that is empty or not there answers with `total` 0 and that time, so that a reader sees
+a sync that stopped; a missing folder without a known time, or a missing snapshot, is an error. A
 lane that may write there also gets:
 
 * `outbox_only`: a mark for each proposal that is in the outbox and not in the snapshot's
@@ -65,7 +69,6 @@ lane that may write there also gets:
   may still arrive before the `not-waiting` ones, each group cut in the chosen `order`;
   `outbox_only_total` counts them all). A decided one is not among them: it lies in
   `human/`. `read_vault_file` reads each of them, and `fields` covers them too.
-* `snapshot_time`: the time of the snapshot (UTC), or `null` when it is not known.
 
 | Mark | What the server sees |
 |---|---|

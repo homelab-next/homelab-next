@@ -230,6 +230,9 @@ INSTRUCTIONS = (
 )
 
 
+_SCOPE_SHOWN = 20  # entries named in the answer to a path outside the scope
+
+
 class SettingsError(ValueError):
     """The settings file is missing, malformed or unsafe."""
 
@@ -314,6 +317,20 @@ def matches(entries: Sequence[str], path: str) -> bool:
 
 def _allowed(scope: Lane, path: str, *, write: bool) -> bool:
     return matches(scope.writable, path) or (not write and matches(scope.readable, path))
+
+
+def _outside(scope: Lane, what: str) -> ToolError:
+    """The refusal of a read or a listing outside the scope, with what the caller may ask for
+    instead: its own settings entries only, so it says nothing about what exists."""
+    own = list(dict.fromkeys((*scope.writable, *scope.readable)))
+    verb = "read"
+    if what == "prefix":
+        own, verb = [e for e in own if e.endswith("/")], "list"
+    named = own[:_SCOPE_SHOWN]
+    if len(own) > len(named):
+        named.append(f"and {len(own) - len(named)} more")
+    may = f"you may {verb}: {', '.join(named)}" if named else f"there is nothing you may {verb}"
+    return ToolError(f"{what} is outside this caller's scope; {may}")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -701,7 +718,10 @@ def _line(value: Any, what: str, limit: int = 64) -> str:
         or len(value) > limit
         or _NO_CTRL.search(value)
     ):
-        raise ToolError(f"{what} is one non-empty line of at most {limit} characters")
+        long = (
+            f" (length sent: {len(value)})" if isinstance(value, str) and len(value) > limit else ""
+        )
+        raise ToolError(f"{what} is one non-empty line of at most {limit} characters{long}")
     return value
 
 
@@ -754,6 +774,7 @@ _ITEM_FIELDS = (
 # [type, null] as the plain type, so the model cannot send the null, only leave the key out.
 _ITEM_NULLED = ("measured_at", "last_ok", "age_h", "not_measured_reason")
 _ITEM_TEXT_MAX = 240
+_ITEM_PROBLEMS_SHOWN = 8  # in the error of a lane without a contract
 _ITEM_VERDICT = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 _ITEM_UTC = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|\+00:00)")
 _ITEM_TIMES = ("measured_at", "last_ok")
@@ -792,8 +813,10 @@ def _item_value(key: str, i: int, v: Any) -> str:
             or _NO_CTRL.search(v)
             or re.search("[\x85\u2028\u2029\ud800-\udfff]", v)
         ):
+            long = f" (length sent: {len(v)})" if len(v) > _ITEM_TEXT_MAX else ""
             raise ToolError(
-                f"{where} is one line of at most {_ITEM_TEXT_MAX} characters, no control characters"
+                f"{where} is one line of at most {_ITEM_TEXT_MAX} characters, "
+                f"no control characters{long}"
             )
         if key == "name" and not v.strip():
             raise ToolError(f"{where} is not empty")
@@ -813,25 +836,74 @@ def _items_yaml(args: Mapping[str, Any]) -> str:
         raise ToolError(f"items is a list of at most {ITEMS_MAX} objects")
     if not items:
         return f"{key}: []\n"
+    text, problems = _rows_yaml(key, items)
+    if problems:
+        named = [_problem_line(p) for p in problems[:_ITEM_PROBLEMS_SHOWN]]
+        if len(problems) > len(named):
+            named.append(f"and {len(problems) - len(named)} more")
+        raise ToolError("; ".join(named))
+    return text
+
+
+def _problem_line(p: finding_contract.Problem) -> str:
+    return f"items[{p.row}].{p.field} {p.text}" if p.kind == "bad-value" and p.field else p.text
+
+
+def _rows_yaml(key: str, items: list[Any]) -> tuple[str, list[finding_contract.Problem]]:
+    """The rows as front matter, and everything in them that cannot be written: every row and
+    field, not only the first. The text is complete only when there is no problem."""
     out = [f"{key}:\n"]
+    problems: list[finding_contract.Problem] = []
     filled = 0  # bytes the caller did not send: the size limit does not count them
+
+    def problem(kind: str, field: str, text: str, row: int | None) -> None:
+        problems.append(finding_contract.Problem("row-value", kind, field, text, row))
+
     for i, row in enumerate(items):
         if not isinstance(row, dict) or not row:
-            raise ToolError(f"items[{i}] is an object with some of: {', '.join(_ITEM_FIELDS)}")
-        bad = [k for k in row if k not in _ITEM_FIELDS]
-        if bad:
-            raise ToolError(
-                f"nothing was written: items[{i}] has an unknown key {str(bad[0])[:40]!r}; "
+            text = f"items[{i}] is an object with some of: {', '.join(_ITEM_FIELDS)}"
+            problem("bad-value", "", text, i)
+            continue
+        for bad in (k for k in row if k not in _ITEM_FIELDS):
+            text = (
+                f"nothing was written: items[{i}] has an unknown key {str(bad)[:40]!r}; "
                 f"allowed: {', '.join(_ITEM_FIELDS)}"
             )
+            problem("unknown-key", str(bad)[:40], text, i)
         full = {**dict.fromkeys(_ITEM_NULLED), **row}
         for n, k in enumerate(f for f in _ITEM_FIELDS if f in full):
-            out.append(f"{'  - ' if n == 0 else '    '}{k}: {_item_value(k, i, full[k])}\n")
+            try:
+                value = _item_value(k, i, full[k])
+            except ToolError as exc:
+                problem("bad-value", k, str(exc).removeprefix(f"items[{i}].{k} "), i)
+                continue
+            out.append(f"{'  - ' if n == 0 else '    '}{k}: {value}\n")
             filled += 0 if k in row else len(out[-1])
     text = "".join(out)
-    if len(text.encode()) - filled > ITEMS_BYTES_MAX:
-        raise ToolError(f"items render to at most {ITEMS_BYTES_MAX} bytes")
-    return text
+    if (size := len(text.encode()) - filled) > ITEMS_BYTES_MAX:
+        least = "at least " if problems else ""
+        said = f"items render to at most {ITEMS_BYTES_MAX} bytes; these render to {least}{size}"
+        problem("bad-value", "", said, None)
+    return text, problems
+
+
+def _value_problems(
+    args: Mapping[str, Any], known: Sequence[finding_contract.Problem]
+) -> list[finding_contract.Problem]:
+    """What the tool cannot write in the rows, without what ``known`` (the contract's problems and
+    the unknown keys) already says of the same row and field."""
+    items = args.get("items")
+    if not isinstance(items, list):
+        return []
+    said = {(p.row, p.field) for p in known if p.kind == "value"}
+    no_row = {p.row for p in known if p.kind in ("not-a-row", "missing")}
+    return [
+        p
+        for p in _rows_yaml(args.get("items_key", "items"), items)[1]
+        if p.kind != "unknown-key"
+        and (p.row, p.field) not in said
+        and not (not p.field and p.row is not None and p.row in no_row)
+    ]
 
 
 def _nulled_note(items: Any) -> dict[str, str]:
@@ -1694,7 +1766,7 @@ class Vault(CallerAuth):
         update where one applies, else the caller's outbox copy, else the snapshot. ``revision`` is
         None for a lane that has no state files. A file over :data:`WHOLE_MAX` is refused."""
         if not _allowed(scope.lane_scope, path, write=False):
-            raise ToolError("path is outside this caller's scope")
+            raise _outside(scope.lane_scope, "path")
         state = scope.lane_scope.state_files and matches(scope.lane_scope.writable, path)
         with _trees(self.s.root) as (snap, out):
             if state:
@@ -1719,7 +1791,7 @@ class Vault(CallerAuth):
         )):  # fmt: skip
             raise ToolError("offset is an integer >= 0 and limit an integer >= 1")
         if not _allowed(scope.lane_scope, path, write=False):
-            raise ToolError("path is outside this caller's scope")
+            raise _outside(scope.lane_scope, "path")
         if unit == "lines":
             return self._read_lines(scope, path, offset, limit)
         limit = self.s.read_max_bytes if limit is None else min(limit, self.s.read_max_bytes)
@@ -1900,9 +1972,10 @@ class Vault(CallerAuth):
             raise ToolError(f"limit is an integer from 1 to {self.s.list_max}")
         wanted = _field_names(args.get("fields", []), "fields")
         if not _allowed(scope.lane_scope, prefix, write=False):
-            raise ToolError("prefix is outside this caller's scope")
+            raise _outside(scope.lane_scope, "prefix")
         held: dict[int, set[str]] = {}  # what each tree holds, for the trees that have the folder
         marks: dict[str, str] | None = None
+        stamp: str | None = None
         with _trees(self.s.root) as (snap, out):
             synced = os.fstat(snap).st_mtime  # before its files are listed
             trees = [out, snap] if matches(scope.lane_scope.writable, prefix) else [snap]
@@ -1915,13 +1988,17 @@ class Vault(CallerAuth):
                     raise ToolError("prefix is refused (a link)") from None
             names: set[str] = set().union(*held.values())
             seen = bool(held)
-            if prefix == "proposed/" and out in trees:
-                with contextlib.suppress(_Refused):
-                    names -= _decided_copies(snap, out, names)
-                only = names - held.get(snap, set())
+            if prefix == "proposed/":
+                only: set[str] = set()
+                if out in trees:
+                    with contextlib.suppress(_Refused):
+                        names -= _decided_copies(snap, out, names)
+                    only = names - held.get(snap, set())
                 now = self._now().timestamp()
-                marks, stamp = _outbox_marks(out, only, held.get(snap), synced, now)
-                names -= only
+                found_marks, stamp = _outbox_marks(out, only, held.get(snap), synced, now)
+                if out in trees:
+                    marks = found_marks
+                    names -= only
             if scope.lane_scope.state_files and matches(scope.lane_scope.writable, prefix):
                 names.update(self._state_entries(out, prefix))
                 seen = seen or bool(names)
@@ -1929,7 +2006,11 @@ class Vault(CallerAuth):
         # error: an agent's first run looks for its previous one there
         named = (*scope.lane_scope.writable, *scope.lane_scope.readable)
         if not seen and not (prefix.startswith("agents/findings/") and prefix in named):
-            raise ToolError("not found")
+            if prefix != "proposed/":
+                raise ToolError("not found")
+            # no folder is "nothing waits", with the snapshot's time: an old one shows a stuck sync
+            if stamp is None:
+                raise ToolError("not found, and the time of the snapshot is not known")
         newest = order == "newest"
         dirs = sorted((n for n in names if n.endswith("/")), reverse=newest)
         files = sorted((n for n in names if not n.endswith("/")), reverse=newest)
@@ -1939,6 +2020,8 @@ class Vault(CallerAuth):
         more = end < len(ordered)
         out_doc = {"prefix": prefix, "entries": page, "total": len(ordered), "offset": offset,
                    "next_offset": end if more else None, "truncated": more}  # fmt: skip
+        if prefix == "proposed/":
+            out_doc["snapshot_time"] = stamp
         filed: list[str] = []
         if marks is not None:
             # what may still arrive is never cut off behind the settled ones, which pile up
@@ -1946,7 +2029,6 @@ class Vault(CallerAuth):
             filed = sorted(filed, key=lambda name: marks[name] == NOT_WAITING)[:limit]
             out_doc["outbox_only"] = {name: marks[name] for name in filed}
             out_doc["outbox_only_total"] = len(marks)
-            out_doc["snapshot_time"] = stamp
         if wanted:
             found: dict[str, dict[str, str]] = {}
             for name in page + filed:
@@ -2357,6 +2439,8 @@ class Vault(CallerAuth):
             try:
                 front = _front_to_be(args, title, status, severity, escalate)
                 problems = contract.problems(front) + _unknown_keys(contract, front)
+                # in the same answer: a refusal that names only one kind costs an attempt more
+                problems += _value_problems(args, problems)
                 if not problems:
                     _items_yaml(args)
             except ToolError as exc:  # a row value the tool cannot write: refused the same way
