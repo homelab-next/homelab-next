@@ -29,3 +29,9 @@
   register: orchestration_export
   changed_when: true
   tags: [backup, export]
+
+- name: Say what the check of the copy let through
+  ansible.builtin.debug:
+    msg: "{{ orchestration_export.stderr }}"
+  when: orchestration_export.stderr | default('') | length > 0
+  tags: [backup, export]

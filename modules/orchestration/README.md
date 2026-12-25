@@ -426,7 +426,12 @@ listing.jsonl}` as the service user: a consistent online copy of the database, *
 jsonl** (the slot's neutral format: one `{"table", "row"}` per line), and a sha256 listing with row
 counts; `backup` names only the data root in `backup-manifest.json`: the configuration directory holds the events token (`events.token`) and each runner home's `config.yaml` carries the gateway key, and it is re-rendered from the role's variables and the secret store by `install.yml`, so it is deliberately not in the file backup. A VM-level backup of the guest does carry them: protect that backup store accordingly. A
 database that is not a controller store, or fails `integrity_check`, is an error, never an empty
-export. `restore` (`orchestration_restore_source`) checks the export without writing (owner, modes,
+export. One finding passes, here and in `restore`, and the run says so in one line: rows missing from
+an index on an expression, when a throwaway copy checks `ok` with that index built anew. The host's
+SQLite may compute the expression differently from the controller's (`julianday` of a time ending in
+00.99975 s: 01.000 s in 3.46.1, 00.999 s from 3.49.0 on); the check never changes the store. A wrong
+entry in such an index reads the same while the number of entries is right: the table is whole then, and
+`REINDEX` by the controller's own SQLite version repairs the index. `restore` (`orchestration_restore_source`) checks the export without writing (owner, modes,
 a closed file set, single-link regular files, sizes, sha256, row counts, integrity, the job count),
 stops the unit, installs only the database (staged, hashed as staged and integrity-checked;
 the replaced store, with its `-wal` and `-shm`, is moved aside whole as

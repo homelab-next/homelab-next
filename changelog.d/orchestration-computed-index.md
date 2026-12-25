@@ -1,0 +1,4 @@
+---
+group: Fixed
+---
+The orchestration role's export (also the copy it takes before a release change) and restore no longer refuse a sound controller store because the host's SQLite computes an indexed expression differently from the controller's (`julianday` of a time ending in 00.99975 s gives 01.000 s in SQLite 3.46.1 and 00.999 s from 3.49.0 on, so `integrity_check` reports a row as missing from the index). Only rows missing from an index on an expression are let through, only when a throwaway copy checks `ok` with that index built anew, and the run says so in one line; the exported and the restored file keep every byte. A plain column's index, a partial index, a wrong number of entries and a damaged page are refused as before, and a refused restore now names SQLite's finding when the check gives one.

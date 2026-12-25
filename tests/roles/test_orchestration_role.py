@@ -24,6 +24,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import socket
 import sqlite3
 import subprocess
@@ -32,6 +33,7 @@ import threading
 import time
 from pathlib import Path
 
+import jinja2
 import pytest
 import yaml
 from rolerun import fake, run_cases, run_role
@@ -1310,6 +1312,209 @@ def test_restore_refuses_a_corrupt_database_whose_listing_agrees_with_it(tmp_pat
     assert r.returncode != 0 and "not a sound controller database" in out, out
     assert sha(live) == before
     assert not (var / ".controller.db.restore").exists()  # no staged copy is left behind
+
+
+# ------------------------------------------- a computed index another SQLite release wrote
+# A time ending in 00.99975 s is 00.999 s for SQLite 3.49.0 and later, 01.000 s for 3.46.1. Whichever this
+# machine has, a store below holds the other one's value for one row: its index is built with a CASE that
+# gives it, and then takes the definition the controller writes.
+
+BY_TIME = "CREATE INDEX by_time ON jobs(COALESCE(submitted_by, ''), julianday(created_at))"
+OTHER_RELEASE = (
+    BY_TIME,
+    BY_TIME.replace("created_at", "CASE run_id WHEN 'run-7' THEN '{other}' ELSE created_at END"),
+)
+NOT_RUN_7 = "run_id != 'run-7'"
+JOBS = 150
+
+
+def indexed_store(path: Path, definition: str, built: str) -> Path:
+    """A store in WAL mode, as the controller's is, with one index: ``definition``, ``built`` otherwise."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("CREATE TABLE jobs (run_id TEXT PRIMARY KEY, submitted_by TEXT, created_at TEXT)")
+    con.execute("CREATE TABLE notes (body TEXT)")
+    con.execute("INSERT INTO notes VALUES ('one')")
+    day = "2026-01-01T00:"
+    con.executemany(
+        "INSERT INTO jobs VALUES (?, 'agent-a', ?)",
+        [(f"run-{i}", f"{day}{i // 60:02d}:{i % 60:02d}.999750234Z") for i in range(JOBS)],
+    )
+    values = (f"{day}00:07.999750234Z", f"{day}00:07.999Z", f"{day}00:08.000Z")
+    here, early, late = con.execute(
+        "SELECT julianday(?), julianday(?), julianday(?)", values
+    ).fetchone()
+    assert here in (early, late) and early != late
+    con.execute(built.format(other=values[2] if here == early else values[1]))
+    con.execute("PRAGMA writable_schema=1")
+    con.execute("UPDATE sqlite_master SET sql = ? WHERE sql LIKE 'CREATE%INDEX%'", (definition,))
+    con.commit()
+    con.close()
+    return path
+
+
+def findings(db: Path) -> list[str]:
+    with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro&immutable=1", uri=True)) as con:
+        return [row[0] for row in con.execute("PRAGMA integrity_check")]
+
+
+def export_of(db: Path, d: Path) -> Path:
+    """An export of ``db`` whose listing vouches for its bytes, whatever they hold."""
+    d.mkdir(mode=0o700)
+    (d / "controller.db").write_bytes(db.read_bytes())
+    (d / "jobs.jsonl").write_text("")
+    rows = [
+        {"key": "controller.db", "tables": {"jobs": JOBS}},
+        {"key": "jobs.jsonl", "rows": 0},
+    ]
+    (d / "listing.jsonl").write_text("".join(json.dumps(x) + "\n" for x in rows))
+    relisted(d)
+    for f in d.iterdir():
+        f.chmod(0o600)
+    return d
+
+
+LET_THROUGH = "let through: 1 row(s) missing from the computed index(es) by_time, as when another SQLite version"
+
+
+def test_the_export_takes_a_row_another_sqlite_release_indexed(tmp_path, binary):
+    r, v = main(tmp_path, binary)
+    assert r.returncode == 0, r.stdout + r.stderr
+    var = tmp_path / "var" / "orchestration"
+    indexed_store(var / "controller.db", *OTHER_RELEASE)
+    r = run_role(tmp_path, ROLE, "export", v, env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "export: controller.db: " + LET_THROUGH in r.stdout, r.stdout
+    # the copy holds the entry as the controller wrote it, not one this library made
+    assert findings(var / "export" / "controller.db") == ["row 8 missing from index by_time"]
+    assert sorted(p.name for p in (var / "export").iterdir()) == [
+        "controller.db", "jobs.jsonl", "listing.jsonl"]  # fmt: skip
+
+
+def test_the_restore_takes_a_row_another_sqlite_release_indexed_and_keeps_every_byte(
+    tmp_path, binary
+):
+    r, v = main(tmp_path, binary)
+    assert r.returncode == 0, r.stdout + r.stderr
+    var = tmp_path / "var" / "orchestration"
+    d = export_of(indexed_store(tmp_path / "s.db", *OTHER_RELEASE), tmp_path / "exp")
+    assert findings(d / "controller.db") == ["row 8 missing from index by_time"]
+    r = restore(tmp_path, v, d)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "restore: controller.db: " + LET_THROUGH in r.stdout, r.stdout
+    assert (var / "controller.db").read_bytes() == (d / "controller.db").read_bytes()
+    assert not list(var.glob("controller.db-*")) and not list(var.glob(".controller.db.*"))
+
+
+ROLE_VARS = Path(ROLE) / "vars" / "main.yml"
+
+
+def role_script(name: str, scratch: Path, *args) -> subprocess.CompletedProcess:
+    """One of the role's inline scripts, rendered from its variables and run as the role runs it, with
+    ``scratch`` for its temporary files: it leaves none."""
+    vars_ = yaml.safe_load(ROLE_VARS.read_text())
+    text = jinja2.Template(vars_[name]).render(vars_)
+    r = subprocess.run(
+        ["python3", "-I", "-c", text, *map(str, args)],
+        env={**os.environ, "TMPDIR": str(scratch)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert not list(scratch.iterdir())
+    return r
+
+
+def export_and_restore(tmp_path: Path, db: Path):
+    """The export of ``db``, and the restore of a listed copy of it, each into an empty directory:
+    (the finished run, a file it makes only when it takes the database)."""
+    out, live, scratch = (tmp_path / name for name in ("out", "live", "scratch"))
+    for made in (out, live, scratch):
+        made.mkdir(mode=0o700)
+    d = export_of(db, tmp_path / "exp")
+    ids = (os.getuid(), os.getgid())
+    r = role_script("orchestration_export_script", scratch, db, out)
+    yield r, out / "listing.jsonl"
+    r = role_script("orchestration_restore_script", scratch, "apply", d, live, *ids)
+    yield r, live / "controller.db"
+
+
+@pytest.mark.parametrize(
+    "index, says", [((BY_TIME, BY_TIME), ""), (OTHER_RELEASE, LET_THROUGH)], ids=["same", "other"]
+)
+def test_only_a_row_let_through_is_worth_a_line(tmp_path, index, says):
+    for r, made in export_and_restore(tmp_path, indexed_store(tmp_path / "s.db", *index)):
+        assert r.returncode == 0 and made.is_file(), r.stderr
+        assert says in r.stderr and len(r.stderr.splitlines()) == bool(says), r.stderr
+
+
+ONE_EACH = "CREATE UNIQUE INDEX one_each ON jobs(CASE WHEN run_id IN ({}) THEN 'x' ELSE run_id END)"
+
+
+@pytest.mark.parametrize(
+    "definition, built, finding",
+    [
+        (BY_TIME, f"{BY_TIME} WHERE {NOT_RUN_7}", "wrong # of entries in index by_time"),
+        # some releases count no entries of a partial index: the row is their only finding
+        (f"{BY_TIME} WHERE submitted_by != ''", f"{BY_TIME} WHERE submitted_by != '' AND {NOT_RUN_7}",
+         "row 8 missing from index by_time"),
+        ("CREATE INDEX who ON jobs(submitted_by)", f"CREATE INDEX who ON jobs(submitted_by) WHERE {NOT_RUN_7}",
+         "wrong # of entries in index who"),
+        ("CREATE INDEX who ON jobs(submitted_by)",
+         "CREATE INDEX who ON jobs(CASE run_id WHEN 'run-7' THEN 'agent-b' ELSE submitted_by END)",
+         "row 8 missing from index who"),
+        # two rows of one value under a unique index: it cannot be built anew
+        (ONE_EACH.format("'run-7', 'run-8'"), ONE_EACH.format("'run-8'"), "UNIQUE constraint failed"),
+    ],
+    ids=["computed lacks a row", "partial computed lacks a row", "plain lacks a row", "plain wrong value",
+         "computed not unique"],
+)  # fmt: skip
+def test_an_index_that_is_really_wrong_is_refused_by_export_and_restore(
+    tmp_path, definition, built, finding
+):
+    db = indexed_store(tmp_path / "s.db", definition, built)
+    assert findings(db) != ["ok"]
+    for r, made in export_and_restore(tmp_path, db):
+        assert r.returncode != 0 and " refused: " in r.stderr and finding in r.stderr, r.stderr
+        assert not made.exists() and "let through" not in r.stderr
+
+
+def test_lost_entries_are_seen_where_the_entry_count_is_reported_after_the_rows(tmp_path):
+    """Some SQLite releases say "wrong # of entries" after the rows, past the default limit of 100 lines."""
+
+    class CountLast:
+        def __init__(self, con):
+            self.con, self.backup = con, con.backup
+
+        def execute(self, sql):
+            asked = re.fullmatch(r"PRAGMA integrity_check(?:\((\d+)\))?", sql)
+            if not asked:
+                return self.con.execute(sql)
+            lines = [row[0] for row in self.con.execute("PRAGMA integrity_check(1000000)")]
+            lines.sort(key=lambda line: line.startswith("wrong # of entries"))
+            return [(line,) for line in lines[: int(asked[1] or 100)]]
+
+    db = indexed_store(tmp_path / "s.db", BY_TIME, f"{BY_TIME} WHERE run_id = 'run-7'")
+    shared: dict = {}
+    exec(yaml.safe_load(ROLE_VARS.read_text())["orchestration_integrity_py"], shared)
+    with contextlib.closing(sqlite3.connect(db)) as con:
+        found, note = shared["integrity"](CountLast(con))
+    assert found != ["ok"] and note == ""
+
+
+def test_a_damaged_page_beside_another_release_s_row_is_refused_by_export_and_restore(tmp_path):
+    db = indexed_store(tmp_path / "s.db", *OTHER_RELEASE)
+    with contextlib.closing(sqlite3.connect(db)) as con:
+        ((page,),) = con.execute("PRAGMA page_size")
+        ((root,),) = con.execute("SELECT rootpage FROM sqlite_master WHERE name = 'notes'")
+    raw = bytearray(db.read_bytes())
+    at = (root - 1) * page + 3  # the leaf page's number of cells: one more than it holds
+    raw[at : at + 2] = (2).to_bytes(2, "big")
+    db.write_bytes(raw)
+    for r, made in export_and_restore(tmp_path, db):
+        assert r.returncode != 0 and "let through" not in r.stderr, r.stderr
+        assert not made.exists()
 
 
 def test_restore_keeps_the_replaced_store_and_refuses_when_one_is_kept(tmp_path, binary):

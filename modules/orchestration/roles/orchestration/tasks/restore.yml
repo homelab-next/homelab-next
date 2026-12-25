@@ -36,7 +36,12 @@
               {{ ['python3', '-I', '-c', orchestration_restore_script, 'apply', orchestration_restore_source,
                   orchestration_data_root, (orchestration_restore_ids.results[0].stdout | trim),
                   (orchestration_restore_ids.results[1].stdout | trim)] }}
+          register: orchestration_restored
           changed_when: true
+        - name: Say what the check of the database let through
+          ansible.builtin.debug:
+            msg: "{{ orchestration_restored.stderr }}"
+          when: orchestration_restored.stderr | default('') | length > 0
       always:
         - name: Start the controller again
           ansible.builtin.command:
