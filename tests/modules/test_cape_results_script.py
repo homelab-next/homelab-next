@@ -5,6 +5,8 @@ a results tree and one summary record; nothing but ``report.json`` is read; a sn
 from __future__ import annotations
 
 import json
+import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -78,6 +80,19 @@ def test_a_missing_field_is_null_and_a_malformed_report_is_refused(tmp_path):
     (d / "reports" / "report.json").write_text("{not json")
     out = run("export", ana, res)
     assert out.returncode == 2 and "task 2" in out.stderr
+
+
+def test_a_snapshot_folder_is_owner_only_under_an_open_umask(tmp_path):
+    ana, res, snaps = tmp_path / "analyses", tmp_path / "results", tmp_path / "snaps"
+    analysis(ana, "9", REPORT)
+    run("export", ana, res)
+    before = os.umask(0o022)
+    try:
+        assert run("snapshot", res, snaps).returncode == 0
+    finally:
+        os.umask(before)
+    (snap,) = list(snaps.iterdir())
+    assert stat.S_IMODE(snap.stat().st_mode) == 0o700  # the stage, renamed
 
 
 def test_a_snapshot_is_checked_and_restores_and_a_tampered_one_is_refused(tmp_path):

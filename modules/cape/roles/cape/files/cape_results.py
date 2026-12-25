@@ -137,6 +137,8 @@ def snapshot(results: Path, base: Path) -> int:
     if not files:
         die("nothing to snapshot: the results tree is empty")
     shutil.rmtree(stage, ignore_errors=True)
+    base.mkdir(parents=True, exist_ok=True)
+    stage.mkdir(mode=0o700)  # owner-only from the start; it keeps the mode as the snapshot
     lines = []
     for src in files:
         key = src.relative_to(results).as_posix()
