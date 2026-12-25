@@ -452,7 +452,10 @@ def test_a_field_of_the_wrong_form_drops_the_line_and_is_counted_not_quoted(tria
     r = go(finished=[done(**change)])
     assert r.stdout.strip().endswith(", 1 dropped")
     assert lines() == [] and log.read_text() == ""
-    assert r.stderr == f"triage-log: 1 line(s) dropped (field={field}, bad form)\n"
+    # a score that is no whole number also leaves the row out of the results
+    left_out = field == "score" and type(change["max_score"]) is not int
+    said = "1 rows left out: max_score is no whole number\n" if left_out else ""
+    assert r.stderr == f"{said}triage-log: 1 line(s) dropped (field={field}, bad form)\n"
 
 
 def test_a_running_row_with_a_completion_stamp_is_dropped(triage):
@@ -576,3 +579,18 @@ def test_every_line_stands_alone_under_one_key(triage):
         assert line.startswith(b'{"hnx_triage": {') and line.endswith(b"}}\n")
         doc = json.loads(line)
         assert list(doc) == ["hnx_triage"] and list(doc["hnx_triage"]) == LINE_KEYS
+
+
+@pytest.mark.parametrize("score", ["missing", None, "foo.doc", True, 1.5])
+def test_a_row_without_a_whole_score_is_left_out_and_counted_not_quoted(box, score):
+    _, cfg, run = box
+    bad = row("2ghiJKL", score=score)
+    if score == "missing":
+        del bad["max_score"]
+    r = run("results", [row(), bad, row("3mnoPQR", score=150.0)])
+    assert r.returncode == 0, r.stderr
+    out = Path(cfg["results_dir"])
+    assert sorted(p.name for p in out.glob("*.json")) == ["1abcDEF.json", "3mnoPQR.json"]
+    assert json.loads((out / "3mnoPQR.json").read_text())["max_score"] == 150
+    assert r.stdout == "results: 2 written, 0 already present\n"
+    assert r.stderr == "1 rows left out: max_score is no whole number\n"

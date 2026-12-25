@@ -210,6 +210,13 @@ def triage_stamp(value: object, field: str) -> str:
     return text
 
 
+def whole_score(value: object) -> int:
+    """A summary's score; BadField unless it is a whole number (1200.0 is one, True is not)."""
+    if type(value) is int or (type(value) is float and value.is_integer()):
+        return int(value)
+    raise BadField("max_score")
+
+
 def triage_line(row: dict, running: bool, cfg: dict) -> str:
     """One log line built from the checked fields alone; BadField when any of them fails."""
     sid, sha, account = row.get("sid"), row.get("sha256"), row.get("submitter")
@@ -321,7 +328,7 @@ def triage_run(cfg: dict, finished_rows: list[dict]) -> tuple[int, int]:
 def cmd_results(cfg: dict) -> int:
     out = Path(cfg["results_dir"])
     out.mkdir(parents=True, exist_ok=True)
-    written = skipped = 0
+    written = skipped = left_out = 0
     env = {"HNX_LOOKBACK_DAYS": str(int(cfg["lookback_days"]))}
     logging = bool(cfg.get("triage_log", {}).get("path", ""))
     finished: list[dict] = []
@@ -336,12 +343,17 @@ def cmd_results(cfg: dict) -> int:
         if target.exists():
             skipped += 1
             continue
+        try:  # counted, never quoted: the value comes from what was submitted
+            score = whole_score(row.get("max_score"))
+        except BadField:
+            left_out += 1
+            continue
         doc = {
             "sid": sid,
             "sha256": row["sha256"],
             "files": row["files"],
-            "max_score": int(row["max_score"]),
-            "verdict": verdict(int(row["max_score"]), cfg["verdict"]),
+            "max_score": score,
+            "verdict": verdict(score, cfg["verdict"]),
             "services_run": row["services"],
             "started_utc": utc(row["started"]),
             "ended_utc": utc(row["ended"]),
@@ -349,6 +361,8 @@ def cmd_results(cfg: dict) -> int:
         }
         atomic_write(target, (json.dumps(doc, sort_keys=True, indent=2) + "\n").encode(), 0o600)
         written += 1
+    if left_out:
+        print(f"{left_out} rows left out: max_score is no whole number", file=sys.stderr)
     summary = f"results: {written} written, {skipped} already present"
     if logging:
         dropped, deferred = triage_run(cfg, finished)
