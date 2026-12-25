@@ -20,6 +20,12 @@
     dest: "{{ trivy_delta_script }}"
     mode: "0750"
 
+- name: Install the running kernel's check (its flaws, which the root filesystem scan never names on Debian)
+  ansible.builtin.copy:
+    src: trivy-running-kernel.py
+    dest: "{{ trivy_kernel_script }}"
+    mode: "0750"
+
 - name: Install the intake sender and its root-only configuration (when trivy_intake_url is set)
   when: trivy_intake_url != ''
   block:

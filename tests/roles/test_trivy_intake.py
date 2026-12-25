@@ -156,6 +156,9 @@ def write_scan(state: Path, rootfs=None, images=None, last_run="0"):
         (state / "images" / f"image-{i}.json").write_text(json.dumps(report))
     if last_run is not None:
         (state / "last-run").write_text(last_run + "\n")
+        # written after the scan (test_trivy_running_kernel.py): here a kernel with no flaw
+        kernel = {"Results": [], "RunningKernel": "linux-image-6.12.9-amd64 6.12.9-1"}
+        (state / "running-kernel.json").write_text(json.dumps(kernel))
 
 
 def config(tmp_path, url, key=KEY) -> Path:
@@ -514,7 +517,8 @@ def test_a_failed_scan_fails_the_job_after_the_files_are_written_and_sent(
     installed = {"/usr/local/libexec/homelabnext/trivy-scan": str(tmp_path / "bin" / "scan")}
     ran, failed = run_unit(unit, dict(os.environ), installed)
     assert failed is unit_fails
-    assert ran == ["scan", "sbom-delta", "intake-send", "grep"]  # both get a partial scan too
+    # all three get a partial scan too
+    assert ran == ["scan", "sbom-delta", "trivy-running-kernel", "intake-send", "grep"]
     assert (tmp_path / "state" / "last-run").read_text().strip() == str(scanner_exit)
     assert (tmp_path / "state" / "rootfs.json").exists()
 

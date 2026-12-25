@@ -3,10 +3,10 @@
 # hnx-script:
 #   id: trivy-intake-send
 #   kind: job
-#   purpose: After the nightly Trivy scan, post the host's whole scan (the root filesystem and every container image) as one snapshot to the vulnerability-intake receiver; never fail the scan, and do nothing when no configuration file exists.
+#   purpose: After the nightly Trivy scan, post the host's whole scan (the root filesystem, the running kernel and every container image) as one snapshot to the vulnerability-intake receiver; never fail the scan, and do nothing when no configuration file exists.
 #   owner: platform
 #   trigger: [role:trivy]
-#   inputs: the root-only configuration file (url= and key=), the scan's reports (rootfs.json, images/*.json) and its last-run status under the role's state directory
+#   inputs: the root-only configuration file (url= and key=), the scan's reports (rootfs.json, running-kernel.json, images/*.json) and its last-run status under the role's state directory
 #   outputs: one HTTPS POST (gzip JSON, X-API-Key) to the receiver and one journal line; no file is written
 #   installs_to: /usr/local/libexec/homelabnext/trivy-intake-send
 #   exit:
@@ -20,8 +20,12 @@ One POST is the host's whole scan, a snapshot ``{schema_version, host, scanned_a
 absent from a later snapshot is read as fixed, but only for what the scan covered.  A partial scan is
 sent with ``not_scanned``: the images the scan wrote to ``images/failed``, ``rootfs`` when the root
 filesystem scan failed (its old report on disk is then not read, and ``scanned_at`` is the time of
-``last-run``), and any report that cannot be read.  Only a missing ``last-run`` (the scan did not
-finish) sends nothing.  A clean scan (no findings) is sent: it is the proof the host was scanned.
+``last-run``), and any report that cannot be read.  The running kernel's flaws (``trivy-running-kernel``)
+are findings of the host itself, and ``running_kernel`` names the package and version that was scanned, also
+with no finding.  When they could not be told it is empty and ``not_scanned`` holds ``running-kernel: `` and
+the reason.  Only a missing
+``last-run`` (the scan did not finish) sends nothing.  A clean scan (no findings) is sent: it is the
+proof the host was scanned.
 """
 
 from __future__ import annotations
@@ -107,6 +111,21 @@ def load(path: Path) -> dict[str, Any]:
     return doc
 
 
+def kernel_findings(state: Path, finished: float) -> tuple[str, list[dict[str, Any]], str]:
+    """The running kernel that was scanned (package and version) and its findings; or "", none and the
+    reason.  The report is written after ``last-run``: an older one is another night's."""
+    path = state / "running-kernel.json"
+    try:
+        if path.stat().st_mtime < finished:
+            raise Skip("older than the scan")
+        doc = load(path)
+    except (Skip, OSError):
+        doc = {}
+    if doc.get("RunningKernel"):
+        return str(doc["RunningKernel"]), findings_of(doc, ""), ""
+    return "", [], str(doc.get("NotScanned") or "its check left no result")
+
+
 def failed_names(state: Path) -> list[str]:
     """What the scan wrote to ``images/failed``: the images it could not scan, and ``rootfs``."""
     try:
@@ -138,6 +157,11 @@ def snapshot(state: Path, host: str) -> dict[str, Any]:
             scanned = rootfs.stat().st_mtime
         except (Skip, OSError):
             not_scanned.append("rootfs")
+    kernel, of_kernel, reason = kernel_findings(state, finished)
+    if not kernel:
+        not_scanned.append(f"running-kernel: {reason}"[:300])
+    # first: an unsigned kernel is in both reports, the receiver keeps the first, and this title may say more
+    findings = of_kernel + findings
     for path in sorted((state / "images").glob("*.json")):
         try:
             report = load(path)
@@ -152,6 +176,7 @@ def snapshot(state: Path, host: str) -> dict[str, Any]:
         "scanned_at": stamp.isoformat().replace("+00:00", "Z"),
         "findings": findings,
         "not_scanned": list(dict.fromkeys(not_scanned)),
+        "running_kernel": kernel,
     }
 
 
