@@ -31,12 +31,15 @@ reads: every one of these fields is optional to a reader.
 
 Two more job kinds need no container: ``sqlite`` copies every file a glob matches through SQLite's
 online backup API (a consistent snapshot of a live database, read-only on the source), and checks
-the copy (``PRAGMA integrity_check`` is ``ok`` and it holds a table); ``tree`` writes a gzip tar of a
-directory, minus the listed exclusions, and checks it reads back.  A glob that matches nothing or a
-tree that is empty is a failure, not an empty success.  A tree job may narrow itself with ``include`` (patterns for
-the names at the top of the tree; nothing else is kept) and may say ``may_be_empty: true`` for a folder that is written
-while it is read: a missing or empty folder and files that vanish during the copy are then a ``note`` in the manifest,
-and the last copy stays.
+the copy (it holds a table, and ``PRAGMA integrity_check`` is ``ok``).  One finding is let through, and
+said in the journal: rows missing from an index on an expression, when the check is ``ok`` with that index
+built anew.  The SQLite here may compute the expression differently from the one that wrote the file; the
+build is rolled back, so the copy is not changed.  ``tree`` writes a gzip tar of a directory, minus the
+listed exclusions, and checks it reads back.  A glob that matches nothing or a tree that is empty is a
+failure, not an empty success.  A tree job may narrow itself with ``include`` (patterns for the names at
+the top of the tree; nothing else is kept) and may say ``may_be_empty: true`` for a folder that is written
+while it is read: a missing or empty folder and files that vanish during the copy are then a ``note`` in
+the manifest, and the last copy stays.
 
 A ``tree`` job can also quiesce the source before it tars it (products whose live files are no
 database: the object store's metadata database, the dataflow engine's stored flow and repositories).
@@ -86,6 +89,7 @@ TABLE = re.compile(r"^[A-Za-z0-9_$]{1,64}\Z")
 FILE_KINDS = ("sqlite", "tree")
 FINISH_WAIT_MAX = 5400  # the unit's TimeoutStartSec is 2 h: the command and the tar need the rest
 FINISH_POLL_S = 5
+MISSING_ROW = re.compile(r"row \d+ missing from index (.+)\Z")
 # Stage in a directory only root can reach: export_dir is bind-mounted into (and often owned by) the
 # database/app container, so anything root builds inside it can be swapped for a symlink (CWE-59/367).
 STAGE_BASE = os.environ.get("HNX_EXPORT_STAGE_ROOT") or "/var/lib/homelabnext/export-stage"
@@ -339,8 +343,44 @@ def dump_to(doc, service, remote_argv, dest_dir, name, kind):
     return name
 
 
+def computed_index(db, name):
+    """Does the index hold an expression's value, not only plain columns?"""
+    return any(cid == -2 for (cid,) in db.execute("SELECT cid FROM pragma_index_xinfo(?)", (name,)))
+
+
+def integrity(db, label):
+    """``ok``, or what ``PRAGMA integrity_check`` finds wrong with the copy.
+
+    SQLite releases may compute an expression differently: ``julianday`` of a time ending in 00.99975 s is
+    00.999 s from 3.49.0 on and 01.000 s in 3.46.1. A row that a newer library wrote is then "missing" from an
+    index on that expression for this one, with nothing damaged. So rows missing from such an index are no
+    fault when the copy is ``ok`` with the index built anew, which is undone: the copy stays as the server
+    wrote it. Everything else (a plain column's index, a wrong number of entries, a page) is a fault. All lines
+    are asked for: some releases report a wrong number of entries after the rows, past the default limit."""
+    found = [row[0] for row in db.execute("PRAGMA integrity_check(1000000000)")]
+    rows = [MISSING_ROW.match(line) for line in found]
+    if not found or not all(rows):
+        return found[0] if found else "no answer"
+    names = sorted({m[1] for m in rows})
+    if not all(computed_index(db, name) for name in names):
+        return found[0]
+    db.execute("BEGIN")
+    try:
+        for name in names:
+            db.execute('REINDEX "{}"'.format(name.replace('"', '""')))
+        verdict = db.execute("PRAGMA integrity_check").fetchone()[0]
+    finally:
+        db.execute("ROLLBACK")
+    if verdict == "ok":
+        print(
+            f"hnx-export-run: {label}: sound; {len(rows)} row(s) are missing from the computed index(es)"
+            f" {', '.join(names)} only for this SQLite version; the copy is kept as written"
+        )
+    return verdict
+
+
 def copy_sqlite(src, dest):
-    """Online backup of a live SQLite file, then prove the copy: integrity_check ok and a table in it."""
+    """Online backup of a live SQLite file, then prove the copy: ``integrity`` ok and a table in it."""
     regular_source(src)
     tmp = dest + ".tmp"
     with contextlib.suppress(FileNotFoundError):
@@ -354,7 +394,7 @@ def copy_sqlite(src, dest):
             os.umask(old)
         try:
             source.backup(target)
-            verdict = target.execute("PRAGMA integrity_check").fetchone()[0]
+            verdict = integrity(target, os.path.basename(src))
             tables = target.execute(
                 "select count(*) from sqlite_master where type = 'table'"
             ).fetchone()[0]
