@@ -535,11 +535,16 @@ read. Rules (group `hnx-hardware`):
 | `ContainerCrashLooping` | restarts rose by 3 or more in 30 minutes (a tight loop) | 0 | critical |
 | `ContainerRestartingRepeatedly` | restarts rose by 3 or more in 3 hours (a slow loop: the 2026-12-02 Trino Metaspace loop restarted every 40 to 80 minutes and never reached 3 in 30) | 0 | warning |
 | `ContainerNotRunning` | the restart policy is `always` or `unless-stopped` (`should_run`) and it is not running | `prometheus_alert_container_down_for` (10m) | critical |
-| `ContainerUnhealthy` | its healthcheck fails | `prometheus_alert_container_unhealthy_for` (10m) | warning |
+| `ContainerUnhealthy` | its healthcheck fails and it is not stopped | `prometheus_alert_container_unhealthy_for` (10m) | warning |
 
 `ContainerNotRunning` also fires for a container stopped on purpose with a keep-up policy: remove it
 (`docker compose down`) or set its policy to `no`. The log pipeline's own `LogPipelineCrashLooping`
 is a separate rule and is left alone. A container that is removed leaves no series and no alert.
+
+Docker reports a container with a healthcheck as unhealthy once it has stopped, whatever it read before.
+`ContainerUnhealthy` therefore leaves a stopped one out (`hw_container_running == 0`): one that should run is
+`ContainerNotRunning`'s; one whose restart policy does not keep it up (`no`, `on-failure`) raises neither,
+whether it was stopped or crashed. With no running series at all the rule still fires.
 
 Both container rules skip a container that has no Compose project, and one labelled
 `privilege=service` with `app=assemblyline`: AssemblyLine's scaler starts its service containers

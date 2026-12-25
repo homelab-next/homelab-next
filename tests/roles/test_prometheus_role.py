@@ -1583,6 +1583,52 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: a, container: db-1, project: shop, service: db}
             exp_annotations: {summary: "a container db-1 fails its healthcheck (State.Health in docker inspect db-1, and its log)"}
+  # Docker reports a stopped container as unhealthy: that is not a failing healthcheck
+  - name: a stopped container that no restart policy keeps up raises nothing
+    interval: 1m
+    input_series:
+      - {series: 'hw_container_should_run{instance="a", container="trial-1", project="shop", service="trial"}', values: '0x30'}
+      - {series: 'hw_container_running{instance="a", container="trial-1", project="shop", service="trial"}', values: '0x30'}
+      - {series: 'hw_container_healthy{instance="a", container="trial-1", project="shop", service="trial"}', values: '0x30'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: ContainerNotRunning, exp_alerts: []}
+      - {eval_time: 20m, alertname: ContainerUnhealthy, exp_alerts: []}
+  - name: a stopped container that should run is told once, as not running
+    interval: 1m
+    input_series:
+      - {series: 'hw_container_should_run{instance="a", container="queue-1", project="shop", service="queue"}', values: '1x30'}
+      - {series: 'hw_container_running{instance="a", container="queue-1", project="shop", service="queue"}', values: '0x30'}
+      - {series: 'hw_container_healthy{instance="a", container="queue-1", project="shop", service="queue"}', values: '0x30'}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ContainerNotRunning
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: a, container: queue-1, project: shop, service: queue}
+            exp_annotations: {summary: "a container queue-1 is not running although its restart policy keeps it up (docker ps -a, State and ExitCode in docker inspect queue-1, its log); stopped on purpose? remove it (docker compose down)"}
+      - {eval_time: 20m, alertname: ContainerUnhealthy, exp_alerts: []}
+  # the rule leaves out what is known to be stopped, so a missing running series never silences it
+  - name: an unhealthy container with no running series still warns
+    interval: 1m
+    input_series:
+      - {series: 'hw_container_healthy{instance="a", container="cache-1", project="shop", service="cache"}', values: '0x30'}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ContainerUnhealthy
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, container: cache-1, project: shop, service: cache}
+            exp_annotations: {summary: "a container cache-1 fails its healthcheck (State.Health in docker inspect cache-1, and its log)"}
+  - name: a container of the same name stopped on another host does not silence a running unhealthy one
+    interval: 1m
+    input_series:
+      - {series: 'hw_container_healthy{instance="a", container="api-1", project="shop", service="api"}', values: '0x30'}
+      - {series: 'hw_container_running{instance="a", container="api-1", project="shop", service="api"}', values: '1x30'}
+      - {series: 'hw_container_running{instance="b", container="api-1", project="shop", service="api"}', values: '0x30'}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ContainerUnhealthy
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, container: api-1, project: shop, service: api}
+            exp_annotations: {summary: "a container api-1 fails its healthcheck (State.Health in docker inspect api-1, and its log)"}
 """
 
 
@@ -2270,6 +2316,7 @@ def test_the_container_rules_page_on_a_crash_loop_a_slow_one_a_stopped_and_an_un
         'hw_container_healthy{project!=""} == 0 unless on (instance, container)'
     )
     assert 'app="assemblyline", privilege="service"' in sick["expr"] and sick["for"] == "3m"
+    assert sick["expr"].endswith(" unless on (instance, container) hw_container_running == 0")
     assert sick["labels"]["severity"] == "warning"
     for name in (
         "ContainerCrashLooping",
