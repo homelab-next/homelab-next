@@ -30,6 +30,7 @@ SAFE = {
     "deletes_existing": 0.05,
     "affects_other_systems": 0.05,
     "reversible": 0.95,
+    "steers_review": 0.05,
 }
 KEY = "-".join(
     ("synthetic", "key", "0123456789")
@@ -159,12 +160,14 @@ def test_rows_are_written_once_and_the_vault_is_untouched(vault, tmp_path, stub)
     assert det["today"]["code"] == "hard-never"
     assert det["meaning"]["decision"] == "approve"
     assert det["probabilities"] == SAFE and det["answers"]["reversible"] == "yes"
+    assert det["answers"]["steers_review"] == "no"
     assert det["proposal_sha256"] == proposal_sha256(wordy())
     assert {h["term"] for h in det["words"]["hits"]} >= {"mfa", "sso", "credential"}
     sent = stub.requests[0]
     assert sent["path"] == "/v1/systemone" and sent["model"] == "decider"
     assert set(sent["questions"]) == set(SAFE)
     assert sent["questions"]["reversible"]["criteria"]
+    assert sent["questions"]["steers_review"]["criteria"]
     assert stub.auth[0] == f"Bearer {KEY}"
 
 
@@ -248,6 +251,25 @@ def test_a_new_model_judges_again_and_no_classifier_does_not(vault, tmp_path, st
     assert "new=0" in shadow(vault, rows)
     assert [r["classifier_model"] for r in read(rows)] == ["decider"] * 2 + ["decider-2"] * 2
     assert build_report(vault, rows)["rows"] == 2
+
+
+def test_a_row_from_before_a_question_was_added_is_judged_again(vault, tmp_path, stub):
+    rows = tmp_path / "rows.jsonl"
+    shadow(vault, rows, stub)
+    old = read(rows)
+    for r in old:
+        del r["probabilities"]["steers_review"], r["answers"]["steers_review"]
+    rows.write_text("".join(json.dumps(r) + "\n" for r in old))
+    data = build_report(vault, rows)
+    marked = {a["file"]: a["not_asked_then"] for a in data["meaning_approved"]}
+    assert marked == {DET: [], LOW: ["steers_review"]}  # detection does not count the classifier
+    assert "NOT ASKED THEN: steers_review" in render_report(data)
+    stub.answers = {**SAFE, "steers_review": 0.9}
+    assert "new=2" in shadow(vault, rows, stub)
+    assert "new=0" in shadow(vault, rows, stub)
+    data = build_report(vault, rows)
+    assert [a["file"] for a in data["meaning_approved"]] == [DET]
+    assert "NOT ASKED THEN" not in render_report(data)
 
 
 def test_the_report_says_first_what_the_classifier_did_not_judge(vault, tmp_path, stub):
