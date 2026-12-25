@@ -21,7 +21,7 @@ from conformance.fakes.gateway_usage_api import (
     FakeUsage,
     records,
 )
-from conformance.protocols.inference import TurnRecordsGateway, TurnSource, turn_problems
+from conformance.protocols.inference import TurnRecordsGateway, TurnSource, is_name, turn_problems
 from conformance.suites.inference import SUITE
 from homelabnext.conform.adapters.gateway_usage import (
     MAX_COUNT,
@@ -33,6 +33,7 @@ from homelabnext.conform.adapters.gateway_usage import (
 )
 from homelabnext.conform.core import run_checks
 from homelabnext.status.model import parse_iso
+from tests.conform.test_conform_turn_records import NOT_NAMES
 
 TURN_CHECKS = [s.id for s in SUITE.specs if "turn-records" in s.requires]
 PLAIN = "http://gateway.example.internal:4100"  # no-raw-endpoint: allow a URL the reader refuses
@@ -267,3 +268,93 @@ def test_a_reader_key_whose_value_is_the_admin_keys_is_refused():
         list(make(base_url=gw.url, env=env).turns(LO, HI, TAGS))
     assert READER_KEY not in str(exc.value)
     assert not gw.requests  # refused before the key was sent
+
+
+class _LyingFloat(float):
+    """Says it is inside any range it is compared with, whatever its value."""
+
+    def __gt__(self, other):
+        return True
+
+    def __lt__(self, other):
+        return True
+
+    def __ge__(self, other):
+        return True
+
+    def __le__(self, other):
+        return True
+
+
+class _LyingInt(int):
+    """The same lie for the integer options."""
+
+    def __gt__(self, other):
+        return True
+
+    def __lt__(self, other):
+        return True
+
+    def __ge__(self, other):
+        return True
+
+    def __le__(self, other):
+        return True
+
+
+@pytest.mark.parametrize(
+    "timeout",
+    [-1, 0.0, 601, 1e308, float("nan"), float("inf"), "5", _LyingFloat(-1.0), _LyingFloat(1e308)],
+)
+def test_the_reader_refuses_a_timeout_outside_its_range_before_any_connection(timeout):
+    """-1 fails a read with a ValueError from the socket and 1e308 with an OverflowError, neither
+    of them a turn source error; the range is checked on a plain float, so a subclass whose
+    comparisons lie is judged by its value."""
+    with pytest.raises(UsageError, match="0 < timeout <= 600"):
+        UsageReader("https://gateway.example.com", timeout=timeout)
+
+
+@pytest.mark.parametrize("timeout", [0.5, 1, 15.0, 600, _LyingFloat(15.0)])
+def test_an_accepted_timeout_is_stored_as_a_plain_float(timeout):
+    stored = UsageReader("https://gateway.example.com", timeout=timeout).timeout
+    assert type(stored) is float and stored == float(timeout)
+
+
+@pytest.mark.parametrize("max_pages", [_LyingInt(-1), True, 1e308, 10.0, "10"])
+def test_max_pages_is_a_plain_positive_int(max_pages):
+    with pytest.raises(UsageError, match="max_pages is positive"):
+        UsageReader("https://gateway.example.com", max_pages=max_pages)
+
+
+def test_an_accepted_max_pages_is_stored_as_a_plain_int():
+    reader = UsageReader("https://gateway.example.com", max_pages=_LyingInt(3))
+    assert type(reader.max_pages) is int and reader.max_pages == 3
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "secret:llm-gateway/master_key",
+        "secret:llm-gateway/master.key",
+        "secret:llm_gateway/master-key",
+        "secret:llm.gateway/master/key",
+    ],
+)
+def test_every_spelling_of_the_master_key_is_refused(key):
+    """Each of these is delivered in the master key's own variable, so each is the master key."""
+    with pytest.raises(UsageError, match="admin key"):
+        UsageReader("https://gateway.example.com", key)
+
+
+def test_the_adapter_and_the_record_share_one_name_rule():
+    """The adapter maps a value the record would refuse to null, so a gateway's odd name costs
+    that one field, never the whole window (a refused turn wedged every later sync)."""
+    for value in [*NOT_NAMES, "hosted//models/x", "sonnet@vertex.example.com"]:
+        for field, key in (
+            ("deployment", "model"),
+            ("model_role", "model_role"),
+            ("call_type", "call_type"),
+        ):
+            (turn,) = turn_from_record(records()[0] | {field: value}, ["run-0001"])
+            assert turn_problems(turn) == [], (field, value)
+            assert turn[key] == (value if is_name(key, value) else None), (field, value)

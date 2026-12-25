@@ -54,7 +54,7 @@ controller's database (four readers, one of which also **writes** to it), and ru
 inside the previous IdP's database container. Each pins a product's private schema and volume
 path; any of them blocks replacing that product. The counter-example already exists: the gateway
 turn source reads LiteLLM's spend-log API with a viewer key, explicitly not a database grant
-(`homelabnext/conform/adapters/litellm_spend_log.py`).
+(the `litellm_spend_log` adapter, removed on 2026-12-25).
 
 **What a module creates elsewhere is not collected.** The realm generator makes one OIDC client
 per `auth: idp` service row, labelled only `description: owner <owner>`; DNS aliases come from

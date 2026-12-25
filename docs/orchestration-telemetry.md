@@ -1,6 +1,6 @@
 ---
 summary: 'Orchestration telemetry: the job finished event contract, privacy rule, data flow, turn sources, hub page, export, the fleet record, paging, recommendations.'
-summary_of: outline:sha256:4eed0096fd0257e1
+summary_of: outline:sha256:a880c77a1743552e
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Orchestration telemetry
@@ -79,13 +79,13 @@ as `agent.activity`'s summary tier ([status](status.md) ([[status]]) section 6):
 - a turn is the **neutral turn record** (`TURN_FIELDS` in `conformance/protocols/inference.py`):
   the gateway's id of the call, the matched tag, start time, duration, time to first token,
   model role (the alias asked for, ADR-0007), model, call type, status, HTTP error code, token
-  counts, cache-read tokens, cache hit, cost. The adapter reduces its product's row to it (for
-  LiteLLM, `api_base`, `user`, `end_user`, the client address, the key hash, the rest of
-  `metadata` and any message or response column are dropped, and a name the record would refuse
-  is null rather than kept), and the store refuses any record with another field or a value of
+  counts, cache-read tokens, cache hit, cost. The adapter reduces its gateway's record to it (of
+  the own gateway's usage record, the key alias, owner, served role, TLP verdict, error word and
+  any other field are dropped, and a name the record would refuse is null rather than kept), and
+  the store refuses any record with another field or a value of
   the wrong kind (`turn_problems`), so a new adapter cannot widen what is kept. `call_type` is the
-  gateway's own name for the kind of call (LiteLLM: `acompletion` and so on): opaque, per
-  provider, for display and grouping only. The names follow one rule, `is_name`, which the
+  gateway's own name for the kind of call (the own gateway: `chat` or `embedding`): opaque, per
+  gateway, for display and grouping only. The names follow one rule, `is_name`, which the
   record and every adapter share. `model` is up to 512 of `A-Za-z0-9._:/@-`, and may start with
   `/` (a vLLM path), `./` (llama-server's `-m ./models/x.gguf`; never `..`) or a drive letter
   (`C:/models/x.gguf`), or hold `//` (`hosted_vllm//models/x`), `@` before a version
@@ -214,7 +214,7 @@ of the import is a configuration error (exit 2). The factory must be one the mod
 reader) is never called from a flag. A declaration is `{"make": {"secrets": [...], "options":
 {name: type}}}`, both keys optional (anything else, or a malformed one, is exit 2). With
 `options`, the factory takes only those options, each converted to its type (`str`, `int`,
-`float`, `bool`: `true`/`false`, or `secret`: a `secret:` name only); the LiteLLM adapter types
+`float`, `bool`: `true`/`false`, or `secret`: a `secret:` name only); the shipped adapter types
 all of its own. Every option, the flags included, gets the same checks: no value may be a URL
 with userinfo (`--gateway-url` too); `key` (`--key`) and every option declared secret take only
 a `secret:` name; and an option the factory does not type whose name holds a credential stem as
@@ -229,72 +229,23 @@ a new adapter plus those checks, with no change to the hub.
 
 | Adapter (`--turn-source`) | Gateway | Read path |
 |---|---|---|
-| `homelabnext.conform.adapters.litellm_spend_log:make` | LiteLLM | `GET /spend/logs/v2` with a viewer key (below) |
 | `homelabnext.conform.adapters.gateway_usage:make` | the lab's own gateway (ADR-0038) | `GET /v1/usage` with the telemetry reader's key (below) |
 
-Each adapter's checks run against a loopback fake of its API serving a recorded-shape fixture
-(`tests/conform/test_conform_litellm_turn_source.py`,
-`tests/conform/test_conform_gateway_usage_turn_source.py`). The LiteLLM lab target skips them for
-now: a lab run must first send a tagged call and name its window (a follow-up). The own gateway's
-target (`targets/inference-own-gateway.yml`) does that: it sends tagged calls of the run, served
-and refused, then reads them back ([LLM gateway](llm-gateway.md), "Running the suite against the
-lab's own gateway").
-
-#### LiteLLM: the spend-log API with a viewer key
-
-`GET /spend/logs/v2` (LiteLLM's paginated spend-log API), with a LiteLLM virtual key whose user has
-the `proxy_admin_viewer` role (sees all spend, cannot create keys, change settings or call models)
-and `allowed_routes: ["/spend/logs/v2"]`, named by secret: `secret:llm-gateway/key-telemetry-reader`,
-delivered as `HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER`. The reader refuses the master key (by
-the variable it is delivered in, so no other spelling of its name gets past), a literal value, credentials in the URL, plain http to anything but loopback (unless
-`--allow-plaintext`), redirects and proxies. It also refuses, when it is built, a `timeout` (the
-wait for each page request, `--turn-source-option timeout=<seconds>`, default 15) outside
-0 < t <= 600 seconds, a `page_size` outside 1 to 1000 and a `max_pages` below 1, so a bad value
-exits 2 at startup.
-
-Why not a read-only Postgres role on `LiteLLM_SpendLogs`:
-
-1. The API is LiteLLM's supported interface; the table is its ORM's internals, migrated by
-   releases on a fast-moving patch line ([LLM gateway](llm-gateway.md)).
-2. The list endpoint leaves out `messages`, `response` and `proxy_server_request`; a `SELECT` on
-   the table hands over prompts and answers whenever prompt storage is on, plus key hashes and
-   client addresses. Least privilege is the API.
-3. The schema belongs to the gateway's own role and is re-created by migrations, so a grant would
-   have to be redone after each one; the database also needs no network path from the hub.
-
-The gateway spec declares it: `telemetry_reader: {key: secret:llm-gateway/key-telemetry-reader}`
-(the [orchestrator example](../examples/llm-orchestrator-gateway/gateway.yml) does). `hnx gen
-gateway render` then writes, into `litellm/keys.json`, a user `hnx-telemetry-reader-<spec name>`
-with role `proxy_admin_viewer` and `models: ["no-default-models"]`, and a key `telemetry-reader`
-owned by it with `allowed_routes: ["/spend/logs/v2"]` and the same model block. What confines
-the key is `allowed_routes`: LiteLLM 1.103.3 checks it for every role, the master key's included,
-before any role check (`route_checks.py`, `should_call_route`), and no route lies under
-`/spend/logs/v2/`. The rest is a second guard, narrower than it sounds: the viewer role does
-*not* refuse inference in that release (an LLM route passes `non_proxy_admin_allowed_routes_check`
-before the viewer branch is reached), and `no-default-models` stops only a request that names a
-model, from a key with no team. The viewer role is there because it reads every row of the spend
-logs (another role sees only its own), so the reader sees every call's metadata, and prompts and
-answers too when `store_prompts_in_spend_logs` is on.
-
-Provisioning (`hnx gen gateway provision`) first refuses a keys file that grants more than a spec
-declares (any user but this shape; on any key `key_type`, which LiteLLM turns into other routes,
-`team_id`, which lifts the model block, `permissions`, or a model list naming every model; a
-reader key with any other field), so a hand-edited or stale file cannot create an admin. Then it
-creates the user before its key, with `auto_create_key: false` so no undeclared key appears, puts
-a hand-widened role or model list back on the next run, and prunes the key like any other when
-the spec drops the reader; the user, which holds nothing once its key is gone, stays. The audit of
-`keys.json` (`--check`) applies the same rules. The operator only stores the key's value under the secret name. A reader created by hand
-under the earlier instructions is not found by alias: delete that key and user on the gateway.
+The adapter's checks run against a loopback fake of that API serving a recorded-shape fixture
+(`tests/conform/test_conform_gateway_usage_turn_source.py`). The own gateway's target
+(`targets/inference-own-gateway.yml`) also runs them on a real binary: it sends tagged calls of
+the run, served and refused, then reads them back ([LLM gateway](llm-gateway.md), "Running the
+suite against the lab's own gateway").
 
 #### The lab's own gateway: `GET /v1/usage` with the telemetry reader's key
 
 The own gateway (ADR-0038 decision 6) writes one usage record per admission decision past the key
 and `model` checks, and serves them over `GET /v1/usage?start=<unix>&end=<unix>&tag=<tag>` to the
 telemetry reader's key (the rendered `gateway.json`'s `telemetry_reader`; default
-`secret:llm-gateway/key-telemetry-reader`, as for LiteLLM). The gateway also lets its admin key
+`secret:llm-gateway/key-telemetry-reader`). The gateway also lets its admin key
 read the route, but the adapter refuses the master key by the variable it is delivered in, so the
 hub never holds a key that can call every model. Callers tag a request with one `X-HNX-Tag` header
-field (the turn record's `gateway_tag` pattern), never `x-litellm-tags`.
+field (the turn record's `gateway_tag` pattern).
 
 - **One read per tag**, `[start, end]` in whole seconds, `end` included. The gateway returns the
   earliest 10000 records by time and `truncated: true` when more matched; the adapter asks again
@@ -310,22 +261,23 @@ field (the turn record's `gateway_tag` pattern), never `x-litellm-tags`.
   `cache_read_tokens` and `cache_hit` are null when the upstream reported no cache figure. The key
   alias and owner, the served role, `stream`, `fallbacks`, `usage_estimated`, the TLP verdict and
   the contract's error word are never read out.
+- **Transport and settings.** The reader refuses, when it is built, the admin key by the variable
+  it is delivered in (so no other spelling of its name gets past), a literal key, credentials in
+  the URL, plain http to anything but loopback (unless `--allow-plaintext`), a `timeout` (the wait
+  for each page request, `--turn-source-option timeout=<seconds>`, default 15) outside
+  0 < t <= 600 seconds and a `max_pages` below 1, so a bad value exits 2 at startup. It follows no
+  redirect and uses no proxy.
 - **`count`.** Refusals are aggregated to at most one record per second per identical refusal,
   with a `count` (ADR-0038 amendment, R17). The turn record has no count and the hub counts turns,
   so a record of `count` *n* becomes *n* turns, `<turn_id>` then `<turn_id>.2` to `<turn_id>.<n>`
   (stable across reads). A refusal has no tokens or cost, so this adds turns, never spend. A
   key's overflow record (`aggregated_overflow: true`) carries no tag, so no job's turns include it.
 
-#### Enabling tagging on LiteLLM
+#### Tagging
 
-- The controller sends every model request of a job with the header `x-litellm-tags: <gateway_tag>`
-  (the job-scoped hermes home's model config sets it). LiteLLM records it in
-  `LiteLLM_SpendLogs.request_tags` (LiteLLM's "request tags").
-- Tag tracking needs virtual keys and the database, which the supported LiteLLM shape already
-  requires ([LLM gateway](llm-gateway.md), "Running LiteLLM: the supported shape").
-- `general_settings.reject_clientside_metadata_tags` must stay unset or false, or LiteLLM drops
-  client tags; spend logs must stay on (`disable_spend_logs` unset). Prompt storage in the spend
-  log is not needed and should stay off.
+- The controller puts the job's `gateway_tag` in each session's spec, and the agent runtime sends
+  it with every model request of the job as `X-HNX-Tag: <gateway_tag>`. The gateway records it in
+  the call's usage record.
 - Only jobs routed through a gateway whose turn source is read have turns. A job on a direct
   backend or a cloud provider has none: the page shows **no gateway data**, never zeros, and the rollup's turn sums
   are null.

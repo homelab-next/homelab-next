@@ -14,8 +14,8 @@ R10, R10', R11 and R17) and maps each record to the neutral turn record
 ``HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER``): the key the rendered config's
 ``telemetry_reader`` names, which may call ``/v1/usage`` and no model.  The gateway also lets its
 admin key read the route; this reader refuses the master key by the variable it is delivered in,
-as the spend-log reader does, and a key whose value is the admin key's (the value of
-``HNX_SECRET_LLM_GATEWAY_MASTER_KEY``, when that is set), so the hub never holds a key that can call every model.
+and a key whose value is the admin key's (the value of ``HNX_SECRET_LLM_GATEWAY_MASTER_KEY``, when
+that is set), so the hub never holds a key that can call every model.
 
 **Paging.** One read is ``[start, end]`` in whole unix seconds (``end`` included) for one tag;
 the gateway returns the earliest 10000 matching records by ``ts`` and ``"truncated": true`` when
@@ -46,7 +46,7 @@ as not the gateway's, and so is a ``count`` above :data:`MAX_COUNT`, a page of m
 :data:`MAX_RECORDS` records, and a read that would yield more than ``MAX_RECORDS * max_pages``
 turns.
 
-Transport as the spend-log reader's: https with verification (``ca_file`` for a private CA), plain
+Transport: https with verification (``ca_file`` for a private CA), plain
 http only to loopback or with ``allow_plaintext``; no redirect is followed and no proxy is used,
 so the key never reaches another origin; the reply is read bounded.
 """

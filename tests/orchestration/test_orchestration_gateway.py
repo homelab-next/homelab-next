@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Per-turn records through a turn source: the join by tag, read windows and settling, and the
-store refusing a record outside the neutral turn shape.  The source is the first adapter on a
-loopback fake of its gateway's log, or an in-memory fake source.  The adapter's own rules (the
+store refusing a record outside the neutral turn shape.  The source is the gateway's adapter on a
+loopback fake of its usage log, or an in-memory fake source.  The adapter's own rules (the
 allow-list, the key, the transport, paging) are tested in
-``tests/conform/test_conform_litellm_turn_source.py``."""
+``tests/conform/test_conform_gateway_usage_turn_source.py``."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import copy
 import json
 
 import pytest
-from orch_helpers import KEY_ENV, NEVER, T0, FakeSpendLogs, body, examples, turn_source
+from orch_helpers import KEY_ENV, NEVER, T0, FakeGateway, body, examples, turn_source
 
 from conformance.protocols.inference import TURN_FIELDS, TurnSourceError
 from homelabnext.orchestration.gateway import MAX_WINDOW_S, SLACK_S, _span, sync_turns
@@ -38,23 +38,23 @@ class Source:
 
 def test_sync_joins_turns_by_tag_and_settles_only_finished_jobs(filled):
     just_after = parse_iso("2026-01-01T03:01:00Z")  # run-0004 finished a minute ago
-    with FakeSpendLogs() as gw:
+    with FakeGateway() as gw:
         got = sync_turns(filled, turn_source(gw), now=just_after)
     assert got == {"jobs": 4, "turns": 4, "settled": 3, "refused": 0}
     # the four jobs sit within an hour of each other: read together from the first start time
     # (00:00:12, less the slack) to now, in windows of at most an hour
-    assert sorted({(r["start_date"], r["end_date"]) for r in gw.requests}) == [
-        ("2025-12-31 23:58:12", "2026-01-01 00:44:09"),
-        ("2026-01-01 00:44:09", "2026-01-01 01:30:06"),
-        ("2026-01-01 01:30:06", "2026-01-01 02:16:03"),
-        ("2026-01-01 02:16:03", "2026-01-01 03:01:00"),
+    assert sorted({(iso(int(r["start"])), iso(int(r["end"]))) for r in gw.requests}) == [
+        ("2025-12-31T23:58:12Z", "2026-01-01T00:44:09Z"),
+        ("2026-01-01T00:44:09Z", "2026-01-01T01:30:06Z"),
+        ("2026-01-01T01:30:06Z", "2026-01-01T02:16:03Z"),
+        ("2026-01-01T02:16:03Z", "2026-01-01T03:01:00Z"),
     ]
     turns = filled.turns()
     assert {t: [x["turn_id"] for x in v] for t, v in turns.items()} == {
         "run-0001": ["req-a1", "req-a2"], "gw-run-0002": ["req-b1"], "run-0003": ["req-c1"],
     }  # fmt: skip
     assert [j["run_id"] for j in filled.unsettled()] == ["run-0004"]
-    with FakeSpendLogs() as gw:  # reading again rewrites the same rows; now run-0004 settles too
+    with FakeGateway() as gw:  # reading again rewrites the same rows; now run-0004 settles too
         again = sync_turns(filled, turn_source(gw), now=T0)
     assert again == {"jobs": 1, "turns": 0, "settled": 1, "refused": 0}
     assert filled.unsettled() == []
@@ -66,7 +66,7 @@ def test_sync_joins_turns_by_tag_and_settles_only_finished_jobs(filled):
 
 
 def test_a_failed_read_settles_nothing(filled):
-    with FakeSpendLogs(status=503) as gw, pytest.raises(TurnSourceError):
+    with FakeGateway(status=503) as gw, pytest.raises(TurnSourceError):
         sync_turns(filled, turn_source(gw), now=T0)
     assert len(filled.unsettled()) == 4 and filled.turns() == {}
 
@@ -234,10 +234,10 @@ def test_a_turn_whose_tag_is_no_string_is_dropped_and_counted(filled, tag):
 
 
 def test_a_gateway_row_with_an_odd_model_name_never_wedges_the_sync(filled):
-    """Regression: the adapter passed a model such as ``hosted_vllm//models/x`` that the record
-    then refused, so every pass failed on the same row and no job was ever settled.  The fixture
-    now holds a URL as a model and an address as a call type: both are mapped to null."""
-    with FakeSpendLogs() as gw:
+    """Regression: an adapter passed a model such as ``hosted_vllm//models/x`` that the record
+    then refused, so every pass failed on the same row and no job was ever settled.  The records
+    hold a URL as a deployment and an address as a call type: both are mapped to null."""
+    with FakeGateway() as gw:
         got = sync_turns(filled, turn_source(gw), now=T0)
     assert got == {"jobs": 4, "turns": 4, "settled": 4, "refused": 0}
     turns = {t["turn_id"]: t for v in filled.turns().values() for t in v}
@@ -360,7 +360,7 @@ def test_a_turn_source_whose_import_fails_any_way_is_exit_2(site_adapters, capsy
     "spec, why",
     [
         ("homelabnext.conform.adapters.ntfy:safe_urlopen", "not a declared turn source factory"),
-        ("homelabnext.conform.adapters.litellm_spend_log:SpendLogReader", "not a declared"),
+        ("homelabnext.conform.adapters.gateway_usage:UsageReader", "not a declared"),
         ("labsite.turns:Src", "not a declared turn source factory"),  # defined there, undeclared
         ("labsite.turns:borrowed", "not defined in labsite.turns"),  # declared, but re-exported
     ],
@@ -384,9 +384,9 @@ def test_a_namespace_that_is_the_standard_library_or_homelabnext_is_refused(
 
 
 def test_the_shipped_adapter_declares_its_factory():
-    from homelabnext.conform.adapters import litellm_spend_log
+    from homelabnext.conform.adapters import gateway_usage
 
-    assert set(litellm_spend_log.TURN_SOURCES) == {"make"}
+    assert set(gateway_usage.TURN_SOURCES) == {"make"}
 
 
 @pytest.mark.parametrize(
@@ -485,19 +485,19 @@ def test_declared_option_types_are_coerced_and_undeclared_options_refused(site_a
 def test_the_shipped_adapter_declares_and_types_its_options(monkeypatch, capsys, tmp_path):
     """timeout=5 used to reach the reader as a string and fail every pass with a TypeError;
     env, the adapter's test seam, was settable from the command line."""
-    from homelabnext.conform.adapters.litellm_spend_log import TURN_SOURCES
+    from homelabnext.conform.adapters.gateway_usage import TURN_SOURCES
     from homelabnext.orchestration.cli import turn_source
 
     options = TURN_SOURCES["make"]["options"]
     assert options["key"] == "secret" and options["timeout"] == "float" and "env" not in options
     src = turn_source(
-        "homelabnext.conform.adapters.litellm_spend_log:make",
+        "homelabnext.conform.adapters.gateway_usage:make",
         base_url="https://gw.example.com", key="secret:llm-gateway/key-x", timeout="5",
-        page_size="10",
+        max_pages="10",
     )  # fmt: skip
-    assert src.reader.timeout == 5.0
+    assert src.reader.timeout == 5.0 and src.reader.max_pages == 10
     with pytest.raises(ValueError, match="not an option"):
-        turn_source("homelabnext.conform.adapters.litellm_spend_log:make", env="x")
+        turn_source("homelabnext.conform.adapters.gateway_usage:make", env="x")
 
 
 def test_an_option_the_adapter_declares_secret_takes_only_a_secret_name(site_adapters, capsys):
@@ -515,16 +515,16 @@ def test_a_timeout_out_of_range_is_exit_2_at_startup_not_a_traceback(
     timeout, capsys, monkeypatch, filled
 ):
     """The shipped adapter took any float, so a bad value failed at read time on every pass.
-    The gateway and its viewer key are both set, so on the old code the run reaches the read
+    The gateway and its reader key are both set, so on the old code the run reaches the read
     (and its ValueError or OverflowError) instead of stopping at a missing setting."""
     from homelabnext.orchestration import cli
 
     for var, value in KEY_ENV.items():
         monkeypatch.setenv(var, value)
-    with FakeSpendLogs() as gw:
+    with FakeGateway() as gw:
         monkeypatch.setenv("HNX_ENDPOINT_LLM_GATEWAY", gw.url)
         argv = ["turns", "--db", str(filled.path)]
-        argv += ["--turn-source", "homelabnext.conform.adapters.litellm_spend_log:make"]
+        argv += ["--turn-source", "homelabnext.conform.adapters.gateway_usage:make"]
         argv += ["--allow-plaintext"]
         argv += ["--turn-source-option", f"timeout={timeout}"]
         assert cli.main(argv, clock=lambda: T0) == 2

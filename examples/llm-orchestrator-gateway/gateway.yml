@@ -25,8 +25,8 @@ keys:
     key: secret:llm-gateway/key-home-vllm-b
     roles: [mdl:main-reasoner-b]
     data_tier: local-only
-# the orchestration telemetry's spend-log reader (docs/orchestration-telemetry.md): a view-only
-# user that may call no model, and one key restricted to /spend/logs/v2
+# the orchestration telemetry's reader (docs/llm-gateway.md): the own gateway lets its key call
+# GET /v1/usage only; the LiteLLM rendering gives it a view-only user and one key on /spend/logs/v2
 telemetry_reader:
   key: secret:llm-gateway/key-telemetry-reader
 controller:
