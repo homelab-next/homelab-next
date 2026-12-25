@@ -100,7 +100,11 @@ text names the module or role; it prints which ran, and that CI runs the rest; i
 ends with `precheck: OK in Ns`, or `precheck: FAILED in Ns: <targets>` naming each failed target
 (each target's output is grouped above). The base is the merge base with `origin/main` (fetch
 first); `BASE=<rev>` overrides it, and with no `origin/main` the ratchets are skipped and it says
-so. `tools/install-prepush-hook.sh` installs a git pre-push hook that asks for a `tools/ci-local --fast` verdict
+so. Outside CI a machine takes one run per 16 CPUs at a time (at least one; `PRECHECK_SLOTS=N` sets
+another number, `0` does not wait), and the others wait and say so. Where that is more than one, each
+run takes its share of the CPUs, both as `make`'s job count and as `PYTEST_XDIST_AUTO_NUM_WORKERS`
+(what `pytest -n auto` starts); `PRECHECK_JOBS` or a `PYTEST_XDIST_AUTO_NUM_WORKERS` of your own
+wins. `tools/install-prepush-hook.sh` installs a git pre-push hook that asks for a `tools/ci-local --fast` verdict
 (`make precheck`, the commit leak scan, the repo-wide suites and your change's tests; `PASS`, `PASS-PARTIAL`
 when some test files were not run, or `PASS-HOST`
 when what failed also fails at BASE on your host; see docs/ci-local.md) in the clone or worktree

@@ -172,6 +172,65 @@ def test_what_a_run_leaves_behind_does_not_keep_its_slot(tmp_path):
             os.kill(pid, signal.SIGKILL)
 
 
+def _share(tmp_path: Path, cpus: int, **env: str) -> tuple[int, str]:
+    """(make's jobs, the pytest-xdist workers a gate sees) on a machine of ``cpus`` CPUs."""
+    repo = _precheck_repo(
+        tmp_path,
+        'precheck-run:\n\t@echo "workers=[$$PYTEST_XDIST_AUTO_NUM_WORKERS]"\n',
+    )
+    stub = tmp_path / "bin" / "getconf"
+    stub.parent.mkdir()
+    stub.write_text(f"#!/bin/sh\necho {cpus}\n")
+    stub.chmod(0o755)
+    drop = (*OUTER, "CI", "PYTEST_XDIST_AUTO_NUM_WORKERS")
+    clean = {k: v for k, v in os.environ.items() if k not in drop and not k.startswith("PRECHECK_")}
+    path = f"{stub.parent}{os.pathsep}{clean['PATH']}"
+    r = subprocess.run(
+        ["bash", str(repo / "tools" / "precheck.sh")],
+        cwd=repo,
+        env={**clean, "PATH": path, "PRECHECK_SLOT_DIR": str(tmp_path / "s"), **env},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    jobs = re.search(r"(\d+) jobs$", r.stdout, re.M)
+    workers = re.search(r"^workers=\[(.*)\]$", r.stdout, re.M)
+    assert jobs and workers, r.stdout
+    return int(jobs[1]), workers[1]
+
+
+@pytest.mark.parametrize(
+    ("cpus", "env", "jobs", "workers"),
+    [
+        (32, {}, 16, "16"),
+        (16, {}, 16, ""),
+        (8, {"PRECHECK_SLOTS": "3"}, 2, "2"),
+        (2, {"PRECHECK_SLOTS": "4"}, 1, "1"),
+    ],
+)
+def test_a_run_that_shares_the_machine_takes_its_share(tmp_path, cpus, env, jobs, workers):
+    assert _share(tmp_path, cpus, **env) == (jobs, workers)
+
+
+@pytest.mark.parametrize(
+    ("env", "jobs", "workers"),
+    [
+        ({"PRECHECK_JOBS": "5"}, 5, ""),
+        ({"PYTEST_XDIST_AUTO_NUM_WORKERS": "3"}, 16, "3"),
+        ({"PRECHECK_SLOTS": "0"}, 32, ""),
+        ({"PRECHECK_SLOT_HELD": "1"}, 32, ""),
+        ({"PRECHECK_SLOT_HELD": "1", "PYTEST_XDIST_AUTO_NUM_WORKERS": "16"}, 32, "16"),
+        ({"CI": "true"}, 32, ""),
+        ({"HNX_PR_BASE": "x", "BASE": "HEAD"}, 32, ""),
+        ({"HNX_PUSH_BEFORE": "x", "BASE": "HEAD"}, 32, ""),
+    ],
+)
+def test_what_the_caller_set_and_ci_are_left_alone(tmp_path, env, jobs, workers):
+    assert _share(tmp_path, 32, **env) == (jobs, workers)
+
+
 def test_precheck_passes_when_every_target_passes_and_hands_make_the_base(tmp_path):
     repo = _precheck_repo(tmp_path, FAKE.replace("good bad also", "good also"))
     head = _git(repo, "rev-parse", "HEAD")
