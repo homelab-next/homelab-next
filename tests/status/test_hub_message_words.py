@@ -207,7 +207,7 @@ def test_a_card_of_two_categories_is_told_to_both(make_hub, clock):
     assert {m.topic for m in sent} >= {"hub-alarms", "hub-checks"}
     for sid in ("jobs", "checks"):
         world.read(sid, Draft("backup", "ok", "ran"))
-    over = {m.topic for m in world.run() if m.title.startswith("Over")}
+    over = {m.topic for m in world.run() if m.title.startswith("Can be read again: ")}
     assert over >= {"hub-alarms", "hub-checks"}
 
 
@@ -503,3 +503,274 @@ def test_without_the_messages_block_nothing_changes(world, clock):
         ("status", "svc-a"),
     )
     assert world.hub.store.get(f"notify/{m.key}")["title"] == m.title
+
+
+# ---------------------------------------------------------------- unreadable, topic by topic
+UNREAD = {"a1": "alarms", "a2": "alarms", "c1": "checks", "c2": "checks", "c3": "checks"}
+
+
+def unread(make_hub, clock):
+    site = views(**{sid: {"category": cid} for sid, cid in UNREAD.items()})
+    for sid in UNREAD:
+        site["words"]["sources"][sid] = {"title": f"Thing {sid}"}
+    return World(make_hub([spec(sid) for sid in UNREAD]), clock, site)
+
+
+def stop(world, *silent):
+    """One pass in which the sources of ``silent`` were last read long ago."""
+    world.clock.advance(10_000)
+    for sid in UNREAD:
+        if sid not in silent:
+            world.read(sid, Draft("x", "ok", "fine"))
+    return world.run()
+
+
+def readable(world):
+    for sid in UNREAD:
+        world.read(sid, Draft("x", "ok", "fine"))
+
+
+def test_each_topic_is_told_its_own_unreadable_sources(make_hub, clock):
+    world = unread(make_hub, clock)
+    readable(world)
+    sent = {m.topic: (m.title, m.body) for m in stop(world, *UNREAD)}
+    assert sent == {
+        "hub-alarms": (
+            "2 sources cannot be read now",
+            "No fresh data from Thing a1, Thing a2. Open the hub.",
+        ),
+        "hub-checks": (
+            "3 sources cannot be read now",
+            "No fresh data from Thing c1, Thing c2, Thing c3. Open the hub.",
+        ),
+    }
+    assert world.run() == []
+    readable(world)
+    assert sorted((m.topic, m.title) for m in world.run()) == [
+        ("hub-alarms", "Over: 2 sources cannot be read now"),
+        ("hub-checks", "Over: 3 sources cannot be read now"),
+    ]
+
+
+def test_a_topic_with_one_unreadable_source_names_it(make_hub, clock):
+    world = unread(make_hub, clock)
+    readable(world)
+    sent = {m.topic: m.title for m in stop(world, "a1", "c1", "c2")}
+    assert sent == {
+        "hub-alarms": "Cannot be read now: Thing a1",
+        "hub-checks": "2 sources cannot be read now",
+    }
+
+
+def test_dismissing_the_card_of_sources_silences_every_topic(make_hub, clock):
+    world = unread(make_hub, clock)
+    readable(world)
+    world.clock.advance(10_000)
+    assert world.run(muted=[f"{sid}/_source" for sid in UNREAD]) == []
+
+
+def test_a_source_that_moves_to_another_topic_is_not_told_twice(make_hub, clock):
+    world = unread(make_hub, clock)
+    readable(world)
+    assert len(stop(world, "a1", "a2", "c1")) == 2
+    world.site["sources"]["a2"] = {"category": "checks"}
+    assert world.run() == []
+    # the topic it came to has its own end, without it
+    world.read("c1", Draft("x", "ok", "fine"))
+    assert [(m.topic, m.title) for m in world.run()] == [
+        ("hub-checks", "Can be read again: Thing c1")
+    ]
+    world.read("a1", Draft("x", "ok", "fine"))
+    assert world.run() == []
+    world.read("a2", Draft("x", "ok", "fine"))
+    assert [(m.topic, m.title) for m in world.run()] == [
+        ("hub-alarms", "Over: 2 sources cannot be read now")
+    ]
+
+
+def test_who_joins_the_topic_a_source_moved_to_leaves_the_old_topic_s_words(make_hub, clock):
+    world = unread(make_hub, clock)
+    readable(world)
+    assert len(stop(world, "a1", "a2", "c1")) == 2
+    world.site["sources"]["a2"] = {"category": "checks"}
+    assert world.run() == []
+    (more,) = stop(world, "a1", "a2", "c1", "c2")
+    assert (more.topic, more.title) == ("hub-checks", "3 sources cannot be read now")
+    readable(world)
+    assert sorted((m.topic, m.title) for m in world.run()) == [
+        ("hub-alarms", "Over: 2 sources cannot be read now"),
+        ("hub-checks", "Over: 3 sources cannot be read now"),
+    ]
+
+
+# ---------------------------------------------------------------- which thing
+def things(make_hub, clock, items=None, mapping=None, **source):
+    specs = [spec("disks", mapping=mapping or {"state": "status", "module": "hardware"})]
+    site = views(disks={"category": "checks", **source})
+    site["words"]["sources"]["disks"] = {"title": "Disks", "items": items or {}}
+    return World(make_hub(specs), clock, site)
+
+
+@pytest.mark.parametrize(
+    "item, name",
+    [("host-a/dev/sda", "sda on host-a"), ("host-a/tank", "tank on host-a"), ("vm/7", "vm 7")],
+)
+def test_a_thing_without_a_label_is_named_in_the_body(make_hub, clock, item, name):
+    world = things(make_hub, clock)
+    world.read("disks", Draft(item, "fail", "failed"))
+    (m,) = world.run()
+    assert (m.title, m.body) == ("Disks: needs attention", f"{name}: failed. Open the hub.")
+    world.read("disks", Draft(item, "ok", "passed"))
+    (over,) = world.run()
+    assert over.body == f"{name}: it is over. Open the hub."
+
+
+def test_a_thing_with_a_label_is_named_in_the_title(make_hub, clock):
+    world = things(make_hub, clock, {"host-a/dev/sda": "the only disk of host-a"})
+    world.read("disks", Draft("host-a/dev/sda", "fail", "failed"))
+    (m,) = world.run()
+    assert (m.title, m.body) == ("Disks: the only disk of host-a", "failed. Open the hub.")
+
+
+@pytest.mark.parametrize("kw", [{"security": True}, {"category": "security"}])
+def test_a_private_message_names_no_item_of_an_id(make_hub, clock, kw):
+    world = things(make_hub, clock, **kw)
+    world.read("disks", Draft("host-a/dev/sda", "fail", "failed"))
+    (m,) = world.run()
+    assert "sda" not in said(m)
+    world.read("disks", Draft("host-a/dev/sda", "ok", "passed"))
+    (over,) = world.run()
+    assert "sda" not in said(over)
+
+
+@pytest.mark.parametrize(
+    "item, mapping",
+    [("jdoe/notes", {"state": "status"}), ("a b/dev/sda", None)],
+)
+def test_an_id_that_is_no_thing_s_name_is_not_taken_apart(make_hub, clock, item, mapping):
+    world = things(make_hub, clock, mapping=mapping)
+    world.read("disks", Draft(item, "fail", "failed"))
+    (m,) = world.run()
+    assert m.body == "failed. Open the hub."
+
+
+@pytest.mark.parametrize(
+    "item, summary, title, body",
+    [
+        (
+            "vm/7",
+            "3d, over the 2d limit",
+            "Copies: needs attention",
+            "vm 7, on the first store: 3d, over the 2d limit. Open the hub.",
+        ),
+        (
+            "nightly",
+            "3d, over the 2d limit",
+            "newest backup of nightly",
+            "On the first store: 3d, over the 2d limit. Open the hub.",
+        ),
+        (
+            "nightly",
+            "no backup copy exists yet",
+            "newest backup of nightly",
+            "no backup copy exists yet on the first store. Open the hub.",
+        ),
+    ],
+)
+def test_two_copies_of_one_thing_say_where_each_is(make_hub, clock, item, summary, title, body):
+    mapping = {"builtin": "backup-snapshot-age", "module": "backups"}
+    specs = [spec("copies", mapping=mapping)]
+    site = views(copies={"category": "checks"})
+    site["words"]["sources"]["copies"] = {"title": "Copies", "place": "on the first store"}
+    world = World(make_hub(specs), clock, site)
+    world.read("copies", Draft(item, "fail", summary))
+    (m,) = world.run()
+    assert (m.title, m.body) == (title, body)
+
+
+# ---------------------------------------------------------------- alone, folded, alone again
+def disks(*numbers, state="fail"):
+    return [Draft(f"host-a/dev/sd{n}", state, "failed") for n in numbers]
+
+
+def test_one_told_alone_then_folded_ends_without_a_name(make_hub, clock):
+    world = things(make_hub, clock)
+    world.read("disks", *disks("a"))
+    (alone,) = world.run()
+    assert alone.body == "sda on host-a: failed. Open the hub."
+    world.read("disks", *disks(*"abcdef"))
+    (more,) = world.run()
+    assert more.title == "Disks: 6 need attention"
+    world.read("disks", *disks(*"abcdef", state="ok"))
+    (over,) = world.run()
+    assert (over.title, over.body) == (
+        "Over: Disks: 6 need attention",
+        "It is over. Open the hub.",
+    )
+
+
+@pytest.mark.parametrize("left", ["a", "f"])
+def test_a_folded_card_that_shrinks_to_one_ends_without_a_name(make_hub, clock, left):
+    world = things(make_hub, clock)
+    world.read("disks", *disks(*"abcdef"))
+    assert len(world.run()) == 1
+    others = [n for n in "abcdef" if n != left]
+    world.read("disks", *disks(left), *disks(*others, state="ok"))
+    assert world.run() == []
+    world.read("disks", *disks(*"abcdef", state="ok"))
+    (over,) = world.run()
+    assert (over.title, over.body) == (
+        "Over: Disks: 6 need attention",
+        "It is over. Open the hub.",
+    )
+
+
+def test_one_source_told_alone_then_folded_ends_as_the_card(make_hub, clock):
+    world = unread(make_hub, clock)
+    readable(world)
+    (alone,) = stop(world, "c1")
+    assert alone.title == "Cannot be read now: Thing c1"
+    (more,) = stop(world, "c1", "c2", "c3")
+    assert more.title == "3 sources cannot be read now"
+    readable(world)
+    (over,) = world.run()
+    assert (over.title, over.body) == (
+        "Over: 3 sources cannot be read now",
+        "It is over. Open the hub.",
+    )
+
+
+@pytest.mark.parametrize("left", ["c1", "c3"])
+def test_folded_sources_that_shrink_to_one_end_as_the_card(make_hub, clock, left):
+    world = unread(make_hub, clock)
+    readable(world)
+    assert len(stop(world, "c1", "c2", "c3")) == 1
+    assert stop(world, left) == []
+    readable(world)
+    (over,) = world.run()
+    assert (over.title, over.body) == (
+        "Over: 3 sources cannot be read now",
+        "It is over. Open the hub.",
+    )
+
+
+# ---------------------------------------------------------------- a folded card's things
+@pytest.mark.parametrize(
+    "items, body",
+    [
+        (
+            [f"host-a/dev/sd{n}" for n in "abcdef"],
+            "sda, sdb, sdc on host-a and 3 more. Open the hub.",
+        ),
+        (
+            [f"host-{n}/tank" for n in "abcdef"],
+            "tank on host-a, tank on host-b, tank on host-c and 3 more. Open the hub.",
+        ),
+        ([f"odd one/{n}" for n in range(6)], "Open the hub."),
+    ],
+)
+def test_a_folded_card_names_its_first_things(make_hub, clock, items, body):
+    world = things(make_hub, clock)
+    world.read("disks", *[Draft(item, "fail", "failed") for item in items])
+    (m,) = world.run()
+    assert (m.title, m.body) == ("Disks: 6 need attention", body)

@@ -415,7 +415,10 @@ def send(
 
     sent: list[str] = []
     for (cardid, topic), keys in folded.items():
-        tags = {told.tag(k, records[k]) for k in keys if k in records}
+        own = tuple(sorted({k.split("/")[1] for k in keys}))
+        # a source that moved here from another topic stays told there, where its end goes
+        here = [k for k in keys if k in records and records[k].get("topic", topic) == topic]
+        tags = {told.tag(k, records[k]) for k in here}
         tag = min(tags) if tags else f"{cardid}|{topic}"
         same = {k: r for k, r in records.items() if told.tag(k, r) in tags}
         new = [k for k in keys if k not in records]
@@ -427,7 +430,7 @@ def send(
             key = first.split("/", 1)[1]
             if ctx is not None:
                 title, body = mw.words(
-                    views, ctx, _card(by_member, first), key, cid, wrong[first][1]
+                    views, ctx, _card(by_member, first), key, cid, wrong[first][1], own
                 )
             else:
                 title, body = categories[cid]["title"], mw.WHERE
@@ -447,13 +450,21 @@ def send(
             rec = notifier.store.get(f"{notifier.namespace}/{first}")
             for k in new:
                 told.put(records, k, {**rec, "card": tag, "words": title})
+                if ctx is not None and (
+                    thing := mw.which(
+                        views, ctx, _card(by_member, k), k.split("/", 1)[1], wrong[k][0]
+                    )
+                ):
+                    told.put(records, k, {**records[k], "which": thing})
         for k, rec in same.items():
-            told.put(records, k, {**rec, "card": tag, "words": title or rec.get("words", "")})
-        for k in keys:  # told before there were cards: the words are needed when it is over
+            # a new title is about the card: the one thing it was told under alone is not its name
+            kept = {f: x for f, x in rec.items() if not (title and f == "which")}
+            told.put(records, k, {**kept, "card": tag, "words": title or rec.get("words", "")})
+        for k in here:  # told before there were cards: the words are needed when it is over
             rec = records.get(k)
             if ctx is not None and rec is not None and not rec.get("words"):
                 card = _card(by_member, k)
-                said_now = mw.words(views, ctx, card, k.split("/", 1)[1], *wrong[k])[0]
+                said_now = mw.words(views, ctx, card, k.split("/", 1)[1], *wrong[k], own)[0]
                 told.put(records, k, {**rec, "card": tag, "words": said_now})
 
     ending: dict[str, list[str]] = {}
@@ -479,6 +490,8 @@ def send(
         title = f"Over: {words}"
         if state and words.startswith(mw.UNREADABLE):
             title = mw.READABLE + words.removeprefix(mw.UNREADABLE)
+        if thing := rec.get("which"):
+            body = f"{thing}: {body[:1].lower()}{body[1:]}"
         msg = Message(
             key=first,
             title=mw.clip(title, mw.TITLE_MAX),

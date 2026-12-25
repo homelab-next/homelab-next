@@ -1819,7 +1819,16 @@ home page shows, with no second set:
   count. Members that join it later are one further message for the card; one that leaves says
   nothing; the last one says "Over: <title>". The hub keeps one record per item as before, each with
   the card it was told under, so a card that falls apart or folds again tells nothing twice.
-  A card of sources whose categories have two topics is one message on each topic.
+  A card of sources whose categories have two topics is one message on each topic, each with the
+  count and the names of that topic's sources. A source whose category moves to another topic is not
+  told again, and its end goes to the topic that was told.
+* **Which thing.** A title that cannot name its thing (a disk, a pool or a guest without a label in
+  `words.sources.<id>.items`, in the modules `backups` and `hardware`) keeps the general title, and
+  the body says it: "sda on host-a: ...". A message about a backup copy says where the copy is
+  (`words.sources.<id>.place`): two sources copy the same machine.
+* **A folded card's body** does not say its title again. Where the card's sentence is left out, it
+  names the card's first three things ("sda, sdb, sdc on host-a and 3 more") when each has a plain
+  name, else only "Open the hub.".
 * **Nothing private.** For a card with one security member (`security`, above, also a source of an
   `*-alerts` mapping without the word) or of the category `security`, the message is made only of
   the lab's words (`words.sources.<id>` `title`, `means`, `items`), an alert's rule name, the count
