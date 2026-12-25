@@ -72,7 +72,7 @@ class PersonStore:
             db = sqlite3.connect(uri, uri=True, timeout=BUSY_S, isolation_level=None)
             try:
                 if write:
-                    db.executescript(self.schema)
+                    self._prepare(db)
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 try:
                     yield db
@@ -84,6 +84,10 @@ class PersonStore:
                 db.close()
         except (OSError, sqlite3.Error) as exc:
             raise StoreError(f"{type(exc).__name__}: {exc}") from None
+
+    def _prepare(self, db: sqlite3.Connection) -> None:
+        """What a writer does first: the tables that are not there yet."""
+        db.executescript(self.schema)
 
     def _recover(self) -> None:
         """A writer that was killed leaves its journal behind, and a read-only connection cannot

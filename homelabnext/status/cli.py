@@ -8,6 +8,8 @@
                        [--notify-topic T --notify-ceiling LABEL [--notify-pairs-dir DIR]]
                        [--secrets-dir DIR]
                        [--site SITE [--site-guests DIR]]
+                       [--item-store --person-store FILE --views FILE
+                        [--sender-ledger FILE --broker-socket PATH --agent-reports FILE]]
     hnx status render --out DIR [--state FILE] [--views FILE] [--registry FILE] [--now TIME]
                       [--private-out DIR [--guests DIR --guests-site SITE [--guests-registry FILE]]
                       [--maps ROOT] [--invariants-results FILE] [--roster FILE] [--mcp-catalog DIR]]
@@ -328,6 +330,29 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "--views): an ended dismissal is returned here, and a dismissed item sends nothing",
     )
     p.add_argument(
+        "--sender-ledger",
+        metavar="FILE",
+        help="with --item-store: what 'hnx status sender' sent (read only), so that a dismissal "
+        "ends when the agent sent to its item needs the person (needs --broker-socket and "
+        "--agent-reports; give what serve is given)",
+    )
+    p.add_argument(
+        "--agent-reports",
+        metavar="FILE",
+        help="with --sender-ledger: the agents config serve reads (its --agents). Only the reports "
+        "in its store are read, when an item needs them; no source of reports is collected for it",
+    )
+    p.add_argument(
+        "--broker-socket",
+        metavar="PATH",
+        help="with --sender-ledger: the broker's socket, asked which requests wait and nothing else",
+    )
+    p.add_argument(
+        "--orchestration-source",
+        metavar="FILE",
+        help="with --sender-ledger: the orchestration telemetry status source, when serve reads one",
+    )
+    p.add_argument(
         "--registers",
         help="with --messages or --item-store: the register files serve reads, so that the cards "
         "and their words are the page's own",
@@ -643,6 +668,15 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     if args.cmd == "collect":
         if args.item_store and not (args.person_store and args.views):
             print("hnx status collect: --item-store needs --person-store, --views", file=sys.stderr)
+            return 2
+        if args.sender_ledger and not (
+            args.item_store and args.broker_socket and args.agent_reports
+        ):
+            print(
+                "hnx status collect: --sender-ledger needs --item-store, --broker-socket, "
+                "--agent-reports",
+                file=sys.stderr,
+            )
             return 2
         if args.messages != "off":
             missing = [
@@ -1316,22 +1350,55 @@ def _pass_reading(args, reg, specs, hub, names) -> Callable[[], messages.Reading
     )
 
 
-def _item_facts(args, reg, specs, hub, clock: Callable[[], float], read=None):
-    """``(store, facts)`` for ``--item-store``: the hub's state read as the pages read it."""
+def _item_facts(args, reg, specs, hub, clock: Callable[[], float], read=None, sends=False):
+    """``(store, facts)`` for ``--item-store``: the hub's state read as the pages read it.  With
+    ``sends`` also what became of the agents that were sent (:func:`_collect_sent`)."""
     from .dismiss import Facts
     from .hud_store import HudStore
 
     reading = (read or _pass_reading(args, reg, specs, hub, _pass_names(args, reg, clock)))()
-    return HudStore(args.person_store, clock=clock), Facts(reading.views, reading.ctx)
+    store = HudStore(args.person_store, clock=clock)
+    sent = None
+    if sends and args.sender_ledger:
+        sent = _collect_sent(args, reg, specs, reading.views, store, clock)
+    return store, Facts(reading.views, reading.ctx, sent)
 
 
-def _sweep_items(args, reg, specs, hub, clock: Callable[[], float], read=None) -> int:
+def _collect_sent(args, reg, specs, views, items, clock: Callable[[], float]):
+    """What became of the agents that were sent, as the pages judge it (``--sender-ledger``).  Each
+    file is opened when an item needs it.  What cannot be read is said once in a pass, and then no
+    dismissal ends because of an agent; the rest of the pass goes on."""
+    from homelabnext.broker.client import BrokerClient
+
+    from .agents.config import load_config, secret_lookup
+    from .approvals import COUNT_TIMEOUT_S
+    from .send_site import SendReader
+
+    def sessions(now: float):
+        cfg = load_config(args.agent_reports, reg, secret_lookup(secrets_dir=args.secrets_dir))
+        return cfg.open_store(clock).sessions(now)
+
+    source = args.orchestration_source
+    return SendReader(
+        specs,
+        state=args.state,
+        ledger=args.sender_ledger,
+        words=(views.get("words") or {}).get("sources") or {},
+        pending=BrokerClient(args.broker_socket, timeout_s=COUNT_TIMEOUT_S).pending,
+        jobs=(lambda: _orchestration_site(args, clock).store.jobs()) if source else None,
+        sessions=sessions,
+        episodes=lambda: items.read()[0],
+        log="hnx status collect",
+    ).look(clock())
+
+
+def _sweep_items(args, reg, specs, hub, clock: Callable[[], float], read=None, sends=False) -> int:
     """The item store's part of a collection (:func:`.dismiss.sweep`).  A failure is said and
     makes the run fail; the collection itself goes on."""
     from .dismiss import sweep
 
     try:
-        returned = sweep(*_item_facts(args, reg, specs, hub, clock, read))
+        returned = sweep(*_item_facts(args, reg, specs, hub, clock, read, sends))
     except Exception as exc:
         print(f"hnx status collect: item store: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
@@ -1483,7 +1550,8 @@ def _collect(args, reg, specs, clock: Callable[[], float], store=None) -> int:
     code = 0
     read = _pass_reading(args, reg, specs, hub, names)  # of what was just collected
     if getattr(args, "item_store", False):  # before the messages: they ask what is dismissed now
-        swept |= _sweep_items(args, reg, specs, hub, clock, read)
+        # what the agents need is judged against what was just read, so only here
+        swept |= _sweep_items(args, reg, specs, hub, clock, read, True)
     running = {"on": "messages", "shadow": "messages-shadow"}.get(args.messages)
     messages.forget_others(hub.store, running)
     if args.messages != "off":

@@ -1981,13 +1981,28 @@ and an *Undo*. *Undo* removes only your own. The pages work without a script.
   does not count, and a run of the collector without a new read is no read;
 - a folded card gets a new member, or what it names is now marked `security`.
 
-**With "Send an agent".** A dismissed item an agent is on stays off your lists; its own page says
-what became of the agent, beside *Undo*, also when the agent asks or gives up. A reading that stood
-apart from a folded card because an agent was on it is not dismissed with that card: when it is back
-in the card, the card shows again until you dismiss it anew.
+**With "Send an agent".** A dismissed item an agent is on stays off your lists until the agent asks
+for an approval, needs your hands or gives up; what you had already seen when you dismissed it does
+not count. The card and the item's own page then say "Back on your list:" and why. Each turn of the
+agent counts once: dismissed again, the item stays away until the agent wants something new, such as
+a second request. Which job of an agent filed a request is not known: while it is on two items at
+once, its request brings back both. An item that reads OK does not come back for it, and neither does
+one of which it is not known what became of the agent (the waiting requests, the agent reports or the
+sender's ledger cannot be read); its own page says so, beside *Undo*. Of a folded card only this item
+comes back; the reasons above end the whole dismissal. A reading that stood apart from a folded card
+because an agent was on it is not dismissed with that card: when it is back in the card, the card
+shows again until you dismiss it anew.
 
 The pages work the end out as they are read; the collector writes it once, so a value at the edge
-does not flap. One dismissal brings an item back at most once.
+does not flap. One dismissal brings an item back at most once. For the ends that come from an agent
+the collector reads what the page reads: `hnx status collect --sender-ledger FILE --broker-socket PATH
+--agent-reports FILE` (the last is the file `serve` has as `--agents`; `--orchestration-source FILE`
+where `serve` has it). The role sets the first three with `status_hub_sender` and
+`status_hub_item_store`; the collector runs as the hub's user, so that is no new right: it asks the
+broker which requests wait, and nothing else. What it cannot read it says once in a pass, and no
+dismissal ends for it; the page goes on by its own reading, so such an item leaves the list again when
+its agent works again. A store from an older release gets the new column (what the person had seen of
+the agent) at the next write; an item whose agent needs you by then comes back once.
 
 **No Dismiss** on a security alert, a request that waits for a decision, or a source that was never
 connected. A source in `views.yml` says `security: true`, `false`, or a list of the alert names that
@@ -1998,7 +2013,8 @@ item store is on) refuses such a source without the word.
 **Messages.** A dismissed item sends nothing while every person the hub knows of has dismissed it:
 whoever saved settings and whoever holds a dismissal. A topic is shared, so one person alone cannot
 silence it for them. The hub does not know who follows a topic: somebody who never saved
-settings and never dismissed anything is not counted. Once it is back, what is still wrong is sent. The older `--notify-topic`
+settings and never dismissed anything is not counted. Once it is back, what is still wrong is sent;
+an agent's request may so ring twice, as the request and as the item. The older `--notify-topic`
 is unchanged.
 
 **When the store cannot be read**, every item is shown, the page says so, a write answers `503`, and
