@@ -5,9 +5,9 @@ build: partly
 ---
 # ADR-0026: Make the orchestrator and its gateway part of this repository
 
-- **Status:** accepted (by the operator, 2026-12-08; stages 1 and 2 are in, and stage 3 only as
-  ADR-0051's contract surface; the rest of stage 3 (the runner and the Hermes provider) and stages 4
-  to 6 are not built yet)
+- **Status:** accepted (by the operator, 2026-12-08; stages 1 and 2 are in, and of stage 3
+  the steps 2 to 6, 9 and 10 of ADR-0051, the runner and the Hermes provider among them; its step 7
+  is mostly not built; stages 4 to 6 are not built yet)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-07, with the operator's stage-2 decisions: the controller cuts over after
   stage 3, behind a runner seam proven first in the private repository; neutral wire names with a

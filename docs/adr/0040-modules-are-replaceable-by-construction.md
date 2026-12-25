@@ -1,8 +1,8 @@
 ---
 summary: Modules declare their state class, never touch another module's storage, label and collect what they create, and are replaced by one gated protocol.
-summary_of: outline:sha256:61edf436f798ba33
+summary_of: outline:sha256:4e8e72e0301c8f94
 build: partly
-build_done: 1
+build_done: 3
 build_total: 11
 ---
 # ADR-0040: Make modules replaceable by construction
@@ -409,23 +409,23 @@ nothing implements it.
     `rebuild_from`, `recovery: rebuild`, and the swap gate on a completed rebuild. Proves: a view's
     replacement passes only with `start_empty` and a finished rebuild.
 
-### Status of the build (2026-12-19)
+### Status of the build (2026-12-25)
 
-Plan steps against the tree on 2026-12-19. "Built" means present in homelab-next. The numbers are
-the steps above; the status line above is unchanged.
+Plan steps against the tree on 2026-12-25. "Built" means present in homelab-next, with its test.
+The numbers are the steps above; the status line above is unchanged.
 
 | Step | State |
 |---|---|
 | 1 This ADR and the `Amended-by` lines | Built |
-| 2 State class in the schema | Not built. The module manifest and `schemas/platform/module.schema.json` have no top-level `state`; what exists is the dataset kinds and an agent's state files. `homelabnext/modules/rules.py` has no `state_problems`. 63 module folders are in `modules/` |
-| 3, 4 Undeclared volumes and census `volumes` | Not built. The census kinds are `units`, `rows`, `mcp_servers`, `agents` and `tables` (`homelabnext/modules/loader.py`) |
-| 5 Status hub through a status source | Not built. `--orchestration DB` opens the store directly (`homelabnext/status/cli.py`) |
+| 2 State class in the schema | Not built. The module manifest and `schemas/platform/module.schema.json` have no top-level `state`; what exists is the dataset kinds and an agent's state files. `homelabnext/modules/rules.py` has no `state_problems` |
+| 3, 4 Undeclared volumes and census `volumes` | Not built. The census kinds are `units`, `rows`, `mcp_servers`, `agents`, `tables` and the four labelled kinds; none is volumes (`homelabnext/modules/loader.py`) |
+| 5 Status hub through a status source | Built: `hnx orchestration status-source` (`homelabnext/orchestration/source.py`), `hnx status serve --orchestration-source`, `--orchestration DB` as a deprecated alias, and the guard `tests/status/test_status_no_foreign_sqlite.py` |
 | 6 Cross-module storage rules | Not built |
-| 7, 8 Export and import on the stateful protocols | Not built on any core protocol; only `conformance/protocols/migration.py` has them. Three portable fakes exist beside the protocols (`conformance/fakes/portable.py`: cases, projects, records). `MIGRATION_PROOF` in `tests/modules/test_import_validation.py` marks most slots "reference" |
-| 9, 10 Label carriers and their census | Not built. There is no labels module under `homelabnext/modules/`; a single sign-on client carries only `owner <owner>` as its description (`homelabnext/generators/builtin.py`) |
+| 7, 8 Export and import on the stateful protocols | Step 7 partly built: portable adapters with round-trip tests for cases, projects and records (`conformance/fakes/portable.py`, `tests/modules/test_export_roundtrip.py`). Missing from step 7: `secrets` and its encrypted export, the methods on the protocols themselves, and the allowlist that refuses growth. Step 8 not built: `MIGRATION_PROOF` in `tests/modules/test_import_validation.py` marks the other slots "reference" |
+| 9, 10 Label carriers and their census | Partly built. Step 9 is in: `homelabnext/modules/labels.py`, the realm and egress generators stamp the label, the loader refuses an authored one (`tests/modules/test_labels.py`); `dashboards` and `alert_rules` wait for their first provider, as the step says. Step 10 is partly in: the census of the four labelled kinds (`tests/modules/test_census_labelled.py`) and the read adapters for SSO clients and DNS records (`modules/keycloak/census/`, `modules/technitium/census/`); missing are the firewall and secret adapters and the role hooks that run any of them |
 | 11 The `contributions` plane | Not built. The loader accepts the name and no plane audits it (`AUDIT_EXTRA_PLANES` in `homelabnext/modules/loader.py`); `hnx decommission` takes a guest name only (`homelabnext/decommission/cli.py`) |
 | 12, 14, 15 `hnx modules remove` and `replace` | Not built. `hnx modules` has check, render, gather, providers, catalog-tables, review-tier, swap-check, tlp-backfill, patch-build and swap-gate (`homelabnext/modules/cli.py`). Parts to reuse are in `homelabnext/modules/swap.py` and `homelabnext/swap/flip.py` |
-| 13 Identifier lint | Not built. `tools/product_name_lint.py` has no `--identifiers` option |
+| 13 Identifier lint | Built: `tools/product_name_lint.py --identifiers` in `make gates`, its reviewed list `tools/identifier_names.allow.yml` counted by the allowlist ratchet (`tools/tests/test_product_name_lint.py`). The overlay job the step names belongs to a site's overlay |
 | 16 Views and rebuilds | Not built. No module declares a view |
 
 Text that has moved on:
