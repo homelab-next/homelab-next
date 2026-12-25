@@ -1276,22 +1276,48 @@ def read_listing(snapshot: str) -> list[dict]:
     return rows
 
 
+@contextlib.contextmanager
+def as_owner(tree: str):
+    """Root only: act as the owner of ``tree``, so that nothing inside it is written by root."""
+    owner = os.stat(tree)
+    if os.geteuid() != 0 or owner.st_uid == 0:
+        yield
+        return
+    gid = os.getegid()
+    os.setgroups([owner.st_gid])
+    os.setegid(owner.st_gid)
+    os.seteuid(owner.st_uid)
+    try:
+        yield
+    finally:
+        os.seteuid(0)
+        os.setegid(gid)
+
+
 def restore(cfg: dict, snapshot: str) -> int:
+    """Add the snapshot's runs to the results.  The snapshot may be root's alone and the results
+    are the service user's: run as root, root reads and the results' owner writes."""
     rows = read_listing(snapshot)
     dest = cfg["results"]
-    for row in rows:
-        if os.path.lexists(os.path.join(dest, row["key"])):
-            raise Refused(
-                f"{row['key']!r} already exists in the results: a restore never overwrites"
-            )
-    uid = pwd.getpwnam(cfg["user"]).pw_uid if os.geteuid() == 0 else -1
-    for row in rows:
-        target = os.path.join(dest, row["key"])
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        stage = target + ".partial"
-        shutil.copyfile(os.path.join(snapshot, "files", row["key"]), stage)
-        os.chown(stage, uid, -1)
-        os.rename(stage, target)
+    os.makedirs(dest, exist_ok=True)
+    with as_owner(dest):
+        for row in rows:
+            if os.path.lexists(os.path.join(dest, row["key"])):
+                raise Refused(
+                    f"{row['key']!r} already exists in the results: a restore never overwrites"
+                )
+    umask = os.umask(0o022)
+    try:
+        for row in rows:
+            target = os.path.join(dest, row["key"])
+            stage = target + ".partial"
+            with open(os.path.join(snapshot, "files", row["key"]), "rb") as source, as_owner(dest):
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(stage, "wb") as out:
+                    shutil.copyfileobj(source, out, CHUNK)
+                os.rename(stage, target)
+    finally:
+        os.umask(umask)
     print(f"restored {len(rows)} files into {dest}")
     return 0
 

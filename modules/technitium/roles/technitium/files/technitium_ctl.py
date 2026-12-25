@@ -39,6 +39,7 @@ error, never a pass.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -459,6 +460,24 @@ def cmd_archive_check(args: argparse.Namespace) -> dict[str, Any]:
     return {"would_restore": [m.name for m in _archive_plan(args.tar)]}
 
 
+@contextlib.contextmanager
+def as_owner(tree):
+    """Root only: act as the owner of ``tree``, so that nothing inside it is written by root."""
+    owner = os.stat(tree)
+    if os.geteuid() != 0 or owner.st_uid == 0:
+        yield
+        return
+    gid = os.getegid()
+    os.setgroups([owner.st_gid])
+    os.setegid(owner.st_gid)
+    os.seteuid(owner.st_uid)
+    try:
+        yield
+    finally:
+        os.seteuid(0)
+        os.setegid(gid)
+
+
 def cmd_archive_apply(args: argparse.Namespace) -> dict[str, Any]:
     plan = _archive_plan(args.tar)
     config = _safe_dir(args.config)
@@ -475,10 +494,12 @@ def cmd_archive_apply(args: argparse.Namespace) -> dict[str, Any]:
     ):
         raise Refused("the config folder already holds zones; pass --overwrite to replace them")
     stage = os.path.join(config, f".restore-{secrets.randbelow(1 << 32):08x}")
-    os.mkdir(stage, 0o700)
     placed = []
-    try:
-        with tarfile.open(args.tar, "r:") as tf:
+    # the archive may be root's alone, the config folder is the container user's: it is opened
+    # as root and every write in the folder is made as the folder's owner
+    with tarfile.open(args.tar, "r:") as tf, as_owner(config):
+        os.mkdir(stage, 0o700)
+        try:
             for m in plan:
                 src = tf.extractfile(m)
                 if src is None:
@@ -490,16 +511,16 @@ def cmd_archive_apply(args: argparse.Namespace) -> dict[str, Any]:
                 os.chown(tmp, args.uid, args.gid)
                 os.chmod(tmp, 0o600)
                 placed.append((tmp, rel))
-        for tmp, rel in placed:
-            dest = os.path.join(config, rel)
-            os.makedirs(os.path.dirname(dest), mode=0o750, exist_ok=True)
-            os.chown(os.path.dirname(dest), args.uid, args.gid)
-            os.replace(tmp, dest)
-    finally:
-        for tmp, _ in placed:
-            if os.path.lexists(tmp):
-                os.unlink(tmp)
-        os.rmdir(stage)
+            for tmp, rel in placed:
+                dest = os.path.join(config, rel)
+                os.makedirs(os.path.dirname(dest), mode=0o750, exist_ok=True)
+                os.chown(os.path.dirname(dest), args.uid, args.gid)
+                os.replace(tmp, dest)
+        finally:
+            for tmp, _ in placed:
+                if os.path.lexists(tmp):
+                    os.unlink(tmp)
+            os.rmdir(stage)
     return {"restored": [rel for _, rel in placed]}
 
 

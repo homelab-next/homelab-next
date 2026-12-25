@@ -436,7 +436,8 @@ One dataset, `runs`, kept forever: every file under the results directory. The e
 directory and renamed into place, regular files only (a link or special file is skipped and counted),
 never overwriting an earlier snapshot; the restore refuses a traversing key, a link, a second hard
 link, an unlisted or altered file, a duplicate key and an empty listing before it writes. The key and
-the allowlist are never in a snapshot.
+the allowlist are never in a snapshot. The restore runs as root, which reads the snapshot; every
+write in the results directory is made as that directory's owner.
 
 ## Operator-owed, in the overlay
 

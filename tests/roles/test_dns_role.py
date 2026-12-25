@@ -754,6 +754,58 @@ def test_a_link_inside_the_config_folder_is_refused_at_restore(tmp_path, link):
     assert list(elsewhere.iterdir()) == [] and not list(config.glob(".restore-*"))
 
 
+def test_run_as_root_the_archive_restore_writes_as_the_config_folder_s_owner(tmp_path, monkeypatch):
+    tar = _archive(tmp_path / "t.tar")
+    config = tmp_path / "data" / "config"
+    config.mkdir(parents=True)
+    owner = config.stat()
+    args = ctl._parser().parse_args(["archive-apply", "--tar", str(tar), "--config", str(config),
+                                     "--uid", str(owner.st_uid), "--gid", str(owner.st_gid)])  # fmt: skip
+    who = {"uid": 0, "gid": 0}
+    seen = []
+    monkeypatch.setattr(os, "geteuid", lambda: who["uid"])
+    monkeypatch.setattr(os, "getegid", lambda: who["gid"])
+    monkeypatch.setattr(os, "seteuid", lambda uid: who.update(uid=uid))
+    monkeypatch.setattr(os, "setegid", lambda gid: who.update(gid=gid))
+    monkeypatch.setattr(os, "setgroups", lambda groups: seen.append(("groups", tuple(groups))))
+    real_open, mkdir, move, chown, chmod = open, os.mkdir, os.replace, os.chown, os.chmod
+    rmdir, untar = os.rmdir, ctl.tarfile.open
+
+    def noting(what, real):
+        def call(path, *args, **kwargs):
+            if str(path).startswith(str(config) + os.sep):
+                seen.append((what, who["uid"], who["gid"]))
+            return real(path, *args, **kwargs)
+
+        return call
+
+    def opening(path, mode="r", *args, **kwargs):
+        if str(path).startswith(str(config) + os.sep):
+            seen.append(("write", who["uid"], who["gid"]))
+        return real_open(path, mode, *args, **kwargs)
+
+    def opening_the_archive(*args, **kwargs):
+        seen.append(("read", who["uid"], who["gid"]))
+        return untar(*args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", opening)
+    monkeypatch.setattr(ctl.tarfile, "open", opening_the_archive)
+    monkeypatch.setattr(os, "mkdir", noting("mkdir", mkdir))
+    monkeypatch.setattr(os, "replace", noting("rename", move))
+    monkeypatch.setattr(os, "chown", noting("chown", chown))
+    monkeypatch.setattr(os, "chmod", noting("chmod", chmod))
+    monkeypatch.setattr(os, "rmdir", noting("rmdir", rmdir))
+    ctl.cmd_archive_apply(args)
+    for what, uid, gid in [row for row in seen if row[0] != "groups"]:
+        assert (uid, gid) == ((0, 0) if what == "read" else (owner.st_uid, owner.st_gid)), what
+    assert {row[0] for row in seen} == {
+        "groups", "read", "mkdir", "write", "rename", "chown", "chmod", "rmdir",
+    }  # fmt: skip
+    assert ("groups", (owner.st_gid,)) in seen
+    assert who == {"uid": 0, "gid": 0}
+    assert (config / "zones" / "lab.example.internal.zone").exists()
+
+
 def test_verify_checks_the_recursion_setting(monkeypatch, capsys):
     monkeypatch.setenv(CTL_ENV, PASSWORD)
     with FakeDnsAdmin(password=PASSWORD) as srv:
