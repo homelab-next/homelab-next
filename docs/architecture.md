@@ -279,6 +279,21 @@ shared volume and has no network at all; the hub (user `hnx-hub`, the manifest's
 relay's audit read, and plays the edge for the approver. What it asserts, step by step:
 [broker testing](broker.md#testing). `make lab-broker` runs only these three containers.
 
+**The cold start.** `smoke.sh --cold-start` and `--power-cut` bring the stack up
+another way and then run the same checks. `cold_start.py` stops whatever runs and starts the
+services tier by tier in the order the recovery graph derives (`homelabnext.recovery.stack`: the
+graph of `examples/services.yml`, plus the compose file's `depends_on` for the services with no
+registry row). A tier is healthy before the next starts: compose's health state, or exit 0 for a
+one-shot, within `LAB_COLD_WAIT_S` seconds (420). Then it writes one row through the query
+engine, stops the stack cleanly (`--cold-start`) or kills every container (`--power-cut`), starts
+it tier by tier again and reads the row back. `report.json` carries `cold_start`: the tiers and
+their state, the failed tier and service with its last 20 log lines, and the services with no
+health check. A service that nothing places in a tier fails the run. A kill of containers is not
+a loss of power to the host: what the kernel had not yet written to disk survives it, and the
+lab's postgres runs with `fsync=off`. The nightly runs both, as a job of its own
+(`lab-cold-start`); a pull request does not run it, so a change that breaks the tiered start
+shows the next night.
+
 ### It is not a deployment: what replaces each service in production
 
 The lab trades every protection for a small footprint, so it binds published ports to loopback

@@ -2099,6 +2099,25 @@
     },
     {
       "exit": {
+        "0": "both tiered starts healthy and the data written before the stop read back",
+        "1": "no order, a tier failed, the stop failed or the data did not read back",
+        "2": "usage"
+      },
+      "id": "lab-cold-start",
+      "inputs": "the compose command after --, docker-compose.yml, examples/services.yml, LAB_ settings",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "cold-start.json in --report-dir",
+      "owner": "lab-in-a-box",
+      "path": "compose/lab-in-a-box/cold_start.py",
+      "purpose": "Start the lab-in-a-box tier by tier, stop or kill it, start it again and read back data.",
+      "status": "active",
+      "trigger": [
+        "script:lab-smoke"
+      ]
+    },
+    {
+      "exit": {
         "0": "stopped cleanly"
       },
       "id": "lab-fake-cases",
@@ -2198,7 +2217,7 @@
         "5": "a published port is already bound on this host"
       },
       "id": "lab-smoke",
-      "inputs": "compose/lab-in-a-box settings (.env.example, .env, environment)",
+      "inputs": "compose/lab-in-a-box settings (.env.example, .env, environment); --cold-start or --power-cut",
       "kind": "tool",
       "language": "shell",
       "outputs": "build/lab-smoke/report.json (or --report-dir)",
@@ -2208,6 +2227,7 @@
       "status": "active",
       "trigger": [
         "ci:nightly/lab-in-a-box",
+        "ci:nightly/lab-cold-start",
         "ci:ci/lab-in-a-box",
         "make:lab-smoke"
       ]
