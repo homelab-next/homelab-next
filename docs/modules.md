@@ -206,6 +206,7 @@ on one of these pages.
 | [slots, requirements and interfaces](modules/slots.md) | The slot registry (a draft schema; capability descriptor 1.1 when accepted); `requires:` and `prefers:`; Footprint and resources; Interfaces: one owner (`platform/interface` 1.0, a draft schema); Interchange formats; The SOC bundle, by pipeline stage |
 | [contributions, trust tiers, names and agents](modules/contributes.md) | `contributes:` and who approves what; Trust tiers: what selecting a module grants; Names are bound to the module; Agents: one block |
 | [data, lifecycle safety and configuration](modules/data.md) | `data:` and lifecycle safety; `config:`, credentials and identifiers |
+| [another module's storage](modules/storage.md) | Another module's storage |
 | [egress and publishing](modules/egress.md) | Egress and publishing; Egress points (ADR-0033 decision 13) |
 | [TLP labels](modules/tlp.md) | TLP labels (ADR-0033) |
 | [placement, isolation and the supply chain](modules/supply-chain.md) | Placement and isolation; Supply chain; Patches |

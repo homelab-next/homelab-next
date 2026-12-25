@@ -533,8 +533,10 @@ def _unit_text(text: str) -> bool:
 
 
 class _Scan:
-    def __init__(self, module: str, mod_dir: Path) -> None:
+    def __init__(self, module: str, mod_dir: Path, texts: dict[Path, str] | None = None) -> None:
         self.module, self.dir = module, mod_dir
+        #: files already read in this run, shared with the storage rule
+        self.texts = {} if texts is None else texts
         self.role = _Role(module)
         self.mounts: set[Found] = set()
         self.readonly: set[str] = set()
@@ -935,11 +937,14 @@ class _Scan:
     def read(self, path: Path, file: str) -> str | None:
         from homelabnext.modules.loader import Unreadable, read_bytes
 
+        if path in self.texts:
+            return self.texts[path]
         try:
             data = read_bytes(path, follow=False)
             if len(data) > _MAX_FILE:
                 raise Unreadable("too large")
-            return data.decode("utf-8")
+            text = self.texts[path] = data.decode("utf-8")
+            return text
         except (OSError, Unreadable, UnicodeDecodeError) as exc:
             self.problems.add(f"{file}: {UNRESOLVED}: not read ({exc.__class__.__name__})")
             return None
@@ -964,10 +969,12 @@ def _exempt(path: str, roots: Iterable[str]) -> bool:
     )
 
 
-def scan(module: str, mod_dir: Path) -> tuple[list[Found], list[str], int]:
+def scan(
+    module: str, mod_dir: Path, texts: dict[Path, str] | None = None
+) -> tuple[list[Found], list[str], int]:
     """The persistent mounts the module's roles make (one per path, with the first file that makes
     it), what could not be read or resolved, and the number of roles read."""
-    s = _Scan(module, mod_dir)
+    s = _Scan(module, mod_dir, texts)
     roles_dir = mod_dir / "roles"
     roles = sorted(p for p in roles_dir.iterdir() if p.is_dir()) if roles_dir.is_dir() else []
     for role_dir in roles:

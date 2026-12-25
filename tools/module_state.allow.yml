@@ -8,6 +8,8 @@
 # expression's entry also names the role `file:` it is excused in). An entry
 # goes when the gap is closed (one that excuses nothing is refused); a new module never joins the
 # list (tools/allowlist_ratchet.py counts it, and growth is its code owner's review).
+# `crossing:` is another module's storage a module reaches (ADR-0040 decision 2), as the check prints
+# it.
 allow:
   - module: alert-intake
     dataset: state

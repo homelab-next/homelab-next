@@ -1648,6 +1648,19 @@ def module_selection_schema() -> dict[str, Any]:
             "secrets": by_module(
                 pat(SECRET, None, 128), "Granted credentials (holder: granted) a module may read."
             ),
+            "storage": by_module(
+                obj(
+                    {
+                        "what": text(
+                            540,
+                            "Exactly as the check names it: a path, exec <target> or client <host>.",
+                        ),
+                        "why": text(200, "Why this module has to."),
+                    },
+                    ["what", "why"],
+                ),
+                "Another module's storage a module may reach (ADR-0040 decision 2).",
+            ),
             "public_routes": by_module(
                 pat(SLUG, None, 64), "Service rows that may carry a public_hostname."
             ),

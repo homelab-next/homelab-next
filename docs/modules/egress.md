@@ -45,7 +45,7 @@ role's chain, which accepts:
 - each slot the module requires or prefers, and a preference's fallback only when the preferred
   slot is not selected: the provider's rows at their placed host's addresses and ports, or every
   port of its placed hosts when it has no row (address-granular: give the provider rows to narrow
-  it); a provider with no host role runs outside the lab and is reached only over `internet`;
+  it); a provider with no host role runs outside the lab and is reached only over `internet`. A database's port is opened only this way: a `svc:` target beside one opens the API rows only ([storage](storage.md));
 - each `svc:` target (a feature or core module's row, a slot or an instance);
 - with `internet`, global unicast only, except DNS (port 53) and DNS over TLS and over QUIC (port
   853), tcp and udp, so the role resolves through the lab's resolvers (the `dns` allows above; a

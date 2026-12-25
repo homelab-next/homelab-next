@@ -2,7 +2,7 @@
 summary: Modules declare their state class, never touch another module's storage, label and collect what they create, and are replaced by one gated protocol.
 summary_of: outline:sha256:4e8e72e0301c8f94
 build: partly
-build_done: 8
+build_done: 9
 build_total: 15
 ---
 # ADR-0040: Make modules replaceable by construction
@@ -422,7 +422,7 @@ line above is unchanged.
 | 3 Undeclared volumes and the backup manifest clause | Built. `hnx modules check` reads the roles (`homelabnext/modules/mounts.py`); what they miss today is counted as `mount:` entries in `tools/module_state.allow.yml`. What it does not see is listed under "Not seen" in docs/modules/data.md. `compose_app`'s manifest names named volumes; some roles that write their own manifest leave paths outside the data root out of it |
 | 4 Census `volumes` | Built. `module_census` lists names (the role's `data_volumes` module) and `hnx modules check --running` flags what no selected module declares. It runs as root only with `module_census_volumes_become`; without it a host whose connection user may not ask the container engine reports its volumes and binds as not gathered. Docs: docs/modules/census.md |
 | 5 Status hub through a status source | Built. `hnx orchestration status-source` writes the file and `hnx status serve --orchestration-source` reads it; `--orchestration` is the deprecated alias, and `tests/status/test_status_no_foreign_sqlite.py` is the guard |
-| 6 Cross-module storage rules | Not built |
+| 6 Cross-module storage rules | Built. `hnx modules check` refuses a path in another module's storage, a command in another's container and a database client aimed elsewhere (`homelabnext/modules/storage.py`; role lint RL017), and the egress generator opens a database's port only along a requires or prefers edge. No in-tree module crosses; a site excuses its own under `grants.storage`, and the public tree under `crossing:` in `tools/module_state.allow.yml`. What it does not see: docs/modules/storage.md |
 | 7 Export and import on records, cases, secrets and projects | Partly built. Records, cases and projects have portable fakes (`conformance/fakes/portable.py`) that the `migration` suite round-trips. Their protocols have no `export` or `import_` of their own; secrets has none, and there is no encrypted export and no coverage test |
 | 8 Export and import on the remaining stateful protocols | Not built. `MIGRATION_PROOF` in `tests/modules/test_import_validation.py` marks most slots "reference" |
 | 9 Label carriers | Partly built. `homelabnext/modules/labels.py` names the carriers and reserved labels, the loader refuses an authored label, and the realm generator and the egress ruleset stamp theirs. Nothing writes the DNS ownership marker or the secret metadata key; dashboards and alert rules wait for a first provider |
