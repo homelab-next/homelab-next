@@ -204,6 +204,22 @@ def test_a_configured_namespace_other_than_soc_refuses_before_anything_is_opened
     assert not (tmp_path / "state").exists()
 
 
+def test_a_catalog_client_reaches_the_lake_client_only_when_named(tmp_path):
+    assert lw.Config(_env(tmp_path)).catalog_client == {}
+    cfg = lw.Config(
+        _env(
+            tmp_path,
+            HNX_LW_CATALOG_CLIENT_ID="writer",
+            HNX_LW_CATALOG_TOKEN_URL="https://idp.example.com/token",
+            HNX_LW_CATALOG_CLIENT_CREDENTIAL="secret:lake-writer/catalog-client-secret",
+        )
+    )
+    assert cfg.catalog_client["catalog_client_id"] == "writer"
+    assert cfg.catalog_client["catalog_client_scope"] == ""
+    with pytest.raises(lw.Refused, match="HNX_LW_CATALOG_TOKEN_URL"):
+        lw.Config(_env(tmp_path, HNX_LW_CATALOG_CLIENT_ID="writer"))
+
+
 def test_a_plain_http_object_store_is_refused_unless_the_site_allows_it(tmp_path, monkeypatch):
     got = {}
 

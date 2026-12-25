@@ -48,6 +48,14 @@ TABLES = [
 ]
 
 
+CLIENT = {
+    "catalog_token_url": "https://idp.example.com/token",
+    "catalog_client_id": "writer",
+    "catalog_client_secret_ref": "secret:lake-writer/catalog-client-secret",
+}
+CLIENT_VALUE = "v" * 24
+
+
 def pv(tmp_path: Path, **kw) -> dict:
     v = {
         "logical_id": "writer",
@@ -231,6 +239,11 @@ def test_ensure_tables_runs_the_script_with_the_soc_namespace_and_every_login(tm
             "lake_catalog_url": "http://lake-catalog.example.internal",
             "catalog_bearer_ref": "secret:lake-writer/catalog-token",
         },
+        # a catalog client is whole, https, and never beside a fixed token
+        {"catalog_client_id": "writer"},
+        {**CLIENT, "catalog_bearer_ref": "secret:lake-writer/catalog-token"},
+        {**CLIENT, "catalog_token_url": "http://idp.example.com/token"},
+        {**CLIENT, "lake_catalog_url": "http://lake-catalog.example.internal"},
         {"lake_query_url": "", "lake_query_id": ""},
         {"staging_prefix": "../x/"},
         {"s3_id_ref": "secret:lake-writer/s3-secret-key"},
@@ -286,6 +299,39 @@ def test_a_catalog_bearer_and_a_ca_are_written_only_when_named(tmp_path):
         in (tmp_path / "etc" / "credentials" / "logins.env").read_text()
     )
     assert (tmp_path / "etc" / "lake-ca.pem").read_text().count("BEGIN CERTIFICATE") == 1
+
+
+def test_a_catalog_client_adds_its_lines_and_keeps_its_secret_root_only(tmp_path):
+    (tmp_path / "units").mkdir()
+    env_file = tmp_path / "etc" / "lake-writer.env"
+    logins = tmp_path / "etc" / "credentials" / "logins.env"
+    installed(tmp_path)
+    before = env_file.read_bytes(), logins.read_bytes()
+    assert b"CATALOG_CLIENT" not in before[0] + before[1]
+    r = run(
+        tmp_path,
+        "main",
+        env={"HNX_SECRET_LAKE_WRITER_CATALOG_CLIENT_SECRET": CLIENT_VALUE},
+        catalog_client_scope="lake catalog",
+        **CLIENT,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    env = env_file.read_text()
+    added = [x for x in env.splitlines() if x.startswith("HNX_LW_CATALOG_") and "MAX" not in x]
+    assert added == [
+        "HNX_LW_CATALOG_CLIENT_ID=writer",
+        "HNX_LW_CATALOG_TOKEN_URL=https://idp.example.com/token",
+        "HNX_LW_CATALOG_CLIENT_CREDENTIAL=secret:lake-writer/catalog-client-secret",
+        'HNX_LW_CATALOG_SCOPE="lake catalog"',
+    ]
+    assert "".join(x for x in env.splitlines(True) if x.rstrip() not in added) == before[0].decode()
+    assert f"HNX_SECRET_LAKE_WRITER_CATALOG_CLIENT_SECRET={CLIENT_VALUE}" in logins.read_text()
+    assert oct(logins.stat().st_mode & 0o777) == "0o600"
+    for f in (tmp_path / "etc", tmp_path / "units"):
+        for p in f.rglob("*"):
+            if p.is_file() and p != logins:
+                assert CLIENT_VALUE not in p.read_text(), p
+    assert CLIENT_VALUE not in r.stdout + r.stderr
 
 
 def test_health_passes_when_everything_is_there_and_judges_the_tables(tmp_path):

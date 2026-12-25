@@ -17,7 +17,7 @@ store, catalog and query service are the site's selection.
 | Needs | `cap:secrets`, `cap:object-store`, `cap:lake-catalog`, `cap:lake-query`; prefers `cap:log-pipeline` (the producer of the batches) |
 | Host role | `writer`: kind `vm`, baseline `base`, 2 vCPU, 2 GB, 10 GB. Place it where the object store and the lake answer |
 | Role | `lake_writer`: one script, one template service and one template timer (an instance is a table) |
-| Config secrets | the lake password and the object store key pair (names in `module.yml`); an optional catalog token and CA by role variable |
+| Config secrets | the lake password and the object store key pair (names in `module.yml`); an optional catalog token or catalog client, and CA, by role variable |
 | Egress | none declared |
 | Registry rows | none: the module listens on nothing (like `honeypot` and `intel-ingest`) |
 | Host precondition | the homelab-next runtime release (`hnx_runtime`), whose interpreter the script runs under |
@@ -235,7 +235,28 @@ hook), and `hnx-lake-writer verify-metadata` runs the integrity check by hand (e
 
 Required: `lake_writer_logical_id`, `lake_writer_lake_user`, `lake_writer_lake_warehouse`, `lake_writer_s3_region`, and for each
 of the lake query service, the catalog and the object store either its registry id or its URL. Everything
-else has a default in `defaults/main.yml`. The query service is reached over https only and verified; the catalog too when a catalog token goes to it (a catalog without sign-in, network-only, may be plain http: it is sent no credential).
+else has a default in `defaults/main.yml`. The query service is reached over https only and verified; the catalog too when a catalog token or client is set (a catalog without sign-in, network-only, may be plain http: it is sent no credential).
+
+## A catalog with a sign-in (off by default)
+
+A fixed token (`lake_writer_catalog_bearer_ref`) ends. With the writer's own client at the OpenID
+provider instead, the writer fetches a token (client credentials), keeps it in memory only, renews it
+before it ends and once after a 401, and never logs it. No token, no commit: the batches wait staged,
+as when the catalog is away.
+
+```yaml
+lake_writer_catalog_token_url: https://idp.example.com/realms/lab/protocol/openid-connect/token
+lake_writer_catalog_client_id: lake-writer-siem
+lake_writer_catalog_client_secret_ref: secret:lake-writer/catalog-client-secret
+lake_writer_catalog_client_scope: lake-catalog       # optional
+lake_writer_catalog_client_audience: lake-catalog    # optional, for a provider that takes the parameter
+lake_writer_lake_catalog_url: https://lake-catalog.example.com   # https: required with a client
+```
+
+The token endpoint and the catalog are https; `lake_writer_lake_ca_ref`, when set, is the CA both are
+verified with (so it must hold the provider's CA too). The guest's runtime release must be current
+(`readiness` checks it). With the catalog's sign-in on, every accepted token may do everything
+([lakekeeper, "Sign-in"](../lakekeeper/README.md#sign-in-off-by-default)).
 
 ## What the overlay must add
 

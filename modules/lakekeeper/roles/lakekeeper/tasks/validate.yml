@@ -26,12 +26,20 @@
          lakekeeper_signing_ref] | unique | length == 4
       - >-
         [lakekeeper_dir, lakekeeper_data_root, lakekeeper_export_dir] | reject('match', lakekeeper_path_pattern) | list | length == 0
+      # sign-in: the provider, and with it an audience and the role's own client
+      - lakekeeper_openid_provider_uri == '' or lakekeeper_openid_provider_uri is match(lakekeeper_idp_url_pattern)
+      - lakekeeper_openid_provider_uri == '' or lakekeeper_openid_audience is match('^[A-Za-z0-9._:/,-]{1,256}\Z')
+      - lakekeeper_openid_provider_uri == '' or lakekeeper_token_url is match(lakekeeper_idp_url_pattern)
+      - lakekeeper_openid_provider_uri == '' or lakekeeper_client_id is match('^[A-Za-z0-9._@-]{1,128}\Z')
+      - lakekeeper_openid_provider_uri == '' or lakekeeper_client_secret_ref is match(lakekeeper_ref_pattern)
+      - lakekeeper_client_scope is match('^([A-Za-z0-9._:/-]+( [A-Za-z0-9._:/-]+)*)?\Z')
       - lakekeeper_mem_limit is match('^[1-9][0-9]{0,5}[kmg]\Z')
       - lakekeeper_db_mem_limit is match('^[1-9][0-9]{0,5}[kmg]\Z')
     fail_msg: >-
       lakekeeper: a registry id, two images pinned by tag and digest, the guest's IPv4 address to publish
       on (not all interfaces), a port, distinct container uids of 1000 or more, a database, role,
       warehouse and bucket name, a region, an object store address (scheme://host:port), a soft-delete
-      window of a day or more, four distinct secret: references, absolute canonical directories and
+      window of a day or more, with an OpenID provider also its audience, a token URL (https), a
+      client id and a secret: reference for the client's secret, four distinct secret: references, absolute canonical directories and
       memory limits like 512m
   tags: [health, backup, restore, export, upgrade]

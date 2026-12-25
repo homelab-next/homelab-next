@@ -20,7 +20,7 @@ directory names a real host, address, VM id or secret value.
 | Role | `lakekeeper` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets`, `cap:object-store` |
 | Egress | none |
-| Public route | none; **no sign-in** (`auth: none`): the network is the only control |
+| Public route | none; **no sign-in by default** (`auth: none`): the network is then the only control ([Sign-in](#sign-in-off-by-default)) |
 
 ## What the role does
 
@@ -56,6 +56,7 @@ outside the warehouse's bucket and prefix. Tables created later land at `<base>/
 |---|---|---|
 | `secret:lakekeeper/pg-password` | the database role's password | 24 to 128 of `A-Z a-z 0-9 . _ ~ -` (it goes into a connection URL) |
 | `secret:lakekeeper/encryption-key` | encrypts the stored warehouse credential | **create-only, never changed**; 32 to 256 characters; not the password |
+| `lakekeeper_client_secret_ref` (only with a sign-in; the site names it) | the role's own client at the OpenID provider | 8 to 512 of `A-Z a-z 0-9 . _ ~ + / = : -` |
 | `secret:lakekeeper/s3-access-key`, `.../s3-secret-key` | the object store's lake key pair | the form the object store issues; stored (encrypted) in the warehouse |
 
 The database dump holds the warehouse's credential **encrypted**: a restore needs the encryption key
@@ -75,12 +76,11 @@ The API is served under `/catalog` and a client names the warehouse by **name**,
 
 The conformance target sets `api_root: /catalog`; `LAB_WAREHOUSE` is the warehouse name.
 
-## The catalog has no sign-in: the network is the only control
+## The catalog has no sign-in by default: the network is the only control
 
-`auth: none` (the catalog runs with its allow-all authorization backend and no identity provider, the
-same posture as the catalog this replaces; Keycloak OIDC machine clients are a follow-up work package,
-not part of taking the lake over). Anything that can reach the port can create, drop and register
-tables. So, as for the catalog it replaces:
+`auth: none` (the catalog runs with its allow-all authorization backend and, unless the site sets one,
+no identity provider: the same posture as the catalog this replaces). Anything that can reach the port
+can create, drop and register tables. So, as for the catalog it replaces:
 
 1. **The control is the Proxmox VM-level firewall rendered from the overlay's guest file** (the NIC
    firewall of the guest). A firewall on the guest does **not** protect this port: Docker publishes it
@@ -89,6 +89,56 @@ tables. So, as for the catalog it replaces:
 3. **Negative probe**, part of any cutover and of any change to the guest's rules: from a host that is
    *not* admitted, `curl -m5 http://<host>:<port>/health` must **time out**; from an admitted host it
    answers 200.
+
+## Sign-in (off by default)
+
+With `lakekeeper_openid_provider_uri` set, the catalog accepts only tokens (JWT) of that OpenID
+provider, and `health` fails unless a call without a token is refused with 401. `/health` itself stays
+open. The role's own calls (bootstrap, warehouse creation, and the checks of `health` and `restore`)
+fetch a token with its own client. `backup` and `export` call no catalog API (they dump the database).
+
+```yaml
+lakekeeper_openid_provider_uri: https://idp.example.com/realms/lab   # no /.well-known suffix
+lakekeeper_openid_audience: lake-catalog
+lakekeeper_token_url: https://idp.example.com/realms/lab/protocol/openid-connect/token
+lakekeeper_client_id: lake-catalog-admin
+lakekeeper_client_secret_ref: secret:lakekeeper/client-secret
+lakekeeper_client_scope: lake-catalog        # only if the provider needs one
+```
+
+What sign-in alone does **not** give:
+
+- **No rights.** The rules stay allow-all: every accepted token may do everything, drop included. A
+  reader that cannot delete, or a writer that cannot drop, needs OpenFGA, which this module does not
+  set up.
+- **No encryption.** The catalog speaks plain http. A token sent to it over the network can be read on
+  the way, and the lake writer therefore sends its token over https only: it needs TLS in front of the
+  catalog (not part of this module).
+
+**The provider must answer when the catalog starts**: with the provider down, a restarted catalog stays
+down, and the lake with it. The catalog's container and every client must reach it and trust its
+certificate; this module adds no private CA to the container.
+
+Order for switching on (a catalog without a provider ignores a token it is sent, so clients go first):
+
+1. Deploy this version everywhere (the lake writers' runtime release first); nothing changes.
+2. At the provider, one machine client per caller (this role, the engine, each writer), each token
+   carrying the audience; their secrets into the secret store.
+3. Give the catalog an https address and point the lake writers at it.
+4. Set the client settings of [`trino`](../trino/README.md) and [`lake-writer`](../lake-writer/README.md);
+   check that queries and commits still work.
+5. Give every other caller of the catalog a token (below), then set the provider here, converge and run
+   `health`.
+
+The way back is the provider emptied and a converge. Other callers that only take a **fixed** token
+(`catalog_register.py --token-env`, a conformance target's `catalog_credential`, `hnx census`'s token
+file, the novelty tool's `--catalog-credential`) need one fetched by hand, and it ends.
+
+**Two callers cannot sign in yet**, so a site that uses them leaves the provider empty: the
+[`nifi`](../nifi/README.md) module (its readiness and its flows' writes carry no token: both are refused,
+and ingest stops) and the lake-table checks of [`lab-checks`](../lab-checks/README.md) (the probe asks
+without a token, so freshness and statistics read "cannot measure"). Anything else that reads the
+catalog is refused until it can sign in.
 
 ## Taking over a lake that already has tables
 
@@ -151,8 +201,7 @@ difference.
 
 ## Known limits
 
-- No authentication (above). Taking authentication on is a follow-up that changes every client in one
-  window.
+- No authentication unless the site sets a provider (above), and no authorization even then.
 - Soft-deleted tables are purged by the catalog after the retention window; protect (`register` does)
   and never let a real table sit in the deleted list.
 

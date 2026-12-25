@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The registry row (platform/service) this provider contributes: keyed by the slot, renamed to the
 # instance the site selects; version is product.version, host the module's host role (docs/modules/
-# registry-rows.md). Internal only, no public route. Authentication is OFF (the catalog's allow-all
-# authorization backend, no OIDC provider configured), so the network is the only control and it is
+# registry-rows.md). Internal only, no public route. Authentication is OFF by default (the allow-all
+# authorization backend; no OpenID provider unless the site sets one), so the network is the only control and it is
 # a HARD REQUIREMENT, exactly as for the catalog this replaces: the Proxmox VM-level (NIC) firewall
 # rendered from the overlay's guest file admits only the query engine and the lake's writers to the
 # port. A firewall on the guest does not help: Docker's published ports bypass its INPUT chain. From a

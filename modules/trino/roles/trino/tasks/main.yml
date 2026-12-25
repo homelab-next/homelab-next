@@ -23,6 +23,14 @@
         TRINO_INTERNAL_SECRET: "{{ lookup('hnx_secret', trino_shared_ref) }}"
   no_log: true
 
+- name: Add the catalog client's secret to the engine's environment (only with a catalog sign-in)
+  ansible.builtin.set_fact:
+    trino_secret_env: >-
+      {{ {'trino': trino_secret_env.trino
+          | combine({'TRINO_CATALOG_CLIENT_SECRET': lookup('hnx_secret', trino_catalog_oauth2_secret_ref)})} }}
+  when: trino_catalog_oauth2_client_id != ''
+  no_log: true
+
 - name: Render and start the engine
   ansible.builtin.include_role:
     name: compose_app

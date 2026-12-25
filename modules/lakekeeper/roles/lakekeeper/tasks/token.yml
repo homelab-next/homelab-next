@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Authorization header of the role's own catalog calls: empty without an OpenID provider; with
+# one, a token of the role's client (client credentials), held for this play only.
+- name: Ask the OpenID provider for a token for the catalog's own calls
+  ansible.builtin.uri:
+    url: "{{ lakekeeper_token_url }}"
+    method: POST
+    body_format: form-urlencoded
+    body: >-
+      {{ {'grant_type': 'client_credentials', 'client_id': lakekeeper_client_id,
+          'client_secret': lookup('hnx_secret', lakekeeper_client_secret_ref)}
+         | combine({'scope': lakekeeper_client_scope} if lakekeeper_client_scope != '' else {}) }}
+    return_content: true
+    follow_redirects: none
+    use_proxy: false
+    timeout: "{{ lakekeeper_health_timeout | int }}"
+  register: lakekeeper_token_reply
+  changed_when: false
+  failed_when: false
+  # it changes nothing, and the calls a dry run makes need it
+  check_mode: false
+  when: lakekeeper_openid_provider_uri != ''
+  no_log: true
+  tags: [health, backup, restore, export, upgrade]
+
+- name: Read the provider's answer (only the verdict leaves the no_log task)
+  ansible.builtin.set_fact:
+    lakekeeper_signin:
+      status: "{{ lakekeeper_token_reply.status | default(-1) }}"
+      ok: "{{ lakekeeper_token_reply.status | default(-1) == 200 and lakekeeper_token_reply.json.access_token | default('') | length > 0 }}"
+  when: lakekeeper_openid_provider_uri != ''
+  no_log: true
+  tags: [health, backup, restore, export, upgrade]
+
+- name: The OpenID provider signed the role in
+  ansible.builtin.assert:
+    that: lakekeeper_signin.ok | bool
+    quiet: true
+    fail_msg: >-
+      lakekeeper: the OpenID provider gave no token for the catalog's own calls (HTTP
+      {{ lakekeeper_signin.status }}): check the token URL, the client id, its secret and the scope
+  when: lakekeeper_openid_provider_uri != ''
+  tags: [health, backup, restore, export, upgrade]
+
+- name: Name the header of the catalog calls
+  ansible.builtin.set_fact:
+    lakekeeper_auth_headers: >-
+      {{ {'Authorization': 'Bearer ' ~ lakekeeper_token_reply.json.access_token}
+         if lakekeeper_openid_provider_uri != '' else {} }}
+  no_log: true
+  tags: [health, backup, restore, export, upgrade]

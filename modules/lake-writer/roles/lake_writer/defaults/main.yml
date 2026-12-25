@@ -51,6 +51,14 @@ lake_writer_lake_catalog_url: ""
 lake_writer_lake_login_ref: secret:lake-writer/lake-password
 # the catalog's bearer token, when it asks for one (empty: it does not)
 lake_writer_catalog_bearer_ref: ""
+# or, for a catalog that takes an OpenID provider's tokens: the writer's own client, which fetches and
+# renews its token (client credentials). All three together, never with the fixed token above; the
+# token endpoint and the catalog are then https. Scope and audience: what the provider asks for.
+lake_writer_catalog_token_url: ""
+lake_writer_catalog_client_id: ""
+lake_writer_catalog_client_secret_ref: ""
+lake_writer_catalog_client_scope: ""
+lake_writer_catalog_client_audience: ""
 lake_writer_lake_ca_ref: ""
 # the object store's staging bucket: a key pair that may read, list and delete in it and nothing else
 lake_writer_object_store_id: ""
