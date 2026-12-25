@@ -8,10 +8,8 @@ import contextlib
 import hashlib
 import json
 import os
-import shutil
 import socket
 import sys
-import tempfile
 import threading
 from pathlib import Path
 
@@ -65,11 +63,9 @@ print(json.dumps({{"run_id": "run-%d" % keys.index(params["idempotency_key"])}})
 
 
 @pytest.fixture
-def short():
+def short(short_sock_dir):
     """A short folder: a Unix socket's path holds 108 bytes."""
-    path = Path(tempfile.mkdtemp(dir="/tmp", prefix="hs-"))
-    yield path
-    shutil.rmtree(path)
+    return short_sock_dir
 
 
 def _broker_dir(tmp: Path) -> Path:
