@@ -336,6 +336,10 @@ class Ctx:
                 r = replace(r, name=W.heading(self.names.text(str(title))))  # the item is an id
             self.readings[r.key] = r
 
+    def with_sends(self, rows: Sequence[Item]) -> list[Item]:
+        """The cards with what :attr:`sent` says of their agents now."""
+        return [replace(i, send=self.sent(i.key)) if i.send and self.sent else i for i in rows]
+
     def source_words(self, sid: str) -> Mapping[str, Any]:
         return (self.words.get("sources") or {}).get(sid) or {}
 
@@ -779,6 +783,11 @@ def _with_send(ctx: Ctx, row: Mapping[str, Any], item: Item, send: Any) -> list[
     return [replace(c, send=send) for c in cards]
 
 
+def _request_link(send: Any) -> str:
+    asks = send.state == "asks-approval"
+    return ' <a href="/approvals">Read its request</a>' if asks else ""
+
+
 def _steps(waits: Sequence[Mapping[str, Any]]) -> str:
     """What the person has to do for entries of a ``waits`` list; an entry without it is named."""
     if not any(w.get("step") for w in waits):
@@ -1013,7 +1022,10 @@ class HudSite:
         if actor is None or self.dismissals is None:
             return None, None
         facts = self.dismissals.facts(ctx)
-        return facts, self.dismissals.view(facts, actor)
+        shown = self.dismissals.view(facts, actor)
+        if shown.back:  # from here on this page speaks to the person whose items they are
+            ctx.sent = shown.sends(ctx.sent)
+        return facts, shown
 
     def _page_headers(self, actor: str | None) -> dict[str, str]:
         """A page with a form has to allow it; every other page keeps the hub's own headers."""
@@ -1213,7 +1225,7 @@ class HudSite:
         facts, shown = self._dismissals(ctx, actor)
         its = items(ctx) if facts is None else facts.cards
         if shown is not None:
-            its = [i for i in its if i.id not in shown.hidden]
+            its = ctx.with_sends([i for i in its if i.id not in shown.hidden])
         pins = self._pins(ctx)
         ctx.load_history(
             [p[0] for p in pins if p[0]]
@@ -1505,7 +1517,7 @@ class HudSite:
         about = f"{esc(i.what)} &middot; " if i.what else ""
         who = f'<div class="meta">Who: {esc(w.who)}</div>' if w.who else ""
         if i.send is not None and i.send.said:
-            who += f"<p><b>{esc(i.send.said)}</b></p>"
+            who += f"<p><b>{esc(i.send.said)}</b>{_request_link(i.send)}</p>"
         do = f"<p><b>What to do:</b> {esc(w.do)}</p>" if w.do else ""
         more = "".join(f'<p><a href="{esc(href)}">{esc(said)}</a></p>' for said, href in w.links)
         trend = ctx.trend_html(ctx.readings[i.key], w.trend) if w.trend is not None else ""
@@ -1669,6 +1681,7 @@ class HudSite:
             if gone := sum(i.id in hidden for i in its):
                 head += f'<p class="muted">{gone} dismissed: see <a href="/">the home page</a>.</p>'
                 its = [i for i in its if i.id not in hidden]
+            its = ctx.with_sends(its)
             body = (
                 "".join(
                     self._card(i, ctx.now, ctx, self._dismiss_form(i, facts, shown, actor))
@@ -1789,12 +1802,7 @@ class HudSite:
             return ""
         out = []
         if sent.said:
-            ask = (
-                ' <a href="/approvals">Read its request</a>'
-                if sent.state == "asks-approval"
-                else ""
-            )
-            out.append(f'<p role="status"><b>{esc(sent.said)}</b>{ask}</p>')
+            out.append(f'<p role="status"><b>{esc(sent.said)}</b>{_request_link(sent)}</p>')
             out.append(_found_html(self.sender.found(sent, ctx.now), ctx.now))
         if sent.offer and sender_of:
             here = reading_href(r)

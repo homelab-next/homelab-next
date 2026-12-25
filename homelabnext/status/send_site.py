@@ -5,7 +5,8 @@ item, and ``POST /item/dispatch``.
 The hub keeps nothing of its own: what was sent is the ledger of the sender service
 (:mod:`.sender`), which the hub reads and never writes, and how a job ended comes from the reports
 the hub already reads (:func:`.dispatch.job_end`).  A person's note goes to the sender and is kept
-and shown nowhere here.
+and shown nowhere here.  :class:`SendReader` is that judgement alone: the collector has it too, to
+end a dismissal for good when the agent needs the person (:func:`.dismiss.sweep`).
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from .hub import PREFIX, effective_state
 from .model import SourceSpec, iso, parse_iso
 from .sender import SAID
 
-__all__ = ["MAX_FORM_BYTES", "SendSite", "Sent", "confirm_words", "said_of"]
+__all__ = ["MAX_FORM_BYTES", "SendReader", "SendSite", "Sent", "confirm_words", "said_of"]
 
 VIEW = "item-dispatch"
 #: the HUD's page of one reading (:data:`.hud.LIST`, which imports this module)
@@ -52,6 +53,12 @@ _END_WORDS = {
     "needs-hands": "{agent}: it needs your hands.",
     "failed": "{agent} gave up or failed.",
 }
+#: the same to a person whose dismissal ended because of it
+_BACK_WORDS = {
+    "asks-approval": "Back on your list: {agent} asks for an approval.",
+    "needs-hands": "Back on your list: {agent} is done and it is still wrong. It needs your hands.",
+    "failed": "Back on your list: {agent} gave up or failed.",
+}
 
 
 @dataclass(frozen=True)
@@ -70,6 +77,11 @@ class Sent:
     #: none, and where the run was sent for an earlier failure than the one the page is about
     run_id: str = ""
     sent_at: float = 0.0
+    #: whose move it is when it is the person's, and which one: ``asks-approval:<request id>`` (one
+    #: for each that waits, with a space between), ``needs-hands:<run id>`` or ``failed:<run id>``.
+    #: Empty in every other state, also when it is not known what became of the agent.
+    turn: str = ""
+    back: str = ""  # with a turn: what is said to a person whose dismissal it ended
 
 
 def confirm_words(agent: str, max_per_hour: int) -> str:
@@ -88,52 +100,43 @@ def said_of(code: str) -> str:
     return SAID.get(code, "")
 
 
-class SendSite:
-    """Over the Approvals site's door.  ``socket``: the sender's; ``state``: the hub's state file;
-    ``ledger``: the sender's; ``words``: ``words.sources`` of the views file; ``jobs`` and
-    ``sessions``: the agent reports this hub reads, each None when it reads none.  ``episodes``:
-    the items of the hub's item store, None without one.  ``answers``: what the agent found
-    (:class:`.found.Answers`), None where the hub gets no answers."""
+class SendReader:
+    """What was sent and what became of it, read only.  ``state``: the hub's state file;
+    ``ledger``: the sender's; ``words``: ``words.sources`` of the views file; ``pending``: asks the
+    broker for the requests that wait; ``jobs`` and ``sessions``: the agent reports this hub reads,
+    each None when it reads none.  ``episodes``: the items of the hub's item store, None without
+    one.  ``answers``: what the agent found (:class:`.found.Answers`), None where the hub gets no
+    answers.  ``log``: the command a line of the log is from."""
 
     def __init__(
         self,
-        approvals: Any,
         specs: Sequence[SourceSpec],
         *,
-        socket: str | os.PathLike[str],
         state: str | os.PathLike[str],
         ledger: str | os.PathLike[str],
         words: Mapping[str, Any],
-        max_per_hour: int,
+        pending: Callable[[], Sequence[Any]],
         jobs: Callable[[], Sequence[Mapping[str, Any]]] | None = None,
         sessions: Callable[[float], Sequence[Mapping[str, Any]]] | None = None,
         episodes: Callable[[], Mapping[str, tuple[str, int]]] | None = None,
         answers: Answers | None = None,
+        log: str = "hnx status serve",
     ) -> None:
-        self.approvals = approvals
         self.specs = {s.id: s for s in specs}
-        self.socket = Path(socket)
         self.state = Path(state)
         self.ledger = Path(ledger)
         self.words = words
-        self.max_per_hour = max_per_hour
+        self.pending = pending
         self.jobs = jobs
         self.sessions = sessions
         self.episodes = episodes
         self.answers = answers
-        self._requests: tuple[float, list[Mapping[str, Any]] | None] = (float("-inf"), None)
+        self.log = log
+        self._requests: tuple[float, list[Mapping[str, Any]] | Exception] = (float("-inf"), [])
 
     def ready(self) -> bool:
-        """Whether the sender's socket is there: without it there is no button and no route."""
-        try:
-            return stat.S_ISSOCK(os.stat(self.socket).st_mode)
-        except OSError:
-            return False
-
-    @staticmethod
-    def away() -> tuple[str, bytes]:
-        """The body of the ``405`` while the socket is missing."""
-        return "text/plain; charset=utf-8", f"{dispatch.UNSENT['message']}\n".encode()
+        """Whether an agent can be sent from here: a reader sends none."""
+        return False
 
     # ---------------------------------------------------------------- what a page says
     def look(self, now: float, viewer: str = "") -> Callable[[str], Sent | None]:
@@ -148,8 +151,7 @@ class SendSite:
                     held[name] = read()
                 except Exception as exc:
                     print(
-                        f"hnx status serve: send an agent: {name} cannot be read "
-                        f"({type(exc).__name__})",
+                        f"{self.log}: send an agent: {name} cannot be read ({type(exc).__name__})",
                         file=sys.stderr,
                     )
                     held[name] = failed
@@ -284,7 +286,14 @@ class SendSite:
             for j in jobs
             if row["run_id"] in (j.get("run_id"), j.get("retry_of_run_id")) and j.get("finished_at")
         ]
-        until = max((parse_iso(j["finished_at"]) for j in finished), default=None)
+        ends = [j["finished_at"] for j in finished]
+        # an errored session is no end: the controller may try again, under another run id
+        ends += [
+            s["last_seen"]
+            for s in sessions
+            if s.get("session_id") == row["run_id"] and s["state"] == "done" and s.get("last_seen")
+        ]
+        until = max(map(parse_iso, ends), default=None)
         theirs = [
             r
             for r in requests
@@ -310,9 +319,18 @@ class SendSite:
         if end == "working":
             words = f"{who} is on it. {sent}"
             return Sent(end, who, words, occurrence, **(run if same else {}))
-        request = str(asked[-1].get("request_id") or "") if end == "asks-approval" else ""
-        words = f"{_END_WORDS[end].format(agent=who)} {sent}"
-        return Sent(end, who, words, occurrence, request=request, **run)
+        ids = [str(r.get("request_id") or "") for r in asked] if end == "asks-approval" else []
+        turns = sorted(f"{end}:{i}" for i in ids or [row["run_id"]])
+        return Sent(
+            end,
+            who,
+            f"{_END_WORDS[end].format(agent=who)} {sent}",
+            occurrence,
+            request=ids[-1] if ids else "",
+            turn=" ".join(turns),
+            back=f"{_BACK_WORDS[end].format(agent=who)} {sent}",
+            **run,
+        )
 
     def _waiting(self, now: float) -> list[Mapping[str, Any]]:
         """The requests that wait, asked for with the short timeout of the hub's count and kept a
@@ -320,18 +338,44 @@ class SendSite:
         at, rows = self._requests
         if not 0 <= now - at < REQUESTS_TTL_S:
             try:
-                answered = self.approvals.count_client.pending()
-                rows = [r for r in answered if isinstance(r, Mapping)]
+                rows = [r for r in self.pending() if isinstance(r, Mapping)]
             except Exception as exc:
-                print(
-                    f"hnx status serve: send an agent: requests: {type(exc).__name__}",
-                    file=sys.stderr,
-                )
-                rows = None
+                rows = exc
             self._requests = (now, rows)
-        if rows is None:
-            raise ConnectionError("the waiting requests cannot be read")
+        if isinstance(rows, Exception):
+            raise rows.with_traceback(None)  # kept: it is raised again
         return rows
+
+
+class SendSite(SendReader):
+    """The reader with the button, over the Approvals site's door.  ``socket``: the sender's; the
+    rest as :class:`SendReader`."""
+
+    def __init__(
+        self,
+        approvals: Any,
+        specs: Sequence[SourceSpec],
+        *,
+        socket: str | os.PathLike[str],
+        max_per_hour: int,
+        **read: Any,
+    ) -> None:
+        super().__init__(specs, pending=lambda: approvals.count_client.pending(), **read)
+        self.approvals = approvals
+        self.socket = Path(socket)
+        self.max_per_hour = max_per_hour
+
+    def ready(self) -> bool:
+        """Whether the sender's socket is there: without it there is no button and no route."""
+        try:
+            return stat.S_ISSOCK(os.stat(self.socket).st_mode)
+        except OSError:
+            return False
+
+    @staticmethod
+    def away() -> tuple[str, bytes]:
+        """The body of the ``405`` while the socket is missing."""
+        return "text/plain; charset=utf-8", f"{dispatch.UNSENT['message']}\n".encode()
 
     def token(self, key: str, occurrence: str, user: str) -> str:
         return self.approvals.door().item_token(door.DISPATCH, key, occurrence, user)

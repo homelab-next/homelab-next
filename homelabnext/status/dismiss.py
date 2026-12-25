@@ -4,7 +4,8 @@
 A dismissal is a view setting of one person with an end, never a state.  It takes a card off that
 person's lists and stops its messages; the item keeps its state and colour everywhere else.  A card
 is hidden while **every item it stands for** has a dismissal of the person's that has not ended
-(:func:`.hud_store.ended`), so a folded card comes back when a new one joins it.
+(:func:`.hud_store.ended`), so a folded card comes back when a new one joins it.  An item whose agent
+needs the person comes back by itself (:func:`turned`), without the rest of its card.
 
 A page works the ends out as it is drawn and writes nothing.  The collector (:func:`sweep`) records
 each item's episodes and writes each return once.  When the store cannot be read, every item is on
@@ -29,7 +30,7 @@ from . import door, messages
 from . import hud as H
 from . import hud_words as W
 from .approvals import ApprovalsSite
-from .hud_store import Dismissal, HudStore, Thing, ended, episode, item_id, stamp
+from .hud_store import Dismissal, HudStore, Thing, ended, episode, hands_over, item_id, stamp
 from .person_store import StoreError
 from .render import _e, style_hash
 
@@ -91,10 +92,14 @@ def members(card: H.Item) -> tuple[str, ...]:
 
 
 class Facts:
-    """One reading of the hub for the dismissals: its cards and what each member reads now."""
+    """One reading of the hub for the dismissals: its cards and what each member reads now.
+    ``sent``: what became of the agents, for the collector, whose cards know of no send."""
 
-    def __init__(self, views: Mapping[str, Any], ctx: H.Ctx) -> None:
+    def __init__(
+        self, views: Mapping[str, Any], ctx: H.Ctx, sent: Callable[[str], Any] | None = None
+    ) -> None:
         self.views, self.ctx = views, ctx
+        self.sent = sent or ctx.sent
         self.cards = H.items(ctx)
         self.sources = {str(s["id"]): s for s in ctx.sources}
         rows = {f"{o.get('source')}/{o.get('module')}/{o.get('item')}": o for o in ctx.obs}
@@ -138,6 +143,14 @@ class Facts:
             step = abs(only) / 10 or None
         return Thing(member, state, r.name, value, step, limit.below, H.LANE.get(state, ""))
 
+    def turn(self, member: str) -> str:
+        """What the agent sent to ``member`` wants of the person now
+        (:attr:`.send_site.Sent.turn`); empty when nothing, or when it cannot be read."""
+        if self.sent is None or member.endswith("/_source"):
+            return ""
+        send = self.sent(self.base(member))
+        return send.turn if send is not None else ""
+
     def dismissable(self, of: Sequence[str]) -> bool:
         decisions = ((self.views.get("hud") or {}).get("sections") or {}).get("decisions") or {}
         select = decisions.get("select") or {}
@@ -158,7 +171,7 @@ class Facts:
 
     def beside(self, of: Sequence[str]) -> list[Thing]:
         """What a folded card of ``of`` would also hold had no agent been sent to it: the
-        collector, which knows of no send, folds those in."""
+        collector's cards, which know of no send, fold those in."""
         if len(of) < 2 or self.ctx.sent is None:
             return []
         out: set[str] = set()
@@ -228,11 +241,14 @@ class Shown:
     #: reading key to ``(handle, mark)`` for a Dismiss on the reading's own page
     episodes: Mapping[str, tuple[str, int]] = field(default_factory=dict)
     covered: Mapping[str, Dismissal] = field(default_factory=dict)  # by member
+    #: the members that are back because their agent needed this person
+    back: frozenset[str] = frozenset()
     error: bool = False  # the store cannot be read: nothing is hidden, nothing can be dismissed
 
     def handle(self, facts: Facts, card: str, of: Sequence[str]) -> Handle:
         eps = [(m, episode(self.episodes.get(item_id(m)))) for m in of]
-        states = [(m, t.state if (t := facts.thing(m)) else "") for m in of]
+        # with the turn: who pressed before the agent asked has not seen that it asks
+        states = [(m, t.state if (t := facts.thing(m)) else "", facts.turn(m)) for m in of]
         number = eps[0][1] if len(eps) == 1 else int(_digest(eps)[:8], 16)
         return Handle(card, f"{card}.{number}", _digest(states))
 
@@ -246,37 +262,73 @@ class Shown:
         handle = self.handle(facts, card_id, of)
         return Mark(handle, state, d.actor, d.at, d.until, d.how, card)
 
+    def sends(self, sent: Callable[[str], Any]) -> Callable[[str], Any]:
+        """``sent`` as this person's page says it: of an item that is :attr:`back`, that it is."""
 
-def _digest(pairs: Sequence[tuple[str, Any]]) -> str:
+        def of(key: str) -> Any:
+            send = sent(key)
+            if send is None or not send.back or key not in self.back:
+                return send
+            return replace(send, said=send.back)
+
+        return of
+
+
+def _digest(pairs: Sequence[tuple[Any, ...]]) -> str:
     return hashlib.sha256(json.dumps(sorted(pairs)).encode("ascii")).hexdigest()[:16]
+
+
+def turned(facts: Facts, rows: Sequence[Dismissal]) -> dict[tuple[str, str], str]:
+    """``(tap, member)`` to the agent's turn, for each row whose item's agent needs the person now
+    in a way they had not seen when they dismissed it.  An item that reads OK ends nothing."""
+    out = {}
+    for d in rows:
+        t = None if d.beside else facts.thing(d.member)
+        if t is not None and t.state != "ok" and hands_over(turn := facts.turn(d.member), d.turn):
+            out[d.tap, d.member] = turn
+    return out
 
 
 def _live(
     facts: Facts, items: Mapping[str, tuple[str, int]], rows: Sequence[Dismissal], now: str
-) -> list[Dismissal]:
-    """The rows of ``rows`` whose tap has not ended."""
+) -> tuple[list[Dismissal], set[str]]:
+    """The dismissals of ``rows`` that have not ended, and the members that are back because of
+    their agent."""
     over = {
         d.tap
         for d in rows
         if not d.beside
         and ended(d, facts.thing(d.member), episode(items.get(item_id(d.member))), now)
     }
-    return [d for d in rows if d.tap not in over]
+    left = [d for d in rows if d.tap not in over]
+    turns = turned(facts, left)
+    late = {d.tap for d in left if d.until and now >= d.until}
+    back = {
+        d.member
+        for d in left
+        if (d.tap, d.member) in turns or (d.beside and d.turn and d.tap not in late)
+    }
+    return [d for d in left if not d.beside and (d.tap, d.member) not in turns], back
+
+
+def _shown(store: HudStore, facts: Facts, actor: str) -> Shown:
+    """What ``actor`` dismissed, before any card is marked; raises :class:`StoreError`."""
+    items, rows = store.read()
+    mine = [d for d in rows if d.actor == actor]
+    live, back = _live(facts, items, mine, stamp(store.clock()))
+    return Shown(episodes=items, covered={d.member: d for d in live}, back=frozenset(back))
 
 
 def view(store: HudStore, facts: Facts, actor: str) -> Shown:
     try:
-        items, rows = store.read()
+        shown = _shown(store, facts, actor)
     except StoreError as exc:
         print(f"hnx status: dismissals: {exc}", file=sys.stderr)
         return Shown(error=True)
-    mine = [d for d in rows if d.actor == actor and not d.beside]
-    covered = {d.member: d for d in _live(facts, items, mine, stamp(store.clock()))}
-    shown = Shown(episodes=items, covered=covered)
     hidden = {
         c.id: m for c in facts.cards if (m := shown.mark(facts, c.id, members(c), c.state, c))
     }
-    return Shown(hidden, items, covered)
+    return replace(shown, hidden=hidden)
 
 
 # ---------------------------------------------------------------- the collector's part
@@ -296,6 +348,12 @@ def _judge(facts: Facts, now: str) -> Callable[..., dict[str, str]]:
         for tap, mine in taps.items():
             if all((items.get(item_id(d.member)) or ("", 0))[0] == "closed" for d in mine):
                 over.setdefault(tap, "it was over")
+        folded = {mine[0].actor for mine in taps.values() if mine[0].folded}
+        for d in rows:  # the item of a dismissal its agent ended: only a folded card still needs it
+            closed = (items.get(item_id(d.member)) or ("", 0))[0] == "closed"
+            late = bool(d.until) and now >= d.until and d.actor not in folded
+            if d.tap not in taps and (closed or late):
+                over.setdefault(d.tap, "it was over")
         covered: dict[str, set[str]] = {}
         for d in rows:
             if d.tap not in over:
@@ -316,6 +374,8 @@ def _judge(facts: Facts, now: str) -> Callable[..., dict[str, str]]:
 def sweep(store: HudStore, facts: Facts) -> int:
     """One pass of the collector: the items' episodes and the dismissals that ended; how many."""
     ctx = facts.ctx
+    # before the store is locked: the broker may take seconds to say what waits
+    turns = turned(facts, store.read()[1])
     silent = {sid for sid, s in facts.sources.items() if s["state"] in _SILENT}
     names = [k for k, r in ctx.readings.items() if r.state != "ok" and r.source not in silent]
     names += [f"{sid}/_source" for sid in sorted(silent)]
@@ -324,7 +384,7 @@ def sweep(store: HudStore, facts: Facts) -> int:
     reads = {
         sid: str(s.get("last_ok") or "") for sid, s in facts.sources.items() if sid not in silent
     }
-    return store.sweep(bad, reads, silent, _judge(facts, stamp(store.clock())))
+    return store.sweep(bad, reads, silent, _judge(facts, stamp(store.clock())), turns)
 
 
 def muted(store: HudStore, facts: Facts) -> set[str]:
@@ -332,9 +392,9 @@ def muted(store: HudStore, facts: Facts) -> set[str]:
     topic is shared by everyone who follows it, so an item is quiet only when **everyone the hub
     knows of** has dismissed it: whoever saved message settings, and whoever has a dismissal."""
     items, rows = store.read()
-    live = _live(facts, items, rows, stamp(store.clock()))
+    live, _back = _live(facts, items, rows, stamp(store.clock()))
     by: dict[str, set[str]] = {}
-    for d in (d for d in live if not d.beside):
+    for d in live:
         by.setdefault(d.actor, set()).add(d.member)
     known = store.followers() | set(by)
     if not by:
@@ -493,12 +553,8 @@ class DismissSite:
         if found is None:
             return attempt.refuse(404, VIEW_DISMISS, "this is not on the list any more, reload")
         of, key = found
-        items, rows = self.store.read()
-        now = self.store.clock()
-        mine = [d for d in rows if d.actor == user and not d.beside]
-        live = _live(facts, items, mine, stamp(now))
-        covered = {d.member: d for d in live}
-        shown = Shown(episodes=items, covered=covered)
+        shown = _shown(self.store, facts, user)
+        covered = shown.covered
         if not facts.dismissable(of):
             return attempt.refuse(403, VIEW_DISMISS, "this one has no Dismiss")
         current = shown.handle(facts, handle.card, of)
@@ -517,9 +573,10 @@ class DismissSite:
             things,
             marks,
             how=how,
-            until=stamp(now + CHOICES[how][0]),
+            until=stamp(self.store.clock() + CHOICES[how][0]),
             tap=secrets.token_hex(8),
             beside=facts.beside(of),
+            turns={m: facts.turn(m) for m in of},
         )
         self.approvals.access_log.append(user, VIEW_DISMISS, outcome="ok", item=handle.card)
         return self._back(headers, "dismissed", handle.card, key)
