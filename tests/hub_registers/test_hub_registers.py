@@ -1210,3 +1210,116 @@ def test_results_past_their_valid_until_are_not_measured(regs, until, words):
         assert "1 failing" not in html and "2 holding" not in html
     else:
         assert "NO LIVE RESULTS" not in html and "1 failing</b>" in html
+
+
+def _test_row(check, rules, verdict, at="2026-10-01T08:00:00+00:00", target="alpha", **kw) -> dict:
+    return {"run_id": "20261001t080000-aaaaaa", "check": check, "technique": "T1071.004", "target": target,
+            "started_at": at, "verdict": verdict, "claimed_rules": rules, **kw}  # fmt: skip
+
+
+def _alarm_line(root, doc) -> str:
+    text = doc if isinstance(doc, str) else json.dumps(doc)
+    (root / reg.CHECKS_FILE).write_text(text, encoding="utf-8")
+    html = _site(root)._invariants("/invariants", {})
+    found = re.search(r"Alarm tests.*?(?=</p>|</div>|</li>|<dt)", html, re.S)
+    assert found, "no line about the alarm tests"
+    return re.sub(r"\s+", " ", found[0])
+
+
+def test_the_invariants_page_says_in_one_line_what_the_alarm_tests_answered(tmp_path):
+    root = tmp_path / "regs"
+    _write(root)
+    assert "Alarm tests" not in _site(root)._invariants("/invariants", {})  # no file, no line
+    rows = [
+        _test_row("cron-file", ["100001"], "missed", "2026-10-01T07:00:00+00:00"),
+        _test_row("cron-file", ["100001"], "caught"),  # the newer answer counts
+        _test_row("dns-listed-name", ["100002"], "caught", entry="first"),
+        _test_row(
+            "dns-listed-name", ["100003"], "caught", "2026-10-03T23:30:00-05:00", entry="second"
+        ),
+        _test_row("dns-reserved", [], "missed"),
+    ]
+    doc = {"schema": reg.CHECKS_SCHEMA, "rows": rows}
+    line = _alarm_line(root, doc)
+    assert "3 of 3 harmless tests raised their alarm" in line
+    assert "the test that must stay silent did." in line and "<b>" not in line
+    assert "Newest test: 2026-10-04." in line  # the day in UTC
+
+
+def test_an_alarm_that_stayed_silent_is_named_and_a_control_that_rang_is_loud(tmp_path):
+    root = tmp_path / "regs"
+    _write(root)
+    rows = [
+        _test_row("cron-file", ["100001"], "caught"),
+        _test_row("ssh-refused", ["100004"], "seen_other"),
+        _test_row(
+            "unit-file", [], "missed", target=HOSTILE
+        ),  # no rule claims it: a gap, not a control
+        _test_row("profile-script", ["100005"], "not_measured"),
+        _test_row("dns-reserved", [], "caught"),
+    ]
+    line = _alarm_line(root, {"schema": reg.CHECKS_SCHEMA, "rows": rows})
+    assert "1 of 4 harmless tests raised their alarm" in line
+    assert "no alarm for ssh-refused on alpha, unit-file on &lt;script&gt;" in line
+    assert "<script" not in line and "1 could not be measured" in line
+    assert "<b>the test that must stay silent did not</b>" in line
+
+
+@pytest.mark.parametrize(
+    "doc",
+    ["{", "[]", {"schema": "other/v1", "rows": []}, {"schema": reg.CHECKS_SCHEMA, "rows": {}},
+     {"schema": reg.CHECKS_SCHEMA, "rows": ["x"]},
+     {"schema": reg.CHECKS_SCHEMA, "rows": [{"check": "cron-file", "claimed_rules": []}]},],
+)  # fmt: skip
+def test_alarm_test_results_that_cannot_be_read_are_never_shown_as_good(tmp_path, doc):
+    root = tmp_path / "regs"
+    _write(root)
+    line = _alarm_line(root, doc)
+    assert "cannot be read" in line and "raised" not in line
+
+
+def test_no_alarm_test_yet_is_said_so(tmp_path):
+    root = tmp_path / "regs"
+    _write(root)
+    assert "no alarm test has run yet." in _alarm_line(
+        root, {"schema": reg.CHECKS_SCHEMA, "rows": []}
+    )
+
+
+def test_a_later_run_that_could_not_measure_does_not_hide_a_silent_alarm(tmp_path):
+    root = tmp_path / "regs"
+    _write(root)
+    later = "2026-10-05T08:00:00+00:00"
+    rows = [
+        _test_row("cron-file", ["100001"], "missed"),
+        _test_row("cron-file", ["100001"], "blind", later),
+        _test_row("dns-listed-name", ["100002"], "not_run", entry="first"),
+        _test_row(
+            "dns-listed-name", ["100002"], "seen_other", "2026-09-30T08:00:00Z", entry="first"
+        ),
+    ]
+    for order in (rows, rows[::-1]):
+        line = _alarm_line(root, {"schema": reg.CHECKS_SCHEMA, "rows": order})
+        assert "0 of 2 harmless tests" in line and "could not be measured" not in line
+        assert "no alarm for cron-file on alpha, dns-listed-name (first) on alpha" in line
+        assert "Newest test: 2026-10-05." in line
+
+
+def test_a_rule_written_after_a_miss_replaces_the_miss(tmp_path):
+    root = tmp_path / "regs"
+    _write(root)
+    rows = [
+        _test_row("cron-file", [], "missed"),
+        _test_row("cron-file", ["100001"], "caught", "2026-10-02T08:00:00Z"),
+    ]
+    line = _alarm_line(root, {"schema": reg.CHECKS_SCHEMA, "rows": rows})
+    assert "1 of 1 harmless tests raised their alarm" in line and "no alarm for" not in line
+
+
+@pytest.mark.parametrize("verdict", ["blind", "not_run", "not_yet"])
+def test_a_control_that_was_not_measured_is_not_said_to_have_rung(tmp_path, verdict):
+    root = tmp_path / "regs"
+    _write(root)
+    rows = [_test_row("cron-file", ["100001"], "caught"), _test_row("dns-reserved", [], verdict)]
+    line = _alarm_line(root, {"schema": reg.CHECKS_SCHEMA, "rows": rows})
+    assert "the test that must stay silent could not be measured" in line and "<b>" not in line

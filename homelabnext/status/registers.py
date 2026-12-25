@@ -13,7 +13,8 @@ the hub's own stylesheet) from YAML register files in ``DIR``:
 ``/runbooks``           ``runbooks.yml``    checklists whose every step has its own verify, plus the
                                             lessons sharing the runbook's systems
 ``/invariants``         ``invariants.yml``  statement, observable, expected, with the live
-                                            pass/fail of ``invariants.results.json``
+                                            pass/fail of ``invariants.results.json`` and one
+                                            line from ``detection-checks.json``
 ======================  ==================  ======================================================
 
 The first Kanban column (``rfi``, "Open RFIs/Tasks") is not in ``kanban.yml``: it is the vault's
@@ -93,6 +94,14 @@ FILES = {
     "/invariants": "invariants.yml",
 }
 RESULTS_FILE = "invariants.results.json"
+#: optional: what the harmless alarm tests (``hnx exercise check``) answered, collected by the site, one row per test
+CHECKS_FILE = "detection-checks.json"
+CHECKS_SCHEMA = "hnx-detection-results/v1"
+#: the test that must stay silent: an alarm for it would mean the alarm says yes to everything
+CONTROL_CHECKS = ("dns-reserved",)
+MAX_CHECK_ROWS = 2000
+#: the verdicts that are an answer; any other means that the run could not measure
+_ANSWERS = ("caught", "seen_other", "missed")
 SCOPES_FILE = "scopes.yml"
 META_FILE = "meta.json"
 MAX_FILE_BYTES = 16 * 1024 * 1024
@@ -821,6 +830,63 @@ class RegistersSite:
                 return {}, "", f"{RESULTS_FILE} has expired (the last run was {ran})"
         return res, _t(doc.get("last_run"), 40), None
 
+    def _alarm_tests(self) -> str | None:
+        """One line on the harmless alarm tests: the newest answer of each test; no file, no line."""
+        if not (self.root / CHECKS_FILE).exists():
+            return None
+        unread = "the results of the alarm tests cannot be read."
+        try:
+            doc = json.loads(_read_bounded(self.root / CHECKS_FILE, MAX_FILE_BYTES))
+        except (RegisterError, ValueError):
+            return unread
+        rows = doc.get("rows") if isinstance(doc, dict) else None
+        if not isinstance(rows, list) or doc.get("schema") != CHECKS_SCHEMA:
+            return unread
+        if len(rows) > MAX_CHECK_ROWS:
+            return unread
+        kept: dict[tuple[str, str, str], tuple[dt.datetime, str]] = {}
+        last = None
+        for r in rows:
+            at = rfi_feed.parse_iso(r.get("started_at")) if isinstance(r, dict) else None
+            if at is None:
+                return unread
+            last = max(last or at, at)
+            # one check may have several entries (a listed name each): each is a test of its own
+            key = (_t(r.get("check"), 60), _t(r.get("target"), 60), _t(r.get("entry"), 60))
+            verdict = _t(r.get("verdict"), 40)
+            old = kept.get(key)
+            # a run that could not measure never replaces an answer, or it would hide a silent alarm
+            if old and (verdict in _ANSWERS) != (old[1] in _ANSWERS):
+                better = verdict in _ANSWERS
+            else:
+                better = old is None or at >= old[0]
+            if better:
+                kept[key] = (at, verdict)
+        if last is None:
+            return "no alarm test has run yet."
+        tests = {k: v[1] for k, v in kept.items() if k[0] not in CONTROL_CHECKS}
+        controls = {v[1] for k, v in kept.items() if k[0] in CONTROL_CHECKS}
+        caught = sum(v == "caught" for v in tests.values())
+        silent = sorted(
+            f"{k[0]}{f' ({k[2]})' if k[2] else ''} on {k[1]}"
+            for k, v in tests.items()
+            if v in ("missed", "seen_other")
+        )
+        unclear = len(tests) - caught - len(silent)
+        out = [f"{caught} of {len(tests)} harmless tests raised their alarm"]
+        if silent:
+            more = f" and {len(silent) - 5} more" if len(silent) > 5 else ""
+            out.append(f"<b>no alarm for {_e(', '.join(silent[:5]))}{more}</b>")
+        if unclear:
+            out.append(f"{unclear} could not be measured")
+        if controls & {"caught", "seen_other"}:
+            out.append("<b>the test that must stay silent did not</b>")
+        elif controls == {"missed"}:
+            out.append("the test that must stay silent did")
+        elif controls:
+            out.append("the test that must stay silent could not be measured")
+        return f"{'; '.join(out)}. Newest test: {last.astimezone(dt.UTC):%Y-%m-%d}."
+
     # -- chrome --
 
     def snapshot(self) -> Snapshot:
@@ -1352,6 +1418,8 @@ class RegistersSite:
                 else "no result of a machine check.",
             ),
         ]
+        if tests := self._alarm_tests():
+            lines.append(("Alarm tests", tests))
         if worst[0]:
             wp = worst[1]
             lines.append(
