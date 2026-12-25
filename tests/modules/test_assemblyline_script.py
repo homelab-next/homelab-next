@@ -10,6 +10,9 @@ network, no sample file (the "file" is a few bytes of text).
 * handoff: the sidecar then its file, named by sha256, sidecar {sid, sha256, submitted_utc,
   source}, over ssh with the pinned host key and the dedicated key; sent once; a file whose bytes do
   not hash to its name is not sent.
+* triage log (off by default): one line of eight checked fields per submission first seen running and
+  one when finished; a field of the wrong form drops the line and is counted, never quoted; nothing else
+  the appliance says reaches the log.
 * copy-out and restore: a listing of key, size and sha256; a restore checks it and never overwrites.
 """
 
@@ -23,6 +26,7 @@ import os
 import stat
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -36,10 +40,13 @@ VERDICT = {"suspicious": 100, "highly_suspicious": 500, "malicious": 1000}
 FAKE_DOCKER = """#!/usr/bin/env python3
 import os, sys
 mode = os.environ["FAKE_MODE"]
-sys.stdin.read()
+code = sys.stdin.read()
 with open(os.environ["FAKE_LOG"], "a") as fh:
     fh.write(" ".join(sys.argv[1:]) + "\\n")
-sys.stdout.write(open(os.environ["FAKE_ROWS_" + mode]).read())
+if "state:submitted" in code:
+    mode = "running"
+if "FAKE_ROWS_" + mode in os.environ:
+    sys.stdout.write(open(os.environ["FAKE_ROWS_" + mode]).read())
 """
 FAKE_RSYNC = """#!/usr/bin/env python3
 import os, sys
@@ -89,7 +96,9 @@ def box(tmp_path):
         FAKE_RSYNC_LOG=str(tmp_path / "rsync.log"),
     )
 
-    def run(cmd, rows=None, *extra):
+    def run(cmd, rows=None, *extra, running_rows=None):
+        if running_rows is not None:
+            env["FAKE_ROWS_running"] = str(running_rows)
         if rows is not None:
             (tmp_path / f"rows-{cmd}").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
             env[f"FAKE_ROWS_{cmd}"] = str(tmp_path / f"rows-{cmd}")
@@ -250,3 +259,320 @@ def test_copy_out_lists_every_summary_with_its_size_and_sha256_and_restore_check
     r = run("restore", None, "--source", str(snap))
     assert r.returncode != 0 and "does not match" in r.stderr
     assert not list(Path(cfg["results_dir"]).glob("*.json"))
+
+
+# ----------------------------------------------------------------------------- the triage log
+
+LINE_KEYS = [
+    "sha12", "sid", "score", "verdict", "submitted_utc", "completed_utc", "running", "account",
+]  # fmt: skip
+
+
+def sid_of(n: int) -> str:
+    """An AssemblyLine-like id: 22 base62 characters."""
+    return f"4Nf7QzKp2LmX9cRtB6w{n:03d}"
+
+
+def done(n: int = 1, **kw) -> dict:
+    return {**row(sid_of(n)), "submitter": "alice", **kw}
+
+
+def live(n: int = 1, **kw) -> dict:
+    return {
+        "sid": sid_of(n), "sha256": SHA, "max_score": 0,
+        "submitted": "2026-12-12T10:00:00.000000Z", "submitter": "alice", **kw,
+    }  # fmt: skip
+
+
+@pytest.fixture
+def triage(box):
+    tmp, cfg, run = box
+    log, state = tmp / "triage.log", tmp / "triage-state.json"
+    cfg["triage_log"] = {"path": str(log), "state_file": str(state), "accounts": ["alice", "bob"]}
+    (tmp / "export.json").write_text(json.dumps(cfg))
+
+    def go(finished=(), running=()):
+        # the fake answers the running query from the file the helper below wrote
+        (tmp / "rows-running").write_text("".join(json.dumps(r) + "\n" for r in running))
+        r = run("results", list(finished), running_rows=tmp / "rows-running")
+        assert r.returncode == 0, r.stderr
+        return r
+
+    def lines() -> list[dict]:
+        return [json.loads(ln)["hnx_triage"] for ln in log.read_text().splitlines()]
+
+    return go, lines, log, state
+
+
+def test_an_empty_triage_path_changes_nothing(box):
+    tmp, cfg, run = box
+    without = run("results", [row()])
+    summary = (Path(cfg["results_dir"]) / "1abcDEF.json").read_bytes()
+    (Path(cfg["results_dir"]) / "1abcDEF.json").unlink()
+    (tmp / "docker.log").unlink()
+    state = tmp / "triage-state.json"
+    cfg["triage_log"] = {"path": "", "state_file": str(state), "accounts": []}
+    (tmp / "export.json").write_text(json.dumps(cfg))
+    before = sorted(p.name for p in tmp.iterdir())
+    with_empty = run("results", [row()])
+    assert without.stdout == with_empty.stdout == "results: 1 written, 0 already present\n"
+    assert with_empty.stderr == without.stderr == ""
+    assert (Path(cfg["results_dir"]) / "1abcDEF.json").read_bytes() == summary
+    assert len((tmp / "docker.log").read_text().splitlines()) == 1  # no second query
+    assert not state.exists() and not (tmp / "triage.log").exists()
+    assert sorted(p.name for p in tmp.iterdir()) == sorted([*before, "docker.log"])
+
+
+def test_a_submission_is_logged_once_running_and_once_finished(triage):
+    go, lines, log, _ = triage
+    r = go(running=[live()])
+    assert r.stdout == "results: 0 written, 0 already present, 0 dropped\n"
+    assert lines() == [
+        {
+            "sha12": SHA[:12], "sid": sid_of(1), "score": 0, "verdict": "informative",
+            "submitted_utc": "2026-12-12T10:00:00Z", "completed_utc": None, "running": True,
+            "account": "alice",
+        }
+    ]  # fmt: skip
+    go(running=[live()])
+    assert len(lines()) == 1
+    go(finished=[done()])
+    assert len(lines()) == 2
+    assert lines()[1]["running"] is False and lines()[1]["verdict"] == "malicious"
+    assert lines()[1]["completed_utc"] == "2026-12-12T10:05:30Z"
+    go(finished=[done()], running=[live()])
+    assert len(lines()) == 2
+    assert stat.S_IMODE(log.stat().st_mode) == 0o640
+
+
+def test_a_submission_in_both_queries_gets_the_finished_line_only(triage):
+    go, lines, _, _ = triage
+    go(finished=[done()], running=[live()])
+    assert [x["running"] for x in lines()] == [False]
+
+
+def test_a_running_line_without_a_score_reads_as_informative(triage):
+    go, lines, _, _ = triage
+    go(running=[live(max_score=None)])
+    assert (lines()[0]["score"], lines()[0]["verdict"]) == (0, "informative")
+
+
+def test_a_log_with_another_mode_is_set_to_0640(triage):
+    go, _, log, _ = triage
+    log.write_text("")
+    log.chmod(0o666)
+    go(running=[live()])
+    assert stat.S_IMODE(log.stat().st_mode) == 0o640
+
+
+def test_a_lost_state_file_repeats_the_window_and_no_more(triage):
+    go, lines, _, state = triage
+    finished, running = [done(1)], [live(2)]
+    go(finished, running)
+    first = lines()
+    assert len(first) == 2
+    state.unlink()
+    go(finished, running)
+    assert lines() == first + first
+    go(finished, running)
+    assert len(lines()) == 4
+
+
+def test_an_unreadable_state_file_counts_as_lost(triage):
+    go, lines, _, state = triage
+    state.write_text("not json")
+    r = go(finished=[done()])
+    assert "unreadable" in r.stderr and len(lines()) == 1
+    assert json.loads(state.read_text()) == {"running": [], "finished": [sid_of(1)]}
+
+
+def test_at_most_fifty_lines_a_run_running_and_finished_together(triage):
+    go, lines, _, state = triage
+    running = [live(n) for n in range(30)]
+    finished = [done(n) for n in range(100, 140)]
+    r = go(finished, running)
+    assert r.stdout.strip().endswith(", 0 dropped, 20 deferred")
+    assert len(lines()) == 50 and sum(x["running"] for x in lines()) == 30
+    kept = json.loads(state.read_text())
+    assert sorted(kept["running"] + kept["finished"]) == sorted(x["sid"] for x in lines())
+    go(finished, running)
+    assert len(lines()) == 70 and len({x["sid"] for x in lines()}) == 70
+
+
+def test_a_window_larger_than_any_cap_is_never_logged_twice(triage):
+    go, lines, _, _ = triage
+    finished = [done(n) for n in range(260)]
+    for _ in range(8):
+        go(finished)
+    assert len(lines()) == 260 and len({x["sid"] for x in lines()}) == 260
+
+
+def test_the_state_forgets_what_left_the_window_and_bounds_the_running_list(triage):
+    go, _, _, state = triage
+    for start in range(0, 250, 50):
+        go(running=[live(n) for n in range(start, start + 50)])
+    assert json.loads(state.read_text())["running"] == [sid_of(n) for n in range(50, 250)]
+    go(finished=[done(1)])
+    go(finished=[done(2)])
+    assert json.loads(state.read_text())["finished"] == [sid_of(2)]
+
+
+@pytest.mark.parametrize(
+    ("field", "change"),
+    [
+        ("sha12", {"sha256": SHA[:8] + "\n" + SHA[9:]}),
+        ("sha12", {"sha256": "<sha256>"}),
+        ("sha12", {"sha256": SHA[:11]}),
+        ("sha12", {"sha256": SHA + "a"}),
+        ("sha12", {"sha256": 123456789012}),
+        ("sha12", {"sha256": ""}),
+        ("sid", {"sid": "A" * 15}),
+        ("sid", {"sid": "A" * 33}),
+        ("sid", {"sid": "<b>" + "A" * 17}),
+        ("sid", {"sid": "A" * 20 + "\n"}),
+        ("score", {"max_score": "1200"}),
+        ("score", {"max_score": 10**7}),
+        ("score", {"max_score": -(10**7)}),
+        ("score", {"max_score": 1.5}),
+        ("score", {"max_score": True}),
+        ("submitted_utc", {"started": None}),
+        ("submitted_utc", {"started": "2026-12-12T10:00:00+02:00"}),
+        ("submitted_utc", {"started": "2026-12-12T10:00:00Z\n<x>"}),
+        ("completed_utc", {"ended": None}),
+        ("completed_utc", {"ended": "yesterday"}),
+        ("account", {"submitter": "Alice"}),
+        ("account", {"submitter": "<i>alice</i>"}),
+        ("account", {"submitter": "user@example.test"}),
+        ("account", {"submitter": "a" * 33}),
+        ("account", {"submitter": None}),
+    ],
+)
+def test_a_field_of_the_wrong_form_drops_the_line_and_is_counted_not_quoted(triage, field, change):
+    go, lines, log, _ = triage
+    r = go(finished=[done(**change)])
+    assert r.stdout.strip().endswith(", 1 dropped")
+    assert lines() == [] and log.read_text() == ""
+    assert r.stderr == f"triage-log: 1 line(s) dropped (field={field}, bad form)\n"
+
+
+def test_a_running_row_with_a_completion_stamp_is_dropped(triage):
+    go, lines, _, _ = triage
+    r = go(running=[live(ended="2026-12-12T10:05:00Z")])
+    assert "field=completed_utc" in r.stderr and lines() == []
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("QUERY_RUNNING", list(range(10, 60))), ("QUERY_RESULTS", list(range(70)))],
+)
+def test_the_query_run_in_the_appliance_yields_the_fields_the_log_reads(
+    monkeypatch, capsys, name, expected
+):
+    spec = importlib.util.spec_from_file_location("hnx_al_export", SCRIPT)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    subs = [
+        {
+            "sid": sid_of(n), "files": [{"sha256": SHA, "name": "foo.doc"}], "max_score": 5,
+            "times": {"submitted": "s", "completed": "c"}, "params": {"submitter": "alice"},
+        }
+        for n in range(70)
+    ]  # fmt: skip
+
+    class Submissions:
+        # the upstream signature: there is no row limit to pass
+        def stream_search(self, query, fl=None, as_obj=True, item_buffer_size=200):
+            yield from subs
+
+    forge = types.SimpleNamespace(
+        get_datastore=lambda: types.SimpleNamespace(submission=Submissions())
+    )
+    common = types.ModuleType("assemblyline.common")
+    common.forge = forge
+    monkeypatch.setitem(sys.modules, "assemblyline", types.ModuleType("assemblyline"))
+    monkeypatch.setitem(sys.modules, "assemblyline.common", common)
+    monkeypatch.setenv("HNX_LOOKBACK_DAYS", "7")
+    monkeypatch.setenv("HNX_SKIP", json.dumps([sid_of(n) for n in range(10)]))
+    exec(compile(getattr(script, name), name, "exec"), {})
+    out = capsys.readouterr().out
+    rows = [json.loads(ln) for ln in out.splitlines()]
+    assert [r["sid"] for r in rows] == [sid_of(n) for n in expected]
+    stamp = "submitted" if name == "QUERY_RUNNING" else "started"
+    assert rows[0][stamp] == "s" and rows[0]["submitter"] == "alice" and rows[0]["sha256"] == SHA
+    assert "foo.doc" not in out
+
+
+def test_a_failing_running_query_is_loud_without_the_appliances_text(triage, box):
+    tmp, _, run = box
+    _, _, log, state = triage
+    _script(
+        tmp / "bin" / "docker",
+        """#!/bin/sh
+if grep -q state:submitted; then echo 'Traceback: foo.doc' >&2; exit 7; fi
+""",
+    )
+    r = run("results", [])
+    assert r.returncode != 0 and "failed (exit 7)" in r.stderr and "foo.doc" not in r.stderr
+    assert not log.exists() and not state.exists()
+
+
+def test_the_running_flag_must_be_a_boolean():
+    spec = importlib.util.spec_from_file_location("hnx_al_export", SCRIPT)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    cfg = {"verdict": VERDICT, "triage_log": {"accounts": ["alice"]}}
+    with pytest.raises(script.BadField, match="running"):
+        script.triage_line(live(), "true", cfg)
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    ["2026-12-12T10:00:00.123456Z", "2026-12-12T10:00:00+00:00", "2026-12-12T10:00:00.5+00:00"],
+)
+def test_a_stamp_is_cut_to_the_second_and_written_with_z(triage, stamp):
+    go, lines, _, _ = triage
+    go(finished=[done(started=stamp, ended=stamp)])
+    assert lines()[0]["submitted_utc"] == lines()[0]["completed_utc"] == "2026-12-12T10:00:00Z"
+
+
+def test_the_account_is_written_only_when_listed(triage):
+    go, lines, _, _ = triage
+    r = go(
+        finished=[
+            done(1),
+            done(2, submitter="bob"),
+            done(3, submitter="carol"),
+            done(4, submitter="Alice"),
+        ]
+    )
+    assert [x["account"] for x in lines()] == ["alice", "bob", "other"]
+    assert r.stdout.strip().endswith(", 1 dropped")
+
+
+def test_nothing_else_the_appliance_says_reaches_the_log_or_the_output(triage):
+    go, lines, log, state = triage
+    noise = {
+        "errors": ["unable to open attachment foo.doc"],
+        "metadata": {"source_url": "http://malware.example"},
+        "extra": {"mail_subject": "RE: invoice", "submitter_email": "user@example.test"},
+    }
+    r = go(finished=[done(**noise)], running=[live(2, **noise)])
+    assert [list(x) for x in lines()] == [LINE_KEYS, LINE_KEYS]
+    seen = log.read_text() + state.read_text() + r.stdout + r.stderr
+    for text in (
+        "foo.doc", "example", "invoice", "user@", "RE:", "attachment", "source_url", "mail_subject",
+    ):  # fmt: skip
+        assert text not in seen, text
+
+
+def test_every_line_stands_alone_under_one_key(triage):
+    go, _, log, _ = triage
+    go(finished=[done(1)], running=[live(2)])
+    text = log.read_bytes()
+    assert text.endswith(b"}}\n")
+    raw = text.splitlines(keepends=True)
+    assert len(raw) == 2
+    for line in raw:
+        assert line.startswith(b'{"hnx_triage": {') and line.endswith(b"}}\n")
+        doc = json.loads(line)
+        assert list(doc) == ["hnx_triage"] and list(doc["hnx_triage"]) == LINE_KEYS

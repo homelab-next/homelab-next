@@ -275,11 +275,11 @@
         "2": "a refusal (an empty or mismatching snapshot, or the query in the appliance failed)"
       },
       "id": "assemblyline-export",
-      "inputs": "the appliance's datastore (one query through its ui container), the script's JSON configuration, a snapshot directory (restore)",
+      "inputs": "the appliance's datastore (queries through its ui container), the script's JSON configuration, a snapshot directory (restore)",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-al-export",
       "kind": "tool",
       "language": "python",
-      "outputs": "results/<sid>.json files, files and sidecars pushed by rsync over ssh, export/<stamp>/ with a listing, a line on stdout",
+      "outputs": "results/<sid>.json files, the triage log and its state file (when configured), files and sidecars pushed by rsync over ssh, export/<stamp>/ with a listing, a line on stdout",
       "owner": "operator",
       "path": "modules/assemblyline/roles/assemblyline/files/hnx-al-export.py",
       "purpose": "On the file-triage guest, write one JSON summary per completed submission, hand selected files to the static-analysis inbox, and write and restore the results' exit copy.",

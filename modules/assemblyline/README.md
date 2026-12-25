@@ -72,6 +72,14 @@ which run beside the compose project, and the disk is this module's own choice: 
   (`assemblyline_verdict_*`: 100 suspicious, 500 highly suspicious, 1000 malicious). The lab's lake
   and vault take these files from there; **the files themselves never leave the guest** unless the
   handoff below is turned on.
+* **Triage log** (off unless `assemblyline_triage_log_path` is set). The results timer also appends one line per
+  submission first seen running and one when it is finished:
+  `{"hnx_triage": {sha12, sid, score, verdict, submitted_utc, completed_utc, running, account}}`. `account` is the
+  submitter if `assemblyline_triage_log_accounts` names it, else `other`. A submission with a field of the wrong form
+  gets no line and is counted in the run's summary; no file name, address or other text of the appliance is written.
+  At most 50 lines a run; the rest wait for the next. File mode 0640, rotated by logrotate (7 files; the guest needs
+  the `logrotate` package). The state (`<data root>/triage-log-state.json`) may be lost: lines of the look-back window
+  then repeat.
 * **Remove.** The final results pass and the exit copy (`export/<stamp>/results/` with a
   `listing.jsonl` of key, size and sha256) are written first (`export_first`), then the containers are
   removed and the generated env files and the handoff key deleted. The data root and the secret

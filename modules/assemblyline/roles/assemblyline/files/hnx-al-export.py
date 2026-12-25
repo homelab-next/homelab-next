@@ -7,8 +7,8 @@
 #   owner: operator
 #   installs_to: /usr/local/libexec/homelabnext/hnx-al-export
 #   trigger: [role:assemblyline, timer:assemblyline/hnx-assemblyline-handoff, timer:assemblyline/hnx-assemblyline-results]
-#   inputs: the appliance's datastore (one query through its ui container), the script's JSON configuration, a snapshot directory (restore)
-#   outputs: results/<sid>.json files, files and sidecars pushed by rsync over ssh, export/<stamp>/ with a listing, a line on stdout
+#   inputs: the appliance's datastore (queries through its ui container), the script's JSON configuration, a snapshot directory (restore)
+#   outputs: results/<sid>.json files, the triage log and its state file (when configured), files and sidecars pushed by rsync over ssh, export/<stamp>/ with a listing, a line on stdout
 #   exit:
 #     "0": done
 #     "1": the push to the inbox failed
@@ -21,6 +21,8 @@ writes only on the guest:
 
 * ``results``  one JSON summary per completed submission, ``<sid>.json``: sid, sha256, max score,
   verdict, services run, start and end in UTC. A summary that already exists is never rewritten.
+  With ``triage_log.path`` set it also appends one JSON line per submission first seen running and one
+  when it is finished, built from eight checked fields only; nothing else the appliance says is written.
 * ``handoff``  pushes the files a submission's score and file type select to the static-analysis
   guest's inbox: ``<sha256>.json`` (sid, sha256, submitted_utc, source) and then ``<sha256>``, by
   rsync over ssh with the dedicated key. A file already sent is recorded and not sent again.
@@ -35,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -58,11 +61,40 @@ for sub in ds.submission.stream_search(query, fl="*", as_obj=False):
     files = [f.get("sha256") for f in sub.get("files", []) if f.get("sha256")]
     services = sorted({k.split(".")[1] for k in sub.get("results", []) if k.count(".") >= 2})
     times = sub.get("times", {})
+    params = sub.get("params", {})
     print(json.dumps({
         "sid": sub.get("sid"), "sha256": files[0] if files else "", "files": files,
         "max_score": sub.get("max_score", 0), "services": services,
         "started": times.get("submitted"), "ended": times.get("completed"),
+        "submitter": params.get("submitter"),
     }))
+"""
+
+# The triage log's running submissions not yet logged. stream_search takes no row limit: the loop
+# stops itself, and does not count a sid already logged, so later ones are reached.
+QUERY_RUNNING = r"""
+import json, os
+from assemblyline.common import forge
+ds = forge.get_datastore()
+query = "state:submitted AND times.submitted:[now-1d TO *]"
+skip = set(json.loads(os.environ["HNX_SKIP"]))
+rows = 0
+for sub in ds.submission.stream_search(query, fl="*", as_obj=False, item_buffer_size=50):
+    if sub.get("sid") in skip:
+        continue
+    files = [f.get("sha256") for f in sub.get("files", []) if f.get("sha256")]
+    times = sub.get("times", {})
+    params = sub.get("params", {})
+    print(json.dumps({
+        "sid": sub.get("sid"),
+        "sha256": files[0] if files else "",
+        "max_score": sub.get("max_score", 0),
+        "submitted": times.get("submitted"),
+        "submitter": params.get("submitter"),
+    }))
+    rows += 1
+    if rows >= 50:
+        break
 """
 
 QUERY_FILES = r"""
@@ -96,6 +128,12 @@ for sub in ds.submission.stream_search(query, fl="*", as_obj=False):
 
 SID = re.compile(r"^[A-Za-z0-9]{1,64}\Z")
 SHA = re.compile(r"^[0-9a-f]{64}\Z")
+TRIAGE_SID = re.compile(r"[A-Za-z0-9]{16,32}")
+TRIAGE_STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+TRIAGE_ACCOUNT = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # the role's assemblyline_account_pattern
+TRIAGE_MAX_LINES = 50
+TRIAGE_MAX_RUNNING_KEPT = 200
+TRIAGE_MAX_SCORE = 1_000_000
 
 
 def utc(value: str | None) -> str | None:
@@ -117,7 +155,7 @@ def verdict(score: int, cfg: dict) -> str:
     return "safe" if score < 0 else "informative"
 
 
-def ui_exec(compose: str, env: dict[str, str]) -> subprocess.Popen:
+def ui_exec(compose: str, env: dict[str, str], quiet: bool = False) -> subprocess.Popen:
     argv = ["docker", "compose", "-f", compose, "exec", "-T"]
     for name in sorted(env):
         argv += ["-e", name]
@@ -126,13 +164,14 @@ def ui_exec(compose: str, env: dict[str, str]) -> subprocess.Popen:
         argv,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL if quiet else None,
         text=True,
         env={**os.environ, **env},
     )
 
 
-def stream(compose: str, code: str, env: dict[str, str]):
-    proc = ui_exec(compose, env)
+def stream(compose: str, code: str, env: dict[str, str], quiet: bool = False):
+    proc = ui_exec(compose, env, quiet)
     assert proc.stdin is not None and proc.stdout is not None
     proc.stdin.write(code)
     proc.stdin.close()
@@ -158,12 +197,138 @@ def atomic_write(path: Path, data: bytes, mode: int) -> None:
         raise
 
 
+class BadField(ValueError):
+    """A field of a triage line that fails its form; it carries the field's name, never its value."""
+
+
+def triage_stamp(value: object, field: str) -> str:
+    if not isinstance(value, str):
+        raise BadField(field)
+    text = re.sub(r"\.[0-9]{1,9}Z\Z", "Z", utc(value) or "")
+    if not TRIAGE_STAMP.fullmatch(text):
+        raise BadField(field)
+    return text
+
+
+def triage_line(row: dict, running: bool, cfg: dict) -> str:
+    """One log line built from the checked fields alone; BadField when any of them fails."""
+    sid, sha, account = row.get("sid"), row.get("sha256"), row.get("submitter")
+    score = row.get("max_score")
+    if running and score is None:
+        score = 0  # not scored yet: reads as informative
+    if not isinstance(sha, str) or not SHA.fullmatch(sha):
+        raise BadField("sha12")
+    if not isinstance(sid, str) or not TRIAGE_SID.fullmatch(sid):
+        raise BadField("sid")
+    if type(score) is not int or not -TRIAGE_MAX_SCORE <= score <= TRIAGE_MAX_SCORE:
+        raise BadField("score")
+    submitted = triage_stamp(row.get("started" if not running else "submitted"), "submitted_utc")
+    completed = None
+    if not running:
+        completed = triage_stamp(row.get("ended"), "completed_utc")
+    elif row.get("ended") is not None:
+        raise BadField("completed_utc")
+    if type(running) is not bool:
+        raise BadField("running")
+    if not isinstance(account, str) or not TRIAGE_ACCOUNT.fullmatch(account):
+        raise BadField("account")
+    payload = {
+        "sha12": sha[:12],
+        "sid": sid,
+        "score": score,
+        "verdict": verdict(score, cfg["verdict"]),
+        "submitted_utc": submitted,
+        "completed_utc": completed,
+        "running": running,
+        "account": account if account in cfg["triage_log"]["accounts"] else "other",
+    }
+    return json.dumps({"hnx_triage": payload}, sort_keys=False) + "\n"
+
+
+def triage_state(path: Path) -> dict[str, list[str]]:
+    """The sids already logged. A lost or unreadable file is an empty one (lines may repeat)."""
+    empty: dict[str, list[str]] = {"running": [], "finished": []}
+    if not path.exists():
+        return empty
+    try:
+        doc = json.loads(path.read_text())
+        return {key: [s for s in doc[key] if isinstance(s, str)] for key in empty}
+    except (ValueError, KeyError, TypeError):
+        print("triage-log: the state file is unreadable, starting empty", file=sys.stderr)
+        return empty
+
+
+def triage_log(
+    cfg: dict, finished_rows: list[dict], running_rows: list[dict], state: dict[str, list[str]]
+) -> tuple[int, int]:
+    """Append the new lines, at most TRIAGE_MAX_LINES; returns (dropped, deferred to a later run)."""
+    logged = {key: set(sids) for key, sids in state.items()}
+    finished_now = {r["sid"] for r in finished_rows if isinstance(r.get("sid"), str)}
+    lines: list[str] = []
+    new: dict[str, list[str]] = {"running": [], "finished": []}
+    dropped: dict[str, int] = {}
+    deferred = 0
+    # running first: it is only true now, while a finished one stays in the look-back window
+    for key, rows in (("running", running_rows), ("finished", finished_rows)):
+        for row in rows:
+            sid = row.get("sid")
+            if isinstance(sid, str):
+                if sid in logged[key] or sid in logged["finished"]:
+                    continue
+                if key == "running" and sid in finished_now:
+                    continue  # it finished between the two queries
+            try:
+                line = triage_line(row, key == "running", cfg)
+            except BadField as bad:
+                dropped[str(bad)] = dropped.get(str(bad), 0) + 1
+                continue
+            if len(lines) >= TRIAGE_MAX_LINES:
+                deferred += 1
+                continue
+            lines.append(line)
+            new[key].append(sid)
+            logged[key].add(sid)
+
+    fd = os.open(cfg["triage_log"]["path"], os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o640)
+    with os.fdopen(fd, "a", buffering=1) as fh:
+        if os.fstat(fd).st_mode & 0o7777 != 0o640:
+            os.fchmod(fd, 0o640)
+        fh.writelines(lines)
+    # finished sids are kept as long as the look-back query returns them: a fixed cap below the
+    # window's size would log the same submissions again on every run
+    state = {
+        "running": (state["running"] + new["running"])[-TRIAGE_MAX_RUNNING_KEPT:],
+        "finished": [s for s in state["finished"] if s in finished_now] + new["finished"],
+    }
+    atomic_write(Path(cfg["triage_log"]["state_file"]), (json.dumps(state) + "\n").encode(), 0o600)
+    for field, count in sorted(dropped.items()):
+        print(f"triage-log: {count} line(s) dropped (field={field}, bad form)", file=sys.stderr)
+    return sum(dropped.values()), deferred
+
+
+def triage_run(cfg: dict, finished_rows: list[dict]) -> tuple[int, int]:
+    """Ask for the running submissions and log, one run at a time (the export pass runs results too)."""
+    state_path = Path(cfg["triage_log"]["state_file"])
+    with open(f"{state_path}.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = triage_state(state_path)
+        env = {"HNX_SKIP": json.dumps(state["running"])}
+        # quiet: a traceback from the appliance could quote what a submission holds
+        running = list(stream(cfg["compose"], QUERY_RUNNING, env, quiet=True))
+        return triage_log(cfg, finished_rows, running, state)
+
+
 def cmd_results(cfg: dict) -> int:
     out = Path(cfg["results_dir"])
     out.mkdir(parents=True, exist_ok=True)
     written = skipped = 0
     env = {"HNX_LOOKBACK_DAYS": str(int(cfg["lookback_days"]))}
+    logging = bool(cfg.get("triage_log", {}).get("path", ""))
+    finished: list[dict] = []
     for row in stream(cfg["compose"], QUERY_RESULTS, env):
+        if logging:
+            keys = ("sid", "sha256", "max_score", "started", "ended", "submitter")
+            finished.append({k: row.get(k) for k in keys})
         sid = str(row.get("sid") or "")
         if not SID.match(sid):
             continue
@@ -184,7 +349,11 @@ def cmd_results(cfg: dict) -> int:
         }
         atomic_write(target, (json.dumps(doc, sort_keys=True, indent=2) + "\n").encode(), 0o600)
         written += 1
-    print(f"results: {written} written, {skipped} already present")
+    summary = f"results: {written} written, {skipped} already present"
+    if logging:
+        dropped, deferred = triage_run(cfg, finished)
+        summary += f", {dropped} dropped" + (f", {deferred} deferred" if deferred else "")
+    print(summary)
     return 0
 
 
