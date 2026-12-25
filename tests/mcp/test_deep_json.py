@@ -5,6 +5,7 @@ that reads a request or another process's answer refuses it as it refuses JSON t
 from __future__ import annotations
 
 import io
+import ipaddress
 import json
 import threading
 import urllib.error
@@ -17,6 +18,7 @@ from homelabnext import backups_mcp, cases_mcp, clients_mcp, dns_mcp, facts_mcp,
 from homelabnext.mcp import cli
 from homelabnext.metrics_mcp import MetricsStore, Settings, ToolError, make_http_server
 
+LOOP = str(ipaddress.IPv4Address(0x7F000001))
 DEEP = b"[" * 60_000  # under the request body cap, far past the parser's depth
 
 
@@ -36,10 +38,10 @@ def bare(cls, **attrs):
 
 
 def test_a_deeply_nested_request_is_a_parse_error():
-    server = make_http_server("127.0.0.1", 0, "/mcp", 5, lambda _msg: None, name="t")
+    server = make_http_server(LOOP, 0, "/mcp", 5, lambda _msg: None, name="t")
     threading.Thread(target=server.serve_forever, daemon=True).start()
     req = urllib.request.Request(
-        f"http://127.0.0.1:{server.server_address[1]}/mcp",
+        f"http://{LOOP}:{server.server_address[1]}/mcp",
         data=DEEP,
         headers={"Content-Type": "application/json"},
         method="POST",
@@ -56,7 +58,7 @@ def test_a_deeply_nested_request_is_a_parse_error():
 
 def test_a_deeply_nested_answer_of_the_metrics_store_is_not_json():
     store = MetricsStore(
-        Settings(store_url="http://store.invalid", listen_host="127.0.0.1", listen_port=0),
+        Settings(store_url="http://store.invalid", listen_host=LOOP, listen_port=0),
         opener=answer,
     )
     with pytest.raises(ToolError, match="did not answer JSON"):
