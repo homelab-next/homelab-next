@@ -538,9 +538,9 @@ def kernel_note(case):
 @pytest.mark.parametrize(
     "open_on, fixable_on, said",
     [
-        (2, 0, "open on 2 of 5 machines that report it (a fix on none of them yet)"),
+        (2, 0, "open on 2 of 5 machines that report it (a fix on none of them yet: waiting for"),
         (2, 2, "open on 2 of 5 machines that report it (a fix available on all of them)"),
-        (3, 1, "open on 3 of 5 machines that report it (a fix available on 1, none yet on 2)"),
+        (3, 1, "open on 3 of 5 machines that report it (a fix available on 1, none yet on 2: "),
         (0, 0, "no HIGH or CRITICAL row for it on the 5 machines that report it"),
     ],
 )

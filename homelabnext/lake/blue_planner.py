@@ -692,12 +692,13 @@ def _kernel_sentence(case: Case) -> str:
                 "that report it"
             )
             continue
+        waiting = "waiting for Debian, no patch task unless CISA lists the flaw as exploited"
         if not fixable:
-            fix = "a fix on none of them yet"
+            fix = f"a fix on none of them yet: {waiting}"
         elif fixable == open_on:
             fix = "a fix available on all of them"
         else:
-            fix = f"a fix available on {fixable}, none yet on {open_on - fixable}"
+            fix = f"a fix available on {fixable}, none yet on {open_on - fixable}: {waiting}"
         said.append(
             f"{cve}: open on {open_on} of {case.kernel_machines} machines that report it ({fix})"
         )
