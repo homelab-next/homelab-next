@@ -9,10 +9,12 @@ import importlib.util
 import json
 import os
 import pwd
+import re
 import sqlite3
 import stat
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from rolerun import calls, fake, first_run, logging_fake, run_cases, run_role
@@ -272,6 +274,138 @@ def test_a_sqlite_dump_records_its_row_counts_and_the_source_s_owner_and_mode(en
     assert one["owner"] == pwd.getpwuid(os.getuid()).pw_name
     assert one["group"] == grp.getgrgid(os.getgid()).gr_name
     assert "image_digest" not in one  # a file job runs no image
+    con.close()
+
+
+# ------------------------------------------------------------------ a computed index another SQLite wrote
+# ``f`` stands for a built-in such as julianday that two SQLite releases round differently: the server's
+# library and the checking one each register their own.
+
+
+def _same(value):
+    return value
+
+
+def _other(value):
+    return "zz" if value == "x7" else value
+
+
+def _connect_with(function):
+    def connect(*args, **kwargs):
+        con = sqlite3.connect(*args, **kwargs)
+        con.create_function("f", 1, function, deterministic=True)
+        return con
+
+    return connect
+
+
+def _server_db(path, index, rows=200, lacks=None):
+    """A database as the server wrote it.  ``lacks`` names rows that never got an entry in the index."""
+    con = _connect_with(_same)(path)
+    con.execute("create table t(id integer primary key, a text)")
+    con.executemany("insert into t(a) values(?)", [(f"x{i}",) for i in range(rows)])
+    con.execute(index + (f" where not ({lacks})" if lacks else ""))
+    if lacks:  # the index then claims to cover every row
+        con.execute("pragma writable_schema=1")
+        con.execute("update sqlite_master set sql = ? where name = 'i'", (index,))
+    con.commit()
+    con.close()
+    return path
+
+
+def _copy_as(monkeypatch, src, dest, function):
+    mod = load()
+    monkeypatch.setattr(mod, "sqlite3", SimpleNamespace(connect=_connect_with(function)))
+    mod.copy_sqlite(str(src), str(dest))
+
+
+COMPUTED = "create index i on t(f(a))"
+
+
+@pytest.mark.parametrize(
+    "function", [_other, lambda value: f"{value}!"], ids=["one row", "all rows"]
+)
+def test_an_index_value_another_sqlite_computed_does_not_refuse_the_copy(
+    tmp_path, monkeypatch, capsys, function
+):
+    src = _server_db(tmp_path / "s.db", COMPUTED)
+    _copy_as(monkeypatch, src, tmp_path / "c.db", function)
+    assert "missing from the computed index(es) i only for this" in capsys.readouterr().out
+    # the check built the index anew and undid it: the copy is what a check that found nothing leaves
+    _copy_as(monkeypatch, src, tmp_path / "plain.db", _same)
+    assert (tmp_path / "c.db").read_bytes() == (tmp_path / "plain.db").read_bytes()
+    con = _connect_with(_same)(tmp_path / "c.db")
+    assert con.execute("pragma integrity_check").fetchall() == [("ok",)]
+
+
+def test_a_sound_copy_says_nothing(tmp_path, monkeypatch, capsys):
+    _copy_as(monkeypatch, _server_db(tmp_path / "s.db", COMPUTED), tmp_path / "c.db", _same)
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    "index", ["create index i on t(a)", COMPUTED], ids=["plain column", "computed"]
+)
+def test_an_index_that_really_lacks_a_row_refuses_the_copy(tmp_path, monkeypatch, index):
+    src = _server_db(tmp_path / "s.db", index, lacks="id = 7")
+    with pytest.raises(RuntimeError, match=r"copy is not sound .*index i"):
+        _copy_as(monkeypatch, src, tmp_path / "c.db", _same)
+    assert not (tmp_path / "c.db").exists()
+
+
+def test_a_plain_column_s_index_with_a_wrong_value_refuses_the_copy(tmp_path, monkeypatch):
+    """The entry count is right and the one finding is a missing row: no computed value explains it."""
+    path = tmp_path / "s.db"
+    con = _connect_with(_other)(_server_db(path, COMPUTED))
+    con.execute("reindex i")
+    con.execute("pragma writable_schema=1")
+    con.execute("update sqlite_master set sql = 'create index i on t(a)' where name = 'i'")
+    con.commit()
+    con.close()
+    with pytest.raises(RuntimeError, match=r"integrity 'row 8 missing from index i'"):
+        _copy_as(monkeypatch, path, tmp_path / "c.db", _same)
+    assert not (tmp_path / "c.db").exists()
+
+
+def test_a_damaged_table_page_beside_another_library_s_value_refuses_the_copy(
+    tmp_path, monkeypatch
+):
+    src = _server_db(tmp_path / "s.db", COMPUTED)
+    con = sqlite3.connect(src)
+    con.execute("create table u(b text)")
+    con.execute("insert into u values('y')")
+    con.commit()
+    page = con.execute("pragma page_size").fetchone()[0]
+    root = con.execute("select rootpage from sqlite_master where name = 'u'").fetchone()[0]
+    con.close()
+    data = bytearray(src.read_bytes())
+    at = (root - 1) * page + 3  # the leaf page's number of cells: one more than it holds
+    data[at : at + 2] = (2).to_bytes(2, "big")
+    src.write_bytes(data)
+    with pytest.raises(RuntimeError, match="copy is not sound"):
+        _copy_as(monkeypatch, src, tmp_path / "c.db", _other)
+    assert not (tmp_path / "c.db").exists()
+
+
+def test_lost_entries_are_seen_where_the_entry_count_is_reported_after_the_rows(tmp_path):
+    """Some SQLite releases say "wrong # of entries" after the rows and stop at the line limit."""
+    src = _server_db(tmp_path / "s.db", COMPUTED, rows=300, lacks="id <= 150")
+
+    class CountLast:
+        def __init__(self, con):
+            self.con = con
+
+        def execute(self, sql, *args):
+            asked = re.fullmatch(r"PRAGMA integrity_check(?:\((\d+)\))?", sql)
+            if not asked:
+                return self.con.execute(sql, *args)
+            lines = [r[0] for r in self.con.execute("PRAGMA integrity_check(1000000)")]
+            lines.sort(key=lambda line: line.startswith("wrong # of entries"))
+            lines = lines[: int(asked[1] or 100)]
+            return self.con.execute("SELECT value FROM json_each(?)", (json.dumps(lines),))
+
+    con = _connect_with(_same)(src)
+    assert load().integrity(CountLast(con), "s.db") != "ok"
     con.close()
 
 
