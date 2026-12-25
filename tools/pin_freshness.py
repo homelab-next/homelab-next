@@ -596,11 +596,12 @@ NOTES: dict[str, str] = {
         "version) and role:misp/misp_modules_image, with product.version in modules/misp/module.yml and the lab registry's version; the same or a "
         "newer version only (the application migrates its schema forward on first start and cannot go "
         "back; the role refuses an older target), so export the database first (the upgrade playbook does); "
-        "move modules/misp/image/Dockerfile's FROM with it (and rebuild the lab's own image where one is used)"
+        "move modules/misp/image/Dockerfile's BASE with it (and rebuild the lab's own image where one is used)"
     ),
     "role:misp/misp_nginx_image": (
         "an image (modules/misp): the application's web server; its tag is the application's version, so "
-        "bump it together with role:misp/misp_core_image (the role refuses two versions)"
+        "bump it together with role:misp/misp_core_image (the role refuses two versions); move "
+        "modules/misp/image/Dockerfile.web's first FROM and docker-bake.hcl's recipe commit with it"
     ),
     "role:misp/misp_modules_image": (
         "an image (modules/misp): bump the tag and its digest together with role:misp/misp_core_image; "

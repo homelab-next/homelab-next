@@ -12,9 +12,15 @@
           - misp_target_core_image is match(misp_pinned_ref_pattern)
           - misp_target_modules_image is match(misp_pinned_ref_pattern)
           - misp_target_nginx_image is match(misp_pinned_ref_pattern)
-          - misp_target_nginx_image.split('@')[0].rsplit(':', 1)[0] == misp_nginx_repository
+          - >-
+            misp_target_nginx_image.split('@')[0].rsplit(':', 1)[0] == misp_nginx_repository
+            or misp_target_nginx_image.split('@')[0].rsplit(':', 1)[0] in misp_nginx_build_repositories
+            or (misp_nginx_repository in misp_nginx_build_repositories and misp_target_nginx_image.split('@')[0].rsplit(':', 1)[0] == misp_nginx_upstream_repository)
           - >-
             misp_target_nginx_image.split('@')[0].rsplit(':', 1)[1]
+            is match(misp_nginx_derived_tag_pattern if misp_target_nginx_image.split('@')[0].rsplit(':', 1)[0] in misp_nginx_build_repositories else misp_v_version_pattern)
+          - >-
+            misp_target_nginx_image.split('@')[0].rsplit(':', 1)[1].split('-nginx')[0]
             == misp_target_core_image.split('@')[0].rsplit(':', 1)[1].split('-php')[0]
           - >-
             misp_target_core_image.split('@')[0].rsplit(':', 1)[1].split('-php')[0][1:]
@@ -40,17 +46,18 @@
           {{ misp_modules_repository }}:v<version>@sha256:<64 hex>, versions equal to or newer than
           {{ misp_core_version_tag }} and {{ misp_modules_tag }} (the schema is migrated forward on first start
           and cannot go back); the application's from v{{ misp_split_layout_version }} on, with
-          {{ misp_nginx_repository }} of the same version
+          {{ misp_nginx_repository }}:v<version>@sha256:<64 hex> of the same version (or the lab's own,
+          <repository>:v<version>-nginx<nginx version>@sha256:<64 hex>)
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
-    - name: Load the target image when it is the lab's own and the daemon lacks it
+    - name: Load the target images that are the lab's own and that the daemon lacks
       ansible.builtin.include_tasks:
         file: image.yml
         apply:
           tags: [upgrade]
       vars:
         misp_core_image: "{{ misp_target_core_image }}"
-      when: misp_core_image_archive != '' and misp_target_core_image.split('@')[0].rsplit(':', 1)[0] in misp_core_build_repositories
+        misp_nginx_image: "{{ misp_target_nginx_image }}"
     - name: Refuse a target with an older PHP than the application's container (before anything is recorded)
       ansible.builtin.include_tasks:
         file: php_guard.yml

@@ -160,7 +160,11 @@ def rendered(m: Module, tmp_path: Path) -> dict:
 
 def test_the_dockerfile_builds_on_the_image_the_role_pins(m):
     text = (m.dir / "image" / "Dockerfile").read_text()
-    assert [x.split()[1] for x in text.splitlines() if x.startswith("FROM ")] == [m.upstream]
+    named = dict(
+        re.findall(r"^ARG (BASE)=(\S+)$", text, re.M)
+    )  # an ARG where the base can be given
+    bases = [x.split()[1] for x in text.splitlines() if x.startswith("FROM ")]
+    assert [named["BASE"] if x == "${BASE}" else x for x in bases] == [m.upstream]
     # the upstream's user, entrypoint, command, ports and health check are left alone
     words = {x.split()[0] for x in text.splitlines() if x[:1].isalpha()}
     if m.mid == INTEL:

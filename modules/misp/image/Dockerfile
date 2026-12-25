@@ -3,11 +3,14 @@
 # with a newer PHP"): the upstream image is built once per release and keeps the packages of that day,
 # among them a PHP with published holes. Its start scripts are patched so that no password or key is a
 # process argument. The application, its version, user, entrypoint, command and ports are the
-# upstream's. FROM is the reference the role's default pins (tests hold the two together); move them in
+# upstream's. BASE is the reference the role's default pins (tests hold the two together); move them in
 # one change. The web server is not in this image: upstream ships it as one of its own (misp-nginx).
 #   docker build --no-cache --provenance=false --sbom=false -t <repository>:<tag> modules/misp/image
-# where <tag> ends in -r<N>, N counting up with every change to this directory.
-FROM ghcr.io/misp/misp-docker/misp-core:v2.5.54@sha256:9b03c586f77447a9df5ed05d27824d80480689d2e83a11cc4b06e023d0a7acfd
+# where <tag> ends in -r<N>, N counting up with every change to this directory. For a version that
+# upstream has published no image of, docker-bake.hcl beside this file builds BASE from upstream's own
+# recipe first, and the web server that goes with it.
+ARG BASE=ghcr.io/misp/misp-docker/misp-core:v2.5.54@sha256:9b03c586f77447a9df5ed05d27824d80480689d2e83a11cc4b06e023d0a7acfd
+FROM ${BASE}
 # The lowest versions a build may end with, each the fix the image must carry: PHP (CVE-2026-109618 and
 # later ones) and Brotli (CVE-2026-111497).
 ARG PHP_VERSION=8.4.29-1~deb13u1
@@ -49,4 +52,9 @@ RUN set -eu; \
     for f in /entrypoint.sh /init_misp.sh /entrypoint_fpm.sh /utilities.sh; do bash -n "$f"; done; \
     php -l /usr/local/share/off-argv/set_setting.php; \
     ! grep -n -e '-p\$MYSQL_PASSWORD' /entrypoint*.sh /init*.sh /configure_misp.sh /utilities.sh
+# The commit the application must be (docker-bake.hcl gives it: a tag alone can be moved). Empty for
+# an upstream image, which its digest pins.
+ARG MISP_COMMIT=
+RUN [ -z "$MISP_COMMIT" ] || [ "$(cat /var/www/MISP/.git/HEAD)" = "$MISP_COMMIT" ] \
+    || { echo "the application is not commit $MISP_COMMIT"; exit 1; }
 USER 33

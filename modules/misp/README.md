@@ -35,7 +35,8 @@ upgrade hook refuses an older target).
 - `misp-nginx`, the web server, published on `misp_bind:misp_port` (the guest's own address, never
   all interfaces) and nowhere else. It runs as uid 101 with no capability, serves the static files
   from its own image and passes PHP to the application over FastCGI. The image is upstream's own build,
-  also beside an own `misp-core` image: `docker run --rm --entrypoint nginx <pin> -v` says which nginx
+  also beside an own `misp-core` image (except in an own pair, see "A version without upstream
+  images"): `docker run --rm --entrypoint nginx <pin> -v` says which nginx
   it brings;
 - `misp-core`, the application (PHP-FPM on port 9002 and the supervisor that runs its background
   workers), as uid 33, group 0 (no published port);
@@ -266,6 +267,45 @@ misp_core_image_archive_sha256: <sha256>
 The role takes the `<version>-php<php version>[-r<N>]` tag only from `misp_core_build_repositories`. It loads the
 archive when the daemon lacks the digest, after checking the sha256.
 
+### A version without upstream images
+
+Upstream does not publish container images of every release. `image/docker-bake.hcl` builds the two
+images of such a version (v2.5.57 as committed) on the layout this role runs:
+
+- **the application**: upstream's own recipe (misp-docker at the commit that built the pinned images)
+  given the newer tag, then the package upgrade and the patches above. The build stops when the
+  checkout is not the commit named beside the tag;
+- **the web server** (`image/Dockerfile.web`): the static files of that application image, the start
+  scripts and configuration of upstream's pinned web server image, on nginx 1.31.11 (upstream's
+  v2.5.54 image brings 1.31.10, which six published nginx advisories concern).
+
+```bash
+docker buildx create --name misp-build --driver docker-container
+(cd modules/misp/image && docker buildx bake --builder misp-build --no-cache --provenance=false --sbom=false \
+  --set core.output=type=docker,dest=<directory>/core.tar --set web.output=type=docker,dest=<directory>/web.tar)
+docker buildx rm misp-build
+```
+
+The builder needs about 6 GB while it works and is removed with everything it fetched. Fixed are the
+recipe's commit, the base images and the application's commit. The Debian packages, PHP extensions and
+libraries and Python packages are what upstream's version ranges give on the day of the build, as in
+upstream's own images: a rebuild is another image, and the digest you pin is the one you tried. Pin both, each
+with its archive; the digest is the one `docker load` and `docker image inspect --format '{{.Id}}'` show:
+
+```yaml
+misp_core_image: localhost/hnx-misp-core:v2.5.57-php8.4.29-r1@sha256:<digest>
+misp_core_image_archive: /var/lib/hnx-images/hnx-misp-core-v2.5.57-php8.4.29-r1.tar
+misp_core_image_archive_sha256: <sha256>
+misp_nginx_image: localhost/hnx-misp-nginx:v2.5.57-nginx1.31.11-r1@sha256:<digest>
+misp_nginx_image_archive: /var/lib/hnx-images/hnx-misp-nginx-v2.5.57-nginx1.31.11-r1.tar
+misp_nginx_image_archive_sha256: <sha256>
+```
+
+The role takes a `<version>-nginx<nginx version>[-r<N>]` tag only from `misp_nginx_build_repositories`, and
+only with an application of the same version. To move to another version change `MISP_TAG` and
+`MISP_COMMIT` together, and read upstream's changes to its recipe and to `requirements.txt` first.
+When upstream publishes images of that version or a later one, pin those again.
+
 **What the patch changes** (`image/keep_secrets_off_argv.py`): the start passes the cache password, the
 encryption key, the GnuPG passphrase, a proxy password and the like to the settings console on
 standard input (`image/set_setting.php`), gives the database client its password in `MYSQL_PWD`, writes
@@ -295,8 +335,8 @@ Upstream split the application from its web server in v2.5.53. An existing insta
 
 ```bash
 ansible-playbook -i <inventory> modules/misp/playbooks/upgrade.yml \
-  -e misp_target_core_image=<v2.5.54 pin, upstream's or the lab's own> \
-  -e misp_target_nginx_image=<the role's default misp_nginx_image> \
+  -e misp_target_core_image=<the role's default misp_core_image, or the lab's own> \
+  -e misp_target_nginx_image=<the role's default misp_nginx_image, or the own pair's; the same version> \
   -e misp_target_modules_image=<the role's default misp_modules_image, or the current pin>
 ```
 
@@ -307,22 +347,24 @@ shows which files would change; it pulls no image, takes no export, stops nothin
 step out (looking at the owners needs the new image).
 
 **Before it:** free disk for two more compressed dumps, the images, and the migration's own working
-space in the database. A site with its own image builds and copies the v2.5.54 one first, sets
+space in the database. A site with its own image builds and copies the new one first, sets
 `misp_core_image_archive` and `misp_core_image_archive_sha256` to it, and gives its reference as the
-core target.
+core target; with an own pair the same for the web server (`misp_nginx_image_archive`,
+`misp_nginx_image_archive_sha256`). An own image that the guest lacks and no archive brings stops the
+run before anything is recorded or stopped.
 
 It pulls the target images (nothing is stopped if that fails), exports the database from the running
 old version, keeps that copy as `export/pre-upgrade-2.5.44-<time>/`, stops the application, gives its
 files (written as `www-data` and root) to `33:0`, keeps the certificate pair in `ssl/`, makes it
 readable to the web server's group and starts the new project; the application migrates the schema.
 
-**Right after it,** move the site's own pins (`misp_core_image`, and the archive settings) to what
-was upgraded to, before any later converge: the role refuses a version older than v2.5.53.
+**Right after it,** move the site's own pins (`misp_core_image`, `misp_nginx_image` with an own pair,
+and the archive settings) to what was upgraded to, before any later converge: the role refuses a version older than v2.5.53.
 
 **Downtime.** The application is away while the dump is written, and again from the ownership step
 until it has started. v2.5.44 and v2.5.54 share one database schema version (159): the big tables
 (attributes, objects, correlations) are not rewritten. Ten small migrations run from a list of their
-own. They rebuild small tables (`tags`, `taxii_servers`, `roles` and the like), merge tags whose names
+own (v2.5.57 adds one, which moves old STIX galaxies into the present ones). They rebuild small tables (`tags`, `taxii_servers`, `roles` and the like), merge tags whose names
 differ only in upper and lower case, and turn the allowedlist, the old templates and the event
 discussions into their successors, whose old tables are dropped. On a test instance with a few events
 the whole playbook took about four minutes: away for some ten seconds for the dump, and for two and a

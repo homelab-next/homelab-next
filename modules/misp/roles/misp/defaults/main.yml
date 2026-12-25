@@ -19,6 +19,11 @@ misp_nginx_image: "ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafff
 misp_core_build_repositories: [localhost/hnx-misp-core]
 misp_core_image_archive: ""
 misp_core_image_archive_sha256: ""
+# The same for a web server image of the lab's own (modules/misp/image/Dockerfile.web), for a version
+# that upstream has published no images of: <repository>:<version>-nginx<nginx version>@sha256:<digest>.
+misp_nginx_build_repositories: [localhost/hnx-misp-nginx]
+misp_nginx_image_archive: ""
+misp_nginx_image_archive_sha256: ""
 # The role refuses to replace a running container by an image with an older PHP. true: replace it
 # anyway (going back to an older image on purpose).
 misp_allow_older_php: false

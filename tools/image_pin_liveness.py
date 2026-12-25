@@ -103,6 +103,7 @@ def sources(root: Path) -> list[Path]:
         "compose/**/docker-compose*.yml",
         "compose/**/Dockerfile*",
         "modules/*/image*/Dockerfile*",
+        "modules/*/image*/docker-bake.hcl",
     ):
         found.update(root.glob(pattern))
     return sorted(found)

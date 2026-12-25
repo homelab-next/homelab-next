@@ -14,6 +14,15 @@ misp_modules_digest: "{{ misp_modules_image.split('@')[1] | default('') }}"
 misp_nginx_repository: "{{ misp_nginx_image.split('@')[0].rsplit(':', 1)[0] }}"
 misp_nginx_tag: "{{ misp_nginx_image.split('@')[0].rsplit(':', 1)[1] | default('') }}"
 misp_nginx_digest: "{{ misp_nginx_image.split('@')[1] | default('') }}"
+# the lab's own web server image carries nginx's version after the application's: <version>-nginx<version>
+misp_nginx_version_tag: "{{ misp_nginx_tag.split('-nginx')[0] }}"
+misp_nginx_derived_tag_pattern: '^v[0-9]+\.[0-9]+\.[0-9]+-nginx[0-9]+\.[0-9]+\.[0-9]+(-r[1-9][0-9]*)?\Z'
+misp_nginx_upstream_repository: ghcr.io/misp/misp-docker/misp-nginx
+# the images that can be the lab's own, on no registry: image.yml loads them from their archives
+misp_own_repositories: "{{ misp_core_build_repositories + misp_nginx_build_repositories }}"
+misp_own_images:
+  - {name: misp_core_image, image: "{{ misp_core_image }}", archive: "{{ misp_core_image_archive }}", sha256: "{{ misp_core_image_archive_sha256 }}"}
+  - {name: misp_nginx_image, image: "{{ misp_nginx_image }}", archive: "{{ misp_nginx_image_archive }}", sha256: "{{ misp_nginx_image_archive_sha256 }}"}
 # the oldest application version whose upstream image has the layout this role runs
 misp_split_layout_version: "2.5.53"
 # the web server's uid and gid in its image (read-only on the certificate and key), and the

@@ -39,6 +39,19 @@ argument_specs:
         type: str
         description: The sha256 of that archive, checked before it is loaded.
         default: ''
+      misp_nginx_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own web server image (for a version without upstream images).
+        default: [localhost/hnx-misp-nginx]
+      misp_nginx_image_archive:
+        type: str
+        description: A docker save of the lab's own web server image on the guest, loaded when the daemon lacks it.
+        default: ''
+      misp_nginx_image_archive_sha256:
+        type: str
+        description: The sha256 of the web server image's archive, checked before it is loaded.
+        default: ''
       misp_allow_older_php:
         type: bool
         description: Replace a running container by an image with an older PHP (going back on purpose).
@@ -320,6 +333,19 @@ argument_specs:
         type: str
         description: The sha256 of that archive, checked before it is loaded.
         default: ''
+      misp_nginx_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own web server image (for a version without upstream images).
+        default: [localhost/hnx-misp-nginx]
+      misp_nginx_image_archive:
+        type: str
+        description: A docker save of the lab's own web server image on the guest, loaded when the daemon lacks it.
+        default: ''
+      misp_nginx_image_archive_sha256:
+        type: str
+        description: The sha256 of the web server image's archive, checked before it is loaded.
+        default: ''
       misp_allow_older_php:
         type: bool
         description: Replace a running container by an image with an older PHP (going back on purpose).
@@ -600,6 +626,19 @@ argument_specs:
         type: str
         description: The sha256 of that archive, checked before it is loaded.
         default: ''
+      misp_nginx_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own web server image (for a version without upstream images).
+        default: [localhost/hnx-misp-nginx]
+      misp_nginx_image_archive:
+        type: str
+        description: A docker save of the lab's own web server image on the guest, loaded when the daemon lacks it.
+        default: ''
+      misp_nginx_image_archive_sha256:
+        type: str
+        description: The sha256 of the web server image's archive, checked before it is loaded.
+        default: ''
       misp_allow_older_php:
         type: bool
         description: Replace a running container by an image with an older PHP (going back on purpose).
@@ -878,6 +917,19 @@ argument_specs:
       misp_core_image_archive_sha256:
         type: str
         description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      misp_nginx_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own web server image (for a version without upstream images).
+        default: [localhost/hnx-misp-nginx]
+      misp_nginx_image_archive:
+        type: str
+        description: A docker save of the lab's own web server image on the guest, loaded when the daemon lacks it.
+        default: ''
+      misp_nginx_image_archive_sha256:
+        type: str
+        description: The sha256 of the web server image's archive, checked before it is loaded.
         default: ''
       misp_allow_older_php:
         type: bool
@@ -1159,6 +1211,19 @@ argument_specs:
         type: str
         description: The sha256 of that archive, checked before it is loaded.
         default: ''
+      misp_nginx_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own web server image (for a version without upstream images).
+        default: [localhost/hnx-misp-nginx]
+      misp_nginx_image_archive:
+        type: str
+        description: A docker save of the lab's own web server image on the guest, loaded when the daemon lacks it.
+        default: ''
+      misp_nginx_image_archive_sha256:
+        type: str
+        description: The sha256 of the web server image's archive, checked before it is loaded.
+        default: ''
       misp_allow_older_php:
         type: bool
         description: Replace a running container by an image with an older PHP (going back on purpose).
@@ -1439,6 +1504,19 @@ argument_specs:
         type: str
         description: The sha256 of that archive, checked before it is loaded.
         default: ''
+      misp_nginx_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own web server image (for a version without upstream images).
+        default: [localhost/hnx-misp-nginx]
+      misp_nginx_image_archive:
+        type: str
+        description: A docker save of the lab's own web server image on the guest, loaded when the daemon lacks it.
+        default: ''
+      misp_nginx_image_archive_sha256:
+        type: str
+        description: The sha256 of the web server image's archive, checked before it is loaded.
+        default: ''
       misp_allow_older_php:
         type: bool
         description: Replace a running container by an image with an older PHP (going back on purpose).
@@ -1718,6 +1796,19 @@ argument_specs:
       misp_core_image_archive_sha256:
         type: str
         description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      misp_nginx_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own web server image (for a version without upstream images).
+        default: [localhost/hnx-misp-nginx]
+      misp_nginx_image_archive:
+        type: str
+        description: A docker save of the lab's own web server image on the guest, loaded when the daemon lacks it.
+        default: ''
+      misp_nginx_image_archive_sha256:
+        type: str
+        description: The sha256 of the web server image's archive, checked before it is loaded.
         default: ''
       misp_allow_older_php:
         type: bool
@@ -2009,6 +2100,19 @@ argument_specs:
       misp_core_image_archive_sha256:
         type: str
         description: The sha256 of that archive, checked before it is loaded.
+        default: ''
+      misp_nginx_build_repositories:
+        type: list
+        elements: str
+        description: The repositories of the lab's own web server image (for a version without upstream images).
+        default: [localhost/hnx-misp-nginx]
+      misp_nginx_image_archive:
+        type: str
+        description: A docker save of the lab's own web server image on the guest, loaded when the daemon lacks it.
+        default: ''
+      misp_nginx_image_archive_sha256:
+        type: str
+        description: The sha256 of the web server image's archive, checked before it is loaded.
         default: ''
       misp_allow_older_php:
         type: bool

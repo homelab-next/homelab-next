@@ -6,17 +6,16 @@
   ansible.builtin.assert:
     that:
       - misp_core_version_tag[1:] is version(misp_split_layout_version, '>=')
-      - misp_nginx_tag == misp_core_version_tag
+      - misp_nginx_version_tag == misp_core_version_tag
     fail_msg: >-
       misp: the role runs the application from v{{ misp_split_layout_version }} on, with a web server of the same
-      version: misp_core_image is {{ misp_core_version_tag }} and misp_nginx_image is {{ misp_nginx_tag }}
+      version: misp_core_image is {{ misp_core_version_tag }} and misp_nginx_image is {{ misp_nginx_version_tag }}
 
 - name: Refuse a missing or malformed credential before a container sees it
   ansible.builtin.include_tasks: credentials.yml
 
-- name: Load the lab's own image from the local archive when the daemon lacks it
+- name: Load the lab's own images from their local archives when the daemon lacks them
   ansible.builtin.include_tasks: image.yml
-  when: misp_core_image_archive != '' and misp_core_repository in misp_core_build_repositories
 
 - name: Refuse to replace the application's container by an image with an older PHP
   ansible.builtin.include_tasks: php_guard.yml
