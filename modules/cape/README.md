@@ -157,7 +157,8 @@ the `assemblyline` module, not here). The interface, from CAPE's own API documen
 
 A field the report lacks is `null`. A report that did not change is not rewritten. A **snapshot**
 (`export/<stamp>/files/…` plus `listing.jsonl` with size and sha256 per file) is written by the export
-hook, checked and restored by the restore hook, and never overwritten. The `results` dataset in the
+hook, checked and restored by the restore hook, and never overwritten. A snapshot is root's alone: the
+restore runs as root, which reads it, and writes each file as the owner of the results tree. The `results` dataset in the
 manifest is exactly this tree. How the lab's lake or vault ingests it is the site's: this module
 writes the files and does not push them anywhere.
 
