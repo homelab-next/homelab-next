@@ -56,6 +56,8 @@ allow:
     reason: "the role tests of the threat-sharing provider's audit-log export hook (modules/misp/roles/misp), which run it by the role's path; the provider module's tests are named for the provider"
   - path: "tests/roles/test_misp_warninglists_role.py"
     reason: "the role tests of the threat-sharing provider's warning-list tasks (modules/misp/roles/misp), which run them by the role's path and its variables; the provider module's tests are named for the provider"
+  - path: "tests/modules/test_gitea_restore_modes.py"
+    reason: "the unit test of the git forge provider's own restore helper (modules/gitea/roles/gitea/files), which loads it by its file name; the provider module's tests are named for the provider"
   - path: "tests/modules/test_upgrade_playbooks.py"
     reason: "runs each provider module's upgrade playbook to its end: the case table is the products' own role and variable names, which a slot name cannot stand for"
   - path: "tests/modules/test_wazuh_software_inventory.py"
