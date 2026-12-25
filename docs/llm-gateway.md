@@ -9,11 +9,13 @@ The gateway is the one place where a model role (ADR-0007) becomes a backend and
 consumer (agents, the decision cascade, tools) calls the `llm-gateway` capability with a role name
 as the model and its own key (the `inference` capability names a serving engine, which consumers do
 not call). The gateway enforces that key's scope and limits and forwards the call to the
-backend. The decision on which product does this is [ADR-0022](adr/0022-llm-gateway-litellm.md):
-**LiteLLM, run the supported way**, and it is the only gateway: the Bifrost adapter was removed
-on 2026-10-31 (ADR-0022, amendment). Bifrost stays the documented exit if LiteLLM must be
-replaced, through the product-neutral gateway contract below (the spec, the locality rule and the
-`gateway` conformance feature).
+backend. Which product does this is decided in
+[ADR-0038](adr/0038-the-llm-gateway-is-our-own-behind-the-same-contract.md): **the project's own
+gateway** ([gateway.md](gateway.md)), which superseded LiteLLM
+([ADR-0022](adr/0022-llm-gateway-litellm.md), 2026-12-18). The lab-in-a-box stack still runs
+LiteLLM, until it runs the own gateway too (ADR-0038, amendment of 2026-12-25). Another gateway
+would come in through the product-neutral gateway contract below (the spec, the locality rule and
+the `gateway` conformance feature).
 
 The gateway handles single requests. It does not schedule agent sessions, admit work against GPU
 capacity, or choose cloud for an agent. Those belong to the orchestrator, and the gateway config
@@ -134,8 +136,7 @@ which also records `gateway.json`'s sha256.
 
 **Refusals.** The contract cannot express a cloud provider other than `openai` or `anthropic`, an
 embedding role on an `anthropic` deployment, or a role `max_cost` without `cost_per_1k_tokens`. For
-such a spec `render` still writes `litellm/` (LiteLLM stays the deployed gateway until the cutover,
-ADR-0038 decision 7), writes no `gateway/`, and says why in a `# note:` line of
+such a spec `render` still writes `litellm/`, writes no `gateway/`, and says why in a `# note:` line of
 `litellm/config.yaml` and on stderr; a `gateway/gateway.json` left from an earlier render is
 removed (`--check` reports it stale), with or without its marker, so the lab's gateway never
 reads a config the spec no longer produces.
@@ -232,8 +233,10 @@ request with no label (or a `null` one) is `red`. So an unlabelled request to a 
 the lab is allowed, with reason `within-ceiling` (`red` is at or below that role's `red` ceiling),
 and the same request to a role that leaves the lab is refused as `unlabelled`.
 
-The gateway is LiteLLM run the supported way, with **no admission code** (ADR-0022): it cannot read
-a request's label. So the rule is split where it can be enforced:
+The deployed gateway applies this rule to each request, to the label in its `X-HNX-TLP` header
+(ADR-0038 decision 5; [gateway.md](gateway.md)). LiteLLM, which the lab-in-a-box stack still runs,
+has **no admission code** (ADR-0022) and cannot read a request's label. So the rule is also held
+where no gateway code is needed:
 
 - **At render time, by key scope.** Every key carries its sending ceiling: a profile's
   `tlp_ceiling`, a spec key's own `tlp_ceiling` (a canonical label that agrees with its
@@ -262,15 +265,16 @@ a request's label. So the rule is split where it can be enforced:
   `reason` (`within-ceiling`, `above-ceiling`, `unlabelled`, `unknown-role`, `invalid-role-table`
   for a table with an entry that is not the schema's shape) and `record()` the
   caller logs, allowed or refused. The component that assembles a request's context (the agent
-  runtime) is meant to apply it to each request; the gateway's key scope is the backstop that
-  holds even when a caller does not. **No component in this repository calls `admit` yet**
-  (ADR-0033, amendment to decision 11): until one does, key scope and the `--check` audit are the
-  only enforcement, and a role raised to `green` is reached only by `clear`-ceiling keys.
+  runtime) is meant to apply it to each request. **No component in this repository calls this
+  Python function yet** (ADR-0033, amendment to decision 11); the own gateway implements the same
+  rule and is its call site (ADR-0038 decision 5). Behind LiteLLM, key scope and the `--check`
+  audit are the only enforcement, and a role raised to `green` is reached only by `clear`-ceiling
+  keys.
 
-What this does not do: the gateway does not see a request's claimed label, so a caller that
-mislabels its context below its profile's ceiling is bounded only by that ceiling (decision 11's
-higher-of rule), and one that skips `admit` entirely is bounded only by its key's scope. The
-egress content checks of decision 13 on gateway requests are a later step.
+What this does not do: a gateway judges the label a caller claims, so a caller that mislabels its
+context is bounded only by its key's ceiling (decision 11's higher-of rule), and behind LiteLLM,
+which sees no label, one that skips `admit` is bounded only by its key's scope. The egress content
+checks of decision 13 on gateway requests are a later step.
 
 ## Lab-in-a-box
 
@@ -306,7 +310,7 @@ hnx conform run inference --target compose/lab-in-a-box/targets/inference-gatewa
 
 | Profile | Services | mem_limit |
 |---|---|---|
-| `gateway` | `llm-gateway` (LiteLLM 1.106.3, `litellm-database` image, digest-pinned), on the lab's postgres as role `litellm`, which owns only schema `litellm` (created by `config/postgres/init/10-litellm.sh` when the volume is first initialised; password `LAB_GATEWAY_DB_PASSWORD`); `llm-gateway-keys` (one-shot `provision`) | 896 + 64 MB |
+| `gateway` | `llm-gateway` (LiteLLM 1.110.4, `litellm-database` image, digest-pinned), on the lab's postgres as role `litellm`, which owns only schema `litellm` (created by `config/postgres/init/10-litellm.sh` when the volume is first initialised; password `LAB_GATEWAY_DB_PASSWORD`); `llm-gateway-keys` (one-shot `provision`) | 896 + 64 MB |
 
 The default stack's 3584 MB budget does not include profile services, because `docker compose up`
 does not start them. `tests/compose` counts the profile's 960 MB separately and checks it against
@@ -341,8 +345,8 @@ come from the role table, not from the gateway itself. The lab ships two target 
 gateway on the conformance spec, below). Switching gateways means a renderer for the new
 product, a target file, and passing this suite.
 [ADR-0038](adr/0038-the-llm-gateway-is-our-own-behind-the-same-contract.md) (accepted) takes that
-exit with the lab's own gateway, which reads a product-neutral `gateway/gateway.json`; LiteLLM
-stays deployed until that gateway passes this suite.
+exit with the lab's own gateway, which reads a product-neutral `gateway/gateway.json` and is the
+deployed gateway; the LiteLLM target tests what the lab-in-a-box stack still runs.
 
 A target that also declares `tlp-ceiling` (`TlpCeilingGateway`) adds
 `gateway-refuses-role-above-key-ceiling`: on a key whose sending TLP ceiling is above a cloud

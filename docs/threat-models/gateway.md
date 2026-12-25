@@ -13,8 +13,8 @@ Filled from [the template](_template.md).
   [`upstream.go`](../../orchestrator/internal/gateway/upstream.go)); pages [gateway.md](../gateway.md) and
   [llm-gateway.md](../llm-gateway.md); decisions
   [ADR-0038](../adr/0038-the-llm-gateway-is-our-own-behind-the-same-contract.md) and
-  [ADR-0026](../adr/0026-make-the-orchestrator-and-its-gateway-part-of-this-repository.md). LiteLLM is
-  still the deployed gateway until this binary has served beside it; this model covers our own binary.
+  [ADR-0026](../adr/0026-make-the-orchestrator-and-its-gateway-part-of-this-repository.md). This is the
+  deployed gateway, and this model covers this binary only.
 - **Reviewed:** 2026-12-18, an agent working from the code and the docs; the operator may overrule any line.
 
 ## Assets
@@ -69,8 +69,8 @@ Filled from [the template](_template.md).
   processes would each allow the full budget, so a restart loop is a limit bypass.
 - **Usage records can be lost** (low): a full queue drops records (counted and logged), a write
   failure loses the group and a crash loses the queue; no rotation, and the file is on the same host.
-- **LiteLLM is still the deployed gateway** (medium): this model covers our binary; until it serves
-  the lab, the live path is a third-party proxy with its own supply-chain risk, not modelled here.
+- **LiteLLM is still in the test stack** (low): the lab-in-a-box `gateway` profile and CI's
+  `lab-gateway` job run the third-party proxy, which this model does not cover.
 - **A role's `max_context_tokens` is carried but not enforced** (low): the backend enforces its own limit.
 - **The example unit is not a deployment** (low): nothing in this repository checks that the lab's
   private unit keeps the same hardening.

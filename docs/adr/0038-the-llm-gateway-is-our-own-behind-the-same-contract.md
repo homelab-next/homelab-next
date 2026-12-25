@@ -1,6 +1,6 @@
 ---
-summary: The lab's LLM gateway becomes its own Go binary that reads a product-neutral rendered config; LiteLLM stays deployed until that binary passes the gateway suite.
-summary_of: outline:sha256:ee879beeb671ce89
+summary: The lab's LLM gateway is its own Go binary that reads a product-neutral rendered config; it replaces LiteLLM, whose removal is not yet confirmed.
+summary_of: outline:sha256:fad35d6785f1ca8f
 build: built
 ---
 # ADR-0038: Make the LLM gateway our own, behind the same contract
@@ -302,3 +302,32 @@ changing in two repositories at once (ADR-0026, Context).
   no long-running network server of this kind. The operator's Go controller already speaks to the
   same backends, has the failover code and runs in the lab. The contract, the schema and the tests
   stay here, so the implementation is replaceable.
+
+## Amendment (2026-12-25): LiteLLM leaves the test stack and the repository
+
+*Added 2026-12-25, not yet confirmed by the owner.* This is the dated amendment that decision 7 asks
+for before LiteLLM's renderer, its Postgres role and its provisioning step are removed. The text
+above stays as it was written, including what the status line and decision 8 say about the cutover:
+LiteLLM is no longer the deployed gateway (ADR-0022 reads "superseded by ADR-0038", 2026-12-18).
+What is left of it is the `gateway` profile of lab-in-a-box, which CI's `lab-gateway` job runs, the
+renderer and the spend-log turn source.
+
+To be removed: LiteLLM's service in lab-in-a-box, its renderer (with the audit of the `litellm/`
+files), its Postgres role and its provisioning (`hnx gen gateway provision`), and the spend-log
+turn source. This project's own gateway takes LiteLLM's place in the test stack. The order, one
+pull request per step, with `main` green after each:
+
+1. This record.
+2. The orchestration-telemetry tests take their turns from this gateway's usage record; the
+   spend-log adapter, its fake, fixture and test are removed.
+3. The lab-in-a-box `gateway` profile starts this gateway: the LiteLLM service, the provisioning
+   one-shot and the Postgres role script go. The `lab-gateway` job and its three `gateway-*`
+   checks stay.
+4. After steps 2 and 3 (which do not depend on each other), the generator stops rendering
+   `litellm/`: the renderer, the audit of those files and `provision` are removed, the rendered
+   `litellm/` folders are deleted, and a spec's `database_url` becomes optional and unused, so
+   that a site's existing spec still renders.
+
+After step 4 a user who runs LiteLLM from this repository has no renderer, no provisioning command
+and no spend-log turn source here; the change log records that as a breaking change. A gateway swap stays what it was:
+a renderer, a target file and a pass of the `inference` suite (ADR-0005).

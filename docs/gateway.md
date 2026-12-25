@@ -9,9 +9,9 @@ summary_of: outline:sha256:7d1d42a9ffff95e8
 [ADR-0038](adr/0038-the-llm-gateway-is-our-own-behind-the-same-contract.md) and built in this
 repository's Go module `orchestrator/` ([ADR-0026](adr/0026-make-the-orchestrator-and-its-gateway-part-of-this-repository.md)).
 It is a separate process from the orchestration controller: it holds the provider API keys, and a
-controller restart must not drop model calls in flight. LiteLLM stays the deployed gateway until
-this binary passes the `inference` conformance suite and has served the lab beside it (ADR-0038
-decision 7). The contract it implements, the renderer that writes its config and the suite that
+controller restart must not drop model calls in flight. It is the deployed gateway (ADR-0038; it
+superseded LiteLLM, ADR-0022), and every change to it has to pass the `inference` conformance
+suite. The contract it implements, the renderer that writes its config and the suite that
 judges it are described in [LLM gateway](llm-gateway.md).
 
 It reads `gateway/gateway.json`, rendered by `hnx gen gateway render`
@@ -468,8 +468,7 @@ needs the matching change there. A new `*_env` name in the spec needs none.
 ## Cutover note: the callers' headers
 
 LiteLLM reads a request's tag from `x-litellm-tags`; this gateway reads `X-HNX-Tag` (one field)
-and the TLP label from `X-HNX-TLP` (no field reads as red). Before the lab moves from LiteLLM to
-this gateway, its callers must send both: the orchestration controller's gateway-tag header and the
-agent runtime's per-request headers (the runner contract of ADR-0026 decision 5 carries them). This
-binary does not change them; a caller that sends neither header is judged red and refused on any
-role whose ceiling is below red.
+and the TLP label from `X-HNX-TLP` (no field reads as red). A caller written for LiteLLM must send
+both to this gateway. The orchestration controller and the agent runtime send the tag
+(`X-HNX-Tag`); the agent runtime does not send `X-HNX-TLP` yet. A call without that field is judged
+red and refused on any role whose ceiling is below red.
