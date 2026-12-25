@@ -532,6 +532,68 @@ def test_an_already_joined_node_needs_no_key(first, doc, key, ok):
         assert "key reference is set" in " ".join(r.stdout.split())
 
 
+def join_vars(tmp_path, cli, key):
+    return {
+        "node_cli": cli,
+        "node_tags": ["tag:zone-edge"],
+        "node_key_ref": key,
+        "node_key_file": str(tmp_path / "authkey"),
+        "node_hostname": "",
+    }
+
+
+@pytest.mark.parametrize(
+    ("doc", "key", "ok", "changed"),
+    [
+        (JOINED, "", True, 0),  # joined: the status is read under --check, nothing to do
+        (None, "", True, 1),  # no client yet: the install comes first on a real run
+        (None, KEY, True, 1),
+        ({"BackendState": "NeedsLogin"}, KEY, True, 1),  # would join: reported, not done
+        ({"BackendState": "NeedsLogin"}, "", False, 0),  # a real run would refuse this too
+    ],
+)
+@first_run(
+    lambda tmp, doc, key, ok, changed: {
+        "role": TS_ROLE,
+        "tasks_from": "join",
+        "extra_vars": join_vars(
+            tmp, str(tmp / "absent") if doc is None else status_cli(tmp, doc), key
+        ),
+        "check": True,
+    }
+)
+def test_a_dry_run_reads_the_node_state(first, doc, key, ok, changed):
+    r, tmp_path = first
+    assert (r.returncode == 0) is ok, r.stdout + r.stderr
+    if ok:
+        assert re.search(rf"localhost\s*:\s*ok=\d+\s+changed={changed}\s", r.stdout), r.stdout
+    else:
+        assert "key reference is set" in " ".join(r.stdout.split())
+    assert not list(tmp_path.glob("**/hnx-nodekey-*"))
+
+
+@pytest.mark.static
+def test_a_dry_run_goes_past_the_steps_that_need_the_package():
+    """Under --check nothing adds the vendor repository or refreshes the package lists: apt, the
+    hold and the unit each fail on a node without the client.  Only a dry run may go past that."""
+    tasks = yaml.safe_load((ANSIBLE / "roles" / TS_ROLE / "tasks/main.yml").read_text())
+    (install,) = [  # the pinned one: the only package installed at a version
+        n
+        for n, t in enumerate(tasks)
+        if "=" in str(t.get("ansible.builtin.apt", {}).get("name", ""))
+    ]
+    needing = [install] + [
+        n
+        for n, t in enumerate(tasks)
+        if "ansible.builtin.dpkg_selections" in t or "ansible.builtin.systemd_service" in t
+    ]
+    assert len(needing) == 3
+    assert [tasks[n].get("ignore_errors") for n in needing] == ["{{ ansible_check_mode }}"] * 3
+    report = tasks[install + 1]
+    assert report["changed_when"] is True
+    assert report["when"] == f"ansible_check_mode and {tasks[install]['register']} is failed"
+
+
 @first_run(lambda tmp: {"role": TS_ROLE, "tasks_from": "validate", "extra_vars": ts_vars(tmp, tailscale_node_auth_key_ref="")})  # fmt: skip
 def test_no_key_declared_validates(first):
     r, _ = first

@@ -71,6 +71,7 @@
       - hnx-*
   register: module_census_units
   changed_when: false
+  check_mode: false  # read-only: it runs in --check too
   # systemctl exits 1 when no unit file matches the pattern, and prints nothing then
   failed_when: >-
     module_census_units.rc not in [0, 1]
@@ -89,6 +90,7 @@
       - hnx-*
   register: module_census_active
   changed_when: false
+  check_mode: false  # read-only: it runs in --check too
   # list-units exits 0 with nothing printed when no unit matches; anything else is a failure
   failed_when: module_census_active.rc != 0
 
@@ -141,6 +143,7 @@
       - "{{ module_census_broker_socket }}"
   register: module_census_agents
   changed_when: false
+  check_mode: false  # changes nothing (the broker records the question): it runs in --check too
   become: true
   become_user: root
   when: module_census_broker_socket != ''
@@ -159,6 +162,7 @@
     argv: "{{ [module_census_hnx_cli, 'modules', 'catalog-tables', '--url', module_census_catalog_url, '--warehouse', module_census_catalog_warehouse, '--api-root', module_census_catalog_api_root] + (['--token-file', module_census_catalog_token_file] if module_census_catalog_token_file != '' else []) }}"
   register: module_census_tables
   changed_when: false
+  check_mode: false  # read-only: it runs in --check too
   failed_when: false
   no_log: true
   timeout: 180

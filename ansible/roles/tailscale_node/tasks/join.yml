@@ -7,6 +7,7 @@
   register: node_state
   changed_when: false
   failed_when: false
+  check_mode: false  # read-only: skipped, it would leave nothing for the next task to parse
 
 # A node already Running that carries every declared tag is joined as far as this role is
 # concerned: no auth key is needed and nothing changes (an interactively joined node converges
@@ -24,12 +25,27 @@
     fail_msg: >-
       join: the node is not running with {{ node_tags | join(', ') }} and no
       key reference is set; declare it, or join the node by hand with those tags
-  when: not (node_joined | bool)
+  # A dry run on a node without the client (rc 2: no such command) cannot know: the role
+  # installs the client first on a real run.
+  when:
+    - not (node_joined | bool)
+    - not (ansible_check_mode and node_state.rc == 2)
+
+# Under --check no key directory can be made, so the join is only reported.
+- name: Report the join a real run would make
+  ansible.builtin.debug:
+    msg: >-
+      join: a real run would join the node with {{ node_tags | join(', ') }}
+      {{ '' if node_key_ref else '(no key reference is set: declare one, or join by hand)' }}
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - node_state.rc != 0 or (node_state.stdout | from_json).BackendState != 'Running'
 
 - name: Join the tailnet with the zone tags (only when not joined yet)
-  when: >-
-    node_state.rc != 0
-    or (node_state.stdout | from_json).BackendState != 'Running'
+  when:
+    - not ansible_check_mode
+    - node_state.rc != 0 or (node_state.stdout | from_json).BackendState != 'Running'
   block:
     # A fresh 0700 directory first (mkdtemp), then the key inside it: the key is never a file in a
     # world-listable directory, so there is no window between its creation and a later chmod in

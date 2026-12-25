@@ -26,6 +26,7 @@
     argv: ["{{ etckeeper_git_cli }}", -C, "{{ etckeeper_dir }}", config, --get, remote.origin.url]
   register: etckeeper_origin
   changed_when: false
+  check_mode: false  # read-only: it runs in --check too
   failed_when: false
 
 - name: Point origin at the git service
@@ -41,6 +42,7 @@
     argv: ["{{ etckeeper_cli }}", unclean, -d, "{{ etckeeper_dir }}"]
   register: etckeeper_unclean
   changed_when: false
+  check_mode: false  # read-only: it runs in --check too
   failed_when: false
 
 - name: Commit them (etckeeper then pushes to origin)

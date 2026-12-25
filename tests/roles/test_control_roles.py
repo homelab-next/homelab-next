@@ -1310,6 +1310,19 @@ def test_ssh_hardening_check_mode_on_a_converged_host_is_clean(first):
 
 def _first(tmp_path):
     v = ssh_setup(tmp_path)
+    return {"role": "ssh_hardening", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_first)
+def test_ssh_hardening_health_reads_the_effective_configuration_in_a_dry_run(first):
+    first_result, tmp_path = first
+    assert first_result.returncode == 0, first_result.stdout + first_result.stderr
+    r = run_role(tmp_path, "ssh_hardening", "health", first.setup["v"], check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def _first(tmp_path):
+    v = ssh_setup(tmp_path)
     (tmp_path / "home" / ".ssh" / "authorized_keys").write_text("")
     return {"role": "ssh_hardening", "tasks_from": "config", "extra_vars": v, "check": True}
 
@@ -2226,6 +2239,15 @@ def test_sssd_ldap_writes_a_checked_0600_config_over_ldaps_and_restarts(first):
     assert len(calls(tmp_path)) == 2  # unchanged: neither checked nor restarted again
 
 
+@pytest.mark.parametrize("local", [True, False])
+@first_run(lambda tmp, local: {"role": "sssd_ldap", "tasks_from": "guard",
+                               "extra_vars": sssd_vars(tmp, local=local), "check": True})  # fmt: skip
+def test_sssd_ldap_looks_the_break_glass_account_up_in_a_dry_run(first, local):
+    r, _ = first
+    assert (r.returncode == 0) is local, r.stdout + r.stderr
+    assert ("is not in /etc/passwd" in r.stdout) is not local
+
+
 @pytest.mark.parametrize(
     ("kw", "why"),
     [({"local": False}, "is not in /etc/passwd"),
@@ -2457,6 +2479,14 @@ def test_disk_encryption_check_reports_the_volumes_without_a_crypt_layer(first):
         "/mnt/zfs-encrypted": "encrypted on the hypervisor's pool",
         "/var/lib/docker": "rebuildable cache, nothing at rest worth keeping"})  # fmt: skip
     assert run_role(tmp_path, "disk_encryption_check", "health", ok).returncode == 0
+
+
+@first_run(lambda tmp: {"role": "disk_encryption_check", "tasks_from": "scan",
+                         "extra_vars": disk_vars(tmp), "check": True, "verbose": True})  # fmt: skip
+def test_disk_encryption_check_lists_the_block_devices_in_a_dry_run(first):
+    r, _ = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "/var/lib/docker" in r.stdout
 
 
 def _first(tmp_path):
@@ -2907,7 +2937,7 @@ if args[0] == "commit":  # as etckeeper does with PUSH_REMOTE: commit, then push
 """
 
 
-def _first(tmp_path):
+def _etckeeper_case(tmp_path):
     etc = tmp_path / "etc"
     etc.mkdir()
     git("init", "-q", "-b", "master", cwd=etc)
@@ -2941,7 +2971,7 @@ def _first(tmp_path):
 
 
 @pytest.mark.requires_tool("git")
-@first_run(_first)
+@first_run(_etckeeper_case)
 def test_etckeeper_points_origin_at_the_git_service_commits_and_health_sees_the_push(first):
     r, tmp_path = first
     etc = first.setup["etc"]
@@ -2973,6 +3003,19 @@ def _first(tmp_path):
 def test_etckeeper_refuses_a_git_service_not_reached_over_ssh(first):
     r, _ = first
     assert r.returncode != 0 and "etckeeper: the git service is a registry logical id" in r.stdout
+
+
+@pytest.mark.requires_tool("git")
+def test_etckeeper_reads_the_repository_in_a_dry_run(tmp_path):
+    case = _etckeeper_case(tmp_path)
+    v, etc = case["extra_vars"], case["setup"]["etc"]
+    fresh = run_role(tmp_path, "etckeeper", "config", v, check=True)
+    assert fresh.returncode == 0, fresh.stdout + fresh.stderr
+    assert calls(tmp_path) == ["etckeeper unclean"]  # read, not committed
+    assert git("remote", cwd=etc) == ""  # reported, not added
+    assert run_role(tmp_path, "etckeeper", "config", v).returncode == 0
+    done = run_role(tmp_path, "etckeeper", "config", v, check=True)
+    assert re.search(r"localhost\s*:\s*ok=\d+\s+changed=0\s", done.stdout), done.stdout
 
 
 # ---------------------------------------------------------------- the scheduled scanners
