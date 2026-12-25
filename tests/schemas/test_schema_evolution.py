@@ -103,6 +103,8 @@ NEWER_THAN_1_0 = {
     "mcp_server.labelled.yml": "platform/mcp_server 1.3: tlp",
     "mcp_server.bound.yml": "platform/mcp_server 1.4: binds, root",
     "customization.full.maintained.json": "platform/customization 1.1: maintained_upstream",
+    "script_header.check.yml": "platform/script_header 1.1: fixture_arg",
+    "invariant.module.json": "registers/invariant 1.1: the module form",
 }
 
 

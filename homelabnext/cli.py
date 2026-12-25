@@ -148,7 +148,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         _registers,
     ),
     "invariants": (
-        "run the standing invariants (invariants run), assemble the module criteria register (assemble), render the criterion units (units)",
+        "run the standing invariants (invariants run), assemble the module criteria register (assemble), render the criterion units (units), run the fixture controls (controls)",
         _invariants,
     ),
     "lab": (
@@ -263,7 +263,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.recovery.cli").main(a),
     ),
     "scripts": (
-        "script catalog: catalog [--check]|reality|runner-lint|list",
+        "script catalog: catalog [--check]|reality|runner-lint|list|run",
         lambda a: importlib.import_module("homelabnext.scripts.cli").main(a),
     ),
     "events": (
