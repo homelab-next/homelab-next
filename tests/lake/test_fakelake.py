@@ -94,6 +94,16 @@ def test_unknown_table_and_bad_names_and_empty_key():
         f.write_batch("authentication", [], idempotency_key="")
 
 
+def test_an_unknown_table_reads_as_plain_text_and_is_still_a_key_error():
+    with pytest.raises(KeyError) as got:
+        FakeLake().describe("nope")
+    message = got.value.args[0]
+    assert message.startswith("unknown table 'nope'")
+    assert str(got.value) == message
+    assert f"{got.value}" == message
+    assert repr(got.value) == f"UnknownTable({message!r})"
+
+
 def test_write_alias_returns_rows_written():
     f = FakeLake()
     assert f.write("authentication", synthetic.authentication(4), batch_id="x") == 4

@@ -224,7 +224,7 @@ Adapters raise these (never a bare product exception); a check that expects a re
 | `MissingExtra` | `LakeError` | An optional dependency is not installed. The message names the extra to install. |  |
 | `SchemaMismatch` | `LakeError` | An existing table does not match the schema generated from the OCSF subset. |  |
 | `RowRejected` | `LakeError` | A row (or a whole batch) failed validation; nothing from the batch was written. |  |
-| `UnknownTable` | `LakeError` |  |  |
+| `UnknownTable` | `LakeError` | A table, or what a statement names in one, does not exist. |  |
 | `CassetteMiss` | `LakeError` | A cassette has no recording for the query that was asked. |  |
 | `WriteNotSupported` | `LakeError` | The adapter is read-only (writes go through the catalog adapter). |  |
 | `CheckpointError` | `LakeError` |  |  |

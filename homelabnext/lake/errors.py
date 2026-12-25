@@ -46,7 +46,10 @@ class RowRejected(LakeError):
 
 
 class UnknownTable(LakeError, KeyError):
-    pass
+    """A table, or what a statement names in one, does not exist."""
+
+    # a KeyError's own str() is the repr of its message: callers read it quoted and escaped
+    __str__ = Exception.__str__
 
 
 class CassetteMiss(LakeError):

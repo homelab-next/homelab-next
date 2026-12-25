@@ -732,7 +732,7 @@ def test_health_wants_a_recent_state_and_no_unrecovered_failed_page(tmp_path, no
 
 
 def test_conf_dir_mode_is_not_managed_by_this_role():
-    """The conf dir is shared (needrestart keeps it 0700 for its token file); setting its mode here would make
+    """The conf dir is shared (needrestart keeps its token file there); setting its mode here would make
     two roles flip it on every run."""
     import yaml
 

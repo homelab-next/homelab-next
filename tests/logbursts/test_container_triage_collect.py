@@ -190,3 +190,61 @@ def test_a_line_the_byte_cut_lands_in_is_left_out_whole():
     whole = "y" * (LOG_BYTES - len(last) - 1) + "\n"
     assert read_log_tail(FakeDocker([], {"x": "older\n" + whole + last}), "x") == whole + last
     assert read_log_tail(FakeDocker([], {"x": last}), "x") == last
+
+
+def stamp(age):
+    return (NOW() - age).strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
+
+
+def stopped(name, finished_at, restarts=0, running=False):
+    """A container Docker still marks unhealthy, which is what makes it a candidate."""
+    health = {"Status": "unhealthy"}
+    return obj(name, restarts, Running=running, FinishedAt=finished_at, Health=health)
+
+
+def test_a_container_stopped_long_ago_that_never_restarted_is_left_out_and_counted():
+    old = stamp(timedelta(days=30))
+    fake = FakeDocker(
+        [
+            stopped("old-a", old),
+            stopped("old-b", stamp(timedelta(days=7, minutes=1))),
+            stopped("within-the-limit", stamp(timedelta(days=6, hours=23))),
+            stopped("still-running", old, running=True),
+            stopped("restarted-once", old, restarts=1),
+            stopped("zero-time", "0001-01-01T00:00:00Z"),
+            stopped("unreadable-time", "a while ago"),
+            stopped("no-zone", "2025-01-01T00:00:00"),
+            stopped("no-time", None),
+            obj("never-a-candidate", 0, Running=False, FinishedAt=old),
+        ]
+    )
+    counts = {}
+    got = {r["container"] for r in triage_host(runner=fake, now=NOW, counts=counts)}
+    assert got == {
+        "within-the-limit",
+        "still-running",
+        "restarted-once",
+        "zero-time",
+        "unreadable-time",
+        "no-zone",
+        "no-time",
+    }
+    assert counts == {"left_out_long_stopped": 2}
+    assert not [c for c in fake.calls if c[1] == "logs" and c[4].startswith("old-")]
+
+
+def test_a_named_container_is_diagnosed_however_long_ago_it_stopped():
+    fake = FakeDocker([stopped("old", stamp(timedelta(days=300)))])
+    counts = {}
+    (rec,) = triage_host(runner=fake, only="old", now=NOW, counts=counts)
+    assert rec["container"] == "old"
+    assert counts == {"left_out_long_stopped": 0}
+
+
+def test_the_printed_result_says_how_many_were_left_out(monkeypatch, capsys):
+    fake = FakeDocker([stopped("old", "2000-01-01T00:00:00Z")])
+    monkeypatch.setattr("homelabnext.container_triage_collect.run_command", fake)
+    assert main([]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["verdicts"] == []
+    assert printed["left_out_long_stopped"] == 1

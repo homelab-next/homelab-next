@@ -45,11 +45,13 @@
 - name: Write the ntfy token (owner-only)
   when: needrestart_mode == 'notify' and needrestart_notify_auth_ref != ''
   block:
+    # The folder is shared, and every role that sets its mode sets 0755 (another mode here flipped
+    # it on every run); the token file's own 0600 is what protects the token.
     - name: Ensure the token directory exists
       ansible.builtin.file:
         path: "{{ needrestart_notify_auth_file | dirname }}"
         state: directory
-        mode: "0700"
+        mode: "0755"
     - name: Write the token
       ansible.builtin.copy:
         dest: "{{ needrestart_notify_auth_file }}"

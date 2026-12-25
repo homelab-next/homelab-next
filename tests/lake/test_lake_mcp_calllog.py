@@ -207,9 +207,12 @@ def test_the_refusal_an_agent_reads_is_unchanged():
     assert QueryRefused("x").kind == "other"
 
 
-def test_the_clients_error_keeps_its_name_and_the_agent_its_text(tmp_path, capsys):
+@pytest.mark.parametrize(
+    "name", ["COLUMN_NOT_FOUND", "TABLE_NOT_FOUND", "SCHEMA_NOT_FOUND", "CATALOG_NOT_FOUND"]
+)
+def test_the_clients_error_keeps_its_name_and_the_agent_its_text(tmp_path, capsys, name):
     message = "line 1:8: Column 'hostnme' cannot be resolved"
-    answer = {"id": "q1", "error": {"errorName": "COLUMN_NOT_FOUND", "message": message}}
+    answer = {"id": "q1", "error": {"errorName": name, "message": message}}
 
     class Opener:
         def open(self, req, timeout=None):
@@ -218,10 +221,9 @@ def test_the_clients_error_keeps_its_name_and_the_agent_its_text(tmp_path, capsy
     engine = real_client(tmp_path, Opener())
     reply, line = one_call(tmp_path, capsys, engine, "query", {"sql": "SELECT hostnme"})
     text = reply["result"]["content"][0]["text"]
-    # the client raises this name as a KeyError subclass, so today the text arrives in quotes
-    assert text.startswith("the lake answered: ")
-    assert "COLUMN_NOT_FOUND: line 1:8: Column" in text and "hostnme" in text
-    assert got(line) == ("query", "lake_error", "COLUMN_NOT_FOUND", None)
+    # the client raises this name as a KeyError subclass, and the text still arrives unquoted
+    assert text.startswith("the lake answered: ") and text.endswith(f" {name}: {message}")
+    assert got(line) == ("query", "lake_error", name, None)
 
 
 @pytest.mark.parametrize("tool", ["query", "explain"])

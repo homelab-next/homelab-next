@@ -41,7 +41,7 @@
       ansible.builtin.file:
         path: "{{ lynis_notify_auth_file | dirname }}"
         state: directory
-        mode: "0700"
+        mode: "0755"
     - name: Write the token
       ansible.builtin.copy:
         dest: "{{ lynis_notify_auth_file }}"
