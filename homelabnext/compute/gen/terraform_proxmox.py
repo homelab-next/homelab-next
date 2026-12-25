@@ -80,6 +80,28 @@ variable "ssh_keys" {{
 
 USER_DATA_FILE = "USER_DATA.md"
 
+#: seconds the hypervisor waits after starting an ordered guest before the next one: it knows
+#: nothing of the services inside, so this is only time for the guest to boot them
+UP_DELAY_S = 30
+
+
+def _startup(fleet: Fleet, g: Guest) -> list[str]:
+    """The guest's ``startup`` block, or nothing when the start order does not name it (the
+    hypervisor starts such a guest after the ordered ones) or its file ignores ``startup``:
+    ``ignore_changes`` covers updates only, so a new guest would still be created with the block,
+    which needs the right the guest file says Terraform does not use.  No ``down_delay``: the
+    hypervisor's own shutdown timeout stands."""
+    order = fleet.start_order.get(g.name)
+    if order is None or "startup" in g.lifecycle.get("ignore_changes", []):
+        return []
+    return [
+        "",
+        "  startup {",
+        f"    order    = {order}",
+        f"    up_delay = {UP_DELAY_S}",
+        "  }",
+    ]
+
 
 def _user_data_variable(names: list[str]) -> str:
     """The ``cloudinit_user_data`` variable: with a validation block naming every VM that needs
@@ -231,6 +253,7 @@ def _vm(fleet: Fleet, g: Guest) -> str:
     L.append(f"  on_boot   = {hq(g.lifecycle.get('on_boot', True))}")
     if g.gpu:
         L += ['  bios    = "ovmf"', '  machine = "q35"']
+    L += _startup(fleet, g)
     img = g.image
     if img.get("kind") == "template-clone":
         L += ["", "  clone {", f"    vm_id = var.vm_templates[{hq(img['logical'])}]", "  }"]
@@ -354,6 +377,7 @@ def _ct(fleet: Fleet, g: Guest) -> str:
     L += [
         f"  start_on_boot = {hq(g.lifecycle.get('on_boot', True))}",
         "  unprivileged  = true",
+        *_startup(fleet, g),
         "",
         "  operating_system {",
         f"    template_file_id = var.ct_templates[{hq(g.image['logical'])}]",
@@ -425,10 +449,40 @@ def manual_steps(fleet: Fleet) -> str:
         L.append("None.")
     for g in guests:
         L += [f"## {g.id}", "", f"Node `{g.node}`, vmid `{g.vmid}`, address `{g.ip}`.", ""]
-        for i, step in enumerate(g.lifecycle.get("requires_root_steps", []), 1):
-            L.append(f"{i}. {step.replace('<vmid>', str(g.vmid))}")
+        steps = [
+            s.replace("<vmid>", str(g.vmid)) for s in g.lifecycle.get("requires_root_steps", [])
+        ]
+        if line := _start_order_step(fleet, g):
+            steps.append(line)
+        for i, step in enumerate(steps, 1):
+            L.append(f"{i}. {step}")
         L.append("")
+    ignored = [
+        (g, line)
+        for g in fleet.iac()
+        if "startup" in g.lifecycle.get("ignore_changes", [])
+        and (line := _start_order_step(fleet, g))
+    ]
+    if ignored:
+        L += [
+            "",
+            "# Start order to set by hand",
+            "",
+            "These guests ignore `startup`, so Terraform sets no order for them. Run each",
+            "line once as root on the guest's node, and again when it changes.",
+            "",
+        ]
+        L += [f"- {g.id} (node `{g.node}`): {line}" for g, line in ignored]
     return "\n".join(L).rstrip("\n") + "\n"
+
+
+def _start_order_step(fleet: Fleet, g: Guest) -> str | None:
+    """The command that sets the guest's start order on its node, when it has one."""
+    order = fleet.start_order.get(g.name)
+    if order is None or g.kind not in ("vm", "lxc"):
+        return None
+    tool = "qm" if g.kind == "vm" else "pct"
+    return f"Start order: `{tool} set {g.vmid} --startup order={order},up={UP_DELAY_S}`"
 
 
 def render(fleet: Fleet) -> dict[str, str]:

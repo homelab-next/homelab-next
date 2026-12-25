@@ -285,6 +285,42 @@ def order(g: Graph) -> tuple[list[list[str]], list[dict[str, Any]]]:
     return tiers, []
 
 
+def machine_tiers(g: Graph, tiers: list[list[str]]) -> dict[str, int]:
+    """Machine -> the earliest tier (as ``boot-order.json`` counts, from 1) of the rows placed on
+    it: the machine has to be up before the first of them.  A machine with no row is not named."""
+    at = {node: i for i, members in enumerate(tiers, 1) for node in members}
+    out: dict[str, int] = {}
+    for e in g.edges:
+        if e.why == "host":
+            name = e.dst.removeprefix("host:")
+            out[name] = min(at[e.src], out.get(name, at[e.src]))
+    return out
+
+
+def needed_machines(g: Graph, sources: Iterable[str], among: Iterable[str]) -> set[str]:
+    """The machines of ``among`` that a row on a machine of ``sources`` waits for, however
+    indirectly; a machine's wait for itself is none."""
+    after: dict[str, list[str]] = {}
+    placed: dict[str, str] = {}
+    for e in g.edges:
+        after.setdefault(e.src, []).append(e.dst)
+        if e.why == "host":
+            placed[e.src] = e.dst
+    wanted, sources = {f"host:{m}": m for m in among}, {f"host:{m}" for m in sources}
+    found: set[str] = set()
+    for row, host in placed.items():
+        if host not in sources:
+            continue
+        seen, todo = {row}, [row]
+        while todo:
+            for node in after.get(todo.pop(), []):
+                if node not in seen:
+                    seen.add(node)
+                    todo.append(node)
+        found |= {wanted[n] for n in seen if n in wanted and n != host}
+    return found
+
+
 def _gates(reg: Registry, tiers: list[list[str]]) -> list[dict[str, Any]]:
     """What a person does by hand: the unseal (decision 6), after the secret store has started."""
     store = reg.by_capability("secrets")

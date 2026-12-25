@@ -5,7 +5,7 @@ Reads the registry and, when named, the guest files (hypervisor edges), the site
 switches) and the module selection with its module directories (``requires``).  Exit 0 with an
 order; 1 for a cycle (named), an input that is refused (invalid, a placement that cannot start, a
 module manifest the loader refuses), or ``--check`` finding drift; 2 for a usage error or an input
-that cannot be read or parsed.  Nothing starts anything from the order yet.
+that cannot be read or parsed.  ``hnx guests render --target terraform-proxmox`` gives each guest its place in this order.
 """
 
 from __future__ import annotations
@@ -39,6 +39,39 @@ class Refused(Exception):
 
 class Unreadable(Exception):
     """An input that cannot be read."""
+
+
+def site_devices(site: dict[str, Any], path: str) -> list[str]:
+    """The router and switch ids of a site document, checked against the site schema first."""
+    problems = schema_problems(site)
+    if problems:
+        raise Refused(f"{path}: {'; '.join(problems)}")
+    return [d["id"] for d in (site["router"], *site.get("switches", []))]
+
+
+def selection_requires(
+    reg: Registry, selection_path: str, module_dirs: list[str]
+) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """``(requires for graph.build, what was left out)`` of the site's module selection."""
+    missing = [p for p in (selection_path, *module_dirs) if not Path(p).exists()]
+    if missing:
+        raise Unreadable(f"no such file or directory: {', '.join(missing)}")
+    try:
+        bindings.load_doc(selection_path)
+    except bindings.BindingsInputError as exc:
+        raise Unreadable(str(exc)) from None
+    try:
+        selection, mods = bindings.load_selection(selection_path, module_dirs)
+        chosen = rules.selected({"slots": {}, **selection}, mods)
+        requires, unordered, untied = graph.module_requires(reg, selection, chosen)
+    except bindings.BindingsInputError as exc:
+        raise Refused(str(exc)) from None
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise Refused(f"{selection_path}: {exc}") from None
+    left_out = []
+    if unordered:
+        left_out.append(f"modules with no registry row, so not ordered: {', '.join(unordered)}")
+    return requires, left_out + untied
 
 
 def _inputs(a: argparse.Namespace) -> tuple[Registry, graph.Graph, list[str]]:
@@ -81,33 +114,14 @@ def _inputs(a: argparse.Namespace) -> tuple[Registry, graph.Graph, list[str]]:
             raise Unreadable(str(exc)) from None
         except SiteError as exc:
             raise Refused(str(exc)) from None
-        problems = schema_problems(site)
-        if problems:
-            raise Refused(f"{a.site}: {'; '.join(problems)}")
-        devices = [d["id"] for d in (site["router"], *site.get("switches", []))]
+        devices = site_devices(site, a.site)
     else:
         left_out.append("no --site: only registry host roles name the router and switches")
 
     requires: list[tuple[str, str, str]] = []
     if a.selection:
-        missing = [p for p in (a.selection, *a.modules) if not Path(p).exists()]
-        if missing:
-            raise Unreadable(f"no such file or directory: {', '.join(missing)}")
-        try:
-            bindings.load_doc(a.selection)
-        except bindings.BindingsInputError as exc:
-            raise Unreadable(str(exc)) from None
-        try:
-            selection, mods = bindings.load_selection(a.selection, a.modules)
-            chosen = rules.selected({"slots": {}, **selection}, mods)
-            requires, unordered, untied = graph.module_requires(reg, selection, chosen)
-        except bindings.BindingsInputError as exc:
-            raise Refused(str(exc)) from None
-        except (KeyError, TypeError, AttributeError) as exc:
-            raise Refused(f"{a.selection}: {exc}") from None
-        if unordered:
-            left_out.append(f"modules with no registry row, so not ordered: {', '.join(unordered)}")
-        left_out += untied
+        requires, skipped = selection_requires(reg, a.selection, a.modules)
+        left_out += skipped
     else:
         left_out.append("no --selection: module requirements are not read")
 
@@ -149,7 +163,7 @@ def _text(doc: dict[str, Any]) -> str:
             who = [u["from"] for u in doc["unresolved"] if u["capability"] == cap]
             lines.append(f"  {cap}: {', '.join(who)}")
     lines += [f"note: {n}" for n in doc["notes"]]
-    lines.append("Nothing starts by this order yet.")
+    lines.append("This command starts nothing.")
     return "\n".join(lines) + "\n"
 
 

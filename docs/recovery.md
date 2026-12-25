@@ -45,8 +45,10 @@ Services that need secrets wait for this step; `hnx recovery order` shows it as 
 ## The start order
 
 `hnx recovery order` says what starts after what when the whole lab was off. It reads the files
-you already keep; nobody writes the order by hand. Nothing starts by this order yet: a person
-follows it, or a later step renders it into the hypervisor and the UPS plan.
+you already keep; nobody writes the order by hand. The command starts nothing. A person follows
+the order, and the Terraform render, when asked, gives each guest its place in it
+([start order](compute-model.md#start-order-terraform-proxmox)). The UPS plan does not use it
+yet.
 
 ```sh
 hnx recovery order --registry services.yml --guests guests --site site.yml \

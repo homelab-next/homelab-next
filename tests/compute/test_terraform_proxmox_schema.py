@@ -20,6 +20,7 @@ accepts both.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from pathlib import Path
@@ -128,6 +129,8 @@ def _parse_hcl(text: str):
 
 def _tf_files():
     fleet = load_fleet(FLEET, _stub_zones(), keys_path=KEYS)
+    # every guest ordered, so the startup block is held to the schema too
+    fleet = dataclasses.replace(fleet, start_order={g.name: 3 for g in fleet.guests})
     rendered = render(fleet, "terraform-proxmox")
     return [
         (name, text)

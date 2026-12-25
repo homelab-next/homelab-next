@@ -2,7 +2,7 @@
 summary: Every guest has a backup policy and every datastore a consistent dump; drills restore into an isolated zone; boot and UPS order come from the dependency graph.
 summary_of: outline:sha256:c1d03082a0626e85
 build: partly
-build_done: 2
+build_done: 3
 build_total: 11
 ---
 # ADR-0042: Restores are tested and the lab can cold-start
@@ -472,8 +472,8 @@ The numbers are the steps above; the status line above is unchanged.
 | 4 Drill status and paging | Mostly built: the `drill-records` status source (`homelabnext/status/mapping.py`), one page per change from the drill, and `hnx recovery drills check` (`homelabnext/recovery/drills.py`). Not built: F-10, F-14 and X-07 as automated criteria (X-07 is still `evidence: server` in `examples/registers/invariants.yml`; the checklist rows are SERVER) and any `rto` check |
 | 5 OpenBao break-glass | Partly built: server mode, Shamir keys and a snapshot-only principal (`ansible/roles/openbao/`), `docs/recovery.md`, F-13 as a manual criterion, and a CI rehearsal of the root-token recovery (`tests/roles/test_secret_store_recovery.py`). Missing: a server-mode profile for lab-in-a-box (it runs dev mode) and the plan's nightly unseal rehearsal with a snapshot restore |
 | 6 Off-site copies | Partly built: six checks behind the `offsite-immutable` feature (`conformance/suites/backup.py`, locked in `conformance/versions/backup.json`), three fakes (`conformance/fakes/backup_store.py`) and the protocol members. Missing: the ciphertext-only egress check (`docs/modules/egress.md` says "not yet") and a provider module. The operator has parked the off-site copy |
-| 7 Recovery graph and boot order | Built. `homelabnext/recovery/graph.py`, `hnx recovery order`, `boot-order.json` goldens for three example labs (`tests/recovery/golden/`), tests in `tests/recovery/test_boot_order.py`. Nothing starts by the order yet (steps 8 to 10) |
-| 8 Order reaches the hypervisor | Not built. `homelabnext/compute/gen/terraform_proxmox.py` renders `on_boot` only |
+| 7 Recovery graph and boot order | Built. `homelabnext/recovery/graph.py`, `hnx recovery order`, `boot-order.json` goldens for three example labs (`tests/recovery/golden/`), tests in `tests/recovery/test_boot_order.py`. The command starts nothing (steps 9 and 10) |
+| 8 Order reaches the hypervisor | Built, opt-in. With `--selection` and `--modules`, `terraform_proxmox` renders each guest's `startup` order and delay from the tiers, and `MANUAL.md` the line for a manual guest or one that ignores `startup` ([start order](../compute-model.md#start-order-terraform-proxmox)). `tests/recovery/test_lab_in_a_box_order.py` compares lab-in-a-box's `depends_on` with the graph of the example registry. A VM's order needs `Sys.Modify` on `/`, which the documented Terraform identity does not hold; no real host has had it applied |
 | 9 Cold-start rehearsal | Not built. `compose/lab-in-a-box/smoke.sh` has no cold-start option |
 | 10 Ordered UPS shutdown and startup | Not built. Each host shuts itself down on the UPS signal (`ansible/roles/nut_ups/`); there is no host-ordered plan and no fleet stop file in `homelabnext/`, `ansible/` or `orchestrator/`. NUT transcripts exist under `tests/status/fixtures/nut/` |
 | 11 Pins and end of life | Half. RL009 requires pinned images (`tools/role_lint.py`); there is no end-of-life table or criterion |

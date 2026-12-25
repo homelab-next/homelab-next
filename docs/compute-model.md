@@ -1,6 +1,6 @@
 ---
 summary: 'The compute model: one vendor-neutral file per guest, its validation, generators for IaC, cloud-init, inventory, firewall and baselines, and applying them.'
-summary_of: outline:sha256:830392d4f8db595b
+summary_of: outline:sha256:4036b9d038189842
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Compute (guest) model
@@ -452,7 +452,7 @@ host: `host_firewall` in `_nodes.yml`" and list the node's file as its replaceme
 
 ## Rendering
 
-`hnx guests render DIR --site SITE --target T [--node NODE [--allow-empty]] [--out OUT [--prune]] [--keys KEYS] [--policies FILE] [--baselines FILE]`
+`hnx guests render DIR --site SITE --target T [--node NODE [--allow-empty]] [--out OUT [--prune]] [--keys KEYS] [--policies FILE] [--baselines FILE] [--selection modules.yml --modules DIR]`
 
 `--node NODE` (also on `plan`) renders only what belongs to `NODE`, after the whole set has
 validated: a standalone hypervisor's Terraform (one provider endpoint) must not carry another
@@ -528,6 +528,65 @@ regenerates the VM's SSH host keys. A VM may name its `<name>/meta-data` snippet
 `cloudinit_meta_data` variable; its instance-id is `cloudinit.instance_id` (guest 1.10), else
 `<name>-<vmid>`. For a VM that already runs, set `instance_id` to the value in its
 `/var/lib/cloud/data/instance-id` first; any other value is the same failure, once.
+
+### Start order (`terraform-proxmox`)
+
+A hypervisor that boots on its own can start its guests in the order of
+[`hnx recovery order`](recovery.md#the-start-order) (ADR-0042 decision 7) and shut them down in
+reverse. **You ask for it** with `--selection modules.yml --modules DIR` (repeat `--modules`).
+Without both flags the render has no order. With them, each guest the order names gets:
+
+```hcl
+startup {
+  order    = 4
+  up_delay = 30
+}
+```
+
+- **`order`** is the earliest tier, as `boot-order.json` counts them, of any registry row whose
+  `host` is the guest: the guest must be up before the first of its services. Its later services
+  start inside it when they can. Nothing is written by hand, and the guest file has no field for
+  an order.
+- **`up_delay`** is 30 seconds for every ordered guest. The hypervisor cannot check a health
+  endpoint, so this is only time to boot before the next guest starts. No `down_delay` is set, so
+  the hypervisor's own shutdown timeout stands.
+- **A guest with no registry row gets no block.** Proxmox VE starts such a guest after all ordered
+  ones and stops it before them. A guest the others need must have a row.
+- **A manual guest with a row** is not rendered, so `MANUAL.md` gives the `qm set` or `pct set`
+  line. Run it: without it that guest starts last.
+
+The inputs are those of `hnx recovery order`: the registry, every guest (also with `--node`), the
+site's router and switches, and what the selected modules require. Give the same flags to every
+`render` and `plan`: without them the plan shows an applied order being removed. With the flags, a
+missing registry, a registry whose address or zone for a guest is not the guest file's, a site the
+schema refuses, a cycle or a placement that cannot start exits 1 and renders nothing. The command
+names the guests that get no order because no row stands on them, the hosts of rows that have no
+guest file, and the guests with `on_boot: false` that ordered guests need. A capability the
+registry places on another host changes no order: it is counted, and `hnx guests validate` lists it.
+
+Limits:
+
+- Proxmox VE orders the guests of **one host** only. Across hosts nothing waits.
+- One number per guest cannot say "A's late service needs B, and B's early one needs A".
+- The hypervisor does not know about the unseal or other steps by hand.
+
+**Before you apply.** A new or changed order is an update in place: `terraform plan` marks the
+resource `~` and shows only the `startup` block, and the summary says `0 to add, ... 0 to
+destroy`. The `bpg/proxmox` provider (0.76.0 and 0.116.1) does not reboot a guest for this
+attribute. Stop if the plan says a resource must be replaced, or shows other changes you did not
+mean to make (those can reboot a VM).
+
+**Permission.** A VM's `startup` option needs `Sys.Modify` on `/`, which the identity below does
+not have; a container's does not. The rule is in `src/PVE/API2/Qemu.pm` of Proxmox VE's
+`qemu-server`: `$opt eq 'startup'` calls `check_full` for `Sys.Modify` on `/` (read in versions
+9.2.15, installed, and 9.2.26, source). Without the privilege the apply of an ordered VM fails.
+Choose one:
+
+1. Grant `Sys.Modify` on `/` to the Terraform identity.
+2. Set `lifecycle.ignore_changes: [startup]` on the guest file. It then gets no `startup` block,
+   new guests included, so no new privilege is needed. `MANUAL.md` lists its
+   `qm set <vmid> --startup order=N,up=30` line: run it once as root on the node, and again when
+   the order changes. Until you do, the guest starts after the ordered ones.
 
 ### cloud-init and sudo
 
@@ -1324,7 +1383,8 @@ its own runbook with its addresses.
    `Datastore.AllocateSpace` and `Datastore.Audit` on the guest-disk storage and on the storage
    holding the snippets (referencing a snippet in `cicustom` needs `AllocateSpace` there, not only
    `Audit`); `SDN.Use` on `/sdn/zones/localnetwork/<bridge>`; `Sys.Audit` on `/nodes/<node>`.
-   Nothing on `/` and no `Sys.Modify`, `Permissions.Modify` or `Datastore.Allocate`.
+   Nothing on `/` and no `Sys.Modify`, `Permissions.Modify` or `Datastore.Allocate`. Applying a
+   VM's [start order](#start-order-terraform-proxmox) needs `Sys.Modify` on `/` in addition.
 2. **A template** per logical image: the cloud image imported as the template's `scsi0` on the
    guest-disk storage, a cloud-init drive, `agent: enabled=1`, a serial console, `qm template`;
    never booted, so every clone generates its own SSH host keys. Its vmid is the
