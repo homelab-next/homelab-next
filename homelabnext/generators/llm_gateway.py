@@ -211,7 +211,7 @@ class Spec:
     table: RoleTable
     backends: dict[str, Backend]
     keys: list[Key]
-    master_key: str
+    admin_key: str
     local_only: dict[str, str] = field(default_factory=dict)  # role -> why
     agent_roles: dict[str, str] = field(default_factory=dict)  # role -> first profile using it
     #: the lab's internal service domain (``<svc_label>.<domain>``): a local host must be under it
@@ -266,6 +266,53 @@ def _secret(where: str, value: Any, problems: list[str]) -> str:
         problems.append(f"{where}: must be a secret:<name> reference, never a literal value")
         return "secret:invalid"
     return value
+
+
+def _old_admin_name(ref: str) -> bool:
+    """Whether ``ref``'s name ends in ``master-key``, in any spelling that reaches the same
+    variable (``master_key``, ``master.key``, a one-part ``llm-gateway-master-key``)."""
+    return secret_env_name(ref).rstrip("_").endswith("_MASTER_KEY")
+
+
+def _new_admin_name(old: Any) -> str:
+    """The name to seed in place of ``old``: the same namespace, ``admin-key``.  The default
+    when ``old`` is not a reference (it may be a value, and is never repeated)."""
+    if isinstance(old, str) and SECRET_RE.match(old) and "/" in old.rstrip("/._-"):
+        return old.rstrip("/._-").rsplit("/", 1)[0] + "/admin-key"
+    return "secret:llm-gateway/admin-key"
+
+
+def _seed_first(new: str) -> str:
+    return (
+        f"first seed the new secret (give {new.removeprefix('secret:')} a generated token rule "
+        "marked broad and fresh in lab/secrets.yml, list it under also:, run hnx secrets seed; "
+        f"never copy the old value), then write admin_key: {new} in the gateway spec.  A running "
+        "gateway keeps running until you have done both and deployed (modules/gateway/README.md, "
+        '"Moving from master_key")'
+    )
+
+
+def _master_key_refusal(old: Any) -> str:
+    head = "master_key is now admin_key and the old word is not read (ADR-0045 decision 5): "
+    new = _new_admin_name(old)
+    if new != old:
+        return head + _seed_first(new)
+    return (
+        f"{head}master_key already names {old}, so the store holds the old value under this "
+        "name and hnx secrets seed would keep it.  Either name another one, as in the steps "
+        "that follow, or delete the stored value first (its metadata too) and use the same "
+        "name: " + _seed_first(f"{old}-2")
+    )
+
+
+def _admin_key(value: Any, problems: list[str]) -> str:
+    ref = _secret("admin_key", value, problems)
+    if ref != "secret:invalid" and _old_admin_name(ref):
+        problems.append(
+            f"admin_key: {ref} is the old admin key's name, which is refused (ADR-0045 "
+            "decision 5): " + _seed_first(_new_admin_name(ref))
+        )
+    return ref
 
 
 def _one_line(where: str, value: Any, problems: list[str]) -> None:
@@ -433,7 +480,7 @@ def spec_from_dict(
         raise GatewaySpecError(f"{source}: the gateway spec must be a mapping")
     _one_line("spec", dict(doc), problems)
     known = {
-        "roles", "profiles", "registry", "domain", "svc_label", "master_key", "database_url",
+        "roles", "profiles", "registry", "domain", "svc_label", "admin_key", "database_url",
         "backends", "local_only", "keys", "serving", "name", "controller",
         "telemetry_reader", "conformance",
     }  # fmt: skip
@@ -441,7 +488,9 @@ def spec_from_dict(
     if spec_name != "" and not (isinstance(spec_name, str) and SLUG_RE.match(spec_name)):
         problems.append(f"name {spec_name!r} must be a lower-case slug (it names this gateway)")
         spec_name = ""
-    for k in sorted(set(doc) - known):
+    if "master_key" in doc:  # ADR-0045 decision 5: no alias
+        problems.append(_master_key_refusal(doc["master_key"]))
+    for k in sorted(set(doc) - known - {"master_key"}):
         problems.append(f"unknown key {k!r}")
 
     roles_path = doc.get("roles")
@@ -702,7 +751,9 @@ def spec_from_dict(
         if rn not in table.roles:
             problems.append(f"mdl:{rn} is used but not in the role table")
 
-    master_key = _secret("master_key", doc.get("master_key"), problems)
+    admin_key = "secret:invalid"
+    if "admin_key" in doc or "master_key" not in doc:
+        admin_key = _admin_key(doc.get("admin_key"), problems)
     if doc.get("database_url") is not None:  # not used; still never a literal value
         _secret("database_url", doc["database_url"], problems)
     reader = None
@@ -722,7 +773,7 @@ def spec_from_dict(
     others: dict[str, str] = {}
     if reader is not None:
         others["telemetry_reader.key"] = reader
-    problems += _secret_collisions(keys, master_key, backends, others)
+    problems += _secret_collisions(keys, admin_key, backends, others)
     test_only = _conformance(
         doc.get("conformance"), conformance, conformance_host, service_domain, problems
     )
@@ -740,7 +791,7 @@ def spec_from_dict(
         table=table,
         backends=backends,
         keys=keys,
-        master_key=master_key,
+        admin_key=admin_key,
         local_only=local_only,
         agent_roles=agent_roles,
         service_domain=service_domain,
@@ -865,17 +916,17 @@ def _served_backends(
 
 def _secret_collisions(
     keys: list[Key],
-    master_key: str,
+    admin_key: str,
     backends: Mapping[str, Backend],
     others: Mapping[str, str] | None = None,
 ) -> list[str]:
-    """Every client credential is its own secret.  Two keys (or a key and the master key)
+    """Every client credential is its own secret.  Two keys (or a key and the admin key)
     sharing a ``secret:`` reference, or two distinct references that map to the same
     ``HNX_SECRET_*`` variable (``key-private`` and ``key.private``), would make one value both a
     local-only key and a cloud-allowed one.  A client credential may not be a backend's upstream
     key either; backends may share an upstream key among themselves."""
     owners = [(f"key {k.name}", k.secret) for k in keys]
-    owners.append(("master_key", master_key))
+    owners.append(("admin_key", admin_key))
     owners += list((others or {}).items())
     owners = [(who, ref) for who, ref in owners if ref != "secret:invalid"]
     problems: list[str] = []
@@ -1217,7 +1268,7 @@ def _neutral_doc(spec: Spec) -> dict[str, Any]:
     doc = {
         "version": NEUTRAL_VERSION,
         "name": spec.name,
-        "admin_key_env": secret_env_name(spec.master_key),
+        "admin_key_env": secret_env_name(spec.admin_key),
         "roles": roles,
         "keys": keys,
         "telemetry_reader": {"key_env": secret_env_name(spec.telemetry_reader)}

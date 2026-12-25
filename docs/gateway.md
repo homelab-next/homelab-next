@@ -41,7 +41,7 @@ the names ADR-0038's amendment gives them (R15 to R18).
 
 ```sh
 cd orchestrator && go build -o ../build/bin/llm-gateway ./cmd/gateway && cd ..
-export HNX_SECRET_LLM_GATEWAY_MASTER_KEY=...   # every *_env the config names
+export HNX_SECRET_LLM_GATEWAY_ADMIN_KEY=...   # every *_env the config names
 build/bin/llm-gateway -config /etc/llm-gateway/gateway.json -usage /var/lib/llm-gateway/usage.jsonl
 ```
 

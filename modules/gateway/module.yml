@@ -30,7 +30,7 @@ licence:
   kind: open-source
   spdx: Apache-2.0
 credentials:
-  - secret: secret:gateway/master-key
+  - secret: secret:gateway/admin-key
     identity: api-key
     holder: provider
     purpose: the gateway's admin key (may call every role and read every usage record); the health hook lists the served roles with it

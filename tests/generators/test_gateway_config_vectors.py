@@ -246,7 +246,7 @@ EDITS: list[tuple[str, list[tuple[tuple, Any]], str, str | None]] = [
      "refuse", "keys-order"),
     ("key-env-reused", [(_key(1, "key_env"), "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL")],
      "refuse", "env-reuse"),
-    ("key-env-is-admin-env", [(_key(1, "key_env"), "HNX_SECRET_LLM_GATEWAY_MASTER_KEY")],
+    ("key-env-is-admin-env", [(_key(1, "key_env"), "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY")],
      "refuse", "env-reuse"),
     ("key-env-is-telemetry-env", [(_key(1, "key_env"),
                                    "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER")],

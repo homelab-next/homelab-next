@@ -8,7 +8,7 @@ name: model-serving-example
 roles: model_roles.json
 serving: serving.yml
 domain: example.internal
-master_key: secret:llm-gateway/master-key
+admin_key: secret:llm-gateway/admin-key
 keys:
   - name: chat-ui
     key: secret:llm-gateway/key-chat-ui

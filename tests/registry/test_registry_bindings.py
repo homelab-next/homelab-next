@@ -580,7 +580,7 @@ def _gateway_spec(tmp_path: Path, host: str, port: int) -> Path:
     (tmp_path / "roles.json").write_text(json.dumps(roles))
     spec = {
         "roles": "roles.json",
-        "master_key": "secret:llm-gateway/master-key",
+        "admin_key": "secret:llm-gateway/admin-key",
         "database_url": "secret:llm-gateway/database-url",
         "backends": {"svc:llm-shadow": {"locality": "local", "host": host, "port": port}},
         "keys": [

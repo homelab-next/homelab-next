@@ -105,6 +105,12 @@ class Rule:
     nbytes: int = 32  # token, hex
     how: str = ""  # external: where the value comes from
     prefix: str = ""  # token: a fixed start some software requires (some client keys: sk-)
+    broad: bool = False  # acts as an administrator or on more than one service (ADR-0045)
+    fresh: bool = False  # never a value that existed before this store
+
+    @property
+    def takes_no_supplied_value(self) -> bool:
+        return self.broad or self.fresh
 
     def generate(self) -> str:
         if self.kind == "password":
@@ -130,6 +136,14 @@ class Spec:
         hit = next((r for r in self.rules if fnmatch.fnmatchcase(name, r.match)), self.default)
         return hit if hit is not None else Rule(name, UNCLASSIFIED)
 
+    def shadowed_mark(self, name: str) -> tuple[Rule, Rule] | None:
+        """``(first, later)`` when the rule that decides ``name`` is unmarked and a later one
+        that also matches it is marked ``broad`` or ``fresh``, so the mark has no effect."""
+        hits = [r for r in self.rules if fnmatch.fnmatchcase(name, r.match)]
+        if not hits or hits[0].takes_no_supplied_value:
+            return None
+        return next(((hits[0], r) for r in hits[1:] if r.takes_no_supplied_value), None)
+
     def matched(self, name: str) -> bool:
         """True when a rule names it (not only the default)."""
         return any(fnmatch.fnmatchcase(name, r.match) for r in self.rules)
@@ -144,7 +158,8 @@ class Spec:
 def _rule(where: str, raw: Any, *, default: bool = False) -> Rule:
     if not isinstance(raw, dict):
         raise SeedError(f"{where}: a mapping")
-    allowed = {"kind", "length", "bytes", "how", "prefix"} | (set() if default else {"match"})
+    allowed = {"kind", "length", "bytes", "how", "prefix"}
+    allowed |= set() if default else {"match", "broad", "fresh"}
     extra = set(raw) - allowed
     if extra:
         raise SeedError(f"{where}: unknown key(s) {sorted(extra)}")
@@ -165,7 +180,11 @@ def _rule(where: str, raw: Any, *, default: bool = False) -> Rule:
     prefix = raw.get("prefix", "")
     if prefix and (kind != "token" or not re.fullmatch(r"[A-Za-z0-9_-]{1,16}", str(prefix))):
         raise SeedError(f"{where}: prefix is up to 16 of [A-Za-z0-9_-], on a token only")
-    return Rule(match, kind, length, nbytes, how, prefix)
+    marks = {m: raw.get(m, False) for m in ("broad", "fresh")}
+    for mark, val in marks.items():
+        if not isinstance(val, bool):  # "false", 0 and null must not read as unmarked
+            raise SeedError(f"{where}: {mark} is true or false")
+    return Rule(match, kind, length, nbytes, how, prefix, **marks)
 
 
 def load_spec(path: str | Path) -> Spec:
@@ -436,6 +455,41 @@ class Outcome:
     detail: str = ""
 
 
+def _refuse_shadowed_marks(names: Iterable[str], spec: Spec) -> None:
+    problems = [
+        f"secret:{n}: the rule {hit[0].match!r} comes before the rule {hit[1].match!r}, which "
+        "is marked broad or fresh, and the first match wins: move the marked rule up"
+        for n in sorted(set(names))
+        if (hit := spec.shadowed_mark(n))
+    ]
+    if problems:
+        raise SeedConfigError("; ".join(problems))
+
+
+def _refuse_supplied(
+    names: list[str],
+    spec: Spec,
+    state: Callable[[str], str] | None,  # the store's; None when nothing is read
+    ask: object,
+    given: Mapping[str, str],
+) -> None:
+    """Every name ``--from-file`` gives (present in the store or not), and every missing one
+    ``--ask`` would prompt for, whose rule is marked ``broad`` or ``fresh``."""
+    refused = {n for n in given if spec.rule(n).takes_no_supplied_value}
+    for name in names if ask is not None else ():
+        rule = spec.rule(name)
+        would_ask = rule.kind == "external" and rule.takes_no_supplied_value
+        if would_ask and (state is None or state(name) == "missing"):
+            refused.add(name)
+    if refused:
+        raise SeedConfigError(
+            ", ".join(f"secret:{n}" for n in sorted(refused))
+            + ": its rule is marked broad or fresh, so seed takes no supplied value "
+            "(--from-file, --ask) for it: a generated rule draws the value here; an external "
+            "one is written to the secret store by hand"
+        )
+
+
 def seed(
     names: Iterable[str],
     spec: Spec,
@@ -449,7 +503,13 @@ def seed(
     """Create each missing secret in OpenBao, and copy it into Vaultwarden when ``vault`` is given
     and the spec includes it.  ``bao`` may be None only for a dry run (nothing is read).  An
     external secret is taken from ``given`` (``--from-file``), else asked for through ``ask`` (an
-    empty answer leaves it), else reported; an unclassified one is reported and never written."""
+    empty answer leaves it), else reported; an unclassified one is reported and never written.
+    A rule marked ``broad`` or ``fresh`` takes no supplied value: ``SeedConfigError`` before
+    anything is written (ADR-0045 decision 5); the same when a marked rule is hidden behind an
+    unmarked one for a requested name."""
+    names = list(names)
+    _refuse_shadowed_marks([*names, *(given or {})], spec)
+    _refuse_supplied(names, spec, None if bao is None else bao.state, ask, given or {})
     out = []
     for name in names:
         rule = spec.rule(name)

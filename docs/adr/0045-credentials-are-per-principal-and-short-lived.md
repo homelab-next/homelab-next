@@ -5,10 +5,10 @@ build: partly
 ---
 # ADR-0045: Credentials are per principal and short-lived
 
-- **Status:** accepted (by the operator, 2026-12-08; step 1, step 9's controller authentication on
-  by default, step 10 (the `agent_users` role and the keyring check's three refusals) and step
-  11's per-run-credential conformance check are in; steps 2 to 8, the rest of step 11, and steps
-  12 to 15 are not built yet)
+- **Status:** accepted (by the operator, 2026-12-08; steps 1 and 2, step 9's controller
+  authentication on by default, step 10 (the `agent_users` role and the keyring check's three
+  refusals) and step 11's per-run-credential conformance check are in; steps 3 to 8, the rest of
+  step 11, and steps 12 to 15 are not built yet)
 - **Date:** 2026-11-07
 - **Related:** ADR-0017 (the broker), ADR-0021 (the private overlay; credentials only in OpenBao),
   ADR-0022 and ADR-0038 (the LLM gateway and its keys), ADR-0026 (the orchestrator's stages),
@@ -374,7 +374,9 @@ requests the operator merges there.
    `secret:llm-gateway/master-key` refused), the example and template names, the `broad` and
    `fresh` rule markers with `seed` refusing a supplied value for either, and a Go test that the
    admin key is among the callers checked for equal values. Tests prove each refusal, and that a
-   plain generated rule still accepts `--from-file`. This step blocks step 14.
+   plain generated rule still accepts `--from-file`. This step blocks step 14. As built: any secret
+   whose variable ends in `_MASTER_KEY` is refused for `admin_key`, and a marked `external` rule
+   takes no supplied value either.
 3. **Service schema `credentials`** (2.10). Lands after ADR-0039 step 2 (2.9) and before
    ADR-0042 step 2 (2.11); if that order changes, the numbers are re-taken in merge order. Schema,
    the frozen previous version,

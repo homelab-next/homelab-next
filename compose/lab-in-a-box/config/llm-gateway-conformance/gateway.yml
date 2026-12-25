@@ -20,7 +20,7 @@
 name: conformance
 roles: model_roles.json
 domain: example.internal
-master_key: secret:llm-gateway/master-key
+admin_key: secret:llm-gateway/admin-key
 backends:
   # the fake inference server serves conformance-chat, conformance-spare, example-embed-8d and
   # example-cloud-chat

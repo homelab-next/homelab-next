@@ -9,7 +9,7 @@
 # `tlp-admit`, run in this repository's CI against the fake inference server; to run them against
 # a lab, add the keys and roles they name, docs/llm-gateway.md "Running the suite against the
 # lab's own gateway".)
-#   HNX_ENDPOINT_INFERENCE=http://<host>:4100 HNX_SECRET_GATEWAY_MASTER_KEY=... \
+#   HNX_ENDPOINT_INFERENCE=http://<host>:4100 HNX_SECRET_GATEWAY_ADMIN_KEY=... \
 #   HNX_SECRET_GATEWAY_KEY_CONFORMANCE_THROTTLE=... HNX_SECRET_GATEWAY_KEY_TELEMETRY_READER=... \
 #     hnx conform run inference --target modules/gateway/conformance/target.yml
 # The gateway is reached over plain http inside the lab's network: the adapter refuses to send a
@@ -28,7 +28,7 @@ capabilities:
     features: [streaming, gateway, turn-records, anthropic-messages]
     config:
       roles: lab/model_roles.json
-      key: secret:gateway/master-key
+      key: secret:gateway/admin-key
       capability: inference
       model: fast-classifier
       throttle_key: secret:gateway/key-conformance-throttle

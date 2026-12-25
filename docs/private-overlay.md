@@ -282,6 +282,14 @@ deploy's vault password is a workflow variable).
 | `external` | issued elsewhere (a Tailscale auth key, an API key, a database URL, a private key): never generated. `--ask` prompts for each one that is missing, `--from-file NAME=FILE` reads one from a file (multi-line values); otherwise it is listed with its `how` |
 | `unclassified` | no rule matches: listed by `plan`, never generated. A value made up for a key another system issues would only fail later, and a later run could not replace it. Add a rule |
 
+A rule may be marked `broad: true` (the credential can act as an administrator, or on more than one
+service) or `fresh: true` (never a value from before this store), as the gateway's admin key is
+(ADR-0045 decision 5). `seed` then takes no supplied value for it: `--from-file` for its name, and
+`--ask` for a missing one, stop the run with exit 2 before anything is written. A generated rule
+draws the value; an `external` one marked so is written to OpenBao by hand. A rules file without the
+marked rule gives no such protection, and because the first matching rule wins, `seed` stops (exit
+2) when an unmarked rule comes before a marked one for the same name.
+
 How `seed` writes:
 
 * **Never over an existing value.** It writes only where OpenBao has none, and each write is a

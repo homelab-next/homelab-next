@@ -51,7 +51,7 @@ ROLES = {
 def spec_doc(**over):
     doc = {
         "roles": "roles.json",
-        "master_key": "secret:llm-gateway/master-key",
+        "admin_key": "secret:llm-gateway/admin-key",
         "database_url": "secret:llm-gateway/database-url",
         "backends": {
             "svc:infer-a": {"locality": "local", "port": 8000},
@@ -112,7 +112,7 @@ def test_database_url_is_optional_and_not_used(tmp_path):
     path = tmp_path / "gateway.yml"
     path.write_text(yaml.safe_dump(doc))
     assert gw.render_file(path) == with_it
-    shared = make_spec(tmp_path, database_url=doc["master_key"])
+    shared = make_spec(tmp_path, database_url=doc["admin_key"])
     assert gw.render_file(shared) == with_it
 
 
@@ -201,7 +201,7 @@ def test_a_non_agent_cloud_role_may_fall_back_to_local(tmp_path):
 @pytest.mark.parametrize(
     "over, words",
     [
-        ({"master_key": "sk-fake-literal-master-key"}, "master_key: must be a secret:"),
+        ({"admin_key": "sk-fake-literal-admin-key"}, "admin_key: must be a secret:"),
         ({"backends": {"svc:infer-a": {"locality": "local", "port": 8000}}}, "backends does not"),
         ({"local_only": ["not-a-role"]}, "is not an mdl: role id"),
         ({"surprise": 1}, "unknown key 'surprise'"),
@@ -686,8 +686,8 @@ def with_extra_key(ref):
             "key local-agent and key batch use the same secret secret:llm-gateway/key-local-agent",
         ),
         (
-            {"keys": with_extra_key("secret:llm-gateway/master-key")},
-            "key batch and master_key use the same secret",
+            {"keys": with_extra_key("secret:llm-gateway/admin-key")},
+            "key batch and admin_key use the same secret",
         ),
         (
             {"keys": with_extra_key("secret:llm-gateway/anthropic-api-key")},
@@ -794,9 +794,93 @@ def test_render_writes_and_is_idempotent(tmp_path, capsys):
 
 
 def test_bad_spec_exits_1(tmp_path, capsys):
-    spec = make_spec(tmp_path, master_key="literal")
+    spec = make_spec(tmp_path, admin_key="literal")
     assert hnx(["gen", "gateway", "render", str(spec), str(tmp_path / "o")]) == 1
     assert "must be a secret" in capsys.readouterr().err
+
+
+# --- the old admin key name is refused (ADR-0045 decision 5) -----------------------------------
+
+
+def old_spec(tmp_path, keep_new=False, **over):
+    doc = spec_doc(**over)
+    if not keep_new:
+        del doc["admin_key"]
+    make_spec(tmp_path).write_text(yaml.safe_dump(doc))
+    return tmp_path / "gateway.yml"
+
+
+def problems_of(path) -> list[str]:
+    with pytest.raises(gw.GatewaySpecError) as exc:
+        gw.render_file(path)
+    return exc.value.problems
+
+
+@pytest.mark.parametrize("namespace", ["llm-gateway", "gateway"])
+def test_master_key_is_refused_with_both_steps_in_order(tmp_path, namespace):
+    (why,) = problems_of(old_spec(tmp_path, master_key=f"secret:{namespace}/master-key"))
+    new = f"secret:{namespace}/admin-key"
+    assert why.index("first seed") < why.index(f"then write admin_key: {new}")
+    assert "broad and fresh" in why and "keeps running" in why
+
+
+@pytest.mark.parametrize("namespace", ["llm-gateway", "gateway"])
+def test_master_key_already_naming_the_new_name_is_not_told_to_seed_it_again(tmp_path, namespace):
+    old = "secret:" + f"{namespace}/admin-key"
+    (why,) = problems_of(old_spec(tmp_path, master_key=old))
+    assert "holds the old value under this name" in why and "delete the stored value" in why
+    assert why.index("first seed") < why.index(f"then write admin_key: {old}-2")
+
+
+@pytest.mark.parametrize("value", [None, 5, [], "sk-fake-literal-old-admin", "secret:X/Y"])
+@pytest.mark.parametrize("keep_new", [False, True])
+def test_master_key_is_refused_whatever_it_holds(tmp_path, value, keep_new):
+    (why,) = problems_of(old_spec(tmp_path, keep_new=keep_new, master_key=value))
+    assert why.startswith("master_key is now admin_key")
+    assert "admin_key: secret:llm-gateway/admin-key" in why
+    assert "sk-fake" not in why
+
+
+@pytest.mark.parametrize("key", ["MASTER_KEY", "Master_Key", "master-key", "Admin_Key"])
+def test_another_spelling_of_the_field_is_an_unknown_key(tmp_path, key):
+    over = {key: "secret:llm-gateway/admin-key"}
+    assert f"unknown key {key!r}" in problems_of(make_spec(tmp_path, **over))
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "secret:llm-gateway/master-key",
+        "secret:gateway/master-key",
+        "secret:lab/inference/master-key",
+        "secret:master-key",
+        "secret:gateway/master_key",
+        "secret:gateway/master.key",
+        "secret:llm-gateway-master-key",
+        "secret:" + "gateway/master-key/",
+    ],
+)
+def test_the_old_name_is_refused_as_the_value_of_admin_key(tmp_path, ref):
+    (why,) = problems_of(make_spec(tmp_path, admin_key=ref))
+    assert why.startswith(f"admin_key: {ref} is the old admin key's name")
+    assert why.index("first seed") < why.index("then write admin_key: ")
+
+
+@pytest.mark.parametrize(
+    "value", [None, 5, "secret:" + "LLM-GATEWAY/MASTER-KEY", "SECRET:" + "a/b"]
+)
+def test_an_admin_key_that_is_no_reference_is_refused(tmp_path, value):
+    assert problems_of(make_spec(tmp_path, admin_key=value)) == [
+        "admin_key: must be a secret:<name> reference, never a literal value"
+    ]
+
+
+def test_a_refused_spec_writes_nothing(tmp_path, capsys):
+    out = tmp_path / "o"
+    spec = old_spec(tmp_path, master_key="secret:llm-gateway/master-key")
+    assert hnx(["gen", "gateway", "render", str(spec), str(out)]) == 1
+    assert "first seed" in capsys.readouterr().err
+    assert not out.exists()
 
 
 # --- the gateway's name --------------------------------------------------------------------------
@@ -821,7 +905,7 @@ ORCH = ROOT / "examples" / "llm-orchestrator-gateway"
         ({"key": "secret:llm-gateway/key-telemetry-reader", "x": 1}, "telemetry_reader takes key"),
         ("secret:llm-gateway/key-telemetry-reader", "telemetry_reader takes key"),
         ({"key": "secret:llm-gateway/key-home-vllm-a"}, "use the same secret"),
-        ({"key": "secret:llm-gateway/master-key"}, "use the same secret"),
+        ({"key": "secret:llm-gateway/admin-key"}, "use the same secret"),
     ],
 )
 def test_a_bad_reader_block_is_a_spec_error(tmp_path, block, words):
@@ -1021,7 +1105,7 @@ def test_the_rendered_config_has_the_contracts_shape(tmp_path):
     assert list(SCHEMA.iter_errors(doc)) == []
     assert set(doc) == {"version", "name", "admin_key_env", "roles", "keys", "telemetry_reader"}
     assert doc["version"] == "1.0" and doc["name"] == ""
-    assert doc["admin_key_env"] == "HNX_SECRET_LLM_GATEWAY_MASTER_KEY"
+    assert doc["admin_key_env"] == "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY"
     assert doc["telemetry_reader"] == {"key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"}
     roles = doc["roles"]
     assert (
@@ -1287,7 +1371,7 @@ def _extra_role(d):
         (_swap_key_envs, 'key cloud-tool: key_env must be "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL"'),
         (
             lambda d: d.update(admin_key_env="HNX_SECRET_OTHER_MASTER"),
-            'admin_key_env must be "HNX_SECRET_LLM_GATEWAY_MASTER_KEY", the spec\'s',
+            'admin_key_env must be "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY", the spec\'s',
         ),
         (
             lambda d: d.update(telemetry_reader={"key_env": "HNX_SECRET_OTHER_READER"}),

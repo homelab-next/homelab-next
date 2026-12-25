@@ -22,7 +22,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -159,7 +159,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -296,7 +296,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -433,7 +433,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -568,7 +568,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -706,7 +706,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -844,7 +844,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -981,7 +981,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -1118,7 +1118,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -1255,7 +1255,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -1392,7 +1392,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -1529,7 +1529,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -1666,7 +1666,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -1803,7 +1803,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -1940,7 +1940,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -2077,7 +2077,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -2214,7 +2214,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -2351,7 +2351,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -2625,7 +2625,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [],
     "name": "local-and-cloud",
     "roles": {
@@ -2734,7 +2734,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -2871,7 +2871,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -3008,7 +3008,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -3145,7 +3145,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -3283,7 +3283,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "name": "local-and-cloud",
     "roles": {
      "agent-local": {
@@ -3391,7 +3391,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -3527,7 +3527,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -3664,7 +3664,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -3801,7 +3801,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -3938,7 +3938,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -4349,7 +4349,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": null,
     "name": "local-and-cloud",
     "roles": {
@@ -4458,7 +4458,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [],
     "name": "local-and-cloud",
     "roles": {},
@@ -4474,7 +4474,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [],
     "name": "local-and-cloud",
     "roles": null,
@@ -4490,7 +4490,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -4608,7 +4608,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -4745,7 +4745,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -4882,7 +4882,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -5020,7 +5020,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -5156,7 +5156,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -5293,7 +5293,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -5430,7 +5430,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -5567,7 +5567,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -5704,7 +5704,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -5841,7 +5841,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -5968,7 +5968,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -6097,7 +6097,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -6234,7 +6234,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -6372,7 +6372,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -6509,7 +6509,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -6645,7 +6645,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -6782,7 +6782,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -6919,7 +6919,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -7056,7 +7056,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -7193,7 +7193,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -7330,7 +7330,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -7467,7 +7467,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -7605,7 +7605,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -7741,7 +7741,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -7878,7 +7878,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -8015,7 +8015,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -8152,7 +8152,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -8289,7 +8289,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -8426,7 +8426,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -8563,7 +8563,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -8700,7 +8700,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -8837,7 +8837,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -8974,7 +8974,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -9111,7 +9111,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -9248,7 +9248,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -9385,7 +9385,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -9522,7 +9522,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -9659,7 +9659,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -9796,7 +9796,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -9933,7 +9933,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -10070,7 +10070,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -10207,7 +10207,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -10344,7 +10344,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -10481,7 +10481,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -10618,7 +10618,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -10755,7 +10755,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -10892,7 +10892,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      null,
      {
@@ -11015,7 +11015,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -11153,7 +11153,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "Cloud-Tool",
@@ -11290,7 +11290,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
@@ -11427,7 +11427,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -11564,7 +11564,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -11701,7 +11701,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -11838,7 +11838,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -11975,7 +11975,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -12112,7 +12112,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -12249,7 +12249,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -12386,7 +12386,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -12521,7 +12521,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -12659,7 +12659,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -12797,7 +12797,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -12934,7 +12934,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -13071,7 +13071,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -13209,7 +13209,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -13346,7 +13346,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -13484,7 +13484,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -13622,7 +13622,7 @@
    "go": "accept",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -13761,7 +13761,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -13899,7 +13899,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -14037,7 +14037,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -14175,7 +14175,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -14313,7 +14313,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -14451,7 +14451,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -14589,7 +14589,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -14727,7 +14727,7 @@
    "go": "refuse",
    "difference": null,
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -14865,7 +14865,7 @@
    "go": "refuse",
    "difference": "integer",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -15003,7 +15003,7 @@
    "go": "refuse",
    "difference": "thinking-budget",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -15142,7 +15142,7 @@
    "go": "accept",
    "difference": "minor",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -15279,7 +15279,7 @@
    "go": "refuse",
    "difference": "integer",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -15416,7 +15416,7 @@
    "go": "refuse",
    "difference": "integer",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -15553,7 +15553,7 @@
    "go": "refuse",
    "difference": "owner",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -15690,7 +15690,7 @@
    "go": "refuse",
    "difference": "deployment-id",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -15827,7 +15827,7 @@
    "go": "refuse",
    "difference": "deployment-id",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -15964,7 +15964,7 @@
    "go": "refuse",
    "difference": "cloud-in-lab",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -16101,7 +16101,7 @@
    "go": "refuse",
    "difference": "leaves-lab-ceiling",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -16238,7 +16238,7 @@
    "go": "refuse",
    "difference": "leaves-lab-ceiling",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -16375,7 +16375,7 @@
    "go": "refuse",
    "difference": "embedding-anthropic",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -16512,7 +16512,7 @@
    "go": "refuse",
    "difference": "fallback",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -16651,7 +16651,7 @@
    "go": "refuse",
    "difference": "fallback",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -16790,7 +16790,7 @@
    "go": "refuse",
    "difference": "fallback",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -16929,7 +16929,7 @@
    "go": "refuse",
    "difference": "fallback",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -17068,7 +17068,7 @@
    "go": "refuse",
    "difference": "max-cost",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -17205,7 +17205,7 @@
    "go": "refuse",
    "difference": "keys-order",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "local-agent",
@@ -17342,7 +17342,7 @@
    "go": "refuse",
    "difference": "keys-order",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -17479,7 +17479,7 @@
    "go": "refuse",
    "difference": "env-reuse",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -17616,7 +17616,7 @@
    "go": "refuse",
    "difference": "env-reuse",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -17636,7 +17636,7 @@
      {
       "alias": "local-agent",
       "data_tier": "local-only",
-      "key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
       "limits": null,
       "owner": "local-agent",
       "roles": [
@@ -17753,7 +17753,7 @@
    "go": "refuse",
    "difference": "env-reuse",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -17890,7 +17890,7 @@
    "go": "refuse",
    "difference": "env-reuse",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -18027,7 +18027,7 @@
    "go": "refuse",
    "difference": "key-roles",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -18165,7 +18165,7 @@
    "go": "refuse",
    "difference": "key-roles",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -18302,7 +18302,7 @@
    "go": "refuse",
    "difference": "key-roles",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",
@@ -18438,7 +18438,7 @@
    "go": "refuse",
    "difference": "key-roles",
    "config": {
-    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
     "keys": [
      {
       "alias": "cloud-tool",

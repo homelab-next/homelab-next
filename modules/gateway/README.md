@@ -175,11 +175,11 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
    the role table `model_roles.json` it names: roles with ordered bindings (local first, the cloud binding
    last with `leaves_lab: true`; an optional `priority >= 1` on every binding of a role ranks them,
    equal priorities are load-balanced), the backends (`svc:<registry row>: {locality: local}`; a cloud one
-   `{locality: cloud, provider: anthropic, api_key: secret:gateway/upstream-cloud}`), `master_key`,
+   `{locality: cloud, provider: anthropic, api_key: secret:gateway/upstream-cloud}`), `admin_key`,
    `telemetry_reader`, and **one `keys:` entry per caller** with its roles, `data_tier`, `tlp_ceiling` and
    limits. A `database_url:` in an older spec is
    accepted and not used.
-5. **The secrets**, by name, in the secret store: `gateway/master-key` and one `gateway/key-<caller>` per
+5. **The secrets**, by name, in the secret store: `gateway/admin-key` and one `gateway/key-<caller>` per
    caller (each a random token of 32 bytes or more, e.g. `sk-` and 64 hex), `gateway/key-telemetry-reader`
    (read-only), and `gateway/upstream-cloud` (the provider's console: an API key with a spend limit).
    The names are the spec's; the role places each environment variable the config names on the reference
@@ -193,6 +193,34 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
    `changed=0`), then `checks/gateway.yml`.
 8. **Prove it against the real server**: the conformance run below.
 
+## Moving from `master_key`
+
+The spec's `master_key` is now `admin_key` (ADR-0045 decision 5). There is no alias: `master_key`,
+and a secret whose name ends in `master-key` as the value of `admin_key` (in any namespace), are
+refused when the configuration is rendered, before anything on a machine changes. A running gateway
+keeps running on its old key until you have done both steps and deployed. In this order:
+
+1. **Seed the new name.** In `lab/secrets.yml` add the rule and list the name, since no file names
+   it yet, then run `hnx secrets seed` (this release or later):
+
+   ```yaml
+   also: [gateway/admin-key]   # add to the list you have
+   rules:
+     - {match: "gateway/admin-key", kind: token, bytes: 32, prefix: "sk-", broad: true, fresh: true}
+   ```
+
+   A rules file without the marked rule gives the key no such protection. Put the rule above any
+   broader one that also matches it (the first match wins; `seed` stops on the wrong order). If
+   `master_key` already names `admin-key`, the store holds the old value there: use another name
+   (`gateway/admin-key-2`), or delete the stored value and its metadata first. `seed` draws the
+   value and refuses a supplied one: never copy the old key. A spec that uses another namespace
+   (`llm-gateway/`) seeds `admin-key` in that one.
+2. **Change the spec**: `admin_key: secret:gateway/admin-key` in place of the `master_key` line. Set
+   `gateway_admin_key_ref` the same if the site sets it, and move anything else that reads the old
+   name or its variable (`HNX_SECRET_..._MASTER_KEY` is now `..._ADMIN_KEY`). Then deploy.
+
+The old secret is not read any more; revoking it is up to the site.
+
 ## Conformance
 
 `conformance/target.yml` is the `inference` suite through the shared gateway adapter, with the features
@@ -204,7 +232,7 @@ cloud-facing checks (`tlp-ceiling`, `tlp-admit`, the refused-fallback check) run
 against the fake inference server, on the same source.
 
 ```bash
-HNX_ENDPOINT_INFERENCE=http://<host>:4100 HNX_SECRET_GATEWAY_MASTER_KEY=... \
+HNX_ENDPOINT_INFERENCE=http://<host>:4100 HNX_SECRET_GATEWAY_ADMIN_KEY=... \
 HNX_SECRET_GATEWAY_KEY_CONFORMANCE_THROTTLE=... HNX_SECRET_GATEWAY_KEY_TELEMETRY_READER=... \
   hnx conform run inference --target <copy of modules/gateway/conformance/target.yml>
 ```

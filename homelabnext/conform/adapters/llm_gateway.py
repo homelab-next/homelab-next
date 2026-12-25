@@ -235,7 +235,7 @@ def _together(names: Sequence[str], values: Sequence[object]) -> bool:
 def make(
     *,
     roles: str,
-    key: str = "secret:llm-gateway/master-key",
+    key: str = "secret:llm-gateway/admin-key",
     throttle_key: str | None = None,
     throttle_model: str | None = None,
     throttle_requests: int | None = None,

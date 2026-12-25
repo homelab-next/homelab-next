@@ -101,7 +101,7 @@
     fail_msg: >-
       gateway: the rendered configuration is not one this site allows: it must not be a test-only
       (conformance) rendering ({{ gateway_config.conformance_only | default(false) }}); its admin key
-      must be gateway_admin_key_ref {{ gateway_admin_key_ref }} (the spec's master_key; it names
+      must be gateway_admin_key_ref {{ gateway_admin_key_ref }} (the spec's admin_key; it names
       {{ gateway_config.admin_key_env }}, the role expects {{ gateway_admin_env }}); every cloud
       deployment must be https on one of gateway_cloud_hosts_allowed {{ gateway_cloud_hosts_allowed }}
       (the config calls {{ gateway_cloud_urls | map('urlsplit', 'hostname') | unique | list }}); and no

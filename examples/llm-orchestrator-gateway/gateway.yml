@@ -10,7 +10,7 @@
 name: llm-orchestrator-example
 roles: model_roles.json
 domain: example.internal
-master_key: secret:llm-gateway/master-key
+admin_key: secret:llm-gateway/admin-key
 backends:
   svc:vllm-a: {locality: local, port: 8000}
   svc:vllm-b: {locality: local, port: 8000}

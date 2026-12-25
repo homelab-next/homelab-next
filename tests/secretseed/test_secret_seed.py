@@ -85,7 +85,8 @@ def test_the_template_classifies_the_repository_s_names():
     spec = load_spec(TEMPLATE)
     kinds = {
         "tailscale/deploy-key": "external",
-        "llm-gateway/master-key": "token",
+        "llm-gateway/admin-key": "token",
+        "gateway/admin-key": "token",
         "llm-gateway/key-chat-ui": "token",
         "mcp/github-token": "external",
         "mcp/ssh-key": "external",
@@ -97,7 +98,11 @@ def test_the_template_classifies_the_repository_s_names():
         "anything/else": "unclassified",
     }
     assert {n: spec.rule(n).kind for n in kinds} == kinds
-    assert spec.rule("llm-gateway/master-key").prefix == "sk-"
+    for name in ("llm-gateway/admin-key", "gateway/admin-key"):
+        rule = spec.rule(name)
+        assert (rule.prefix, rule.broad, rule.fresh) == ("sk-", True, True)
+    assert spec.rule("llm-gateway/master-key").kind == "unclassified"
+    assert not spec.rule("llm-gateway/key-chat-ui").takes_no_supplied_value
     assert "ansible/vault-password" in spec.also
     assert not spec.to_vaultwarden("status/ingest/agent-fleet-token")
 
@@ -457,3 +462,141 @@ def test_a_password_manager_that_fails_is_an_error_and_no_session_a_usage_error(
     monkeypatch.delenv("BW_SESSION")
     assert main(args) == 2  # the caller's settings: a usage error
     assert "BW_SESSION" in capsys.readouterr().err
+
+
+# --------------------------------------------------- broad and fresh take no supplied value
+MARKED = """\
+rules:
+  - {match: a/broad, kind: token, broad: true}
+  - {match: a/fresh, kind: password, fresh: true}
+  - {match: a/issued, kind: external, how: the console, broad: true}
+  - {match: a/plain, kind: password, broad: false, fresh: false}
+"""
+#: the version line every rules file starts with
+VERSION = "secrets" + "_version: 1\n"
+OLD = "fake-old-value-000000000000000000000000"
+
+
+def marked(tmp_path, *names: str) -> list[str]:
+    """``seed``'s arguments for a lab that names a/broad, a/fresh, a/plain and ``names``."""
+    spec = tmp_path / "rules.yml"
+    spec.write_text(VERSION + MARKED)
+    lab_file = tmp_path / "names.yml"
+    refs = ["a/plain", "a/broad", "a/fresh", *names]
+    lab_file.write_text("".join(f"k{i}: " + "secret:" + f"{n}\n" for i, n in enumerate(refs)))
+    return ["seed", str(lab_file), "--spec", str(spec)]
+
+
+def old_file(tmp_path) -> Path:
+    value = tmp_path / "value"
+    value.write_text(OLD)
+    return value
+
+
+@pytest.mark.parametrize("name", ["a/broad", "secret:a/fresh", "a/issued"])
+@pytest.mark.parametrize("extra", [(), ("--dry-run",), ("--yes",)])
+def test_a_supplied_value_for_a_marked_rule_exits_2(tmp_path, bao_env, capsys, name, extra):
+    # a/issued is not among the names the lab's files name: refused all the same
+    argv = [*marked(tmp_path), "--from-file", f"{name}={old_file(tmp_path)}", *extra]
+    assert main(argv) == 2
+    out = capsys.readouterr()
+    assert "no supplied value" in out.err and OLD not in out.out + out.err
+    assert bao_env.values == {}
+
+
+def test_the_library_refuses_it_too_on_a_dry_run_that_reads_nothing(tmp_path):
+    spec = load_spec(marked(tmp_path)[3])
+    with pytest.raises(SeedError, match="a/broad: its rule is marked"):
+        seed(["a/plain"], spec, None, dry_run=True, given={"a/broad": OLD})
+
+
+def test_a_marked_name_already_stored_still_takes_no_supplied_value(tmp_path, bao_env):
+    bao_env.values["secret/a/broad"] = {"value": "kept"}
+    argv = [*marked(tmp_path), "--from-file", f"a/broad={old_file(tmp_path)}", "--yes"]
+    assert main(argv) == 2
+    assert bao_env.values == {"secret/a/broad": {"value": "kept"}}
+
+
+def typed(monkeypatch) -> list[str]:
+    """A terminal whose answers are recorded."""
+    asked: list[str] = []
+
+    def ask(name, rule):
+        asked.append(name)
+        return OLD
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("homelabnext.secretseed.cli._ask", ask)
+    return asked
+
+
+@pytest.mark.parametrize("extra", [("--yes",), ("--dry-run",)])
+def test_ask_is_refused_for_a_missing_marked_external(
+    tmp_path, bao_env, monkeypatch, capsys, extra
+):
+    asked = typed(monkeypatch)
+    assert main([*marked(tmp_path, "a/issued"), "--ask", *extra]) == 2
+    assert "a/issued: its rule is marked" in capsys.readouterr().err
+    assert bao_env.values == {} and asked == []
+
+
+def test_ask_draws_marked_generated_names_and_leaves_a_stored_external(
+    tmp_path, bao_env, monkeypatch
+):
+    asked = typed(monkeypatch)
+    bao_env.values["secret/a/issued"] = {"value": "kept"}
+    assert main([*marked(tmp_path, "a/issued"), "--ask", "--yes"]) == 0
+    assert asked == []
+    assert bao_env.values["secret/a/broad"] != bao_env.values["secret/a/fresh"]
+
+
+def test_without_ask_a_missing_marked_external_is_only_owed(tmp_path, bao_env):
+    assert main([*marked(tmp_path, "a/issued"), "--yes"]) == 3
+    assert "secret/a/issued" not in bao_env.values
+
+
+def test_a_plain_generated_rule_still_accepts_a_file(tmp_path, bao_env):
+    argv = [*marked(tmp_path), "--from-file", f"a/plain={old_file(tmp_path)}", "--yes"]
+    assert main(argv) == 0
+    assert bao_env.values["secret/a/plain"] == {"value": OLD}
+    assert bao_env.values["secret/a/broad"]["value"] != OLD
+
+
+def two_rules(tmp_path, first: str, second: str) -> list[str]:
+    argv = marked(tmp_path)
+    (tmp_path / "rules.yml").write_text(VERSION + f"rules:\n  - {first}\n  - {second}\n")
+    return argv
+
+
+WIDE = "{match: 'a/*', kind: password}"
+NARROW = "{match: a/broad, kind: token, broad: true}"
+
+
+@pytest.mark.parametrize("extra", [("--yes",), ("--dry-run",)])
+def test_a_marked_rule_behind_a_wider_unmarked_one_stops_the_run(tmp_path, bao_env, capsys, extra):
+    assert main([*two_rules(tmp_path, WIDE, NARROW), *extra]) == 2
+    err = capsys.readouterr().err
+    assert "'a/*'" in err and "'a/broad'" in err and "move the marked rule up" in err
+    assert bao_env.values == {}
+
+
+def test_a_wider_rule_after_the_marked_one_changes_nothing(tmp_path, bao_env):
+    assert main([*two_rules(tmp_path, NARROW, WIDE), "--yes"]) == 0
+    assert set(bao_env.values) == {"secret/a/plain", "secret/a/broad", "secret/a/fresh"}
+
+
+@pytest.mark.parametrize("mark", ["broad", "fresh"])
+@pytest.mark.parametrize("value", ["'false'", "'true'", "1", "0", "null"])
+def test_a_marker_that_is_not_true_or_false_is_refused(tmp_path, mark, value):
+    p = tmp_path / "rules.yml"
+    p.write_text(VERSION + f"rules: [{{match: a/b, {mark}: {value}}}]\n")
+    with pytest.raises(SeedError, match=f"{mark} is true or false"):
+        load_spec(p)
+
+
+@pytest.mark.parametrize("body", ["default: {broad: true}", "rules: [{match: a/b, Broad: true}]"])
+def test_a_marker_in_the_wrong_place_or_case_is_refused(tmp_path, body):
+    p = tmp_path / "rules.yml"
+    p.write_text(VERSION + body + "\n")
+    with pytest.raises(SeedError, match="unknown key"):
+        load_spec(p)

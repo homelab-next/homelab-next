@@ -32,7 +32,7 @@ inputs:
 |---|---|
 | the role table (`schemas/platform/model_roles.json`) | roles, bindings in priority order, `fallback`, `limits`, context length, cost per 1k tokens |
 | the agent profiles (`schemas/agent/profile.schema.json`) | one key per profile (`profile:reader` gets `agent-reader`, secret `secret:llm-gateway/key-reader`), the role it calls and its `data_tier` |
-| a small gateway spec (YAML) | where each `svc:` backend is (`local`, or `cloud` with a provider), the secret for the master key, any extra non-agent keys, and optionally each backend's `context_tokens` (the window it serves: the own gateway sends a request that may not fit it to another deployment first); a local backend's `thinking_budget: true` (its engine reads `thinking_budget_tokens`, as llama-server does) and a `keys:` entry's `thinking_budget_tokens` ([gateway.md](gateway.md)) |
+| a small gateway spec (YAML) | where each `svc:` backend is (`local`, or `cloud` with a provider), the secret for the admin key (`admin_key`; `master_key` is refused, modules/gateway/README.md, "Moving from master_key"), any extra non-agent keys, and optionally each backend's `context_tokens` (the window it serves: the own gateway sends a request that may not fit it to another deployment first); a local backend's `thinking_budget: true` (its engine reads `thinking_budget_tokens`, as llama-server does) and a `keys:` entry's `thinking_budget_tokens` ([gateway.md](gateway.md)) |
 | optionally, a serving spec (`serving:`, [model-serving.md](model-serving.md)) | the store-served backends: each becomes `{locality: local, port}` from the serving plan, and every binding on it must resolve to a store entry its engine may serve; the plan's `exposure` must be `zone`, and a registry service for a backend must have the plan's port |
 
 ```bash
@@ -91,7 +91,7 @@ accepted). It holds:
   `priority`.
 - each key's alias, environment name, owner, data tier, sending ceiling, the roles it may call
   (its own and their fallback chains) and its limits;
-- the admin key's environment name (the master key; its ceiling is always `red`) and the
+- the admin key's environment name (the spec's `admin_key`; its ceiling is always `red`) and the
   telemetry reader's (it may call `GET /v1/usage` only).
 
 Only environment names appear, never a value. JSON carries no comment, and the contract allows no
@@ -257,7 +257,7 @@ lab="--env-file compose/lab-in-a-box/.env.example -f compose/lab-in-a-box/docker
 docker compose $lab --profile gateway up -d --build --wait llm-gateway
 set -a; . compose/lab-in-a-box/.env.example; set +a
 export HNX_ENDPOINT_LLM_GATEWAY=http://${LAB_BIND}:${LAB_PORT_GATEWAY}
-export HNX_SECRET_LLM_GATEWAY_MASTER_KEY=$LAB_GATEWAY_MASTER_KEY
+export HNX_SECRET_LLM_GATEWAY_ADMIN_KEY=$LAB_GATEWAY_ADMIN_KEY
 export HNX_SECRET_LLM_GATEWAY_KEY_CONFORMANCE_THROTTLE=$LAB_GATEWAY_KEY_THROTTLE
 hnx conform run inference --target compose/lab-in-a-box/targets/inference-gateway.yml
 ```
@@ -266,14 +266,17 @@ hnx conform run inference --target compose/lab-in-a-box/targets/inference-gatewa
 |---|---|---|
 | `gateway` | `llm-gateway` (`orchestrator/cmd/gateway`): the module's user and paths, a read-only root filesystem, port 4100 inside and `LAB_PORT_GATEWAY` on the host | 512 MB (the module's limit) |
 
-The usage records (`GET /v1/usage`, read with the master key) are in memory
+The usage records (`GET /v1/usage`, read with the admin key) are in memory
 (`/var/lib/llm-gateway`, a tmpfs): they are gone when the container stops. The gateway also serves
 `/v1/messages` and reads a request's `X-HNX-TLP` header (below); no role of the lab's table leaves
 the lab, so the header refuses nothing there.
 
+**A copied `.env` from before the admin key's rename** still sets `LAB_GATEWAY_MASTER_KEY`, which
+is no longer read: compose stops until the line is `LAB_GATEWAY_ADMIN_KEY` with a new value.
+
 **Coming from the LiteLLM profile.** A copied `.env` overrides `.env.example`:
 
-- Give `LAB_GATEWAY_MASTER_KEY`, `LAB_GATEWAY_KEY_READER`, `LAB_GATEWAY_KEY_RESPONDER` and
+- Give `LAB_GATEWAY_ADMIN_KEY`, `LAB_GATEWAY_KEY_READER`, `LAB_GATEWAY_KEY_RESPONDER` and
   `LAB_GATEWAY_KEY_THROTTLE` new values of at least 32 bytes, all different, or delete those lines.
   The old `sk-fake-...` values are too short, and the gateway refuses to start on them.
 - `LAB_GATEWAY_DB_PASSWORD` and `LAB_GATEWAY_SALT_KEY` are no longer read.
@@ -381,7 +384,7 @@ python3 conformance/fakes/openai_server.py --port 8000 \
   --model conformance-chat --model conformance-spare --model example-embed-8d \
   --model example-cloud-chat &
 # every *_env the rendered gateway.json names, each client key at least 32 bytes and distinct:
-# HNX_SECRET_LLM_GATEWAY_MASTER_KEY, ..._KEY_CONFORMANCE_THROTTLE, ..._KEY_CONFORMANCE_CLEAR,
+# HNX_SECRET_LLM_GATEWAY_ADMIN_KEY, ..._KEY_CONFORMANCE_THROTTLE, ..._KEY_CONFORMANCE_CLEAR,
 # ..._KEY_CONFORMANCE_RED, ..._KEY_TELEMETRY_READER, ..._CONFORMANCE_CLOUD_KEY (sent to the fake)
 build/bin/llm-gateway -config "$scratch/gateway/gateway.json" -conformance -listen $lo:4100 \
   -usage "$scratch/usage.jsonl" &

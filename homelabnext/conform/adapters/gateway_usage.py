@@ -14,7 +14,7 @@ R10, R10', R11 and R17) and maps each record to the neutral turn record
 ``HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER``): the key the rendered config's
 ``telemetry_reader`` names, which may call ``/v1/usage`` and no model.  The gateway also lets its
 admin key read the route; this reader refuses the master key by the variable it is delivered in,
-and a key whose value is the admin key's (the value of ``HNX_SECRET_LLM_GATEWAY_MASTER_KEY``, when
+and a key whose value is the admin key's (the value of ``HNX_SECRET_LLM_GATEWAY_ADMIN_KEY``, when
 that is set), so the hub never holds a key that can call every model.
 
 **Paging.** One read is ``[start, end]`` in whole unix seconds (``end`` included) for one tag;
@@ -89,8 +89,15 @@ __all__ = [
 
 USAGE_PATH = "/v1/usage"
 DEFAULT_KEY = "secret:llm-gateway/key-telemetry-reader"
-#: the gateway's admin key (the lab spec's ``master_key``): never a reader's credential
-MASTER_KEY = "secret:llm-gateway/master-key"
+#: the gateway's admin key (the lab spec's ``admin_key``): never a reader's credential
+ADMIN_KEY = "secret:llm-gateway/admin-key"
+#: every name an admin key is kept under: a gateway not yet moved to ``admin_key`` (ADR-0045
+#: decision 5) still runs on a ``master-key`` value
+_ADMIN_NAMES = tuple(
+    f"secret:{ns}/{last}"
+    for ns in ("llm-gateway", "gateway")
+    for last in ("admin-key", "master-key")
+)
 CAPABILITY = "llm-gateway"
 #: the gateway's cap on one reply (contract R11)
 MAX_RECORDS = 10000
@@ -132,9 +139,9 @@ class UsageReader:
             raise UsageError("the gateway URL carries no credentials, query or fragment")
         if not (isinstance(key, str) and _SECRET_REF.fullmatch(key)):
             raise UsageError("the gateway key is a secret name (secret:<name>), never a value")
-        if secret_env_name(key) == secret_env_name(MASTER_KEY):
+        if secret_env_name(key) in map(secret_env_name, _ADMIN_NAMES):
             raise UsageError(
-                f"{MASTER_KEY} is the gateway's admin key: give the reader the telemetry "
+                f"{key} is the gateway's admin key: give the reader the telemetry "
                 "reader's key (docs/orchestration-telemetry.md)"
             )
         try:
@@ -156,15 +163,16 @@ class UsageReader:
 
     def _key(self) -> str:
         env = os.environ if self._env is None else self._env
-        var, admin = secret_env_name(self.key_ref), secret_env_name(MASTER_KEY)
+        var = secret_env_name(self.key_ref)
         value = env.get(var, "")
         if not value:
             raise UsageError(f"the gateway key is not set: {var} ({self.key_ref})")
-        if env.get(admin) and value == env.get(admin):
-            raise UsageError(
-                f"{var} holds the same value as {admin}, the gateway's admin key: give the "
-                "reader the telemetry reader's own key"
-            )
+        for admin in map(secret_env_name, _ADMIN_NAMES):
+            if env.get(admin) and value == env.get(admin):
+                raise UsageError(
+                    f"{var} holds the same value as {admin}, the gateway's admin key: give the "
+                    "reader the telemetry reader's own key"
+                )
         return value
 
     def page(self, start: int, end: int, tag: str) -> dict[str, Any]:

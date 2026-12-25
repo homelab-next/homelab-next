@@ -119,7 +119,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     try:  # from here a SeedError is a backend failing, not the caller
         if not args.dry_run:
-            preview = seed(names, spec, bao, dry_run=True, given=given)
+            preview = seed(
+                names, spec, bao, dry_run=True, ask=_ask if args.ask else None, given=given
+            )
             pending = sum(1 for o in preview if o.openbao == "would-create")
             pending += sum(1 for o in preview if o.openbao == "needs-value") if args.ask else 0
             if pending and not _confirm(pending, bao.base, args.yes):
@@ -131,7 +133,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             names, spec, bao, vault, dry_run=args.dry_run, ask=_ask if args.ask else None,
             given=given,
         )  # fmt: skip
-    except SeedConfigError as exc:  # BW_SESSION unset: still the caller's settings
+    except SeedConfigError as exc:  # BW_SESSION unset, or a supplied value a rule refuses
         print(f"hnx secrets: {exc}", file=sys.stderr)
         return 2
     except SeedError as exc:
