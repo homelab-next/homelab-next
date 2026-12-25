@@ -5,7 +5,8 @@ category"): the words of the card the home page shows (:func:`.hud.items`), neve
 A lock screen is not the signed-in page, so some of the card's words are left out:
 
 * a title or a sentence that holds a machine form (an item's key, a metric expression, an exit
-  code, an ISO time) is not sent;
+  code, an ISO time) is not sent, nor is a sentence with an address, a path or an error class; a URL
+  in a title is the first label of its host name;
 * a **private** message (a security alert, or the ``security`` category) is made of the lab's own
   words, a count and the machine's name only: nothing a reading carried from outside, so no path,
   file name, user or address;
@@ -25,6 +26,9 @@ from . import hud_words as W
 TITLE_MAX = 60
 BODY_MAX = 180
 WHERE = "Open the hub."
+#: the title of the message about one source that cannot be read, and of its end
+UNREADABLE = "Cannot be read now: "
+READABLE = "Can be read again: "
 #: the category whose messages are private whatever their sources say
 PRIVATE_CATEGORY = "security"
 
@@ -35,6 +39,18 @@ _MACHINE = re.compile(
     r"|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\s*(?:[({=<>!]|\[)"  # a metric and what is asked of it
     r"|\{\s*\""  # JSON
 )
+#: what a sentence is not sent with: an address, a path, an error class or number
+_LOCATION = re.compile(
+    r"://"
+    r"|(?<![\w/.%$])~?/(?=[\w.-])"  # /var/log, ~/x; not "%/day"
+    r"|(?<![\w.])\.\.?/(?=[\w.-])"  # ./x, ../x
+    r"|\b[A-Za-z]:\\|\\\\"  # a drive, a share
+    r"|\b[\w.-]+/[\w./-]*\.[A-Za-z]\w{0,4}\b"  # dir/file.json
+    r"|\b[A-Z]\w*(?:Error|Exception)\b|\[Errno\b|\berrno\b"
+)
+_URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s<>]*", re.I)
+_NETLOC = re.compile(r"(\[[^\]]*\]|[A-Za-z0-9_.-]+)(?::[0-9]+)?")
+_IPV4 = re.compile(r"[0-9]+(?:\.[0-9]+){3}")
 _IDENT = re.compile(r"[/:@]|^[A-Z]+-[0-9]+$")  # an item that is an id, not a word
 _RULE = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 _HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,62}(?:\.[A-Za-z][A-Za-z0-9-]{0,62})*")
@@ -122,6 +138,33 @@ def _plain(text: str, keys: tuple[str, ...]) -> str:
     return text
 
 
+def _host(url: re.Match[str]) -> str:
+    """The first label of a URL's host name, so that one knows which service it is.  A URL that
+    cannot be read for sure stays ``://``, and its title is not sent."""
+    token, after = url[0], ""
+    while token[-1] in ".,:;" or (token[-1] == ")" and token.count("(") < token.count(")")):
+        token, after = token[:-1], token[-1] + after
+    rest = token.split("://", 1)[1]
+    netloc = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    # an "@" behind the host may be the end of a password with a "/" in it
+    found = _NETLOC.fullmatch(netloc.rpartition("@")[2])
+    if found is None or rest.count("@") != netloc.count("@") or netloc.count("@") > 1:
+        return "://"
+    host = found[1]
+    if not (_IPV4.fullmatch(host) or host.startswith("[")):
+        host = host.split(".")[0]
+    return host + after
+
+
+def _check(ctx: H.Ctx, r: W.Reading | None) -> str:
+    """The criterion's own ``Check: ...`` for a reading of a check; empty for any other."""
+    spec = ctx.specs.get(r.source) if r is not None else None
+    if r is None or spec is None or spec.mapping.get("builtin") != "invariants-results":
+        return ""
+    title = str(ctx.criteria.get(r.item) or "").replace(f" ({r.item})", "")
+    return W.CHECK + title if title else ""
+
+
 def _fallback(ctx: H.Ctx, sid: str, state: str) -> str:
     return f"{ctx.source_title(sid)}: {'a warning' if state == 'warn' else 'needs attention'}"
 
@@ -130,7 +173,10 @@ def _sources(ctx: H.Ctx, card: H.Item | None, key: str, state: str) -> tuple[str
     """A source (or several) that cannot be read: who, never the error text."""
     sids = card.of if card is not None and card.kind == "source" else (key.split("/", 1)[0],)
     names = W.names_text([ctx.source_title(s) for s in sids], 3)
-    title = card.title if card is not None else _fallback(ctx, sids[0], state)
+    if len(sids) == 1:  # a message has no tag: its title says that this is not an alert
+        title = UNREADABLE + ctx.source_title(sids[0])
+    else:
+        title = card.title if card is not None else _fallback(ctx, sids[0], state)
     return title, f"No fresh data from {names}"
 
 
@@ -175,6 +221,12 @@ def words(
                 sentence = ""
             sentence = sentence.removeprefix(f"{r.item}: ").replace(f" ({r.item})", "")
         of = (key, *_members(card, key))
-        title = _plain(title, of) or _fallback(ctx, sid, state)
-        sentence = _plain(sentence, of)
+        title = _URL.sub(_host, title)
+        title = "" if "://" in title else _plain(title, of)
+        title = clean(title or _fallback(ctx, sid, state))
+        dropped = bool(sentence)
+        sentence = "" if _LOCATION.search(sentence) else _plain(sentence, of)
+        if not sentence and (dropped or len(title) > TITLE_MAX):  # something to go by
+            check = _check(ctx, r if card is None or card.kind == "status" else None)
+            sentence = ("" if _LOCATION.search(check) else _plain(check, of)) or title
     return clip(title, TITLE_MAX), body_of(sentence)

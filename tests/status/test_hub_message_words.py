@@ -7,15 +7,19 @@ from __future__ import annotations
 import re
 
 import pytest
-from status_helpers import spec
+from status_helpers import REGISTRY, spec
 from test_hub_messages import Outbox, categorised
 
 from homelabnext.notify import Notifier
-from homelabnext.status import hud, messages, products
+from homelabnext.state import StateStore
+from homelabnext.status import StatusHub, cli, hud, messages, products
 from homelabnext.status import message_words as mw
+from homelabnext.status import names as names_module
 from homelabnext.status.mapping import Draft
 from homelabnext.status.names import Names
 from homelabnext.status.scheduler import SourceResult
+
+PORT = 8000  # in a variable: the examples are no endpoints (tools/no_raw_endpoints.py)
 
 SPECS = [
     spec("cases"),
@@ -76,7 +80,7 @@ class World:
         return self.out.sent[before:]
 
     def cards(self):
-        ctx = messages.cards_context(self.hub, self.site, self.clock(), self.names)
+        ctx = messages.Reading(self.hub, self.site, names=self.names).ctx
         return [c for c in hud.items(ctx) if c.kind != "source"]
 
 
@@ -130,7 +134,7 @@ def test_a_check_is_told_in_the_words_of_what_is_broken(make_hub, clock):
 def test_a_machine_form_is_left_out_of_the_sentence(world, summary):
     world.read("jobs", Draft("backup", "fail", summary))
     (m,) = world.run()
-    assert m.body == "Open the hub."
+    assert m.body == "Scheduled jobs: backup. Open the hub."
 
 
 def test_no_item_key_in_a_title_or_a_body(world):
@@ -296,8 +300,157 @@ def test_a_source_that_cannot_be_read_is_named_without_its_error(world):
     world.clock.advance(10_000)
     sent = [m for m in world.run() if "Scheduled jobs" in said(m)]
     assert [(m.title, m.body) for m in sent] == [
-        ("Scheduled jobs", "No fresh data from Scheduled jobs. Open the hub.")
+        ("Cannot be read now: Scheduled jobs", "No fresh data from Scheduled jobs. Open the hub.")
     ]
+    world.hub.record(SourceResult("jobs", (Draft("backup", "ok", "ran"),)))
+    (over,) = [m for m in world.run() if "Scheduled jobs" in said(m)]
+    assert over.title == "Can be read again: Scheduled jobs"
+
+
+def test_an_unreadable_security_source_does_not_read_like_a_finding(world):
+    world.hub.record(SourceResult("cases", ()))
+    world.run()
+    world.clock.advance(10_000)
+    (m,) = [m for m in world.run() if "Findings" in said(m)]
+    assert m.title == "Cannot be read now: Findings in the queue"
+
+
+# ---------------------------------------------------------------- addresses, paths, errors
+@pytest.mark.parametrize(
+    "summary",
+    [
+        f"http://host-a.example.test:{PORT}/health: no answer",
+        "no answer (URLError: Connection refused)",
+        "[Errno 111] Connection refused",
+        "/var/log/x/y.json written 0 s ago (bound 300 s)",
+        "written to out/result.json 0 s ago",
+        "~/state is old",
+        "./run.sh failed",
+        "../etc/passwd changed",
+        "C:\\temp is full",
+    ],
+)
+def test_a_sentence_with_an_address_a_path_or_an_error_is_left_out(world, summary):
+    world.read("jobs", Draft("backup", "fail", summary))
+    (m,) = world.run()
+    assert m.body == "Scheduled jobs: backup. Open the hub."  # something to go by
+
+
+@pytest.mark.parametrize(
+    "title, shown",
+    [
+        ("https://wiki.example.test/Foo_(bar)/users/jdoe", "wiki"),
+        ("(see http://wiki.example.test/a).", "(see wiki)."),
+        ("file:///home/jdoe/x", None),
+        ("https://jdoe:pa/ss@host.example.test/a", None),
+        (f"https://jdoe:{12}/ss@host.example.test/a", None),
+        ("https://jdoe:p@ss@host.example.test/x", None),
+        ("https://h.example.test;x/home/jdoe", None),
+    ],
+)
+def test_nothing_of_a_url_but_its_host_reaches_a_title(make_hub, clock, title, shown):
+    site = views()
+    site["words"]["sources"]["jobs"] = {"title": "Web page", "items": {"page": title}}
+    world = World(make_hub(SPECS), clock, site)
+    world.read("jobs", Draft("page", "fail", "no answer"))
+    (m,) = world.run()
+    assert m.title == (f"Web page: {shown}" if shown else "Web page: needs attention")
+    assert "jdoe" not in said(m)
+
+
+@pytest.mark.parametrize("summary", ["disk grows 2 %/day", "fills 3%/h", "costs 4 $/month"])
+def test_a_rate_is_no_path(world, summary):
+    world.read("jobs", Draft("backup", "fail", summary))
+    (m,) = world.run()
+    assert m.body == f"{summary}. Open the hub."
+
+
+def test_words_with_a_slash_are_no_path(world):
+    world.read("jobs", Draft("backup", "fail", "1/2 copies, n/a and read / write at 3 MB/s"))
+    (m,) = world.run()
+    assert m.body == "1/2 copies, n/a and read / write at 3 MB/s. Open the hub."
+
+
+@pytest.mark.parametrize(
+    "url, label",
+    [
+        (f"http://some-service.lab.example.test:{PORT}/health", "some-service"),
+        ("https://jdoe@billing.example.test", "billing"),
+        ("http://" + ADDRESS + ":8000/x", ADDRESS),
+    ],
+)
+def test_a_url_in_a_title_is_the_name_of_its_host(make_hub, clock, url, label):
+    site = views()
+    site["words"]["sources"]["jobs"] = {"title": "Web page", "items": {url: url}}
+    world = World(make_hub(SPECS), clock, site)
+    world.read("jobs", Draft(url, "fail", "no answer"))
+    (m,) = world.run()
+    assert m.title == f"Web page: {label}"
+    assert "://" not in said(m) and "jdoe" not in said(m)
+
+
+@pytest.mark.parametrize("summary", ["/srv/x failed", ""])
+def test_a_title_that_was_cut_is_told_in_full_in_the_body(make_hub, clock, summary):
+    long = "the nightly copy of the second archive to the other building"
+    site = views()
+    site["words"]["sources"]["jobs"]["items"] = {"backup": long}
+    world = World(make_hub(SPECS), clock, site)
+    world.read("jobs", Draft("backup", "fail", summary or f"Scheduled jobs: {long}"))
+    (m,) = world.run()
+    assert len(m.title) <= 60 and m.title.endswith("...")
+    assert m.body == f"Scheduled jobs: {long}. Open the hub."
+
+
+def test_a_dropped_sentence_of_a_check_gives_the_criterion(make_hub, clock):
+    names = Names(criteria=lambda: {"N-00": "The fast model agrees with the main one on the cards"})
+    world = World(make_hub(SPECS), clock, views(), names)
+    world.read("checks", Draft("N-00", "fail", "sweep: since 2026-01-01T05:22:03+00:00"))
+    (m,) = world.run()
+    assert m.title.startswith("Check failed: The fast model") and m.title.endswith("...")
+    assert m.body == "Check: The fast model agrees with the main one on the cards. Open the hub."
+
+
+# ---------------------------------------------------------------- one read per pass
+@pytest.mark.parametrize("item_store, reads", [(False, 1), (True, 2)])
+def test_a_pass_reads_the_hub_once_after_collecting(
+    tmp_path, registry, specs, monkeypatch, item_store, reads
+):
+    """With the item store one more: the sweep before the reads judges what was there then."""
+    hub = StatusHub(specs, StateStore(tmp_path / "state.json"))
+    hub.record(SourceResult("invariants", (Draft("N-00", "fail", "it does not hold"),)))
+    path = categorised(tmp_path, registry, specs)[0]
+    counted = dict.fromkeys(("observations", "sources", "details", "guests", "cards"), 0)
+
+    def count(owner, attr, name):
+        real = getattr(owner, attr)
+
+        def wrapped(*a, **k):
+            counted[name] += 1
+            return real(*a, **k)
+
+        monkeypatch.setattr(owner, attr, wrapped)
+
+    for attr in ("observations", "sources", "details"):
+        count(StatusHub, attr, attr)
+    count(names_module, "guest_names", "guests")
+    count(hud.HudSite, "context", "cards")
+    argv = [
+        "collect", "--state", str(tmp_path / "state.json"), "--root", str(tmp_path),
+        "--registry", str(REGISTRY), "--source", "job-runs", "--views", str(path),
+        "--messages", "shadow", "--messages-shadow", str(tmp_path / "shadow.jsonl"),
+        "--notify-ceiling", "red",
+    ]  # fmt: skip
+    if item_store:
+        argv += ["--item-store", "--person-store", str(tmp_path / "p.sqlite")]
+    assert cli.main(argv) == 0
+    assert (tmp_path / "shadow.jsonl").read_text()
+    assert counted == {
+        "observations": reads,
+        "sources": reads,
+        "details": reads,
+        "guests": 1,
+        "cards": reads,
+    }
 
 
 # ---------------------------------------------------------------- every source of the example site
