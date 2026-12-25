@@ -14,7 +14,8 @@ a loopback address unless ``allow_plaintext=True`` (the same rule as ``TrinoLake
 **Every reader signs in to the engine** (ADR-0033 decision 6: the row filters of
 ``lake-access.json`` are keyed on the session user, so a user named by a bare header would make
 every ceiling honour-system).  ``credential`` is a secret reference (``secret:<name>``, never a
-value), delivered in ``HNX_SECRET_<NAME>`` (:func:`homelabnext.registry.model.secret_env_name`):
+value), delivered in ``HNX_SECRET_<NAME>`` (:func:`homelabnext.registry.model.secret_env_name`)
+or handed over as ``password_reader`` by a caller that reads it from a file:
 the reader's password in the engine's per-reader password file.  The engine client sends it as
 HTTP Basic for the reader's login (:func:`homelabnext.lake.trino_http.engine_login`;
 :func:`reader_secret` is the conventional name).  ``catalog_credential`` is a second secret
@@ -64,10 +65,15 @@ def reader_secret(user: str) -> str:
     return f"secret:{READERS}/{engine_login(user)}"
 
 
-def _secret(ref: Any, what: str) -> Callable[[], str]:
+def _secret_ref(ref: Any, what: str) -> str:
     if not (isinstance(ref, str) and _SECRET_REF.fullmatch(ref)):
         raise AdapterConfigError(f"{what} is a secret name (secret:<name>), never a value")
-    return env_secret(secret_env_name(ref))  # checked now, read again at every request
+    return ref
+
+
+def _secret(ref: Any, what: str) -> Callable[[], str]:
+    # checked now, read again at every request
+    return env_secret(secret_env_name(_secret_ref(ref, what)))
 
 
 def _header_safe(value: str, ref: str) -> str:
@@ -114,6 +120,7 @@ def make_clients(
     catalog_prefix_optional: bool = False,
     allow_plaintext: bool = False,
     credential: str | None = None,
+    password_reader: Callable[[], str] | None = None,
     catalog_credential: str | None = None,
     ca_file: str | None = None,
     engine_options: Mapping[str, Any] | None = None,
@@ -125,7 +132,14 @@ def make_clients(
     :data:`ENGINE_OPTIONS` (a session catalog and schema, session properties, the per-request
     timeout, the reply size bound); ``catalog_max_bytes`` bounds a catalog reply (default 16 MiB; a
     table with many snapshots has large metadata); never its endpoint, user, sign-in or opener, which are this
-    function's to set."""
+    function's to set.
+
+    ``password_reader`` is for a caller that has read the password itself (from a credential
+    file): it is called at every request for the password of the ``credential`` secret, in place
+    of that secret's variable, so the value never enters the process environment, which every
+    child process inherits."""
+    if password_reader is not None and (credential is None or not callable(password_reader)):
+        raise AdapterConfigError("password_reader is a function, given with its credential's name")
     extra = dict(engine_options or {})
     unknown = sorted(set(extra) - ENGINE_OPTIONS)
     if unknown:
@@ -162,7 +176,12 @@ def make_clients(
     opener = credential_opener(ca_file) if signed_in else None
     auth = None
     if credential is not None:
-        auth = password_auth(user, _secret(credential, "credential"))
+        if password_reader is None:
+            password = _secret(credential, "credential")
+        else:
+            _secret_ref(credential, "credential")
+            password = password_reader
+        auth = password_auth(user, password)
     bearer = None
     if catalog_credential is not None:
         token, ref = _secret(catalog_credential, "catalog_credential"), catalog_credential

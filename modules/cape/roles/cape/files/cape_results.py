@@ -137,6 +137,8 @@ def snapshot(results: Path, base: Path) -> int:
     if not files:
         die("nothing to snapshot: the results tree is empty")
     shutil.rmtree(stage, ignore_errors=True)
+    base.mkdir(parents=True, exist_ok=True)
+    stage.mkdir(mode=0o700)  # owner-only from the start; it keeps the mode as the snapshot
     lines = []
     for src in files:
         key = src.relative_to(results).as_posix()
@@ -175,9 +177,26 @@ def listing(snap: Path) -> list[dict]:
 
 
 def restore(snap: Path, results: Path) -> int:
+    """Write the snapshot's files into the results tree.  A snapshot is its owner's alone and the
+    tree belongs to the sandbox user, who can put links into it: run as root, root reads and the
+    tree's owner writes, never root."""
     rows = listing(snap)
+    owner = results.stat() if results.is_dir() else None
+    drop = owner is not None and os.geteuid() == 0 and owner.st_uid != 0
+    if drop:
+        os.setgroups([owner.st_gid])
+    os.umask(0o022)  # the modes the export job leaves
     for row in rows:
-        atomic_write(results / row["key"], (snap / "files" / row["key"]).read_bytes())
+        data = (snap / "files" / row["key"]).read_bytes()
+        if drop:
+            os.setegid(owner.st_gid)
+            os.seteuid(owner.st_uid)
+        try:
+            atomic_write(results / row["key"], data)
+        finally:
+            if drop:
+                os.seteuid(0)
+                os.setegid(0)
     print(f"restored {len(rows)} files")
     return 0
 

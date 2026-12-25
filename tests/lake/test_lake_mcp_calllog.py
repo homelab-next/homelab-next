@@ -79,9 +79,6 @@ def said(name):
 
 def real_client(tmp_path, monkeypatch, opener):
     """The client the server really uses, its network replaced by ``opener``."""
-    # engine_for puts the reader's password in this process's secret variable: restore it
-    monkeypatch.setenv("HNX_SECRET_LAKE_MCP_READER_PASSWORD", "x")  # records the old state
-    monkeypatch.delenv("HNX_SECRET_LAKE_MCP_READER_PASSWORD")
     engine = engine_for(settings(tmp_path))
     engine._opener = opener
     return engine

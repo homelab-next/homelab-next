@@ -61,13 +61,6 @@ def run(capsys, args):
 HEALTHY = rows("auth.log", "sshd", range(1, 8 * 24))
 
 
-@pytest.fixture(autouse=True)
-def _no_secret_left(monkeypatch):
-    """The live engine puts the password in this process's secret variable: restore it."""
-    monkeypatch.setenv("HNX_SECRET_SOURCE_CENSUS_READER_PASSWORD", "x")  # records the old state
-    monkeypatch.delenv("HNX_SECRET_SOURCE_CENSUS_READER_PASSWORD")
-
-
 def test_healthy_passes_both_criteria(tmp_path, capsys):
     code, out, _ = run(capsys, write(tmp_path, HEALTHY))
     assert code == 0

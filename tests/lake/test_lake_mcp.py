@@ -234,13 +234,6 @@ def test_list_and_describe_look_only_at_the_allowed_schemas(tmp_path):
 
 
 # ---------------------------------------------------------------- the engine client's limits
-@pytest.fixture(autouse=True)
-def _no_secret_left(monkeypatch):
-    """engine_for puts the reader's password in this process's secret variable: restore it."""
-    monkeypatch.setenv("HNX_SECRET_LAKE_MCP_READER_PASSWORD", "x")  # records the old state
-    monkeypatch.delenv("HNX_SECRET_LAKE_MCP_READER_PASSWORD")
-
-
 @pytest.fixture
 def lab():
     with FakeLab(page_size=2) as fl:
