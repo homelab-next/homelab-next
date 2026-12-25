@@ -476,6 +476,8 @@ class Hunt:
     error: str = ""
     #: scanner rows that are only kernel header files: listed, never a hit
     header_hits: int = 0
+    #: how many of those are on a host's own file system
+    header_host_hits: int = 0
     #: what the scanner's hits are: (machine | image | not said, package, rows)
     packages: list[tuple[str, str, int]] = field(default_factory=list)
 
@@ -824,6 +826,10 @@ class Case:
         return sum(h.header_hits for h in self.hunts if h.status == "ok")
 
     @property
+    def header_host_hits(self) -> int:
+        return sum(h.header_host_hits for h in self.hunts if h.status == "ok")
+
+    @property
     def kernel(self) -> bool:
         """Is the operating system's kernel what this case is about?"""
         return any(e.get("product") == "linux-kernel" for e in self.exposure) or any(
@@ -919,8 +925,9 @@ def judge(case: Case, *, hunts_over: int = 0) -> Case:
         )
     if case.header_hits:
         case.notes.append(
-            f"{case.header_hits} scanner row(s) are kernel header files only: an image finding of the "
-            "lowest urgency, not a host that runs the flawed kernel and not a hunt hit"
+            f"{case.header_hits} scanner row(s) are kernel header files only ({case.header_host_hits} "
+            f"on a host, {case.header_hits - case.header_host_hits} elsewhere): they do not show which "
+            "kernel runs, and are not counted as hunt hits"
         )
     if case.hits:
         outcomes.insert(0, "hunt_followup")
@@ -1181,7 +1188,7 @@ def digest(text: str) -> str:
 def _count(h: Hunt, rows: Sequence[Mapping[str, Any]]) -> None:
     """The hunt's answer on the hunt: one row, or for the scanner's table one per place and package.
     A row that does not say its place or package is a hit: nothing is left out unread."""
-    h.status, h.hits, h.header_hits, h.packages = "ok", 0, 0, []
+    h.status, h.hits, h.header_hits, h.header_host_hits, h.packages = "ok", 0, 0, 0, []
     counted: list[Mapping[str, Any]] = []
     for row in rows:
         n = int(row.get("hits") or 0)
@@ -1190,6 +1197,7 @@ def _count(h: Hunt, rows: Sequence[Mapping[str, Any]]) -> None:
         place, package = str(row.get("place") or ""), str(row.get("package_name") or "")
         if package == _USER_HEADERS or (place == "image" and _HEADERS.match(package)):
             h.header_hits += n
+            h.header_host_hits += n if place == "machine" else 0
             continue
         h.hits += n
         counted.append(row)

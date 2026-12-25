@@ -496,7 +496,9 @@ def test_header_files_are_listed_and_are_no_hit():
     assert (case.hits, case.header_hits) == (0, 15)
     assert "hunt_followup" not in case.outcomes
     assert "15 row(s) of kernel header files only" in case.hunts[0].line()
-    assert any("not a host that runs the flawed kernel" in n for n in case.notes)
+    assert any(
+        "(1 on a host, 14 elsewhere): they do not show which kernel runs" in n for n in case.notes
+    )
 
 
 def test_a_hosts_installed_kernel_is_a_hit_and_what_runs_is_not_measured_here():
