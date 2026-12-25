@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import stat
 import subprocess
 import sys
 from argparse import Namespace
@@ -303,6 +305,83 @@ def test_shadow_writes_what_would_be_sent_and_sends_nothing(
     assert {(r["topic"], r["priority"]) for r in rows} >= {("hub-checks", 2), ("hub-alarms", 4)}
     assert cli._messages(args, registry, specs, hub, clock) == 0
     assert len((tmp_path / "shadow.jsonl").read_text().splitlines()) == len(rows)
+
+
+LIMIT = 2000
+
+
+def record(path, clock, monkeypatch):
+    """A shadow sender with a small limit, and a send of one numbered message."""
+    monkeypatch.setattr(messages, "SHADOW_MAX_BYTES", LIMIT, raising=False)
+    sender = messages.ShadowSender(path, clock)
+
+    def send(n, body="x" * 100):
+        sender.send(Namespace(topic="t", effective_priority=2, title=f"m{n}", body=body))
+
+    return send
+
+
+def titles(path):
+    text = path.read_text()
+    assert text.endswith("\n")
+    return [json.loads(x)["title"] for x in text.splitlines()]
+
+
+def test_the_shadow_record_keeps_its_newest_half(tmp_path, clock, monkeypatch):
+    path = tmp_path / "shadow.jsonl"
+    send = record(path, clock, monkeypatch)
+    send(0)
+    path.chmod(0o640)
+    was = path.stat()
+    n = 0
+    while path.stat().st_ino == was.st_ino and n < 50:
+        reading, before = path.open(), path.read_text()
+        n += 1
+        send(n)
+        if path.stat().st_ino == was.st_ino:
+            reading.close()
+    with reading:  # opened before the cut: the old file, whole, with the line that was added
+        old = reading.read()
+    assert old.startswith(before) and len(old) > LIMIT and old.endswith("\n")
+    kept, now = titles(path), path.stat()
+    assert kept == [f"m{i}" for i in range(n - len(kept) + 1, n + 1)]
+    assert LIMIT // 2 - 250 < now.st_size <= LIMIT // 2
+    assert (stat.S_IMODE(now.st_mode), now.st_uid, now.st_gid) == (0o640, was.st_uid, was.st_gid)
+    assert os.listdir(tmp_path) == ["shadow.jsonl"]
+
+
+def test_a_shadow_line_longer_than_half_the_limit_is_kept(tmp_path, clock, monkeypatch):
+    path = tmp_path / "shadow.jsonl"
+    send = record(path, clock, monkeypatch)
+    for n in range(5):
+        send(n)
+    send(5, "y" * LIMIT)
+    assert titles(path) == ["m5"]
+
+
+def test_a_linked_shadow_record_stays_a_link(tmp_path, clock, monkeypatch):
+    path = tmp_path / "shadow.jsonl"
+    path.symlink_to(tmp_path / "real.jsonl")
+    send = record(path, clock, monkeypatch)
+    for n in range(30):
+        send(n)
+    assert path.is_symlink() and path.stat().st_size <= LIMIT
+    assert titles(path)[-1] == "m29"
+
+
+def test_a_cut_that_fails_keeps_every_line_and_is_said_once(tmp_path, clock, monkeypatch, capsys):
+    path = tmp_path / "shadow.jsonl"
+    send = record(path, clock, monkeypatch)
+
+    def refused(*a, **k):
+        raise PermissionError("refused")
+
+    monkeypatch.setattr(os, "replace", refused)
+    for n in range(30):
+        send(n)
+    assert titles(path) == [f"m{i}" for i in range(30)]
+    assert os.listdir(tmp_path) == ["shadow.jsonl"]
+    assert capsys.readouterr().err.count("cannot shorten") == 1
 
 
 def test_a_failure_to_write_fails_the_run_and_is_tried_again(
