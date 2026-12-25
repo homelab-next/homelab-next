@@ -190,6 +190,8 @@ class Backend:
     scheme: str = "http"
     api_key: str | None = None  # secret: reference
     context_tokens: int = 0  # the window it serves, 0: not declared
+    #: its engine reads ``thinking_budget_tokens`` (llama-server does); local backends only
+    thinking_budget: bool = False
 
     @property
     def base_url(self) -> str:
@@ -206,6 +208,9 @@ class Key:
     window_s: int | None = None
     max_requests: int | None = None
     max_tokens: int | None = None
+    #: the most reasoning tokens one chat answer to it may take on a backend with
+    #: ``thinking_budget``, or None: requests go as sent
+    thinking_budget_tokens: int | None = None
     #: the key's sending TLP ceiling (ADR-0033 decision 11): its profile's ``tlp_ceiling``, a
     #: spec key's own, or what its ``data_tier`` allows (``cloud-allowed``: clear, else red)
     tlp_ceiling: tlp.Label = tlp.Label.RED
@@ -560,6 +565,16 @@ def spec_from_dict(
         if "context_tokens" in b and (type(window) is not int or window < 1):
             problems.append(f"{where}: context_tokens must be a whole number of tokens, at least 1")
             continue
+        budgeted = b.get("thinking_budget", False)
+        if not isinstance(budgeted, bool):
+            problems.append(f"{where}: thinking_budget must be true or false")
+            continue
+        if budgeted and loc == "cloud":
+            problems.append(
+                f"{where}: thinking_budget is for a local backend: a provider may refuse a "
+                "field it does not know"
+            )
+            continue
         if loc == "cloud":
             prov = b.get("provider")
             if prov not in CLOUD_PROVIDERS:
@@ -640,7 +655,14 @@ def spec_from_dict(
             problems.append(f"{where}: host must be a DNS name and scheme http or https")
             continue
         backends[name] = Backend(
-            name, loc, host=host, port=port, scheme=scheme, api_key=key, context_tokens=window
+            name,
+            loc,
+            host=host,
+            port=port,
+            scheme=scheme,
+            api_key=key,
+            context_tokens=window,
+            thinking_budget=budgeted,
         )
 
     for rname, role in sorted(table.roles.items()):
@@ -726,6 +748,7 @@ def spec_from_dict(
                 window_s=lim.get("window_s"),
                 max_requests=lim.get("max_requests"),
                 max_tokens=lim.get("max_tokens"),
+                thinking_budget_tokens=k.get("thinking_budget_tokens"),
                 tlp_ceiling=ceiling,
             )
         )
@@ -788,6 +811,8 @@ def spec_from_dict(
         raw_roles=dict(raw_roles) if isinstance(raw_roles, Mapping) else {},
         conformance=test_only,
     )
+    if not problems:
+        problems += thinking_budget_problems(spec, doc.get("keys") or [])
     if not problems:
         spec.ceilings = role_ceilings(spec, raw_roles)
         problems += locality_problems(spec)
@@ -953,6 +978,41 @@ def chain(table: RoleTable, role: str) -> list[str]:
 
 def localities(spec: Spec, role: str) -> set[str]:
     return {spec.backends[b.backend].locality for b in spec.table.roles[role].bindings}
+
+
+def thinking_budget_problems(spec: Spec, raw_keys: list[Any]) -> list[str]:
+    """A key's ``thinking_budget_tokens`` is a positive whole number that some chat role of the key
+    can apply (a binding on a backend with ``thinking_budget``), below the ``max_context_tokens``
+    of each such role that declares one (the role table states no output limit)."""
+    given = {str(k["name"]) for k in raw_keys if "thinking_budget_tokens" in k}
+    problems: list[str] = []
+    for key in spec.keys:
+        if key.name not in given:
+            continue
+        budget = key.thinking_budget_tokens
+        where = f"key {key.name}: thinking_budget_tokens"
+        if type(budget) is not int or budget < 1:
+            problems.append(f"{where} must be a whole number of tokens, at least 1 ({budget!r})")
+            continue
+        applied = False
+        for rname in sorted(_allowed(spec, key)):
+            role = spec.table.roles[rname]
+            if role.kind != "chat" or not any(
+                spec.backends[b.backend].thinking_budget for b in role.bindings
+            ):
+                continue
+            applied = True
+            if role.max_context_tokens and budget >= role.max_context_tokens:
+                problems.append(
+                    f"{where} {budget} must be below mdl:{rname}'s max_context_tokens "
+                    f"{role.max_context_tokens}"
+                )
+        if not applied:
+            problems.append(
+                f"{where} would never be sent: no chat role of the key binds a backend with "
+                "thinking_budget: true"
+            )
+    return problems
 
 
 def locality_problems(spec: Spec) -> list[str]:
@@ -1326,6 +1386,8 @@ def _neutral_doc(spec: Spec) -> dict[str, Any]:
                 dep["priority"] = b.priority
             if be.context_tokens:  # only a backend that declares it: else unchanged
                 dep["max_context_tokens"] = be.context_tokens
+            if be.thinking_budget:  # likewise
+                dep["thinking_budget"] = True
             deployments.append(dep)
         lim = role.limits
         roles[rname] = {
@@ -1349,6 +1411,11 @@ def _neutral_doc(spec: Spec) -> dict[str, Any]:
         {
             "alias": k.name,
             "key_env": secret_env_name(k.secret),
+            **(
+                {"thinking_budget_tokens": k.thinking_budget_tokens}
+                if k.thinking_budget_tokens is not None
+                else {}
+            ),
             "owner": k.owner or k.name,
             "data_tier": k.data_tier,
             "tlp_ceiling": str(k.tlp_ceiling),
@@ -1753,7 +1820,7 @@ def _neutral_spec_problems(doc: Mapping[str, Any], spec: Spec) -> list[str]:
             )
         for i, (d, wd) in enumerate(zip(deps, w["deployments"], strict=False)):
             d = d if isinstance(d, Mapping) else {}
-            for name in (*NEUTRAL_DEPLOYMENT, "max_context_tokens"):
+            for name in (*NEUTRAL_DEPLOYMENT, "max_context_tokens", "thinking_budget"):
                 if not _same(d.get(name), wd.get(name)):
                     problems.append(
                         f"role {role} deployments[{i}]: {name} must be {json.dumps(wd.get(name))}, "
@@ -1768,6 +1835,11 @@ def _neutral_spec_problems(doc: Mapping[str, Any], spec: Spec) -> list[str]:
             have, w = have_keys[alias].get(name), want_keys[alias][name]
             if not _same(have, w):
                 problems.append(f"key {alias}: {name} must be {json.dumps(w)}, the spec's")
+        have, w = (k[alias].get("thinking_budget_tokens") for k in (have_keys, want_keys))
+        if not _same(have, w):
+            problems.append(
+                f"key {alias}: thinking_budget_tokens must be {json.dumps(w)}, the spec's"
+            )
     return problems
 
 
