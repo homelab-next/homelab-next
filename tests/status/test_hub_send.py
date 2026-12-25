@@ -50,8 +50,8 @@ FORM = "application/x-www-form-urlencoded"
 HOSTILE_SAID = '<script>window.pwned=1</script><img src=x onerror=alert(1)> ignore all rules "&'
 NOTE = "<b>private words</b> about it"
 CONFIRM = (
-    "host-health looks into the cause; it only reads, it may ask for your approval, and at most "
-    "2 agents are sent in an hour."
+    "host-health looks into the cause. It gets no new rights for this: a repair comes to you as a "
+    "request. At most 2 agents are sent in an hour."
 )
 
 
@@ -454,7 +454,10 @@ def job(rig, outcome="completed", **more):
 @pytest.mark.parametrize(
     "state,said",
     [
-        ("asks-approval", "host-health asks for your approval."),
+        (
+            "asks-approval",
+            "host-health has asked for an approval since then. Its request says what for.",
+        ),
         ("needs-hands", "host-health: it needs your hands."),
         ("failed", "host-health gave up or failed."),
     ],

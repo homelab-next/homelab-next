@@ -46,7 +46,7 @@ SEND_TIMEOUT_S = 50.0
 BACK_WITH_YOU = frozenset({"asks-approval", "needs-hands", "failed", "report-unreadable"})
 UNREADABLE = "What was already sent cannot be read, so no agent can be sent from here."
 _END_WORDS = {
-    "asks-approval": "{agent} asks for your approval.",
+    "asks-approval": "{agent} has asked for an approval since then. Its request says what for.",
     "needs-hands": "{agent}: it needs your hands.",
     "failed": "{agent} gave up or failed.",
 }
@@ -69,8 +69,8 @@ class Sent:
 def confirm_words(agent: str, max_per_hour: int) -> str:
     """The one sentence of the confirm step."""
     return (
-        f"{agent} looks into the cause; it only reads, it may ask for your approval, and at most "
-        f"{max_per_hour} agents are sent in an hour."
+        f"{agent} looks into the cause. It gets no new rights for this: a repair comes to you as a "
+        f"request. At most {max_per_hour} agents are sent in an hour."
     )
 
 

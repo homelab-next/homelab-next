@@ -1827,8 +1827,8 @@ its own, on a Unix socket that answers the hub's user alone (`SO_PEERCRED`).
 **The button** stands on the page of a reading (`/hud/list?source=&item=`, no script needed), and in
 the phone app on that reading and its card, when the reading is not OK, its source names an agent,
 none is on it, the person is an approver and the sender's socket is there. One press opens a confirm
-step that names the agent, says that it only reads and may ask for an approval, and how many are sent
-an hour; a `GET` never sends. A card that stands for many readings has no button.
+step that names the agent, says that it gets no new rights for this and that a repair comes as a
+request, and how many are sent an hour; a `GET` never sends. A card that stands for many readings has no button.
 
 **`POST /item/dispatch`** passes the door of every write ([ADR-0065](adr/0065-the-hub-gains-four-guarded-writes.md),
 `homelabnext.status.door`): the fields are `token`, `item`, `occurrence` and `note`, and the person
@@ -1886,7 +1886,8 @@ than `status_hub_sender_hold_s` (3600) ago gets no second agent, whatever its oc
 Set it longer than a job of these agents takes; where your controller limits one agent's run time, take that limit.
 
 **Coming back** (`homelabnext.status.dispatch.job_end`): from the agent
-reports, one of working, asks for your approval, needs your hands, gave up or failed. Solved only
+reports, one of working, has asked for an approval since then (a waiting request of that agent;
+nothing ties a request to an item), needs your hands, gave up or failed. Solved only
 when the item's own reading is OK, or when a list-only source (`dispatch.lists_only`) no longer lists
 it (`reading_state="gone"`).
 

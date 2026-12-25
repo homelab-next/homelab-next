@@ -1641,7 +1641,7 @@ class HudSite:
                 out.append(
                     f'<form method="post" action="{door.DISPATCH}" class="hcard">{hidden}'
                     f"<b>Send an agent</b><p>{esc(confirm_words(sent.agent, self.sender.max_per_hour))}</p>"
-                    "<p><label>Anything it should know? You can leave it empty. "
+                    "<p><label>Anything it should know? You can leave it empty.<br>"
                     f'<input type="text" name="note" maxlength="{MAX_NOTE}"></label></p>'
                     f'<p><button type="submit" class="btn">Send {esc(sent.agent)}</button> '
                     f'<a href="{esc(here)}">Cancel</a></p></form>'
