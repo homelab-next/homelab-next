@@ -1414,7 +1414,9 @@ def role_script(name: str, scratch: Path, *args) -> subprocess.CompletedProcess:
     """One of the role's inline scripts, rendered from its variables and run as the role runs it, with
     ``scratch`` for its temporary files: it leaves none."""
     vars_ = yaml.safe_load(ROLE_VARS.read_text())
-    text = jinja2.Template(vars_[name]).render(vars_)
+    # A Python script, not a page: escaping would change its quotes and comparisons.
+    env = jinja2.Environment(autoescape=jinja2.select_autoescape(default_for_string=False))
+    text = env.from_string(vars_[name]).render(vars_)
     r = subprocess.run(
         ["python3", "-I", "-c", text, *map(str, args)],
         env={**os.environ, "TMPDIR": str(scratch)},
