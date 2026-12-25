@@ -206,7 +206,21 @@ argument_specs:
           command's exit code. A glob that matches nothing is a failed run. A tree may add include (patterns
           for the names at its top; nothing else is kept) and may_be_empty: true (a missing or empty folder,
           or a file that vanishes during the copy, is a note in the manifest and the last copy stays).
+          {name, kind: sealed, path, take} writes one file encrypted to compose_app_export_recipient of
+          the paths take names below path, for state that holds passwords or keys; exclude, quiet,
+          stop_service, compress, min_files and min_bytes are optional. SQLite files in it are copied through the
+          online backup API in memory; nothing is written in clear.
         default: []
+      compose_app_export_recipient:
+        type: str
+        description: >-
+          The age public key (age1 and 58 more characters) the sealed jobs encrypt to. Its private half
+          belongs on no machine of the lab. Empty refuses every sealed job.
+        default: ""
+      compose_app_export_age_package:
+        type: str
+        description: The package that brings the program age, installed for a sealed job; empty installs none.
+        default: age
       compose_app_export_calendar:
         type: str
         description: The timer's OnCalendar, in UTC, before the guest's image backup.

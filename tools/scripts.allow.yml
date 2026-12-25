@@ -16,6 +16,9 @@ uncalled:
   llamacpp-sensenova-starter: >-
     the maker's own Python server starts it inside the image (modules/llamacpp/image-sensenova/Dockerfile
     copies it there), which is no caller the tree declares
+  sealed-copy: >-
+    a person runs it by hand on a machine of their own, where the private key is and nothing of this tree is
+    installed (docs/recovery.md, "Encrypted copies of state that holds secrets")
   image-off-argv: >-
     the image build runs it (the RUN line of the Dockerfile beside it), which is no caller the tree
     declares

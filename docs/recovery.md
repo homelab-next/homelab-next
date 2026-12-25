@@ -1,6 +1,6 @@
 ---
-summary: 'Break-glass procedures (unseal, root token, rekey, snapshot restore, SSH and off-site keys, F-13), the start order, and how to check dumps and drills.'
-summary_of: outline:sha256:fd8d3bc79a951739
+summary: 'Break-glass procedures (unseal, root token, rekey, restore, SSH and off-site keys, F-13), encrypted copies, the start order, checks of dumps and drills.'
+summary_of: outline:sha256:0b409f6bbadb1dd3
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Recovery and break-glass procedures
@@ -161,6 +161,26 @@ encryption key and the provider's credential.
 2. Log in to the provider and fetch the newest object for the guest or store you need.
 3. Decrypt on a machine you trust. Check the digest the lab recorded for the object.
 4. Restore as in the restore drill for that service; then return the credential and record the use.
+
+## Encrypted copies of state that holds secrets
+
+An application whose files hold passwords or keys is exported as one encrypted file, `<name>.tar.age`, with a
+manifest (`.json`) beside it that says when, how big, how many files and for which key. It is encrypted to one
+public key while it is read (role `compose_app`, job kind `sealed`); no clear copy is written. The private half is
+made and kept by a person, on a machine no agent works on. Nothing in the lab can open these files, so nothing in
+the lab can test them either: the person does, now and then.
+
+1. Take the `.tar.age` files, their `.json` files and `tools/sealed_copy.py` to a machine you trust with python3
+   and `age`.
+2. `python3 sealed_copy.py check --key KEYFILE *.tar.age` decrypts to nowhere and compares with the manifest.
+   Without `--key` it asks for the key. It prints no content.
+3. To put one back: `python3 sealed_copy.py restore --key KEYFILE NAME.tar.age NEW-FOLDER` (with `--owners`, as
+   root, owners and modes too). Stop the application, move its folder aside, move the restored files in, start it.
+4. A secret store's copy is its storage folder as a power cut would have left it: start the same release on it,
+   with the same node id and cluster address, and unseal it (procedure 1).
+
+A lost private key means these copies are lost; the guests' image backups are not touched by that. For a new key,
+change the public one: older copies still need the older key.
 
 ## F-13: how the exercise is recorded
 
