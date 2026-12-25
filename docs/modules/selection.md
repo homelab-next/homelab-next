@@ -21,7 +21,8 @@ changes far more often than the site). Shape, as in the three profiles:
 profile: full
 hosts:      {<name>: {guest: guest:<id>, isolated, resources: [{name: gpu0, kind: gpu}], headroom: {memory_mb}}}   # a guest record (below)
             # or a stand-in: {<name>: {kind, isolated, capacity: {cpu, memory_mb, disk_gb, gpu_memory_mb}, addresses, resources, headroom}}
-slots:      {<slot>: [{provider, instance, placement: {<host role>: <host>}, footprint: {<host role>: {cpu, memory_mb, disk_gb}}}] | none | pass-through}
+slots:      {<slot>: [{provider, instance, placement: {<host role>: <host>}, footprint: {<host role>: {cpu, memory_mb, disk_gb}}, product_version: "<version>"}] | none | pass-through}
+            # product_version: only where the instance runs another version than the module's (registry-rows.md)
 incumbents: {<slot>: {service: <core registry row>, why}}   # served outside modules (below)
 planned:    {<slot>: {why, review_by: "YYYY-MM-DD"}}       # a required core slot not served yet
 features:   {<module>: {placement, footprint, config, agents: {<key>: {lanes: {real: <orchestration instance>, shadow: ...}}}}}

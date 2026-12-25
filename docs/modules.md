@@ -162,7 +162,8 @@ page the module `owner` through `notify` at 7, and turn the criterion red on the
 `expires` yet), `credentials` (below), `control_plane`
 (vendor-held configuration read by the module's own code for the conformance run). A hosted or
 config-only provider with no host needs no `lifecycle`; its service rows take `version` from
-`product.version` (never repeated).
+`product.version` (never repeated), or from the selection's `product_version` for an instance that runs
+another version ([registry rows](modules/registry-rows.md)).
 
 ### Feature modules
 

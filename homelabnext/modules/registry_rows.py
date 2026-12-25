@@ -12,7 +12,7 @@ must carry is that row **as bound by the site** (:func:`expected_rows`):
 
 * a provider's row is keyed by its slot and is renamed to each instance the site selects of that
   provider for that slot; its ``version`` is the provider's ``product.version`` (a provider's row
-  never repeats it);
+  never repeats it), or the instance's ``product_version`` when the site's selection gives one;
 * a feature's or core module's row keeps its name;
 * ``host`` names one of the module's host roles; the site's placement maps it to a site host, and
   that host's registry name is its guest's name (``hosts.<name>.guest: guest:<id>``, the guest
@@ -35,6 +35,8 @@ import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
+
+from homelabnext.modules.providers import instance_version
 
 Doc = dict[str, Any]
 
@@ -76,7 +78,8 @@ class Expected:
     """One row the lab registry must carry: its registry ``name``, the ``module`` that
     contributes it (``instance`` for a provider's), the module's own row name ``source`` and the
     ``row`` as the site binds it.  ``unplaced`` names the host role when the site places it on no
-    host (``row['host']`` is then the role, which no registry host is)."""
+    host (``row['host']`` is then the role, which no registry host is).  ``version_from`` says
+    where a provider row's ``version`` comes from."""
 
     name: str
     module: str
@@ -84,6 +87,7 @@ class Expected:
     source: str
     row: Doc
     unplaced: str | None = None
+    version_from: str | None = None
 
     @property
     def who(self) -> str:
@@ -138,9 +142,16 @@ def expected_rows(
             if not isinstance(row, Mapping):
                 continue  # this provider contributes no row for the slot
             product = m.get("product")
-            version = str(product.get("version")) if isinstance(product, Mapping) else None
+            version, source = None, None
+            if isinstance(product, Mapping):
+                version, by_site = instance_version(dict(line), dict(product))
+                source = (
+                    "the site's selection, product_version"
+                    if by_site
+                    else "the module's product.version"
+                )
             bound, unplaced = _bind(site, dict(row), line.get("placement") or {}, version)
-            yield Expected(inst, mid, inst, slot, bound, unplaced)
+            yield Expected(inst, mid, inst, slot, bound, unplaced, source)
     for section in ("features", "core"):
         for mid, entry in sorted((site.get(section) or {}).items()):
             if mid not in sel:
@@ -284,6 +295,8 @@ def row_problems(
                     )
                 continue
             if not _same(field, want, got):
+                if field == "version" and e.version_from is not None:
+                    src += f" (from {e.version_from})"
                 out.append(
                     f"{where}.{_name(field)}: {e.who} contributes {_shown(want)}{src}, "
                     f"the lab registry has {_shown(got)}"

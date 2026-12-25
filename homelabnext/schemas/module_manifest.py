@@ -43,6 +43,8 @@ BASE = "https://schemas.example.internal/homelabnext/"
 COMMON = BASE + "ids/common/1.0#/$defs/"
 LID = BASE + "ids/logical-id/1.0#/$defs/"
 SLUG = "[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
+#: a product's version: a manifest's ``product.version``, or a site's ``product_version``
+PRODUCT_VERSION = "[0-9A-Za-z][0-9A-Za-z.+_-]*"
 #: ids no module may take (the loader also refuses an overlay id that shadows a shipped one)
 RESERVED_IDS = (
     "all", "any", "core", "hnx", "hnx-modules", "homelabnext", "lab", "module", "modules",
@@ -1093,7 +1095,7 @@ def _defs() -> dict[str, Any]:
                 "display": text(80, "Default: name."),
                 "aliases": arr(ref("slug"), "Other spellings the lint matches."),
                 "version": pat(
-                    "[0-9A-Za-z][0-9A-Za-z.+_-]*",
+                    PRODUCT_VERSION,
                     "The pinned product version; the provider's service rows take it from here.",
                     64,
                 ),
@@ -1601,6 +1603,11 @@ def module_selection_schema() -> dict[str, Any]:
             "instance": pat(SLUG, None, 64),
             "placement": role_map,
             "footprint": raised,
+            "product_version": pat(
+                PRODUCT_VERSION,
+                "The version of the product this instance runs, when it is not the module's product.version: the instance's registry rows carry it (docs/modules/registry-rows.md). A quoted string.",
+                64,
+            ),
             "config": config,
         },
         ["provider", "instance"],
