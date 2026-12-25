@@ -443,9 +443,11 @@ def test_every_trivy_call_carries_the_timeout_and_the_unit_has_no_start_limit(tm
     v = role_vars(tmp_path, trivy_timeout="1h30m", trivy_scan_containers=True)
     assert run_role(tmp_path, "trivy", "config", v, env=SECRET).returncode == 0
     script = (tmp_path / "bin" / "scan").read_text()
-    calls = [x for x in script.splitlines() if re.match(r"\s*trivy (rootfs|image) ", x)]
+    calls = [x for x in script.splitlines() if re.match(r"\s*(trivy image|scan_machine) ", x)]
     assert "--timeout 1h30m" in script.split("OPTS=")[1].splitlines()[0]
     assert len(calls) == 3 and all("$OPTS" in x for x in calls)  # scan, SBOM, image
+    rootfs = [x for x in script.splitlines() if re.match(r"\s*trivy rootfs ", x)]
+    assert len(rootfs) == 1 and 'rootfs "$@" ' in rootfs[0]  # what scan_machine was given
     assert "TimeoutStartSec=infinity" in (tmp_path / "units" / "hnx-trivy.service").read_text()
     (tmp_path / "d").mkdir()
     default = role_vars(tmp_path / "d")

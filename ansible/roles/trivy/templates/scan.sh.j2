@@ -21,13 +21,37 @@ mkdir -p "$STATE"
 OPTS="--quiet --severity {{ trivy_severity_list | join(',') }}{{ ' --skip-db-update' if trivy_skip_db_update | bool else '' }}{{ (' --db-repository ' ~ (trivy_db_repository | quote)) if trivy_db_repository else '' }} --timeout {{ trivy_timeout | quote }}"
 rc=0
 rm -rf "$STATE/images" && mkdir -p "$STATE/images"
+
+# The machine is in use while it is read: a file or folder that vanishes or changes under the scanner ends the
+# whole scan.  Such an error, and no other, is worth another try.
+changed_while_read() {
+  # the walk's error also wraps the scanner's own time limit and a failing disk: another try would not help
+  grep -qE 'context deadline exceeded|input/output error' "$1" && return 1
+  grep -qE 'walk dir error: unknown error with |unable to filter filesystem' "$1" && return 0
+  grep 'no such file or directory' "$1" | grep -oE '/[^[:space:]:"]+' |
+    while read -r path; do [ -e "$path" ] || echo gone; done | grep -q gone
+}
+
+# One scan of the machine's own file system, tried at most three times.  The scanner's error lines go to the
+# journal, the last of them and each cut short.
+scan_machine() {
+  for attempt in 1 2 3; do
+    code=0
+    {{ trivy_cli | quote }} rootfs "$@" --skip-dirs {{ trivy_skip_dirs | join(',') | quote }} / 2> "$STATE/scan.err" || code=$?
+    tail -n 20 "$STATE/scan.err" | cut -c1-500 >&2
+    { [ "$code" != 0 ] && [ "$attempt" != 3 ] && changed_while_read "$STATE/scan.err"; } || break
+    echo "trivy-scan: something vanished or changed while the machine was read; trying again ($((attempt + 1)) of 3)" >&2
+  done
+  rm -f "$STATE/scan.err"
+  return "$code"
+}
+
 # shellcheck disable=SC2086
-{{ trivy_cli | quote }} rootfs $OPTS --scanners vuln --format json --output "$STATE/rootfs.json" \
-  --skip-dirs {{ trivy_skip_dirs | join(',') | quote }} / || { rc=$?; echo rootfs >> "$STATE/images/failed"; }  # a scan that failed left the old rootfs.json: say so, the sender must not read it as today's
+scan_machine $OPTS --scanners vuln --format json --output "$STATE/rootfs.json" \
+  || { rc=$?; echo rootfs >> "$STATE/images/failed"; }  # a scan that failed left the old rootfs.json: say so, the sender must not read it as today's
 {% if trivy_sbom | bool %}
 # shellcheck disable=SC2086
-{{ trivy_cli | quote }} rootfs $OPTS --format cyclonedx --output "$STATE/sbom.cdx.json" \
-  --skip-dirs {{ trivy_skip_dirs | join(',') | quote }} / || rc=$?
+scan_machine $OPTS --format cyclonedx --output "$STATE/sbom.cdx.json" || rc=$?
 {% endif %}
 {% if trivy_scan_containers | bool %}
 for engine in docker podman; do
