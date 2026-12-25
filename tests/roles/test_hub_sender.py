@@ -101,3 +101,27 @@ def test_a_restore_gives_the_sender_its_state_file_back():
 ])  # fmt: skip
 def test_the_settings_are_checked(tmp_path, bad):
     _refusals(tmp_path, "status_hub", ON, [bad])
+
+
+def test_the_collector_judges_the_agents_with_what_its_account_may_read_already(tmp_path):
+    """Dismissed items (status_hub_item_store): the ledger, the reports and the waiting requests,
+    from where the page has them; no new user, group or secret."""
+    store = {"status_hub_item_store": True, "status_hub_person_store": "/var/lib/hnx-hub/p.sqlite"}
+    files = _render(tmp_path, "status_hub", {**ON, **store})
+    unit = _directives(files["hnx-hub-collect.service"])
+    page = _directives(files["hnx-hub.service"])["ExecStart"][0].split()
+    argv = unit["ExecStart"][0].split()
+    for flag, of_page in (("--sender-ledger",) * 2, ("--agent-reports", "--agents")):
+        assert argv[argv.index(flag) + 1] == page[page.index(of_page) + 1]
+    agents = yaml.safe_load(files["agents.yml"])
+    assert argv[argv.index("--broker-socket") + 1] == agents["approvals"]["socket"]
+    plain = _directives(_render(tmp_path / "off", "status_hub", {**ON, "status_hub_sender": False,
+                                **store})["hnx-hub-collect.service"])  # fmt: skip
+    assert {k: v for k, v in unit.items() if k != "ExecStart"} == {
+        k: v for k, v in plain.items() if k != "ExecStart"
+    }
+    alone = _directives(_render(tmp_path / "alone", "status_hub", ON)["hnx-hub-collect.service"])
+    for other in (plain, alone):
+        assert not {"--sender-ledger", "--broker-socket", "--agent-reports"} & set(
+            other["ExecStart"][0].split()
+        )
