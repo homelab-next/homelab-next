@@ -53,7 +53,7 @@ credentials:
   - secret: secret:wazuh/alert-forwarder-auth
     identity: token
     holder: provider
-    purpose: the whole Authorization header value the alert integration sends to the events forwarder; read only when wazuh_alert_forward_url is set
+    purpose: the whole Authorization header value the alert integration (or the alert sender) sends to the events forwarder; read only when wazuh_alert_forward_url is set
 identifiers:
   - {kind: secret-name, name: wazuh, on_remove: keep}
 requires:
@@ -112,6 +112,8 @@ data:
     export: {formats: [jsonl], via: role:wazuh}
     import: {formats: [jsonl], via: role:wazuh}
     retention: {days: 30}
+not_state:
+  - {id: alert-sender-position, path: /var/lib/hnx-wazuh-alert-sender, reason: "its place in the alert stream and the events intake has not taken yet; without it the sender begins at the end of the stream"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest) of one of the three images: validated (same repository, never older than the running one) and recorded, the manager state exported, then converged; the three images move together within one minor series"}

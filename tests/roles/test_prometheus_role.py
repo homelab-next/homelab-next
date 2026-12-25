@@ -2383,6 +2383,40 @@ tests:
             exp_annotations: {summary: "s SIEM alert delivery is not measured (no siem_alert_outbox_files series): a stall would be silent; check the SIEM guest's liveness timer and its textfile"}
 """
 
+SIEM_SENDER_TESTS = """\
+rule_files: [/etc/prometheus/rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: a sender that stopped looking fires; one that looks, with nothing to send, never does
+    interval: 1m
+    input_series:
+      - {series: 'siem_alert_sender_checked_timestamp_seconds{instance="s"}', values: '0+60x10 600x40'}
+      - {series: 'siem_alert_sender_refused{instance="s"}', values: '0x20 1x30'}
+      - {series: 'siem_alert_sender_checked_timestamp_seconds{instance="q"}', values: '0+60x50'}
+      - {series: 'siem_alert_sender_refused{instance="q"}', values: '0x50'}
+      - {series: 'siem_alert_sender_gaps_total{instance="q"}', values: '3x50'}
+      - {series: 'siem_alert_sender_gaps_total{instance="s"}', values: '0x20 1x30'}
+    alert_rule_test:
+      - {eval_time: 24m, alertname: SiemAlertSenderStopped, exp_alerts: []}
+      - eval_time: 27m
+        alertname: SiemAlertSenderStopped
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: s}
+            exp_annotations: {summary: "s the SIEM's alert sender has not read the alert stream for over 10 minutes: no alert reaches the case store; look at the journal of its service"}
+      - {eval_time: 20m, alertname: SiemAlertSenderLoss, exp_alerts: []}
+      - eval_time: 22m
+        alertname: SiemAlertSenderLoss
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: s}
+            exp_annotations: {summary: "s the SIEM's alert sender met a line it could not read or lost its place in the alert stream: an alert may be missing in the case store; its journal says which"}
+      - {eval_time: 20m, alertname: SiemAlertSenderRefused, exp_alerts: []}
+      - eval_time: 22m
+        alertname: SiemAlertSenderRefused
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: s}
+            exp_annotations: {summary: "s the case store refused 1 SIEM alert(s) for good and nobody was told of them; read the .refused files in the sender's outbox, then delete them"}
+"""
+
 NO_SIEM_TESTS = """\
 rule_files: [/etc/prometheus/rules.yml]
 evaluation_interval: 1m
@@ -2402,6 +2436,14 @@ def test_the_siem_delivery_rules_fire_on_a_stall_and_on_a_missing_series(tmp_pat
     require_tool("docker")
     assert render(tmp_path).returncode == 0
     r = _rules_test(tmp_path, SIEM_DELIVERY_TESTS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "SUCCESS" in r.stdout
+
+
+def test_the_siem_sender_rules_fire_on_a_stopped_sender_and_on_a_loss(tmp_path):
+    require_tool("docker")
+    assert render(tmp_path).returncode == 0
+    r = _rules_test(tmp_path, SIEM_SENDER_TESTS)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "SUCCESS" in r.stdout
 

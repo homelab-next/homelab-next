@@ -4225,6 +4225,25 @@
     },
     {
       "exit": {
+        "0": "stopped on SIGTERM, or --once done",
+        "2": "refused to start, or stopped (an input is missing or malformed, the state cannot be written)"
+      },
+      "id": "wazuh-alert-sender",
+      "inputs": "--config FILE (url, level, rule_ids, source, tlp, detections, from_end), --alerts-file FILE, --state-dir DIR, --builder FILE (custom-hnx-alert.py, which makes and posts the event), [--metrics-file FILE]; the Authorization header value as the systemd credential intake-auth; runs under the hnx runtime release's python",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-wazuh-alert-sender",
+      "kind": "service",
+      "language": "python",
+      "outputs": "one CloudEvents JSON POST per alert; its place, the ids it sent and the waiting events in the state directory; counts and times in the metrics file; a journal line per outcome (the event id, never the payload)",
+      "owner": "platform",
+      "path": "modules/wazuh/roles/wazuh/files/hnx_wazuh_alert_sender.py",
+      "purpose": "Follow the SIEM's alert stream file and post each alert at or above a level to alert intake, for a manager release that starts no integration script; keep the place over a restart and every alert until intake answered.",
+      "status": "active",
+      "trigger": [
+        "role:wazuh"
+      ]
+    },
+    {
+      "exit": {
         "0": "exported or restored",
         "1": "the indexer refused a call, or the source is not what a restore needs (the reason on stderr)",
         "2": "usage error or an unsafe path"
@@ -4248,7 +4267,7 @@
         "2": "usage error or an unsafe output path"
       },
       "id": "wazuh-liveness",
-      "inputs": "--compose-file FILE --alerts-file FILE --out FILE [--owner USER] [--outbox-dir DIR]; runs docker compose exec for the process check",
+      "inputs": "--compose-file FILE --alerts-file FILE --out FILE [--owner USER] [--outbox-dir DIR, repeatable]; runs docker compose exec for the process check",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-wazuh-liveness",
       "kind": "tool",
       "language": "python",

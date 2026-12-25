@@ -7,7 +7,7 @@
 #   owner: platform
 #   trigger: [timer:wazuh/hnx-wazuh-liveness, role:wazuh]
 #   installs_to: /usr/local/libexec/homelabnext/hnx-wazuh-liveness
-#   inputs: "--compose-file FILE --alerts-file FILE --out FILE [--owner USER] [--outbox-dir DIR]; runs docker compose exec for the process check"
+#   inputs: "--compose-file FILE --alerts-file FILE --out FILE [--owner USER] [--outbox-dir DIR, repeatable]; runs docker compose exec for the process check"
 #   outputs: "the metrics file (atomic rename, 0600); one line on stdout with the same numbers"
 #   exit:
 #     "0": the metrics were written (a dead daemon is a metric, not a failure)
@@ -32,6 +32,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 DAEMONS = (
     "wazuh-analysisd",
@@ -129,6 +130,15 @@ def delivery_state(outbox: Path, now: float) -> tuple[int, float, float | None] 
     return len(mtimes), now - min(mtimes) if mtimes else 0, last
 
 
+def together(states: list[tuple[int, float, float | None] | None]) -> Any:
+    """The state of several outboxes as one: all held alerts, the oldest one's age, the latest
+    delivery.  One that could not be measured makes the whole unmeasured, as no outbox at all does."""
+    if not states or None in states:
+        return None
+    last = [s[2] for s in states if s[2] is not None]
+    return sum(s[0] for s in states), max(s[1] for s in states), min(last, default=None)
+
+
 def daemon_up(compose_file: str, name: str, full: bool, timeout: int = 20) -> bool:
     """True when ``pgrep`` inside the manager finds the process (any failure to ask is 'not up')."""
     flag = "-f" if full else "-x"
@@ -165,12 +175,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--owner", default=None, help="user that owns the file and reads it (mode 0600)"
     )
-    ap.add_argument("--outbox-dir", default=None, help="the alert webhook's outbox (host path)")
+    ap.add_argument(
+        "--outbox-dir",
+        action="append",
+        default=[],
+        help="an outbox of the alert webhook or sender (host path); again for a second one",
+    )
     args = ap.parse_args(argv)
     now = time.time()
     up = {d: daemon_up(args.compose_file, d, False) for d in DAEMONS}
     up["wazuh-apid"] = daemon_up(args.compose_file, API_DAEMON, True)
-    delivery = delivery_state(Path(args.outbox_dir), now) if args.outbox_dir else None
+    delivery = together([delivery_state(Path(d), now) for d in args.outbox_dir])
     text = render(up, alerts_age(Path(args.alerts_file), now), now, delivery)
     try:
         write_atomic(Path(args.out), text, args.owner)

@@ -1,0 +1,60 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role wazuh); local changes are overwritten.
+[Unit]
+Description=homelabnext SIEM alert sender (role wazuh)
+After=network-online.target docker.service
+Wants=network-online.target
+# it is started again for ever: a sender that gave up would be silent
+StartLimitIntervalSec=0
+
+[Service]
+# exec: a start that fails on the account, the credential or a path fails the deploy too
+Type=exec
+User={{ wazuh_alert_sender_user }}
+Group={{ wazuh_alert_sender_user }}
+# the manager's group inside its container, which may read the alert stream; the stream's directory is bound to
+# a path of the unit's own, because the module's data root lets no other account through
+SupplementaryGroups={{ wazuh_alert_stream_group }}
+BindReadOnlyPaths={{ wazuh_data_root }}/manager/logs/alerts:/run/hnx-wazuh-alert-sender/alerts
+RuntimeDirectory=hnx-wazuh-alert-sender
+StateDirectory=hnx-wazuh-alert-sender
+StateDirectoryMode=0700
+LoadCredential=intake-auth:{{ wazuh_alert_sender_dir }}/intake-auth
+LoadCredential=config.json:{{ wazuh_alert_sender_dir }}/config.json
+ExecStart={{ wazuh_runtime_python }} -I /usr/local/libexec/homelabnext/hnx-wazuh-alert-sender --config %d/config.json --alerts-file /run/hnx-wazuh-alert-sender/alerts/alerts.json --state-dir %S/hnx-wazuh-alert-sender --builder /usr/local/libexec/homelabnext/hnx-wazuh-alert-builder.py --metrics-file {{ wazuh_textfile_dir }}/siem_alert_sender.prom
+Restart=always
+RestartSec=30
+TimeoutStopSec=60
+{% if hnx_module_slice | default('') %}
+Slice={{ hnx_module_slice }}
+{% endif %}
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+# the number of that group is the image's; on the host it may be another group's, the journal's or the container
+# engine's for one: so no logs and no unix socket
+InaccessiblePaths=-/var/log -/run/log
+RestrictAddressFamilies=AF_INET AF_INET6
+ReadWritePaths={{ wazuh_textfile_dir }}/siem_alert_sender.prom
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
