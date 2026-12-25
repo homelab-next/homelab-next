@@ -258,7 +258,7 @@ services:
     tags: [compute, agents]
     status_sources:
       # the controller's queue summary (GET /admin/queue-summary), which needs a token with the
-      # job API's read scope (the summary and job summaries, nothing else); its liveness is the
+      # job API's status scope (these counts, nothing else); its liveness is the
       # row's health check (GET /healthz), and a failed poll here is the reading (on_error: fail)
       - id: orchestrator-queues
         kind: poll-http-json

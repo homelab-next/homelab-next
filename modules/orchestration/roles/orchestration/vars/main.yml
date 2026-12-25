@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Fixed, not settings: role vars outrank inventory, so a deployment cannot loosen them.
 orchestration_unit: "hnx-{{ orchestration_logical_id }}.service"
-orchestration_scopes_allowed: [jobs, read, metrics, admin]
+orchestration_scopes_allowed: [jobs, read, status, metrics, admin]
 # the smoke session (defaults/main.yml orchestration_runner_argv): the health job is safe to run
 # only while this is the runner's command
 orchestration_smoke_argv:

@@ -78,7 +78,7 @@ func TestPprofIsGated(t *testing.T) {
 
 func TestAuth_ScopesAndOpenRoutes(t *testing.T) {
 	a := newAPI(t, func(c *Config) {
-		c.Auth = tokens(t, map[string][]string{"ops": {"admin"}, "app": {"jobs"}, "scrape": {"metrics"}})
+		c.Auth = tokens(t, map[string][]string{"ops": {"admin"}, "app": {"jobs"}, "scrape": {"metrics"}, "page": {"status"}})
 		c.Metrics = func(w io.Writer) error { return nil }
 	})
 	for _, c := range []struct {
@@ -95,6 +95,13 @@ func TestAuth_ScopesAndOpenRoutes(t *testing.T) {
 		{"GET", "/metrics", "tok-app", 403},
 		{"GET", "/admin/queue-summary", "tok-app", 403},
 		{"GET", "/admin/queue-summary", "tok-ops", 200},
+		{"GET", "/admin/queue-summary", "tok-page", 200},
+		{"POST", "/admin/queue-summary", "tok-page", 403},
+		{"GET", "/jobs", "tok-page", 403},
+		{"POST", "/jobs", "tok-page", 403},
+		{"GET", "/jobs/x", "tok-page", 403},
+		{"GET", "/metrics", "tok-page", 403},
+		{"POST", "/admin/reload-profiles", "tok-page", 403},
 		{"POST", "/admin/reload-profiles", "tok-app", 403},
 		{"GET", "/no/such/route", "tok-app", 403},
 	} {
