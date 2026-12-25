@@ -168,7 +168,28 @@ def test_dockerfile_base_is_pinned_by_digest():
         froms = [line for line in dockerfile.read_text().splitlines() if line.startswith("FROM ")]
         assert froms, dockerfile
         for line in froms:
-            assert re.search(r"@sha256:[0-9a-f]{64}$", line), (dockerfile, line)
+            assert re.search(r"@sha256:[0-9a-f]{64}( AS \w+)?$", line), (dockerfile, line)
+
+
+def test_the_controllers_image_leaves_the_toolchain_behind(compose):
+    text = (LAB / "orchestrator" / "Dockerfile").read_text()
+    build, runtime = re.split(r"^FROM debian:bookworm-slim@", text, flags=re.M)
+    assert re.search(r"^FROM golang:\S+ AS build$", build, re.M)
+    # what the runtime gets from the build stage is the one binary; what the smoke, the health
+    # check and the entrypoint call is there (curl; sh and sha256sum are the base image's)
+    assert re.findall(r"^COPY --from=(.*)$", runtime, re.M) == [
+        "build /out/controller /usr/local/bin/controller"
+    ]
+    assert "install -y --no-install-recommends curl" in runtime
+    assert runtime.rstrip().endswith("USER 10030:10030")
+    svc = compose["services"]["orchestrator"]
+    # compose refuses to start a read-only service with a secret taken from the environment
+    # ("cannot create secret ... in read-only service"), which is how the lab hands over the token
+    assert svc["secrets"] == ["orchestrator-token"] and "read_only" not in svc
+    assert "environment" in compose["secrets"]["orchestrator-token"]
+    assert [t.split(":")[0] for t in svc["tmpfs"]] == ["/tmp"]
+    assert svc["volumes"] == ["orchestrator-state:/var/lib/orchestrator"]
+    assert svc["healthcheck"]["test"][1] == "curl"
 
 
 def mem_total(compose, profiled: bool = False) -> int:
