@@ -5,6 +5,7 @@ service, its document source and its command line treat it as they treat other b
 from __future__ import annotations
 
 import io
+import ipaddress
 import json
 import threading
 import urllib.error
@@ -15,15 +16,16 @@ import pytest
 
 from homelabnext.context_service import cli, docsource, server
 
+LOOP = str(ipaddress.IPv4Address(0x7F000001))
 DEEP = b"[" * 60_000  # far past the parser's depth
 
 
 def test_a_deeply_nested_request_body_is_not_json():
     routes = SimpleNamespace(service=SimpleNamespace(cfg=SimpleNamespace(max_body_bytes=1 << 20)))
-    srv = server.make_server(routes, "127.0.0.1", 0)
+    srv = server.make_server(routes, LOOP, 0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     req = urllib.request.Request(
-        f"http://127.0.0.1:{srv.server_address[1]}/v1/query", data=DEEP, method="POST"
+        f"http://{LOOP}:{srv.server_address[1]}/v1/query", data=DEEP, method="POST"
     )
     try:
         with pytest.raises(urllib.error.HTTPError) as refused:
