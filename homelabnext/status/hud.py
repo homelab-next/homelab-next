@@ -250,6 +250,10 @@ class Home:
     calm: dict[str, str]  # what an empty lane says
     lines: list[tuple[str, str, list[Group]]]
     pins: list[Pin]
+    #: the viewer's dismissals (:mod:`.dismiss`): what is read of them (None: this viewer has
+    #: none) and the reading of the hub they were judged against
+    shown: Any = None
+    facts: Any = None
 
 
 def unbuilt(exc: Exception) -> str:
@@ -349,7 +353,7 @@ class Ctx:
         for ("and 3 more") counts as one of the others."""
         waits = self.source_words(str(row.get("source", ""))).get("waits") or []
         item, said = str(row.get("item", "")), str(row.get("summary", ""))
-        if own := [w for w in waits if item == w["name"] or item.startswith(w["name"] + ":")]:
+        if own := [w for w in waits if W.names(w["name"], item)]:
             return own, ""
         listed = said.rpartition(": ")[2]
         more = re.search(r" and ([0-9]+ more)$", listed)
@@ -969,6 +973,40 @@ class HudSite:
         self.messages: Any = None
         #: "Send an agent" (:class:`.send_site.SendSite`), None without the sender service
         self.sender: Any = None
+        #: Dismiss and Undo (:class:`.dismiss.DismissSite`), None without the item store
+        self.dismissals: Any = None
+
+    def context(self, doc: Mapping[str, Any]) -> Ctx:
+        """The reading of the hub a page or a write is made from."""
+        return self._context(doc)
+
+    def actor(self, client: str | None, headers: Any, user: str) -> str | None:
+        """``user`` when this request may dismiss, else None."""
+        if self.dismissals is None or not self.dismissals.may(client, headers, user):
+            return None
+        return user
+
+    def _dismissals(self, ctx: Ctx, actor: str | None) -> tuple[Any, Any]:
+        """``(facts, shown)`` for ``actor``; two Nones for a viewer who cannot dismiss."""
+        if actor is None or self.dismissals is None:
+            return None, None
+        facts = self.dismissals.facts(ctx)
+        return facts, self.dismissals.view(facts, actor)
+
+    def _page_headers(self, actor: str | None) -> dict[str, str]:
+        """A page with a form has to allow it; every other page keeps the hub's own headers."""
+        if actor is None or self.dismissals is None:
+            return {}
+        from .dismiss import PAGE_HEADERS
+
+        return dict(PAGE_HEADERS)
+
+    def _dismiss_form(self, i: Item, facts: Any, shown: Any, actor: str | None) -> str:
+        from .dismiss import members
+
+        if shown is None or shown.error or not facts.dismissable(members(i)):
+            return ""
+        return self.dismissals.dismiss_form(shown.handle(facts, i.id, members(i)), actor)
 
     # -- links ------------------------------------------------------------
     def _menu(self, doc: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
@@ -1107,10 +1145,13 @@ class HudSite:
         )
 
     # -- the home page ----------------------------------------------------
-    def root(self, query: str, doc: Mapping[str, Any], user: str) -> Response:
-        """``GET /`` for a signed-in viewer (the tier is decided by the caller)."""
+    def root(
+        self, query: str, doc: Mapping[str, Any], user: str, *, actor: str | None = None
+    ) -> Response:
+        """``GET /`` for a signed-in viewer (the tier is decided by the caller).  ``actor``: the
+        viewer when they may dismiss (:meth:`actor`)."""
         try:
-            main, nav = self._home(doc)
+            main, nav = self._home(doc, actor, _params(query).get("dismissed", ""))
         except Exception as exc:  # the home page must never become a 500
             return self._banner(doc, exc)
         html = shell_html(
@@ -1121,7 +1162,7 @@ class HudSite:
             refresh_s=REFRESH_S,
             body_class="hudp",
         )
-        return 200, HTML, html.encode("utf-8"), {}
+        return 200, HTML, html.encode("utf-8"), self._page_headers(actor)
 
     def _banner(self, doc: Mapping[str, Any], exc: Exception) -> Response:
         main = (
@@ -1135,12 +1176,15 @@ class HudSite:
     def _nav(doc: Mapping[str, Any], note: str) -> str:
         return nav_html(doc, live=True, private=True, panels=PANELS, note=f", {note}")
 
-    def homepage(self, doc: Mapping[str, Any]) -> Home:
+    def homepage(self, doc: Mapping[str, Any], actor: str | None = None) -> Home:
         """What the home page says, for the page and for the phone app
-        (:mod:`homelabnext.status.app`)."""
+        (:mod:`homelabnext.status.app`).  ``actor``: whose dismissed cards leave the lanes."""
         ctx = self._context(doc)
         menu = self._menu(doc)
-        its = items(ctx)
+        facts, shown = self._dismissals(ctx, actor)
+        its = items(ctx) if facts is None else facts.cards
+        if shown is not None:
+            its = [i for i in its if i.id not in shown.hidden]
         pins = self._pins(ctx)
         ctx.load_history(
             [p[0] for p in pins if p[0]]
@@ -1149,6 +1193,13 @@ class HudSite:
         calm = "Nothing needs you right now."
         if ctx.waiting is not None and ctx.waiting[0] != "ok":  # said above: no "nothing" beside it
             calm = f"No reading needs you right now. Decisions: {ctx.waiting[1]}"
+        hidden = shown.hidden.values() if shown else ()
+        dismissed = sum(m.card.lane == "now" and not m.card.who for m in hidden)
+        if dismissed and not _lane_of(its, "now"):
+            if ctx.waiting is not None and ctx.waiting[0] != "ok":
+                calm = f"{calm} {dismissed} dismissed."
+            else:
+                calm = f"Nothing else needs you right now: {dismissed} dismissed."
         return Home(
             ctx,
             self.sections(ctx, menu),
@@ -1156,16 +1207,26 @@ class HudSite:
             {"now": calm, "lab": "", "incoming": "Nothing new."},
             self.lines(ctx, menu),
             [self.pin(ctx, *p) for p in pins],
+            shown,
+            facts,
         )
 
-    def _home(self, doc: Mapping[str, Any]) -> tuple[str, str]:
-        home = self.homepage(doc)
+    def _home(
+        self, doc: Mapping[str, Any], actor: str | None = None, just: str = ""
+    ) -> tuple[str, str]:
+        home = self.homepage(doc, actor)
         ctx = home.ctx
         cards = self.cards(ctx, doc, self._menu(doc))
         now_items, lab_items, inc_items = (home.lanes[x] for x in LANES)
         off = self._messages_off()
+        facts, shown = home.facts, home.shown
+        hidden = list(shown.hidden.values()) if shown is not None else []
+
+        def forms(i: Item) -> str:
+            return self._dismiss_form(i, facts, shown, actor)
+
         rail = "".join(
-            self._chip(g, now_items, lab_items, off.get(g.id, ())) for g in home.sections
+            self._chip(g, now_items, lab_items, off.get(g.id, ()), hidden) for g in home.sections
         )
         link = (
             '<p class="muted"><a href="/settings">Message settings</a></p>'
@@ -1175,20 +1236,32 @@ class HudSite:
         control = "".join(self._cpc(g) for g in cards) or (
             '<p class="calm">No page of this hub is a card yet.</p>'
         )
+        top = ""
+        if shown is not None and shown.error:
+            from .dismiss import UNREADABLE
+
+            top = f'<p class="calm">{esc(UNREADABLE)}</p>'
+        elif shown is not None and (mark := shown.hidden.get(just)):
+            top = (
+                f'<div class="calm">{esc(mark.card.title)}: {esc(mark.said)}'
+                f"{self.dismissals.undo_form(mark.handle, actor)}</div>"
+            )
         centre = (
-            f"<h3>{LANES['now']} ({len(now_items)})</h3>"
-            + self._lane(ctx, now_items, NOW_CAP, "now", home.calm["now"])
+            top
+            + f"<h3>{LANES['now']} ({len(now_items)})</h3>"
+            + self._lane(ctx, now_items, NOW_CAP, "now", home.calm["now"], forms)
             + (
                 f"<h3>{LANES['lab']} ({len(lab_items)})</h3>"
-                + self._lane(ctx, lab_items, NOW_CAP, "lab", home.calm["lab"])
+                + self._lane(ctx, lab_items, NOW_CAP, "lab", home.calm["lab"], forms)
                 if lab_items
                 else ""
             )
+            + (self._dismissed(hidden, actor) if hidden else "")
             + "<h3>What is running now</h3>"
             + self._running(ctx, home.lines)
         )
         right = f"<h3>{LANES['incoming']} ({len(inc_items)})</h3>" + self._lane(
-            ctx, inc_items, INCOMING_CAP, "incoming", home.calm["incoming"]
+            ctx, inc_items, INCOMING_CAP, "incoming", home.calm["incoming"], forms
         )
         left = f"<h3>Control plane</h3>{control}<h3>Pinned</h3>{self._pinned(home.pins)}"
         main = (
@@ -1276,6 +1349,17 @@ class HudSite:
         )
         return with_you, with_lab
 
+    @staticmethod
+    def dismissed_words(g: Group, red_shown: int, hidden: Sequence[Any]) -> str:
+        """``2 red, 1 dismissed`` for a section with a dismissed card, else empty.  ``hidden``:
+        the person's marks."""
+        behind = {r.key for r in g.readings} | {sid for sid, _last in g.silent}
+        gone = [m.card for m in hidden if behind.intersection(m.card.of)]
+        if not gone:
+            return ""
+        red = sum(i.lane == "now" for i in gone) + red_shown
+        return f"{red} red, {len(gone)} dismissed" if red else f"{len(gone)} dismissed"
+
     def _messages_off(self) -> dict[str, list[str]]:
         """Section id to the titles of the message categories that are off among its sources."""
         if self.messages is None:
@@ -1303,6 +1387,7 @@ class HudSite:
         mine: Sequence[Item],
         labs: Sequence[Item],
         off: Sequence[str] = (),
+        hidden: Sequence[Any] = (),
     ) -> str:
         watches = SECTION_WORDS[g.id][1]
         with_you, with_lab = self.with_whom(g, mine, labs)
@@ -1311,6 +1396,8 @@ class HudSite:
         ]
         taken = ", ".join(having)
         has = f'<div class="l">{taken[:1].upper()}{taken[1:]}.</div>' if having else ""
+        if gone := self.dismissed_words(g, with_you + with_lab, hidden):
+            has += f'<div class="l">{gone}.</div>'
         if off:
             has += f'<div class="l">Messages off: {esc(", ".join(off))}.</div>'
         return (
@@ -1326,10 +1413,29 @@ class HudSite:
             f'<div class="h"><i>{esc(g.title)}</i>{g.tag}</div><p>{esc(g.sentence)}</p></a>'
         )
 
-    def _lane(self, ctx: Ctx, rows: Sequence[Item], cap: int, lane: str, calm: str) -> str:
+    def _dismissed(self, hidden: Sequence[Any], actor: str) -> str:
+        """The person's dismissed cards: what it is, its colour still, who, when, until, Undo."""
+        cards = "".join(
+            f'<div class="hcard {W.clean_state(m.state)}"><div class="k">Dismissed '
+            f'{state_html(m.state)}</div><b class="t">{esc(m.card.title)}</b>'
+            f"<p>Still {m.colour}. {esc(m.said)}</p>"
+            f"{self.dismissals.undo_form(m.handle, actor)}</div>"
+            for m in sorted(hidden, key=lambda m: _order(m.card))
+        )
+        return f'<h3>Dismissed ({len(hidden)})</h3><div class="hlane">{cards}</div>'
+
+    def _lane(
+        self,
+        ctx: Ctx,
+        rows: Sequence[Item],
+        cap: int,
+        lane: str,
+        calm: str,
+        forms: Callable[[Item], str],
+    ) -> str:
         if not rows:
             return f'<p class="calm">{esc(calm)}</p>'
-        cards = "".join(self._card(i, ctx.now, ctx) for i in rows[:cap])
+        cards = "".join(self._card(i, ctx.now, ctx, forms(i)) for i in rows[:cap])
         out = f'<div class="hlane">{cards}</div>'
         if len(rows) > cap:
             out += f'<p class="hmore"><a href="{LIST}?lane={lane}">+{len(rows) - cap} more</a></p>'
@@ -1355,7 +1461,7 @@ class HudSite:
             ctx.trend_of(r) if r is not None else None,
         )
 
-    def _card(self, i: Item, now: float, ctx: Ctx) -> str:
+    def _card(self, i: Item, now: float, ctx: Ctx, form: str = "") -> str:
         w = self.card_words(i, ctx)
         seen = "last tried" if i.kind == "source" else "last read"
         read = f" &middot; {seen} {esc(W.ago(now, i.observed_at))} ago" if i.observed_at else ""
@@ -1370,7 +1476,7 @@ class HudSite:
             f'<div class="hcard {W.clean_state(i.state)}"><div class="k">{_KIND_WORD.get(i.kind, "Reading")} '
             f'{state_html(i.state)}</div><b class="t">{esc(i.title)}</b><p>{esc(i.sentence)}</p>{do}'
             f'{who}<div class="meta">{esc(w.when)}{read}</div>{trend}{more}'
-            f"<details><summary>about this reading</summary>{about}id <code>{esc(i.id)}</code></details></div>"
+            f"<details><summary>about this reading</summary>{about}id <code>{esc(i.id)}</code></details>{form}</div>"
         )
 
     def _running(self, ctx: Ctx, lines: Sequence[tuple[str, str, list[Group]]]) -> str:
@@ -1426,6 +1532,7 @@ class HudSite:
         *,
         user: str = "",
         may_send: bool = False,
+        actor: str | None = None,
     ) -> Response | None:
         """``may_send``: ``user`` may send an agent (an approver): the page of a reading then
         gets the button."""
@@ -1434,12 +1541,14 @@ class HudSite:
         if route != LIST:
             return None
         try:
-            main = self._list(query, doc, user if may_send else "")
+            main = self._list(query, doc, actor, user if may_send else "")
             nav = self._nav(doc, "a worded list")
         except Exception as exc:
             return self._banner(doc, exc)
         html = shell_html(doc, "Status list", main, nav=nav, body_class="hudp")
-        headers = dict(_FORM_HEADERS) if f'action="{door.DISPATCH}"' in main else {}
+        headers = self._page_headers(actor)
+        if not headers and f'action="{door.DISPATCH}"' in main:
+            headers = dict(_FORM_HEADERS)
         return 200, HTML, html.encode("utf-8", "backslashreplace"), headers
 
     def _resolve(
@@ -1497,17 +1606,31 @@ class HudSite:
             return LANES[lane], None, _lane_of(items(ctx), lane), ""
         return "Everything not OK", make_group(ctx, "all", "Everything", {}, LIST), None, ""
 
-    def _list(self, query: str, doc: Mapping[str, Any], sender_of: str = "") -> str:
+    def _list(
+        self, query: str, doc: Mapping[str, Any], actor: str | None = None, sender_of: str = ""
+    ) -> str:
         ctx = self._context(doc)
         menu = self._menu(doc)
         q = _params(query)
         if q.get("item") and q.get("source") in self.specs:
-            return self._one(ctx, menu, q["source"], q["item"], q, sender_of)
+            return self._one(ctx, menu, q["source"], q["item"], q, sender_of, actor)
         title, g, its, tile = self._resolve(q, ctx, doc, menu)
         head = f'<div class="hlist"><h2>{esc(title)}</h2>'
+        facts, shown = self._dismissals(ctx, actor)
+        hidden = shown.hidden if shown is not None else {}
+        if shown is not None and shown.error:
+            from .dismiss import UNREADABLE
+
+            head += f'<p class="calm">{esc(UNREADABLE)}</p>'
         if its is not None:
+            if gone := sum(i.id in hidden for i in its):
+                head += f'<p class="muted">{gone} dismissed: see <a href="/">the home page</a>.</p>'
+                its = [i for i in its if i.id not in hidden]
             body = (
-                "".join(self._card(i, ctx.now, ctx) for i in its[:LIST_CAP])
+                "".join(
+                    self._card(i, ctx.now, ctx, self._dismiss_form(i, facts, shown, actor))
+                    for i in its[:LIST_CAP]
+                )
                 or '<p class="calm">Nothing here.</p>'
             )
             more = (
@@ -1518,6 +1641,9 @@ class HudSite:
             return f"{head}{body}{more}</div>"
         assert g is not None
         out = [head, f'<p class="lead">{g.tag} {esc(g.sentence)}</p>']
+        behind = {r.key for r in g.readings} | {sid for sid, _last in g.silent}
+        if gone := sum(bool(behind.intersection(m.card.of)) for m in hidden.values()):
+            out.append(f'<p class="muted">{gone} dismissed by you.</p>')
         if tile:
             out.append(f'<p><a href="{esc(tile)}">tile view</a></p>')
         if not g.mapped:
@@ -1648,6 +1774,23 @@ class HudSite:
                 )
         return "".join(out)
 
+    def _on_reading(self, facts: Any, shown: Any, actor: str | None, r: Reading) -> str:
+        """Dismiss or Undo on the page of one reading."""
+        if shown is None or shown.error or (card := facts.reading_card(r.key)) is None:
+            return ""
+        ident, of = card
+        if mark := shown.mark(facts, ident, of, r.state):
+            return (
+                f'<div class="calm">{esc(mark.said)}'
+                f"{self.dismissals.undo_form(mark.handle, actor, 'reading')}</div>"
+            )
+        if not facts.dismissable(of):
+            return ""
+        from .dismiss import colour
+
+        handle = shown.handle(facts, ident, of)
+        return self.dismissals.choices_form(handle, actor, colour(r.state))
+
     def _one(
         self,
         ctx: Ctx,
@@ -1656,6 +1799,7 @@ class HudSite:
         item: str,
         q: Mapping[str, str] | None = None,
         sender_of: str = "",
+        actor: str | None = None,
     ) -> str:
         """The page of one reading: what it is, when, where, what to do, and the raw text last."""
         q = q or {}
@@ -1674,6 +1818,11 @@ class HudSite:
                 f'<p class="calm">{esc(NOT_REPORTED)}</p>{back}</div>'
             )
         out = []
+        facts, shown = self._dismissals(ctx, actor)
+        if shown is not None and shown.error:
+            from .dismiss import UNREADABLE
+
+            out.append(f'<p class="calm">{esc(UNREADABLE)}</p>')
         for t in told:
             r = t.reading
             table = "".join(
@@ -1687,7 +1836,8 @@ class HudSite:
             out.append(
                 f"<h2>{state_html(r.state)} {esc(r.name)}</h2>{flash}{lead}"
                 f'{self._send_html(ctx, r, q, sender_of)}<dl class="facts">{table}</dl>'
-                f"{ctx.trend_html(r, t.trend)}{what}<details><summary>Technical text</summary>"
+                f"{ctx.trend_html(r, t.trend)}{what}{self._on_reading(facts, shown, actor, r)}"
+                "<details><summary>Technical text</summary>"
                 f"<p><code>{esc(t.technical)}</code></p>"
                 f"<p>id <code>{esc(r.key)}</code></p></details>"
             )

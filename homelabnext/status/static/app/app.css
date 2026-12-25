@@ -149,6 +149,11 @@ a.card:active, a.row:active { background: var(--up); }
 .btn.no { color: #ffb3b3; }
 .btn:disabled { color: var(--mut); background: var(--up); cursor: default; }
 .btn.wide { width: 100%; margin-top: 14px; }
+.pick { display: grid; gap: 8px; margin: 12px 0; }
+.pick .btn.wide { margin-top: 0; }
+.gone { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; margin: 12px 0; background: var(--pan); border-radius: 16px; }
+.gone > span { flex: 1; font-size: .9375rem; }
+.pick .btn[aria-pressed="true"] { outline: 2px solid var(--teal); }
 dl { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 7px 14px; font-size: .9375rem; }
 dt { color: var(--mut); overflow-wrap: break-word; }
 
@@ -236,6 +241,8 @@ pre { background: var(--pan); padding: 12px; border-radius: 12px; margin: 0 0 12
 
 /* deciding */
 .btns { display: flex; flex-wrap: wrap; gap: 10px; }
+.card > .btns { margin-top: 14px; }
+.card > .btns .btn { flex: 1 1 8rem; }
 #bar .btns .btn { width: auto; flex: 1 1 4.5rem; }
 #bar .btns .btn.small { flex: 0 1 auto; min-width: 4rem; }
 #bar .btns .hold { flex: 3 1 9rem; }

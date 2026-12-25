@@ -474,6 +474,24 @@ def broken_words(broken: str, reason: str) -> str:
     return _plurals(broken.replace("{n}", n)) if re.fullmatch(r"[1-9][0-9]*", n) else ""
 
 
+def names(name: str, item: str) -> bool:
+    """Whether a name of a views list stands for this item: the item itself, or one series of it
+    (``name:label``, ``name@digest`` or ``name:label@digest``)."""
+    return item == name or item.startswith((f"{name}:", f"{name}@"))
+
+
+def found_wrong(reason: str) -> float | None:
+    """The number of wrong things a check found, for a check that counts them (it wants none);
+    None for every other text, an age or a measure among them."""
+    m = _PROBED.fullmatch(_raw_reason(reason))
+    if m is None or m[2].lower() != "eq" or not re.fullmatch(r"0+(?:\.0+)?", m[3]):
+        return None
+    try:
+        return float(m[1])
+    except ValueError:
+        return None
+
+
 #: what stands behind the finding of a check that does not hold: its name
 CHECK = "Check: "
 

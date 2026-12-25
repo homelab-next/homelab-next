@@ -26,6 +26,7 @@ from homelabnext.registry.model import load
 from homelabnext.state import StateStore
 from homelabnext.status.dispatch import UNREACHABLE, UNSENT, occurrence_of, send
 from homelabnext.status.hub import StatusHub
+from homelabnext.status.hud_store import item_id
 from homelabnext.status.mapping import Draft
 from homelabnext.status.model import iso, parse_iso, sources_from_registry
 from homelabnext.status.scheduler import SourceResult
@@ -734,3 +735,46 @@ def test_the_command_hands_its_settings_on(short, monkeypatch):
         (3600, "agent.job.submit"),
         (46800, "agent.job.send"),
     ]
+
+
+# -- an episode of the hub's item store ---------------------------------------------------------
+
+
+def _episode(number: int, item: str = ITEM) -> str:
+    return f"{item_id(item)}.{number}"
+
+
+def test_the_episode_of_the_item_is_taken_on_the_hubs_word_once(short, broker):
+    _write_state(short)
+    _views(short)
+    at = [NOW]
+    sender = _sender(short, broker.path, clock=lambda: at[0])
+    assert _post(sender, occurrence=_episode(1))["code"] == "sent"
+    assert _post(sender, occurrence=_episode(1))["code"] == "already-sent"
+    assert _post(sender, occurrence=_episode(2))["code"] == "recent", "the hold still binds"
+    at[0] += 3601
+    _write_state(short, _record(expires_at=iso(NOW + 9999)))
+    assert _post(sender, occurrence=_episode(1))["code"] == "already-sent"
+    assert _post(sender, occurrence=_episode(2))["code"] == "sent", "a new episode, a new job"
+    assert [j["idempotency_key"] for j in _jobs(short)] == [
+        "hub-" + hashlib.sha256(f"{ITEM}\n{_episode(n)}".encode()).hexdigest() for n in (1, 2)
+    ]
+
+
+def test_an_episode_of_another_item_and_of_an_ok_item_sends_nothing(short, ready):
+    other = _episode(1, "metrics-alerts/metrics/other")
+    assert _post(ready, occurrence=other)["code"] == "changed"
+    assert _post(ready, occurrence="abc.1")["code"] == "bad-request"
+    _write_state(short, _record("ok"))
+    assert _post(ready, occurrence=_episode(1))["code"] == "not-needed"
+    assert _jobs(short) == []
+
+
+def test_occurrence_of_names_the_episode_with_a_store_and_the_time_without():
+    record = _record()
+    assert occurrence_of(record, 60, NOW) == SINCE
+    ident = item_id(ITEM)
+    for rows, number in (({}, 1), ({ident: ("open", 4)}, 4), ({ident: ("cleared", 4)}, 4),
+                         ({ident: ("closed", 4)}, 5)):  # fmt: skip
+        assert occurrence_of(record, 60, NOW, key=ITEM, episodes=rows) == f"{ident}.{number}"
+    assert occurrence_of(_record("ok"), 60, NOW, key=ITEM, episodes={}) is None

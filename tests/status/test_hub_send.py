@@ -31,6 +31,8 @@ from homelabnext.status.agents import ActivityStore
 from homelabnext.status.agents.pages import AgentSite
 from homelabnext.status.app import AppSite
 from homelabnext.status.approvals import ApprovalsSite
+from homelabnext.status.dismiss import DismissSite
+from homelabnext.status.hud_store import HudStore
 from homelabnext.status.model import iso
 from homelabnext.status.send_site import SendSite
 from homelabnext.status.sender import Sender, serve
@@ -74,7 +76,7 @@ class Jobs:
 
 
 class Rig:
-    def __init__(self, tmp_path, short, *, sender=True, listen=True):
+    def __init__(self, tmp_path, short, *, sender=True, listen=True, items=False):
         self.tmp = tmp_path
         self.lab = Lab(tmp_path)
         words = self.lab.views["words"].setdefault("sources", {})
@@ -108,6 +110,13 @@ class Rig:
             else None
         )  # fmt: skip
         self.lab.site.sender = self.site
+        self.store = None
+        if items:  # before the server: it takes the routes it serves from the site
+            self.store = HudStore(tmp_path / "person.sqlite", clock=clock)
+            self.lab.site.dismissals = DismissSite(
+                self.approvals, self.store, self.lab.site, self.lab.views
+            )
+            self.site.episodes = lambda: self.store.read()[0]
         self.app = AppSite(self.lab.site, approvals=self.approvals)
         agents = AgentSite(
             ActivityStore(tmp_path / "activity.db", clock=clock),
@@ -164,9 +173,10 @@ class Rig:
     def form(self, headers=APPROVER):
         """The hidden fields of the confirm step, as the hub drew them."""
         page = self.page("&send=1", headers)
+        step = re.search(rf'<form method="post" action="{door.DISPATCH}".*?</form>', page, re.S)
         return {
             n: html.unescape(v)
-            for n, v in re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', page)
+            for n, v in re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', step[0])
         }
 
     def post(self, form, headers=APPROVER, *, origin="same", accept=None, path=door.DISPATCH):
@@ -623,7 +633,11 @@ def test_serve_draws_the_button_only_with_a_socket_a_ledger_and_the_door(capsys,
     assert built(rig.approvals) is None and capsys.readouterr().err == ""
     args.sender_socket = str(rig.socket)
     assert built(None) is None and "no button without" in capsys.readouterr().err
-    assert built(rig.approvals).ready()
+    assert built(rig.approvals).ready() and built(rig.approvals).episodes is None
+    store = HudStore(short / "person.sqlite", clock=rig.lab.clock)
+    on = DismissSite(rig.approvals, store, rig.lab.site, rig.lab.views)
+    wired = cli._send_site(args, rig.lab.specs, rig.lab.views, rig.approvals, None, None, on)
+    assert wired.episodes() == {}
     args.sender_ledger = None
     assert built(rig.approvals) is None
     assert send_site.READING_PAGE == hud.LIST

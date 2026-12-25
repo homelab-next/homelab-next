@@ -18,6 +18,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from .hub import effective_state, left_ok_at
+from .hud_store import episode, item_id
 from .model import SourceSpec, parse_iso
 from .products import reads_alerts
 
@@ -56,14 +57,25 @@ def lists_only(spec: SourceSpec) -> bool:
     return reads_alerts(spec)
 
 
-def occurrence_of(record: Mapping[str, Any], interval_s: float, now: float) -> str | None:
-    """The occurrence of the state-file record ``{"latest", "history", "since"}``: the time the
-    item left OK, or None while it reads OK.  An OK spell shorter than
-    :data:`.hub.OK_PASSES` intervals of its source does not end the episode.  A stale item whose
-    last reading was OK is named by the time that reading expired."""
+def occurrence_of(
+    record: Mapping[str, Any],
+    interval_s: float,
+    now: float,
+    *,
+    key: str = "",
+    episodes: Mapping[str, tuple[str, int]] | None = None,
+) -> str | None:
+    """The occurrence of the state-file record ``{"latest", "history", "since"}``, or None while
+    it reads OK.  With ``episodes`` (the item store of the hub) it is ``<item id>.<episode>``.
+    Without, the time the item left OK: an OK spell shorter than :data:`.hub.OK_PASSES` intervals
+    of its source does not end the episode, and a stale item whose last reading was OK is named by
+    the time that reading expired."""
     latest = record["latest"]
     if effective_state(latest, now) == "ok":
         return None
+    if episodes is not None:  # the hub's item store (``key``: the reading's) says which episode
+        ident = item_id(key)
+        return f"{ident}.{episode(episodes.get(ident))}"
     if latest["state"] == "ok":
         return str(latest["expires_at"])
     history = record.get("history") or [[latest["observed_at"], latest["state"]]]

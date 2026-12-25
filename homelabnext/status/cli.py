@@ -260,6 +260,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         action="store_true",
         help="fail when the views name no message categories (a hub that sends by category)",
     )
+    p.add_argument(
+        "--require-security",
+        action="store_true",
+        help="fail when a source of alerts does not say security: true or false (a hub with "
+        "--item-store)",
+    )
     common(p, state=True)
     p = sub.add_parser("collect", help="one collection pass over the due sources")
     common(p, state=True)
@@ -314,6 +320,17 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     p.add_argument(
         "--person-store", metavar="FILE", help="the settings persons saved on serve's /settings"
     )
+    p.add_argument(
+        "--item-store",
+        action="store_true",
+        help="keep each item's episodes and the dismissals in the --person-store file (needs "
+        "--views): an ended dismissal is returned here, and a dismissed item sends nothing",
+    )
+    p.add_argument(
+        "--registers",
+        help="with --item-store: the register files serve reads, so that the cards are the "
+        "page's own",
+    )
     agents_opt(p)
     p = sub.add_parser("render", help="write the static page and status.json")
     common(p, views=True, state=True)
@@ -353,6 +370,12 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         type=int,
         default=6,
         help="the sender's limit, said before a send (default 6)",
+    )
+    p.add_argument(
+        "--item-store",
+        action="store_true",
+        help="Dismiss and Undo, kept in the --person-store file (needs approvals: in --agents "
+        "and a hud: block in --views)",
     )
     common(p, views=True, state=True)
     remote_opts(p, 8099)
@@ -594,6 +617,10 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         if args.require_messages and not doc.get("messages"):
             print(f"hnx status views: {args.file} has no messages block", file=sys.stderr)
             return 1
+        if args.require_security and (missing := messages.security_problems(doc, specs)):
+            for line in missing:
+                print(f"hnx status views: {line}", file=sys.stderr)
+            return 1
         ok = f"views: ok ({args.file}: {len(doc['menu'])} menu entries)"
         if args.preview is None:
             print(ok)
@@ -610,6 +637,9 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         print(f"hnx status: {exc}", file=sys.stderr)
         return 2
     if args.cmd == "collect":
+        if args.item_store and not (args.person_store and args.views):
+            print("hnx status collect: --item-store needs --person-store, --views", file=sys.stderr)
+            return 2
         if args.messages != "off":
             missing = [
                 flag
@@ -713,6 +743,19 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     settings = _settings_site(args, views, approvals, clock)
     if hud is not None:
         hud.messages = settings
+    if getattr(args, "item_store", False):
+        if hud is None or approvals is None or not args.person_store:
+            print(
+                "hnx status serve: --item-store: no Dismiss without --person-store, approvals: in "
+                "--agents and hud: in --views",
+                file=sys.stderr,
+            )
+        else:
+            from .dismiss import DismissSite
+            from .hud_store import HudStore
+
+            items = HudStore(args.person_store, clock=clock)
+            hud.dismissals = DismissSite(approvals, items, hud, views)
     document = DocumentMemo(
         lambda: _document(args, reg, specs, views, clock, site, approvals=served, maps=maps),
         lambda: _document_inputs(args, store),
@@ -720,7 +763,9 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     )
     try:
         orchestration = _orchestration_site(args, clock)
-        sender = _send_site(args, specs, views, approvals, orchestration, site)
+        sender = _send_site(
+            args, specs, views, approvals, orchestration, site, hud and hud.dismissals
+        )
         if hud is not None:
             hud.sender = sender
         srv = make_server(
@@ -1017,7 +1062,7 @@ def _settings_site(args, views, approvals, clock: Callable[[], float]):
     return SettingsSite(approvals, store, views, mode=args.messages)
 
 
-def _send_site(args, specs, views, approvals, orchestration, agents):
+def _send_site(args, specs, views, approvals, orchestration, agents, dismissals=None):
     """ "Send an agent", with ``--sender-socket``; without the Approvals page's door or the
     sender's ledger there is none, and that is said."""
     if not args.sender_socket:
@@ -1041,6 +1086,8 @@ def _send_site(args, specs, views, approvals, orchestration, agents):
         max_per_hour=args.sender_max_per_hour,
         jobs=orchestration.store.jobs if orchestration is not None else None,
         sessions=agents.store.sessions if agents is not None else None,
+        # with the item store, its episodes name the occurrence a send is for
+        episodes=(lambda: dismissals.store.read()[0]) if dismissals is not None else None,
     )
 
 
@@ -1250,7 +1297,38 @@ def _topic_sender(reg, topic: str):
     return NtfySender(default_topic=topic, resolver=Resolver(reg))
 
 
-def _messages(args, reg, specs, hub, clock: Callable[[], float]) -> int:
+def _item_facts(args, reg, specs, hub, clock: Callable[[], float]):
+    """``(store, facts)`` for ``--item-store``: the hub's state read as the pages read it."""
+    from .dismiss import Facts
+    from .hud import HudSite
+    from .hud_store import HudStore
+
+    views = load_views(args.views, reg, specs)
+    names = _names(reg, None, _registers_site(args, clock))
+    hud = HudSite(views, specs, clock=clock, names=names, details=hub.details)
+    now = hub.clock()
+    ctx = hud.context(
+        {"menu": [], "observations": hub.observations(now), "sources": hub.sources(now)}
+    )
+    return HudStore(args.person_store, clock=clock), Facts(views, ctx)
+
+
+def _sweep_items(args, reg, specs, hub, clock: Callable[[], float]) -> int:
+    """The item store's part of a collection (:func:`.dismiss.sweep`).  A failure is said and
+    makes the run fail; the collection itself goes on."""
+    from .dismiss import sweep
+
+    try:
+        returned = sweep(*_item_facts(args, reg, specs, hub, clock))
+    except Exception as exc:
+        print(f"hnx status collect: item store: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+    if returned:
+        print(f"dismissals returned: {returned}")
+    return 0
+
+
+def _messages(args, reg, specs, hub, clock: Callable[[], float], *, mute: bool = True) -> int:
     """The messages by category (:mod:`.messages`).  The collection is done and saved already: a
     failure here is said and makes the run fail, and what was not sent is tried again."""
     from homelabnext.notify import CeilingSender, Notifier
@@ -1294,10 +1372,20 @@ def _messages(args, reg, specs, hub, clock: Callable[[], float]) -> int:
     )
     word = "sent" if live else "written, not sent"
     count = 0
+    quiet: set[str] = set()
+    # after a failed sweep the episodes are not recorded: what is dismissed is unknown too
+    if mute and getattr(args, "item_store", False):
+        from .dismiss import muted
+
+        try:
+            quiet = muted(*_item_facts(args, reg, specs, hub, clock))
+        except Exception as exc:  # what is dismissed is unknown: everything is sent
+            print(f"hnx status collect: item store: {type(exc).__name__}: {exc}", file=sys.stderr)
+            code = 1
     # each on its own: a change that cannot be told or marked told never holds back an alert
     for part in (
         lambda: messages.announce(store, views, sender) if store is not None else 0,
-        lambda: len(messages.send(hub, views, notifier, people)),
+        lambda: len(messages.send(hub, views, notifier, people, muted=quiet)),
     ):
         try:
             count += part()
@@ -1340,6 +1428,11 @@ def _collect(args, reg, specs, clock: Callable[[], float], store=None) -> int:
         todo = [s for s in specs if s.polled]
     else:
         todo = due(specs, hub.last_attempts(), clock())
+    swept = 0
+    if getattr(
+        args, "item_store", False
+    ):  # before the reads: what aged out while nobody collected is seen too
+        swept = _sweep_items(args, reg, specs, hub, clock)
     results = Scheduler().run(todo, ctx)
     for r in results:
         hub.record(r)
@@ -1363,9 +1456,12 @@ def _collect(args, reg, specs, clock: Callable[[], float], store=None) -> int:
         sent = hub.notify(notifier)
         print(f"notifications sent: {len(sent)}")
     code = 0
+    if getattr(args, "item_store", False):  # before the messages: they ask what is dismissed now
+        swept |= _sweep_items(args, reg, specs, hub, clock)
     running = {"on": "messages", "shadow": "messages-shadow"}.get(args.messages)
     messages.forget_others(hub.store, running)
     if args.messages != "off":
-        code = _messages(args, reg, specs, hub, clock)
+        code = _messages(args, reg, specs, hub, clock, mute=not swept)
+    code |= swept
     print(f"collected {len(results)} source(s) into {args.state}")
     return code

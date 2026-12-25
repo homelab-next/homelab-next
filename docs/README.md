@@ -65,7 +65,7 @@ generated and checked the same way.
 
 ## Decisions, status and scripts
 
-- [Status hub](status.md) ([[status]]): <!-- hnx:gen:summary:status.md -->The status hub, read-only but for a few writes: sources, views, collector, mTLS edge, Approvals, messages, registers, phone app and sending an agent.<!-- /hnx:gen -->
+- [Status hub](status.md) ([[status]]): <!-- hnx:gen:summary:status.md -->The status hub, read-only but for a few writes: sources, views, collector, mTLS edge, Approvals, messages, registers, phone app, sending an agent and Dismiss.<!-- /hnx:gen -->
 - [Status source catalog](status/sources.md) ([[status/sources|status sources]]): <!-- hnx:gen:summary:status/sources.md -->The status hub menu: every status source a service offers, with its module, kind, interval, stale-after window and what it reports.<!-- /hnx:gen -->
 - [Architecture decision log](adr/README.md) ([[adr/README|ADRs]]): <!-- hnx:gen:summary:adr/README.md -->Index of the architecture decision log: how ADRs are numbered and checked, with a one-line entry per decision.<!-- /hnx:gen -->
 - [Threat models](threat-models/README.md) ([[threat-models/README|threat models]]): <!-- hnx:gen:summary:threat-models/README.md -->Threat models, one per component: a 15-minute template (assets, entry points, STRIDE, controls, gaps) and the first two, the command broker and the LLM gateway.<!-- /hnx:gen -->

@@ -67,6 +67,11 @@ words:
       title: Scheduled jobs
       needs: the records of each host's last job run, delivered to the hub
 
+# a source of alerts says whether it reports security alerts, which have no Dismiss
+# (docs/status.md, "Dismiss and Undo")
+sources:
+  metrics-alerts: {security: false}
+
 hud:
   sections:
     alarms: {select: {sources: [metrics-alerts]}, opens: fleet}

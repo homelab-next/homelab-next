@@ -25,9 +25,10 @@ A ``POST`` is answered only on a route of the closed list :data:`homelabnext.sta
 that a configured page site serves, and every write passes that door (front door, approver group,
 same-origin, a form token): ``/approvals/decide`` with the Approvals page
 (:mod:`homelabnext.status.approvals`, which also binds the digest the person saw),
-``/settings/notify`` with the message settings (:mod:`homelabnext.status.settings_page`) and
-``/item/dispatch`` with "Send an agent" (:mod:`homelabnext.status.send_site`).  Every other
-``POST`` is ``405``.
+``/settings/notify`` with the message settings (:mod:`homelabnext.status.settings_page`),
+``/item/dispatch`` with "Send an agent" (:mod:`homelabnext.status.send_site`) and
+``/item/dismiss`` and ``/item/undo`` with the item store (:mod:`homelabnext.status.dismiss`).  Every
+other ``POST`` is ``405``.
 Each request builds the document from the state file only -- it never calls a source -- so a hung
 or blackholed source cannot stall the console (O-07); collection runs elsewhere
 (``hnx status collect``).  ``hnx status serve`` builds it through a :class:`DocumentMemo`: one
@@ -595,6 +596,18 @@ def make_server(
             return approvals.decide(document(), client, headers, read)
 
         writers[door.DECIDE] = (lambda *a: approvals.refuse(*a), decide)
+    dismissals = hud.dismissals if hud is not None else None
+    if dismissals is not None:
+        from . import dismiss
+
+        for route, name in (
+            (dismiss.DISMISS, dismiss.VIEW_DISMISS),
+            (dismiss.UNDO, dismiss.VIEW_UNDO),
+        ):
+            writers[route] = (
+                lambda *a, name=name: dismissals.refuse(name, *a),
+                lambda *a, route=route: dismissals.write(route, document, *a),
+            )
     if settings is not None:
 
         def notify(client: str | None, headers: Any, read: Callable[[int], bytes]) -> Any:
@@ -723,6 +736,9 @@ def make_server(
                 return
             route, _, query = self.path.partition("?")
             client = self._client()
+            if route.startswith("/item/") and route in writers:  # a link never acts
+                self._reply(405, "text/plain; charset=utf-8", b"POST only\n", {"Allow": "POST"})
+                return
             if route in ("/", "/index.html") and hud is not None and agents is not None:
                 # the two routes with two readers: a request that passes the front door and holds
                 # a viewer group is granted red and gets the HUD (/) or the named view
@@ -734,7 +750,8 @@ def make_server(
                     if named:
                         reply = hud.panels(document(), at=route)
                     else:
-                        reply = hud.root(query, document(), user)
+                        actor = hud.actor(client, self.headers, user)
+                        reply = hud.root(query, document(), user, actor=actor)
                     if agents.access_log is not None:
                         agents.access_log.append_throttled(user, "index.html" if named else "hud")
                     self._reply(*reply)
@@ -824,11 +841,12 @@ def make_server(
                     return None
                 doc = document()
                 for site in withheld:
-                    kw = {"user": decision.user or ""} if site is hud else {}
-                    if site is hud and sender is not None:
-                        kw["may_send"] = sender.approvals.may_decide(
-                            client, self.headers, kw["user"]
-                        )
+                    kw = {}
+                    if site is hud:
+                        user = decision.user or ""
+                        kw = {"user": user, "actor": hud.actor(client, self.headers, user)}
+                        if sender is not None:
+                            kw["may_send"] = sender.approvals.may_decide(client, self.headers, user)
                     if hit := site.handle(route, query, doc, **kw):
                         if agents.access_log is not None:
                             agents.access_log.append(decision.user or "", route.lstrip("/"))
