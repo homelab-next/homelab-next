@@ -259,14 +259,15 @@ def _shortest_cycle(adj: Mapping[str, list[str]], members: list[str]) -> list[st
 def order(g: Graph) -> tuple[list[list[str]], list[dict[str, Any]]]:
     """``(tiers, cycles)``: tiers by longest path, or no tiers and every cycle by name."""
     adj: dict[str, list[str]] = {n: [] for n in sorted(g.nodes)}
-    for e in g.edges:
+    edges = sorted(g.edges, key=_edge_key)
+    for e in edges:
         if e.dst not in adj[e.src]:
             adj[e.src].append(e.dst)
     parts = _components(adj)
     cycles = []
     for members in sorted(p for p in parts if len(p) > 1):
         path = _shortest_cycle(adj, members)
-        inside = [e for e in g.edges if e.src in members and e.dst in members]
+        inside = [e for e in edges if e.src in members and e.dst in members]
         cycles.append(
             {
                 "members": members,
