@@ -11,6 +11,14 @@ argument_specs:
         type: str
         description: 'The engine backend: vulkan (Mesa), sycl (Intel oneAPI), cuda (NVIDIA, CDI devices) or cpu; the image must be that backend''s build.'
         default: vulkan
+      llamacpp_program: &a_program
+        type: str
+        description: 'The program that serves: llama-server, or sensenova-decision (the SenseNova-Decision program in an image the site builds; decision mode on vulkan only, served model SenseNova-Decision).'
+        default: llama-server
+      llamacpp_max_inflight: &a_max_inflight
+        type: int
+        description: 'sensenova-decision only: requests in hand before it answers 503 (it works on one at a time), 1 to 64.'
+        default: 8
       llamacpp_image: &a_image
         type: str
         description: repository:tag@sha256:<digest> of the llama-server image (the tag server-vulkan-b<N>, server-intel-b<N>, server-cuda-b<N> or server-b<N> for the backend).
@@ -18,6 +26,10 @@ argument_specs:
       llamacpp_image_archive: &a_image_archive
         type: path
         description: 'A local docker save of the pinned image (guest path), loaded when the daemon lacks the digest (the guest cannot pull: its egress is default-deny); empty: pull.'
+        default: ''
+      llamacpp_image_archive_sha256: &a_image_archive_sha256
+        type: str
+        description: 'The sha256 of the archive file, checked before anything is loaded; required with an archive for llamacpp_program sensenova-decision.'
         default: ''
       llamacpp_bind: &a_bind
         type: str
@@ -198,8 +210,11 @@ argument_specs:
     options:
       llamacpp_logical_id: *logical
       llamacpp_backend: *a_backend
+      llamacpp_program: *a_program
+      llamacpp_max_inflight: *a_max_inflight
       llamacpp_image: *a_image
       llamacpp_image_archive: *a_image_archive
+      llamacpp_image_archive_sha256: *a_image_archive_sha256
       llamacpp_bind: *a_bind
       llamacpp_port: *a_port
       llamacpp_dir: *a_dir
@@ -248,8 +263,11 @@ argument_specs:
     options:
       llamacpp_logical_id: *logical
       llamacpp_backend: *a_backend
+      llamacpp_program: *a_program
+      llamacpp_max_inflight: *a_max_inflight
       llamacpp_image: *a_image
       llamacpp_image_archive: *a_image_archive
+      llamacpp_image_archive_sha256: *a_image_archive_sha256
       llamacpp_bind: *a_bind
       llamacpp_port: *a_port
       llamacpp_dir: *a_dir
@@ -307,8 +325,11 @@ argument_specs:
     options:
       llamacpp_logical_id: *logical
       llamacpp_backend: *a_backend
+      llamacpp_program: *a_program
+      llamacpp_max_inflight: *a_max_inflight
       llamacpp_image: *a_image
       llamacpp_image_archive: *a_image_archive
+      llamacpp_image_archive_sha256: *a_image_archive_sha256
       llamacpp_bind: *a_bind
       llamacpp_port: *a_port
       llamacpp_dir: *a_dir

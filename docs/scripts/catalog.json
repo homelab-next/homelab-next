@@ -2531,6 +2531,24 @@
     },
     {
       "exit": {
+        "0": "the program stopped cleanly",
+        "1": "no render node this user may open"
+      },
+      "id": "llamacpp-sensenova-starter",
+      "inputs": "SENSENOVA_DECISION_MODEL (the model file); /dev/dri/renderD*",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "the program's own answers on stdout",
+      "owner": "platform",
+      "path": "modules/llamacpp/image-sensenova/run.sh",
+      "purpose": "Start the SenseNova-Decision program on a graphics card it may open, never on the CPU.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "every named line appeared and every occurrence of it matched",
         "1": "a named line did not appear within its timeout, an occurrence did not match, the journal could not be read, or the server exited first",
         "2": "usage error, an unreadable configuration or a pattern that is not a regular expression"

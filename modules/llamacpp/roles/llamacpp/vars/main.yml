@@ -16,6 +16,16 @@ llamacpp_tag_prefix:
   cuda: server-cuda-
   cpu: server-
 llamacpp_gpu_backends: [vulkan, sycl, cuda]
+# the second program (llamacpp_program: sensenova-decision): its image tag (version and first 12 hex
+# of the source commit), the one model name its server takes, and where the image keeps it
+llamacpp_programs: [llama-server, sensenova-decision]
+llamacpp_sensenova_tag_pattern: '^sensenova-vulkan-[0-9]{1,4}([.][0-9]{1,4}){2}-[0-9a-f]{12}\Z'
+llamacpp_sensenova_model_name: SenseNova-Decision
+llamacpp_sensenova_dir: /opt/sensenova
+llamacpp_sensenova_request_mib: 1
+llamacpp_tag_pattern: >-
+  {{ llamacpp_sensenova_tag_pattern if llamacpp_program == 'sensenova-decision'
+     else '^' ~ llamacpp_tag_prefix[llamacpp_backend] ~ 'b[0-9]{1,6}\Z' }}
 llamacpp_render_backends: [vulkan, sycl]
 llamacpp_repository: "{{ llamacpp_image.split('@')[0].rsplit(':', 1)[0] }}"
 llamacpp_tag: "{{ llamacpp_image.split('@')[0].rsplit(':', 1)[1] | default('') }}"
@@ -138,6 +148,32 @@ llamacpp_command: >-
      + (['--yarn-orig-ctx', llamacpp_extra_args.yarn_orig_ctx | string] if llamacpp_extra_args.yarn_orig_ctx is defined else [])
      + (['--spec-type', 'draft-mtp'] if llamacpp_extra_args.spec_type | default('none') == 'draft-mtp' else [])
      + (['--spec-draft-n-max', llamacpp_extra_args.spec_draft_n_max | string] if llamacpp_extra_args.spec_draft_n_max is defined else []) }}
+# The second program's arguments (the image's entrypoint is its Python server). --media-root is an
+# empty, read-only folder of the image, so no picture or video path in a request can be read.
+llamacpp_sensenova_command: >-
+  {{ ['--host', '0.0.0.0', '--port', llamacpp_container_port | string,
+      '--model-name', llamacpp_served_model_name,
+      '--media-root', llamacpp_sensenova_dir ~ '/media',
+      '--max-request-mib', llamacpp_sensenova_request_mib | string,
+      '--max-inflight', llamacpp_max_inflight | string] }}
+# The second program reads the model and the context cap from its environment (its server starts
+# run.sh --worker, which gives the program the file).
+llamacpp_sensenova_environment:
+  HOME: "{{ llamacpp_container_cache_dir }}"
+  XDG_CACHE_HOME: "{{ llamacpp_container_cache_dir }}"
+  SENSENOVA_DECISION_MODEL: "{{ llamacpp_container_models_dir }}/{{ llamacpp_model_file }}"
+  SENSENOVA_DECISION_MAX_CTX: "{{ llamacpp_context_size | int }}"
+# no curl in that image: python3 asks /health (503 once the worker is gone, which raises)
+llamacpp_sensenova_healthcheck:
+  test:
+    - CMD
+    - python3
+    - -c
+    - "import urllib.request as u; u.urlopen('http://localhost:{{ llamacpp_container_port }}/health', timeout=4)"
+  interval: 30s
+  timeout: 5s
+  retries: 5
+  start_period: 600s
 # the most -t / -tb may be (the manifest schema's most vCPUs a footprint may have)
 llamacpp_threads_max: 256
 # the CDI spec the cuda container's devices come from (the precheck compares its device majors with the live nodes)

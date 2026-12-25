@@ -48,7 +48,9 @@
           reason: the model store's directory of the one GGUF entry served, mounted read-only
       compose_app_spec:
         services:
-          llamacpp: "{{ llamacpp_service_base | combine(llamacpp_gpu_extra) | combine({'group_add': llamacpp_groups}) }}"
+          llamacpp: >-
+            {{ llamacpp_service_base | combine(llamacpp_program_extra) | combine(llamacpp_gpu_extra)
+               | combine({'group_add': llamacpp_groups}) }}
   vars:
     llamacpp_models_gid_value: "{{ llamacpp_models_gid if llamacpp_models_gid | string != '' else (llamacpp_model_dir_stat.stat.gid | default('')) }}"
     llamacpp_render_gid_value: "{{ llamacpp_render_gid if llamacpp_render_gid | string != '' else (llamacpp_render_stat.stat.gid | default('')) }}"
@@ -75,6 +77,12 @@
         timeout: 5s
         retries: 5
         start_period: 600s
+    # the second program: its own arguments, environment and health check, a read-only root and an
+    # init process (its server handles no signal until the model is loaded). llama-server: nothing.
+    llamacpp_program_extra: >-
+      {{ {'command': llamacpp_sensenova_command, 'environment': llamacpp_sensenova_environment,
+          'healthcheck': llamacpp_sensenova_healthcheck, 'init': true, 'read_only': true}
+         if llamacpp_program == 'sensenova-decision' else {} }}
     # a GPU is handed over by its device only (a cpu backend has none): cuda by CDI name, one card,
     # a list of them or nvidia.com/gpu=all (llamacpp_gpu_indices); the groups are numbers
     llamacpp_gpu_extra: >-

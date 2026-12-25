@@ -5,7 +5,7 @@
 # {{ llamacpp_backend }} backend. The container has no restart policy of its own: this unit is its only
 # starter, so the power-cap and byte checks below run before every start, a reboot and a crash included.
 [Unit]
-Description=llama-server {{ llamacpp_logical_id }} ({{ llamacpp_served_model_name }})
+Description={{ 'SenseNova-Decision' if llamacpp_program == 'sensenova-decision' else 'llama-server' }} {{ llamacpp_logical_id }} ({{ llamacpp_served_model_name }})
 Requires=docker.service
 After=docker.service network-online.target
 Wants=network-online.target
