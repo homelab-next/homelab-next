@@ -165,6 +165,7 @@ _CARRIED = re.compile(
 )
 _LAST_CHECKED = re.compile(r"\blast checked:? (?:on )?(\d{4}-\d{2}-\d{2})", re.I)
 STATE_DIR = ".state"
+#: records of one path the snapshot does not show yet; at this many the sync is not running
 _STATE_BACKLOG = 200
 _STATE_NAME_MAX = 200
 _STATE_RECORD = re.compile(r"[0-9]{6}-[0-9a-f]{16}\.json")
@@ -1194,13 +1195,15 @@ class _Record:
 @dataclass(frozen=True)
 class _View:
     """What the server sees at a path: the bytes (None when there is no such file), their
-    revision, the newest state record when it still applies, and the next record number."""
+    revision, the newest state record when it still applies, the next record number and how many
+    records the snapshot does not show yet."""
 
     current: bytes | None
     revision: str
     pending: _Record | None
     next_seq: int
     outbox_note: bool
+    waiting: int = 0
 
 
 def _state_name(path: str) -> str:
@@ -2271,14 +2274,20 @@ class Vault(CallerAuth):
             newest = _load_record(out, path, name, records[-1])
             at = _revision(base or b"")
             # the records chain (each one's base is the one before's result): they apply while the
-            # snapshot is at the start of the chain or at any step of it
+            # snapshot is at the start of the chain or at any step of it. No more than the backlog
+            # can wait, so an older record is never the one the snapshot is at
             rec = newest
-            for file in reversed(records):
-                if file != records[-1]:
+            for later, file in enumerate(reversed(records[-_STATE_BACKLOG:])):
+                if later:
                     rec = _load_record(out, path, name, file)
                 if at in (rec.base, rec.revision):
                     return _View(
-                        newest.content, newest.revision, newest, next_seq, note is not None
+                        newest.content,
+                        newest.revision,
+                        newest,
+                        next_seq,
+                        note is not None,
+                        later + (at != rec.revision),
                     )
         cur = note if note is not None else base
         return _View(cur, _revision(cur or b""), None, next_seq, note is not None)
@@ -2382,7 +2391,7 @@ class Vault(CallerAuth):
                 return {"path": path, "revision": new_rev, "previous_revision": expected,
                         "written": False}  # fmt: skip
             name = _state_name(path)
-            if view.next_seq > _STATE_BACKLOG:
+            if view.waiting >= _STATE_BACKLOG:
                 raise ToolError("too many pending updates for this path: the sync is behind")
             record = {
                 "format": STATE_FORMAT,
@@ -2403,6 +2412,10 @@ class Vault(CallerAuth):
                 raise ToolError("the destination is refused (a link)") from None
             try:
                 self._publish(parent, file, (json.dumps(record, sort_keys=True) + "\n").encode())
+                # fewer than the backlog wait, so what is older than that has arrived
+                for old in _state_names(out, name)[: -(_STATE_BACKLOG + 1)]:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(old, dir_fd=parent)
             finally:
                 os.close(parent)
         return {"path": path, "revision": new_rev, "previous_revision": expected,
