@@ -1,0 +1,217 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Step 4 of ``hnx modules replace`` (:mod:`homelabnext.modules.replace`): each dataset that
+moves, exported from FROM and imported into the shadow of TO through the roles each manifest
+names under ``provides.slots.<slot>.migration``, hooks ``export`` and ``import``.  There is no
+other path: a role with no such hook stops the step before anything is exported.
+
+The round trip is the check: TO's own export of what it imported must hold the same files, sizes
+and digests.  The paths are the operator's to fetch (``--export``, then ``--reexport``); every
+run reads them again and compares them with what the record says."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+from pathlib import Path
+from typing import Any
+
+from homelabnext.modules import apply, remove
+from homelabnext.modules import importcheck as ic
+from homelabnext.modules.remove_lists import Stop
+from homelabnext.modules.replace import Files, Replacement, datasets
+from homelabnext.state import atomic_write_text
+
+Doc = dict[str, Any]
+
+
+def _hook(r: Replacement, mid: str, slot: str, key: str, hook: str) -> tuple[str, str]:
+    """``(group, role directory)`` of the role that runs ``hook`` for the module's slot."""
+    doc, where = r.mods[mid], r.tree.dirs[mid]
+    ref = doc["provides"]["slots"][slot].get("migration", {}).get(key)
+    files = {"role:" + e["file"].rstrip("/").rsplit("/", 1)[-1]: e["file"]
+             for e in doc.get("contributes", {}).get("roles", [])}  # fmt: skip
+    path = where / files[ref] if ref in files else None
+    tasks = path / "tasks" / f"{hook}.yml" if path else None
+    if tasks is None or not tasks.is_file() or tasks.is_symlink() or path.is_symlink():
+        raise Stop(
+            f"{mid} has no {hook} for the {slot} slot yet ({ref or 'no role named'} has no "
+            f"tasks/{hook}.yml; ADR-0040 plan steps 7 and 8): nothing was migrated"
+        )
+    hosts = doc.get("requires", {}).get("hosts", [])
+    role = next((h["role"] for h in hosts if ref in h.get("roles", [])), None)
+    if role is None:
+        raise Stop(f"{mid}: {ref} runs on no host role: its {hook} cannot be run")
+    return apply.module_group(mid, role), str(path)
+
+
+def _format(r: Replacement, slot: str) -> str:
+    offers = [r.mods[m]["provides"]["slots"][slot].get("migration", {}) for m in (r.frm, r.to)]
+    both = set(r.slots[slot].get("export_formats", []))
+    for offer in offers:
+        both &= set(offer.get("formats", []))
+    if not both:
+        raise Stop(f"{r.frm} and {r.to} share no export format for {slot}: nothing was migrated")
+    return sorted(both)[0]
+
+
+def _given(pairs: list[str], flag: str, keys: set[str]) -> dict[str, Path]:
+    out = {}
+    for x in pairs:
+        key, _, path = x.partition("=")
+        if key not in keys or not path or "{{" in path or "{%" in path:
+            raise ValueError(f"{flag} {x}: not MODULE.DATASET=DIR of a dataset that moves")
+        out[key] = Path(path).resolve()
+    return out
+
+
+def _manifest(path: Path, slot: str, fmt: str) -> Doc:
+    if path.is_symlink() or not path.is_dir():
+        raise Stop(f"export {path}: not a directory")
+    try:
+        doc = ic.build_manifest(path, slot, fmt)
+    except ic.ImportRefused as exc:
+        raise Stop(f"export {path}: {'; '.join(exc.problems[:3])}") from None
+    if not doc["totals"]["bytes"]:
+        raise Stop(f"export {path}: empty")
+    return doc
+
+
+def _run_hooks(
+    r: Replacement, args: argparse.Namespace, files: Files, run: remove.Runner,
+    name: str, items: list[tuple[str, str, str]], mid: str, key: str, hook: str,
+    paths: dict[str, str],
+) -> None:  # fmt: skip
+    """One play per dataset, run once (``state[name]``)."""
+    if files.state.get(name):
+        return
+    plays = []
+    for item, slot, instance in items:
+        group, role = _hook(r, mid, slot, key, hook)
+        given = {"hnx_dataset": item, "hnx_instance": instance, "hnx_format": _format(r, slot)}
+        if item in paths:
+            given["hnx_import_path"] = paths[item]
+        task = {"ansible.builtin.include_role": {"name": role, "tasks_from": hook}}
+        plays.append({"hosts": group, "become": True, "vars": given, "tasks": [task]})
+    book = files.beside(f"{name}.yml")
+    atomic_write_text(book, json.dumps(plays, indent=2) + "\n", mode=0o600)
+    remove._play(args, run, book)
+    files.state[name] = True
+    files.save()
+
+
+def _start_empty(args: argparse.Namespace, files: Files) -> None:
+    decided = files.state.get("start_empty")
+    if args.start_empty is not None:
+        if "migration" in files.doc or files.state.get("exports"):
+            raise Stop("--start-empty: this replacement is already migrating its data")
+        reason, who = args.start_empty.strip(), args.decided_by or ""
+        if len(reason) < 10 or not who:
+            raise Stop("--start-empty needs a reason (10 characters or more) and --decided-by")
+        decided = {"reason": reason, "decided_by": who}
+        files.state["start_empty"] = decided
+        files.doc["start_empty"] = decided
+        files.save()
+    if files.doc.get("start_empty") != decided:
+        raise Stop("the record's start_empty is not one this command recorded")
+
+
+def migrate(
+    r: Replacement, args: argparse.Namespace, files: Files, run: remove.Runner, now: dt.datetime
+) -> None:
+    stateful = [p for p in r.pairs if r.slots.get(p[0], {}).get("stateful")]
+    if not stateful:
+        if args.export or args.reexport or args.start_empty is not None:
+            raise Stop("no moving slot keeps data: nothing to migrate or to start empty")
+        if "migration" in files.doc or "start_empty" in files.doc:
+            raise Stop("the record migrates a slot that keeps no data")
+        return
+    _start_empty(args, files)
+    if "start_empty" in files.doc:
+        return
+    items = datasets(r)
+    if empty := sorted({p[0] for p in stateful} - {s for _, s, _ in items}):
+        raise Stop(
+            f"no dataset declares data in {', '.join(empty)}: there is nothing to export; to "
+            "start empty pass --start-empty REASON --decided-by WHO"
+        )
+    # every hook is looked for before anything is exported
+    for _, slot, _i in items:
+        _format(r, slot)
+        _hook(r, r.frm, slot, "export", "export")
+        _hook(r, r.to, slot, "import", "import")
+        _hook(r, r.to, slot, "export", "export")
+    keys = {k for k, _, _ in items}
+    exports = dict(files.state.get("exports", {}))
+    for key, path in _given(args.export, "--export", keys).items():
+        if key in exports and exports[key] != str(path) and files.state.get("import"):
+            raise Stop(f"--export {key}: another copy was already imported")
+        exports[key] = str(path)
+    _run_hooks(r, args, files, run, "export", items, r.frm, "export", "export", {})
+    files.state["exports"] = exports
+    files.state.setdefault("mark", now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    files.save()
+    if missing := sorted(keys - set(exports)):
+        raise Stop(
+            f"waiting for the export of {', '.join(missing)}: fetch each tree and pass "
+            "--export MODULE.DATASET=DIR"
+        )
+    fmts = {k: (s, _format(r, s)) for k, s, _ in items}
+    source = {k: _manifest(Path(exports[k]), *fmts[k]) for k in sorted(keys)}
+    combined, boundary = _combine(source)
+    digest = ic.manifest_sha256(combined)
+    if files.state.get("import") and files.state.get("imported") != digest:
+        raise Stop("an export is not the copy that was imported: it was changed or replaced")
+    files.state["imported"] = digest
+    _run_hooks(r, args, files, run, "import", items, r.to, "import", "import", exports)
+    _run_hooks(r, args, files, run, "reexport", items, r.to, "export", "export", {})
+    again = dict(files.state.get("reexports", {}))
+    again.update({k: str(p) for k, p in _given(args.reexport, "--reexport", keys).items()})
+    for key, path in again.items():
+        for other in exports.values():
+            a, b = Path(path), Path(other)
+            if a == b or a.is_relative_to(b) or b.is_relative_to(a):
+                raise Stop(f"--reexport {key}: {path} is the export itself, which proves nothing")
+    files.state["reexports"] = again
+    files.save()
+    if missing := sorted(keys - set(again)):
+        raise Stop(
+            f"waiting for {r.to}'s export of {', '.join(missing)}: fetch each tree and pass "
+            "--reexport MODULE.DATASET=DIR"
+        )
+    back = _combine({k: _manifest(Path(again[k]), *fmts[k]) for k in sorted(keys)})[0]
+    if back["files"] != combined["files"]:
+        sent = {f["path"]: f for f in combined["files"]}
+        got = {f["path"]: f for f in back["files"]}
+        differ = sorted(p for p in set(sent) | set(got) if sent.get(p) != got.get(p))
+        files.doc.pop("migration", None)
+        files.save()
+        raise Stop(
+            f"the round trip failed: {len(differ)} file(s) differ or are missing in {r.to}'s "
+            f"export ({', '.join(differ[:5])})"
+        )
+    formats = sorted({f for _, f in fmts.values()})
+    if len(formats) != 1:
+        raise Stop(f"the datasets move in more than one format ({', '.join(formats)})")
+    found = {
+        "format": formats[0],
+        "export_manifest_sha256": digest,
+        "import_result": {"imported": boundary["count"], "rejected": 0},
+        "boundary": boundary,
+    }
+    if files.doc.get("migration", found) != found:
+        raise Stop("the record's migration is not what the exports give: it was edited")
+    files.doc["migration"] = found
+    files.save()
+
+
+def _combine(manifests: dict[str, Doc]) -> tuple[Doc, Doc]:
+    """One manifest of every dataset's files, and the boundary across it."""
+    listed = sorted(
+        ({**f, "path": f"{key}/{f['path']}"} for key, m in manifests.items() for f in m["files"]),
+        key=lambda f: f["path"],
+    )
+    boundary = {
+        "min": listed[0]["path"][:128], "max": listed[-1]["path"][:128], "count": len(listed)
+    }  # fmt: skip
+    return {"files": listed}, boundary

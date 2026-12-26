@@ -314,7 +314,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "table's rows stored before its tlp column)|providers (each selected slot instance's "
         "provider module, version and licence)|patch-build (a provider's listed patches applied "
         "to its hash-verified artifact, each result held to its digest)|remove (take a module out: "
-        "the plan, or with --run its export and playbook; it deletes nothing itself)",
+        "the plan, or with --run its export and playbook; it deletes nothing itself)|replace (a "
+        "provider replacement, steps 1 to 5: plan, shadow, conformance, migration, comparison)",
         lambda a: importlib.import_module("homelabnext.modules.cli").main(a),
     ),
     "custom": (
