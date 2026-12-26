@@ -1,6 +1,12 @@
 {
   "results": [
     {
+      "rule": "py/clear-text-logging-sensitive-data",
+      "path": "ansible/roles/openbao/files/census_read.py",
+      "fingerprint": "98f69ee3c26f142b:1",
+      "reason": "The reader prints the NAMES of the store's entries and who owns them, that is its job. It reads only lists and metadata, never an entry's value, and its own login and token are not in the output."
+    },
+    {
       "rule": "py/overly-permissive-file",
       "path": "conformance/fakes/agent_runner_unit.py",
       "fingerprint": "c09569a79b0425c6:1",
@@ -47,6 +53,12 @@
       "path": "homelabnext/invariants/runner.py",
       "fingerprint": "7ccaed9fe2af3533:1",
       "reason": "A node-exporter textfile that the exporter's own user must read. It holds criterion ids with 0 or 1 and one time stamp; no statement, evidence, host or owner."
+    },
+    {
+      "rule": "py/clear-text-logging-sensitive-data",
+      "path": "homelabnext/modules/remove.py",
+      "fingerprint": "5efc7b5cdd1efcff:1",
+      "reason": "The plan prints the NAMES of the secrets a removed module declared in its manifest, so a person can approve the list. No value is read or known here."
     },
     {
       "rule": "py/overly-permissive-file",
