@@ -10,11 +10,12 @@ agent would otherwise work out by reading hundreds of files. **Off by default.**
 | `board_summary(since?)` | open cards, and cards added or closed since a date, without their text | repository mirror (`agent_facts_board_file`) |
 | `proposal_scorecard(since?, min_sample?)` | adjudication verdicts per agent; `flag` = contradicted at twice the fleet rate or more | snapshot `agents/findings/adjudication/`, repository |
 | `proposal_duplicates()` | rule ids in the titles of two open proposals, or of an open and a decided one | snapshot `proposed/`, `human/{approved,completed,denied}/` |
+| `fleet_record(section?)` | who works on what, what is blocked and who has to act, what was handed over: ids, fixed words and times | the file of [`hnx orchestration fleet-record`](../../docs/orchestration-telemetry.md) on this host (`agent_facts_fleet_record_file`) |
 | `stale_tasking()` | open tasking items a finding already cites as resolved; approved proposals an open `HOLD` names | snapshot `tasking/queue.md`, `agents/findings/`, `agents/state/`, `human/approved/` |
 
 A source that cannot be read is an error, or is named in `not_measured` when the rest could be answered; it is
-never an empty answer. The last three are candidates to
-judge: the server changes nothing (tasking changes go through [`hnx tasking mcp`](../../docs/mcp-tasking.md)).
+never an empty answer. A fleet record whose newest source was read more than 30 minutes ago is such an error.
+`proposal_scorecard`, `proposal_duplicates` and `stale_tasking` give candidates to judge: the server changes nothing (tasking changes go through [`hnx tasking mcp`](../../docs/mcp-tasking.md)).
 
 ## What the overlay adds
 
@@ -29,7 +30,8 @@ judge: the server changes nothing (tasking changes go through [`hnx tasking mcp`
 - the vault folders above must be in the snapshot: some vault lane has to read them;
 - optional: `agent_facts_board_file` (the kanban register, needed by `board_summary`) and
   `agent_facts_names_file` (`aliases: {short: full}`, `replaced: [name]`; a replaced agent's verdicts
-  count for nobody), both paths in the repository;
+  count for nobody), both paths in the repository; `agent_facts_fleet_record_file` (absolute, needed by
+  `fleet_record`; its group goes into `agent_facts_groups`);
 - for each agent that uses it: a controller MCP catalog kind (url and address) and a grant in its profile.
 
 ## Health

@@ -11,7 +11,7 @@ import subprocess
 import threading
 import urllib.error
 import urllib.request
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import ClassVar
@@ -21,6 +21,7 @@ import pytest
 from homelabnext import facts_mcp
 from homelabnext.facts_mcp import Facts, SettingsError, check, load_settings, main, make_server
 from homelabnext.metrics_mcp import ToolError
+from homelabnext.orchestration import fleet_record
 
 LOOP = str(ipaddress.IPv4Address(0x7F000001))
 NOW = datetime(2027, 1, 10, 12, 0, 0, tzinfo=UTC)
@@ -144,6 +145,33 @@ def controller():
     server.server_close()
 
 
+def fleet_sources(at=NOW, **more):
+    """What a site's programs hand to the fold: two runs, a held item, a step nobody has."""
+    read = f"{at:%Y-%m-%dT%H:%M:%SZ}"
+    rows = {
+        "in_flight": [{"kind": "run", "id": "run-1", "who": "lead", "since": "2027-01-10T11:40:00Z", "state": "running"}],
+        "closed": [{"kind": "run", "id": "run-0", "who": "lead", "at": "2027-01-10T09:00:00Z", "how": "failed"}],
+    }  # fmt: skip
+    held = [
+        {"kind": "item", "id": "0a1b2c3d4e5f", "by": "hold", "since": "2027-01-09T10:00:00Z", "who_acts": "person"},
+        {"kind": "item", "id": "Move the sensor", "by": "merge", "since": "2027-01-09T11:00:00Z", "who_acts": "person"},
+    ]  # fmt: skip
+    ready = [{"kind": "step", "id": "PRJ-001.3", "since": "2027-01-08"}]
+    sources = {
+        "jobs": {"feeds": ["in_flight", "closed", "runs"], "rows": rows, "read_at": read},
+        "builder": {"feeds": ["blocked", "handed_over"], "rows": {"blocked": held, "handed_over": []}, "read_at": read},
+        "board": {"feeds": ["ready"], "rows": {"ready": ready}, "read_at": read},
+    }  # fmt: skip
+    return {
+        "schema": fleet_record.SOURCES_SCHEMA, "window_days": 7, "sources": {**sources, **more},
+    }  # fmt: skip
+
+
+def write_record(path, at=NOW, **more):
+    path.write_text(fleet_record.encode(fleet_record.fold(fleet_sources(at, **more))))
+    return path
+
+
 @pytest.fixture
 def doc(tmp_path, controller):
     repo = tmp_path / "repo"
@@ -163,6 +191,7 @@ def doc(tmp_path, controller):
     ):  # fmt: skip
         (snap / d).mkdir(parents=True)
     (snap / "tasking" / "queue.md").write_text(QUEUE)
+    write_record(tmp_path / "fleet.json")
     token = tmp_path / "token"
     token.write_text(TOKEN + "\n")
     token.chmod(0o600)
@@ -175,6 +204,7 @@ def doc(tmp_path, controller):
         "schedule_file": "lab/schedules.json",
         "guests_dir": "lab/guests/",
         "board_file": "lab/board.yml",
+        "fleet_record_file": str(tmp_path / "fleet.json"),
         "guest_nodes": ["node-a"],
         "controller_url": controller,
         "token_file": str(token),
@@ -375,6 +405,8 @@ def test_a_link_is_not_followed(facts, snap, tmp_path):
 
 
 def test_check(tmp_path, doc, snap, capsys):
+    now = datetime.now(UTC)  # hermetic: allow check() asks the real clock
+    write_record(tmp_path / "fleet.json", now)
     assert check(settings(tmp_path, doc)) == 0
     (snap / "human/approved").rmdir()
     assert check(settings(tmp_path, doc)) == 100
@@ -391,6 +423,9 @@ def test_check(tmp_path, doc, snap, capsys):
         ("callers", [{"user": "a", "agent": "b", "tools": ["write_anything"]}]),
         ("callers", [{"user": "a", "agent": "claude", "tools": ["stale_tasking"]}]),
         ("token_file", ""),
+        ("fleet_record_file", ""),  # the tool is granted
+        ("fleet_record_file", "lib/fleet.json"),
+        ("fleet_record_file", "/srv/../etc/passwd"),
         ("surprise", 1),
     ],
 )
@@ -507,3 +542,77 @@ def test_names_file_counts_aliases_and_drops_replaced_agents(tmp_path, doc, snap
         doc, {"lab/names.yml": "aliases: {ld: lead, ld-old: lead-old}\nreplaced: [lead-old]\n"}
     )
     assert scored({"names_file": "lab/names.yml"}) == ({"CONTRADICTED": 1}, 2)
+
+
+def test_fleet_record_says_who_works_on_what(facts):
+    got = facts.fleet_record({})
+    assert got["section"] == "summary" and got["not_measured"] == ""
+    assert (
+        got["as_of"] == "2027-01-10T11:40:00Z" and got["read_at"]["jobs"] == "2027-01-10T12:00:00Z"
+    )
+    assert got["in_flight"]["items"] == [
+        {"kind": "run", "id": "run-1", "who": "lead", "since": "2027-01-10T11:40:00Z", "state": "running"}
+    ]  # fmt: skip
+    assert got["rows"] == {
+        "in_flight": 1, "blocked": 2, "ready": 1, "handed_over": 0, "closed": 1, "runs": 1,
+    }  # fmt: skip
+    assert got["blocked_by"] == {"hold": 1, "merge": 1} and got["who_acts"] == {"person": 2}
+    ready = facts.fleet_record({"section": "ready"})
+    assert ready["ready"]["items"] == [{"kind": "step", "id": "PRJ-001.3", "since": "2027-01-08"}]
+    assert "in_flight" not in ready and "blocked_by" not in ready
+    # the fold let no text through, so neither does the tool
+    assert "sensor" not in json.dumps(facts.fleet_record({"section": "blocked"}))
+    for bad in ("titles", "", None, 3, ["ready"]):
+        with pytest.raises(ToolError, match="section is one of"):
+            facts.fleet_record({"section": bad})
+
+
+def test_a_source_the_record_could_not_read_is_named(tmp_path, doc):
+    unread = {"feeds": ["blocked", "ready"], "last_good": "2027-01-10T11:00:00Z"}
+    write_record(tmp_path / "fleet.json", board=unread)
+    facts = built(tmp_path, doc)
+    got = facts.fleet_record({})
+    assert got["rows"]["ready"] is None and got["rows"]["blocked"] == 2  # null, never 0
+    assert "board" in got["not_measured"]
+    assert "board" in facts.fleet_record({"section": "blocked"})["not_measured"]
+    assert facts.fleet_record({"section": "closed"})["not_measured"] == ""
+    with pytest.raises(ToolError, match=r"ready.*board.*not measured"):
+        facts.fleet_record({"section": "ready"})
+
+
+@pytest.mark.parametrize(("minutes", "current"), [(29, True), (31, False), (-31, False)])
+def test_a_record_that_is_not_of_now_is_not_shown(tmp_path, doc, minutes, current):
+    """A stopped timer leaves the old file: its rows are never shown as the present."""
+    write_record(tmp_path / "fleet.json", NOW - timedelta(minutes=minutes))
+    facts = built(tmp_path, doc)
+    if current:
+        assert facts.fleet_record({})["age_min"] == minutes
+        return
+    with pytest.raises(ToolError, match=r"not current.*not measured"):
+        facts.fleet_record({})
+
+
+def test_a_record_that_cannot_be_read_is_an_error(tmp_path, doc):
+    path, facts = tmp_path / "fleet.json", built(tmp_path, doc)
+    whole = path.read_text()
+    for text in ("", "[]", "{", whole.replace("fleet_record/1", "fleet_record/2"), whole + " " * 65536,
+                 whole.replace('"closed"', '"others"'), whole.replace('"read_at"', '"read"')):  # fmt: skip
+        path.write_text(text)
+        with pytest.raises(ToolError, match="not measured"):
+            facts.fleet_record({})
+    path.unlink()
+    with pytest.raises(ToolError, match="not measured"):
+        facts.fleet_record({})
+    (tmp_path / "elsewhere.json").write_text(whole)
+    path.symlink_to(tmp_path / "elsewhere.json")
+    with pytest.raises(ToolError, match="not measured"):
+        facts.fleet_record({})
+
+
+def test_a_caller_without_the_fleet_record_does_not_see_it(tmp_path, doc):
+    del doc["fleet_record_file"]
+    doc["callers"][0]["tools"] = ["stale_tasking"]
+    cfg = settings(tmp_path, doc)  # a site without the record needs no file for it
+    assert set(facts_mcp.tools_for(cfg.callers[0])) == {"stale_tasking"}
+    with pytest.raises(ToolError, match="not measured"):
+        Facts(cfg, now=lambda: NOW).fleet_record({})
