@@ -1,6 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """``hnx exercise``: the attack-the-lab loop.
 
+``run --chain F --guests DIR --site F --state DIR --server URL --group G --target HOST`` runs one
+reviewed chain through the emulation server (docs/detection-checks.md, "Running a chain").  The
+API key is read from ``HNX_CALDERA_KEY`` or ``--key-file``.  Exit codes: 0 every step ran and
+was cleaned up, 1 the run did not complete (cleanup confirmed), 2 refused or nothing could be started,
+3 a cleanup could not be confirmed: the output names the machine and step.
+
 ``check --checks F --guests DIR --state DIR --check NAME --target HOST`` runs one harmless
 technique on one listed test guest, waits (``--window-minutes``, 60) for the SIEM's alert and
 records ``caught`` or ``missed`` (docs/detection-checks.md).  ``--entry ID`` takes one of several
@@ -21,13 +27,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from datetime import timedelta
 from getpass import getuser
 from pathlib import Path
 
-from . import checks, guard
+from . import caldera, chain, checks, guard, run
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -44,6 +51,16 @@ def _parser() -> argparse.ArgumentParser:
         help="one more protected tag (repeatable); it can add, never remove",
     )
     c.add_argument("--json", action="store_true", help="print JSON")
+    n = sub.add_parser("run", help="one reviewed chain on tagged range guests")
+    n.add_argument("--chain", required=True, help="the reviewed chain file")
+    n.add_argument("--guests", required=True, help="directory of guest files")
+    n.add_argument("--site", required=True, help="site selection file (scope.exclude.offensive)")
+    n.add_argument("--state", required=True, help="directory for run records")
+    n.add_argument("--server", required=True, help="the emulation server, http(s)://host[:port]")
+    n.add_argument("--group", required=True, help="the agent group the operation runs on")
+    n.add_argument("--target", action="append", default=[], help="a range guest (repeatable)")
+    n.add_argument("--key-file", help=f"file holding the API key (else ${caldera.KEY_ENV})")
+    n.add_argument("--protect-tag", action="append", default=[], help="one more protected tag")
     r = sub.add_parser("check", help="one technique on one listed test guest: caught or missed")
     r.add_argument("--checks", required=True, help="the site's checks file")
     r.add_argument("--guests", required=True, help="directory of guest files")
@@ -92,6 +109,43 @@ def _check(args: argparse.Namespace) -> int:
     if result["verdict"] == "caught":
         return 0
     return 100 if result["verdict"] in ("not_run", "not_yet") else 1
+
+
+def _run(args: argparse.Namespace) -> int:
+    try:
+        loaded = chain.load_chain(args.chain)
+        inventory = guard.load_inventory(args.guests, args.site, extra_protected=args.protect_tag)
+        try:
+            if args.key_file:
+                text = Path(args.key_file).read_text(encoding="utf-8")
+            else:
+                text = os.environ.get(caldera.KEY_ENV, "")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise caldera.ServerError(f"cannot read the key file: {type(exc).__name__}") from None
+        key = caldera.check_key(text)
+        client = caldera.Caldera(caldera.http_transport(args.server, key))
+
+        def report(text: str) -> None:
+            line = text if text.startswith("NEEDS A HAND") else f"hnx exercise: {text}"
+            print(line.replace(key, "[key]"), file=sys.stderr, flush=True)
+
+        if caldera.unencrypted(args.server):
+            report("warning: plain http: the API key crosses the network unencrypted")
+        result = run.run_chain(
+            loaded,
+            args.target,
+            args.group,
+            inventory,
+            client,
+            args.state,
+            started_by=getuser(),
+            report=report,
+        )
+    except (chain.ChainError, guard.TargetRefused, caldera.ServerError, run.RunRefused) as exc:
+        print(f"hnx exercise: refused: {exc}", file=sys.stderr)
+        return 2
+    print(f"{result.record.status}: record {result.record_path}")
+    return result.exit_code
 
 
 def _report(args: argparse.Namespace) -> int:
@@ -170,7 +224,8 @@ def _check_targets(args: argparse.Namespace) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(list(argv) if argv is not None else None)
-    return {"check-targets": _check_targets, "check": _check, "report": _report}[args.cmd](args)
+    commands = {"check-targets": _check_targets, "run": _run, "check": _check, "report": _report}
+    return commands[args.cmd](args)
 
 
 if __name__ == "__main__":

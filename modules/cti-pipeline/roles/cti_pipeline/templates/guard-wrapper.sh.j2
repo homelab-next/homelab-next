@@ -6,7 +6,7 @@
 #   purpose: Stand in for the cloud CLI on the CTI jobs' PATH and pass the prompt through hnx prompt-check exec before the real client runs.
 #   owner: platform
 #   trigger: [role:cti_pipeline]
-#   inputs: the prompt on stdin and the client's arguments; the guard's settings file
+#   inputs: the prompt on stdin and the client's arguments; the lane's guard settings file
 #   outputs: the real client's output and exit code; one record line per call (no prompt text)
 #   exit:
 #     "0": the client ran and succeeded (otherwise the client's own exit code)
@@ -17,7 +17,7 @@
 # and only an allowed one reaches the real client (README, "The prompt guard"). One record line per
 # call goes to the lane's record file, never the prompt.
 exec {{ cti_pipeline_prompt_guard_hnx }} prompt-check exec \
-  --settings {{ cti_pipeline_guard_settings_file }} \
+  --settings "{{ cti_pipeline_guard_settings_prefix }}-${HNX_LANE:-unknown}.json" \
   --caller "{{ cti_pipeline_logical_id }}:${HNX_JOB:-unknown}" \
   --provider claude-cli \
   --record-file "{{ cti_pipeline_data_root }}/${HNX_LANE:-unknown}/{{ cti_pipeline_guard_records_subdir }}/{{ cti_pipeline_guard_records_file }}" \

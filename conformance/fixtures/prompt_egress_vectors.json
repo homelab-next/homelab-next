@@ -1,0 +1,266 @@
+{
+  "generated_by": "tools/prompt_egress_vectors.py",
+  "rule_version": "1",
+  "vectors": [
+    {
+      "name": "a PEM private key",
+      "class": "private-key",
+      "parts": [
+        "-----BEGIN ",
+        "RSA PRIVATE",
+        " KEY-----\n",
+        "MIIEowIBAAKCAQEAMIIEowIBAAKCAQEAMIIEowIBAAKCAQEAMIIEowIBAAKCAQEA",
+        "\n-----END ",
+        "RSA PRIVATE",
+        " KEY-----\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "private-key"
+      ]
+    },
+    {
+      "name": "talk about private keys",
+      "class": "private-key",
+      "parts": [
+        "Rotate the private key every year.\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "a signed web token",
+      "class": "jwt",
+      "parts": [
+        "got eyJhbGci",
+        "OiJIUzI1NiJ9",
+        ".eyJzdWIi",
+        "OiJ0ZXN0LXVzZXIifQ",
+        ".c2lnbmF0dXJl",
+        "LXZhbHVlLWhlcmU\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "jwt"
+      ]
+    },
+    {
+      "name": "a base64 header alone",
+      "class": "jwt",
+      "parts": [
+        "The header eyJhbGci",
+        "OiJIUzI1NiJ9 names HS256.\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "a code host token",
+      "class": "token",
+      "parts": [
+        "use gh",
+        "p_",
+        "Ab1Cd2Ef3Gh4",
+        "Ij5Kl6Mn7Op8",
+        "Qr9St0Uv1Wx2\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "token"
+      ]
+    },
+    {
+      "name": "the prefix alone",
+      "class": "token",
+      "parts": [
+        "Tokens of this host start with gh",
+        "p_ and are long.\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "a keyed password",
+      "class": "secret",
+      "parts": [
+        "db_",
+        "password",
+        "=",
+        "Zq8",
+        "xK2mVp9Lr4Tn\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a password named without a value",
+      "class": "secret",
+      "parts": [
+        "Change the password often.\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "a term of the site's list",
+      "class": "denylist",
+      "parts": [
+        "Notes on amber-orchard for Monday.\n"
+      ],
+      "settings": {
+        "denylist": [
+          "amber-orchard"
+        ]
+      },
+      "verdict": "refused",
+      "classes": [
+        "denylist"
+      ]
+    },
+    {
+      "name": "no term of the site's list",
+      "class": "denylist",
+      "parts": [
+        "Notes on the amber light in the orchard.\n"
+      ],
+      "settings": {
+        "denylist": [
+          "amber-orchard"
+        ]
+      },
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "a private IPv4 address",
+      "class": "private-address",
+      "parts": [
+        "seen at 10",
+        ".20",
+        ".30",
+        ".40\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "private-address"
+      ]
+    },
+    {
+      "name": "a loopback address",
+      "class": "private-address",
+      "parts": [
+        "listening on 127",
+        ".0",
+        ".0",
+        ".1\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "private-address"
+      ]
+    },
+    {
+      "name": "a unique local IPv6 address",
+      "class": "private-address",
+      "parts": [
+        "peer fd00",
+        "::",
+        "1234\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "private-address"
+      ]
+    },
+    {
+      "name": "documentation addresses",
+      "class": "private-address",
+      "parts": [
+        "C2 at 198.51",
+        ".100.7 and 203.0",
+        ".113.9, then 2001:db8",
+        "::1.\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "log lines past the share",
+      "class": "raw-log",
+      "parts": [
+        "2025-03-01T10:00:00Z host-a sshd[100]: connection closed\n",
+        "2025-03-01T10:00:01Z host-a sshd[101]: connection closed\n",
+        "2025-03-01T10:00:02Z host-a sshd[102]: connection closed\n",
+        "2025-03-01T10:00:03Z host-a sshd[103]: connection closed\n",
+        "2025-03-01T10:00:04Z host-a sshd[104]: connection closed\n",
+        "2025-03-01T10:00:05Z host-a sshd[105]: connection closed\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "raw-log"
+      ]
+    },
+    {
+      "name": "a few quoted log lines in prose",
+      "class": "raw-log",
+      "parts": [
+        "2025-03-01T10:00:00Z host-a sshd[100]: connection closed\n",
+        "2025-03-01T10:00:01Z host-a sshd[101]: connection closed\n",
+        "Prose.\n",
+        "Prose.\n",
+        "Prose.\n",
+        "Prose.\n",
+        "Prose.\n",
+        "Prose.\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "not UTF-8",
+      "class": "unscannable",
+      "hex": "fffe00",
+      "verdict": "refused",
+      "classes": [
+        "unscannable"
+      ]
+    },
+    {
+      "name": "one byte over the bound",
+      "class": "unscannable",
+      "parts": [
+        "abcdefghi"
+      ],
+      "settings": {
+        "max_bytes": 8
+      },
+      "verdict": "refused",
+      "classes": [
+        "unscannable"
+      ]
+    },
+    {
+      "name": "exactly the bound",
+      "class": "unscannable",
+      "parts": [
+        "abcdefgh"
+      ],
+      "settings": {
+        "max_bytes": 8
+      },
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "UTF-8 beyond ASCII",
+      "class": "unscannable",
+      "parts": [
+        "caf\u00e9 \u2014 \u6771\u4eac\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    }
+  ]
+}

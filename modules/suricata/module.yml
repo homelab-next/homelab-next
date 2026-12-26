@@ -17,6 +17,7 @@ description: Fills the network-sensor slot with Suricata from the OS package on 
 owner: operator
 author: agent:claude
 status: draft
+state: git
 version: 0.1.0
 origin: {kind: in-tree}
 product:

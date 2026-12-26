@@ -117,7 +117,14 @@ cti_pipeline_prompt_guard_mode: enforce
 # the other settings of the check (max_bytes, raw_log_max_lines, raw_log_max_share,
 # raw_log_share_min_lines, denylist_file, allow): written to the guard's settings file; never `mode`
 cti_pipeline_prompt_guard_settings: {}
-# the `hnx` runtime release on the guest (role hnx_runtime): it must carry `prompt-check exec`
+# releasing a held prompt (README, "Releasing a held prompt"), on whenever the guard is: the folder a
+# refused prompt is held in, one directory name under each lane's root (the lane user's, 0700), and the
+# folder of the operator's releases, one directory name under the config folder (root's; a lane reads it)
+cti_pipeline_prompt_hold_subdir: hnx-prompt-held
+cti_pipeline_prompt_release_subdir: releases
+# prompts held per lane; the oldest is dropped past this
+cti_pipeline_prompt_hold_max_items: 50
+# the `hnx` runtime release on the guest (role hnx_runtime): it must carry `prompt-check release`
 cti_pipeline_prompt_guard_hnx: /opt/hnx/bin/hnx
 # distribution packages the app's jobs run (e.g. ffmpeg: the podcast's loudness normalisation);
 # installed by this role, nothing else of the host is assumed. Empty: none

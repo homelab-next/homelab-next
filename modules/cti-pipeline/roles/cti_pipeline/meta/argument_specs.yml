@@ -273,9 +273,21 @@ argument_specs:
         type: dict
         description: "The check's other settings (max_bytes, raw_log_max_lines, raw_log_max_share, raw_log_share_min_lines, denylist_file, allow), written to the guard's settings file. Never `mode`."
         default: {}
+      cti_pipeline_prompt_hold_subdir:
+        type: str
+        description: "Directory name under each lane's root where a refused prompt is held for the operator (the lane user's, 0700). Starts with hnx-."
+        default: hnx-prompt-held
+      cti_pipeline_prompt_release_subdir:
+        type: str
+        description: "Directory name under the config folder for the operator's releases, one folder per lane (root's, 0755: a lane reads, only root writes)."
+        default: releases
+      cti_pipeline_prompt_hold_max_items:
+        type: int
+        description: "Refused prompts held per lane; the oldest is dropped past this and counted."
+        default: 50
       cti_pipeline_prompt_guard_hnx:
         type: path
-        description: "The hnx runtime release's command on the guest (role hnx_runtime); readiness checks that it carries `prompt-check exec`."
+        description: "The hnx runtime release's command on the guest (role hnx_runtime); readiness and the converge check that it carries `prompt-check release`."
         default: /opt/hnx/bin/hnx
 
   health:

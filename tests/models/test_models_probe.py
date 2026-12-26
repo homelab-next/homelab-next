@@ -39,6 +39,34 @@ def test_probe_http_error_is_error_not_ok(make_resolver, servers):
     assert probe(make_resolver().resolve("main-reasoner")).status == "error"
 
 
+BOUND = object()  # stands for the id the role table binds
+
+
+@pytest.mark.parametrize(
+    ("data", "models", "status"),
+    [
+        (None, [{"name": BOUND}], "ok"),  # a decision server's own shape
+        (None, [{"name": "another"}], "mismatch"),
+        ([{"id": BOUND}], [{"name": "another"}], "ok"),
+        ("not a list", [{"name": BOUND}], "error"),
+        (None, "not a list", "error"),
+        (None, None, "error"),
+    ],
+)
+def test_probe_reads_both_shapes_of_the_model_list(make_resolver, data, models, status):
+    table = role_doc()
+    table["roles"]["main-reasoner"].pop("max_context_tokens", None)
+    model = make_resolver(table).resolve("main-reasoner")
+
+    def bound(rows):
+        if not isinstance(rows, list):
+            return rows
+        return [{k: model.model_id if v is BOUND else v for k, v in r.items()} for r in rows]
+
+    doc = {k: bound(v) for k, v in (("data", data), ("models", models)) if v is not None}
+    assert probe(model, transport=lambda *a, **k: (200, doc)).status == status
+
+
 def test_probe_all_reports_every_role(make_resolver):
     got = {p.role: p.status for p in probe_all(make_resolver())}
     assert got == {"embedder": "ok", "fast-classifier": "ok", "main-reasoner": "ok"}

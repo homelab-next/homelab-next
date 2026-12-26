@@ -68,9 +68,8 @@ def test_every_secret_is_in_the_modules_own_namespace():
         "secret:lakekeeper/s3-secret-key",
     ]
     d = defaults()
-    assert {d[k] for k in d if k.endswith("_ref")} == set(
-        refs
-    )  # named by reference, never by value
+    # named by reference, never by value (the sign-in's is the site's to name: empty by default)
+    assert {d[k] for k in d if k.endswith("_ref")} - {""} == set(refs)
 
 
 def test_both_images_are_pinned_by_digest_and_the_catalog_is_the_product_version():

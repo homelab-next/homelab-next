@@ -12,6 +12,7 @@ description: Installs a scope classification MCP server (scope_show, scope_class
 owner: operator
 author: agent:claude
 status: draft
+state: git
 version: 0.1.0
 origin: {kind: in-tree}
 requires:

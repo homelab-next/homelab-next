@@ -143,6 +143,7 @@ updates:
       - "/modules/freshrss/image"
       - "/modules/gateway/image"
       - "/modules/intelowl/image"
+      - "/modules/llamacpp/image-sensenova"
       - "/modules/media-automation/image"
       - "/modules/research/image"
       - "/modules/strata/image"

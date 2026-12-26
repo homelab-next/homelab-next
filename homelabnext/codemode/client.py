@@ -62,7 +62,7 @@ def execute(
             ) from None
     try:
         response = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         response = None
     if not isinstance(response, dict) or "ok" not in response:
         raise ClientError("runner-unreachable", "no valid answer", unreachable=True)

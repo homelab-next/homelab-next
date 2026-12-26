@@ -710,6 +710,101 @@ def staging_proof_problems(doc: Doc, allowed: Mapping[str, str]) -> list[str]:
     ]
 
 
+#: the dataset kinds that live on the module's own host (ADR-0040 decision 1); the other kinds
+#: live in a platform slot
+HOST_DATASETS = frozenset({"files", "database", "state"})
+#: the lifecycle playbooks a private module names beside install, upgrade and remove
+PRIVATE_HOOKS = ("backup", "restore")
+
+
+def state_problems(
+    doc: Doc,
+    mod_dir: Path,
+    load,
+    uncovered: Collection[str] = (),
+    unhooked: Collection[str] = (),
+    undeclared: bool = False,
+) -> list[str]:
+    """ADR-0040 decision 1: the module's ``state`` class agrees with its ``data:``, and each
+    dataset a private module keeps on its host is covered by an entry of its registry row's
+    ``recovery`` block (ADR-0042 decision 2), or is a view that is rebuilt.
+
+    ``uncovered`` (dataset ids) and ``unhooked`` (lifecycle steps) are this module's entries of
+    ``tools/module_state.allow.yml``, the counted debt: they excuse a missing recovery entry and a
+    missing playbook, and ``undeclared`` (the list says what the module keeps that no dataset
+    names) excuses a private module with no host dataset.  Nothing else is excused, and an entry
+    that excuses nothing is a problem too."""
+    state = doc["state"]
+    data = doc.get("data", [])
+    out: list[str] = []
+    used_datasets: set[str] = set()
+    used_hooks: set[str] = set()
+    host = [ds for ds in data if ds["kind"] in HOST_DATASETS]
+    if state in ("none", "git"):
+        out += [
+            f"data.{ds['id']}: state {state} declares no dataset (a module with data is "
+            "platform or private)"
+            for ds in data
+        ]
+    elif state == "platform":
+        out += [
+            f"data.{ds['id']}: state platform keeps nothing on its own host, and a "
+            f"{ds['kind']} dataset is there (the class is private)"
+            for ds in host
+        ]
+    elif not host and not undeclared:
+        out.append("state: private without a files, database or state dataset")
+    entries: set[str] = set()
+    for row in _rows(doc, mod_dir, load).values():
+        entries |= set(row.get("recovery", {}))
+    named: set[str] = set()
+    for ds in data:
+        where, ref = f"data.{ds['id']}.recovery", ds.get("recovery")
+        if ref is None:
+            if state != "private" or ds["kind"] not in HOST_DATASETS:
+                continue
+            if ds["id"] in uncovered:
+                used_datasets.add(ds["id"])
+            else:
+                out.append(
+                    f"{where}: no recovery entry covers this dataset (name an entry of the "
+                    "registry row's recovery block, ADR-0042 decision 2)"
+                )
+        elif ds["kind"] not in HOST_DATASETS:
+            out.append(f"{where}: only a dataset on the module's own host has a recovery entry")
+        elif ref == "rebuild":
+            if "view_of" not in ds or "rebuild_from" not in ds:
+                out.append(f"{where}: rebuild needs both view_of and rebuild_from")
+        elif ref in entries:
+            named.add(ref)
+        else:
+            out.append(f"{where}: no registry row of the module has a recovery entry {ref!r}")
+    out += [
+        f"recovery.{e}: the registry row's entry covers no dataset (a dataset names it with "
+        "recovery:)"
+        for e in sorted(entries - named)
+    ]
+    if state == "private":
+        for step in PRIVATE_HOOKS:
+            if step in doc.get("lifecycle", {}):
+                continue
+            if step in unhooked:
+                used_hooks.add(step)
+            else:
+                out.append(f"lifecycle.{step}: a private module names its {step} playbook")
+    out += [
+        f"tools/module_state.allow.yml: the entry for dataset {d!r} excuses nothing; remove it"
+        for d in sorted(set(uncovered) - used_datasets)
+    ]
+    out += [
+        f"tools/module_state.allow.yml: the entry for lifecycle.{h} excuses nothing; remove it"
+        for h in sorted(set(unhooked) - used_hooks)
+    ]
+    if undeclared and (state != "private" or host):
+        out.append("tools/module_state.allow.yml: the undeclared entry excuses nothing; remove it")
+    return out
+
+
 def broker_rule_problems(doc: Doc, mod_dir: Path, load) -> list[str]:
     """Actors act only through the broker (checklist G-13, ADR-0030), for what a module
     contributes.  A module contributes no authority (ADR-0027, "contributes (never authority)"):

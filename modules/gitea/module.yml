@@ -16,6 +16,7 @@ description: Fills the forge slot with Gitea, git over HTTPS and SSH plus an OCI
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:
@@ -109,6 +110,7 @@ contributes:
 data:
   - id: instance
     kind: state
+    paths: [data]
     description: The whole instance as Gitea's own dump (gitea dump, a zip of the repositories, the database as SQL, the avatars, attachments, packages and keys), taken with the service stopped, beside a manifest of counts and a per-repository refs digest and integrity verdict.
     export: {formats: [object-tree], via: role:gitea}
     import: {formats: [object-tree], via: role:gitea}

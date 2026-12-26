@@ -55,11 +55,11 @@ from typing import Any
 
 import yaml
 
-from homelabnext import paths, tlp
+from homelabnext import _paths, paths, tlp
 from homelabnext._schema_text import safe_message
 from homelabnext._yaml import UniqueKeyLoader
 from homelabnext.modules import guest_hosts as gh
-from homelabnext.modules import labels, supply
+from homelabnext.modules import labels, mounts, supply
 from homelabnext.modules import patches as pt
 from homelabnext.modules import registry_rows as rr
 from homelabnext.modules import rules as mr
@@ -129,7 +129,7 @@ INVENTORY_KINDS = ("units", "rows", "mcp_servers", "agents", "tables")
 #: (:func:`labelled_problems`), not by a declared name
 LABELLED_KINDS = ("sso_clients", "dns_records", "firewall_rules", "secrets")
 #: every kind an inventory can name in ``not_gathered``
-GATHERABLE_KINDS = INVENTORY_KINDS + LABELLED_KINDS
+GATHERABLE_KINDS = (*INVENTORY_KINDS, "volumes", *LABELLED_KINDS)
 #: contributed kinds validated against a record type (the rest are checked for containment only)
 VALIDATED_KINDS = (
     "mcp_servers",  # platform/mcp_server
@@ -474,6 +474,109 @@ def _staging_proof_allowed() -> dict[str, str]:
     return {e["module"]: e["reason"] for e in doc.get("allow", [])}
 
 
+#: the counted list of private datasets with no recovery entry, of private modules with no backup
+#: or restore playbook, of private modules that keep data no dataset declares, and of mounts no
+#: dataset and no not_state entry names (ADR-0040 decision 1; tools/allowlist_ratchet.py counts it)
+MODULE_STATE_ALLOW = "tools/module_state.allow.yml"
+#: one module's entries of it: dataset ids, lifecycle steps, an undeclared entry, mounts
+_Debt = tuple[set[str], set[str], bool, set[tuple[str | None, str]]]
+
+
+def _module_state_allowed(root: Path) -> dict[str, _Debt] | None:
+    """Module id to (dataset ids, lifecycle steps, has an undeclared entry, mounts) of the
+    ``tools/module_state.allow.yml`` of the tree at ``root``; None when that tree has none.  An
+    entry names a module, a reason and exactly one of ``dataset``, ``lifecycle`` (a list of
+    ``backup`` and ``restore``, not empty), ``undeclared`` (one line: what the module keeps and
+    where) and ``mount`` (a path, volume name or unresolved expression, as the check prints it).
+    An expression's entry also names the role ``file`` the check prints it for."""
+    path = root / MODULE_STATE_ALLOW
+    if not path.is_file():
+        return None
+    try:
+        # the tree's own file, so not under the size cap on a module's files
+        doc = parse_yaml(path.read_text(encoding="utf-8"))
+        entries = doc.get("allow", [])
+    except (OSError, UnicodeDecodeError, Unreadable, AttributeError) as exc:
+        raise LoaderError(f"{path}: {exc}") from None
+    out: dict[str, _Debt] = {}
+    for e in entries:
+        if not _state_entry(e):
+            raise LoaderError(
+                f"{path}: an entry is a module, a reason and one of dataset, lifecycle, "
+                "undeclared and mount (with file for an expression)"
+            )
+        datasets, hooks, undeclared, mounted = out.get(e["module"], (set(), set(), False, set()))
+        if "mount" in e:
+            mounted.add((e.get("file"), e["mount"]))
+        elif "dataset" in e:
+            datasets.add(e["dataset"])
+        elif "lifecycle" in e:
+            hooks.update(e["lifecycle"])
+        else:
+            undeclared = True
+        out[e["module"]] = (datasets, hooks, undeclared, mounted)
+    return out
+
+
+def _state_entry(e: Any) -> bool:
+    """Whether ``e`` is one well-formed entry of ``tools/module_state.allow.yml``."""
+
+    def text(v: Any) -> bool:
+        return isinstance(v, str) and bool(v.strip())
+
+    kinds = ("dataset", "lifecycle", "undeclared", "mount")
+    if not isinstance(e, dict) or set(e) - {"module", "reason", "file", *kinds}:
+        return False
+    if not text(e.get("module")) or not text(e.get("reason")) or sum(k in e for k in kinds) != 1:
+        return False
+    if "file" in e and not ("mount" in e and text(e["file"])):
+        return False
+    if "lifecycle" in e:
+        steps = e["lifecycle"]
+        return isinstance(steps, list) and bool(steps) and all(s in mr.PRIVATE_HOOKS for s in steps)
+    return text(e.get("dataset", e.get("undeclared", e.get("mount"))))
+
+
+class _StateDebt:
+    """Which ``tools/module_state.allow.yml`` judges which module: the list of the tree the module
+    is in (the parent of its root), never of the installed package.  An overlay module is never
+    excused.  A fixture root without a list of its own (its copies of public modules are judged as
+    the public ones are) takes the source checkout's, where there is one."""
+
+    def __init__(self, tree: Tree) -> None:
+        self._tree = tree
+        self._lists: dict[Path, dict[str, _Debt] | None] = {}
+        #: public trees that need a list and have none: one problem each, not one per module
+        self.missing = sorted(
+            {
+                d.parent.parent
+                for n, d in tree.dirs.items()
+                if tree.origin[n] == "public"
+                and tree.mods[n].get("state") == "private"
+                and self._of(d.parent.parent) is None
+            }
+        )
+
+    def _of(self, root: Path) -> dict[str, _Debt] | None:
+        if root not in self._lists:
+            self._lists[root] = _module_state_allowed(root)
+        return self._lists[root]
+
+    def excused(self, name: str) -> _Debt | None:
+        """The module's entries (empty when it has none), or None when its tree's list is
+        missing, so its state rules cannot be judged."""
+        origin, root = self._tree.origin[name], self._tree.dirs[name].parent.parent
+        debt = None
+        if origin != "overlay":
+            if origin == "public" and root in self.missing:
+                return None
+            debt = self._of(root)
+            checkout = paths.checkout_root()
+            if debt is None and origin == "fixture" and checkout is not None:
+                debt = self._of(checkout)
+        return (debt or {}).get(name, (set(), set(), False, set()))
+
+
 def parse_yaml(text: str) -> Any:
     """YAML text with duplicate keys and aliases refused and deep nesting refused."""
     from homelabnext._yaml import ExpansionRefused, NestedTooDeeply
@@ -620,11 +723,9 @@ def contributed_files(doc: Doc) -> Iterator[tuple[str, str]]:
 
 def _contained(mod_dir: Path, rel: str) -> str | None:
     """Why ``rel`` is not a contained regular file of the module, or None."""
-    parts = Path(rel).parts
-    for i in range(len(parts)):
-        hop = mod_dir.joinpath(*parts[: i + 1])
-        if hop.is_symlink():
-            return "reached through a symbolic link"
+    why = _paths.escape(mod_dir, rel, links=_paths.NO_LINKS)
+    if why == _paths.LINK:
+        return "reached through a symbolic link"
     p = mod_dir / rel
     try:
         st = p.lstat()
@@ -634,7 +735,7 @@ def _contained(mod_dir: Path, rel: str) -> str | None:
         return "not a regular file in the module"
     if st.st_nlink > 1:
         return "a hard link (it may alias a file outside the module)"
-    if not p.resolve().is_relative_to(mod_dir.resolve()):
+    if why:
         return "outside the module"
     return None
 
@@ -642,7 +743,7 @@ def _contained(mod_dir: Path, rel: str) -> str | None:
 def lifecycle_playbooks(doc: Doc) -> Iterator[str]:
     """The module-relative path of every lifecycle playbook a manifest names (what the apply
     path runs on a host, as root)."""
-    for step in ("install", "upgrade", "remove"):
+    for step in ("install", "upgrade", "backup", "restore", "remove"):
         e = doc.get("lifecycle", {}).get(step)
         if isinstance(e, dict) and isinstance(e.get("playbook"), str):
             yield e["playbook"]
@@ -1711,7 +1812,129 @@ def running_problems(
     if isinstance(inventory.get("notify_pairs"), list):
         out += running_pair_problems(tree, sel, inventory["notify_pairs"], core)
     out += labelled_problems(sel, inventory)
+    out += volume_problems(tree, site, sel, inventory)[0]
     return out
+
+
+def _project_owner(project: str, ids: set[str]) -> str | None:
+    """The module a compose project is: bound by its name as a unit is, else the module whose id
+    differs from it in hyphens only (a core role and the module that wraps it spell one apart)."""
+    bare = project.replace("-", "")
+    return _bound_to("units", project, ids) or next(
+        (i for i in sorted(ids) if i.replace("-", "") == bare), None
+    )
+
+
+def _within(path: str, roots: Iterable[str]) -> bool:
+    return any(path == r or path.startswith(r.rstrip("/") + "/") for r in roots)
+
+
+def volume_problems(
+    tree: Tree, site: Doc, sel: Mapping[str, Doc], inventory: Doc
+) -> tuple[list[Problem], list[str]]:
+    """Every mount and named volume the hosts report (``inventory["volumes"]``, ADR-0040 plan
+    step 4) is one a selected module declares (a dataset or a ``not_state`` entry, as
+    :func:`homelabnext.modules.mounts.judge` reads them), or one the site lists under
+    ``lab_volumes``.  A mount listed as a known gap (``mount:`` in
+    ``tools/module_state.allow.yml``) is noted, not reported as a stray, and so is an anonymous
+    volume of a selected module's container (by its compose project).  A host that was not
+    gathered, whole or in part, is noted and never taken for clean.  The problems, and notes."""
+    if "volumes" in inventory.get("not_gathered", []) or "volumes" not in inventory:
+        return [], []
+    debt = _StateDebt(tree)
+    named: dict[str, set[str]] = {}
+    gaps: dict[str, set[str]] = {}
+    for n in sorted(sel):
+        if n in tree.mods:
+            named[n] = set(mounts.declared(tree.mods[n]))
+            gaps[n] = {m for _, m in (debt.excused(n) or (set(), set(), False, set()))[3]}
+    paths = {p for v in named.values() for p in v if p.startswith("/")}
+    gap_paths = {p for v in gaps.values() for p in v if p.startswith("/")}
+    roots = {r: n for n in sorted(tree.mods) for r in mounts.data_roots(n)}
+    selected = {r for r, n in roots.items() if n in sel}
+    exports = {f"{r}/export" for r in selected}
+    listed = {e["name"] for e in site.get("lab_volumes") or [] if isinstance(e, dict)}
+    out: list[Problem] = []
+    known: set[str] = set()
+    notes: list[str] = []
+    unused = 0
+
+    def judged(item: Doc) -> tuple[bool, str | None]:
+        """Whether the item is accounted for, and the module it is bound to."""
+        kind, name = item["kind"], item["name"]
+        project = item.get("project")
+        owner = _project_owner(project, set(tree.mods)) if project else None
+        if name in listed:
+            return True, owner
+        if kind in ("folder", "mount", "bind"):
+            owner = next((n for r, n in roots.items() if _within(name, (r,))), None)
+            if kind == "folder":
+                # a selected module's data root, or a folder on the way to a declared path
+                ok = name in selected or any(_within(p, (name,)) for p in paths)
+            else:
+                # a mount at a module's root is its disk cap (homelabnext.modules.limits)
+                ok = _within(name, paths | exports) or (kind == "mount" and name in selected)
+            if not ok and name in gap_paths:
+                known.add(name)
+                ok = True
+            return ok, owner
+        if kind == "volume":
+            device = item.get("device")
+            if device is not None and _within(device, paths):
+                return True, owner
+            # a compose volume's short name is its project's module's word only: under a
+            # project that is no module's, a left-over "oldapp_state" must not pass as "state".
+            # A volume with no project was made by hand or by a role, under the name the
+            # manifest declares (what mounts.judge reads), so that name may be any module's
+            words = {name} | ({item["volume"]} if owner and "volume" in item else set())
+            who = [owner] if owner else list(named)
+            if any(words & named.get(n, set()) for n in who):
+                return True, owner
+            if any(words & gaps.get(n, set()) for n in who) or device in gap_paths:
+                known.add(name)
+                return True, owner
+        return False, owner
+
+    for entry in inventory["volumes"]:
+        host = entry["host"]
+        notes += [f"volumes on {host} not compared in whole: {why}" for why in entry["unread"]]
+        unused += entry["unused_anonymous"]
+        for item in entry["found"]:
+            ok, owner = judged(item)
+            if ok:
+                continue
+            what = f"{item['kind']} {item['name']}"
+            if item["kind"] == "anonymous":
+                box, target = item.get("container", "?"), item.get("target", "?")
+                if owner in sel:
+                    notes.append(
+                        f"volumes on {host}: container {box} of {owner} writes into an unnamed "
+                        f"volume at {target}: name it or declare it"
+                    )
+                    continue
+                what += f" (container {box}, image {item.get('image', '?')})"
+            if owner is not None and owner not in sel:
+                why = f"is {owner}'s, which the site does not select"
+            else:
+                why = "is declared by no selected module"
+            out.append(
+                Problem(
+                    "running",
+                    f"volumes {what} on {host} {why}; to keep it, list it under lab_volumes "
+                    "in the selection with why",
+                )
+            )
+    if known:
+        notes.append(
+            f"{len(known)} running mount(s) or volume(s) are known gaps (mount: entries in "
+            f"{MODULE_STATE_ALLOW}), not reported as strays"
+        )
+    if unused:
+        notes.append(
+            f"{unused} anonymous volume(s) that no container uses: counted, not judged (their "
+            "names are random)"
+        )
+    return out, notes
 
 
 def unread_labelled(inventory: Doc) -> list[str]:
@@ -1794,6 +2017,17 @@ def check(
     module_schema = _schema("platform", "module.schema.json")
     valid: dict[str, Doc] = {}
     exempted = []
+    listed = unhooked = unnamed = 0
+    mounted = mount_roles = unmounted = mount_debt = 0
+    state_debt = _StateDebt(tree)
+    problems += [
+        Problem(
+            "modules",
+            f"{root}: the public tree has no {MODULE_STATE_ALLOW}, so the state rules of its "
+            "modules were not judged",
+        )
+        for root in state_debt.missing
+    ]
     for n in sorted(tree.mods):
         m, d = tree.mods[n], tree.dirs[n]
         errs = _errors(module_schema, m)
@@ -1822,6 +2056,19 @@ def check(
                 problems += [
                     Problem(n, p) for p in mr.staging_proof_problems(m, _staging_proof_allowed())
                 ]
+            excused = state_debt.excused(n)
+            if excused is not None:
+                problems += [Problem(n, p) for p in mr.state_problems(m, d, load, *excused[:3])]
+                found, unread, scanned = mounts.scan(n, d)
+                said, used = mounts.judge(m, found, unread, excused[3])
+                problems += [Problem(n, p) for p in said]
+                mounted += len(found)
+                mount_roles += scanned
+                unmounted += 1 if scanned and not found else 0
+                mount_debt += used
+                listed += len(excused[0])
+                unhooked += 1 if excused[1] else 0
+                unnamed += 1 if excused[2] else 0
         except Unreadable as exc:
             problems.append(Problem(n, str(exc)))
             continue
@@ -1840,6 +2087,17 @@ def check(
         notes.append(
             "the fixture root's modules may omit roles/ and playbooks/ (the examples ship no "
             f"Ansible): {', '.join(exempted)}"
+        )
+    if mount_roles:
+        notes.append(
+            f"{mounted} persistent mount(s) read in {mount_roles} role(s), {unmounted} module(s) "
+            f"with roles show none, {mount_debt} listed in {MODULE_STATE_ALLOW}"
+        )
+    if listed or unhooked or unnamed:
+        notes.append(
+            f"{listed} dataset(s) with no recovery entry, {unhooked} module(s) with no lifecycle "
+            f"backup or restore and {unnamed} module(s) with undeclared data are listed in "
+            f"{MODULE_STATE_ALLOW}"
         )
     unvalidated = _unvalidated_kinds(valid)
     if unvalidated:
@@ -1982,7 +2240,10 @@ def _runtime(
             "namespace that is no module's or the core's was not judged"
         )
     skipped = [k for k in INVENTORY_KINDS if k in inventory.get("not_gathered", [])]
+    if "volumes" in inventory.get("not_gathered", []) or "volumes" not in inventory:
+        skipped.append("volumes")
     skipped += unread_labelled(inventory)
+    notes += volume_problems(vtree, site, sel, inventory)[1]
     if skipped:
         notes.append(
             "the inventory does not report " + ", ".join(skipped) + ": not compared (not_gathered)"

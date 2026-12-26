@@ -21,14 +21,65 @@
   changed_when: true
   failed_when: false
 
+# The drill command may write the records itself while it runs (the export restores and the time it
+# took): read them again, so the play never puts back the file it read before the drills.
+- name: Look for the records the drills left
+  ansible.builtin.stat:
+    path: "{{ restore_drill_state_file }}"
+  register: restore_drill_after_stat
+
+- name: Read the records the drills left
+  ansible.builtin.slurp:
+    src: "{{ restore_drill_state_file }}"
+  register: restore_drill_after_raw
+  when: restore_drill_after_stat.stat.exists
+
+- name: Start from records that can be read
+  ansible.builtin.set_fact:
+    restore_drill_malformed: false
+
+# A file removed during the run leaves what was read before; a malformed one too, and ends the run red
+# below, after the results are written.
+- name: Take what the drills wrote over what was read before them
+  when: restore_drill_after_stat.stat.exists
+  block:
+    - name: Parse the records the drills left
+      ansible.builtin.set_fact:
+        restore_drill_after: "{{ restore_drill_after_raw.content | b64decode | from_json }}"
+
+    - name: Check their shape
+      ansible.builtin.assert:
+        that:
+          - restore_drill_after is mapping
+          - restore_drill_after.guests | default({}) is mapping
+          - restore_drill_after.guests | default({}) | dict2items | map(attribute='value') | reject('mapping') | list | length == 0
+        quiet: true
+
+    - name: Take them
+      ansible.builtin.set_fact:
+        restore_drill_known: "{{ restore_drill_known | combine(restore_drill_after.guests | default({})) }}"
+        restore_drill_rest: "{{ restore_drill_after | dict2items | rejectattr('key', 'eq', 'guests') | items2dict }}"
+  rescue:
+    - name: Remember that the records are malformed
+      ansible.builtin.set_fact:
+        restore_drill_malformed: true
+
+- name: Say that no drill runs in check mode
+  ansible.builtin.debug:
+    msg: "restore_drill: check mode, no drill ran and no record changes"
+  when: ansible_check_mode
+
 - name: Fold the results into the records
   ansible.builtin.set_fact:
     restore_drill_known: >-
       {%- set out = dict(restore_drill_known) -%}
-      {%- for r in restore_drill_results.results | default([]) -%}
+      {%- for r in restore_drill_results.results | default([]) if not (r.skipped | default(false)) -%}
       {%- set row = dict(out[r.item.id] | default({})) -%}
       {%- set doc = (r.stdout | from_json) if (r.rc == 0 and r.stdout | trim is match('^\{')) else {} -%}
       {%- if doc.verified | default(false) is sameas true and doc.snapshot | default('') | string | length > 0 -%}
+      {%- if row.snapshot | default('') != doc.snapshot | string -%}
+      {%- set row = row | dict2items | rejectattr('key', 'eq', 'duration_s') | items2dict -%}
+      {%- endif -%}
       {%- set _ = row.update({'last_verified': restore_drill_time, 'snapshot': doc.snapshot | string}) -%}
       {%- else -%}
       {%- set _ = row.update({'last_failure': restore_drill_time, 'failure': ('exit ' ~ r.rc) if r.rc != 0 else 'not verified'}) -%}
@@ -56,8 +107,16 @@
     dest: "{{ restore_drill_state_file }}"
     content: "{{ restore_drill_rest | combine({'guests': restore_drill_known}) | to_nice_json(sort_keys=true) }}\n"
     mode: "0640"
+    # the malformed file is kept beside the new one
+    backup: "{{ restore_drill_malformed }}"
 
-- name: Fail if a drill failed or did not verify
+- name: Fail if a drill failed or did not verify, or the records were malformed
   ansible.builtin.assert:
-    that: restore_drill_failed | length == 0
-    fail_msg: "restore_drill: the drill of {{ restore_drill_failed | join(', ') }} failed or did not verify (recorded in {{ restore_drill_state_file }})"
+    that:
+      - restore_drill_failed | length == 0
+      - not restore_drill_malformed
+    fail_msg: >-
+      restore_drill: {% if restore_drill_failed %}the drill of {{ restore_drill_failed | join(', ') }} failed or did not
+      verify (recorded in {{ restore_drill_state_file }}). {% endif %}{% if restore_drill_malformed %}the records file
+      {{ restore_drill_state_file }} was malformed after the drills; it is kept beside the new one, which holds what was
+      read before them and the results of this run, without what the drill command added to it.{% endif %}

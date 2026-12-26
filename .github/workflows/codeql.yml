@@ -69,7 +69,8 @@ jobs:
           set -uo pipefail
           go=true
           if [ -n "$BASE" ] && git diff --quiet --no-renames "$BASE...HEAD" -- \
-              ':(glob)**/*.go' ':(glob)**/go.mod' ':(glob)**/go.sum' .github/workflows/codeql.yml; then
+              ':(glob)**/*.go' ':(glob)**/go.mod' ':(glob)**/go.sum' .github/workflows/codeql.yml \
+              tools/codeql.baseline.json; then
             go=false
           fi
           echo "go=$go" >> "$GITHUB_OUTPUT"
@@ -82,6 +83,10 @@ jobs:
       contents: read
       security-events: write  # upload the SARIF results
       actions: read           # read workflow run metadata for the upload
+    env:
+      # The gate below reads the whole result set.  On a pull request the action otherwise reports
+      # only results in the changed lines, and every baseline entry elsewhere would look gone.
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
     strategy:
       fail-fast: false
       matrix:
@@ -92,6 +97,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: needs.lane.outputs.docs_only != 'true' && (matrix.language != 'go' || needs.lane.outputs.go != 'false')
         with:
+          fetch-depth: 0  # the base commit, for the gate
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         if: needs.lane.outputs.docs_only != 'true' && matrix.language == 'go' && needs.lane.outputs.go != 'false'
@@ -120,3 +126,34 @@ jobs:
         if: needs.lane.outputs.docs_only != 'true' && (matrix.language != 'go' || needs.lane.outputs.go != 'false')
         with:
           category: /language:${{ matrix.language }}
+          output: ${{ runner.temp }}/sarif
+          # the same results with the line fingerprints the gate identifies them by
+          post-processed-sarif-path: ${{ runner.temp }}/sarif-processed
+      # A new result fails the job (ADR-0048, decision 2).  The script is the base commit's copy,
+      # never the change's; the baseline is the change's own, whose growth the allowlist ratchet
+      # shows to the code owner.  The base is homelabnext/gitbase.py's: the pull request's or the
+      # queue entry's, or the previous tip of a push.  The weekly run reads main itself.
+      - name: fail on a new result (the base commit's sarif_gate.py)
+        if: needs.lane.outputs.docs_only != 'true' && (matrix.language != 'go' || needs.lane.outputs.go != 'false')
+        env:
+          HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HNX_PUSH_BEFORE: ${{ github.event.before }}
+          LANGUAGE: ${{ matrix.language }}
+          SARIF_DIR: ${{ runner.temp }}/sarif-processed
+        run: |
+          set -euo pipefail
+          # a change's base comes from the event, not from a script the change can edit
+          case "$GITHUB_EVENT_NAME" in
+            pull_request|merge_group) base=${HNX_PR_BASE:?the event names no base commit} ;;
+            schedule) base=$(git rev-parse HEAD) ;;
+            *) base=$(python3 -m homelabnext.gitbase) ;;
+          esac
+          # an unreadable base stops here; only a readable one without the script is let through
+          script=$(git ls-tree --name-only "$base" -- tools/sarif_gate.py)
+          if [ -z "$script" ]; then
+            echo "::notice::the base $base has no tools/sarif_gate.py yet: nothing is gated in this run"
+            exit 0
+          fi
+          git worktree add --detach "$RUNNER_TEMP/base" "$base"
+          python3 -I "$RUNNER_TEMP/base/tools/sarif_gate.py" "$SARIF_DIR" \
+            --baseline tools/codeql.baseline.json --language "$LANGUAGE"

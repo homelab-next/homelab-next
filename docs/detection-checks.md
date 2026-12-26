@@ -1,6 +1,6 @@
 ---
-summary: 'Detection checks: one harmless technique on one listed test guest, caught or missed by the SIEM, the score and the gaps.'
-summary_of: outline:sha256:b7aa3d9326e968ef
+summary: 'Detection checks and chains: harmless steps on listed or tagged test guests; caught or missed, and what a chain run refuses.'
+summary_of: outline:sha256:6799507ec414db58
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Detection checks
@@ -109,6 +109,76 @@ claim), `blind` (no alert at all from the host), `not_run`, `not_yet` (could not
 three count neither way (a run across the alert file's daily rotation ends `not_yet` if it saw
 nothing). `report` writes `gaps.json`: one entry per `missed` or `seen_other`, for
 detection engineering; a later catch closes it. A person can overrule by reading the alert file.
+
+## Running a chain
+
+`hnx exercise run` runs a short, reviewed list of harmless local steps on practice machines through
+the emulation server (module `caldera`; [ADR-0064](adr/0064-run-emulation-chains-only-on-tagged-range-guests.md)).
+It does not ask the SIEM anything: scoring a run is not built yet.
+
+```yaml
+schema: hnx-exercise-chain/v1
+id: range-basics
+title: Two local steps on a range guest
+step_timeout_seconds: 60          # 5 to 600
+run_timeout_seconds: 600          # 30 to 3600
+steps:                            # 1 to 10
+  - ability: bd527b63-9f9e-46e0-9816-b8434d2b8989   # "Current User", on the allow list
+    technique: T1033
+    tactic: discovery
+    platform: linux
+    local_only: true
+  - define:                       # your own step: a fixed command and its cleanup
+      name: comment-only marker file
+      command: printf '# hnx exercise' > /tmp/hnx-exercise-marker
+      cleanup: rm -f /tmp/hnx-exercise-marker
+    technique: T1074.001
+    tactic: collection
+    platform: linux
+    local_only: true
+```
+
+```sh
+export HNX_CALDERA_KEY      # set from your secret store, or use --key-file
+hnx exercise run --chain range-basics.yml --guests guests/ --site site.yml --state ~/runs \
+    --server "$EMULATION_URL" --group range --target range-a   # http://host:port of the server
+```
+
+The stock abilities allowed are read-only discovery ones, listed in `homelabnext/exercise/chain.py`.
+`local_only: true` is the reviewer's statement; the tool cannot prove what a command does. A command
+is one line of plain ASCII with no `#{`, so the server puts nothing into it.
+
+What happens, in order:
+
+1. The chain file is read; anything unknown, not allowed or without a cleanup refuses it.
+2. The target guard passes the named guests (tag `range-target`, live, isolated, not protected, not
+   excluded, fresh inventory).
+3. The group's agents are read. Each must be on exactly one named guest (every address it reports),
+   be trusted and able to run every step; every named guest needs one. No agent anywhere on the
+   server may sit on a protected guest.
+4. The server must be the pinned release and its stock abilities unchanged.
+5. The operation is created **paused**, and its agents are checked again. Any new agent refuses the
+   run and the operation is deleted.
+6. It is started and watched, with the step and run limits. An agent that appears later stops it.
+7. However it ends (limit, failure, Ctrl-C, SIGTERM), the tool waits for the server to report each
+   cleanup done, then writes the run record. Progress and `NEEDS A HAND` lines are printed as
+   they arise. A call to the server is given up after 30 s or 8 MiB.
+
+The module's server has no TLS, so a plain `http://` address inside the isolated range is accepted
+with a warning that the API key crosses the network unencrypted.
+
+| Exit | Meaning |
+|---|---|
+| 0 | every step ran and succeeded, and every cleanup is confirmed |
+| 1 | the run was started (or found not paused) and did not complete; the server shows it over and its cleanups done |
+| 2 | refused, or nothing could be started |
+| 3 | a cleanup, or the end of the operation, is not confirmed; the `NEEDS A HAND` lines say what |
+
+Each `NEEDS A HAND` line names the machine or machines, and either the step and the command to run
+there, or the operation to look at.
+
+One run at a time on the host running the command. No option skips a check. A killed process
+(`kill -9`, power loss) cleans nothing: look at the operation on the server.
 
 ## Limits
 

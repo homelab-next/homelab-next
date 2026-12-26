@@ -406,7 +406,8 @@ docs say).
   credential (never an environment variable, so it is not in the controller's `/proc/<pid>/environ`) and is
   never given to a session. Empty: events are off.
 * **Status**: the status hub polls `GET /admin/queue-summary` with the read token (a status source
-  the site adds to its copy of the row).
+  the site adds to its copy of the row). That token also lists every caller's job summaries. A page that
+  needs only the counts gets its own caller in `orchestration_extra_callers` with `scopes: [status]`.
 
 ## Health, readiness
 

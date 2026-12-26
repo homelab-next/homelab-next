@@ -198,6 +198,8 @@ def _first_main_refuses_bad_inputs_and_credentials(tmp_path, over, env):
         ({"vector_uid": 0}, {}),
         ({"vector_data_root": "/var/lib/../etc"}, {}),
         ({"vector_siem_logs_dir": ""}, {}),
+        ({"vector_siem_alerts_file": "*/alerts.json"}, {}),  # a pattern only in the file name
+        ({"vector_siem_archives_file": "archives/**"}, {}),
         ({"vector_s3_region": ""}, {}),
         ({"vector_route_siem_alerts": "no-slash"}, {}),
         ({"vector_route_siem_alerts": "vector/syslog-udp"}, {}),  # two inputs, one route

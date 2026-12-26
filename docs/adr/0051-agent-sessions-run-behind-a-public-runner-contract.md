@@ -6,9 +6,10 @@ build: partly
 # ADR-0051: Run agent sessions behind a public agent-runner contract
 
 - **Status:** accepted (2026-12-08, by the operator, with every default of its operator decisions;
-  steps 2 to 6 are in: the contract surface, the controller's agent runner with its development
-  and unit launchers, `patches` in the module schema, and the Hermes Agent provider module; steps 7
-  and 8 are not built yet)
+  steps 2 to 6, 9 and 10 are in: the contract surface, the controller's agent runner with its
+  development and unit launchers, `patches` in the module schema, the Hermes Agent provider module
+  and the runner chosen per profile; of step 7 only the gateway's context-window code is in; step 8
+  is a site's overlay, not recorded here)
 - **Date:** 2026-11-09
 - **Amended:** 2026-12-09, decided by the operator: one controller runs both runners and the
   runner is chosen per profile (decision 18, operator decision 12, plan steps 9 and 10). A
@@ -581,6 +582,11 @@ inputs must not thereby choose what runs as an agent's uid.
       the example status source uses `read`, which also lists job summaries.
     - The conformance harness uses a throwaway token instead of an unauthenticated loopback bind.
     - The lab image moves to a slim or distroless runtime stage, read-only with a `tmpfs` `/tmp`.
+      *Amended 2026-12-25, as built:* a slim runtime stage (165 MB instead of 1.69 GB) with a `tmpfs`
+      `/tmp`, not read-only: Docker Compose copies a secret that comes from the environment into the
+      container's root and refuses to start a read-only service that has one. The controller runs as
+      its own user without root: it can write its state volume and the image's world-writable temporary
+      folders, nothing else.
 
     - The gateway emits a distinct `error_code` for a context-window refusal (for example
       `context_length_exceeded`), and `ContextExceeded` is corroborated on it, not on any 400

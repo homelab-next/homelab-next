@@ -474,3 +474,33 @@ def test_rows_over_the_byte_limit_are_said_with_their_size(tmp_path, monkeypatch
     monkeypatch.setattr(notevault_mcp, "ITEMS_BYTES_MAX", 100)
     refused = write(vault, scope, case["args"])[1]["refused"]
     assert "items render to at most 100 bytes; these render to " in refused
+
+
+@pytest.mark.parametrize(
+    ("rules", "row", "or_null"),
+    [
+        ("", {"verdict": "ok"}, True),
+        ("{id: t, require: {field: measured_at, not_null: true}}", {"verdict": "ok"}, False),
+        (
+            "{id: t, when: {field: verdict, in: [ok]}, require: {field: measured_at, not_null: true}}",
+            {"verdict": "ok"},
+            False,
+        ),
+        (
+            "{id: t, when: {field: verdict, in: [ok]}, require: {field: measured_at, not_null: true}}",
+            {"verdict": "never"},
+            True,
+        ),
+        ("{id: t, iff_null: [measured_at, age_h]}", {"verdict": "ok", "age_h": 3}, False),
+        ("{id: t, iff_null: [measured_at, age_h]}", {"verdict": "ok"}, True),
+    ],
+)
+def test_a_refused_timestamp_offers_null_only_where_the_contract_takes_it(
+    tmp_path, rules, row, or_null
+):
+    vault, scope = raw_contract(tmp_path, _LIST + f"row_rules: [{rules}]}}\n")
+    rows = [{"name": "a", "state": "up", **row, "measured_at": "today"}]
+    out = write(vault, scope, {"title": "t", "status": "clean", "body": "b", "items": rows})[1]
+    text = "items[0].measured_at is an ISO-8601 UTC timestamp (…Z)"
+    assert text in out["refused"]
+    assert (f"{text} or null" in out["refused"]) is or_null

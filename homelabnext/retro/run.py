@@ -71,6 +71,7 @@ class RunSummary:
     sweep: dict[str, Any] = field(default_factory=dict)
     waiting: dict[str, Any] = field(default_factory=dict)
     tables_short: list[str] = field(default_factory=list)
+    flagged: int = 0
 
     @property
     def exit_code(self) -> int:
@@ -93,10 +94,17 @@ class RunSummary:
             "waiting": self.waiting
             or {"batches": 0, "indicators": 0, "oldest_seen_at": None, "why": []},
             "tables_short": self.tables_short,
-            # the platform's warning lists are not read yet: say so rather than imply they are honoured
-            "warning_lists": "not read yet",
+            "warning_lists": _warning_lists(self.flagged, self.intake.get("read", 0)),
             "status": self.status,
         }
+
+
+def _warning_lists(flagged: int, read: int) -> str:
+    """Only what the replies showed: they do not say which lists the platform has switched on."""
+    text = f"{flagged} of {read} values read are on a false-positive warning list"
+    if not flagged:
+        text += " (also when no list is switched on in the platform)"
+    return text
 
 
 def _run_id(now: datetime) -> str:
@@ -228,6 +236,7 @@ def _locked(settings, engine, intel, clock, state, started, run_id) -> RunSummar
         lake=_IntakeLake(store, started),
     )
     summary.intake = got.as_dict()
+    summary.flagged = got.flagged
     if got.types_unfinished:
         why.append("platform not read" if got.failed else "page cap")
     spans = plan_spans(started, settings.lookback_days, settings.span_days)

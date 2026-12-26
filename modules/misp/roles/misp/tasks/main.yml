@@ -142,5 +142,10 @@
   ansible.builtin.include_tasks: keys.yml
   when: misp_start | bool
 
+# needs the administrator's key, so after the keys
+- name: Switch the warning lists to the chosen set (none chosen leaves them alone)
+  ansible.builtin.include_tasks: warninglists.yml
+  when: misp_start | bool and misp_warninglists_enabled | length > 0
+
 - name: The audit-log export (a timer that appends the audit table's new rows to a file; off by default)
   ansible.builtin.include_tasks: audit_export.yml

@@ -9,6 +9,10 @@ A page is a notification channel, an egress point (ADR-0033 decision 13): every 
 ``red``.  A page carries criterion evidence, lab data that is ``red`` by default (decision 2), so
 on a channel below ``red`` it arrives as the fixed withheld notice.  Only the flag declares the
 ceiling: ``run`` takes no registry, so a registry notify row is not consulted.
+
+``python -m homelabnext.invariants controls REGISTER [--root DIR]`` runs every fixture control of
+the register (:mod:`homelabnext.invariants.controls`).  Exit 0 every check caught its fixture,
+1 a check passed on it, 100 a control could not run, 2 a bad register.
 """
 
 import argparse
@@ -26,8 +30,10 @@ from homelabnext._yaml import safe_load as _yaml_safe_load
 from ..notify.ceiling import CeilingSender, ceiling_arg
 from ..notify.core import Message
 from ..registers.schema import RegisterError, validate_invariants
+from ..scripts.catalog import build as build_catalog
 from . import Context, default_registry, load_directory, load_entry_points, overall_exit
 from . import modules as modsel
+from .controls import run_controls
 from .runner import (
     STANDING_TITLE,
     Ring,
@@ -120,6 +126,20 @@ def _assemble(ns) -> int:
     ns.out.write_text(modsel.dump(doc))
     print(f"assembled {len(doc['criteria'])} criteria of {len(by_module)} module(s) into {ns.out}")
     return 0
+
+
+def _controls(ns) -> int:
+    try:
+        reg = validate_invariants(
+            _yaml_safe_load(pathlib.Path(ns.register).read_text(encoding="utf-8"))
+        )
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, RegisterError) as ex:
+        print(f"[invariants] FATAL: {ex}", file=sys.stderr)
+        return 2
+    root = pathlib.Path(ns.root)
+    report = run_controls(reg["criteria"], build_catalog(root), root)
+    print("\n".join(report.lines()))
+    return report.exit_code
 
 
 def _units(ns) -> int:
@@ -257,7 +277,12 @@ def main(argv=None) -> int:
         "--no-notify-module", action="append", default=[], help="a module in shadow (repeatable)"
     )
     u.add_argument("--user", action="append", default=[], metavar="MODULE=USER")
+    k = sub.add_parser("controls", help="run every fixture positive control of a register")
+    k.add_argument("register")
+    k.add_argument("--root", default=".", help="the checkout with the scripts and fixtures")
     ns = ap.parse_args(argv)
+    if ns.cmd == "controls":
+        return _controls(ns)
     if ns.cmd == "assemble":
         return _assemble(ns)
     if ns.cmd == "units":

@@ -16,6 +16,7 @@ description: Fills the idp slot with Keycloak and its PostgreSQL as compose_app 
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:
@@ -81,12 +82,15 @@ contributes:
 data:
   - id: realm
     kind: state
+    recovery: db
     description: The realm's configuration (clients, groups, roles, flows, settings) as the IdP's partial export; client secrets masked, no users. Re-converged from the rendered realm at every run.
     export: {formats: [json], via: role:keycloak}
     import: {formats: [json], via: role:keycloak}
     retention: {keep: forever}
   - id: database
     kind: database
+    paths: [pgdata]
+    recovery: db
     description: The PostgreSQL database - the realm with its users, their passwords' hashes and their passkeys - as pg_dump's custom format with a sha256 listing.
     export: {formats: [object-tree], via: role:keycloak}
     import: {formats: [object-tree], via: role:keycloak}

@@ -156,6 +156,7 @@ class RunRecord:
     status: str  # one of RUN_STATUSES
     steps_planned: int
     steps: tuple[StepRecord, ...] = field(default=())
+    cleanup: tuple[str, ...] = ()  # what still needs a person's hand; empty: nothing
 
     def __post_init__(self) -> None:
         if not self.run_id:
@@ -170,6 +171,7 @@ class RunRecord:
         object.__setattr__(self, "targets", tuple(self.targets))
         object.__setattr__(self, "guard_reasons", tuple(self.guard_reasons))
         object.__setattr__(self, "steps", tuple(self.steps))
+        object.__setattr__(self, "cleanup", tuple(self.cleanup))
         numbers = [s.step_no for s in self.steps]
         if len(set(numbers)) != len(numbers):
             raise RecordError("two steps share a number")
@@ -197,6 +199,7 @@ class RunRecord:
             "steps_planned": self.steps_planned,
             "steps_run": self.steps_run,
             "steps": [s.as_dict() for s in self.steps],
+            "cleanup": list(self.cleanup),
         }
 
     @classmethod
@@ -222,6 +225,7 @@ class RunRecord:
                 status=str(data["status"]),
                 steps_planned=int(data.get("steps_planned", len(steps))),
                 steps=tuple(StepRecord.from_dict(s) for s in steps),
+                cleanup=tuple(str(x) for x in data.get("cleanup", ())),
             )
         except KeyError as exc:
             raise RecordError(f"a run record lacks {exc.args[0]!r}") from None

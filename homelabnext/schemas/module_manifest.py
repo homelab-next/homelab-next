@@ -43,6 +43,8 @@ BASE = "https://schemas.example.internal/homelabnext/"
 COMMON = BASE + "ids/common/1.0#/$defs/"
 LID = BASE + "ids/logical-id/1.0#/$defs/"
 SLUG = "[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
+#: a product's version: a manifest's ``product.version``, or a site's ``product_version``
+PRODUCT_VERSION = "[0-9A-Za-z][0-9A-Za-z.+_-]*"
 #: ids no module may take (the loader also refuses an overlay id that shadows a shipped one)
 RESERVED_IDS = (
     "all", "any", "core", "hnx", "hnx-modules", "homelabnext", "lab", "module", "modules",
@@ -829,6 +831,22 @@ def _defs() -> dict[str, Any]:
         "data_io": obj(
             {"formats": ref("neutral_formats"), "via": ref("role_ref")}, ["formats", "via"]
         ),
+        "mount_path": {
+            **pat("/?[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*", None, 200),
+            "not": {"pattern": "(^|/)\\.\\.?(/|$)"},
+        },
+        "not_state": obj(
+            {
+                "id": ref("slug"),
+                "path": ref(
+                    "mount_path",
+                    "A directory under the module's data root, an absolute path, or a named volume; what lies under it is included.",
+                ),
+                "reason": text(200),
+            },
+            ["id", "path", "reason"],
+            "One thing the roles keep on a host that is not state.",
+        ),
         "dataset": obj(
             {
                 "id": ref("slug"),
@@ -852,6 +870,22 @@ def _defs() -> dict[str, Any]:
                     desc="The requirement or preference it lives in (required for a dataset in a slot; files, database and state live on the module's own host). It names only a cap, and an instance, the module requires or prefers; when the site resolves that slot to its fallback, the dataset moves there (with the fallback's data override).",
                 ),
                 "description": text(300),
+                "paths": arr(
+                    ref("mount_path"),
+                    "For a dataset on the module's own host: the directories (under the module's data root, or absolute) and named volumes it covers, besides <data root>/<id> and a files prefix (ADR-0040 decision 1).",
+                    1,
+                ),
+                "recovery": pat(
+                    "[a-z][a-z0-9_-]{0,31}",
+                    "For a dataset on the module's own host: the entry of the module's registry row recovery block that dumps it (ADR-0042 decision 2), or rebuild for a view that is rebuilt and not backed up (it then declares view_of and rebuild_from; ADR-0040 decisions 1 and 7).",
+                    32,
+                ),
+                "view_of": ref(
+                    "table_ref", "The platform dataset this one is a copy of (ADR-0040 decision 7)."
+                ),
+                "rebuild_from": ref(
+                    "table_ref", "What the view is rebuilt from (ADR-0040 decision 7)."
+                ),
                 "export": ref(
                     "data_io",
                     "Its exit copy, written by that role's export hook (relative to the module's data root).",
@@ -995,6 +1029,8 @@ def _defs() -> dict[str, Any]:
             {
                 "install": ref("playbook"),
                 "upgrade": ref("playbook"),
+                "backup": ref("playbook"),
+                "restore": ref("playbook"),
                 "remove": obj(
                     {
                         "playbook": ref("rel_path"),
@@ -1059,7 +1095,7 @@ def _defs() -> dict[str, Any]:
                 "display": text(80, "Default: name."),
                 "aliases": arr(ref("slug"), "Other spellings the lint matches."),
                 "version": pat(
-                    "[0-9A-Za-z][0-9A-Za-z.+_-]*",
+                    PRODUCT_VERSION,
                     "The pinned product version; the provider's service rows take it from here.",
                     64,
                 ),
@@ -1171,6 +1207,7 @@ def module_schema() -> dict[str, Any]:
             "owner",
             "author",
             "status",
+            "state",
             "version",
             "origin",
             "requires",
@@ -1194,6 +1231,10 @@ def module_schema() -> dict[str, Any]:
                 "description": "issuer:subject of whoever wrote the manifest. Reviews are never in the manifest: the overlay holds them, keyed by the module's tree digest.",
             },
             "status": {"enum": ["draft", "active", "deprecated", "retired"]},
+            "state": {
+                "enum": ["none", "git", "platform", "private"],
+                "description": "The module's state class (ADR-0040 decision 1): none keeps no persistent data anywhere; git needs only what is in its directory or the overlay (rendered config, rules, content); platform keeps all its data in platform slots; private also keeps files, database or state datasets on its own host.",
+            },
             "reason": text(300, "Why it is deprecated or retired."),
             "replaced_by": ref("module_id", "Another module (never itself; loader)."),
             "version": pat(
@@ -1225,6 +1266,10 @@ def module_schema() -> dict[str, Any]:
             "provides": ref("provides"),
             "egress": ref("egress"),
             "contributes": ref("contributes"),
+            "not_state": arr(
+                ref("not_state"),
+                "Mounts and directories of the module's roles that hold no state: caches, scratch space, logs, derived data (ADR-0040 decision 1).",
+            ),
             "data": arr(ref("dataset"), "Datasets the module owns."),
             "config": {
                 "type": "object",
@@ -1558,6 +1603,11 @@ def module_selection_schema() -> dict[str, Any]:
             "instance": pat(SLUG, None, 64),
             "placement": role_map,
             "footprint": raised,
+            "product_version": pat(
+                PRODUCT_VERSION,
+                "The version of the product this instance runs, when it is not the module's product.version: the instance's registry rows carry it (docs/modules/registry-rows.md). A quoted string.",
+                64,
+            ),
             "config": config,
         },
         ["provider", "instance"],
@@ -1627,6 +1677,21 @@ def module_selection_schema() -> dict[str, Any]:
         "list, a gathered table in a namespace no module id binds, not the core's and not listed "
         "is a problem; without it such a table is not judged. A namespace that is a module id's "
         "(the id with - read as _), the core's, or listed twice is refused (loader).",
+    )
+    lab_volumes = arr(
+        obj(
+            {
+                "name": pat(
+                    "[A-Za-z0-9._/@:+=~%-]+",
+                    "The mount or volume exactly as the check prints it.",
+                    540,
+                ),
+                "why": text(200, "What the lab keeps there."),
+            },
+            ["name", "why"],
+        ),
+        "Mounts and volumes the hosts report that no module declares and the lab keeps "
+        "(ADR-0040 plan step 4): the check does not report them.",
     )
     tlp_readers = arr(
         obj(
@@ -1757,6 +1822,7 @@ def module_selection_schema() -> dict[str, Any]:
             "grants": grants,
             "scope": scope,
             "lab_table_namespaces": lab_namespaces,
+            "lab_volumes": lab_volumes,
             "tlp_readers": tlp_readers,
             "lake_catalog": pat(
                 "[a-z][a-z0-9_]{0,62}",

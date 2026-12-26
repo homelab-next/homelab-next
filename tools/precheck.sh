@@ -19,6 +19,10 @@
 #                   `pytest -n auto` starts): runs that each use every CPU push gates over their time
 #                   limits. Not in CI, not when PRECHECK_JOBS is given; a
 #                   PYTEST_XDIST_AUTO_NUM_WORKERS the caller set is kept.
+#   PRECHECK_SMALL_MACHINE  1: run on a machine with less than 12 GB of memory. Without it such a
+#                   machine refuses, before anything starts: when memory runs out the kernel ends
+#                   whatever it likes, other programs included. Not in CI, whose runners do nothing
+#                   else; a system that does not say its memory (no /proc/meminfo) is not judged
 #   PRECHECK_SLOT_DIR  where the lock files are (default: ~/.cache/homelab-next/precheck)
 #   PRECHECK_PART   all (default: everything), or gates: everything but static-tests and invariants,
 #                   which CI runs as jobs of their own (precheck-parts)
@@ -32,17 +36,24 @@
 #   purpose: Run every static gate (lint, schemas, docs facts, catalogs, ratchets, leak and hygiene scans, invariants' fast criteria, the static pytest rules) in one parallel make run and name what failed.
 #   owner: maintainers
 #   trigger: [make:precheck]
-#   inputs: PY, PRECHECK_JOBS, PRECHECK_SLOTS, PRECHECK_SLOT_DIR, PRECHECK_PART, PYTEST_XDIST_AUTO_NUM_WORKERS, BASE, HNX_PR_BASE, HNX_PUSH_BEFORE; the working tree
+#   inputs: PY, PRECHECK_JOBS, PRECHECK_SLOTS, PRECHECK_SMALL_MACHINE, PRECHECK_SLOT_DIR, PRECHECK_PART, PYTEST_XDIST_AUTO_NUM_WORKERS, BASE, HNX_PR_BASE, HNX_PUSH_BEFORE; the working tree
 #   outputs: each gate's output, grouped per make target; the failed targets and the elapsed time
 #   exit:
 #     "0": every gate passed
 #     "1": some gate failed (the targets are named)
 #     "2": the base could not be decided in CI, or PRECHECK_PART names no part
+#     "3": this machine has too little memory for the checks (PRECHECK_SMALL_MACHINE=1 runs them all the same); nothing was run
 set -uo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo" || exit 2
 PY=${PY:-python3}
+# the memory the machine has, in GB, rounded; nothing where the system does not say
+memory=$(awk '$1 == "MemTotal:" && $2 > 0 {printf "%d", $2 / 1048576 + 0.5}' "${PRECHECK_MEMINFO:-/proc/meminfo}" 2>/dev/null)
+if [ -z "${CI:-}" ] && [ "${PRECHECK_SMALL_MACHINE:-}" != 1 ] && [ -n "$memory" ] && [ "$memory" -lt 12 ]; then
+  echo "precheck: this machine has $memory GB of memory and the checks start only from 12 GB on: when memory runs out the kernel ends other programs here too. Run them on a bigger machine; PRECHECK_SMALL_MACHINE=1 runs them here on purpose" >&2
+  exit 3
+fi
 # The invariants' observables call bare `python3`: it has to be the interpreter the gates run with (a
 # push hook passes a venv's PY from a shell where that venv is not active), so put its directory
 # first on PATH. Only when `python3` is not already that one: a system directory moved to the front

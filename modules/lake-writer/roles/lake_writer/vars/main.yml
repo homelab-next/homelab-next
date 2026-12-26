@@ -7,7 +7,9 @@ lake_writer_known_tables:
   - agent_audit
   - authentication
   - compliance_finding
+  - deployment
   - detection_finding
+  - detection_finding_trial
   - dns_activity
   - file_activity
   - github_audit
@@ -42,6 +44,7 @@ lake_writer_timers: "{{ lake_writer_tables | map('regex_replace', '^', 'hnx-' ~ 
 # writes the site's value into the matching HNX_SECRET_* variable (the credentials file, the hooks' environment)
 lake_writer_login_alias: secret:lake-writer/lake-password
 lake_writer_bearer_alias: secret:lake-writer/catalog-token
+lake_writer_client_alias: secret:lake-writer/catalog-client-secret
 lake_writer_forms:
   login: '^[A-Za-z0-9._~+/=:@%^-]{8,512}\Z'
   s3: '^[A-Za-z0-9._~+/=:-]{8,128}\Z'
@@ -71,3 +74,9 @@ lake_writer_script_env:
   HNX_LW_S3_SECRET_KEY: "{{ lookup('hnx_secret', lake_writer_s3_key_ref) }}"
   HNX_SECRET_LAKE_WRITER_LAKE_PASSWORD: "{{ lookup('hnx_secret', lake_writer_lake_login_ref) }}"
   HNX_SECRET_LAKE_WRITER_CATALOG_TOKEN: "{{ lookup('hnx_secret', lake_writer_catalog_bearer_ref) if lake_writer_catalog_bearer_ref != '' else '' }}"
+  HNX_LW_CATALOG_CLIENT_ID: "{{ lake_writer_catalog_client_id }}"
+  HNX_LW_CATALOG_TOKEN_URL: "{{ lake_writer_catalog_token_url }}"
+  HNX_LW_CATALOG_CLIENT_CREDENTIAL: "{{ lake_writer_client_alias if lake_writer_catalog_client_id != '' else '' }}"
+  HNX_LW_CATALOG_SCOPE: "{{ lake_writer_catalog_client_scope }}"
+  HNX_LW_CATALOG_AUDIENCE: "{{ lake_writer_catalog_client_audience }}"
+  HNX_SECRET_LAKE_WRITER_CATALOG_CLIENT_SECRET: "{{ lookup('hnx_secret', lake_writer_catalog_client_secret_ref) if lake_writer_catalog_client_secret_ref != '' else '' }}"

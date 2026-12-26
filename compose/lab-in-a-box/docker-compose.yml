@@ -572,6 +572,10 @@ services:
       context: ../..
       dockerfile: compose/lab-in-a-box/orchestrator/Dockerfile
     command: ["/bin/sh", "/app/entrypoint.sh"]
+    # no read_only: compose copies a secret that comes from the environment into the container's
+    # root, and refuses to start a read-only service that has one. The controller is no root: it
+    # can write its state volume and the image's world-writable temporary folders, nothing else
+    tmpfs: ["/tmp:size=16m,mode=1777"]
     secrets: [orchestrator-token]
     environment:
       GOMEMLIMIT: 32MiB  # below mem_limit, so the collector works before the kernel kills it

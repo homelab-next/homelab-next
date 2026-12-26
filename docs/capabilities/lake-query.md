@@ -319,7 +319,10 @@ or handed over as `password_reader` by a caller that reads it from a file:
 the reader's password in the engine's per-reader password file.  The engine client sends it as
 HTTP Basic for the reader's login (`homelabnext.lake.trino_http.engine_login`;
 `reader_secret` is the conventional name).  `catalog_credential` is a second secret
-reference, the catalog's bearer token, when the catalog asks for one.  With a credential, both
+reference, the catalog's bearer token, when the catalog asks for one.  For a catalog that takes
+tokens of an OpenID provider, `catalog_token_url`, `catalog_client_id` and
+`catalog_client_secret` (a reference) make the catalog client fetch and renew its own
+(`homelabnext.lake.client_credentials.ClientCredentials`).  With a credential, both
 clients send through `homelabnext._http.credential_opener` (`ca_file` for a private CA):
 no redirect is followed and no proxy is used, so the credential reaches only the endpoint.  A
 credential goes over https only, `allow_plaintext` or not, except to loopback; a catalog token

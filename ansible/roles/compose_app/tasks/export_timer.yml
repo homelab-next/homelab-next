@@ -6,6 +6,8 @@
 # Besides the databases, compose_app_export_files names SQLite files (a glob) and state trees the same
 # timer copies and verifies (a product whose state is SQLite or plain files has no database server to
 # dump). Opt-in with compose_app_export_timer; an application with neither renders nothing.
+# State that holds passwords or keys is a `sealed` file job: encrypted to compose_app_export_recipient (an age
+# public key) while it is read, no clear copy on a disk. Without that key such a job is refused, never copied in clear.
 - name: Work out the dump jobs (a database image, or the explicit override; none disables)
   ansible.builtin.set_fact:
     compose_app_export_jobs: >-
@@ -22,6 +24,8 @@
       {%- set base = {'service': f.name, 'engine': f.kind} -%}
       {%- if f.kind == 'sqlite' -%}
       {%- set extra = {'glob': f.glob} -%}
+      {%- elif f.kind == 'sealed' -%}
+      {%- set extra = dict(f.items() | rejectattr(0, 'in', ['name', 'kind'])) -%}
       {%- else -%}
       {%- set extra = {'path': f.path, 'exclude': f.exclude | default([])} -%}
       {%- if f.pre_exec is defined -%}{%- set extra = extra | combine({'pre_exec': f.pre_exec}) -%}{%- endif -%}
@@ -73,11 +77,11 @@
 - name: Refuse a file job the script would not run
   ansible.builtin.assert:
     that:
-      - compose_app_export_files | map(attribute='kind') | reject('in', ['sqlite', 'tree']) | list | length == 0
+      - compose_app_export_files | map(attribute='kind') | reject('in', ['sqlite', 'tree', 'sealed']) | list | length == 0
       - compose_app_export_files | selectattr('kind', 'eq', 'sqlite') | rejectattr('glob', 'defined') | list | length == 0
       - compose_app_export_files | selectattr('kind', 'eq', 'tree') | rejectattr('path', 'defined') | list | length == 0
       - compose_app_export_files | map(attribute='name') | unique | list | length == compose_app_export_files | length
-      - (compose_app_export_files | map(attribute='name') | list) | intersect(compose_app_export_jobs | rejectattr('engine', 'in', ['sqlite', 'tree']) | map(attribute='service') | list) | length == 0
+      - (compose_app_export_files | map(attribute='name') | list) | intersect(compose_app_export_jobs | rejectattr('engine', 'in', ['sqlite', 'tree', 'sealed']) | map(attribute='service') | list) | length == 0
       # a tree's pre_exec is {service, argv: [str, ...]}; stop_service is a bool
       - compose_app_export_files | selectattr('kind', 'eq', 'tree') | selectattr('pre_exec', 'defined') | rejectattr('pre_exec.service', 'defined') | list | length == 0
       - compose_app_export_files | selectattr('kind', 'eq', 'tree') | selectattr('pre_exec', 'defined') | rejectattr('pre_exec.argv', 'defined') | list | length == 0
@@ -95,7 +99,34 @@
       - compose_app_export_files | selectattr('kind', 'eq', 'sqlite') | selectattr('pre_exec', 'defined') | list | length == 0
       - compose_app_export_files | selectattr('kind', 'eq', 'sqlite') | selectattr('stop_service', 'defined') | list | length == 0
       - compose_app_export_files | selectattr('kind', 'eq', 'sqlite') | selectattr('newest', 'defined') | list | length == 0
-    fail_msg: "compose_app_export_files: each entry has a unique name, a kind (sqlite with a glob, tree with a path) and a name no service of the spec uses; a tree's pre_exec is {service, argv: [str, ...]}, optionally with finish: {file: a plain name, wait_s: 1 to 5400} on a newest tree, and stop_service and newest are bools; a sqlite entry has none of them"
+    fail_msg: "compose_app_export_files: each entry has a unique name, a kind (sqlite with a glob, tree with a path, sealed) and a name no service of the spec uses; a tree's pre_exec is {service, argv: [str, ...]}, optionally with finish: {file: a plain name, wait_s: 1 to 5400} on a newest tree, and stop_service and newest are bools; a sqlite entry has none of them"
+
+# A public key is no secret, but what stands in its place by mistake may be one: the messages never quote it.
+- name: Refuse to seal without a public key, or beside a clear copy
+  ansible.builtin.assert:
+    that:
+      - compose_app_export_files | rejectattr('kind', 'eq', 'sealed') | list | length == 0
+      - compose_app_export_jobs | rejectattr('engine', 'eq', 'sealed') | list | length == 0
+      - compose_app_export_recipient is string
+      - compose_app_export_recipient is match('^age1[ac-hj-np-z02-9]{58}\\Z')
+    fail_msg: >-
+      a sealed job needs compose_app_export_recipient, one age public key (age1 and 58 more characters; the program
+      checks its checksum too), and shares its export with no job of another kind: nothing was installed
+  when: compose_app_export_files | selectattr('kind', 'eq', 'sealed') | list | length > 0
+
+- name: Refuse a sealed job the script would not run
+  ansible.builtin.assert:
+    that:
+      - item.keys() | difference(['name', 'kind', 'path', 'take', 'exclude', 'stop_service', 'quiet', 'compress', 'min_files', 'min_bytes']) | length == 0
+      - item.path is defined and item.path is match('^/[^/]+/[^/]+/[^/]')
+      - item.take is defined and item.take is not string and item.take is sequence and item.take | length > 0
+      - item.take | select('match', '^/|^\\.\\.(/|$)|.*/\\.\\.(/|$)') | list | length == 0
+    fail_msg: >-
+      compose_app_export_files: a sealed entry is {name, kind: sealed, path, take: [paths or patterns below path]},
+      optionally with exclude, stop_service, quiet, compress, min_files and min_bytes
+  loop: "{{ compose_app_export_files | selectattr('kind', 'eq', 'sealed') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
 
 - name: Refuse a job suffix that would share or spoil the last-run record
   ansible.builtin.assert:
@@ -158,6 +189,13 @@
         mode: "0700"
       when: not compose_app_export_db_dir.stat.exists
 
+    - name: Install the encryption program (age)
+      ansible.builtin.apt:
+        name: "{{ compose_app_export_age_package }}"
+        state: present
+        install_recommends: false
+      when: compose_app_export_jobs | selectattr('engine', 'eq', 'sealed') | list | length > 0 and compose_app_export_age_package | length > 0
+
     - name: Install the dump script
       ansible.builtin.copy:
         src: hnx-export-run.py
@@ -171,11 +209,11 @@
         compose_app_export_needs_compose: >-
           {{ (compose_app_export_jobs | selectattr('engine', 'in', ['postgres', 'mysql']) | list | length > 0)
              or (compose_app_export_jobs | selectattr('engine', 'eq', 'tree') | selectattr('pre_exec', 'defined') | list | length > 0)
-             or (compose_app_export_jobs | selectattr('engine', 'eq', 'tree') | selectattr('stop_service', 'defined') | list | length > 0) }}
+             or (compose_app_export_jobs | selectattr('engine', 'in', ['tree', 'sealed']) | selectattr('stop_service', 'defined') | list | length > 0) }}
 
     - name: Write the manifest
       ansible.builtin.copy:
-        content: "{{ {'app': compose_app_name, 'export_dir': compose_app_export_dir ~ '/db', 'jobs': compose_app_export_jobs, 'images': compose_app_export_images} | combine({'compose_file': compose_app_dir ~ '/docker-compose.yml'} if compose_app_export_needs_compose else {}) | to_nice_json }}\n"
+        content: "{{ {'app': compose_app_name, 'export_dir': compose_app_export_dir ~ '/db', 'jobs': compose_app_export_jobs, 'images': compose_app_export_images} | combine({'compose_file': compose_app_dir ~ '/docker-compose.yml'} if compose_app_export_needs_compose else {}) | combine({'encrypt_to': compose_app_export_recipient} if compose_app_export_jobs | selectattr('engine', 'eq', 'sealed') | list | length > 0 else {}) | to_nice_json }}\n"
         dest: "{{ compose_app_export_manifest }}"
         owner: "{{ compose_app_root_owner }}"
         group: "{{ compose_app_root_group }}"

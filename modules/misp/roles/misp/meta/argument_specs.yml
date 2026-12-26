@@ -158,6 +158,12 @@ argument_specs:
         description: Minimum row counts health and export hold the database to (events, attributes, objects,
           galaxy_clusters, feeds, users); empty means not checked.
         default: {}
+      misp_warninglists_enabled:
+        type: list
+        elements: str
+        description: Exact names of the warning lists to have switched on; every other list is switched
+          off. Empty means the lists are not touched.
+        default: []
       misp_start:
         type: bool
         description: Start the containers (false renders only).
@@ -424,6 +430,12 @@ argument_specs:
         description: Minimum row counts health and export hold the database to (events, attributes, objects,
           galaxy_clusters, feeds, users); empty means not checked.
         default: {}
+      misp_warninglists_enabled:
+        type: list
+        elements: str
+        description: Exact names of the warning lists to have switched on; every other list is switched
+          off. Empty means the lists are not touched.
+        default: []
       misp_start:
         type: bool
         description: Start the containers (false renders only).
@@ -689,6 +701,12 @@ argument_specs:
         description: Minimum row counts health and export hold the database to (events, attributes, objects,
           galaxy_clusters, feeds, users); empty means not checked.
         default: {}
+      misp_warninglists_enabled:
+        type: list
+        elements: str
+        description: Exact names of the warning lists to have switched on; every other list is switched
+          off. Empty means the lists are not touched.
+        default: []
       misp_start:
         type: bool
         description: Start the containers (false renders only).
@@ -953,6 +971,12 @@ argument_specs:
         description: Minimum row counts health and export hold the database to (events, attributes, objects,
           galaxy_clusters, feeds, users); empty means not checked.
         default: {}
+      misp_warninglists_enabled:
+        type: list
+        elements: str
+        description: Exact names of the warning lists to have switched on; every other list is switched
+          off. Empty means the lists are not touched.
+        default: []
       misp_start:
         type: bool
         description: Start the containers (false renders only).
@@ -1218,6 +1242,12 @@ argument_specs:
         description: Minimum row counts health and export hold the database to (events, attributes, objects,
           galaxy_clusters, feeds, users); empty means not checked.
         default: {}
+      misp_warninglists_enabled:
+        type: list
+        elements: str
+        description: Exact names of the warning lists to have switched on; every other list is switched
+          off. Empty means the lists are not touched.
+        default: []
       misp_start:
         type: bool
         description: Start the containers (false renders only).
@@ -1483,6 +1513,12 @@ argument_specs:
         description: Minimum row counts health and export hold the database to (events, attributes, objects,
           galaxy_clusters, feeds, users); empty means not checked.
         default: {}
+      misp_warninglists_enabled:
+        type: list
+        elements: str
+        description: Exact names of the warning lists to have switched on; every other list is switched
+          off. Empty means the lists are not touched.
+        default: []
       misp_start:
         type: bool
         description: Start the containers (false renders only).
@@ -1748,6 +1784,12 @@ argument_specs:
         description: Minimum row counts health and export hold the database to (events, attributes, objects,
           galaxy_clusters, feeds, users); empty means not checked.
         default: {}
+      misp_warninglists_enabled:
+        type: list
+        elements: str
+        description: Exact names of the warning lists to have switched on; every other list is switched
+          off. Empty means the lists are not touched.
+        default: []
       misp_start:
         type: bool
         description: Start the containers (false renders only).
@@ -2020,6 +2062,12 @@ argument_specs:
         description: Minimum row counts health and export hold the database to (events, attributes, objects,
           galaxy_clusters, feeds, users); empty means not checked.
         default: {}
+      misp_warninglists_enabled:
+        type: list
+        elements: str
+        description: Exact names of the warning lists to have switched on; every other list is switched
+          off. Empty means the lists are not touched.
+        default: []
       misp_start:
         type: bool
         description: Start the containers (false renders only).
