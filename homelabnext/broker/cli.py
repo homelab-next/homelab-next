@@ -46,7 +46,8 @@ The request commands work two ways:
     gate eval ACTION --policy FILE [--declarations FILE | --attributes R B S X]
     gate emergency on|off|status --file FILE [--why TEXT]
     gate replay --audit PATH --policy FILE [--since WHEN] [--manifest FILE]
-    gate status --audit PATH [--emergency-file FILE]
+    gate status --audit PATH [--emergency-file FILE] [--check wired|enforcing]
+    gate metrics --audit PATH [--out FILE]
     import-proposals DIR [--apply] [--action proposal.file] [--default-risk R]
                      [--default-rollback TEXT] [--as ACTOR]
 
@@ -65,6 +66,10 @@ action: its tier, score and reasons.  It reads files only and asks no broker.
 policy in the decision path (:mod:`homelabnext.broker.gate`; default off).  ``gate emergency
 on|off|status --file FILE`` is the emergency switch; ``gate replay`` judges the audit trail's past
 requests under a policy and ``gate status`` counts what the gate said (both read only).
+``gate status`` also says whether the gate is in the way at all, from the answers the test actions
+(``gate.canary-*``) got: *wired* and *enforcing* (:func:`homelabnext.broker.gate.verdict`);
+``--check`` turns one of them into the exit code.  ``gate metrics`` prints the same for the host
+exporter's textfile collector, or writes it into a file that exists.
 
 ``--json`` prints machine-readable output.
 
@@ -81,6 +86,7 @@ import re
 import signal
 import sys
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -88,7 +94,7 @@ from typing import Any
 from conformance.protocols.broker import BrokerError
 from homelabnext.notify.ceiling import ceiling_arg
 
-from .gate import RiskConfig
+from .gate import CANARY_CALLER, RiskConfig
 from .service import BrokerService, ManifestError, _reasoned, load_manifest, validate_manifest
 
 _AGENT_CMDS = ("actions", "call", "submit", "status", "run", "cancel")
@@ -318,11 +324,27 @@ def _parser() -> argparse.ArgumentParser:
     )
     rp.add_argument("--json", action="store_true", help="machine-readable output")
     st = gates.add_parser(
-        "status", help="counters from the audit trail: risk_decisions_total, would-differ"
+        "status",
+        help="is the gate in the way (wired, enforcing), judged from the audit trail's test "
+        "actions, and the trail's counters",
     )
     st.add_argument("--audit", required=True, help="as for replay")
     st.add_argument("--emergency-file", help="also say whether the emergency switch is on")
+    st.add_argument(
+        "--check", choices=("wired", "enforcing"), help="exit 1 when this verdict is not yes"
+    )
     st.add_argument("--json", action="store_true", help="machine-readable output")
+    mt = gates.add_parser(
+        "metrics", help="the same verdicts as a page for the host exporter's textfile collector"
+    )
+    mt.add_argument("--audit", required=True, help="as for replay")
+    mt.add_argument("--out", help="an existing file to write it into (default: print it)")
+    for p in (st, mt):
+        p.add_argument(
+            "--canary-caller",
+            default=CANARY_CALLER,
+            help="the profile that asks for the test actions (default: %(default)s)",
+        )
     ev = gates.add_parser(
         "eval", help="what a risk policy says about one action (reads two files, changes nothing)"
     )
@@ -959,7 +981,7 @@ _OPERATOR_HINT = (
 )
 
 
-def _gate_cli(args) -> int:
+def _gate_cli(args, clock: Callable[[], datetime]) -> int:
     """``hnx broker gate``: files only, no broker is asked.  2: an input that cannot be used."""
     if args.gate_cmd == "eval":
         return _gate_eval(args)
@@ -979,16 +1001,28 @@ def _gate_cli(args) -> int:
                 word = {True: "on", False: "off", None: "unreadable (counts as on)"}[state]
                 print(f"emergency switch: {word} ({path})")
             return 0
-        records = gate.read_audit(Path(args.audit))
+        now = clock()
+        unread: list[str] = []
+        if args.gate_cmd == "metrics":
+            records = gate.read_audit(Path(args.audit), now - gate.VERDICT_WINDOW, unread)
+            got = gate.verdict(records, now, caller=args.canary_caller, unread=unread)
+            page = gate.metrics_text(got, now)
+            if args.out:
+                gate.write_metrics(Path(args.out), page)
+            else:
+                print(page, end="")
+            return 0
+        records = gate.read_audit(Path(args.audit), unread=unread)
         if args.gate_cmd == "status":
             doc = gate.counters(records)
+            doc["verdict"] = gate.verdict(records, now, caller=args.canary_caller, unread=unread)
             if args.emergency_file:
                 doc["emergency"] = gate.emergency_state(Path(args.emergency_file)) is not False
-            text = gate.counters_text(doc)
+            text = f"{gate.verdict_text(doc['verdict'])}\n{gate.counters_text(doc)}"
             if "emergency" in doc:
                 text += f"\nemergency {'on' if doc['emergency'] else 'off'}"
             _out(args, doc, text)
-            return 0
+            return 1 if args.check and not doc["verdict"][args.check] else 0
         since = None
         if args.since:
             since = datetime.fromisoformat(args.since.replace("Z", "+00:00"))
@@ -1037,7 +1071,9 @@ def _gate_eval(args) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+) -> int:
     args = _parser().parse_args(argv)
     if args.cmd == "validate":
         return _validate(args)
@@ -1050,7 +1086,7 @@ def main(argv: list[str] | None = None) -> int:
 
         return isolated.main(args.doc, args.program, args.broker_user)
     if args.cmd == "gate":
-        return _gate_cli(args)
+        return _gate_cli(args, clock)
     try:
         if args.cmd == "import-proposals":
             return _import(args)

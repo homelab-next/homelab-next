@@ -73,6 +73,41 @@
       "handler": "handlers/checks-run.sh",
       "requires_approval": false,
       "risk": {"reversibility": 1, "blast_radius": 1, "sensitivity": 0, "reach": 0}
+    },
+    {
+      "action": "gate.canary-run",
+      "tier": "write",
+      "handler": "builtin/lane",
+      "lane": "gate-canary",
+      "requires_approval": false,
+      "risk": {"reversibility": 0, "blast_radius": 0, "sensitivity": 0, "reach": 0}
+    },
+    {
+      "action": "gate.canary-hold",
+      "tier": "write",
+      "handler": "builtin/lane",
+      "lane": "gate-canary",
+      "requires_approval": false,
+      "risk": {"reversibility": 2, "blast_radius": 2, "sensitivity": 2, "reach": 0}
+    },
+    {
+      "action": "gate.canary-never",
+      "tier": "write",
+      "handler": "builtin/lane",
+      "lane": "gate-canary",
+      "requires_approval": false,
+      "risk": {"reversibility": 0, "blast_radius": 0, "sensitivity": 0, "reach": 0}
+    }
+  ],
+  "lanes": [
+    {
+      "name": "gate-canary",
+      "kind": "files",
+      "root": "gate-canary",
+      "filename_pattern": "(run|hold|never)\\.txt",
+      "max_bytes": 64,
+      "max_files": 3,
+      "overwrite": true
     }
   ],
   "handler_docs": [
@@ -99,7 +134,10 @@
         "agent.job.submit",
         "escalation.file",
         "container.triage",
-        "notify.page"
+        "notify.page",
+        "gate.canary-run",
+        "gate.canary-hold",
+        "gate.canary-never"
       ],
       "max_tier": "write"
     }

@@ -54,6 +54,9 @@ EXPECTED = {
         "dns.block-domains": (7, HOLD, HOLD, HOLD),
         "host.isolate": (5, "auto_notify", HOLD, HOLD),
         "escalation.file": (2, "auto", "auto", HOLD),  # same vector as agent.job.submit
+        "gate.canary-run": (0, "auto", "auto", "auto"),
+        "gate.canary-hold": (6, HOLD, HOLD, HOLD),
+        "gate.canary-never": (0, "auto", "operator_only", "operator_only"),
     },
     LANES: {
         **_LANE_WRITES,
