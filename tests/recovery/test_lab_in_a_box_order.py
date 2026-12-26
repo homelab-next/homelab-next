@@ -23,7 +23,6 @@ COMPOSE = ROOT / "compose" / "lab-in-a-box" / "docker-compose.yml"
 ROWS = {"postgres": "records-db", "orchestration": "orchestrator"}
 #: (service, waits for) pairs the example registry does not declare
 ONLY_IN_THE_STACK = {
-    ("llm-gateway", "records-db"): "the stack's gateway keeps its keys in the shared postgres",
     ("status-hub", "broker"): "the broker has no row in the example registry",
 }
 
