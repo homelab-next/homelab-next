@@ -743,6 +743,25 @@ def test_status_command_prints_json_and_exits_by_its_problems(store, schemas, tm
     assert "has never run" in out.err
 
 
+def test_a_table_whose_timer_has_not_fired_yet_may_have_no_run_and_nothing_more(
+    lake, store, schemas, tmp_path, capsys
+):
+    cfg = lw.Config(_env(tmp_path, HNX_LW_TABLES="dns_activity,authentication"))
+    ask = lambda *t: lw.cmd_status(cfg, schemas, 0, 0, store=store, not_due=t)  # noqa: E731
+    assert ask("dns_activity") == lw.EXIT_FAILED  # the other table is still judged
+    assert json.loads(capsys.readouterr().out)["problems"] == ["authentication: has never run"]
+    assert ask("dns_activity", "authentication") == lw.EXIT_OK
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["problems"] == [] and doc["tables"]["dns_activity"]["first_run_due"] is True
+    # once it ran, being named changes nothing: a failed run is a problem
+    stage(store, "dns_activity", "b1.jsonl", [event("dns_activity", 1)])
+    make(Flaky(lake, 99), store, schemas, tmp_path).run()
+    assert ask("dns_activity", "authentication") == lw.EXIT_FAILED
+    assert "last run failed" in capsys.readouterr().err
+    with pytest.raises(lw.Refused):
+        ask("no-such-table")
+
+
 def test_schema_check_is_ok_for_the_fake_and_reports_a_missing_table(
     lake, schemas, tmp_path, capsys
 ):

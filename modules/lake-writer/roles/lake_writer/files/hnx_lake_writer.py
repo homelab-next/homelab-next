@@ -6,7 +6,7 @@
 #   purpose: Commit the log pipeline's staged OCSF batches to the fresh tables of the soc lake namespace, one writer per table, commit then checkpoint, refusing any namespace but soc and any event without its pipeline TLP label.
 #   owner: platform
 #   trigger: [timer:lake_writer/lake-writer, timer:lake_writer/lake-writer-health, role:lake_writer]
-#   inputs: "commit [--table T] | ensure-tables | schema-check | status [--max-pending N] [--max-age-s S] [--max-oldest-age-s S] | verify-metadata | export-metrics --out FILE [--owner USER]; environment HNX_LW_*, the endpoints HNX_ENDPOINT_LAKE_QUERY, HNX_ENDPOINT_LAKE_CATALOG and HNX_ENDPOINT_OBJECT_STORE, the lake login and the object store key pair in the root-only credentials file; staged batches in the staging bucket; runs under the hnx runtime release python"
+#   inputs: "commit [--table T] | ensure-tables | schema-check | status [--max-pending N] [--max-age-s S] [--max-oldest-age-s S] [--not-due T] | verify-metadata | export-metrics --out FILE [--owner USER]; environment HNX_LW_*, the endpoints HNX_ENDPOINT_LAKE_QUERY, HNX_ENDPOINT_LAKE_CATALOG and HNX_ENDPOINT_OBJECT_STORE, the lake login and the object store key pair in the root-only credentials file; staged batches in the staging bucket; runs under the hnx runtime release python"
 #   outputs: rows committed through LakeClient.write_batch; export-metrics writes node-exporter textfile metrics (staged backlog, oldest pending age and its limit, metadata integrity) atomically; per table a checkpoint and a last-run record under the state directory; staged objects deleted once committed; refused rows under <prefix><table>/_rejected/ in the staging bucket; one JSON line per table on stdout
 #   installs_to: /usr/local/libexec/homelabnext/hnx-lake-writer
 #   exit:
@@ -782,6 +782,7 @@ def status(
     now=None,
     max_oldest_age_s=0,
     oldest_limits=None,
+    not_due=(),
     tolerate_unreadable_state=False,
     retry=None,
 ):
@@ -789,10 +790,12 @@ def status(
     of the oldest staged object and the last run; a problem for a table that never ran, whose last
     run failed or is too old, whose backlog is over ``max_pending``, or whose oldest staged object
     has waited over its limit (``max_oldest_age_s``, or the table's own in ``oldest_limits``; 0 is
-    off), or has a staged key whose age cannot be read (never a pass). A table whose state cannot be
-    read (a permission error) raises, unless ``tolerate_unreadable_state``: then it carries
-    ``state_unreadable`` (the error), its other fields are still filled from the object store, and it
-    is a problem, so one unreadable table never hides the rest."""
+    off), or has a staged key whose age cannot be read (never a pass). A table of ``not_due`` (its
+    timer was armed and has not fired yet) may have no run: it carries ``first_run_due`` instead. A
+    table whose state cannot be read (a permission error) raises, unless
+    ``tolerate_unreadable_state``: then it carries ``state_unreadable`` (the error), its other fields
+    are still filled from the object store, and it is a problem, so one unreadable table never hides
+    the rest."""
     now = now or datetime.now(UTC)
     limits = oldest_limits or {}
     retry = retry or ListRetry()
@@ -835,7 +838,10 @@ def status(
             problems.append(f"{t}: the state cannot be read ({unreadable})")
             continue
         if last is None:
-            problems.append(f"{t}: has never run")
+            if t in not_due:
+                out[t]["first_run_due"] = True
+            else:
+                problems.append(f"{t}: has never run")
             continue
         if not last.get("ok"):
             problems.append(
@@ -1091,7 +1097,7 @@ def cmd_schema_check(cfg, schemas, lake=None):
     return EXIT_FAILED if bad else EXIT_OK
 
 
-def cmd_status(cfg, schemas, max_pending, max_age_s, store=None, max_oldest_age_s=None):
+def cmd_status(cfg, schemas, max_pending, max_age_s, store=None, max_oldest_age_s=None, not_due=()):
     store = store or open_store(cfg)
     doc = status(
         store,
@@ -1104,6 +1110,7 @@ def cmd_status(cfg, schemas, max_pending, max_age_s, store=None, max_oldest_age_
         max_age_s=max_age_s,
         max_oldest_age_s=cfg.max_oldest_age_s if max_oldest_age_s is None else max_oldest_age_s,
         oldest_limits=cfg.oldest_limits,
+        not_due=[require_table(t, schemas) for t in not_due],
     )
     _say(doc)
     for p in doc["problems"]:
@@ -1463,6 +1470,8 @@ def main(argv=None, env=None):
     s.add_argument("--max-pending", type=int, default=0)
     s.add_argument("--max-age-s", type=int, default=0)
     s.add_argument("--max-oldest-age-s", type=int, default=None)
+    s.add_argument("--not-due", action="append", default=[], metavar="TABLE",
+                   help="its timer has not fired yet, so no run is no problem")  # fmt: skip
     sub.add_parser("verify-metadata")
     x = sub.add_parser("export-metrics")
     x.add_argument("--out", required=True)
@@ -1485,9 +1494,8 @@ def main(argv=None, env=None):
             return cmd_verify_metadata(cfg, schemas)
         if args.cmd == "export-metrics":
             return cmd_export_metrics(cfg, schemas, args.out, owner=args.owner)
-        return cmd_status(
-            cfg, schemas, args.max_pending, args.max_age_s, max_oldest_age_s=args.max_oldest_age_s
-        )
+        return cmd_status(cfg, schemas, args.max_pending, args.max_age_s,
+                          max_oldest_age_s=args.max_oldest_age_s, not_due=args.not_due)  # fmt: skip
     except Refused as exc:
         print(f"lake-writer: refused: {exc}", file=sys.stderr)
         return EXIT_REFUSED
