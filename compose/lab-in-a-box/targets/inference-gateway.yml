@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# inference through the lab's LLM gateway, LiteLLM (`docker compose --profile gateway up`; export
+# inference through the lab-in-a-box's LLM gateway, the project's own (ADR-0038;
+# `docker compose --profile gateway up`; export
 # HNX_ENDPOINT_LLM_GATEWAY as smoke.sh writes it and the HNX_SECRET_LLM_GATEWAY_* keys from
 # .env.example, see docs/llm-gateway.md).  Not in smoke.sh's default list: the profile is optional.
 # The gateway checks: a bad or missing key is a clean 401, the conformance-throttle key (3/min in

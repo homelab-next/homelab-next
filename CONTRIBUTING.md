@@ -361,7 +361,7 @@ constraints`' `--exclude-newer`), so a bad release has time to be pulled first.
   so an image or package bump, Dependabot's included, is green only once the stack has come up
   and passed. It needs no secret, so a Dependabot run (read-only token, no Actions secrets) runs
   it as is. The same decision starts `lab-gateway`, the optional LLM gateway profile (only the
-  gateway and what it depends on, 1280 MB; docs/llm-gateway.md) with the `inference` suite against
+  gateway and what it depends on, 576 MB; docs/llm-gateway.md) with the `inference` suite against
   its target. `lab-ok` is the required check for both: it passes when both passed, or when nothing
   they read changed and both were skipped. `make lab-smoke` runs the same locally. Most pull
   requests run it, by design: the broker image copies nearly all of `homelabnext/`, `schemas/` and

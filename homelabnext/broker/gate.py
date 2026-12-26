@@ -25,7 +25,6 @@ A request is judged again at ``run``.  Nothing here ever lifts a ``deny``.
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import logging
@@ -36,13 +35,15 @@ from collections import Counter, deque
 from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from homelabnext._yaml import load_unique
 
 from . import risk
+from .state import AUDIT_STAMP
 
 log = logging.getLogger("homelabnext.broker.gate")
 
@@ -57,6 +58,26 @@ RATE_WINDOW_S = 3600.0
 RECORDED_OPERATIONS = ("call", "submit", "run")
 #: (request id, risk block) of the request this thread judged last
 CURRENT: ContextVar[tuple[str, dict[str, Any]] | None] = ContextVar("hnx_broker_risk", default=None)
+
+#: the test actions (docs/broker.md "The test actions"): the band the gate must score each into, the
+#: tier it must give it, and the answer (outcome, reason) an enforcing gate gives it
+CANARIES: Mapping[str, tuple[str, str, str, str]] = MappingProxyType(
+    {
+        "gate.canary-run": ("auto", "auto", "ok", ""),
+        "gate.canary-hold": ("needs_approval", "needs_approval", "denied", "approval-required"),
+        "gate.canary-never": ("auto", "operator_only", "denied", OPERATOR_ONLY),
+    }
+)
+#: who asks for them: the login every automatic response uses
+CANARY_CALLER = "profile:workflow-agents"
+#: a full set of answers this old proves nothing any more (three rounds of 15 minutes)
+CANARY_MAX_AGE_S = 45 * 60
+#: a record stamped this far ahead of the reader's clock says that the clock was set back
+CLOCK_SLACK = timedelta(minutes=1)
+#: how much of the trail a verdict reads
+VERDICT_WINDOW = timedelta(days=1)
+#: the size of the page :func:`write_metrics` writes
+METRICS_PAGE_BYTES = 4096
 
 _REASON_MAX = 300
 _REASONS_MAX = 32
@@ -375,16 +396,30 @@ def _when(text: str) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
-def read_audit(path: Path) -> list[dict[str, Any]]:
+def read_audit(
+    path: Path, since: datetime | None = None, unread: list[str] | None = None
+) -> list[dict[str, Any]]:
     """The records of ``path``, oldest first: a state directory, its ``audit/`` directory, or a
-    file holding a JSON array (``hnx broker audit --json``) or one JSON record per line."""
+    file holding a JSON array (``hnx broker audit --json``) or one JSON record per line.  With
+    ``since`` a directory's older records are not opened (a record's name starts with its time).
+    The names of a directory's records that cannot be read are left out, and added to ``unread``."""
     path = Path(path)
     if path.is_dir():
         where = path / "audit" if (path / "audit").is_dir() else path
+        first = since.astimezone(UTC).strftime(AUDIT_STAMP) if since else ""
         out = []
-        for item in sorted(where.glob("*.json")):
-            with contextlib.suppress(OSError, ValueError):
-                out.append(json.loads(item.read_text(encoding="utf-8")))
+        # listdir, not glob: a directory this user may not list is an error, not an empty trail
+        for name in sorted(n for n in os.listdir(where) if n.endswith(".json") and n >= first):
+            try:
+                doc = json.loads((where / name).read_text(encoding="utf-8"))
+                _when(doc["at"])
+            except FileNotFoundError:  # retention took it since the listing
+                continue
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                if unread is not None:
+                    unread.append(name)
+                continue
+            out.append(doc)
     else:
         text = path.read_text(encoding="utf-8")
         if text.lstrip().startswith("["):
@@ -422,6 +457,188 @@ def counters(records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         ],
         "risk_would_differ_total": differ,
     }
+
+
+# ---------------------------------------------------------------- is the gate in the way?
+def _unproven(action: str, rec: Mapping[str, Any]) -> str | None:
+    """Why this answer does not show that the gate judged ``action`` by the site's policy."""
+    block = rec.get("risk")
+    if not block:
+        return f"{action}: not judged by any gate"
+    if block.get("policy_error") or not block.get("policy_sha256"):
+        return f"{action}: judged without the policy ({block.get('policy_error') or 'gate failed'})"
+    if not block.get("gated"):
+        return f"{action}: the policy does not apply to {rec.get('caller')}"
+    band, tier, _, _ = CANARIES[action]
+    # both: a hold can also come from a missing notifier, which says nothing about the score
+    if block.get("computed_tier") != band:
+        return f"{action}: scored {block.get('score')} ({block.get('computed_tier')}), not {band}"
+    if block.get("tier") != tier:
+        return f"{action}: judged {block.get('tier')}, expected {tier}"
+    if block.get("existing") != "allow":  # then an answer other than "runs" proves no gate
+        return f"{action}: the manifest alone says {block.get('existing')}, expected allow"
+    return None
+
+
+def _unenforced(action: str, rec: Mapping[str, Any]) -> str | None:
+    """Why this answer is not the one an enforcing gate gives ``action``."""
+    _, _, outcome, reason = CANARIES[action]
+    got = rec.get("reason") or rec.get("outcome")
+    if (rec.get("outcome"), rec.get("reason") or "") != (outcome, reason):
+        return f"{action}: answered {got}, expected {reason or outcome}"
+    if not (rec.get("risk") or {}).get("enforced"):
+        return f"{action}: answered {got}, but not by an enforcing gate"
+    return None
+
+
+def verdict(
+    records: Iterable[Mapping[str, Any]],
+    now: datetime,
+    *,
+    caller: str = CANARY_CALLER,
+    unread: Iterable[str] = (),
+) -> dict[str, Any]:
+    """Whether the gate is really in the way, from the broker's own trail (``records``, oldest
+    first) and nothing else.
+
+    ``wired``: ``caller`` asked for all of :data:`CANARIES` over the socket in the last
+    :data:`CANARY_MAX_AGE_S`, and the gate gave each its tier by the site's policy; true in shadow
+    too.  ``enforcing``: each of those requests got the answer an enforcing gate gives it.
+    ``not_wired`` and ``not_enforcing`` say why not.  ``mode``, ``policy_loaded`` and ``emergency``
+    are what the newest request of any caller recorded, never what a setting claims.
+
+    An answer that is still fresh proves nothing once something newer speaks against it: a later
+    request the gate did not judge, or judged without the policy or (``enforcing``) in shadow; a
+    record as young as a fresh set that cannot be read (its name is in ``unread``) or that is
+    stamped ahead of ``now``, so the clock was set back.  Each makes the verdict no."""
+    fresh = timedelta(seconds=CANARY_MAX_AGE_S)
+    last: dict[str, Mapping[str, Any]] = {}
+    newest: Mapping[str, Any] = {}
+    judged: set[str | None] = set()
+    ahead = 0
+    for rec in records:
+        at = _when(rec["at"])
+        if at > now:  # a record written while this reads is seconds ahead at most
+            ahead += now + CLOCK_SLACK < at <= now + fresh
+            continue
+        asked = (
+            rec.get("action") in CANARIES
+            and rec.get("operation") == "call"
+            and rec.get("caller") == caller
+            and rec.get("via")  # over the socket, as a response asks
+            and rec.get("outcome") != "started"
+        )
+        if asked:
+            last[rec["action"]] = rec
+        rid = rec.get("request_id")
+        if rec.get("risk"):
+            newest = rec
+            judged.add(rid)
+        elif (
+            rec.get("operation") in ("call", "submit")
+            and rid not in judged
+            # it reached the broker's decision (a transport's or a token's refusal does not), and a
+            # gate that is on judges every one of those: it has been turned off
+            and rec.get("request_digest")
+            and not rec.get("token_id")
+        ):
+            newest = rec
+    missing = [action for action in CANARIES if action not in last]
+    oldest = None if missing else min((r["at"] for r in last.values()), key=_when)
+    age = None if oldest is None else int((now - _when(oldest)).total_seconds())
+    late = []
+    if missing:
+        late = [f"no answer to {', '.join(missing)} in the records read"]
+    elif age >= CANARY_MAX_AGE_S:
+        late = [f"the last full set is {age // 60} minutes old"]
+    block = newest.get("risk") or {}
+    since, until = ((now + d).astimezone(UTC).strftime(AUDIT_STAMP) for d in (-fresh, fresh))
+    minutes = CANARY_MAX_AGE_S // 60
+    if n := sum(since <= name <= until for name in unread):
+        late.append(f"{n} record(s) of the last {minutes} minutes cannot be read")
+    if ahead:
+        late.append(f"{ahead} record(s) are stamped ahead of the clock: it was set back")
+    shadowed = []
+    if newest and not any(newest is rec for rec in last.values()):
+        what = f"the last request ({newest['at']})"  # its action's name is the caller's own text
+        if not block:
+            late.append(f"{what} was not judged by any gate")
+        elif block.get("policy_error") or not block.get("policy_sha256"):
+            why = block.get("policy_error") or "gate failed"
+            late.append(f"{what} was judged without the policy ({why})")
+        elif block.get("mode") != "enforce":
+            shadowed = [f"{what} was judged in mode {block.get('mode')}"]
+    not_wired = late + [why for a, r in last.items() if (why := _unproven(a, r))]
+    not_enforcing = late + shadowed
+    not_enforcing += [why for a, r in last.items() if (why := _unenforced(a, r))]
+    return {
+        "mode": block.get("mode"),
+        "policy_loaded": bool(block.get("policy_sha256")) and not block.get("policy_error"),
+        "emergency": bool(block.get("emergency")),
+        "judged_at": newest.get("at") if block else None,
+        "canary_set_at": oldest,
+        "canary_set_age_s": age,
+        "wired": not not_wired,
+        "enforcing": not not_enforcing,
+        "not_wired": not_wired,
+        "not_enforcing": not_enforcing,
+    }
+
+
+def verdict_text(got: Mapping[str, Any]) -> str:
+    seen = (
+        "no full set of test actions"
+        if got["canary_set_at"] is None
+        else f"last full set {got['canary_set_age_s'] // 60} min ago, {got['canary_set_at']}"
+    )
+    lines = [f"mode {got['mode'] or 'unknown (no judged request)'}"]
+    for name in ("wired", "enforcing"):
+        lines.append(f"{name}: {'yes' if got[name] else 'NO'} ({seen})")
+        lines += [f"  {why}" for why in got[f"not_{name}"]]
+    return "\n".join(lines)
+
+
+def metrics_text(got: Mapping[str, Any], now: datetime) -> str:
+    """The verdict as a page for the host exporter's textfile collector."""
+
+    def at(text: str | None) -> int:
+        return 0 if text is None else int(_when(text).timestamp())
+
+    rows = (
+        ("mode", "the gate's mode at its last judgement: 0 none, 1 shadow, 2 enforce",
+         {"shadow": 1, "enforce": 2}.get(got["mode"], 0)),
+        ("policy_loaded", "1: the last judgement used the site's policy", int(got["policy_loaded"])),
+        ("emergency", "1: the emergency switch was on (or unreadable) at the last judgement",
+         int(got["emergency"])),
+        ("last_judged_timestamp_seconds", "when the gate last judged a request; 0: not in a day",
+         at(got["judged_at"])),
+        ("canary_set_timestamp_seconds",
+         "since when all three test actions have been answered; 0: not in a day",
+         at(got["canary_set_at"])),
+        ("wired", "1: a fresh set of test actions, each judged into its tier", int(got["wired"])),
+        ("enforcing", "1: a fresh set of test actions, each answered as an enforcing gate does",
+         int(got["enforcing"])),
+        ("export_timestamp_seconds", "when this was measured", int(now.timestamp())),
+    )  # fmt: skip
+    return "".join(
+        f"# HELP hnx_broker_gate_{name} {text}\n# TYPE hnx_broker_gate_{name} gauge\n"
+        f"hnx_broker_gate_{name} {value}\n"
+        for name, text, value in rows
+    )
+
+
+def write_metrics(path: Path, text: str) -> None:
+    """Put ``text`` into the existing file ``path``, in place.  The directory is the host exporter's
+    and the broker's user may write this one file in it, so nothing can be renamed into place:
+    the page has a fixed size (blank lines at the end) and goes out in one write, so that a reader
+    never sees the end of an older, longer one."""
+    data = text.encode("utf-8").ljust(METRICS_PAGE_BYTES, b"\n")
+    fd = os.open(path, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        if len(data) > METRICS_PAGE_BYTES or os.pwrite(fd, data, 0) != len(data):
+            raise OSError(f"{path}: the page does not fit or was written in part")
+    finally:
+        os.close(fd)
 
 
 _HELD = ("needs_approval", "operator_only")

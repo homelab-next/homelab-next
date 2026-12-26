@@ -1734,16 +1734,17 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # The LLM gateway profile (docs/llm-gateway.md): LiteLLM on the lab's postgres, its keys
-  # provisioned by llm-gateway-keys, in front of the fake inference server, then the inference
-  # suite with the gateway feature against targets/inference-gateway.yml.  A job of its own, not a
-  # step of lab-in-a-box: that job is the nightly's step for step (tests/compose), and the default
-  # stack plus the profile (about 4.5 GB of mem_limit) would not fit the 4 GB budget the nightly is
-  # held to; the gateway-only path is 1280 MB (tests/compose sums its depends_on closure) and runs
-  # beside the stack instead of after it.  The same lab-paths decision gates it: every input of
-  # the profile (the compose file, its targets and config, the generator and the adapter under
-  # homelabnext/, the suite under conformance/, the role table under schemas/, this file) is a
-  # LAB_PATHS entry.  No secret: the keys are .env.example's throwaway values.
+  # The LLM gateway profile (docs/llm-gateway.md): the project's own gateway, built from this
+  # checkout by modules/gateway/image/Dockerfile, in front of the fake inference server, then the
+  # inference suite with the gateway feature against targets/inference-gateway.yml.  A job of its
+  # own, not a step of lab-in-a-box: that job is the nightly's step for step (tests/compose), and
+  # the default stack plus the profile would fill the whole of the 4 GB budget the nightly is held
+  # to; the gateway-only path is 576 MB (tests/compose sums its depends_on closure) and runs beside
+  # the stack instead of after it.  The same lab-paths decision gates it: every input of the
+  # profile (the compose file, its targets and config, the image's Dockerfile and orchestrator/,
+  # the generator and the adapter under homelabnext/, the suite under conformance/, the role table
+  # under schemas/, this file) is a LAB_PATHS entry.  No secret: the keys are .env.example's
+  # throwaway values.
   lab-gateway:
     needs: lab-paths
     if: needs.lab-paths.outputs.affected == 'true'
@@ -1774,15 +1775,11 @@ jobs:
           extras: core
       - name: validate the compose file with the gateway profile
         run: docker compose config --quiet
-      - name: bring up the gateway and what it depends on (postgres, the fake inference)
+      # --wait returns once the gateway's health check (GET /healthz) answers
+      - name: bring up the gateway and what it depends on (the fake inference)
         run: |
           mkdir -p build/lab-gateway
           docker compose up -d --build --wait --wait-timeout 420 llm-gateway
-      # in the foreground, not under `up --wait`: `up --wait` returns while a one-shot still runs
-      # (and fails on one that exits before its first poll); `run` returns the container's own exit
-      # code once it is done.  Without its keys the throttle check has nothing to hit.
-      - name: provision the gateway's keys (the llm-gateway-keys one-shot)
-        run: docker compose run --rm --build -T llm-gateway-keys
       # the output is written to a file and printed after, so no pipe stands between the command
       # and the step's exit code whatever the shell
       - name: inference conformance through the gateway (bad key 401, throttle 429, models are the role table)

@@ -197,7 +197,6 @@
    "wazuh": 2
   },
   "compose/lab-in-a-box/.env.example": {
-   "litellm": 3,
    "stackstorm": 1,
    "uptime-kuma": 1
   },
@@ -210,9 +209,6 @@
   },
   "compose/lab-in-a-box/config/llm-gateway/litellm/": {
    "litellm": 1
-  },
-  "compose/lab-in-a-box/config/postgres/init/10-litellm.sh": {
-   "litellm": 7
   },
   "compose/lab-in-a-box/config/prometheus/": {
    "prometheus": 1
@@ -233,7 +229,6 @@
   "compose/lab-in-a-box/docker-compose.yml": {
    "example-27b": 1,
    "example-4b": 1,
-   "litellm": 11,
    "ntfy": 3,
    "openbao": 2,
    "prometheus": 10,
@@ -1198,7 +1193,6 @@
   "tests/compose/test_lab_in_a_box.py": {
    "example-4b": 1,
    "iceberg": 1,
-   "litellm": 17,
    "prometheus": 3,
    "stackstorm": 6,
    "trino": 3,

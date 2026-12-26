@@ -1,6 +1,6 @@
 ---
 summary: 'The broker service: allow, deny or needs-approval decisions, lanes, handlers, approvals, Code Mode tokens, the risk gate, running it, MCP tools.'
-summary_of: outline:sha256:b5d8e38f6c89ed08
+summary_of: outline:sha256:80bf0633debac431
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -697,7 +697,8 @@ The hub's [Approvals page](status.md#the-approvals-page-broker-stage-2b) shows t
 **Tuning before enforcing** (both read only):
 
 ```bash
-hnx broker gate status --audit /var/lib/hnx-broker/state     # risk_decisions_total{tier,mode},
+hnx broker gate status --audit /var/lib/hnx-broker/state     # wired, enforcing (below), then
+                                                             # risk_decisions_total{tier,mode},
                                                              # risk_would_differ_total
 hnx broker gate replay --audit /var/lib/hnx-broker/state --policy new-policy.yml --since 2026-01-01
 ```
@@ -709,6 +710,62 @@ before the gate recorded anything. It assumes a notifier, uses the recorded swit
 counts the rate limit over the replayed runs. `--audit` also takes a file of records (JSON array
 or one per line). The broker has no metrics endpoint; these counters come from the trail, so they
 cover what retention keeps.
+
+### The test actions
+
+A gate that is switched on is not yet a gate that is in the way. Three actions exist only to prove
+it. They are for an automatic response that asks for all three every 15 minutes, through the same
+login and the same socket as every other response:
+
+| Action | What the gate must say | Answer in `enforce` | In `shadow` |
+|---|---|---|---|
+| `gate.canary-run` | score 0, `auto` | it runs | it runs |
+| `gate.canary-hold` | score 6, `needs_approval` | refused `approval-required` | it runs |
+| `gate.canary-never` | `operator_only`, by the policy's `hard_deny` | refused `risk-operator-only` | it runs |
+
+Each writes the time into a file of its own in the lane `gate-canary`, over the last one: three
+files of at most 64 bytes, however long it goes on. The manifest itself lets all three run, so a
+refusal can only come from the gate. They are asked for with `call`, which never files a request:
+nobody is paged. Each has its own hourly count (4 of the default 6), so they use up no other
+action's.
+
+One exception: a risk line changed to a score of the notify band sends that band's ordinary notice
+once the gate enforces. *wired* is NO then as well.
+
+A site needs the lane, the three actions with these risk lines and the grant to
+`profile:workflow-agents` in its manifest (copy them from `workflows/broker.manifest.json`), and
+`gate.canary-never` in its policy's `hard_deny`.
+
+`gate status` reads the answers back **from the broker's own audit trail**, never from the asker:
+
+| Verdict | Yes when | In `shadow` |
+|---|---|---|
+| **wired** | the last answers to all three are under 45 minutes old, came over the socket, and each was scored into its band and given its tier by the site's policy | yes |
+| **enforcing** | the last answers to all three are under 45 minutes old, and each is the one in the table's `enforce` column, given by an enforcing gate | no |
+
+```text
+$ hnx broker gate status --audit /var/lib/hnx-broker/state
+mode shadow
+wired: yes (last full set 9 min ago, 2026-01-15T10:00:02.120000Z)
+enforcing: NO (last full set 9 min ago, 2026-01-15T10:00:02.120000Z)
+  gate.canary-run: answered ok, but not by an enforcing gate
+  gate.canary-hold: answered ok, expected approval-required
+  gate.canary-never: answered ok, expected risk-operator-only
+```
+
+Something newer than the three answers overrules them: a later request of any caller that no gate
+judged, or that was judged without the policy or, for **enforcing**, in shadow. So does a record of
+the last 45 minutes that cannot be read, or one stamped ahead of the clock. A policy replaced by
+another valid one shows at the next round.
+
+A verdict that is NO names each reason. `mode` is what the last judged request recorded, not what
+a setting says. The command exits 0 whatever it finds; `--check wired` or `--check enforcing`
+makes it exit 1 when that one is not yes. `hnx broker gate metrics` prints the same as
+`hnx_broker_gate_*` gauges for the host exporter's textfile collector, from the last day of the
+trail; `--out FILE` writes them into a file that already exists.
+
+The trail does grow: a round leaves 6 records in `shadow` and 4 in `enforce`, 576 or 384 a day,
+kept as long as every other record (`retention.audit_days`).
 
 ### Risk attributes in the manifest
 
@@ -780,6 +837,9 @@ The workflow decision table, `workflows/broker.manifest.json`:
 | `host.isolate` | privileged | 1 | 1 | 2 | 1 | 5 | `auto_notify` | `needs_approval` | `needs_approval` | never automatic: the override and the `privileged` floor |
 | `checks.run` | read | 0 | 0 | 2 | 0 | 2 | `auto` | `auto` | `auto` | the worst of its checks: a firewall file or a client table is read; nothing changes |
 | `checks.probe` | read | 1 | 1 | 0 | 0 | 2 | `auto` | `auto` | `needs_approval` | `port-probe` sends one connection attempt or ping from a guest; held while the emergency switch is on |
+| `gate.canary-run` | write | 0 | 0 | 0 | 0 | 0 | `auto` | `auto` | `auto` | a [test action](#the-test-actions): writes one small file |
+| `gate.canary-hold` | write | 2 | 2 | 2 | 0 | 6 | `needs_approval` | `needs_approval` | `needs_approval` | a test action: writes one small file too; the numbers are there to be held |
+| `gate.canary-never` | write | 0 | 0 | 0 | 0 | 0 | `auto` | `operator_only` | `operator_only` | a test action: on the policy's deny list |
 
 The built-in lane writes, `examples/broker/risk/manifest.lanes.yml` (a lane write changes no live
 system, so the switch does not raise it; `requires_approval` still holds):

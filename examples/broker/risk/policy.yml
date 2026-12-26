@@ -26,6 +26,7 @@ target_floors:
 hard_deny:
   - {action: data.delete-protected, why: "the lake and the backups"}
   - {action: host.power-off, why: "a hypervisor"}
+  - {action: gate.canary-never, why: "a test action: proves the deny list is read"}
 rate:
   max_unapproved_per_action_per_hour: 6
   actions: {agent.job.submit: 60}

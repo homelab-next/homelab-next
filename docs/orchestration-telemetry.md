@@ -235,7 +235,8 @@ The adapter's checks run against a loopback fake of that API serving a recorded-
 (`tests/conform/test_conform_gateway_usage_turn_source.py`). The own gateway's target
 (`targets/inference-own-gateway.yml`) also runs them on a real binary: it sends tagged calls of
 the run, served and refused, then reads them back ([LLM gateway](llm-gateway.md), "Running the
-suite against the lab's own gateway").
+suite against the lab's own gateway"). The lab-in-a-box's target
+(`targets/inference-gateway.yml`) skips them: its spec has no telemetry reader.
 
 #### The lab's own gateway: `GET /v1/usage` with the telemetry reader's key
 

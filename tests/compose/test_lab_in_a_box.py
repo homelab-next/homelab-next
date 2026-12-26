@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -29,7 +30,7 @@ LAB = ROOT / "compose" / "lab-in-a-box"
 COMPOSE = LAB / "docker-compose.yml"
 ENV_EXAMPLE = LAB / ".env.example"
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
-ONE_SHOT = {"catalog-migrate", "lab-init", "llm-gateway-keys"}  # health is their exit code
+ONE_SHOT = {"catalog-migrate", "lab-init"}  # health is their exit code
 LOOPBACK = "127.0.0.1"  # no-raw-endpoint: allow test servers bind loopback only
 RAM_BUDGET_MB = 3584  # 4 GB runner minus headroom for the OS and the docker daemon
 STATUS_FIXTURES = ROOT / "tests" / "status" / "fixtures"
@@ -285,25 +286,22 @@ def started(compose, names) -> set[str]:
 
 
 UP_GATEWAY = r"up -d --build --wait (?:--wait-timeout \d+ )?([\w -]+)\n"
-RUN_KEYS = r"run --rm --build (?:-T )?([\w -]+)\n"
 
 
-def documented_gateway_path() -> tuple[list[str], list[str], int]:
-    """The documented gateway-only path: what `up --wait` starts, what `run` runs in the foreground
-    afterwards (the one-shot, whose exit code `up --wait` does not report), and the stated total."""
+def documented_gateway_path() -> tuple[list[str], int]:
+    """The documented gateway-only path: what `up --wait` starts, and the stated total."""
     text = GATEWAY_DOC.read_text()
     up = re.search(r"--profile gateway " + UP_GATEWAY, text)
-    run = re.search(r"--profile gateway " + RUN_KEYS, text)
-    total = re.search(r"then its keys one-shot:\n# (\d+) MB of mem_limit in all", text)
-    assert up and run and total, "docs/llm-gateway.md no longer shows the gateway-only path"
-    return up[1].split(), run[1].split(), int(total[1])
+    total = re.search(r"\(the fake inference\):\n# (\d+) MB of mem_limit in all", text)
+    assert up and total, "docs/llm-gateway.md no longer shows the gateway-only path"
+    return up[1].split(), int(total[1])
 
 
 def test_the_documented_gateway_only_path_fits_the_runner(compose):
-    up, run, stated = documented_gateway_path()
-    assert up == ["llm-gateway"] and run == ["llm-gateway-keys"]
-    closure = started(compose, up + run)
-    assert closure == {"llm-gateway", "llm-gateway-keys", "postgres", "inference"}
+    up, stated = documented_gateway_path()
+    assert up == ["llm-gateway"]
+    closure = started(compose, up)
+    assert closure == {"llm-gateway", "inference"}
     total = sum(mem_mb(compose["services"][n]["mem_limit"]) for n in closure)
     assert total == stated, f"docs say {stated} MB, the closure's mem_limit sum is {total} MB"
     assert total <= RUNNER_MB
@@ -328,10 +326,9 @@ def gateway_step(name_part: str) -> dict:
 
 @pytest.mark.static
 def test_pull_requests_run_the_documented_gateway_only_path():
-    """ci.yml's lab-gateway job brings up exactly the documented gateway-only path (so the 1280 MB
-    it is budgeted at is what runs), provisions the keys in the foreground (their exit code fails
-    the job), runs the inference suite against the gateway target, and always collects, tears down
-    and uploads."""
+    """ci.yml's lab-gateway job brings up exactly the documented gateway-only path (so the 576 MB
+    it is budgeted at is what runs), waits for the health checks, runs the inference suite against
+    the gateway target, and always collects, tears down and uploads."""
     job = gateway_job()
     assert job["permissions"] == {"contents": "read"}
     assert job["defaults"] == {"run": {"shell": "bash"}}  # bash -eo pipefail, not bash -e
@@ -343,21 +340,16 @@ def test_pull_requests_run_the_documented_gateway_only_path():
     steps = job["steps"]
     assert not any("shell" in s or "continue-on-error" in s for s in steps)
     runs = [s.get("run", "") for s in steps]
-    up_doc, run_doc, _ = documented_gateway_path()
+    up_doc, _ = documented_gateway_path()
     (up_i,) = [i for i, r in enumerate(runs) if "docker compose up " in r]
     m = re.search(r"docker compose " + UP_GATEWAY, runs[up_i])
     assert m and m[1].split() == up_doc, runs[up_i]
-    # the one-shot runs in the foreground as the whole step, so its exit code is the step's
-    (keys_i,) = [i for i, r in enumerate(runs) if "llm-gateway-keys" in r]
-    m = re.fullmatch(r"docker compose " + RUN_KEYS, runs[keys_i] + "\n")
-    assert m and m[1].split() == run_doc, runs[keys_i]
-    assert "if" not in steps[keys_i]
     (conform_i,) = [i for i, r in enumerate(runs) if "conform run inference" in r]
     assert f"--target {GATEWAY_TARGET}" in runs[conform_i]
     assert "HNX_SECRET_LLM_GATEWAY_KEY_CONFORMANCE_THROTTLE" in runs[conform_i]
     (verdict_i,) = [i for i, r in enumerate(runs) if all(c in r for c in GATEWAY_CHECKS)]
-    assert up_i < keys_i < conform_i < verdict_i
-    for i in (up_i, keys_i, conform_i, verdict_i):
+    assert up_i < conform_i < verdict_i
+    for i in (up_i, conform_i, verdict_i):
         assert "if" not in steps[i], steps[i]["name"]
     suite = (ROOT / "conformance" / "suites" / "inference.py").read_text()
     assert all(f'"{c}"' in suite for c in GATEWAY_CHECKS)  # the names CI asserts are the suite's
@@ -468,9 +460,9 @@ def test_the_gateway_conform_step_carries_the_suite_s_exit_code(tmp_path, rc, ok
 def test_negative_a_new_gateway_dependency_is_counted(compose):
     broken = json.loads(json.dumps(compose))
     broken["services"]["llm-gateway"]["depends_on"]["lake-query"] = {"condition": "service_healthy"}
-    closure = started(broken, ["llm-gateway", "llm-gateway-keys"])
+    closure = started(broken, ["llm-gateway"])
     assert {"lake-query", "lab-init", "object-store"} <= closure  # pulled in transitively
-    _, _, stated = documented_gateway_path()
+    _, stated = documented_gateway_path()
     assert sum(mem_mb(broken["services"][n]["mem_limit"]) for n in closure) != stated
 
 
@@ -484,54 +476,84 @@ def test_negative_an_unprofiled_service_counts_against_the_default_budget(compos
     assert mem_total(broken) > RAM_BUDGET_MB
 
 
-PG_INIT = LAB / "config" / "postgres" / "init" / "10-litellm.sh"
+GATEWAY_MODULE = ROOT / "modules" / "gateway"
+GATEWAY_JSON = LAB / "config" / "llm-gateway" / "gateway" / "gateway.json"
+MIN_CLIENT_KEY_BYTES = 32  # orchestrator/internal/gateway/secrets.go: MinClientKeyBytes
 
 
-def gateway_db_problems(compose, init_sql: str) -> list[str]:
-    """LiteLLM must reach postgres as its own role, owning only its own schema, never as ``lab``
-    (the superuser that owns the lake catalog's tables)."""
+def gateway_service_problems(compose, env_vars: dict[str, str]) -> list[str]:
+    """What the lab's gateway service must share with what reads it: the module's image, user,
+    paths and port, the key names of the rendered gateway.json, and key values the gateway
+    accepts."""
+    svc = compose["services"]["llm-gateway"]
+    role = GATEWAY_MODULE / "roles" / "gateway"
+    fixed = yaml.safe_load((role / "vars" / "main.yml").read_text())
+    defaults = yaml.safe_load((role / "defaults" / "main.yml").read_text())
     problems = []
-    url = compose["services"]["llm-gateway"]["environment"]["HNX_SECRET_LLM_GATEWAY_DATABASE_URL"]
-    m = re.match(r"postgresql://([^:]+):\$\{([A-Z_]+)[:?].*@[^/]+/catalog\?schema=(\w+)$", url)
-    if not m:
-        return [f"unexpected database URL shape: {url}"]
-    user, var, schema = m.groups()
-    if user != "litellm" or schema != "litellm":
-        problems.append(f"LiteLLM connects as {user!r} to schema {schema!r}, not litellm/litellm")
-    if var == "LAB_POSTGRES_PASSWORD":
-        problems.append("LiteLLM uses the lab superuser's password")
-    pg = compose["services"]["postgres"]
-    if var not in pg.get("environment", {}):
-        problems.append(f"postgres does not get {var}, so the init script cannot set it")
-    if "./config/postgres/init:/docker-entrypoint-initdb.d:ro" not in pg.get("volumes", []):
-        problems.append("postgres does not mount the init scripts")
-    for words in (
-        "CREATE ROLE litellm LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE",
-        "CREATE SCHEMA litellm AUTHORIZATION litellm",
-        "REVOKE CREATE ON SCHEMA public FROM litellm",
-        f'"${var}"',
+    if svc.get("build") != {"context": "../..", "dockerfile": "modules/gateway/image/Dockerfile"}:
+        problems.append("not built from the module's Dockerfile")
+    if svc.get("user") != f"{defaults['gateway_uid']}:{defaults['gateway_gid']}":
+        problems.append(f"runs as {svc.get('user')!r}, not the module's user")
+    if svc.get("read_only") is not True:
+        problems.append("the root filesystem is writable")
+    command = svc["command"]
+    flags = dict(itertools.pairwise(command))
+    config = f"{fixed['gateway_container_config_dir']}/{fixed['gateway_config_file']}"
+    if flags.get("-config") != config or f"./{GATEWAY_JSON.relative_to(LAB)}:{config}:ro" not in (
+        svc.get("volumes") or []
     ):
-        if words not in init_sql:
-            problems.append(f"the init script lacks {words!r}")
+        problems.append("the rendered gateway.json is not mounted, read-only, where -config reads")
+    state = fixed["gateway_container_state_dir"]
+    if flags.get("-usage") != f"{state}/{fixed['gateway_usage_file']}":
+        problems.append("-usage is not the module's usage file")
+    owner = f"uid={defaults['gateway_uid']},gid={defaults['gateway_gid']},"
+    if not any(t.startswith(f"{state}:") and owner in t for t in svc.get("tmpfs") or []):
+        problems.append("the usage directory is not writable by the container's user")
+    port = str(fixed["gateway_container_port"])
+    if flags.get("-listen") != f"0.0.0.0:{port}" or not svc["ports"][0].endswith(f":{port}"):
+        problems.append("listen and published port are not the module's")
+    if svc["healthcheck"]["test"] != ["CMD", "/usr/local/bin/healthcheck", port]:
+        problems.append("the health check is not the image's probe on the listen port")
+    rendered = json.loads(GATEWAY_JSON.read_text())
+    names = {rendered["admin_key_env"], *(k["key_env"] for k in rendered["keys"])}
+    env = {k: v for k, v in svc["environment"].items() if k.startswith("HNX_SECRET_")}
+    if set(env) != names:
+        problems.append(f"gets the keys {sorted(env)}, gateway.json names {sorted(names)}")
+    values = []
+    for name, ref in env.items():
+        m = re.fullmatch(r"\$\{(LAB_GATEWAY_[A-Z_]+):\?see \.env\.example\}", ref)
+        value = env_vars.get(m[1], "") if m else ""
+        if len(value.encode()) < MIN_CLIENT_KEY_BYTES:
+            problems.append(f"{name}: no key of {MIN_CLIENT_KEY_BYTES} bytes in .env.example")
+        values.append(value)
+    if len(set(values)) != len(values):
+        problems.append("two callers have the same key")
     return problems
 
 
-def test_the_gateway_has_its_own_database_role(compose):
-    assert gateway_db_problems(compose, PG_INIT.read_text()) == []
-    assert PG_INIT.stat().st_mode & 0o111, "the postgres entrypoint runs only executable .sh files"
+def test_the_gateway_service_matches_the_module_and_its_config(compose, env_vars):
+    assert gateway_service_problems(compose, env_vars) == []
+    secrets_go = (ROOT / "orchestrator" / "internal" / "gateway" / "secrets.go").read_text()
+    assert f"MinClientKeyBytes = {MIN_CLIENT_KEY_BYTES}\n" in secrets_go
+    dockerfile = (GATEWAY_MODULE / "image" / "Dockerfile").read_text()
+    froms = [line for line in dockerfile.splitlines() if line.startswith("FROM ")]
+    assert froms
+    for line in froms:
+        assert line == "FROM scratch" or re.search(r"@sha256:[0-9a-f]{64}( AS \w+)?$", line), line
 
 
-def test_negative_the_gateway_on_the_lab_superuser_is_caught(compose):
+def test_negative_a_gateway_service_the_gateway_cannot_start_from_is_caught(compose, env_vars):
     broken = json.loads(json.dumps(compose))
-    env = broken["services"]["llm-gateway"]["environment"]
-    env["HNX_SECRET_LLM_GATEWAY_DATABASE_URL"] = (
-        "postgresql://lab:${LAB_POSTGRES_PASSWORD:?x}@postgres.svc.example.internal:5432"
-        "/catalog?schema=litellm"
-    )
-    problems = gateway_db_problems(broken, PG_INIT.read_text())
-    assert "LiteLLM connects as 'lab' to schema 'litellm', not litellm/litellm" in problems
-    assert "LiteLLM uses the lab superuser's password" in problems
-    assert gateway_db_problems(compose, "") != []  # an init script that creates nothing
+    svc = broken["services"]["llm-gateway"]
+    del svc["tmpfs"]
+    del svc["environment"]["HNX_SECRET_LLM_GATEWAY_KEY_READER"]
+    short = env_vars | {"LAB_GATEWAY_MASTER_KEY": "fake-short-key"}
+    problems = "\n".join(gateway_service_problems(broken, short))
+    assert "not writable" in problems
+    assert "gateway.json names" in problems
+    assert "HNX_SECRET_LLM_GATEWAY_MASTER_KEY: no key of 32 bytes" in problems
+    same = env_vars | {"LAB_GATEWAY_KEY_READER": env_vars["LAB_GATEWAY_MASTER_KEY"]}
+    assert gateway_service_problems(compose, same) == ["two callers have the same key"]
 
 
 def postgres_data_problems(compose) -> list[str]:
@@ -601,8 +623,8 @@ def test_every_service_is_on_the_lab_network(compose):
 
 def test_negative_a_service_without_networks_is_caught(compose):
     broken = json.loads(json.dumps(compose))
-    del broken["services"]["llm-gateway-keys"]["networks"]
-    assert off_lab_network(broken) == ["llm-gateway-keys"]
+    del broken["services"]["llm-gateway"]["networks"]
+    assert off_lab_network(broken) == ["llm-gateway"]
 
 
 @pytest.mark.static
@@ -1447,8 +1469,6 @@ CREDENTIALS = (
     "LAB_BROKER_DEMO_TOKEN",
     "LAB_ORCHESTRATOR_TOKEN",
     "LAB_GATEWAY_MASTER_KEY",
-    "LAB_GATEWAY_DB_PASSWORD",
-    "LAB_GATEWAY_SALT_KEY",
     "LAB_GATEWAY_KEY_READER",
     "LAB_GATEWAY_KEY_RESPONDER",
     "LAB_GATEWAY_KEY_THROTTLE",
